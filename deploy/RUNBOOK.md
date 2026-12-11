@@ -7,7 +7,7 @@ Every command runs on the server, from the repo folder `/opt/aghora`, unless it 
 
 Three Docker containers, started by `deploy/docker-compose.yml`:
 
-- **caddy**: the only thing open to the internet (ports 80 and 443). It serves the web app, gets the HTTPS certificate by itself, and passes `/api` calls to the api.
+- **caddy**: the only thing open to the internet (ports 80 and 443; on a server that already runs nginx see [Behind an existing nginx](#behind-an-existing-nginx-shared-server)). It serves the web app, gets the HTTPS certificate by itself, and passes `/api` calls to the api.
 - **api**: the server program. On every start it updates the database tables (migrations), adds the chart of accounts and default settings if missing, then starts.
 - **postgres**: the database. It is not reachable from outside the server.
 
@@ -101,6 +101,49 @@ You need: an Ubuntu 24.04 or Debian 12 server with at least 2 GB RAM and 20 GB d
 9. **Turn on the authenticator code (two-step sign-in) for the owner.** Sign in to the app, open **My account**, and choose **Turn on two-step sign-in**. Scan the QR code with Google Authenticator (or any authenticator app), type the 6-digit code it shows together with your password, and confirm. From now on sign-in asks for the code.
 
 10. **Set up backups.** See [Backups](#backups) below. Do it on day one.
+
+## Behind an existing nginx (shared server)
+
+Use this when the server already runs nginx on ports 80 and 443 for other sites. Caddy then serves plain HTTP only, on `127.0.0.1:8088`; nginx handles HTTPS and proxies to it. Everything else in this runbook applies unchanged. Domain: `erp.urjaai.in`.
+
+1. **DNS.** `dig +short erp.urjaai.in` must print this server's public IP. Fix the A record first if not.
+
+2. **Port 8088 must be free.** `ss -ltnp | grep 8088` prints nothing when it is. If something uses it, pick another port: set `HTTP_BIND=127.0.0.1:8090` in `deploy/.env` and use the same port in `proxy_pass` in the vhost (step 3). Keep `127.0.0.1` so Caddy is never reachable from outside.
+
+3. **Install the vhost.**
+
+   ```sh
+   sudo cp deploy/nginx/erp.urjaai.in.conf /etc/nginx/conf.d/
+   sudo mkdir -p /var/www/certbot
+   ```
+
+4. **Certificate.** First check how the other vhosts get theirs: `grep -rn ssl_certificate /etc/nginx/conf.d/`. If they use a wildcard certificate for `*.urjaai.in`, put those two paths into `ssl_certificate` and `ssl_certificate_key` in the new vhost and skip to step 5. Otherwise issue one with certbot. The vhost has no certificate yet, so for the first run comment out the whole `listen 443` server block (or use the nginx plugin, which edits for you), then:
+
+   ```sh
+   sudo certbot certonly --webroot -w /var/www/certbot -d erp.urjaai.in
+   # or: sudo certbot --nginx -d erp.urjaai.in
+   ```
+
+   Put the 443 block back. Certbot's timer renews it; the renewal reloads nginx with `--deploy-hook "systemctl reload nginx"` if your other sites do not already do so.
+
+5. **Check and reload nginx.** `sudo nginx -t && sudo systemctl reload nginx`
+
+6. **Start the stack with both compose files.**
+
+   ```sh
+   cd /opt/aghora
+   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.nginx.yml up -d --build
+   ```
+
+   Use the same two files for every later command: set the alias to
+   `alias dc='docker compose -f /opt/aghora/deploy/docker-compose.yml -f /opt/aghora/deploy/docker-compose.nginx.yml'`.
+   Without the override, `dc up -d` would try to take ports 80 and 443 and fail.
+
+7. **Check.** `curl -s https://erp.urjaai.in/api/health` should answer `{"ok":true,"db":true}`. `dc ps` shows `127.0.0.1:8088->80/tcp` for caddy and nothing on 80/443.
+
+Real client IPs: nginx sends the client address in `X-Forwarded-For` (overwriting anything the client sent), Caddy trusts it because nginx arrives from the docker bridge (`TRUSTED_PROXIES` in `deploy/docker-compose.nginx.yml`), and the api's sign-in rate limiter then counts each user separately. If every user seems to share one IP in `audit_log`, the vhost's `proxy_set_header X-Forwarded-For` line or `TRUSTED_PROXIES` is wrong.
+
+Backups: `deploy/backup.sh` and `deploy/restore.sh` only use the postgres and api containers, which the override does not change, so they work as written in both modes and need no extra option.
 
 ## Everyday commands
 

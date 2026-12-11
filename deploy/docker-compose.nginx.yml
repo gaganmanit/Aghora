@@ -1,0 +1,16 @@
+# Override for a server where nginx already owns ports 80/443 (shared server).
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.nginx.yml up -d --build
+# Caddy then serves plain HTTP only, published on the host loopback (127.0.0.1:8088 by default);
+# nginx terminates TLS and proxies to it (deploy/nginx/erp.urjaai.in.conf). Nothing is published
+# on 80/443. See RUNBOOK.md, "Behind an existing nginx (shared server)".
+services:
+  caddy:
+    environment:
+      # ":80" = plain HTTP on any host name, no automatic HTTPS, no certificates.
+      DOMAIN: ":80"
+      # nginx reaches Caddy from the docker bridge gateway; trust its X-Forwarded-For so the
+      # API (and its login rate limiter) sees each user's real IP, not the gateway.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12 192.168.0.0/16 10.0.0.0/8}
+    # Replace (not extend) the base list, which publishes 80, 443 and 443/udp.
+    ports: !override
+      - "${HTTP_BIND:-127.0.0.1:8088}:80"

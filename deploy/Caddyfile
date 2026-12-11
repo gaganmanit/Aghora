@@ -2,6 +2,17 @@
 #   /api/*      -> the api container
 #   everything  -> the built PWA (apps/web/dist, copied to /srv), with SPA fallback
 # HTTPS certificates are automatic for {$DOMAIN} (Let's Encrypt; Caddy's local CA for "localhost").
+# Behind an existing nginx (deploy/docker-compose.nginx.yml) DOMAIN is ":80": plain HTTP, no
+# certificates, and nginx does TLS.
+
+{
+	servers {
+		# Proxies whose X-Forwarded-For Caddy believes. Standalone: only loopback (real clients
+		# are never trusted, so Caddy sets the header itself). Behind nginx: the docker bridge
+		# ranges (see TRUSTED_PROXIES in deploy/.env.example), so nginx's header is passed on.
+		trusted_proxies static {$TRUSTED_PROXIES:127.0.0.1/32}
+	}
+}
 
 {$DOMAIN} {
 	encode zstd gzip
@@ -36,7 +47,8 @@
 
 	handle /api/* {
 		# Caddy sets X-Forwarded-For to the real client address (incoming values from clients
-		# are not trusted), so the API's login rate limiter sees the real IP.
+		# are not trusted unless they come from a trusted proxy, see the top), so the API's
+		# login rate limiter sees the real IP.
 		reverse_proxy api:3000
 		header Cache-Control "no-store"
 	}

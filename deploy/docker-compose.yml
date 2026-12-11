@@ -1,7 +1,8 @@
 # Aghora Buildcon ERP on one server.
 #   cp deploy/.env.example deploy/.env   # then fill it in
 #   docker compose -f deploy/docker-compose.yml up -d --build
-# Only Caddy is reachable from outside (80/443). Postgres and the API stay on the private network.
+# Only Caddy is reachable from outside (80/443). On a server that already runs nginx on 80/443,
+# add the override instead: -f deploy/docker-compose.nginx.yml (RUNBOOK.md, "Behind an existing nginx"). Postgres and the API stay on the private network.
 name: aghora
 
 x-tz: &tz
@@ -78,6 +79,7 @@ services:
     environment:
       <<: *tz
       DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/.env}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}
     ports:
       - "80:80"
       - "443:443"
