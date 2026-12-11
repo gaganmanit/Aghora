@@ -1,0 +1,100 @@
+import { ACTIONS, canTransition, type Action, type DocStatus, type DocType, type Role } from '@aghora/shared';
+
+/** API collection of each workflow document type; actions are POST `{path}/{id}/{action}`. */
+export const DOC_API_PATH: Record<DocType, string> = {
+  voucher: '/api/vouchers',
+  purchase_bill: '/api/purchase-bills',
+  sales_invoice: '/api/sales-invoices',
+  wage_sheet: '/api/wage-sheets',
+};
+
+export const DOC_LABEL: Record<DocType, string> = {
+  voucher: 'Voucher',
+  purchase_bill: 'Purchase bill',
+  sales_invoice: 'Sales invoice',
+  wage_sheet: 'Wage sheet',
+};
+
+/** Screen that shows one document of each type (a route with an `$id` param). */
+export const DOC_DETAIL_ROUTE: Record<DocType, string> = {
+  voucher: '/vouchers/$id',
+  purchase_bill: '/bills/$id',
+  sales_invoice: '/invoices/$id',
+  wage_sheet: '/labour/wage-sheets/$id',
+};
+
+export const ACTION_LABEL: Record<Action, string> = {
+  submit: 'Submit',
+  verify: 'Verify',
+  approve: 'Approve',
+  reject: 'Reject',
+  cancel: 'Cancel and reverse',
+  discard: 'Discard',
+};
+
+export const actionUrl = (docType: DocType, id: string, action: Action) => `${DOC_API_PATH[docType]}/${id}/${action}`;
+
+/** A document's attachment as the API lists it. */
+export interface Attachment {
+  id: string;
+  filename: string;
+  mime: string;
+  size: number;
+  uploadedBy: string;
+  at: string;
+}
+
+/** One workflow step from a document's history. */
+export interface HistoryStep {
+  action: Action;
+  fromStatus: DocStatus;
+  toStatus: DocStatus;
+  actorId: string;
+  comment: string | null;
+  at: string;
+}
+
+export interface ActionContext {
+  role: Role;
+  userId: string;
+  status: DocStatus;
+  createdBy: string;
+  /** The creator's role when known (the owner can list users; anyone knows their own). */
+  creatorRole?: Role;
+  ownerSelfApprove: boolean;
+  /** The server's approval inbox lists this document for the user. */
+  awaitingMe: boolean;
+}
+
+const PENDING_STEPS: readonly Action[] = ['verify', 'approve', 'reject'];
+
+/**
+ * Workflow actions the user may take on a document, judged with the shared maker-checker
+ * rules (`canTransition`). When the creator's role is unknown (only the owner can list
+ * users), verify/approve/reject are offered only for documents the server's inbox lists
+ * for the user: the inbox applies the full rules, and for a manager it lists only
+ * documents whose creator is not a manager, which "accountant" stands in for here.
+ */
+export function allowedActions(c: ActionContext): Action[] {
+  const isCreator = c.createdBy === c.userId;
+  const creatorRole = isCreator ? c.role : c.creatorRole;
+  return ACTIONS.filter((action) => {
+    if (creatorRole === undefined && PENDING_STEPS.includes(action) && !c.awaitingMe) return false;
+    return canTransition(c.role, action, {
+      status: c.status,
+      isCreator,
+      creatorRole: creatorRole ?? 'accountant',
+      ownerSelfApprove: c.ownerSelfApprove,
+    });
+  });
+}
+
+/** Today's date in India (IST, UTC+5:30) as YYYY-MM-DD. */
+export function todayIst(now = new Date()): string {
+  return new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+/** A timestamp shown in IST, e.g. "11 Dec 2026, 2:30 pm". */
+export function formatIstDateTime(iso: string): string {
+  return new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+}

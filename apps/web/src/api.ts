@@ -136,12 +136,14 @@ export interface ApiInit extends Omit<RequestInit, 'body'> {
 async function send(path: string, init: ApiInit, accessToken: string | null): Promise<Response> {
   const { body, anonymous: _anonymous, headers, ...rest } = init;
   const h = new Headers(headers);
-  if (body !== undefined) h.set('content-type', 'application/json');
+  // FormData (file uploads) sets its own multipart content type and boundary.
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+  if (body !== undefined && !isForm) h.set('content-type', 'application/json');
   if (accessToken) h.set('authorization', `Bearer ${accessToken}`);
   return fetch(`${location.origin}${path}`, {
     ...rest,
     headers: h,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   });
 }
 
@@ -151,14 +153,14 @@ async function parse<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** Calls the API. On 401 it refreshes once and retries; if that fails the session is cleared. */
-export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
-  if (init.anonymous) return parse<T>(await send(path, init, null));
+/** Sends a request with the bearer token. On 401 it refreshes once and retries; if that fails the session is cleared. */
+async function authedFetch(path: string, init: ApiInit): Promise<Response> {
+  if (init.anonymous) return send(path, init, null);
 
   const tokens = getTokens();
   if (!tokens) throw new ApiError(401, 'NO_SESSION', 'Not signed in');
   const res = await send(path, init, tokens.accessToken);
-  if (res.status !== 401) return parse<T>(res);
+  if (res.status !== 401) return res;
 
   let fresh: Tokens;
   try {
@@ -173,7 +175,19 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
     clearSession();
     throw await errorOf(retry);
   }
-  return parse<T>(retry);
+  return retry;
+}
+
+/** Calls the API and returns its JSON. A FormData body is sent as multipart. */
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  return parse<T>(await authedFetch(path, init));
+}
+
+/** Downloads a binary response (an attachment) with the session's token. */
+export async function apiBlob(path: string): Promise<Blob> {
+  const res = await authedFetch(path, {});
+  if (!res.ok) throw await errorOf(res);
+  return res.blob();
 }
 
 // --- auth endpoints -----------------------------------------------------------------------------

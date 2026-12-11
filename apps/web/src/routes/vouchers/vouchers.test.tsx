@@ -1,0 +1,200 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setTokens } from '../../api';
+import { ACCOUNTS, newId, PARTIES, PROJECT, user } from '../../test-fixtures';
+import { renderApp, renderWithQuery } from '../../test-utils';
+import type { VoucherDetail } from './types';
+import { VoucherForm } from './VoucherForm';
+
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+beforeEach(() => {
+  localStorage.clear();
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+  server.use(
+    http.get('/api/accounts', () => HttpResponse.json(Object.values(ACCOUNTS))),
+    http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
+    http.get('/api/projects', () => HttpResponse.json([PROJECT])),
+  );
+});
+
+/** Captures the body of POST /api/vouchers. */
+function capturePost() {
+  const posted: { body?: { type: string; lines: Array<Record<string, unknown>> } } = {};
+  server.use(
+    http.post('/api/vouchers', async ({ request }) => {
+      posted.body = (await request.json()) as never;
+      return HttpResponse.json({ id: newId(), lines: [] }, { status: 201 });
+    }),
+  );
+  return posted;
+}
+
+describe('Payment form', () => {
+  it('produces exactly one cash/bank credit line and one debit line to the party control account', async () => {
+    const posted = capturePost();
+    const onSaved = vi.fn();
+    renderWithQuery(<VoucherForm type="payment" onSaved={onSaved} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Paid from'), ACCOUNTS.bank.id);
+    await userEvent.selectOptions(screen.getByLabelText('Party'), PARTIES.vendor.id);
+    await userEvent.type(screen.getByLabelText(/^Amount/), '1,500.50');
+    await userEvent.type(screen.getByLabelText('Narration'), 'Cement advance');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const body = posted.body!;
+    expect(body.type).toBe('payment');
+    const cashIds = new Set([ACCOUNTS.cash.id, ACCOUNTS.bank.id]);
+    const cashLines = body.lines.filter((l) => cashIds.has(l.accountId as string));
+    expect(cashLines).toEqual([{ accountId: ACCOUNTS.bank.id, creditPaise: 150050 }]);
+    expect(body.lines).toHaveLength(2);
+    expect(body.lines).toContainEqual({ accountId: ACCOUNTS.creditors.id, partyId: PARTIES.vendor.id, debitPaise: 150050 });
+  });
+
+  it('posts a labour advance to Labour Advances when "Advance" is ticked', async () => {
+    const posted = capturePost();
+    renderWithQuery(<VoucherForm type="payment" onSaved={() => {}} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Paid from'), ACCOUNTS.cash.id);
+    await userEvent.selectOptions(screen.getByLabelText('Party'), PARTIES.labour.id);
+    await userEvent.click(screen.getByLabelText(/Advance/));
+    await userEvent.type(screen.getByLabelText(/^Amount/), '500');
+    await userEvent.type(screen.getByLabelText('Narration'), 'Advance to Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(posted.body).toBeDefined());
+    expect(posted.body!.lines[0]).toEqual({ accountId: ACCOUNTS.labourAdv.id, partyId: PARTIES.labour.id, debitPaise: 50000 });
+  });
+
+  it('requires a project for a project-cost expense and does not post without one', async () => {
+    const posted = capturePost();
+    renderWithQuery(<VoucherForm type="payment" onSaved={() => {}} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Paid from'), ACCOUNTS.cash.id);
+    await userEvent.click(screen.getByLabelText(/An expense or other account/));
+    await userEvent.selectOptions(screen.getByLabelText('Account'), ACCOUNTS.materials.id);
+    await userEvent.type(screen.getByLabelText(/^Amount/), '200');
+    await userEvent.type(screen.getByLabelText('Narration'), 'Sand');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Materials needs a project')).toBeTruthy();
+    expect(posted.body).toBeUndefined();
+
+    await userEvent.selectOptions(screen.getByLabelText(/^Project/), PROJECT.id);
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(posted.body).toBeDefined());
+    expect(posted.body).toMatchObject({ projectId: PROJECT.id });
+    expect(posted.body!.lines[0]).toEqual({ accountId: ACCOUNTS.materials.id, projectId: PROJECT.id, debitPaise: 20000 });
+  });
+});
+
+describe('Journal grid', () => {
+  it('keeps Save disabled until the lines balance, then posts the lines', async () => {
+    const posted = capturePost();
+    renderWithQuery(<VoucherForm type="journal" onSaved={() => {}} />);
+    await userEvent.type(await screen.findByLabelText('Narration'), 'Reclass');
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 account'), ACCOUNTS.office.id);
+    await userEvent.type(screen.getByLabelText('Line 1 debit'), '100');
+    await userEvent.selectOptions(screen.getByLabelText('Line 2 account'), ACCOUNTS.otherIncome.id);
+    await userEvent.type(screen.getByLabelText('Line 2 credit'), '50');
+
+    const save = screen.getByRole('button', { name: 'Save draft' });
+    expect(save).toHaveProperty('disabled', true);
+    expect(screen.getByText(/differ by ₹50\.00/)).toBeTruthy();
+    await userEvent.click(save);
+    expect(posted.body).toBeUndefined();
+
+    await userEvent.clear(screen.getByLabelText('Line 2 credit'));
+    await userEvent.type(screen.getByLabelText('Line 2 credit'), '100');
+    expect(save).toHaveProperty('disabled', false);
+    await userEvent.click(save);
+    await waitFor(() => expect(posted.body).toBeDefined());
+    expect(posted.body).toMatchObject({
+      type: 'journal',
+      lines: [
+        { accountId: ACCOUNTS.office.id, debitPaise: 10000 },
+        { accountId: ACCOUNTS.otherIncome.id, creditPaise: 10000 },
+      ],
+    });
+  });
+
+  it('offers no cash or bank accounts', async () => {
+    renderWithQuery(<VoucherForm type="journal" onSaved={() => {}} />);
+    const select = await screen.findByLabelText('Line 1 account');
+    const values = Array.from((select as HTMLSelectElement).options).map((o) => o.value);
+    expect(values).not.toContain(ACCOUNTS.cash.id);
+    expect(values).not.toContain(ACCOUNTS.assets.id);
+  });
+});
+
+describe('Voucher detail', () => {
+  const me = user('accountant');
+  const draft: VoucherDetail = {
+    id: newId(),
+    type: 'payment',
+    date: '2026-12-10',
+    narration: 'Cement',
+    projectId: null,
+    status: 'draft',
+    docNo: null,
+    journalEntryId: null,
+    createdBy: me.id,
+    createdAt: '2026-12-10T05:00:00Z',
+    updatedAt: '2026-12-10T05:00:00Z',
+    amountPaise: 100000,
+    lines: [
+      { accountId: ACCOUNTS.creditors.id, partyId: PARTIES.vendor.id, projectId: null, debitPaise: 100000, creditPaise: 0, narration: null },
+      { accountId: ACCOUNTS.cash.id, partyId: null, projectId: null, debitPaise: 0, creditPaise: 100000, narration: null },
+    ],
+    attachments: [],
+    history: [],
+  };
+
+  beforeEach(() => {
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(me)),
+      http.get('/api/settings/:key', () => HttpResponse.json({ key: 'approval.owner_self_approve', value: true })),
+      http.get(`/api/vouchers/${draft.id}`, () => HttpResponse.json(draft)),
+    );
+  });
+
+  it('explains ATTACHMENT_REQUIRED when submit is refused', async () => {
+    server.use(
+      http.post(`/api/vouchers/${draft.id}/submit`, () =>
+        HttpResponse.json({ code: 'ATTACHMENT_REQUIRED', message: 'Attach the bill or receipt before submitting a payment voucher' }, { status: 422 }),
+      ),
+    );
+    renderApp(`/vouchers/${draft.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit' }));
+    expect(await screen.findByText('Attach the bill or receipt first.')).toBeTruthy();
+    expect(screen.getByText('Add a photo or PDF', { selector: 'label.inline-flex' }).getAttribute('for')).toBe(`voucher-file-${draft.id}`);
+  });
+
+  it('uploads a file with docType and docId before the file part', async () => {
+    // jsdom's File cannot be streamed through Node's fetch, so the multipart body is inspected as FormData.
+    let form: FormData | undefined;
+    const realFetch = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/files')) {
+        form = init?.body as FormData;
+        return HttpResponse.json({ id: newId() }, { status: 201 });
+      }
+      return realFetch(input, init);
+    });
+    try {
+      renderApp(`/vouchers/${draft.id}`);
+      const input = await screen.findByLabelText('Add a photo or PDF', { selector: 'input' });
+      expect(input.getAttribute('accept')).toBe('image/*,application/pdf');
+      expect(input.getAttribute('capture')).toBe('environment');
+      await userEvent.upload(input, new File(['%PDF-1.4'], 'bill.pdf', { type: 'application/pdf' }));
+      await waitFor(() => expect(form).toBeDefined());
+      expect([...form!.keys()]).toEqual(['docType', 'docId', 'file']);
+      expect(form!.get('docType')).toBe('voucher');
+      expect(form!.get('docId')).toBe(draft.id);
+      expect((form!.get('file') as File).name).toBe('bill.pdf');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

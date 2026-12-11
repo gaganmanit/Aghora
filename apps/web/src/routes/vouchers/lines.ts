@@ -1,0 +1,190 @@
+import type { PartyType, VoucherLine, VoucherType } from '@aghora/shared';
+import type { Account, Party } from '../masters/types';
+import type { VoucherDetail } from './types';
+
+/**
+ * Pure helpers that turn the simple voucher forms into the `lines` the API expects, and back
+ * (to edit a draft). All amounts are integer paise.
+ */
+
+export type SimpleKind = 'payment' | 'receipt';
+
+/** Project-cost ledgers (5100-5699) and ledgers flagged requiresProject need a project on the line. */
+export const needsProject = (a: Pick<Account, 'code' | 'requiresProject'>) => a.requiresProject || /^5[1-6]\d{2}$/.test(a.code);
+
+/** Party types a payment can go to / a receipt can come from. */
+export const COUNTERPARTY_TYPES: Record<SimpleKind, readonly PartyType[]> = {
+  payment: ['vendor', 'contractor', 'labour', 'client'],
+  receipt: ['client', 'vendor', 'contractor', 'labour'],
+};
+
+/** Whether the "Advance" choice applies: an advance to labour, or an advance from a client. */
+export const advanceApplies = (kind: SimpleKind, partyType: PartyType) =>
+  (kind === 'payment' && partyType === 'labour') || (kind === 'receipt' && partyType === 'client');
+
+/** Code of the control account a party's line posts to. */
+export function partyAccountCode(kind: SimpleKind, partyType: PartyType, advance: boolean): string | null {
+  if (kind === 'payment') {
+    if (partyType === 'vendor' || partyType === 'contractor') return '2110'; // Sundry Creditors
+    if (partyType === 'labour') return advance ? '1150' : '2120'; // Labour Advances / Wages Payable
+    if (partyType === 'client') return '2160'; // refund of a Client Advance
+    return null;
+  }
+  if (partyType === 'client') return advance ? '2160' : '1130'; // Client Advances / Sundry Debtors
+  if (partyType === 'vendor' || partyType === 'contractor') return '2110'; // refund from a creditor
+  if (partyType === 'labour') return '1150'; // advance returned
+  return null;
+}
+
+/** Payment / receipt form state. */
+export interface SimpleValues {
+  date: string;
+  narration: string;
+  cashAccountId: string;
+  counter: 'party' | 'account';
+  partyId: string;
+  advance: boolean;
+  accountId: string;
+  projectId: string;
+  amountPaise: number | null;
+}
+
+export interface ContraValues {
+  date: string;
+  narration: string;
+  fromAccountId: string;
+  toAccountId: string;
+  amountPaise: number | null;
+}
+
+/** One row of the free lines grid. */
+export interface GridLine {
+  accountId: string;
+  partyId: string;
+  projectId: string;
+  debitPaise: number | null;
+  creditPaise: number | null;
+}
+
+export interface VoucherPayload {
+  type: VoucherType;
+  date: string;
+  narration: string;
+  projectId: string | null;
+  lines: VoucherLine[];
+}
+
+/** The account a payment's debit (a receipt's credit) posts to: the chosen ledger, or the party's control account. */
+export function counterAccount(kind: SimpleKind, v: SimpleValues, accounts: Account[], parties: Party[]): Account | undefined {
+  if (v.counter === 'account') return accounts.find((a) => a.id === v.accountId);
+  const party = parties.find((p) => p.id === v.partyId);
+  if (!party) return undefined;
+  const code = partyAccountCode(kind, party.type, v.advance && advanceApplies(kind, party.type));
+  return code ? accounts.find((a) => a.code === code) : undefined;
+}
+
+/** Exactly one cash/bank line (credit for a payment, debit for a receipt) and one line on `target`. */
+export function buildSimpleLines(kind: SimpleKind, v: SimpleValues, target: Account): VoucherLine[] {
+  const amount = v.amountPaise ?? 0;
+  const partyId = v.counter === 'party' ? v.partyId : '';
+  const other: VoucherLine = {
+    accountId: target.id,
+    ...(partyId ? { partyId } : {}),
+    ...(v.projectId ? { projectId: v.projectId } : {}),
+    ...(kind === 'payment' ? { debitPaise: amount } : { creditPaise: amount }),
+  };
+  const cash: VoucherLine = {
+    accountId: v.cashAccountId,
+    ...(kind === 'payment' ? { creditPaise: amount } : { debitPaise: amount }),
+  };
+  return kind === 'payment' ? [other, cash] : [cash, other];
+}
+
+export function buildContraLines(v: ContraValues): VoucherLine[] {
+  const amount = v.amountPaise ?? 0;
+  return [
+    { accountId: v.toAccountId, debitPaise: amount },
+    { accountId: v.fromAccountId, creditPaise: amount },
+  ];
+}
+
+/** Grid rows with an account, as API lines (blank rows dropped). */
+export function buildGridLines(rows: GridLine[]): VoucherLine[] {
+  return rows
+    .filter((r) => r.accountId)
+    .map((r) => ({
+      accountId: r.accountId,
+      ...(r.partyId ? { partyId: r.partyId } : {}),
+      ...(r.projectId ? { projectId: r.projectId } : {}),
+      ...((r.debitPaise ?? 0) > 0 ? { debitPaise: r.debitPaise! } : { creditPaise: r.creditPaise ?? 0 }),
+    }));
+}
+
+/** Debit and credit totals of the grid; blank or invalid amounts count as zero. */
+export function gridTotals(rows: GridLine[]): { debit: number; credit: number } {
+  const n = (x: number | null) => (x != null && Number.isFinite(x) ? x : 0);
+  return rows.reduce((t, r) => ({ debit: t.debit + n(r.debitPaise), credit: t.credit + n(r.creditPaise) }), { debit: 0, credit: 0 });
+}
+
+/** What is wrong with a grid row, or null. A row without an account is ignored. */
+export function gridRowError(r: GridLine, accounts: Account[], parties: Party[]): string | null {
+  if (!r.accountId) return null;
+  if (Number.isNaN(r.debitPaise) || Number.isNaN(r.creditPaise)) return 'Enter a valid amount';
+  const dr = r.debitPaise ?? 0;
+  const cr = r.creditPaise ?? 0;
+  if ((dr > 0) === (cr > 0)) return 'Enter a debit or a credit, not both';
+  const account = accounts.find((a) => a.id === r.accountId);
+  if (!account) return null;
+  if (account.controlPartyType) {
+    const party = parties.find((p) => p.id === r.partyId);
+    if (!party) return `${account.name} needs a party`;
+    if (!account.controlPartyType.split(',').includes(party.type)) return `${account.name} takes only ${account.controlPartyType.replace(',', ' or ')} parties`;
+  }
+  if (needsProject(account) && !r.projectId) return `${account.name} needs a project`;
+  return null;
+}
+
+/** A draft's lines as grid rows. */
+export function gridFromVoucher(v: VoucherDetail): GridLine[] {
+  return v.lines.map((l) => ({
+    accountId: l.accountId,
+    partyId: l.partyId ?? '',
+    projectId: l.projectId ?? '',
+    debitPaise: l.debitPaise > 0 ? l.debitPaise : null,
+    creditPaise: l.creditPaise > 0 ? l.creditPaise : null,
+  }));
+}
+
+/**
+ * A payment/receipt draft as simple form state, or null when its lines are not the
+ * two-line shape the form builds (it is then edited in the lines grid).
+ */
+export function simpleFromVoucher(kind: SimpleKind, v: VoucherDetail, accounts: Account[], parties: Party[]): SimpleValues | null {
+  if (v.lines.length !== 2) return null;
+  const isCash = (id: string) => accounts.find((a) => a.id === id)?.isCashBank === true;
+  const cash = v.lines.find((l) => isCash(l.accountId));
+  const other = v.lines.find((l) => l !== cash);
+  if (!cash || !other || isCash(other.accountId)) return null;
+  if (kind === 'payment' ? cash.creditPaise === 0 : cash.debitPaise === 0) return null;
+  const code = accounts.find((a) => a.id === other.accountId)?.code;
+  const values: SimpleValues = {
+    date: v.date,
+    narration: v.narration,
+    cashAccountId: cash.accountId,
+    counter: other.partyId ? 'party' : 'account',
+    partyId: other.partyId ?? '',
+    advance: other.partyId !== null && code === (kind === 'payment' ? '1150' : '2160'),
+    accountId: other.partyId ? '' : other.accountId,
+    projectId: other.projectId ?? v.projectId ?? '',
+    amountPaise: v.amountPaise,
+  };
+  // Only if the form would rebuild the same lines.
+  return counterAccount(kind, values, accounts, parties)?.id === other.accountId ? values : null;
+}
+
+export function contraFromVoucher(v: VoucherDetail): ContraValues | null {
+  const to = v.lines.find((l) => l.debitPaise > 0);
+  const from = v.lines.find((l) => l.creditPaise > 0);
+  if (v.lines.length !== 2 || !to || !from) return null;
+  return { date: v.date, narration: v.narration, fromAccountId: from.accountId, toAccountId: to.accountId, amountPaise: v.amountPaise };
+}
