@@ -4,10 +4,11 @@ import { z } from 'zod';
 import { sessions, users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { publicUser } from '../masters/users.js';
-import { accountRoutes } from './account.js';
-import { projectIdsOf } from './guard.js';
+import { accountRoutes, ssoAccount } from './account.js';
 import { LoginRateLimiter } from './rate-limit.js';
 import { hashPassword, verifyPassword } from './password.js';
+import { startSession } from './session.js';
+import { ssoRoutes } from './sso.js';
 import {
   hashRefreshSecret,
   newRefreshToken,
@@ -53,7 +54,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     const [user] = await app.db.select().from(users).where(eq(users.phone, body.phone));
     const passwordOk = await verifyPassword(user?.passwordHash ?? (await dummyHash), body.password);
-    if (!user || !passwordOk || !user.active) throw invalidCredentials();
+    // An owner linked to the urjaai SSO has no usable password and signs in only through it.
+    if (!user || !passwordOk || !user.active || user.ssoUsername !== null) throw invalidCredentials();
 
     if (user.totpEnabled && user.totpSecret) {
       if (!body.totp) throw new DomainError('TOTP_REQUIRED', 401, 'Enter the code from your authenticator app');
@@ -63,20 +65,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
 
     limiter.release(limitKey);
-    const refresh = newRefreshToken();
-    await app.db.insert(sessions).values({
-      id: refresh.sessionId,
-      userId: user.id,
-      refreshHash: await hashRefreshSecret(refresh.secret),
-      device: body.device,
-      ip: req.ip,
-      expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-    });
-    return {
-      accessToken: await signAccessToken(app.config.JWT_SECRET, { sub: user.id, role: user.role, sid: refresh.sessionId }),
-      refreshToken: refresh.token,
-      user: { ...publicUser(user), projectIds: await projectIdsOf(app.db, user.id) },
-    };
+    return startSession(app, user, { device: body.device, ip: req.ip });
   });
 
   /** Rotates the refresh token. Presenting a superseded token revokes the session. */
@@ -139,13 +128,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   /** Stores a new pending secret; it takes effect only after /totp/enable. */
   app.post('/api/auth/totp/setup', { preHandler: app.authenticate }, async (req) => {
     const [user] = await app.db.select().from(users).where(eq(users.id, req.user.id));
+    if (user!.ssoUsername !== null) throw ssoAccount();
     if (user!.totpEnabled) {
       throw new DomainError('TOTP_ALREADY_ENABLED', 409, 'Two-factor authentication is already on');
     }
-    const { secret, otpauthUrl } = newTotpSecret(user!.phone);
+    const { secret, otpauthUrl } = newTotpSecret(user!.phone ?? user!.name);
     await app.db.update(users).set({ totpSecret: secret }).where(eq(users.id, user!.id));
     return { secret, otpauthUrl };
   });
 
   await app.register(accountRoutes);
+  await app.register(ssoRoutes);
 }

@@ -34,4 +34,13 @@ describe('loadConfig', () => {
   it('rejects a short JWT_SECRET', () => {
     expect(() => loadConfig({ ...base, JWT_SECRET: 'short' })).toThrow(/at least 32/);
   });
+
+  it('leaves SSO off when its variables are unset or empty, and rejects a short SSO_PROXY_SECRET', () => {
+    const off = loadConfig({ ...base, SSO_OWNER_USERNAME: '', SSO_PROXY_SECRET: '' });
+    expect(off.SSO_OWNER_USERNAME).toBeUndefined();
+    expect(off.SSO_PROXY_SECRET).toBeUndefined();
+    const on = loadConfig({ ...base, SSO_OWNER_USERNAME: 'gagan', SSO_PROXY_SECRET: 's'.repeat(32) });
+    expect(on).toMatchObject({ SSO_OWNER_USERNAME: 'gagan', SSO_PROXY_SECRET: 's'.repeat(32) });
+    expect(() => loadConfig({ ...base, SSO_PROXY_SECRET: 'short' })).toThrow(/at least 32/);
+  });
 });

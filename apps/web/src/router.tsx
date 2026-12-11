@@ -25,6 +25,7 @@ import { validateSearch as validateReportSearch } from './routes/reports/params'
 import { ReportsPage } from './routes/reports/ReportsPage';
 import { PlaceholderPage } from './routes/placeholder';
 import { SettingsPage } from './routes/settings';
+import { SsoPage } from './routes/sso';
 import { UsersPage } from './routes/users';
 import { VoucherDetailPage } from './routes/vouchers/VoucherDetailPage';
 import { VouchersPage } from './routes/vouchers/VouchersPage';
@@ -39,6 +40,9 @@ const loginRoute = createRoute({
   },
   component: LoginPage,
 });
+
+/** Where the owner's urjaai SSO sign-in lands (/sso#code=...); open to anyone. */
+const ssoRoute = createRoute({ getParentRoute: () => rootRoute, path: '/sso', component: SsoPage });
 
 /** Everything behind sign-in. */
 const appRoute = createRoute({
@@ -170,6 +174,7 @@ const balancesRoute = createRoute({ getParentRoute: () => appRoute, path: '/labo
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  ssoRoute,
   appRoute.addChildren([
     dashboardRoute,
     accountRoute,

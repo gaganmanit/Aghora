@@ -136,4 +136,15 @@ describe('My account', () => {
     await waitFor(() => expect(disable).toEqual({ code: '654321', password: 'pw-pw-pw-pw' }));
     expect(await screen.findByText('Off')).toBeTruthy();
   });
+
+  it('shows "You sign in with urjaai SSO" instead of the password and two-step sections for an SSO owner', async () => {
+    serveMe('owner');
+    server.use(http.get('/api/me', () => HttpResponse.json({ ...user('owner'), phone: null, ssoUsername: 'gagan' })));
+    renderApp('/account');
+    expect(await screen.findByText(/You sign in with urjaai SSO/)).toBeTruthy();
+    expect(screen.getByText('gagan')).toBeTruthy();
+    expect(screen.queryByText('Change password')).toBeNull();
+    expect(screen.queryByText('Two-step sign-in')).toBeNull();
+    expect(screen.queryByLabelText('Current password')).toBeNull();
+  });
 });

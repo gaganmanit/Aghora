@@ -3,7 +3,10 @@
 export interface SessionUser {
   id: string;
   name: string;
-  phone: string;
+  /** Null for an owner who signs in through the urjaai SSO. */
+  phone: string | null;
+  /** Set when the user signs in through the urjaai SSO: no ERP password or authenticator code. */
+  ssoUsername: string | null;
   email: string | null;
   role: 'owner' | 'manager' | 'accountant' | 'supervisor';
   active: boolean;
@@ -219,6 +222,22 @@ export async function login(input: { phone: string; password: string; totp?: str
     method: 'POST',
     anonymous: true,
     body: { ...input, totp: input.totp || undefined, device: deviceName() },
+  });
+  setTokens({ accessToken: res.accessToken, refreshToken: res.refreshToken });
+}
+
+/** Whether the owner can sign in through the urjaai SSO (the login page shows the link only then). */
+export async function fetchSsoEnabled(): Promise<boolean> {
+  const res = await api<{ enabled: boolean }>('/api/auth/sso/enabled', { anonymous: true });
+  return res.enabled === true;
+}
+
+/** Swaps the single-use code from the SSO redirect (/sso#code=...) for a session. */
+export async function exchangeSsoCode(code: string): Promise<void> {
+  const res = await api<Tokens & { user: SessionUser }>('/api/auth/sso/exchange', {
+    method: 'POST',
+    anonymous: true,
+    body: { code },
   });
   setTokens({ accessToken: res.accessToken, refreshToken: res.refreshToken });
 }

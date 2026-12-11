@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
@@ -44,6 +45,55 @@ export async function createOwner(
   } catch (err) {
     if (isUniqueViolation(err, 'users_phone_unique')) {
       throw new DomainError('PHONE_TAKEN', 409, `A user with the phone ${phone} already exists`);
+    }
+    throw err;
+  }
+}
+
+const linkSsoOwnerInput = z.object({
+  ssoUsername: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9._@-]{1,100}$/, 'SSO username: 1 to 100 letters, digits or . _ @ -'),
+  name: z.string().trim().min(1, 'Name is required').max(100),
+});
+
+/**
+ * Links an owner to the urjaai SSO, idempotently: if a user with that sso_username exists it is
+ * reported, otherwise an active owner is created with no phone and an unusable password (the
+ * argon2 hash of 32 random bytes nobody knows), who can sign in only through GET /api/auth/sso.
+ */
+export async function linkSsoOwner(
+  db: Db,
+  input: { ssoUsername: string; name: string },
+): Promise<{ id: string; name: string; active: boolean; created: boolean }> {
+  const { ssoUsername, name } = linkSsoOwnerInput.parse(input);
+  const existing = async () => {
+    const [u] = await db.select().from(users).where(eq(users.ssoUsername, ssoUsername));
+    if (u && u.role !== 'owner') {
+      throw new DomainError('SSO_TAKEN', 409, `SSO user ${ssoUsername} is linked to a ${u.role}, not an owner`);
+    }
+    return u && { id: u.id, name: u.name, active: u.active, created: false };
+  };
+  const found = await existing();
+  if (found) return found;
+
+  const passwordHash = await hashPassword(randomBytes(32).toString('base64url'));
+  try {
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(users)
+        .values({ name, phone: null, ssoUsername, passwordHash, role: 'owner' })
+        .returning();
+      const user = publicUser(row!);
+      await writeAudit(tx, { ...SYSTEM, action: 'create', entity: 'users', entityId: user.id, after: user });
+      return { id: user.id, name: user.name, active: user.active, created: true };
+    });
+  } catch (err) {
+    // Run twice at once: the other run created it.
+    if (isUniqueViolation(err, 'users_sso_username_unique')) {
+      const raced = await existing();
+      if (raced) return raced;
     }
     throw err;
   }

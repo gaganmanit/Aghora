@@ -6,7 +6,7 @@ import { auditLog } from '../db/schema/documents.js';
 import { sessions, users } from '../db/schema/identity.js';
 import { seed } from '../db/seed.js';
 import { createTestDb } from '../test/helpers.js';
-import { createOwner, resetPassword, resetTotp, revokeAllSessions } from './commands.js';
+import { createOwner, linkSsoOwner, resetPassword, resetTotp, revokeAllSessions } from './commands.js';
 
 let t: Awaited<ReturnType<typeof createTestDb>>;
 let db: Db;
@@ -79,7 +79,7 @@ describe('resetPassword and resetTotp', () => {
 
   async function phoneOf(id: string) {
     const [u] = await db.select().from(users).where(eq(users.id, id));
-    return u!.phone;
+    return u!.phone!;
   }
 
   it('resetPassword sets the new password, revokes every session and audits as system', async () => {
@@ -157,5 +157,51 @@ describe('revokeAllSessions', () => {
 
   it('reports zero when nobody is signed in', async () => {
     expect(await revokeAllSessions(db)).toEqual({ revoked: 0 });
+  });
+});
+
+describe('linkSsoOwner', () => {
+  it('creates an active owner with no phone and an unusable password, audited as system', async () => {
+    const out = await linkSsoOwner(db, { ssoUsername: 'gagan', name: 'Gaggan Sharma' });
+    expect(out).toMatchObject({ name: 'Gaggan Sharma', active: true, created: true });
+    const [u] = await db.select().from(users).where(eq(users.ssoUsername, 'gagan'));
+    expect(u).toMatchObject({ id: out.id, role: 'owner', phone: null, active: true, totpEnabled: false });
+    expect(u!.passwordHash).toMatch(/^\$argon2id\$/);
+    expect(await verifyPassword(u!.passwordHash, '')).toBe(false);
+    const audit = await auditFor(out.id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actorId: null, role: 'system', action: 'create', entity: 'users', device: 'cli' });
+    expect(audit[0]!.after).toMatchObject({ ssoUsername: 'gagan', phone: null, role: 'owner' });
+  });
+
+  it('is idempotent: a second run reports the existing owner and changes nothing', async () => {
+    const before = await db.select().from(users);
+    const out = await linkSsoOwner(db, { ssoUsername: 'gagan', name: 'Someone Else' });
+    expect(out).toMatchObject({ name: 'Gaggan Sharma', created: false });
+    expect(await db.select().from(users)).toEqual(before);
+    expect(await auditFor(out.id)).toHaveLength(1);
+  });
+
+  it('two runs at once still create one owner', async () => {
+    const [a, b] = await Promise.all([
+      linkSsoOwner(db, { ssoUsername: 'twice', name: 'Twice' }),
+      linkSsoOwner(db, { ssoUsername: 'twice', name: 'Twice' }),
+    ]);
+    expect(a.id).toBe(b.id);
+    expect([a.created, b.created].sort()).toEqual([false, true]);
+  });
+
+  it('refuses an SSO username linked to a non-owner and validates input', async () => {
+    const id = (await linkSsoOwner(db, { ssoUsername: 'demoted', name: 'Demoted' })).id;
+    await db.update(users).set({ role: 'manager' }).where(eq(users.id, id));
+    await expect(linkSsoOwner(db, { ssoUsername: 'demoted', name: 'X' })).rejects.toMatchObject({ code: 'SSO_TAKEN' });
+    await expect(linkSsoOwner(db, { ssoUsername: 'bad name', name: 'X' })).rejects.toThrow(/SSO username/);
+    await expect(linkSsoOwner(db, { ssoUsername: 'ok', name: ' ' })).rejects.toThrow(/Name/);
+  });
+
+  it('the database refuses a user with neither a phone nor an SSO username', async () => {
+    await expect(
+      db.insert(users).values({ name: 'Nobody', passwordHash: 'x', role: 'manager' }),
+    ).rejects.toMatchObject({ cause: { constraint: 'users_sign_in_check' } });
   });
 });

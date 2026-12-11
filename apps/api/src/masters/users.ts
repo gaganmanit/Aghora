@@ -17,6 +17,8 @@ export function publicUser(u: UserRow) {
     id: u.id,
     name: u.name,
     phone: u.phone,
+    /** Set for an owner who signs in through the urjaai SSO (no ERP password). */
+    ssoUsername: u.ssoUsername,
     email: u.email,
     role: u.role,
     active: u.active,

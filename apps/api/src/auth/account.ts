@@ -20,6 +20,9 @@ const totpEnableBody = z.object({
 const totpDisableBody = totpEnableBody;
 
 const wrongPassword = () => new DomainError('INVALID_CREDENTIALS', 401, 'Your password is not correct');
+/** The caller is an owner who signs in through the urjaai SSO: no ERP password or TOTP to manage. */
+export const ssoAccount = () =>
+  new DomainError('SSO_ACCOUNT', 409, 'You sign in with urjaai SSO; this account has no ERP password or authenticator code');
 const alreadyOn = () => new DomainError('TOTP_ALREADY_ENABLED', 409, 'Two-factor authentication is already on');
 
 /**
@@ -45,8 +48,14 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
    * Runs `fn` after the password check. Only a wrong password or a wrong TOTP code keeps the
    * attempt slot; any other failure (state or session problems) gives it back.
    */
-  async function guarded<T>(userId: string, hash: string, password: string, fn: () => Promise<T>): Promise<T> {
-    await checkPassword(userId, hash, password);
+  async function guarded<T>(
+    user: { id: string; passwordHash: string; ssoUsername: string | null },
+    password: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (user.ssoUsername !== null) throw ssoAccount();
+    const userId = user.id;
+    await checkPassword(userId, user.passwordHash, password);
     try {
       const out = await fn();
       limiter.release(userId);
@@ -66,7 +75,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/password', { preHandler: app.authenticate }, async (req, reply) => {
     const body = passwordBody.parse(req.body);
     const [user] = await app.db.select().from(users).where(eq(users.id, req.user.id));
-    const revoked = await guarded(user!.id, user!.passwordHash, body.currentPassword, async () => {
+    const revoked = await guarded(user!, body.currentPassword, async () => {
       const [own] = await app.db.select().from(sessions).where(eq(sessions.id, req.user.sessionId));
       if (!own || own.userId !== user!.id || own.revokedAt || own.expiresAt.getTime() <= Date.now()) {
         throw new DomainError('SESSION_REVOKED', 401, 'Session has been revoked; sign in again');
@@ -95,7 +104,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/totp/enable', { preHandler: app.authenticate }, async (req) => {
     const { code, password } = totpEnableBody.parse(req.body);
     const [user] = await app.db.select().from(users).where(eq(users.id, req.user.id));
-    return guarded(user!.id, user!.passwordHash, password, async () => {
+    return guarded(user!, password, async () => {
       if (user!.totpEnabled) throw alreadyOn();
       if (!user!.totpSecret) throw new DomainError('TOTP_NOT_SET_UP', 409, 'Run TOTP setup first');
       if (!verifyTotp(user!.totpSecret, code)) {
@@ -121,7 +130,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/totp/disable', { preHandler: app.authenticate }, async (req) => {
     const { code, password } = totpDisableBody.parse(req.body);
     const [user] = await app.db.select().from(users).where(eq(users.id, req.user.id));
-    return guarded(user!.id, user!.passwordHash, password, async () => {
+    return guarded(user!, password, async () => {
       if (!user!.totpEnabled || !user!.totpSecret) {
         throw new DomainError('TOTP_NOT_ENABLED', 409, 'Two-factor authentication is not on');
       }

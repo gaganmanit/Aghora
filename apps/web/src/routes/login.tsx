@@ -1,7 +1,7 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
-import { ApiError, login } from '../api';
+import { ApiError, fetchSsoEnabled, login } from '../api';
 
 const field = 'mt-1 block min-h-11 w-full rounded-lg border-2 border-slate-600 bg-white px-3 text-base';
 
@@ -14,6 +14,10 @@ export function LoginPage() {
   const [needTotp, setNeedTotp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // GET /api/auth/sso redirects back here with ?sso=failed when the SSO sign-in is refused.
+  const ssoFailed = useRouterState({ select: (s) => (s.location.search as { sso?: unknown }).sso === 'failed' });
+  // Any error (offline, older server) just hides the SSO link.
+  const ssoEnabled = useQuery({ queryKey: ['sso-enabled'], queryFn: fetchSsoEnabled, retry: false, staleTime: 5 * 60_000 }).data === true;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -43,6 +47,12 @@ export function LoginPage() {
         <h1 className="mb-1 text-2xl font-bold">Aghora Buildcon</h1>
         <p className="mb-6 text-slate-700">Sign in to continue</p>
 
+        {ssoFailed && (
+          <p role="alert" className="mb-4 rounded-lg border-2 border-red-700 bg-red-50 p-3 font-medium text-red-900">
+            SSO sign-in failed. Staff sign in with phone and password.
+          </p>
+        )}
+
         <label className="mb-4 block font-medium">
           Phone number
           <input className={field} type="tel" inputMode="tel" autoComplete="username" required value={phone}
@@ -71,6 +81,14 @@ export function LoginPage() {
           className="min-h-11 w-full rounded-lg bg-slate-900 px-4 text-base font-semibold text-white disabled:opacity-60">
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+
+        {ssoEnabled && (
+          // A full page load, not a router link: nginx sends it to the SSO and on to the API.
+          <a href="/api/auth/sso"
+            className="mt-4 flex min-h-11 w-full items-center justify-center rounded-lg border-2 border-slate-900 px-4 text-base font-semibold text-slate-900">
+            Owner: sign in with urjaai SSO
+          </a>
+        )}
       </form>
     </main>
   );

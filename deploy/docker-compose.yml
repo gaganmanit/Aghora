@@ -53,6 +53,9 @@ services:
       FILES_DIR: /data/files
       SEED_OWNER_PHONE: ${SEED_OWNER_PHONE:-}
       SEED_OWNER_PASSWORD: ${SEED_OWNER_PASSWORD:-}
+      # Owner sign-in through the urjaai SSO: off unless both are set (RUNBOOK.md).
+      SSO_OWNER_USERNAME: ${SSO_OWNER_USERNAME:-}
+      SSO_PROXY_SECRET: ${SSO_PROXY_SECRET:-}
       # Caddy is the only client and it overwrites X-Forwarded-For, so trusting it is safe.
       TRUST_PROXY: ${TRUST_PROXY:-true}
       LOG_LEVEL: ${LOG_LEVEL:-info}

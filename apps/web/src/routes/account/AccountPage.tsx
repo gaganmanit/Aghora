@@ -8,12 +8,32 @@ import { FormField } from '../../components/FormField';
 import { btnPrimary, btnSecondary, inputClass } from '../../components/ui';
 
 export function AccountPage() {
+  const me = useMe().data;
   return (
     <div className="mx-auto max-w-xl space-y-8">
       <h1 className="text-2xl font-bold">My account</h1>
-      <TwoStepCard />
-      <PasswordCard />
+      {me?.ssoUsername ? (
+        <SsoCard username={me.ssoUsername} />
+      ) : (
+        <>
+          <TwoStepCard />
+          <PasswordCard />
+        </>
+      )}
     </div>
+  );
+}
+
+/** An owner linked to the urjaai SSO has no ERP password or authenticator code to manage. */
+function SsoCard({ username }: { username: string }) {
+  return (
+    <section aria-labelledby="sign-in-title" className="space-y-2 rounded-xl border border-slate-300 bg-white p-5">
+      <h2 id="sign-in-title" className="text-lg font-semibold">Sign-in</h2>
+      <p>
+        You sign in with urjaai SSO (as <strong>{username}</strong>). Your password and two-step sign-in are
+        managed there, not in this app.
+      </p>
+    </section>
   );
 }
 

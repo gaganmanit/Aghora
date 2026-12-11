@@ -14,6 +14,9 @@ export function parseTrustProxy(raw: string): TrustProxy {
     .filter(Boolean);
 }
 
+/** An unset or empty variable is undefined (docker compose passes `${VAR:-}` as ""). */
+const blankIsUnset = (v: unknown) => (v === '' ? undefined : v);
+
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
   TEST_DATABASE_URL: z.string().min(1).optional(),
@@ -29,6 +32,16 @@ const schema = z.object({
   LOG_LEVEL: z.preprocess(
     (v) => (v === '' ? undefined : v),
     z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
+  ),
+  /**
+   * Owner sign-in through the urjaai SSO (GET /api/auth/sso), off unless BOTH are set:
+   * the SSO username allowed in (X-SSO-User, e.g. "gagan") and the secret the nginx vhost
+   * sends as X-SSO-Secret on that one location.
+   */
+  SSO_OWNER_USERNAME: z.preprocess(blankIsUnset, z.string().trim().min(1).max(100).optional()),
+  SSO_PROXY_SECRET: z.preprocess(
+    blankIsUnset,
+    z.string().min(32, 'SSO_PROXY_SECRET must be at least 32 characters').optional(),
   ),
 });
 

@@ -15,6 +15,8 @@ const NO_USERS_WARNING = [
   '  Create the first owner on the server with:',
   '    docker compose exec api npm run -s create-owner -- <phone> "<name>"',
   '  (or set SEED_OWNER_PHONE and SEED_OWNER_PASSWORD and restart the api).',
+  '  For an owner who signs in through the urjaai SSO instead:',
+  '    docker compose exec api npm run -s link-sso-owner -- --sso <username> --name "<name>"',
   '************************************************************************',
   '',
 ].join('\n');

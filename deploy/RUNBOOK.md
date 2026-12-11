@@ -117,6 +117,9 @@ Use this when the server already runs nginx on ports 80 and 443 for other sites.
    sudo mkdir -p /var/www/certbot
    ```
 
+   The vhost includes the urjaai SSO's snippets from `/etc/nginx/sso/` (see [Owner sign-in through the urjaai SSO](#owner-sign-in-through-the-urjaai-sso) below). Until you set that up, leave `CHANGE_ME_SSO_PROXY_SECRET` as it is: the API has SSO turned off and answers 404 there. On a server without the SSO, install it without that part instead:
+   `sed '/# SSO begin/,/# SSO end/d' deploy/nginx/erp.urjaai.in.conf | sudo tee /etc/nginx/conf.d/erp.urjaai.in.conf`
+
 4. **Certificate.** First check how the other vhosts get theirs: `grep -rn ssl_certificate /etc/nginx/conf.d/`. If they use a wildcard certificate for `*.urjaai.in`, put those two paths into `ssl_certificate` and `ssl_certificate_key` in the new vhost and skip to step 5. Otherwise issue one with certbot. The vhost has no certificate yet, so for the first run comment out the whole `listen 443` server block (or use the nginx plugin, which edits for you), then:
 
    ```sh
@@ -144,6 +147,43 @@ Use this when the server already runs nginx on ports 80 and 443 for other sites.
 Real client IPs: nginx sends the client address in `X-Forwarded-For` (overwriting anything the client sent), Caddy trusts it because nginx arrives from the docker bridge (`TRUSTED_PROXIES` in `deploy/docker-compose.nginx.yml`), and the api's sign-in rate limiter then counts each user separately. If every user seems to share one IP in `audit_log`, the vhost's `proxy_set_header X-Forwarded-For` line or `TRUSTED_PROXIES` is wrong.
 
 Backups: `deploy/backup.sh` and `deploy/restore.sh` only use the postgres and api containers, which the override does not change, so they work as written in both modes and need no extra option.
+
+### Owner sign-in through the urjaai SSO
+
+The owner signs in with his urjaai SSO account (the one every `*.urjaai.in` app uses) instead of an ERP phone and password. Staff (manager, accountant, supervisor) keep phone + password (+ authenticator). The sign-in page then shows **Owner: sign in with urjaai SSO**.
+
+How it works: the vhost protects only `location = /api/auth/sso` with the SSO (`protect-owner.inc`). There nginx asks the SSO who is signed in and passes `X-SSO-User` and `X-SSO-Role`, plus `X-SSO-Secret`, a secret only nginx and the api know. The api signs in the owner only if the secret matches `SSO_PROXY_SECRET`, the role is `owner` and the user is `SSO_OWNER_USERNAME`. **Every other location blanks those three headers (`proxy_set_header X-SSO-User "";` and so on); that blanking, together with the secret, is what stops anyone from forging them.** The SSO cookie goes to every `*.urjaai.in` site, so never remove those lines or add another location without them.
+
+1. **Generate the secret and set the owner's SSO username** in `deploy/.env`:
+
+   ```sh
+   openssl rand -hex 32        # paste as SSO_PROXY_SECRET
+   ```
+
+   ```
+   SSO_OWNER_USERNAME=gagan
+   SSO_PROXY_SECRET=<the 64 hex characters>
+   ```
+
+2. **Put the same secret in the vhost**, replacing `CHANGE_ME_SSO_PROXY_SECRET` in `/etc/nginx/conf.d/erp.urjaai.in.conf`, then check and reload nginx:
+
+   ```sh
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+
+   The vhost file now holds a secret: keep it readable by root only (`sudo chmod 600 /etc/nginx/conf.d/erp.urjaai.in.conf`) and do not copy it back into git.
+
+3. **Restart the api** so it reads the new settings: `dc up -d api` (a plain `dc restart` does not reread `deploy/.env`).
+
+4. **Link the owner** (creates an owner with no phone and no usable password; running it again changes nothing):
+
+   ```sh
+   dc exec api npm run -s link-sso-owner -- --sso gagan --name "Gaggan <surname>"
+   ```
+
+5. **Check.** `curl -s https://erp.urjaai.in/api/auth/sso/enabled` answers `{"enabled":true}`. Open https://erp.urjaai.in/login and press **Owner: sign in with urjaai SSO**: you land on the dashboard as the owner. If you come back to the sign-in page with "SSO sign-in failed", `dc logs api | grep "SSO sign-in refused"` says why (wrong secret, not an owner, a different SSO user, or the owner is not linked or is inactive).
+
+Turning it off: empty `SSO_OWNER_USERNAME` or `SSO_PROXY_SECRET` and `dc up -d api`. To change the secret, change it in both `deploy/.env` and the vhost, reload nginx, then `dc up -d api`. The owner's ERP sessions are ordinary sessions: **Users -> Revoke sessions** and `revoke-all-sessions` end them as usual, and an SSO owner cannot use a password (password sign-in, My account's password and authenticator sections are not available to them).
 
 ## Everyday commands
 
@@ -178,6 +218,7 @@ Users may need to reload the app once to get the new version.
 - A supervisor sees only the projects you assign: **Users → Projects** on their row.
 - To remove someone, press **Deactivate** on their row. Their sessions end at once. Users are never deleted, so the history stays complete.
 - Another owner can also be added from the server: `dc exec api npm run -s create-owner -- <phone> "<name>"`.
+- An owner who signs in through the urjaai SSO (no phone, no ERP password) is added with `link-sso-owner`: see [Owner sign-in through the urjaai SSO](#owner-sign-in-through-the-urjaai-sso).
 
 ## Lost phone or forgotten password
 

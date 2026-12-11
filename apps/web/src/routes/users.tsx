@@ -16,7 +16,8 @@ import type { Project } from './masters/types';
 interface UserRow {
   id: string;
   name: string;
-  phone: string;
+  phone: string | null;
+  ssoUsername: string | null;
   email: string | null;
   role: (typeof ROLES)[number];
   active: boolean;
@@ -127,7 +128,7 @@ export function UsersPage() {
 
   const columns: Column<UserRow>[] = [
     { header: 'Name', cell: (u) => u.name },
-    { header: 'Phone', cell: (u) => u.phone },
+    { header: 'Phone', cell: (u) => u.phone ?? (u.ssoUsername ? `urjaai SSO (${u.ssoUsername})` : '') },
     { header: 'Role', cell: (u) => <span className="capitalize">{u.role}</span> },
     { header: 'Projects', numeric: true, cell: (u) => (u.role === 'supervisor' ? u.projectIds.length : 'All') },
     { header: 'Status', cell: (u) => <StatusBadge status={u.active ? 'active' : 'inactive'} /> },

@@ -4,11 +4,12 @@
  *   docker compose exec api npm run -s reset-password -- <phone>
  *   docker compose exec api npm run -s reset-totp -- <phone>
  *   docker compose exec api npm run -s revoke-all-sessions
+ *   docker compose exec api npm run -s link-sso-owner -- --sso <username> --name "<full name>"
  * The password comes from AGHORA_PASSWORD if set, else a hidden prompt (asked twice), else
  * the first line of stdin when stdin is not a terminal.
  */
 import { ZodError } from 'zod';
-import { createOwner, resetPassword, resetTotp, revokeAllSessions } from './admin/commands.js';
+import { createOwner, linkSsoOwner, resetPassword, resetTotp, revokeAllSessions } from './admin/commands.js';
 import { closeDb, createDb, type Db } from './db/client.js';
 import { DomainError } from './errors.js';
 
@@ -17,6 +18,9 @@ const USAGE = `Usage:
   reset-password <phone>        set a new password (asks for it); signs the user out, and any already-open screen stops working within 15 minutes
   reset-totp <phone>            turn off the authenticator code (lost phone); signs the user out, and any already-open screen stops working within 15 minutes
   revoke-all-sessions           sign every user out (after changing JWT_SECRET, or a suspected break-in)
+  link-sso-owner --sso <username> --name <name>
+                                add an owner who signs in only through the urjaai SSO (no phone, no
+                                password); does nothing if that SSO user is already linked
 
 The password is read from AGHORA_PASSWORD if set, otherwise asked for.`;
 
@@ -68,6 +72,18 @@ async function readPassword(): Promise<string> {
   return first;
 }
 
+/** Parses `--flag value` pairs; anything else is a usage error. */
+function flags(args: string[], allowed: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (let i = 0; i < args.length; i += 2) {
+    const key = args[i]!.replace(/^--/, '');
+    const value = args[i + 1];
+    if (!args[i]!.startsWith('--') || !allowed.includes(key) || value === undefined) throw new UsageError();
+    out[key] = value;
+  }
+  return out;
+}
+
 async function run(db: Db, command: string | undefined, args: string[]): Promise<string> {
   switch (command) {
     case 'create-owner': {
@@ -93,6 +109,13 @@ async function run(db: Db, command: string | undefined, args: string[]): Promise
       if (args.length > 0) throw new UsageError();
       const { revoked } = await revokeAllSessions(db);
       return `${revoked} session(s) signed out. Everyone must sign in again; app tabs already open stop working within 15 minutes, at once if JWT_SECRET was changed.`;
+    }
+    case 'link-sso-owner': {
+      const { sso, name } = flags(args, ['sso', 'name']);
+      if (!sso || !name) throw new UsageError();
+      const u = await linkSsoOwner(db, { ssoUsername: sso, name });
+      if (u.created) return `Owner ${u.name} created, id ${u.id}, linked to SSO user ${sso}. They sign in with "Owner: sign in with urjaai SSO" on the sign-in page.`;
+      return `SSO user ${sso} is already linked to owner ${u.name}, id ${u.id}${u.active ? '' : ' (INACTIVE: activate them in Users)'}. Nothing changed.`;
     }
     default:
       throw new UsageError();

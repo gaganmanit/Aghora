@@ -67,7 +67,7 @@ export const PROJECT: Project = {
 };
 
 export function user(role: SessionUser['role'], id = uuid()): SessionUser {
-  return { id, name: `${role} user`, phone: '9999999999', email: null, role, active: true, totpEnabled: false, projectIds: [] };
+  return { id, name: `${role} user`, phone: '9999999999', ssoUsername: null, email: null, role, active: true, totpEnabled: false, projectIds: [] };
 }
 
 export const newId = uuid;
