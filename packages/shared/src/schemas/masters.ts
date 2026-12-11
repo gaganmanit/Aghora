@@ -1,0 +1,124 @@
+import { z } from "zod";
+
+export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+export const PROJECT_TYPES = ["turnkey", "development"] as const;
+export const PROJECT_STATUSES = ["active", "closed"] as const;
+export const PARTY_TYPES = ["client", "vendor", "contractor", "labour", "partner"] as const;
+export type PartyType = (typeof PARTY_TYPES)[number];
+
+const upper = (v: unknown) => (typeof v === "string" ? v.trim().toUpperCase() : v);
+const stateCode = z.string().regex(/^[0-9]{2}$/, "State code must be 2 digits");
+const text = (max: number) => z.string().trim().min(1).max(max);
+
+export const gstinSchema = z.preprocess(upper, z.string().regex(GSTIN_RE, "Invalid GSTIN"));
+export const panSchema = z.preprocess(upper, z.string().regex(PAN_RE, "Invalid PAN"));
+
+export const bankSchema = z
+  .object({
+    accountName: text(100).optional(),
+    accountNo: text(30),
+    ifsc: z.preprocess(upper, z.string().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "Invalid IFSC")),
+    bankName: text(100).optional(),
+  })
+  .strict();
+
+const partyFields = {
+  name: text(150),
+  gstin: gstinSchema.nullish(),
+  pan: panSchema.nullish(),
+  stateCode: stateCode.nullish(),
+  phone: z.string().trim().regex(/^\+?\d{10,15}$/, "Phone must be 10 to 15 digits").nullish(),
+  address: text(500).nullish(),
+  bank: bankSchema.nullish(),
+  trade: text(80).nullish(),
+  dailyRatePaise: z.number().int().nullish(),
+  profitShareBps: z.number().int().min(0).max(10000).nullish(),
+  active: z.boolean().optional(),
+};
+
+/**
+ * Cross-field rules shared by create and (merged) patch. Also derives `stateCode`
+ * from the GSTIN when only the GSTIN is given.
+ */
+function partyRules<T extends { type: PartyType; gstin?: string | null; stateCode?: string | null; dailyRatePaise?: number | null; profitShareBps?: number | null }>(
+  p: T,
+  ctx: z.RefinementCtx,
+): void {
+  if (p.gstin && p.stateCode && p.gstin.slice(0, 2) !== p.stateCode) {
+    ctx.addIssue({ code: "custom", path: ["gstin"], message: "GSTIN state does not match state code" });
+  }
+  if (p.type === "labour" && !(p.dailyRatePaise != null && p.dailyRatePaise > 0)) {
+    ctx.addIssue({ code: "custom", path: ["dailyRatePaise"], message: "Labour needs a daily rate above zero" });
+  }
+  if (p.type === "partner" && p.profitShareBps == null) {
+    ctx.addIssue({ code: "custom", path: ["profitShareBps"], message: "Partner needs a profit share" });
+  }
+}
+
+function deriveState<T extends { gstin?: string | null; stateCode?: string | null }>(p: T): T {
+  return p.gstin && !p.stateCode ? { ...p, stateCode: p.gstin.slice(0, 2) } : p;
+}
+
+export const partyCreateSchema = z
+  .object({ type: z.enum(PARTY_TYPES), ...partyFields })
+  .strict()
+  .superRefine(partyRules)
+  .transform(deriveState);
+export type PartyCreate = z.infer<typeof partyCreateSchema>;
+
+/** Patch fields only; the server merges them onto the stored party and re-validates with partyCreateSchema. Type cannot change. */
+export const partyPatchSchema = z
+  .object(partyFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type PartyPatch = z.infer<typeof partyPatchSchema>;
+
+const geofence = {
+  geofenceLat: z.number().min(-90).max(90).nullish(),
+  geofenceLng: z.number().min(-180).max(180).nullish(),
+  geofenceRadiusM: z.number().int().min(1).max(100000).nullish(),
+};
+
+export function geofenceRule(
+  p: { geofenceLat?: number | null; geofenceLng?: number | null; geofenceRadiusM?: number | null },
+  ctx: z.RefinementCtx,
+): void {
+  const n = [p.geofenceLat, p.geofenceLng, p.geofenceRadiusM].filter((v) => v != null).length;
+  if (n !== 0 && n !== 3) {
+    ctx.addIssue({ code: "custom", path: ["geofenceLat"], message: "Give latitude, longitude and radius together" });
+  }
+}
+
+const projectFields = {
+  code: text(30),
+  name: text(150),
+  type: z.enum(PROJECT_TYPES),
+  clientPartyId: z.string().uuid().nullish(),
+  siteAddress: text(500),
+  stateCode,
+  ...geofence,
+};
+
+export const projectCreateSchema = z.object(projectFields).strict().superRefine(geofenceRule);
+export type ProjectCreate = z.infer<typeof projectCreateSchema>;
+
+export const projectPatchSchema = z
+  .object({ ...projectFields, status: z.enum(PROJECT_STATUSES) })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type ProjectPatch = z.infer<typeof projectPatchSchema>;
+
+/** Editable settings (only the seeded keys) and the shape each value must have. */
+export const SETTING_SCHEMAS = {
+  "company.name": text(150),
+  "company.state_code": stateCode,
+  "company.gstin": gstinSchema.nullable(),
+  "gst.rates": z.array(z.number().int().min(0).max(10000)).min(1).max(30),
+  "approval.owner_self_approve": z.boolean(),
+  "labour.hours_per_day": z.number().positive().max(24),
+  "labour.ot_multiplier": z.number().min(1).max(10),
+} as const satisfies Record<string, z.ZodTypeAny>;
