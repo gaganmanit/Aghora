@@ -1,10 +1,11 @@
 import type { PartyType, VoucherType } from '@aghora/shared';
 import { useMemo } from 'react';
 import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
+import { formatINR } from '@aghora/shared';
+import { ArrowRight, BookOpen, Users } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { FormField } from '../../components/FormField';
 import { MoneyInput } from '../../components/MoneyInput';
-import { btnPrimary, inputClass } from '../../components/ui';
+import { Button, cn, Field as FormField, FormActions, FormSection, Input, LoadingState, Select, Textarea } from '../../components/ui';
 import { accountLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { cashBankAccounts, ProjectOptions, type Refs } from './fields';
@@ -39,7 +40,7 @@ export function VoucherForm({ type, voucher, onSaved }: { type: VoucherType; vou
   const projects = useProjects();
   const error = accounts.error ?? parties.error ?? projects.error;
   if (error) return <ErrorBanner error={error} />;
-  if (!accounts.data || !parties.data || !projects.data) return <p>Loading…</p>;
+  if (!accounts.data || !parties.data || !projects.data) return <LoadingState />;
   const refs = { accounts: accounts.data, parties: parties.data, projects: projects.data };
 
   if (type === 'payment' || type === 'receipt') {
@@ -129,36 +130,51 @@ function SimpleVoucherForm({
   });
 
   const isPayment = kind === 'payment';
+  const amountOk = typeof values.amountPaise === 'number' && values.amountPaise > 0;
+  const cash = accounts.find((a) => a.id === values.cashAccountId);
+  const preview =
+    target && cash && amountOk
+      ? buildSimpleLines(kind, values, target).map((l) => ({
+          account: accountLabel(accounts.find((a) => a.id === l.accountId) ?? target),
+          party: l.partyId ? parties.find((p) => p.id === l.partyId)?.name : undefined,
+          debit: l.debitPaise ?? 0,
+          credit: l.creditPaise ?? 0,
+        }))
+      : null;
   return (
-    <form onSubmit={onSubmit} noValidate className="space-y-4">
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
       <ErrorBanner error={save.error} />
-      <FormField label="Date" error={errors.date?.message}>
-        <input type="date" className={inputClass} aria-invalid={!!errors.date} {...register('date')} />
-      </FormField>
-      <FormField label={isPayment ? 'Paid from' : 'Received into'} error={errors.cashAccountId?.message}>
-        <select className={inputClass} aria-invalid={!!errors.cashAccountId} {...register('cashAccountId')}>
-          <option value="">Choose cash or bank</option>
-          {cashAccounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {accountLabel(a)}
-            </option>
-          ))}
-        </select>
-      </FormField>
-      <fieldset className="space-y-3 rounded-lg border border-slate-300 p-3">
-        <legend className="px-1 text-sm font-medium">{isPayment ? 'Paid to' : 'Received from'}</legend>
-        <div className="flex gap-4">
-          <label className="flex min-h-11 items-center gap-2">
-            <input type="radio" value="party" {...register('counter')} /> A party
-          </label>
-          <label className="flex min-h-11 items-center gap-2">
-            <input type="radio" value="account" {...register('counter')} /> {isPayment ? 'An expense or other account' : 'An income or other account'}
-          </label>
+      <FormSection title="Voucher details" description={isPayment ? 'When and from where the money went out.' : 'When and where the money came in.'}>
+        <FormField label="Date" error={errors.date?.message}>
+          <Input type="date" aria-invalid={!!errors.date} {...register('date')} />
+        </FormField>
+        <FormField label={isPayment ? 'Paid from' : 'Received into'} error={errors.cashAccountId?.message}>
+          <Select aria-invalid={!!errors.cashAccountId} {...register('cashAccountId')}>
+            <option value="">Choose cash or bank</option>
+            {cashAccounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {accountLabel(a)}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      </FormSection>
+
+      <FormSection title={isPayment ? 'Paid to' : 'Received from'} description="A party, or a ledger such as an expense or income account." columns={1}>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <ChoiceCard icon={Users} label="A party" hint={isPayment ? 'Supplier, contractor or labourer' : 'Client or partner'} {...register('counter')} value="party" />
+          <ChoiceCard
+            icon={BookOpen}
+            label={isPayment ? 'An expense or other account' : 'An income or other account'}
+            hint="Pick a ledger directly"
+            {...register('counter')}
+            value="account"
+          />
         </div>
         {values.counter === 'party' ? (
-          <>
+          <div className="space-y-3">
             <FormField label="Party" error={errors.partyId?.message}>
-              <select className={inputClass} aria-invalid={!!errors.partyId} {...register('partyId')}>
+              <Select aria-invalid={!!errors.partyId} {...register('partyId')}>
                 <option value="">Choose a party</option>
                 {partyTypes.map((t) => {
                   const group = counterparties.filter((p) => p.type === t);
@@ -172,51 +188,108 @@ function SimpleVoucherForm({
                     </optgroup>
                   );
                 })}
-              </select>
+              </Select>
             </FormField>
             {party && advanceApplies(kind, party.type) && (
-              <label className="flex min-h-11 items-center gap-2">
-                <input type="checkbox" {...register('advance')} /> {isPayment ? 'Advance (not against wages due)' : 'Advance (not against a bill)'}
+              <label className="flex min-h-11 items-center gap-2.5 text-sm text-slate-700 md:min-h-9">
+                <input type="checkbox" className="size-4 rounded" {...register('advance')} /> {isPayment ? 'Advance (not against wages due)' : 'Advance (not against a bill)'}
               </label>
             )}
-          </>
+          </div>
         ) : (
           <FormField label="Account" error={errors.accountId?.message}>
-            <select className={inputClass} aria-invalid={!!errors.accountId} {...register('accountId')}>
+            <Select aria-invalid={!!errors.accountId} {...register('accountId')}>
               <option value="">Choose an account</option>
               {ledgers.map((a) => (
                 <option key={a.id} value={a.id}>
                   {accountLabel(a)}
                 </option>
               ))}
-            </select>
+            </Select>
           </FormField>
         )}
-        {target && <p className="text-sm text-slate-700">Posts to {accountLabel(target)}</p>}
-      </fieldset>
-      <FormField
-        label="Project"
-        hint={target && needsProject(target) ? 'Required for project costs' : 'Optional'}
-        error={errors.projectId?.message}
-      >
-        <select className={inputClass} aria-invalid={!!errors.projectId} {...register('projectId')}>
-          <ProjectOptions projects={projects} />
-        </select>
-      </FormField>
-      <FormField label="Amount" error={errors.amountPaise?.message}>
-        <Controller
-          control={control}
-          name="amountPaise"
-          render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} />}
-        />
-      </FormField>
-      <FormField label="Narration" error={errors.narration?.message}>
-        <textarea className={inputClass} rows={2} aria-invalid={!!errors.narration} {...register('narration')} />
-      </FormField>
-      <button type="submit" className={btnPrimary} disabled={save.isPending}>
-        {save.isPending ? 'Saving…' : 'Save draft'}
-      </button>
+        {target && (
+          <p className="flex items-center gap-1.5 text-label text-slate-500">
+            <ArrowRight className="size-3.5" aria-hidden="true" />
+            Posts to {accountLabel(target)}
+          </p>
+        )}
+      </FormSection>
+
+      <FormSection title="Amount and narration">
+        <FormField label="Amount" error={errors.amountPaise?.message}>
+          <Controller
+            control={control}
+            name="amountPaise"
+            render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} className="font-medium" />}
+          />
+        </FormField>
+        <FormField label="Project" hint={target && needsProject(target) ? 'Required for project costs' : 'Optional'} error={errors.projectId?.message}>
+          <Select aria-invalid={!!errors.projectId} {...register('projectId')}>
+            <ProjectOptions projects={projects} />
+          </Select>
+        </FormField>
+        <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
+          <Textarea rows={2} placeholder="What was it for?" aria-invalid={!!errors.narration} {...register('narration')} />
+        </FormField>
+      </FormSection>
+
+      {preview && <PostingPreview lines={preview} />}
+
+      <FormActions>
+        <p className="mr-auto hidden text-label text-slate-500 sm:block">Saved as a draft. Attach the receipt and submit it from its page.</p>
+        <Button type="submit" loading={save.isPending}>
+          {save.isPending ? 'Saving…' : 'Save draft'}
+        </Button>
+      </FormActions>
     </form>
+  );
+}
+
+/** A radio option drawn as a card (icon, label, hint); the radio stays the real control. */
+function ChoiceCard({ icon: Icon, label, hint, ...input }: { icon: typeof Users; label: string; hint: string } & React.InputHTMLAttributes<HTMLInputElement> & { ref?: React.Ref<HTMLInputElement> }) {
+  return (
+    <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 transition-colors hover:border-slate-300 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50/50 has-[:checked]:ring-1 has-[:checked]:ring-blue-500 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-blue-500/20">
+      <input type="radio" className="size-4 shrink-0" {...input} />
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600">
+        <Icon className="size-4" aria-hidden="true" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-slate-900">{label}</span>
+        <span aria-hidden="true" className="block text-label text-slate-500">
+          {hint}
+        </span>
+      </span>
+    </label>
+  );
+}
+
+/** The double entry the form will save, as a small read-only table. */
+function PostingPreview({ lines }: { lines: { account: string; party?: string; debit: number; credit: number }[] }) {
+  return (
+    <section aria-label="Posting preview" className="overflow-hidden rounded-lg border border-slate-200">
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium tracking-wide text-slate-500 uppercase">
+        <span>Posting preview</span>
+        <span className="flex gap-8">
+          <span className="w-24 text-right">Debit</span>
+          <span className="w-24 text-right">Credit</span>
+        </span>
+      </div>
+      <ul className="divide-y divide-slate-100 text-sm">
+        {lines.map((l, i) => (
+          <li key={i} className="flex items-center justify-between gap-4 px-4 py-2.5">
+            <span className={cn('min-w-0 truncate text-slate-700', l.credit > 0 && 'pl-5')}>
+              {l.account}
+              {l.party && <span className="text-slate-500"> · {l.party}</span>}
+            </span>
+            <span className="flex shrink-0 gap-8 tabular-nums">
+              <span className="w-24 text-right text-slate-900">{l.debit > 0 ? formatINR(l.debit) : ''}</span>
+              <span className="w-24 text-right text-slate-900">{l.credit > 0 ? formatINR(l.credit) : ''}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -254,36 +327,41 @@ function ContraForm({ initial, voucher, refs, onSaved }: { initial?: ContraValue
     </option>
   ));
   return (
-    <form onSubmit={onSubmit} noValidate className="space-y-4">
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
       <ErrorBanner error={save.error} />
-      <FormField label="Date" error={errors.date?.message}>
-        <input type="date" className={inputClass} aria-invalid={!!errors.date} {...register('date')} />
-      </FormField>
-      <FormField label="From (cash or bank)" error={errors.fromAccountId?.message}>
-        <select className={inputClass} aria-invalid={!!errors.fromAccountId} {...register('fromAccountId')}>
-          <option value="">Choose cash or bank</option>
-          {options}
-        </select>
-      </FormField>
-      <FormField label="To (cash or bank)" error={errors.toAccountId?.message}>
-        <select className={inputClass} aria-invalid={!!errors.toAccountId} {...register('toAccountId')}>
-          <option value="">Choose cash or bank</option>
-          {options}
-        </select>
-      </FormField>
-      <FormField label="Amount" error={errors.amountPaise?.message}>
-        <Controller
-          control={control}
-          name="amountPaise"
-          render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} />}
-        />
-      </FormField>
-      <FormField label="Narration" error={errors.narration?.message}>
-        <textarea className={inputClass} rows={2} aria-invalid={!!errors.narration} {...register('narration')} />
-      </FormField>
-      <button type="submit" className={btnPrimary} disabled={save.isPending}>
-        {save.isPending ? 'Saving…' : 'Save draft'}
-      </button>
+      <FormSection title="Transfer" description="Cash deposited in the bank, cash withdrawn, or a move between two bank accounts.">
+        <FormField label="From (cash or bank)" error={errors.fromAccountId?.message}>
+          <Select aria-invalid={!!errors.fromAccountId} {...register('fromAccountId')}>
+            <option value="">Choose cash or bank</option>
+            {options}
+          </Select>
+        </FormField>
+        <FormField label="To (cash or bank)" error={errors.toAccountId?.message}>
+          <Select aria-invalid={!!errors.toAccountId} {...register('toAccountId')}>
+            <option value="">Choose cash or bank</option>
+            {options}
+          </Select>
+        </FormField>
+        <FormField label="Date" error={errors.date?.message}>
+          <Input type="date" aria-invalid={!!errors.date} {...register('date')} />
+        </FormField>
+        <FormField label="Amount" error={errors.amountPaise?.message}>
+          <Controller
+            control={control}
+            name="amountPaise"
+            render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} className="font-medium" />}
+          />
+        </FormField>
+        <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
+          <Textarea rows={2} placeholder="e.g. Cash withdrawn for site expenses" aria-invalid={!!errors.narration} {...register('narration')} />
+        </FormField>
+      </FormSection>
+      <FormActions>
+        <p className="mr-auto hidden text-label text-slate-500 sm:block">Saved as a draft for approval.</p>
+        <Button type="submit" loading={save.isPending}>
+          {save.isPending ? 'Saving…' : 'Save draft'}
+        </Button>
+      </FormActions>
     </form>
   );
 }

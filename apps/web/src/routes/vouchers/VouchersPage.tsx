@@ -189,7 +189,7 @@ export function VouchersPage() {
         )}
       />
       {creating && (
-        <Drawer title={`New ${VOUCHER_LABEL[creating].toLowerCase()} voucher`} description={TYPE_HINT[creating]} width="lg" onClose={() => setCreating(null)}>
+        <Drawer title={`New ${VOUCHER_LABEL[creating].toLowerCase()} voucher`} description={TYPE_HINT[creating]} width={creating === 'journal' ? '2xl' : 'lg'} onClose={() => setCreating(null)}>
           <VoucherForm
             key={creating}
             type={creating}

@@ -1,17 +1,28 @@
 import { can, formatINR } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { CalendarDays, FolderKanban, IndianRupee, Pencil, Tag, UserRound, Users } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, FileCapture } from '../../components/Attachments';
-import { DataTable, type Column } from '../../components/DataTable';
-import { Drawer } from '../../components/Drawer';
-import { ErrorBanner } from '../../components/ErrorBanner';
-import { StatusBadge } from '../../components/StatusBadge';
-import { btnSecondary } from '../../components/ui';
-import { WorkflowActions } from '../../components/WorkflowActions';
 import { DocHistory } from '../../components/DocHistory';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import {
+  BackLink,
+  Button,
+  Callout,
+  Card,
+  DataTable,
+  DetailList,
+  DocPageSkeleton,
+  Drawer,
+  FootCell,
+  formatDate,
+  PageHeader,
+  StatusBadge,
+  type Column,
+} from '../../components/ui';
+import { useWorkflowActions } from '../../components/WorkflowActions';
 import { accountLabel, byId, projectLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { VOUCHER_LABEL, voucherKey, type VoucherDetail, type VoucherLineRow } from './types';
 import { VoucherForm } from './VoucherForm';
@@ -20,106 +31,154 @@ const NEEDS_ATTACHMENT = new Set(['payment', 'receipt']);
 // The section routes are built from NAV_ITEMS, so their paths are plain strings to the router's types.
 const VOUCHERS_PATH: string = '/vouchers';
 
-/** One voucher: lines and totals, attachments, approval history and the workflow buttons. */
+/** One voucher: key facts, lines with totals, attachments, approval history and the workflow buttons. */
 export function VoucherDetailPage({ id }: { id: string }) {
-  const qc = useQueryClient();
-  const me = useMe().data;
-  const [editing, setEditing] = useState(false);
   const q = useQuery({ queryKey: voucherKey(id), queryFn: () => api<VoucherDetail>(`/api/vouchers/${id}`) });
+  const me = useMe().data;
+  if (q.error) return <ErrorBanner error={q.error} />;
+  if (!q.data || !me) return <DocPageSkeleton />;
+  return <VoucherView v={q.data} />;
+}
+
+function VoucherView({ v }: { v: VoucherDetail }) {
+  const qc = useQueryClient();
+  const me = useMe().data!;
+  const [editing, setEditing] = useState(false);
   const accounts = byId(useAccounts().data);
   const parties = byId(useParties().data);
   const projects = byId(useProjects().data);
 
-  if (q.error) return <ErrorBanner error={q.error} />;
-  if (!q.data || !me) return <p>Loading…</p>;
-  const v = q.data;
   const isDraft = v.status === 'draft';
   const isCreator = v.createdBy === me.id;
   const mayAttach = isDraft && (isCreator || can(me.role, 'vouchers.create'));
   const fileInputId = `voucher-file-${v.id}`;
+  const workflow = useWorkflowActions({ docType: 'voucher', doc: v, attachmentInputId: mayAttach ? fileInputId : undefined });
   const projectName = (pid: string | null) => (pid && projects.get(pid) ? projectLabel(projects.get(pid)!) : '');
+  const partyIds = [...new Set(v.lines.map((l) => l.partyId).filter((p): p is string => !!p))];
+  const lineProjects = [...new Set(v.lines.map((l) => l.projectId).filter((p): p is string => !!p))];
+  const projectIds = v.projectId ? [v.projectId] : lineProjects;
 
-  const columns: Column<VoucherLineRow>[] = [
-    { header: 'Account', cell: (l) => (accounts.get(l.accountId) ? accountLabel(accounts.get(l.accountId)!) : '…') },
-    { header: 'Party', cell: (l) => (l.partyId ? (parties.get(l.partyId)?.name ?? '…') : '') },
-    { header: 'Project', cell: (l) => projectName(l.projectId) },
-    { header: 'Debit', numeric: true, cell: (l) => (l.debitPaise > 0 ? formatINR(l.debitPaise) : '') },
-    { header: 'Credit', numeric: true, cell: (l) => (l.creditPaise > 0 ? formatINR(l.creditPaise) : '') },
+  const columns: Column<VoucherLineRow & { key: string }>[] = [
+    {
+      header: 'Account',
+      cell: (l) => (
+        <span className={l.creditPaise > 0 ? 'pl-4 text-slate-700' : 'font-medium text-slate-900'}>
+          {accounts.get(l.accountId) ? accountLabel(accounts.get(l.accountId)!) : '…'}
+        </span>
+      ),
+    },
+    ...(partyIds.length === 0 ? [] : [{ header: 'Party', cell: (l: VoucherLineRow) => (l.partyId ? (parties.get(l.partyId)?.name ?? '…') : <span className="text-slate-300">—</span>) }]),
+    { header: 'Project', hideOnSmall: true, cell: (l) => projectName(l.projectId) || <span className="text-slate-300">—</span> },
+    { header: 'Debit', numeric: true, width: '150px', cell: (l) => (l.debitPaise > 0 ? formatINR(l.debitPaise) : '') },
+    { header: 'Credit', numeric: true, width: '150px', cell: (l) => (l.creditPaise > 0 ? formatINR(l.creditPaise) : '') },
   ];
   const totalDebit = v.lines.reduce((s, l) => s + l.debitPaise, 0);
   const totalCredit = v.lines.reduce((s, l) => s + l.creditPaise, 0);
+  const needsFile = isDraft && NEEDS_ATTACHMENT.has(v.type) && v.attachments.length === 0;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <Link to={VOUCHERS_PATH} className="text-sm underline">
-          ← All vouchers
-        </Link>
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-bold">
-            {VOUCHER_LABEL[v.type]} voucher {v.docNo ?? '(draft)'}
-          </h1>
-          <StatusBadge status={v.status} />
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to={VOUCHERS_PATH}>All vouchers</BackLink>}
+        title={`${VOUCHER_LABEL[v.type]} voucher ${v.docNo ?? '(draft)'}`}
+        badge={<StatusBadge status={v.status} />}
+        meta={
+          <>
+            <span className="tabular-nums">{formatDate(v.date)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-slate-700 tabular-nums">{formatINR(v.amountPaise)}</span>
+          </>
+        }
+        actions={
+          (isDraft && isCreator) || workflow.buttons ? (
+            <>
+              {isDraft && isCreator && (
+                <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
+                  Edit draft
+                </Button>
+              )}
+              {workflow.buttons}
+            </>
+          ) : undefined
+        }
+      />
+      {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <div className="min-w-0 space-y-5">
+          <Card flush>
+            <DetailList
+              items={[
+                { label: 'Date', icon: CalendarDays, value: formatDate(v.date) },
+                { label: 'Type', icon: Tag, value: `${VOUCHER_LABEL[v.type]} voucher` },
+                { label: 'Amount', icon: IndianRupee, value: <span className="tabular-nums">{formatINR(v.amountPaise)}</span> },
+                {
+                  label: partyIds.length > 1 ? 'Parties' : 'Party',
+                  icon: Users,
+                  value: partyIds.length ? partyIds.map((p) => parties.get(p)?.name ?? '…').join(', ') : <span className="text-slate-400">None</span>,
+                },
+                {
+                  label: 'Project',
+                  icon: FolderKanban,
+                  value: projectIds.length ? projectIds.map(projectName).join(', ') : <span className="text-slate-400">None</span>,
+                },
+                v.createdByName && {
+                  label: 'Created by',
+                  icon: UserRound,
+                  value: (
+                    <>
+                      {v.createdByName}
+                      {v.createdByRole ? ` (${v.createdByRole})` : ''}
+                    </>
+                  ),
+                },
+                { label: 'Narration', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{v.narration}</span>, wide: true },
+              ]}
+            />
+          </Card>
+
+          <Card title={<span id="lines-h">Lines</span>} description={`${v.lines.length} ledger ${v.lines.length === 1 ? 'entry' : 'entries'}`} flush aria-labelledby="lines-h">
+            <DataTable
+              bare
+              label="Voucher lines"
+              columns={columns}
+              rows={v.lines.map((l, i) => ({ ...l, key: String(i) }))}
+              rowKey={(l) => l.key}
+              foot={
+                <tr>
+                  <FootCell colSpan={partyIds.length === 0 ? 1 : 2}>Total</FootCell>
+                  <FootCell hideOnSmall />
+                  <FootCell numeric>{formatINR(totalDebit)}</FootCell>
+                  <FootCell numeric>{formatINR(totalCredit)}</FootCell>
+                </tr>
+              }
+            />
+          </Card>
         </div>
-        <dl className="mt-3 grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
-          <dt className="font-medium">Date</dt>
-          <dd>{v.date}</dd>
-          <dt className="font-medium">Amount</dt>
-          <dd className="tabular-nums">{formatINR(v.amountPaise)}</dd>
-          {v.projectId && (
-            <>
-              <dt className="font-medium">Project</dt>
-              <dd>{projectName(v.projectId)}</dd>
-            </>
-          )}
-          {v.createdByName && (
-            <>
-              <dt className="font-medium">Created by</dt>
-              <dd>
-                {v.createdByName}
-                {v.createdByRole ? ` (${v.createdByRole})` : ''}
-              </dd>
-            </>
-          )}
-          <dt className="font-medium">Narration</dt>
-          <dd className="whitespace-pre-wrap">{v.narration}</dd>
-        </dl>
+
+        <div className="min-w-0 space-y-5">
+          <Card title={<span id="files-h">Attachments</span>} aria-labelledby="files-h" bodyClassName="space-y-4 p-4 md:p-5">
+            {needsFile && (
+              <Callout tone="warning">
+                <p>A photo or PDF of the bill or receipt is needed before this voucher can be submitted.</p>
+              </Callout>
+            )}
+            {!needsFile && <AttachmentList files={v.attachments} />}
+            {mayAttach && (
+              <FileCapture docType="voucher" docId={v.id} inputId={fileInputId} onUploaded={() => void qc.invalidateQueries({ queryKey: voucherKey(v.id) })} />
+            )}
+          </Card>
+          <DocHistory history={v.history} created={{ at: v.createdAt, by: v.createdByName }} />
+        </div>
       </div>
 
-      <section aria-labelledby="lines-h" className="space-y-2">
-        <h2 id="lines-h" className="text-lg font-bold">Lines</h2>
-        <DataTable columns={columns} rows={v.lines.map((l, i) => ({ ...l, key: String(i) }))} rowKey={(l) => l.key} />
-        <p className="flex flex-wrap justify-end gap-x-6 tabular-nums">
-          <span>Total debit: <strong>{formatINR(totalDebit)}</strong></span>
-          <span>Total credit: <strong>{formatINR(totalCredit)}</strong></span>
-        </p>
-      </section>
-
-      <section aria-labelledby="files-h" className="space-y-3">
-        <h2 id="files-h" className="text-lg font-bold">Attachments</h2>
-        {isDraft && NEEDS_ATTACHMENT.has(v.type) && v.attachments.length === 0 && (
-          <p className="text-slate-700">A photo or PDF of the bill or receipt is needed before this voucher can be submitted.</p>
-        )}
-        <AttachmentList files={v.attachments} />
-        {mayAttach && (
-          <FileCapture docType="voucher" docId={v.id} inputId={fileInputId} onUploaded={() => void qc.invalidateQueries({ queryKey: voucherKey(v.id) })} />
-        )}
-      </section>
-
-      <section aria-labelledby="actions-h" className="space-y-2">
-        <h2 id="actions-h" className="sr-only">Actions</h2>
-        {isDraft && isCreator && (
-          <button type="button" className={btnSecondary} onClick={() => setEditing(true)}>
-            Edit draft
-          </button>
-        )}
-        <WorkflowActions docType="voucher" doc={v} attachmentInputId={mayAttach ? fileInputId : undefined} />
-      </section>
-
-      <DocHistory history={v.history} />
-
       {editing && (
-        <Drawer title={`Edit ${VOUCHER_LABEL[v.type].toLowerCase()} voucher`} onClose={() => setEditing(false)}>
+        <Drawer
+          title={`Edit ${VOUCHER_LABEL[v.type].toLowerCase()} voucher`}
+          description="Changes replace the draft's details and lines."
+          width={v.type === 'journal' ? '2xl' : 'lg'}
+          onClose={() => setEditing(false)}
+        >
           <VoucherForm type={v.type} voucher={v} onSaved={() => setEditing(false)} />
         </Drawer>
       )}

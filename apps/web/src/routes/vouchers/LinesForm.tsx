@@ -1,10 +1,10 @@
 import { formatINR, type VoucherType } from '@aghora/shared';
 import { useMemo } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
+import { CircleAlert, CircleCheck, Plus, Trash2 } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { FormField } from '../../components/FormField';
 import { MoneyInput } from '../../components/MoneyInput';
-import { btnPrimary, btnSecondary, btnSmall, inputClass } from '../../components/ui';
+import { Button, cn, Field as FormField, FormSection, IconButton, Input, Select, Textarea } from '../../components/ui';
 import { accountLabel } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { ProjectOptions, type Refs } from './fields';
@@ -84,108 +84,172 @@ export function LinesForm({
     save.mutate({ type, date: v.date, narration: v.narration.trim(), projectId: voucher?.projectId ?? null, lines: buildGridLines(v.lines) }),
   );
 
+  const diff = totals.debit - totals.credit;
+  const hint = orphans
+    ? 'Every amount needs an account.'
+    : filled < 2
+      ? 'Fill in at least two lines.'
+      : diff !== 0
+        ? `Debits and credits differ by ${formatINR(Math.abs(diff))}.`
+        : 'Enter the amounts.';
+
   return (
-    <form onSubmit={onSubmit} noValidate className="space-y-4">
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
       <ErrorBanner error={save.error} />
-      <FormField label="Date" error={errors.date?.message}>
-        <input type="date" className={inputClass} aria-invalid={!!errors.date} {...register('date')} />
-      </FormField>
-      <FormField label="Narration" error={errors.narration?.message}>
-        <textarea className={inputClass} rows={2} aria-invalid={!!errors.narration} {...register('narration')} />
-      </FormField>
+      <FormSection title="Voucher details" gridClassName="sm:grid-cols-[13rem_minmax(0,1fr)]">
+        <FormField label="Date" error={errors.date?.message}>
+          <Input type="date" aria-invalid={!!errors.date} {...register('date')} />
+        </FormField>
+        <FormField label="Narration" error={errors.narration?.message}>
+          <Textarea rows={1} className="min-h-11 md:min-h-9 md:py-[7px] md:leading-5" placeholder="What is this entry for?" aria-invalid={!!errors.narration} {...register('narration')} />
+        </FormField>
+      </FormSection>
 
-      <div className="space-y-3">
-        {fields.map((f, i) => {
-          const row = rows[i] ?? blankLine();
-          const account = accounts.find((a) => a.id === row.accountId);
-          const allowed = account?.controlPartyType?.split(',');
-          const partyChoices = parties.filter((p) => p.active && (!allowed || allowed.includes(p.type)));
-          const rowError = orphanAmountError(row) ?? errors.lines?.[i]?.accountId?.message;
-          const n = i + 1;
-          return (
-            <fieldset key={f.id} className="grid gap-2 rounded-lg border border-slate-300 p-3 md:grid-cols-[2fr_1.5fr_1.5fr_1fr_1fr_auto] md:items-end">
-              <legend className="sr-only">Line {n}</legend>
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium md:sr-only">Account</span>
-                <select className={inputClass} aria-label={`Line ${n} account`} aria-invalid={!!rowError} {...register(`lines.${i}.accountId`)}>
-                  <option value="">Choose an account</option>
-                  {ledgers.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {accountLabel(a)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium md:sr-only">Party</span>
-                <select className={inputClass} aria-label={`Line ${n} party`} {...register(`lines.${i}.partyId`)}>
-                  <option value="">No party</option>
-                  {partyChoices.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium md:sr-only">Project</span>
-                <select className={inputClass} aria-label={`Line ${n} project`} {...register(`lines.${i}.projectId`)}>
-                  <ProjectOptions projects={projects} />
-                </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium md:sr-only">Debit</span>
-                <Controller
-                  control={control}
-                  name={`lines.${i}.debitPaise`}
-                  render={({ field }) => <MoneyInput aria-label={`Line ${n} debit`} value={field.value} onChange={field.onChange} />}
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-sm font-medium md:sr-only">Credit</span>
-                <Controller
-                  control={control}
-                  name={`lines.${i}.creditPaise`}
-                  render={({ field }) => <MoneyInput aria-label={`Line ${n} credit`} value={field.value} onChange={field.onChange} />}
-                />
-              </label>
-              <button type="button" className={btnSmall} disabled={fields.length <= 2} onClick={() => remove(i)} aria-label={`Remove line ${n}`}>
-                Remove
-              </button>
-              {rowError && (
-                <p role="alert" className="text-sm text-red-700 md:col-span-6">
-                  {rowError}
-                </p>
-              )}
-            </fieldset>
-          );
-        })}
-        <button type="button" className={btnSecondary} onClick={() => append(blankLine())}>
-          Add line
-        </button>
-      </div>
-
-      <div className="rounded-lg bg-slate-100 p-3 tabular-nums" aria-live="polite">
-        <div className="flex flex-wrap gap-x-6 gap-y-1">
-          <span>Total debit: <strong>{formatINR(totals.debit)}</strong></span>
-          <span>Total credit: <strong>{formatINR(totals.credit)}</strong></span>
+      <fieldset className="min-w-0 border-t border-slate-200 pt-5">
+        <legend className="sr-only">Lines</legend>
+        <div className="mb-3 flex items-end justify-between gap-3">
+          <div>
+            <p aria-hidden="true" className="text-sm font-semibold text-slate-900">
+              Lines
+            </p>
+            <p className="mt-0.5 text-label text-slate-500">Each line debits or credits one ledger. Debits must equal credits.</p>
+          </div>
         </div>
-        {!ready && (
-          <p className="mt-1 text-sm text-slate-700">
-            {orphans
-              ? 'Every amount needs an account.'
-              : filled < 2
-              ? 'Fill in at least two lines.'
-              : totals.debit !== totals.credit
-                ? `Debits and credits differ by ${formatINR(Math.abs(totals.debit - totals.credit))}.`
-                : 'Enter the amounts.'}
-          </p>
-        )}
-      </div>
+        <div className="overflow-hidden rounded-lg border border-slate-200 md:bg-white">
+          <div
+            aria-hidden="true"
+            className="hidden grid-cols-[2rem_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_8.5rem_8.5rem_2.5rem] gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium tracking-wide text-slate-500 uppercase md:grid"
+          >
+            <span>#</span>
+            <span>Account</span>
+            <span>Party</span>
+            <span>Project</span>
+            <span className="text-right">Debit</span>
+            <span className="text-right">Credit</span>
+            <span />
+          </div>
+          <ul className="divide-y divide-slate-200 md:divide-slate-100">
+            {fields.map((f, i) => {
+              const row = rows[i] ?? blankLine();
+              const account = accounts.find((a) => a.id === row.accountId);
+              const allowed = account?.controlPartyType?.split(',');
+              const partyChoices = parties.filter((p) => p.active && (!allowed || allowed.includes(p.type)));
+              const rowError = orphanAmountError(row) ?? errors.lines?.[i]?.accountId?.message;
+              const n = i + 1;
+              return (
+                <li key={f.id} className={cn('relative bg-white px-3 py-3 md:py-2', rowError && 'bg-red-50/40')}>
+                  <fieldset className="grid grid-cols-2 gap-2 md:grid-cols-[2rem_minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.4fr)_8.5rem_8.5rem_2.5rem] md:items-center">
+                    <legend className="sr-only">Line {n}</legend>
+                    <span className="col-span-2 flex items-center justify-between text-xs font-semibold text-slate-500 md:col-span-1 md:block md:text-sm md:font-normal md:tabular-nums md:text-slate-400">
+                      <span>
+                        <span className="md:hidden">Line </span>
+                        {n}
+                      </span>
+                      <IconButton
+                        icon={Trash2}
+                        label={`Remove line ${n}`}
+                        size="sm"
+                        className="md:hidden"
+                        disabled={fields.length <= 2}
+                        onClick={() => remove(i)}
+                      />
+                    </span>
+                    <label className="col-span-2 block md:col-span-1">
+                      <span className="mb-1 block text-label font-medium text-slate-600 md:sr-only">Account</span>
+                      <Select aria-label={`Line ${n} account`} aria-invalid={!!rowError} {...register(`lines.${i}.accountId`)}>
+                        <option value="">Choose an account</option>
+                        {ledgers.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {accountLabel(a)}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-label font-medium text-slate-600 md:sr-only">Party</span>
+                      <Select aria-label={`Line ${n} party`} {...register(`lines.${i}.partyId`)}>
+                        <option value="">No party</option>
+                        {partyChoices.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-label font-medium text-slate-600 md:sr-only">Project</span>
+                      <Select aria-label={`Line ${n} project`} {...register(`lines.${i}.projectId`)}>
+                        <ProjectOptions projects={projects} />
+                      </Select>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-label font-medium text-slate-600 md:sr-only">Debit</span>
+                      <Controller
+                        control={control}
+                        name={`lines.${i}.debitPaise`}
+                        render={({ field }) => <MoneyInput align="right" aria-label={`Line ${n} debit`} value={field.value} onChange={field.onChange} />}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-label font-medium text-slate-600 md:sr-only">Credit</span>
+                      <Controller
+                        control={control}
+                        name={`lines.${i}.creditPaise`}
+                        render={({ field }) => <MoneyInput align="right" aria-label={`Line ${n} credit`} value={field.value} onChange={field.onChange} />}
+                      />
+                    </label>
+                    <IconButton
+                      icon={Trash2}
+                      label={`Remove line ${n}`}
+                      size="sm"
+                      className="hidden md:inline-flex"
+                      disabled={fields.length <= 2}
+                      onClick={() => remove(i)}
+                    />
+                    {rowError && (
+                      <p role="alert" className="col-span-2 flex items-center gap-1.5 text-label font-medium text-red-700 md:col-span-6 md:col-start-2">
+                        <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+                        {rowError}
+                      </p>
+                    )}
+                  </fieldset>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="border-t border-slate-200 bg-slate-50/60 px-3 py-2">
+            <Button variant="ghost" size="sm" icon={Plus} className="text-blue-700 hover:text-blue-800" onClick={() => append(blankLine())}>
+              Add line
+            </Button>
+          </div>
+        </div>
+      </fieldset>
 
-      <button type="submit" className={btnPrimary} disabled={!ready || save.isPending}>
-        {save.isPending ? 'Saving…' : 'Save draft'}
-      </button>
+      <div className="sticky bottom-0 z-10 -mx-4 -mb-5 mt-auto border-t border-slate-200 bg-white/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md md:-mx-6 md:px-6">
+        <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:gap-x-6 md:gap-y-2" aria-live="polite">
+          <dl className="grid flex-1 grid-cols-3 gap-x-4 tabular-nums md:flex md:gap-x-8">
+            <div>
+              <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">Total debit</dt>
+              <dd className="text-sm font-semibold text-slate-900 md:text-base">{formatINR(totals.debit)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">Total credit</dt>
+              <dd className="text-sm font-semibold text-slate-900 md:text-base">{formatINR(totals.credit)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium tracking-wide text-slate-500 uppercase">Difference</dt>
+              <dd className={cn('flex items-center gap-1 text-sm font-semibold md:gap-1.5 md:text-base', balanced ? 'text-emerald-700' : diff !== 0 ? 'text-red-700' : 'text-slate-400')}>
+                {balanced ? <CircleCheck className="size-4 shrink-0" aria-hidden="true" /> : diff !== 0 && <CircleAlert className="size-4 shrink-0" aria-hidden="true" />}
+                {balanced ? 'Balanced' : formatINR(Math.abs(diff))}
+              </dd>
+            </div>
+          </dl>
+          {!ready && <p className="text-label text-slate-500 md:order-last md:basis-full">{hint}</p>}
+          <Button type="submit" className="w-full md:w-auto" disabled={!ready || save.isPending} loading={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save draft'}
+          </Button>
+        </div>
+      </div>
     </form>
   );
 }

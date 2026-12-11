@@ -131,7 +131,7 @@ describe('Journal grid', () => {
     await userEvent.type(screen.getByLabelText('Line 3 debit'), '40');
 
     expect(screen.getByText('Choose an account for this amount')).toBeTruthy();
-    expect(screen.getByText(/Total debit:/).textContent).toContain('₹100.00');
+    expect(screen.getByText('Total debit').nextElementSibling!.textContent).toBe('₹100.00');
     const save = screen.getByRole('button', { name: 'Save draft' });
     expect(save).toHaveProperty('disabled', true);
     await userEvent.click(save);
