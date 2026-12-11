@@ -19,13 +19,17 @@ import { labourRoutes } from './labour/routes.js';
 import { reportRoutes } from './reports/routes.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false });
+  const app = Fastify({
+    logger: opts.config.LOG_LEVEL ? { level: opts.config.LOG_LEVEL } : false,
+    trustProxy: opts.config.TRUST_PROXY ?? false,
+  });
   app.decorate('db', opts.db);
   app.decorate('config', opts.config);
   registerErrorHandler(app);
   registerGuard(app);
 
-  app.get('/api/health', async () => {
+  // Polled by the container healthcheck every few seconds: keep it out of the request log.
+  app.get('/api/health', { logLevel: 'warn' }, async () => {
     await opts.db.execute(sql`select 1`);
     return { ok: true, db: true };
   });

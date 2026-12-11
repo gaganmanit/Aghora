@@ -2,15 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../app.js';
 import type { Config } from '../config.js';
 import { closeDb, createDb, type Db, type Tx } from '../db/client.js';
-
-const MIGRATIONS_DIR = fileURLToPath(new URL('../db/migrations', import.meta.url));
+import { MIGRATIONS_DIR, runMigrations } from '../db/migrate.js';
 
 function adminUrl(): string {
   const url = process.env.TEST_DATABASE_URL;
@@ -67,7 +64,7 @@ export async function createTestDb(
 
   try {
     if (hasJournal(migrationsFolder)) {
-      await migrate(db, { migrationsFolder });
+      await runMigrations(db, migrationsFolder);
     } else if (hasSqlFiles(migrationsFolder)) {
       throw new Error(
         `Migrations folder ${migrationsFolder} has .sql files but no meta/_journal.json`,
@@ -81,7 +78,9 @@ export async function createTestDb(
   return { db, url, drop };
 }
 
-export async function testApp(): Promise<{ app: FastifyInstance; db: Db; close(): Promise<void> }> {
+export async function testApp(
+  overrides: Partial<Config> = {},
+): Promise<{ app: FastifyInstance; db: Db; close(): Promise<void> }> {
   const t = await createTestDb();
   const filesDir = mkdtempSync(join(tmpdir(), 'aghora-files-'));
   const config: Config = {
@@ -90,6 +89,7 @@ export async function testApp(): Promise<{ app: FastifyInstance; db: Db; close()
     JWT_SECRET: 'test-secret-test-secret-test-secret-0000',
     FILES_DIR: filesDir,
     PORT: 3000,
+    ...overrides,
   };
   let app: FastifyInstance;
   try {

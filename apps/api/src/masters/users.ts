@@ -35,18 +35,18 @@ export async function revokeUserSessions(db: DbOrTx, userId: string): Promise<nu
   return rows.length;
 }
 
-const phone = z
+export const phoneSchema = z
   .string()
   .trim()
   .regex(/^\+?\d{10,15}$/, 'Phone must be 10 to 15 digits');
-const password = z.string().min(8, 'Password must be at least 8 characters').max(200);
+export const passwordSchema = z.string().min(8, 'Password must be at least 8 characters').max(200);
 
 const createBody = z
   .object({
     name: z.string().trim().min(1).max(100),
-    phone,
+    phone: phoneSchema,
     email: z.string().trim().email().nullish(),
-    password,
+    password: passwordSchema,
     role: z.enum(ROLES),
   })
   .strict();
@@ -54,9 +54,9 @@ const createBody = z
 const patchBody = z
   .object({
     name: z.string().trim().min(1).max(100),
-    phone,
+    phone: phoneSchema,
     email: z.string().trim().email().nullable(),
-    password,
+    password: passwordSchema,
     role: z.enum(ROLES),
     active: z.boolean(),
   })

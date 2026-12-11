@@ -1,0 +1,71 @@
+# Aghora Buildcon ERP: one site, same origin.
+#   /api/*      -> the api container
+#   everything  -> the built PWA (apps/web/dist, copied to /srv), with SPA fallback
+# HTTPS certificates are automatic for {$DOMAIN} (Let's Encrypt; Caddy's local CA for "localhost").
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Access log as JSON on stdout: `docker compose logs caddy`.
+	log
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(self), geolocation=(self), microphone=(), payment=(), usb=()"
+		# The built app loads only its own hashed JS/CSS; images can be blob: (attachment previews)
+		# or data:; all API calls are same-origin.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# Attachments are up to 15 MB plus multipart overhead; everything else is small JSON.
+	@upload path /api/files /api/files/*
+	request_body @upload {
+		max_size 20MB
+	}
+	@otherApi {
+		path /api/*
+		not path /api/files /api/files/*
+	}
+	request_body @otherApi {
+		max_size 2MB
+	}
+
+	handle /api/* {
+		# Caddy sets X-Forwarded-For to the real client address (incoming values from clients
+		# are not trusted), so the API's login rate limiter sees the real IP.
+		reverse_proxy api:3000
+		header Cache-Control "no-store"
+	}
+
+	root * /srv
+
+	# Content-hashed files never change: cache for a year. A missing one is a plain 404, never
+	# the app page (a stale tab asking for an old hash must not cache HTML under that name).
+	@hashed {
+		path /assets/* /workbox-*.js
+		file
+	}
+	handle @hashed {
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	@hashedMissing {
+		path /assets/* /workbox-*.js
+		not file
+	}
+	handle @hashedMissing {
+		respond 404
+	}
+
+	# Everything else (index.html, sw.js, the manifest, icons, app routes such as /bills/123)
+	# is revalidated on every load so a new release shows at once. Unknown paths get the app.
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

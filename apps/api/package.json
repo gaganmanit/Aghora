@@ -6,11 +6,16 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
+    "build": "node build.mjs",
+    "start:prod": "node dist/server.js",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "echo 'no lint configured'",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "create-owner": "node dist/cli.js create-owner",
+    "reset-password": "node dist/cli.js reset-password",
+    "reset-totp": "node dist/cli.js reset-totp"
   },
   "dependencies": {
     "@aghora/shared": "workspace:*",
@@ -27,6 +32,7 @@
     "@types/node": "^22.0.0",
     "@types/pg": "^8.15.0",
     "drizzle-kit": "^0.31.0",
+    "esbuild": "^0.25.12",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
