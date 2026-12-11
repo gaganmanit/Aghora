@@ -144,7 +144,8 @@ function InvoiceFormInner({
     control,
     handleSubmit,
     setError,
-    formState: { errors },
+    setValue,
+    formState: { errors, dirtyFields },
   } = useForm<InvoiceFormValues>({ resolver, defaultValues: initialValues(invoice, settings) });
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' });
   const values = useWatch({ control }) as InvoiceFormValues;
@@ -152,6 +153,16 @@ function InvoiceFormInner({
   const interState = values.placeOfSupply !== settings.companyState;
   const amounts = invoiceFormAmounts(lines, interState);
   const client = parties.find((p) => p.id === values.partyId);
+
+  // Construction services: the place of supply is where the property is, so choosing a
+  // project sets it to the project's state (company state when it has none), until the
+  // user picks one themselves.
+  const projectField = register('projectId');
+  const onProjectChange: typeof projectField.onChange = (e) => {
+    const stateCode = projects.find((p) => p.id === e.target.value)?.stateCode;
+    if (!dirtyFields.placeOfSupply) setValue('placeOfSupply', stateCode || settings.companyState);
+    return projectField.onChange(e);
+  };
 
   const save = useMutation({
     mutationFn: (body: ReturnType<typeof invoicePayload>) =>
@@ -184,7 +195,7 @@ function InvoiceFormInner({
           </select>
         </FormField>
         <FormField label="Project" error={errors.projectId?.message}>
-          <select className={inputClass} aria-invalid={!!errors.projectId} {...register('projectId')}>
+          <select className={inputClass} aria-invalid={!!errors.projectId} {...projectField} onChange={onProjectChange}>
             <option value="">Choose a project</option>
             {projectChoices.map((p) => (
               <option key={p.id} value={p.id}>

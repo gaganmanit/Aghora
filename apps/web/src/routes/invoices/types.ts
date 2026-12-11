@@ -22,6 +22,11 @@ export interface InvoiceSummary {
   placeOfSupply: string;
   interState: boolean;
   notes: string | null;
+  /** The client as billed, frozen when the invoice is posted (null on other invoices; absent for supervisors). */
+  recipientName?: string | null;
+  recipientGstin?: string | null;
+  recipientStateCode?: string | null;
+  recipientAddress?: string | null;
   status: DocStatus;
   /** The GST invoice number once posted (SI/26-27/00001). */
   docNo: string | null;

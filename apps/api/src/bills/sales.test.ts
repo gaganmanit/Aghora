@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { journalEntries } from '../db/schema/accounting.js';
+import { parties } from '../db/schema/masters.js';
 import { billWorld, call, entryLines, type BillWorld, type Signed } from '../test/fixtures.js';
 
 let w: BillWorld;
@@ -98,6 +99,30 @@ describe('sales invoice posting', () => {
     const lines = await entryLines(w.db, (await post(draft.id)).journalEntryId);
     expect(lines).toContainEqual({ code: '5900', debit: 0, credit: 40, partyId: null, projectId: null });
     expect(lines).toContainEqual({ code: '1130', debit: 11_900, credit: 0, partyId: w.gstClientId, projectId: null });
+  });
+
+  it('posting snapshots the recipient; later party master changes do not alter the invoice', async () => {
+    await w.db.update(parties).set({ address: '12 Arera Colony, Bhopal' }).where(eq(parties.id, w.gstClientId));
+    const draft = await create(runningBill());
+    expect(draft).toMatchObject({ recipientName: null, recipientGstin: null, recipientStateCode: null, recipientAddress: null });
+    const posted = await post(draft.id);
+    const snap = {
+      recipientName: 'Verma Developers',
+      recipientGstin: '23AAACV1234K1Z2',
+      recipientStateCode: '23',
+      recipientAddress: '12 Arera Colony, Bhopal',
+    };
+    expect(posted).toMatchObject(snap);
+    await w.db
+      .update(parties)
+      .set({ name: 'Verma Group', gstin: '27AAACV1234K1Z2', stateCode: '27', address: 'Mumbai' })
+      .where(eq(parties.id, w.gstClientId));
+    const again = (await go(w.accountant, 'GET', `/api/sales-invoices/${draft.id}`)).json();
+    expect(again).toMatchObject(snap);
+    await w.db
+      .update(parties)
+      .set({ name: 'Verma Developers', gstin: '23AAACV1234K1Z2', stateCode: '23', address: null })
+      .where(eq(parties.id, w.gstClientId));
   });
 
   it('owner cancels a posted invoice: the entry is reversed', async () => {

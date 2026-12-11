@@ -139,6 +139,11 @@ export const salesInvoices = pgTable(
     invoiceDate: date('invoice_date').notNull(),
     placeOfSupply: text('place_of_supply').notNull(),
     notes: text('notes'),
+    /** The client as billed, copied from the party master when the invoice is posted. */
+    recipientName: text('recipient_name'),
+    recipientGstin: text('recipient_gstin'),
+    recipientStateCode: text('recipient_state_code'),
+    recipientAddress: text('recipient_address'),
     ...totalColumns(),
     ...workflowColumns(),
   },

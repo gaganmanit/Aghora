@@ -18,18 +18,27 @@ const num = `${cell} text-right tabular-nums`;
 export function InvoicePrintPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: invoiceKey(id), queryFn: () => api<InvoiceDetail>(`/api/sales-invoices/${id}`) });
   const settingsQ = useSettings();
-  const parties = byId(useParties().data);
-  const projects = byId(useProjects().data);
+  const partiesQ = useParties();
+  const projectsQ = useProjects();
 
-  const error = q.error ?? settingsQ.error;
+  // Nothing prints until everything it reads has loaded: a missing party would print
+  // "Unregistered" and no address on a tax invoice.
+  const error = q.error ?? settingsQ.error ?? partiesQ.error ?? projectsQ.error;
   if (error) return <ErrorBanner error={error} />;
-  if (!q.data || !settingsQ.data) return <p>Loading…</p>;
+  if (!q.data || !settingsQ.data || !partiesQ.data || !projectsQ.data) return <p>Loading…</p>;
+  const parties = byId(partiesQ.data);
+  const projects = byId(projectsQ.data);
   const inv = q.data;
   if (inv.totalPaise === undefined) return <p>This invoice cannot be printed from your account.</p>;
   const s = docSettings(settingsQ.data);
-  const client = parties.get(inv.partyId);
-  const project = projects.get(inv.projectId);
   const isTaxInvoice = inv.status === 'posted';
+  // A posted invoice prints the recipient as billed; drafts show the party as it is now.
+  const live = parties.get(inv.partyId);
+  const snap = isTaxInvoice && inv.recipientName != null;
+  const recipient = snap
+    ? { name: inv.recipientName!, gstin: inv.recipientGstin ?? null, stateCode: inv.recipientStateCode ?? null, address: inv.recipientAddress ?? null }
+    : { name: inv.partyName, gstin: live?.gstin ?? null, stateCode: live?.stateCode ?? null, address: live?.address ?? null };
+  const project = projects.get(inv.projectId);
   const watermark = isTaxInvoice ? null : inv.status === 'cancelled' ? 'CANCELLED – not a valid tax invoice' : 'DRAFT – not a tax invoice';
   const lineTotal = (l: InvoiceDetail['lines'][number]) => (l.taxablePaise ?? 0) + (l.cgstPaise ?? 0) + (l.sgstPaise ?? 0) + (l.igstPaise ?? 0);
 
@@ -62,10 +71,10 @@ export function InvoicePrintPage({ id }: { id: string }) {
         <section className="grid grid-cols-2 gap-4 border-b border-black py-3">
           <div>
             <h2 className="font-bold">Bill to</h2>
-            <p className="font-medium">{inv.partyName}</p>
-            {client?.address && <p className="whitespace-pre-wrap">{client.address}</p>}
-            <p>GSTIN: {client?.gstin ?? 'Unregistered'}</p>
-            {client?.stateCode && <p>State: {stateLabel(client.stateCode)}</p>}
+            <p className="font-medium">{recipient.name}</p>
+            {recipient.address && <p className="whitespace-pre-wrap">{recipient.address}</p>}
+            <p>GSTIN: {recipient.gstin ?? 'Unregistered'}</p>
+            {recipient.stateCode && <p>State: {stateLabel(recipient.stateCode)}</p>}
           </div>
           <dl className="grid grid-cols-[max-content_1fr] content-start gap-x-3">
             <dt className="font-bold">Invoice no.</dt>

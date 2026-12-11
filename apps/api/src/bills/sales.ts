@@ -100,6 +100,10 @@ const headerColumns = {
   placeOfSupply: salesInvoices.placeOfSupply,
   interState: salesInvoices.interState,
   notes: salesInvoices.notes,
+  recipientName: salesInvoices.recipientName,
+  recipientGstin: salesInvoices.recipientGstin,
+  recipientStateCode: salesInvoices.recipientStateCode,
+  recipientAddress: salesInvoices.recipientAddress,
   taxablePaise: salesInvoices.taxablePaise,
   cgstPaise: salesInvoices.cgstPaise,
   sgstPaise: salesInvoices.sgstPaise,
@@ -295,6 +299,17 @@ registerDocType<WorkflowDoc>(DOC_TYPE, {
 
   async post(tx, doc, actor) {
     const invoice = await getSalesInvoice(tx, doc.id);
+    // The recipient as billed is frozen with the posting, in the same transaction.
+    const [party] = await tx.select().from(parties).where(eq(parties.id, invoice.partyId));
+    await tx
+      .update(salesInvoices)
+      .set({
+        recipientName: party!.name,
+        recipientGstin: party!.gstin,
+        recipientStateCode: party!.stateCode,
+        recipientAddress: party!.address,
+      })
+      .where(eq(salesInvoices.id, doc.id));
     return postEntry(
       tx,
       {

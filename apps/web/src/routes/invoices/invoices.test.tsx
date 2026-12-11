@@ -102,6 +102,21 @@ function invoice(over: Partial<InvoiceDetail> = {}): InvoiceDetail {
   };
 }
 
+describe('Invoice place of supply', () => {
+  it('defaults to the chosen project\'s state, falling back to the company state', async () => {
+    const mh = { ...PROJECT, id: newId(), code: 'P002', name: 'Pune Tower', stateCode: '27' };
+    server.use(http.get('/api/projects', () => HttpResponse.json([PROJECT, mh])));
+    renderWithQuery(<InvoiceForm onSaved={vi.fn()} />);
+    const pos = (await screen.findByRole('combobox', { name: 'Place of supply' })) as HTMLSelectElement;
+    expect(pos.value).toBe('23');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), mh.id);
+    expect(pos.value).toBe('27');
+    expect(total('Invoice totals', 'IGST')).toBeTruthy();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), PROJECT.id);
+    expect(pos.value).toBe('23');
+  });
+});
+
 describe('Invoice print', () => {
   beforeEach(() => {
     server.use(http.get('/api/me', () => HttpResponse.json(accountant)));
@@ -159,5 +174,56 @@ describe('Invoice print', () => {
     expect(page.getByRole('columnheader', { name: 'IGST' })).toBeTruthy();
     expect(page.getByText('Round off').nextElementSibling!.textContent).toBe('₹0.41');
     expect(page.getByText('Rupees Eleven Thousand Eight Hundred One Only')).toBeTruthy();
+  });
+
+  it('renders nothing of the invoice until the parties have loaded', async () => {
+    const inv = invoice();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)),
+      http.get('/api/parties', async () => {
+        await gate;
+        return HttpResponse.json(Object.values(PARTIES));
+      }),
+    );
+    renderApp(`/invoices/${inv.id}/print`);
+    expect(await screen.findByText('Loading…')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByRole('article', { name: 'Invoice' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Print' })).toBeNull();
+    release();
+    const doc = await screen.findByRole('article', { name: 'Invoice' });
+    expect(within(doc).getByText(`GSTIN: ${PARTIES.gstClient.gstin}`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Print' })).toBeTruthy();
+  });
+
+  it('shows an error, not the invoice, when the parties fail to load', async () => {
+    const inv = invoice();
+    server.use(
+      http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)),
+      http.get('/api/parties', () => HttpResponse.json({ code: 'BOOM', message: 'Parties are down' }, { status: 500 })),
+    );
+    renderApp(`/invoices/${inv.id}/print`);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByRole('article', { name: 'Invoice' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Print' })).toBeNull();
+  });
+
+  it('prints the posted recipient snapshot, not the live party', async () => {
+    const inv = invoice({
+      recipientName: 'Verma Developers Pvt Ltd',
+      recipientGstin: '23AAACV9999K1Z2',
+      recipientStateCode: '23',
+      recipientAddress: '99 Old Address, Bhopal',
+    });
+    server.use(http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)));
+    renderApp(`/invoices/${inv.id}/print`);
+    const page = within(await screen.findByRole('article', { name: 'Invoice' }));
+    expect(page.getByText('Verma Developers Pvt Ltd')).toBeTruthy();
+    expect(page.getByText('GSTIN: 23AAACV9999K1Z2')).toBeTruthy();
+    expect(page.getByText(/99 Old Address/)).toBeTruthy();
+    expect(page.queryByText(/12 Arera Colony/)).toBeNull();
+    expect(page.queryByText(`GSTIN: ${PARTIES.gstClient.gstin}`)).toBeNull();
   });
 });
