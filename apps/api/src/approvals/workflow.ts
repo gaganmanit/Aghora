@@ -1,0 +1,278 @@
+import type { FastifyInstance } from 'fastify';
+import { eq, getTableName, inArray } from 'drizzle-orm';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
+import { checkTransition, DOC_TYPES, type Action, type DocStatus, type DocType, type Role } from '@aghora/shared';
+import { reverseEntry, type Actor, type PostedEntry } from '../accounting/posting.js';
+import { writeAudit, type AuditEvent } from '../audit/audit.js';
+import { requireRole, type AuthUser } from '../auth/guard.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { approvalActions } from '../db/schema/documents.js';
+import { users } from '../db/schema/identity.js';
+import { DomainError } from '../errors.js';
+import { getSetting } from '../masters/settings.js';
+
+/** The workflow columns every registered document table has. */
+export type WorkflowTable = PgTable & {
+  id: PgColumn;
+  status: PgColumn;
+  docNo: PgColumn;
+  journalEntryId: PgColumn;
+  updatedAt: PgColumn;
+};
+
+/** What the workflow reads from a document; doc types may return more. */
+export interface WorkflowDoc {
+  id: string;
+  status: DocStatus;
+  date: string;
+  projectId: string | null;
+  createdBy: string;
+  journalEntryId: string | null;
+}
+
+/** One document as the approval inbox lists it. `narration` carries the narration or party name. */
+export interface DocSummary {
+  id: string;
+  status: DocStatus;
+  date: string;
+  amountPaise: number;
+  narration: string;
+  projectId: string | null;
+  createdBy: string;
+  createdAt: Date;
+}
+
+export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
+  table: WorkflowTable;
+  /** The document, without locking (reads, access checks). */
+  load(db: DbOrTx, id: string): Promise<D | null>;
+  /** The document with its row locked FOR UPDATE until the transaction ends. */
+  loadForUpdate(tx: Tx, id: string): Promise<D | null>;
+  /** Posts the approved document to the ledger; the entry number becomes its doc_no. */
+  post(tx: Tx, doc: D, actor: Actor): Promise<PostedEntry>;
+  /** Extra checks before submit (shape, required attachments); throw a DomainError to refuse. */
+  beforeSubmit?(tx: Tx, doc: D): Promise<void>;
+  /** Whether the user may see the document and its attachments. */
+  canRead(user: AuthUser, doc: D): boolean;
+  /** Documents in any of `statuses`, for the approval inbox. */
+  listByStatus(db: DbOrTx, statuses: DocStatus[]): Promise<DocSummary[]>;
+}
+
+const registry = new Map<DocType, DocTypeDef>();
+
+/** Registers (or replaces) the workflow hooks of a document type. */
+export function registerDocType<D extends WorkflowDoc>(type: DocType, def: DocTypeDef<D>): void {
+  registry.set(type, def as unknown as DocTypeDef);
+}
+
+/** The hooks of a registered document type; an unregistered type is a programming error. */
+export function getDocType(type: DocType): DocTypeDef {
+  const def = registry.get(type);
+  if (!def) throw new Error(`Document type not registered: ${type}`);
+  return def;
+}
+
+export function isRegisteredDocType(type: string): type is DocType {
+  return (DOC_TYPES as readonly string[]).includes(type) && registry.has(type as DocType);
+}
+
+/**
+ * 403 unless the user may read the document: the type's own rule, and supervisors only
+ * for documents on their assigned projects.
+ */
+export function assertCanRead<D extends WorkflowDoc>(def: DocTypeDef<D>, user: AuthUser, doc: D): void {
+  const onTheirProject = doc.projectId !== null && user.projectIds.includes(doc.projectId);
+  if (!def.canRead(user, doc) || (user.role === 'supervisor' && !onTheirProject)) {
+    throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+  }
+}
+
+export const docNotFound = () => new DomainError('DOC_NOT_FOUND', 404, 'Document not found');
+
+/** Today's date in India (IST, UTC+5:30) as YYYY-MM-DD. */
+export function todayIst(now = new Date()): string {
+  return new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+async function roleOf(db: DbOrTx, userId: string): Promise<Role> {
+  const [row] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId));
+  if (!row) throw new Error(`User not found: ${userId}`);
+  return row.role;
+}
+
+export interface TransitionOptions {
+  /** Cancel only: date of the reversal entry (default today in IST). */
+  date?: string;
+  /** IP and device for the audit row. */
+  audit?: Pick<AuditEvent, 'ip' | 'device'>;
+}
+
+export interface TransitionResult {
+  docId: string;
+  from: DocStatus;
+  to: DocStatus;
+  /** Set by approve (the posted entry) and cancel (the reversal entry). */
+  entryId?: string;
+  docNo?: string;
+}
+
+/**
+ * Takes one workflow step on a document, in the caller's transaction (READ COMMITTED).
+ * Locks the document row first, checks the step against the maker-checker rules
+ * (`checkTransition`), then: submit runs the type's `beforeSubmit`; approve runs its
+ * `post` and stores the entry as `doc_no` / `journal_entry_id`; cancel reverses the
+ * posted entry. Every step writes an approval_actions row and an audit row. Any error
+ * leaves the caller to roll back, so a failed posting never leaves an approval behind.
+ * reject needs a comment (COMMENT_REQUIRED); cancel needs one as the reversal reason.
+ */
+export async function transition(
+  tx: Tx,
+  type: DocType,
+  id: string,
+  action: Action,
+  actor: Actor,
+  comment?: string,
+  options: TransitionOptions = {},
+): Promise<TransitionResult> {
+  const def = getDocType(type);
+  const doc = await def.loadForUpdate(tx, id);
+  if (!doc) throw docNotFound();
+
+  const check = checkTransition(actor.role, action, {
+    status: doc.status,
+    isCreator: doc.createdBy === actor.id,
+    creatorRole: await roleOf(tx, doc.createdBy),
+    ownerSelfApprove: (await getSetting<boolean>(tx, 'approval.owner_self_approve')) === true,
+  });
+  if (!check.ok) {
+    const messages = {
+      INVALID_TRANSITION: `Cannot ${action} a ${doc.status} document`,
+      FORBIDDEN: 'You do not have permission to do this',
+      SELF_VERIFY: 'You cannot verify a document you created',
+      SELF_APPROVE: 'You cannot approve a document you created',
+    };
+    throw new DomainError(check.code, check.status, messages[check.code]);
+  }
+
+  const note = comment?.trim() || null;
+  const result: TransitionResult = { docId: doc.id, from: doc.status, to: check.to };
+  const set: Record<string, unknown> = { status: check.to, updatedAt: new Date() };
+
+  switch (action) {
+    case 'submit':
+      await def.beforeSubmit?.(tx, doc);
+      break;
+    case 'reject':
+      if (!note) throw new DomainError('COMMENT_REQUIRED', 422, 'Say why the document is rejected');
+      break;
+    case 'approve': {
+      const posted = await def.post(tx, doc, actor);
+      Object.assign(set, { docNo: posted.entryNo, journalEntryId: posted.entryId });
+      Object.assign(result, { entryId: posted.entryId, docNo: posted.entryNo });
+      break;
+    }
+    case 'cancel': {
+      if (!doc.journalEntryId) throw new Error(`Posted ${type} ${doc.id} has no journal entry`);
+      const reversal = await reverseEntry(
+        tx,
+        doc.journalEntryId,
+        { date: options.date ?? todayIst(), reason: note ?? '' },
+        actor,
+      );
+      Object.assign(result, { entryId: reversal.entryId, docNo: reversal.entryNo });
+      break;
+    }
+    case 'verify':
+      break;
+  }
+
+  await tx
+    .update(def.table)
+    .set(set as never)
+    .where(eq(def.table.id, doc.id));
+  await tx.insert(approvalActions).values({
+    docType: type,
+    docId: doc.id,
+    action,
+    fromStatus: doc.status,
+    toStatus: check.to,
+    actorId: actor.id,
+    comment: note,
+  });
+  await writeAudit(tx, {
+    actor,
+    ...options.audit,
+    action,
+    entity: getTableName(def.table),
+    entityId: doc.id,
+    before: { status: doc.status },
+    after: { status: check.to, comment: note, entryId: result.entryId ?? null, docNo: result.docNo ?? null },
+  });
+  return result;
+}
+
+export interface InboxItem extends DocSummary {
+  docType: DocType;
+}
+
+/** The step a document in `status` is waiting for, if any. */
+const PENDING: Partial<Record<DocStatus, Action>> = { submitted: 'verify', verified: 'approve' };
+
+/**
+ * Documents of every registered type that wait for this user's action: for a manager,
+ * submitted documents they did not create; for the owner, verified documents plus
+ * submitted documents created by a manager. Each is also checked against the
+ * workflow rules (e.g. the owner's own documents need owner self-approval).
+ */
+export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]> {
+  const statuses: DocStatus[] =
+    user.role === 'owner' ? ['submitted', 'verified'] : user.role === 'manager' ? ['submitted'] : [];
+  if (statuses.length === 0) return [];
+
+  const candidates: InboxItem[] = [];
+  for (const [docType, def] of registry) {
+    for (const doc of await def.listByStatus(db, statuses)) candidates.push({ docType, ...doc });
+  }
+  const creatorIds = [...new Set(candidates.map((d) => d.createdBy))];
+  const roleById = new Map(
+    creatorIds.length === 0
+      ? []
+      : (await db.select({ id: users.id, role: users.role }).from(users).where(inArray(users.id, creatorIds))).map(
+          (u) => [u.id, u.role],
+        ),
+  );
+  const ownerSelfApprove = (await getSetting<boolean>(db, 'approval.owner_self_approve')) === true;
+
+  return candidates
+    .filter((d) => {
+      const creatorRole = roleById.get(d.createdBy)!;
+      const isCreator = d.createdBy === user.id;
+      if (user.role === 'manager' && isCreator) return false;
+      if (user.role === 'owner' && d.status === 'submitted' && creatorRole !== 'manager') return false;
+      const action = PENDING[d.status]!;
+      return checkTransition(user.role, action, { status: d.status, isCreator, creatorRole, ownerSelfApprove }).ok;
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+export async function approvalRoutes(app: FastifyInstance): Promise<void> {
+  /** Documents of all types awaiting the caller's action, oldest first. */
+  app.get(
+    '/api/approvals/inbox',
+    { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] },
+    async (req) => {
+      const items = await inboxFor(app.db, req.user);
+      return items.map((d) => ({
+        docType: d.docType,
+        id: d.id,
+        status: d.status,
+        date: d.date,
+        amountPaise: d.amountPaise,
+        narration: d.narration,
+        projectId: d.projectId,
+        createdBy: d.createdBy,
+        createdAt: d.createdAt,
+      }));
+    },
+  );
+}

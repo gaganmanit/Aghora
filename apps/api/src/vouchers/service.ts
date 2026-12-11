@@ -1,0 +1,349 @@
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import {
+  VOUCHER_PREFIX,
+  voucherAmountPaise,
+  voucherCreateSchema,
+  type DocStatus,
+  type VoucherCreate,
+  type VoucherLine,
+  type VoucherPatch,
+  type VoucherType,
+} from '@aghora/shared';
+import { postEntry, type Actor } from '../accounting/posting.js';
+import { writeAudit, type AuditEvent } from '../audit/audit.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { accounts } from '../db/schema/accounting.js';
+import { approvalActions } from '../db/schema/documents.js';
+import { attachments } from '../db/schema/files.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { voucherLines, vouchers, type Voucher, type VoucherLineRow } from '../db/schema/vouchers.js';
+import { DomainError } from '../errors.js';
+import { registerDocType, type DocSummary, type WorkflowDoc } from '../approvals/workflow.js';
+
+const DOC_TYPE = 'voucher';
+
+type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
+
+const shapeError = (message: string) => new DomainError('VOUCHER_SHAPE', 422, message);
+const unknownRef = (message: string) => new DomainError('UNKNOWN_REFERENCE', 422, message);
+export const voucherNotFound = () => new DomainError('VOUCHER_NOT_FOUND', 404, 'Voucher not found');
+
+type ShapeLine = Pick<VoucherLine, 'accountId' | 'partyId' | 'projectId' | 'debitPaise' | 'creditPaise'>;
+
+/**
+ * Checks references and the cash/bank shape of a voucher type: payment credits exactly one
+ * cash/bank line (and debits none), receipt debits exactly one (and credits none), contra
+ * is all cash/bank, journal has no cash/bank line. 422 VOUCHER_SHAPE / UNKNOWN_REFERENCE.
+ */
+export async function assertVoucherShape(
+  db: DbOrTx,
+  v: { type: VoucherType; projectId?: string | null; lines: readonly ShapeLine[] },
+): Promise<void> {
+  const accountIds = [...new Set(v.lines.map((l) => l.accountId))];
+  const found = await db
+    .select({ id: accounts.id, isCashBank: accounts.isCashBank })
+    .from(accounts)
+    .where(inArray(accounts.id, accountIds));
+  const cashBank = new Map(found.map((a) => [a.id, a.isCashBank]));
+  v.lines.forEach((l, i) => {
+    if (!cashBank.has(l.accountId)) throw unknownRef(`Line ${i + 1}: unknown account`);
+  });
+  const partyIds = [...new Set(v.lines.map((l) => l.partyId).filter((p): p is string => !!p))];
+  if (partyIds.length > 0) {
+    const n = (await db.select({ id: parties.id }).from(parties).where(inArray(parties.id, partyIds))).length;
+    if (n !== partyIds.length) throw unknownRef('Unknown party');
+  }
+  const projectIds = [
+    ...new Set([v.projectId, ...v.lines.map((l) => l.projectId)].filter((p): p is string => !!p)),
+  ];
+  if (projectIds.length > 0) {
+    const n = (await db.select({ id: projects.id }).from(projects).where(inArray(projects.id, projectIds))).length;
+    if (n !== projectIds.length) throw unknownRef('Unknown project');
+  }
+
+  const cash = v.lines.filter((l) => cashBank.get(l.accountId));
+  const cashDebits = cash.filter((l) => (l.debitPaise ?? 0) > 0).length;
+  const cashCredits = cash.length - cashDebits;
+  switch (v.type) {
+    case 'payment':
+      if (cashCredits !== 1 || cashDebits !== 0) {
+        throw shapeError('A payment credits exactly one cash or bank account and debits none');
+      }
+      break;
+    case 'receipt':
+      if (cashDebits !== 1 || cashCredits !== 0) {
+        throw shapeError('A receipt debits exactly one cash or bank account and credits none');
+      }
+      break;
+    case 'contra':
+      if (cash.length !== v.lines.length) throw shapeError('Every line of a contra voucher is a cash or bank account');
+      break;
+    case 'journal':
+      if (cash.length > 0) throw shapeError('A journal voucher has no cash or bank lines; use payment, receipt or contra');
+      break;
+  }
+}
+
+function lineDto(l: VoucherLineRow) {
+  return {
+    accountId: l.accountId,
+    partyId: l.partyId,
+    projectId: l.projectId,
+    debitPaise: l.debitPaise,
+    creditPaise: l.creditPaise,
+    narration: l.narration,
+  };
+}
+
+async function linesOf(db: DbOrTx, voucherId: string): Promise<VoucherLineRow[]> {
+  return db.select().from(voucherLines).where(eq(voucherLines.voucherId, voucherId)).orderBy(asc(voucherLines.lineNo));
+}
+
+/** A voucher with its lines, attachments and workflow history. */
+export async function getVoucher(db: DbOrTx, id: string) {
+  const [v] = await db.select().from(vouchers).where(eq(vouchers.id, id));
+  if (!v) throw voucherNotFound();
+  const lines = await linesOf(db, id);
+  const files = await db
+    .select({
+      id: attachments.id,
+      filename: attachments.filename,
+      mime: attachments.mime,
+      size: attachments.size,
+      uploadedBy: attachments.uploadedBy,
+      at: attachments.at,
+    })
+    .from(attachments)
+    .where(and(eq(attachments.docType, DOC_TYPE), eq(attachments.docId, id)))
+    .orderBy(asc(attachments.at));
+  const history = await db
+    .select({
+      action: approvalActions.action,
+      fromStatus: approvalActions.fromStatus,
+      toStatus: approvalActions.toStatus,
+      actorId: approvalActions.actorId,
+      comment: approvalActions.comment,
+      at: approvalActions.at,
+    })
+    .from(approvalActions)
+    .where(and(eq(approvalActions.docType, DOC_TYPE), eq(approvalActions.docId, id)))
+    .orderBy(asc(approvalActions.at));
+  return { ...v, amountPaise: voucherAmountPaise(lines), lines: lines.map(lineDto), attachments: files, history };
+}
+
+export type VoucherDetail = Awaited<ReturnType<typeof getVoucher>>;
+
+// Spelled out: drizzle drops table qualifiers in single-table selects, which would bind
+// "id" inside the subquery to voucher_lines.id.
+const amountSql = sql<number>`coalesce((select sum(vl.debit_paise) from voucher_lines vl where vl.voucher_id = "vouchers"."id"), 0)::bigint`.mapWith(
+  Number,
+);
+
+/** Vouchers (without lines), newest first. */
+export async function listVouchers(db: DbOrTx, filter: { status?: DocStatus; type?: VoucherType }) {
+  const conds: Array<SQL | undefined> = [
+    filter.status ? eq(vouchers.status, filter.status) : undefined,
+    filter.type ? eq(vouchers.type, filter.type) : undefined,
+  ];
+  return db
+    .select({
+      id: vouchers.id,
+      type: vouchers.type,
+      date: vouchers.date,
+      narration: vouchers.narration,
+      projectId: vouchers.projectId,
+      status: vouchers.status,
+      docNo: vouchers.docNo,
+      journalEntryId: vouchers.journalEntryId,
+      createdBy: vouchers.createdBy,
+      createdAt: vouchers.createdAt,
+      updatedAt: vouchers.updatedAt,
+      amountPaise: amountSql,
+    })
+    .from(vouchers)
+    .where(and(...conds))
+    .orderBy(desc(vouchers.date), desc(vouchers.createdAt));
+}
+
+async function insertLines(tx: Tx, voucherId: string, lines: readonly VoucherLine[]): Promise<void> {
+  await tx.insert(voucherLines).values(
+    lines.map((l, i) => ({
+      voucherId,
+      lineNo: i + 1,
+      accountId: l.accountId,
+      partyId: l.partyId ?? null,
+      projectId: l.projectId ?? null,
+      debitPaise: l.debitPaise ?? 0,
+      creditPaise: l.creditPaise ?? 0,
+      narration: l.narration ?? null,
+    })),
+  );
+}
+
+/** Creates a draft voucher (already parsed with voucherCreateSchema) after checking its shape. */
+export async function createVoucher(tx: Tx, input: VoucherCreate, actor: Actor, audit: AuditInfo = {}): Promise<VoucherDetail> {
+  await assertVoucherShape(tx, input);
+  const [row] = await tx
+    .insert(vouchers)
+    .values({
+      type: input.type,
+      date: input.date,
+      narration: input.narration,
+      projectId: input.projectId ?? null,
+      createdBy: actor.id,
+    })
+    .returning();
+  await insertLines(tx, row!.id, input.lines);
+  const after = await getVoucher(tx, row!.id);
+  await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'vouchers', entityId: row!.id, after: snapshot(after) });
+  return after;
+}
+
+function snapshot(v: VoucherDetail) {
+  const { attachments: _files, history: _history, ...rest } = v;
+  return rest;
+}
+
+/** Edits a draft voucher (creator only; 409 NOT_EDITABLE once submitted). `lines` replaces all lines. */
+export async function updateVoucher(
+  tx: Tx,
+  id: string,
+  patch: VoucherPatch,
+  actor: Actor,
+  audit: AuditInfo = {},
+): Promise<VoucherDetail> {
+  const [locked] = await tx.select().from(vouchers).where(eq(vouchers.id, id)).for('update');
+  if (!locked) throw voucherNotFound();
+  if (locked.status !== 'draft') {
+    throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} voucher cannot be edited`);
+  }
+  if (locked.createdBy !== actor.id) {
+    throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft voucher');
+  }
+  const before = await getVoucher(tx, id);
+  const merged = voucherCreateSchema.parse({
+    type: before.type,
+    date: before.date,
+    narration: before.narration,
+    projectId: before.projectId,
+    lines: before.lines.map((l) => ({
+      accountId: l.accountId,
+      partyId: l.partyId,
+      projectId: l.projectId,
+      ...(l.debitPaise > 0 ? { debitPaise: l.debitPaise } : { creditPaise: l.creditPaise }),
+      narration: l.narration,
+    })),
+    ...patch,
+  });
+  await assertVoucherShape(tx, merged);
+  await tx
+    .update(vouchers)
+    .set({
+      type: merged.type,
+      date: merged.date,
+      narration: merged.narration,
+      projectId: merged.projectId ?? null,
+      updatedAt: new Date(),
+    })
+    .where(eq(vouchers.id, id));
+  if (patch.lines) {
+    await tx.delete(voucherLines).where(eq(voucherLines.voucherId, id));
+    await insertLines(tx, id, merged.lines);
+  }
+  const after = await getVoucher(tx, id);
+  await writeAudit(tx, {
+    actor,
+    ...audit,
+    action: 'update',
+    entity: 'vouchers',
+    entityId: id,
+    before: snapshot(before),
+    after: snapshot(after),
+  });
+  return after;
+}
+
+type VoucherDoc = WorkflowDoc & Pick<Voucher, 'type' | 'narration'>;
+
+const docColumns = {
+  id: vouchers.id,
+  status: vouchers.status,
+  date: vouchers.date,
+  projectId: vouchers.projectId,
+  createdBy: vouchers.createdBy,
+  journalEntryId: vouchers.journalEntryId,
+  type: vouchers.type,
+  narration: vouchers.narration,
+};
+
+const ATTACHMENT_TYPES: readonly VoucherType[] = ['payment', 'receipt'];
+
+registerDocType<VoucherDoc>(DOC_TYPE, {
+  table: vouchers,
+
+  async load(db, id) {
+    const [row] = await db.select(docColumns).from(vouchers).where(eq(vouchers.id, id));
+    return row ?? null;
+  },
+
+  async loadForUpdate(tx, id) {
+    const [row] = await tx.select(docColumns).from(vouchers).where(eq(vouchers.id, id)).for('update');
+    return row ?? null;
+  },
+
+  async beforeSubmit(tx, doc) {
+    const lines = await linesOf(tx, doc.id);
+    await assertVoucherShape(tx, { type: doc.type, projectId: doc.projectId, lines });
+    if (ATTACHMENT_TYPES.includes(doc.type)) {
+      const [attached] = await tx
+        .select({ id: attachments.id })
+        .from(attachments)
+        .where(and(eq(attachments.docType, DOC_TYPE), eq(attachments.docId, doc.id)))
+        .limit(1);
+      if (!attached) {
+        throw new DomainError('ATTACHMENT_REQUIRED', 422, `Attach the bill or receipt before submitting a ${doc.type} voucher`);
+      }
+    }
+  },
+
+  async post(tx, doc, actor) {
+    const lines = await linesOf(tx, doc.id);
+    return postEntry(
+      tx,
+      {
+        date: doc.date,
+        narration: doc.narration,
+        sourceType: `${doc.type}_voucher`,
+        sourceId: doc.id,
+        prefix: VOUCHER_PREFIX[doc.type],
+        lines: lines.map((l) => ({
+          accountId: l.accountId,
+          ...(l.partyId ? { partyId: l.partyId } : {}),
+          ...(l.projectId ? { projectId: l.projectId } : {}),
+          debitPaise: l.debitPaise,
+          creditPaise: l.creditPaise,
+        })),
+      },
+      actor,
+    );
+  },
+
+  // Supervisors never see vouchers in Release 1.
+  canRead: (user) => user.role !== 'supervisor',
+
+  async listByStatus(db, statuses): Promise<DocSummary[]> {
+    return db
+      .select({
+        id: vouchers.id,
+        status: vouchers.status,
+        date: vouchers.date,
+        amountPaise: amountSql,
+        narration: vouchers.narration,
+        projectId: vouchers.projectId,
+        createdBy: vouchers.createdBy,
+        createdAt: vouchers.createdAt,
+      })
+      .from(vouchers)
+      .where(inArray(vouchers.status, statuses));
+  },
+});

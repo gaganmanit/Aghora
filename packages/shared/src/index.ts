@@ -6,3 +6,4 @@ export * from "./tds";
 export * from "./permissions";
 export * from "./schemas/masters";
 export * from "./schemas/accounting";
+export * from "./schemas/vouchers";

@@ -512,4 +512,19 @@ describe('reverseEntry', () => {
     expect(await tryReverse(target.entryId, '2026-02-30', 'x')).toMatchObject({ code: 'BAD_DATE', status: 422 });
     expect(await db.select().from(journalEntries).where(eq(journalEntries.reversalOf, target.entryId))).toHaveLength(0);
   });
+
+  it('a reversal dated before the original is 422 BAD_DATE with nothing written; same day is fine', async () => {
+    const target = await post(entry(simple(), { date: '2026-12-11' }));
+    await withTx(db, async (tx) => {
+      const before = await counts(tx);
+      const err = await reverseEntry(tx, target.entryId, { date: '2026-12-10', reason: 'x' }, actor).catch(
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(DomainError);
+      expect(err).toMatchObject({ code: 'BAD_DATE', status: 422 });
+      expect(await counts(tx)).toEqual(before);
+    });
+    const r = await withTx(db, (tx) => reverseEntry(tx, target.entryId, { date: '2026-12-11', reason: 'x' }, actor));
+    expect(r.entryNo).toMatch(/^JV\//);
+  });
 });

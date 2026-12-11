@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fyOf } from "../fy";
 
 /** Comma list of party types, as stored in accounts.control_party_type. */
 export const CONTROL_PARTY_TYPE_RE =
@@ -28,3 +29,13 @@ export type AccountCreate = z.infer<typeof accountCreateSchema>;
 
 /** A month as "YYYY-MM" (period lock routes). */
 export const monthSchema = z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/, "Month must be YYYY-MM");
+
+/** A calendar date as "YYYY-MM-DD". */
+export const dateSchema = z.string().refine((d) => {
+  try {
+    fyOf(d);
+    return true;
+  } catch {
+    return false;
+  }
+}, "Date must be a real date as YYYY-MM-DD");

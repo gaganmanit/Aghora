@@ -6,3 +6,5 @@ dist
 coverage
 .DS_Store
 files
+# Source code, not uploaded files
+!apps/api/src/files/

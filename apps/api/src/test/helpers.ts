@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -78,11 +80,12 @@ export async function createTestDb(
 
 export async function testApp(): Promise<{ app: FastifyInstance; db: Db; close(): Promise<void> }> {
   const t = await createTestDb();
+  const filesDir = mkdtempSync(join(tmpdir(), 'aghora-files-'));
   const config: Config = {
     DATABASE_URL: t.url,
     TEST_DATABASE_URL: adminUrl(),
     JWT_SECRET: 'test-secret-test-secret-test-secret-0000',
-    FILES_DIR: './files-test',
+    FILES_DIR: filesDir,
     PORT: 3000,
   };
   let app: FastifyInstance;
@@ -91,6 +94,7 @@ export async function testApp(): Promise<{ app: FastifyInstance; db: Db; close()
     await app.ready();
   } catch (err) {
     await t.drop();
+    rmSync(filesDir, { recursive: true, force: true });
     throw err;
   }
   return {
@@ -99,6 +103,7 @@ export async function testApp(): Promise<{ app: FastifyInstance; db: Db; close()
     async close() {
       await app.close();
       await t.drop();
+      rmSync(filesDir, { recursive: true, force: true });
     },
   };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { can, PERMISSIONS, ROLES, type Permission, type Role } from "./permissions";
+import { ACTIONS, can, canTransition, checkTransition, DOC_STATUSES, PERMISSIONS, ROLES, type Action, type Permission, type Role } from "./permissions";
 
 const EXPECTED: Record<Permission, Role[]> = {
   "masters.write": ["owner", "manager", "accountant"],
@@ -29,5 +29,88 @@ describe("can", () => {
   it("denies unknown roles and permissions", () => {
     expect(can("guest" as Role, "reports.view")).toBe(false);
     expect(can("owner", "nope" as Permission)).toBe(false);
+  });
+});
+
+describe("checkTransition / canTransition", () => {
+  const base = { isCreator: false, creatorRole: "accountant" as Role, ownerSelfApprove: false };
+
+  it("submit: only the creator, only from draft", () => {
+    expect(checkTransition("accountant", "submit", { ...base, status: "draft", isCreator: true })).toEqual({ ok: true, to: "submitted" });
+    expect(checkTransition("owner", "submit", { ...base, status: "draft" })).toMatchObject({ ok: false, code: "FORBIDDEN", status: 403 });
+    expect(checkTransition("accountant", "submit", { ...base, status: "submitted", isCreator: true })).toMatchObject({
+      ok: false,
+      code: "INVALID_TRANSITION",
+      status: 409,
+    });
+  });
+
+  it("verify: manager or owner, never the creator (SELF_VERIFY)", () => {
+    const s = { ...base, status: "submitted" as const };
+    expect(checkTransition("manager", "verify", s)).toEqual({ ok: true, to: "verified" });
+    expect(checkTransition("owner", "verify", s)).toEqual({ ok: true, to: "verified" });
+    expect(checkTransition("accountant", "verify", { ...s, isCreator: true })).toMatchObject({ ok: false, code: "SELF_VERIFY", status: 403 });
+    expect(checkTransition("accountant", "verify", s)).toMatchObject({ ok: false, code: "FORBIDDEN" });
+    expect(checkTransition("supervisor", "verify", s)).toMatchObject({ ok: false, code: "FORBIDDEN" });
+    expect(checkTransition("manager", "verify", { ...s, isCreator: true, creatorRole: "manager" })).toMatchObject({ code: "SELF_VERIFY" });
+  });
+
+  it("verify: a manager's document is verified by the owner only", () => {
+    const s = { ...base, status: "submitted" as const, creatorRole: "manager" as Role };
+    expect(checkTransition("manager", "verify", s)).toMatchObject({ ok: false, code: "FORBIDDEN" });
+    expect(checkTransition("owner", "verify", s)).toEqual({ ok: true, to: "verified" });
+  });
+
+  it("verify: the owner's own document needs a manager, or owner self-approval", () => {
+    const s = { ...base, status: "submitted" as const, creatorRole: "owner" as Role };
+    expect(checkTransition("manager", "verify", s)).toEqual({ ok: true, to: "verified" });
+    expect(checkTransition("owner", "verify", { ...s, isCreator: true })).toMatchObject({ code: "SELF_VERIFY" });
+    expect(checkTransition("owner", "verify", { ...s, isCreator: true, ownerSelfApprove: true })).toEqual({ ok: true, to: "verified" });
+  });
+
+  it("approve: owner only, from verified, posts; own document only with self-approval", () => {
+    const s = { ...base, status: "verified" as const };
+    expect(checkTransition("owner", "approve", s)).toEqual({ ok: true, to: "posted" });
+    for (const role of ["manager", "accountant", "supervisor"] as Role[]) {
+      expect(checkTransition(role, "approve", s)).toMatchObject({ ok: false, code: "FORBIDDEN", status: 403 });
+    }
+    expect(checkTransition("owner", "approve", { ...s, isCreator: true, creatorRole: "owner" })).toMatchObject({
+      ok: false,
+      code: "SELF_APPROVE",
+      status: 403,
+    });
+    expect(checkTransition("owner", "approve", { ...s, isCreator: true, creatorRole: "owner", ownerSelfApprove: true })).toEqual({
+      ok: true,
+      to: "posted",
+    });
+    expect(checkTransition("owner", "approve", { ...s, status: "submitted" })).toMatchObject({ code: "INVALID_TRANSITION" });
+  });
+
+  it("reject: back to draft, by whoever could take the pending step", () => {
+    expect(checkTransition("manager", "reject", { ...base, status: "submitted" })).toEqual({ ok: true, to: "draft" });
+    expect(checkTransition("owner", "reject", { ...base, status: "verified" })).toEqual({ ok: true, to: "draft" });
+    expect(checkTransition("manager", "reject", { ...base, status: "verified" })).toMatchObject({ code: "FORBIDDEN" });
+    expect(checkTransition("accountant", "reject", { ...base, status: "submitted", isCreator: true })).toMatchObject({ code: "SELF_VERIFY" });
+    expect(checkTransition("owner", "reject", { ...base, status: "draft" })).toMatchObject({ code: "INVALID_TRANSITION" });
+    expect(checkTransition("owner", "reject", { ...base, status: "posted" })).toMatchObject({ code: "INVALID_TRANSITION" });
+  });
+
+  it("cancel: owner only, posted only", () => {
+    expect(checkTransition("owner", "cancel", { ...base, status: "posted" })).toEqual({ ok: true, to: "cancelled" });
+    expect(checkTransition("owner", "cancel", { ...base, status: "posted", isCreator: true, creatorRole: "owner" })).toEqual({
+      ok: true,
+      to: "cancelled",
+    });
+    expect(checkTransition("manager", "cancel", { ...base, status: "posted" })).toMatchObject({ code: "FORBIDDEN" });
+    expect(checkTransition("owner", "cancel", { ...base, status: "verified" })).toMatchObject({ code: "INVALID_TRANSITION" });
+    expect(checkTransition("owner", "cancel", { ...base, status: "cancelled" })).toMatchObject({ code: "INVALID_TRANSITION" });
+  });
+
+  it("canTransition is the boolean form; unknown actions are refused", () => {
+    expect(canTransition("manager", "verify", { ...base, status: "submitted" })).toBe(true);
+    expect(canTransition("manager", "approve", { ...base, status: "verified" })).toBe(false);
+    expect(canTransition("owner", "delete" as Action, { ...base, status: "draft" })).toBe(false);
+    expect(ACTIONS).toEqual(["submit", "verify", "approve", "reject", "cancel"]);
+    expect(DOC_STATUSES).toEqual(["draft", "submitted", "verified", "posted", "cancelled"]);
   });
 });

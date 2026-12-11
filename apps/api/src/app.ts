@@ -11,6 +11,9 @@ import { partyRoutes } from './masters/parties.js';
 import { settingRoutes } from './masters/settings.js';
 import { accountRoutes } from './accounting/accounts.js';
 import { periodRoutes } from './accounting/periods.js';
+import { approvalRoutes } from './approvals/workflow.js';
+import { voucherRoutes } from './vouchers/routes.js';
+import { fileRoutes } from './files/routes.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
@@ -31,6 +34,9 @@ export async function buildApp(opts: { db: Db; config: Config }): Promise<Fastif
   await app.register(settingRoutes);
   await app.register(accountRoutes);
   await app.register(periodRoutes);
+  await app.register(voucherRoutes);
+  await app.register(approvalRoutes);
+  await app.register(fileRoutes, {});
 
   return app;
 }

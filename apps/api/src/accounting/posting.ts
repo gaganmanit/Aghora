@@ -209,8 +209,9 @@ const alreadyReversed = () => new DomainError('ALREADY_REVERSED', 409, 'This ent
 /**
  * Posts the mirror image of an entry (debits and credits swapped) dated `date`, with the
  * original's prefix, source and party/project tags, and `reversal_of` set. An entry can
- * be reversed once (409 ALREADY_REVERSED). Account rules are not re-checked, so an entry
- * stays reversible after one of its accounts is deactivated; the period must be open.
+ * be reversed once (409 ALREADY_REVERSED), never dated before it (422 BAD_DATE). Account
+ * rules are not re-checked, so an entry stays reversible after one of its accounts is
+ * deactivated; the period must be open.
  */
 export async function reverseEntry(
   tx: Tx,
@@ -232,6 +233,9 @@ export async function reverseEntry(
     .where(eq(journalEntries.id, entryId))
     .for('no key update');
   if (!original) throw notFound;
+  if (opts.date < original.date) {
+    throw invalid('BAD_DATE', `A reversal cannot be dated before the entry it reverses (${original.date})`);
+  }
   const [existing] = await tx
     .select({ id: journalEntries.id })
     .from(journalEntries)

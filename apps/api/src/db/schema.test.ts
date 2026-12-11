@@ -91,6 +91,8 @@ describe('migrations', () => {
       'approval_actions',
       'audit_log',
       'attachments',
+      'vouchers',
+      'voucher_lines',
     ]) {
       expect(names).toContain(tbl);
     }
