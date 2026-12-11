@@ -304,7 +304,9 @@ const PENDING: Partial<Record<DocStatus, Action>> = { submitted: 'verify', verif
 /**
  * Documents of every registered type that wait for this user's action: for a manager,
  * submitted documents they did not create; for the owner, verified documents plus
- * submitted documents created by a manager. Each is also checked against the
+ * submitted documents created by a manager. While no active manager exists, nobody else
+ * can verify, so the owner also gets every other submitted document they may verify.
+ * Each is also checked against the
  * workflow rules (e.g. the owner's own documents need owner self-approval) and the
  * type's read rule (`mayRead`), so the inbox never lists a document the user cannot open.
  */
@@ -328,17 +330,30 @@ export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]>
         ),
   );
   const ownerSelfApprove = (await getSetting<boolean>(db, 'approval.owner_self_approve')) === true;
+  const ownerVerifiesAll = user.role === 'owner' && !(await hasActiveManager(db));
 
   return candidates
     .filter((d) => {
       const creatorRole = roleById.get(d.createdBy)!;
       const isCreator = d.createdBy === user.id;
       if (user.role === 'manager' && isCreator) return false;
-      if (user.role === 'owner' && d.status === 'submitted' && creatorRole !== 'manager') return false;
+      if (user.role === 'owner' && d.status === 'submitted' && creatorRole !== 'manager' && !ownerVerifiesAll) {
+        return false;
+      }
       const action = PENDING[d.status]!;
       return checkTransition(user.role, action, { status: d.status, isCreator, creatorRole, ownerSelfApprove }).ok;
     })
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+/** Whether any active user holds the manager role (the usual verifier). */
+async function hasActiveManager(db: DbOrTx): Promise<boolean> {
+  const rows = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.role, 'manager'), eq(users.active, true)))
+    .limit(1);
+  return rows.length > 0;
 }
 
 export async function approvalRoutes(app: FastifyInstance): Promise<void> {

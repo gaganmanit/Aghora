@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { journalEntries, journalLines } from '../db/schema/accounting.js';
 import { approvalActions, auditLog } from '../db/schema/documents.js';
+import { users } from '../db/schema/identity.js';
 import { setSetting } from '../masters/settings.js';
 import { attachReceipt, call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 
@@ -425,6 +426,47 @@ describe('inbox', () => {
     expect(ownIds).not.toContain(submitted);
 
     expect((await go(w.accountant, 'GET', '/api/approvals/inbox')).json()).toEqual([]);
+  });
+
+  it('with no active manager, the owner sees every submitted voucher they may verify', async () => {
+    const byAccountant = await create(payment(4_444));
+    await attachReceipt(w, byAccountant);
+    await expectOk(await act(w.accountant, byAccountant, 'submit'));
+    const byOwner = await create(payment(5_555), w.owner);
+    await attachReceipt(w, byOwner, w.owner);
+    await expectOk(await act(w.owner, byOwner, 'submit'));
+
+    const managerIds = [w.manager.id, w.manager2.id];
+    const inboxIds = async () =>
+      ((await go(w.owner, 'GET', '/api/approvals/inbox')).json() as Array<{ id: string }>).map((d) => d.id);
+
+    // With a manager, both wait for the manager's verification first.
+    expect(await inboxIds()).not.toContain(byAccountant);
+    expect(await inboxIds()).not.toContain(byOwner);
+
+    await w.db.update(users).set({ active: false }).where(inArray(users.id, managerIds));
+    try {
+      const ids = await inboxIds();
+      expect(ids).toContain(byAccountant);
+      expect(ids).toContain(byOwner);
+
+      // The owner can take one straight from the inbox to posted.
+      await expectOk(await act(w.owner, byAccountant, 'verify'));
+      expect(await inboxIds()).toContain(byAccountant); // now verified, waiting for approval
+      expect((await act(w.owner, byAccountant, 'approve')).json()).toMatchObject({ status: 'posted' });
+      expect(await inboxIds()).not.toContain(byAccountant);
+
+      // Without owner self-approval, the owner's own submission is not theirs to verify.
+      await setSetting(w.db, 'approval.owner_self_approve', false);
+      try {
+        expect(await inboxIds()).not.toContain(byOwner);
+      } finally {
+        await setSetting(w.db, 'approval.owner_self_approve', true);
+      }
+    } finally {
+      await w.db.update(users).set({ active: true }).where(inArray(users.id, managerIds));
+    }
+    expect(await inboxIds()).not.toContain(byOwner);
   });
 });
 
