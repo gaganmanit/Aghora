@@ -8,7 +8,7 @@ import { btnPrimary, btnSecondary, btnSmall, inputClass } from '../../components
 import { accountLabel } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { ProjectOptions, type Refs } from './fields';
-import { buildGridLines, gridRowError, gridTotals, type GridLine } from './lines';
+import { buildGridLines, gridRowError, gridTotals, orphanAmountError, type GridLine } from './lines';
 import type { VoucherDetail } from './types';
 import { fieldError, headerErrors, resolverFrom, useSaveVoucher } from './useSaveVoucher';
 
@@ -22,8 +22,8 @@ const blankLine = (): GridLine => ({ accountId: '', partyId: '', projectId: '', 
 
 /**
  * Free lines grid (journal vouchers): account, party, project, debit, credit per line with
- * live debit/credit totals. Save stays disabled until there are two lines and the totals
- * balance. `allowCashBank` offers cash/bank ledgers (editing a payment, receipt or contra
+ * live debit/credit totals (of lines with an account). Save stays disabled until there
+ * are two lines, the totals balance and no amount sits on a line without an account. `allowCashBank` offers cash/bank ledgers (editing a payment, receipt or contra
  * draft the simple forms cannot show); a journal never has cash/bank lines.
  */
 export function LinesForm({
@@ -76,7 +76,8 @@ export function LinesForm({
   const totals = gridTotals(rows);
   const filled = rows.filter((r) => r.accountId).length;
   const balanced = totals.debit === totals.credit && totals.debit > 0;
-  const ready = balanced && filled >= 2;
+  const orphans = rows.some((r) => orphanAmountError(r) !== null);
+  const ready = balanced && filled >= 2 && !orphans;
 
   const save = useSaveVoucher(voucher, onSaved);
   const onSubmit = handleSubmit((v) =>
@@ -99,7 +100,7 @@ export function LinesForm({
           const account = accounts.find((a) => a.id === row.accountId);
           const allowed = account?.controlPartyType?.split(',');
           const partyChoices = parties.filter((p) => p.active && (!allowed || allowed.includes(p.type)));
-          const rowError = errors.lines?.[i]?.accountId?.message;
+          const rowError = orphanAmountError(row) ?? errors.lines?.[i]?.accountId?.message;
           const n = i + 1;
           return (
             <fieldset key={f.id} className="grid gap-2 rounded-lg border border-slate-300 p-3 md:grid-cols-[2fr_1.5fr_1.5fr_1fr_1fr_auto] md:items-end">
@@ -171,7 +172,9 @@ export function LinesForm({
         </div>
         {!ready && (
           <p className="mt-1 text-sm text-slate-700">
-            {filled < 2
+            {orphans
+              ? 'Every amount needs an account.'
+              : filled < 2
               ? 'Fill in at least two lines.'
               : totals.debit !== totals.credit
                 ? `Debits and credits differ by ${formatINR(Math.abs(totals.debit - totals.credit))}.`

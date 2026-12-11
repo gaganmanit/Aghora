@@ -40,7 +40,7 @@ export function Layout() {
 
   return (
     <div className="min-h-dvh md:flex">
-      <aside className="hidden w-60 shrink-0 flex-col bg-slate-900 p-3 text-white md:flex">
+      <aside className="hidden w-60 shrink-0 flex-col bg-slate-900 p-3 text-white md:flex print:hidden">
         <div className="px-3 py-4 text-xl font-bold">Aghora Buildcon</div>
         <nav aria-label="Main" className="flex flex-1 flex-col gap-1">
           {items.map((i) => (
@@ -60,18 +60,18 @@ export function Layout() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between bg-slate-900 px-4 py-2 text-white md:hidden">
+        <header className="flex items-center justify-between bg-slate-900 px-4 py-2 text-white md:hidden print:hidden">
           <span className="text-lg font-bold">Aghora Buildcon</span>
           <button onClick={onLogout} className="min-h-11 rounded-lg border border-slate-500 px-4 font-medium">
             Sign out
           </button>
         </header>
-        <main className="flex-1 p-4 pb-24 md:p-8 md:pb-8">
+        <main className="flex-1 p-4 pb-24 md:p-8 md:pb-8 print:p-0">
           <Outlet />
         </main>
       </div>
 
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-10 flex overflow-x-auto border-t border-slate-700 bg-slate-900 pb-[env(safe-area-inset-bottom)] md:hidden">
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-10 flex overflow-x-auto border-t border-slate-700 bg-slate-900 pb-[env(safe-area-inset-bottom)] md:hidden print:hidden">
         {items.map((i) => (
           <Link key={i.path} to={i.path} activeOptions={{ exact: i.path === '/' }}
             className="flex min-h-14 min-w-20 flex-1 items-center justify-center px-2 text-center text-sm font-medium"

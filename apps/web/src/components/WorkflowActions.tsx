@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/r
 import { useState } from 'react';
 import { api, ApiError } from '../api';
 import { useMe } from '../auth';
-import { ACTION_LABEL, actionUrl, allowedActions } from '../workflow';
+import { ACTION_LABEL, actionUrl, allowedActions, DOC_LABEL } from '../workflow';
 import { CommentDialog } from './CommentDialog';
 import { ErrorBanner } from './ErrorBanner';
 import { btnPrimary, btnSecondary } from './ui';
@@ -23,11 +23,7 @@ export interface InboxItem {
 
 export const inboxQuery = queryOptions({ queryKey: ['approvals'], queryFn: () => api<InboxItem[]>('/api/approvals/inbox') });
 
-/**
- * What the button rules need beyond the document: the owner self-approval setting, the
- * creator roles the owner can see (GET /api/users is owner-only) and which documents
- * the server's inbox lists for this user.
- */
+/** What the button rules need beyond the document: the user and the owner self-approval setting. */
 export function useWorkflowContext() {
   const me = useMe().data;
   const office = !!me && me.role !== 'supervisor';
@@ -36,22 +32,7 @@ export function useWorkflowContext() {
     queryFn: () => api<{ key: string; value: unknown }>('/api/settings/approval.owner_self_approve'),
     enabled: office,
   });
-  const users = useQuery({
-    queryKey: ['users'],
-    queryFn: () => api<{ id: string; name: string; role: Role }[]>('/api/users'),
-    enabled: me?.role === 'owner',
-  });
-  const inbox = useQuery({ ...inboxQuery, enabled: me?.role === 'owner' || me?.role === 'manager' });
-  const byId = new Map((users.data ?? []).map((u) => [u.id, u]));
-  const waiting = new Set((inbox.data ?? []).map((d) => `${d.docType}:${d.id}`));
-  return {
-    me,
-    ownerSelfApprove: setting.data?.value === true,
-    creatorRole: (userId: string): Role | undefined => byId.get(userId)?.role,
-    /** "You", the user's name (owner only), or undefined. */
-    userName: (userId: string): string | undefined => (userId === me?.id ? 'You' : byId.get(userId)?.name),
-    inInbox: (docType: DocType, id: string) => waiting.has(`${docType}:${id}`),
-  };
+  return { me, ownerSelfApprove: setting.data?.value === true };
 }
 
 const DIALOG: Partial<Record<Action, { title: string; label?: string; confirm: string; comment: boolean }>> = {
@@ -74,9 +55,9 @@ export function WorkflowActions({
   onDone,
 }: {
   docType: DocType;
-  doc: { id: string; status: DocStatus; createdBy: string };
+  doc: { id: string; status: DocStatus; createdBy: string; createdByRole?: Role | null };
   only?: readonly Action[];
-  /** Override for whether the inbox lists this document (the inbox page knows it does). */
+  /** The server's inbox lists this document for the user (the inbox page, whose items carry no creator role). */
   awaitingMe?: boolean;
   /** File input to point at when submit fails for want of an attachment. */
   attachmentInputId?: string;
@@ -106,9 +87,9 @@ export function WorkflowActions({
     userId: ctx.me.id,
     status: doc.status,
     createdBy: doc.createdBy,
-    creatorRole: ctx.creatorRole(doc.createdBy),
+    creatorRole: doc.createdByRole ?? undefined,
     ownerSelfApprove: ctx.ownerSelfApprove,
-    awaitingMe: awaitingMe ?? ctx.inInbox(docType, doc.id),
+    awaitingMe: awaitingMe ?? false,
   }).filter((a) => !only || only.includes(a));
   if (actions.length === 0) return null;
 
@@ -140,7 +121,7 @@ export function WorkflowActions({
         (needsFile ? (
           <div role="alert" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-amber-950">
             <p className="font-medium">Attach the bill or receipt first.</p>
-            <p>A photo or PDF of the bill or receipt is needed before this voucher can be submitted.</p>
+            <p>A photo or PDF of the bill or receipt is needed before this {DOC_LABEL[docType].toLowerCase()} can be submitted.</p>
             {attachmentInputId && (
               <label htmlFor={attachmentInputId} className={`${btnSecondary} mt-2 inline-flex cursor-pointer items-center`}>
                 Add a photo or PDF

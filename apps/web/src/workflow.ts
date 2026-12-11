@@ -44,14 +44,23 @@ export interface Attachment {
   at: string;
 }
 
-/** One workflow step from a document's history. */
+/** One workflow step from a document's history. Actor name and role come to office roles only. */
 export interface HistoryStep {
   action: Action;
   fromStatus: DocStatus;
   toStatus: DocStatus;
   actorId: string;
+  actorName?: string | null;
+  actorRole?: Role | null;
   comment: string | null;
   at: string;
+}
+
+/** Who created a document; the API sends the name and role to office roles only. */
+export interface DocCreator {
+  createdBy: string;
+  createdByName?: string | null;
+  createdByRole?: Role | null;
 }
 
 export interface ActionContext {
@@ -59,7 +68,7 @@ export interface ActionContext {
   userId: string;
   status: DocStatus;
   createdBy: string;
-  /** The creator's role when known (the owner can list users; anyone knows their own). */
+  /** The creator's role, from the document (`createdByRole`); unknown on inbox items. */
   creatorRole?: Role;
   ownerSelfApprove: boolean;
   /** The server's approval inbox lists this document for the user. */
@@ -70,10 +79,10 @@ const PENDING_STEPS: readonly Action[] = ['verify', 'approve', 'reject'];
 
 /**
  * Workflow actions the user may take on a document, judged with the shared maker-checker
- * rules (`canTransition`). When the creator's role is unknown (only the owner can list
- * users), verify/approve/reject are offered only for documents the server's inbox lists
- * for the user: the inbox applies the full rules, and for a manager it lists only
- * documents whose creator is not a manager, which "accountant" stands in for here.
+ * rules (`canTransition`). Document details carry the creator's role. Inbox items do not:
+ * there verify/approve/reject are offered only because the server's inbox lists the
+ * document for the user (it applies the full rules, and for a manager lists only
+ * documents whose creator is not a manager, which "accountant" stands in for here).
  */
 export function allowedActions(c: ActionContext): Action[] {
   const isCreator = c.createdBy === c.userId;

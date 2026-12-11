@@ -119,6 +119,29 @@ describe('Journal grid', () => {
     });
   });
 
+  it('counts only lines with an account; an amount on a line without one is an error and blocks Save', async () => {
+    const posted = capturePost();
+    renderWithQuery(<VoucherForm type="journal" onSaved={() => {}} />);
+    await userEvent.type(await screen.findByLabelText('Narration'), 'Reclass');
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 account'), ACCOUNTS.office.id);
+    await userEvent.type(screen.getByLabelText('Line 1 debit'), '100');
+    await userEvent.selectOptions(screen.getByLabelText('Line 2 account'), ACCOUNTS.otherIncome.id);
+    await userEvent.type(screen.getByLabelText('Line 2 credit'), '100');
+    await userEvent.click(screen.getByRole('button', { name: 'Add line' }));
+    await userEvent.type(screen.getByLabelText('Line 3 debit'), '40');
+
+    expect(screen.getByText('Choose an account for this amount')).toBeTruthy();
+    expect(screen.getByText(/Total debit:/).textContent).toContain('₹100.00');
+    const save = screen.getByRole('button', { name: 'Save draft' });
+    expect(save).toHaveProperty('disabled', true);
+    await userEvent.click(save);
+    expect(posted.body).toBeUndefined();
+
+    await userEvent.clear(screen.getByLabelText('Line 3 debit'));
+    expect(screen.queryByText('Choose an account for this amount')).toBeNull();
+    expect(save).toHaveProperty('disabled', false);
+  });
+
   it('offers no cash or bank accounts', async () => {
     renderWithQuery(<VoucherForm type="journal" onSaved={() => {}} />);
     const select = await screen.findByLabelText('Line 1 account');
@@ -169,6 +192,33 @@ describe('Voucher detail', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Submit' }));
     expect(await screen.findByText('Attach the bill or receipt first.')).toBeTruthy();
     expect(screen.getByText('Add a photo or PDF', { selector: 'label.inline-flex' }).getAttribute('for')).toBe(`voucher-file-${draft.id}`);
+  });
+
+  it('offers a manager Verify from the voucher’s creator role (no inbox lookup) and names the actors', async () => {
+    const manager = user('manager');
+    const submitted: VoucherDetail = {
+      ...draft,
+      id: newId(),
+      status: 'submitted',
+      createdByName: 'Asha',
+      createdByRole: 'accountant',
+      history: [
+        { action: 'submit', fromStatus: 'draft', toStatus: 'submitted', actorId: me.id, actorName: 'Asha', actorRole: 'accountant', comment: null, at: '2026-12-10T06:00:00Z' },
+      ],
+    };
+    const inbox = vi.fn(() => HttpResponse.json([]));
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(manager)),
+      http.get('/api/approvals/inbox', inbox),
+      http.get(`/api/vouchers/${submitted.id}`, () => HttpResponse.json(submitted)),
+    );
+    renderApp(`/vouchers/${submitted.id}`);
+    expect(await screen.findByRole('button', { name: 'Verify' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.getByText(/· Asha \(accountant\)/)).toBeTruthy();
+    expect(screen.getByText('Asha (accountant)')).toBeTruthy();
+    expect(inbox).not.toHaveBeenCalled();
   });
 
   it('uploads a file with docType and docId before the file part', async () => {

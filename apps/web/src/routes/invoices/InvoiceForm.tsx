@@ -1,0 +1,283 @@
+import { DEFAULT_SAC, formatINR, salesInvoiceAmounts } from '@aghora/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
+import { api } from '../../api';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { FormField } from '../../components/FormField';
+import { MoneyInput } from '../../components/MoneyInput';
+import { btnPrimary, btnSecondary, btnSmall, inputClass } from '../../components/ui';
+import { bpsLabel, docSettings, projectLabel, useParties, useProjects, useSettings, type DocSettings } from '../../masterData';
+import { StateOptions, stateLabel } from '../../states';
+import { todayIst } from '../../workflow';
+import type { Party, Project } from '../masters/types';
+import { amountError, fieldError, resolverFrom } from '../vouchers/useSaveVoucher';
+import { InvoiceTotals } from './InvoiceTotals';
+import { INVOICE_LISTS_KEY, invoiceKey, type InvoiceDetail } from './types';
+
+interface InvoiceLineValues {
+  description: string;
+  sac: string;
+  taxablePaise: number | null;
+  /** Select value: basis points as a string. */
+  gstBps: string;
+}
+
+export interface InvoiceFormValues {
+  partyId: string;
+  projectId: string;
+  invoiceDate: string;
+  placeOfSupply: string;
+  notes: string;
+  lines: InvoiceLineValues[];
+}
+
+const defaultGst = (rates: number[]) => String(rates.includes(1800) ? 1800 : (rates[0] ?? 0));
+const blankLine = (rates: number[]): InvoiceLineValues => ({ description: '', sac: DEFAULT_SAC, taxablePaise: null, gstBps: defaultGst(rates) });
+
+/**
+ * Live amounts with the shared maths the server posts (`salesInvoiceAmounts`); a line whose
+ * taxable value is not valid yet counts as zero. Inter-state = place of supply ≠ company state.
+ */
+export function invoiceFormAmounts(lines: InvoiceLineValues[], interState: boolean) {
+  return salesInvoiceAmounts(
+    lines.map((l) => {
+      const t = l.taxablePaise;
+      const ok = t != null && Number.isSafeInteger(t) && t > 0 && l.gstBps !== '';
+      return ok ? { taxablePaise: t, gstBps: Number(l.gstBps) } : { taxablePaise: 0, gstBps: 0 };
+    }),
+    { interState },
+  );
+}
+
+function initialValues(invoice: InvoiceDetail | undefined, s: DocSettings): InvoiceFormValues {
+  if (!invoice) {
+    return { partyId: '', projectId: '', invoiceDate: todayIst(), placeOfSupply: s.companyState, notes: '', lines: [blankLine(s.gstRates)] };
+  }
+  return {
+    partyId: invoice.partyId,
+    projectId: invoice.projectId,
+    invoiceDate: invoice.invoiceDate,
+    placeOfSupply: invoice.placeOfSupply,
+    notes: invoice.notes ?? '',
+    lines: invoice.lines.map((l) => ({ description: l.description, sac: l.sac, taxablePaise: l.taxablePaise ?? null, gstBps: String(l.gstBps) })),
+  };
+}
+
+function invoicePayload(v: InvoiceFormValues) {
+  return {
+    partyId: v.partyId,
+    projectId: v.projectId,
+    invoiceDate: v.invoiceDate,
+    placeOfSupply: v.placeOfSupply,
+    notes: v.notes.trim() || null,
+    lines: v.lines.map((l) => ({ description: l.description.trim(), sac: l.sac.trim(), taxablePaise: l.taxablePaise!, gstBps: Number(l.gstBps) })),
+  };
+}
+
+function validate(v: InvoiceFormValues): FieldErrors<InvoiceFormValues> {
+  const e: Record<string, unknown> = {};
+  if (!v.partyId) e.partyId = fieldError('Choose the client');
+  if (!v.projectId) e.projectId = fieldError('Choose the project');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v.invoiceDate)) e.invoiceDate = fieldError('Choose the invoice date');
+  if (!/^[0-9]{2}$/.test(v.placeOfSupply)) e.placeOfSupply = fieldError('Choose the place of supply');
+  if (v.notes.trim().length > 500) e.notes = fieldError('Keep the notes under 500 characters');
+  const rows = v.lines.map((l) => {
+    const r: Record<string, unknown> = {};
+    const d = l.description.trim();
+    if (!d) r.description = fieldError('Enter a description');
+    else if (d.length > 300) r.description = fieldError('Keep it under 300 characters');
+    if (!/^[0-9]{4,8}$/.test(l.sac.trim())) r.sac = fieldError('SAC must be 4 to 8 digits');
+    const t = amountError(l.taxablePaise);
+    if (t) r.taxablePaise = fieldError(t);
+    if (l.gstBps === '') r.gstBps = fieldError('Choose the GST rate');
+    return Object.keys(r).length > 0 ? r : undefined;
+  });
+  if (rows.some(Boolean)) e.lines = rows;
+  return e as FieldErrors<InvoiceFormValues>;
+}
+
+/**
+ * Sales (tax) invoice entry: client, project, date, place of supply and lines (description,
+ * SAC, taxable value, GST rate), with live totals from the shared maths. Saves a draft.
+ */
+export function InvoiceForm({ invoice, onSaved, onCancel }: { invoice?: InvoiceDetail; onSaved: (i: InvoiceDetail) => void; onCancel?: () => void }) {
+  const parties = useParties();
+  const projects = useProjects();
+  const settings = useSettings();
+  const error = parties.error ?? projects.error ?? settings.error;
+  if (error) return <ErrorBanner error={error} />;
+  if (!parties.data || !projects.data || !settings.data) return <p>Loading…</p>;
+  return (
+    <InvoiceFormInner
+      invoice={invoice}
+      parties={parties.data}
+      projects={projects.data}
+      settings={docSettings(settings.data)}
+      onSaved={onSaved}
+      onCancel={onCancel}
+    />
+  );
+}
+
+function InvoiceFormInner({
+  invoice,
+  parties,
+  projects,
+  settings,
+  onSaved,
+  onCancel,
+}: {
+  invoice?: InvoiceDetail;
+  parties: Party[];
+  projects: Project[];
+  settings: DocSettings;
+  onSaved: (i: InvoiceDetail) => void;
+  onCancel?: () => void;
+}) {
+  const qc = useQueryClient();
+  const clients = parties.filter((p) => p.type === 'client' && (p.active || p.id === invoice?.partyId));
+  const projectChoices = projects.filter((p) => p.status === 'active' || p.id === invoice?.projectId);
+  const resolver = useMemo(() => resolverFrom<InvoiceFormValues>(validate), []);
+  const {
+    register,
+    control,
+    handleSubmit,
+    setError,
+    formState: { errors },
+  } = useForm<InvoiceFormValues>({ resolver, defaultValues: initialValues(invoice, settings) });
+  const { fields, append, remove } = useFieldArray({ control, name: 'lines' });
+  const values = useWatch({ control }) as InvoiceFormValues;
+  const lines = values.lines ?? [];
+  const interState = values.placeOfSupply !== settings.companyState;
+  const amounts = invoiceFormAmounts(lines, interState);
+  const client = parties.find((p) => p.id === values.partyId);
+
+  const save = useMutation({
+    mutationFn: (body: ReturnType<typeof invoicePayload>) =>
+      invoice
+        ? api<InvoiceDetail>(`/api/sales-invoices/${invoice.id}`, { method: 'PATCH', body })
+        : api<InvoiceDetail>('/api/sales-invoices', { method: 'POST', body }),
+    onSuccess: async (saved) => {
+      qc.setQueryData(invoiceKey(saved.id), saved);
+      await qc.invalidateQueries({ queryKey: INVOICE_LISTS_KEY });
+      onSaved(saved);
+    },
+  });
+
+  return (
+    <form onSubmit={handleSubmit((v) => save.mutate(invoicePayload(v)))} noValidate className="space-y-6">
+      <ErrorBanner error={save.error} setError={setError} />
+      <div className="grid gap-4 md:grid-cols-2">
+        <FormField
+          label="Client"
+          error={errors.partyId?.message}
+          hint={client ? `${client.gstin ? `GSTIN ${client.gstin}` : 'No GSTIN (unregistered)'}${client.stateCode ? ` · ${stateLabel(client.stateCode)}` : ''}` : undefined}
+        >
+          <select className={inputClass} aria-invalid={!!errors.partyId} {...register('partyId')}>
+            <option value="">Choose a client</option>
+            {clients.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </FormField>
+        <FormField label="Project" error={errors.projectId?.message}>
+          <select className={inputClass} aria-invalid={!!errors.projectId} {...register('projectId')}>
+            <option value="">Choose a project</option>
+            {projectChoices.map((p) => (
+              <option key={p.id} value={p.id}>
+                {projectLabel(p)}
+              </option>
+            ))}
+          </select>
+        </FormField>
+        <FormField label="Invoice date" error={errors.invoiceDate?.message}>
+          <input type="date" className={inputClass} aria-invalid={!!errors.invoiceDate} {...register('invoiceDate')} />
+        </FormField>
+        <FormField
+          label="Place of supply"
+          error={errors.placeOfSupply?.message}
+          hint={interState ? 'Outside the company state: IGST' : 'Within the company state: CGST + SGST'}
+        >
+          <select className={inputClass} aria-invalid={!!errors.placeOfSupply} {...register('placeOfSupply')}>
+            <StateOptions />
+          </select>
+        </FormField>
+      </div>
+
+      <fieldset className="space-y-3">
+        <legend className="mb-2 text-lg font-bold">Lines</legend>
+        {fields.map((f, i) => {
+          const n = i + 1;
+          const e = errors.lines?.[i];
+          const tax = amounts.lines[i];
+          return (
+            <fieldset key={f.id} className="grid gap-2 rounded-lg border border-slate-300 p-3 md:grid-cols-6">
+              <legend className="px-1 text-sm font-medium">Line {n}</legend>
+              <div className="md:col-span-6">
+                <FormField label="Description" error={e?.description?.message}>
+                  <input className={inputClass} aria-label={`Line ${n} description`} aria-invalid={!!e?.description} {...register(`lines.${i}.description`)} />
+                </FormField>
+              </div>
+              <FormField label="SAC" error={e?.sac?.message}>
+                <input className={inputClass} inputMode="numeric" aria-label={`Line ${n} SAC`} aria-invalid={!!e?.sac} {...register(`lines.${i}.sac`)} />
+              </FormField>
+              <div className="md:col-span-3">
+                <FormField label="Taxable value" error={e?.taxablePaise?.message}>
+                  <Controller
+                    control={control}
+                    name={`lines.${i}.taxablePaise`}
+                    render={({ field }) => (
+                      <MoneyInput aria-label={`Line ${n} taxable value`} invalid={!!e?.taxablePaise} value={field.value} onChange={field.onChange} />
+                    )}
+                  />
+                </FormField>
+              </div>
+              <div className="md:col-span-2">
+                <FormField label="GST rate" error={e?.gstBps?.message}>
+                  <select className={inputClass} aria-label={`Line ${n} GST rate`} aria-invalid={!!e?.gstBps} {...register(`lines.${i}.gstBps`)}>
+                    {settings.gstRates.map((r) => (
+                      <option key={r} value={String(r)}>
+                        {bpsLabel(r)}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-6">
+                <span className="text-sm tabular-nums text-slate-700">
+                  GST {formatINR((tax?.cgstPaise ?? 0) + (tax?.sgstPaise ?? 0) + (tax?.igstPaise ?? 0))}
+                </span>
+                <button type="button" className={btnSmall} disabled={fields.length <= 1} onClick={() => remove(i)} aria-label={`Remove line ${n}`}>
+                  Remove
+                </button>
+              </div>
+            </fieldset>
+          );
+        })}
+        <button type="button" className={btnSecondary} onClick={() => append(blankLine(settings.gstRates))}>
+          Add line
+        </button>
+      </fieldset>
+
+      <FormField label="Notes" error={errors.notes?.message}>
+        <textarea className={inputClass} rows={2} aria-invalid={!!errors.notes} {...register('notes')} />
+      </FormField>
+
+      <InvoiceTotals totals={amounts.totals} interState={interState} live />
+
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className={btnPrimary} disabled={save.isPending}>
+          {save.isPending ? 'Saving…' : 'Save draft'}
+        </button>
+        {onCancel && (
+          <button type="button" className={btnSecondary} onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}

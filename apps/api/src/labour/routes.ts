@@ -8,7 +8,7 @@ import {
   dateSchema,
   wageSheetCreateSchema,
 } from '@aghora/shared';
-import { assertCanRead, docNotFound, getDocType, transition } from '../approvals/workflow.js';
+import { assertCanRead, docNotFound, getDocType, transition, withPeople } from '../approvals/workflow.js';
 import { auditContext } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
@@ -70,14 +70,14 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
     const doc = await def.load(app.db, id);
     if (!doc) throw docNotFound();
     assertCanRead(def, req.user, doc);
-    return getWageSheet(app.db, id);
+    return withPeople(app.db, await getWageSheet(app.db, id));
   });
 
   app.post('/api/wage-sheets', { preHandler: [app.authenticate, requirePermission('wages.create')] }, async (req, reply) => {
     const body = wageSheetCreateSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => createWageSheet(tx, body, actor, audit));
-    return reply.status(201).send(created);
+    return reply.status(201).send(await withPeople(app.db, created));
   });
 
   app.post('/api/wage-sheets/:id/:action', { preHandler: office }, async (req) => {
@@ -86,7 +86,7 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
       await transition(tx, 'wage_sheet', id, action, actor, body.comment, { date: body.date, audit });
-      return getWageSheet(tx, id);
+      return withPeople(tx, await getWageSheet(tx, id));
     });
   });
 

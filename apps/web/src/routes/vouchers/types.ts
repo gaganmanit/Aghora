@@ -1,5 +1,5 @@
 import type { DocStatus, VoucherType } from '@aghora/shared';
-import type { Attachment, HistoryStep } from '../../workflow';
+import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 export interface VoucherLineRow {
   accountId: string;
@@ -27,7 +27,7 @@ export interface VoucherSummary {
 }
 
 /** GET /api/vouchers/:id */
-export interface VoucherDetail extends VoucherSummary {
+export interface VoucherDetail extends VoucherSummary, DocCreator {
   lines: VoucherLineRow[];
   attachments: Attachment[];
   history: HistoryStep[];

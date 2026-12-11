@@ -141,6 +141,31 @@ export async function historyOf(db: DbOrTx, type: DocType, docId: string) {
     .orderBy(asc(approvalActions.at));
 }
 
+type HistoryRow = Awaited<ReturnType<typeof historyOf>>[number];
+
+/** A document detail `withPeople` can name the people of. */
+export type DocWithHistory = { createdBy: string; history: HistoryRow[] };
+
+/**
+ * A document detail with the people named, for office roles only (never supervisors): the
+ * creator's name and role, and each history step's actor name and role.
+ */
+export async function withPeople<T extends DocWithHistory>(db: DbOrTx, doc: T) {
+  const ids = [...new Set([doc.createdBy, ...doc.history.map((h) => h.actorId)])];
+  const byId = new Map(
+    (await db.select({ id: users.id, name: users.name, role: users.role }).from(users).where(inArray(users.id, ids))).map(
+      (u) => [u.id, u],
+    ),
+  );
+  const creator = byId.get(doc.createdBy);
+  return {
+    ...doc,
+    createdByName: creator?.name ?? null,
+    createdByRole: creator?.role ?? null,
+    history: doc.history.map((h) => ({ ...h, actorName: byId.get(h.actorId)?.name ?? null, actorRole: byId.get(h.actorId)?.role ?? null })),
+  };
+}
+
 export const docNotFound = () => new DomainError('DOC_NOT_FOUND', 404, 'Document not found');
 
 /** Today's date in India (IST, UTC+5:30) as YYYY-MM-DD. */

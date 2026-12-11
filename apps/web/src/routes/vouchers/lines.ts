@@ -120,15 +120,23 @@ export function buildGridLines(rows: GridLine[]): VoucherLine[] {
     }));
 }
 
-/** Debit and credit totals of the grid; blank or invalid amounts count as zero. */
+/** Debit and credit totals of the grid rows that have an account; blank or invalid amounts count as zero. */
 export function gridTotals(rows: GridLine[]): { debit: number; credit: number } {
   const n = (x: number | null) => (x != null && Number.isFinite(x) ? x : 0);
-  return rows.reduce((t, r) => ({ debit: t.debit + n(r.debitPaise), credit: t.credit + n(r.creditPaise) }), { debit: 0, credit: 0 });
+  return rows
+    .filter((r) => r.accountId)
+    .reduce((t, r) => ({ debit: t.debit + n(r.debitPaise), credit: t.credit + n(r.creditPaise) }), { debit: 0, credit: 0 });
 }
 
-/** What is wrong with a grid row, or null. A row without an account is ignored. */
+/** Whether a row has something typed in its debit or credit (an invalid amount counts). */
+const hasAmount = (r: GridLine) => [r.debitPaise, r.creditPaise].some((x) => x != null && x !== 0);
+
+/** Message for an amount on a row without an account (it would be dropped from the voucher), or null. */
+export const orphanAmountError = (r: GridLine): string | null => (!r.accountId && hasAmount(r) ? 'Choose an account for this amount' : null);
+
+/** What is wrong with a grid row, or null. A blank row (no account, no amount) is ignored. */
 export function gridRowError(r: GridLine, accounts: Account[], parties: Party[]): string | null {
-  if (!r.accountId) return null;
+  if (!r.accountId) return orphanAmountError(r);
   if (Number.isNaN(r.debitPaise) || Number.isNaN(r.creditPaise)) return 'Enter a valid amount';
   const dr = r.debitPaise ?? 0;
   const cr = r.creditPaise ?? 0;

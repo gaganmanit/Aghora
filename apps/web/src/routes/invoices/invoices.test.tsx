@@ -1,0 +1,163 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setTokens } from '../../api';
+import { newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
+import { renderApp, renderWithQuery } from '../../test-utils';
+import { InvoiceForm } from './InvoiceForm';
+import type { InvoiceDetail } from './types';
+
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+beforeEach(() => {
+  localStorage.clear();
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+  server.use(
+    http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
+    http.get('/api/projects', () => HttpResponse.json([PROJECT])),
+    http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
+    http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key))),
+  );
+});
+
+function total(panel: string, label: string): string {
+  return within(screen.getByRole('region', { name: panel })).getByText(label).nextElementSibling!.textContent!;
+}
+
+describe('Invoice entry', () => {
+  it('works out GST live (₹10,00,000 @ 18%: CGST + SGST in-state, IGST elsewhere) and posts the draft', async () => {
+    let posted: Record<string, unknown> | undefined;
+    server.use(
+      http.post('/api/sales-invoices', async ({ request }) => {
+        posted = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: newId(), lines: [] }, { status: 201 });
+      }),
+    );
+    const onSaved = vi.fn();
+    renderWithQuery(<InvoiceForm onSaved={onSaved} />);
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Client' }), PARTIES.gstClient.id);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), PROJECT.id);
+    await userEvent.type(screen.getByLabelText('Line 1 description'), 'Running bill 1: RCC work up to plinth');
+    expect((screen.getByLabelText('Line 1 SAC') as HTMLInputElement).value).toBe('9954');
+    await userEvent.type(screen.getByLabelText('Line 1 taxable value'), '10,00,000');
+
+    expect(total('Invoice totals', 'Taxable value')).toBe('₹10,00,000.00');
+    expect(total('Invoice totals', 'CGST')).toBe('₹90,000.00');
+    expect(total('Invoice totals', 'SGST')).toBe('₹90,000.00');
+    expect(total('Invoice totals', 'Invoice total')).toBe('₹11,80,000.00');
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Place of supply' }), '27');
+    expect(total('Invoice totals', 'IGST')).toBe('₹1,80,000.00');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Place of supply' }), '23');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(posted).toEqual({
+      partyId: PARTIES.gstClient.id,
+      projectId: PROJECT.id,
+      invoiceDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      placeOfSupply: '23',
+      notes: null,
+      lines: [{ description: 'Running bill 1: RCC work up to plinth', sac: '9954', taxablePaise: 100_000_000, gstBps: 1800 }],
+    });
+  });
+});
+
+const accountant = user('accountant');
+
+function invoice(over: Partial<InvoiceDetail> = {}): InvoiceDetail {
+  return {
+    id: newId(),
+    partyId: PARTIES.gstClient.id,
+    partyName: PARTIES.gstClient.name,
+    projectId: PROJECT.id,
+    invoiceDate: '2026-12-11',
+    placeOfSupply: '23',
+    interState: false,
+    notes: null,
+    taxablePaise: 100_000_000,
+    cgstPaise: 9_000_000,
+    sgstPaise: 9_000_000,
+    igstPaise: 0,
+    roundOffPaise: 0,
+    totalPaise: 118_000_000,
+    status: 'posted',
+    docNo: 'SI/26-27/00001',
+    journalEntryId: newId(),
+    createdBy: accountant.id,
+    createdByName: 'Asha',
+    createdByRole: 'accountant',
+    createdAt: '2026-12-11T04:00:00Z',
+    updatedAt: '2026-12-11T04:00:00Z',
+    lines: [
+      { lineNo: 1, description: 'Running bill 1', sac: '9954', taxablePaise: 100_000_000, gstBps: 1800, cgstPaise: 9_000_000, sgstPaise: 9_000_000, igstPaise: 0 },
+    ],
+    attachments: [],
+    history: [],
+    ...over,
+  };
+}
+
+describe('Invoice print', () => {
+  beforeEach(() => {
+    server.use(http.get('/api/me', () => HttpResponse.json(accountant)));
+  });
+
+  it('the invoice page shows the totals and links to the print view', async () => {
+    const inv = invoice();
+    server.use(http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)));
+    renderApp(`/invoices/${inv.id}`);
+    expect(await screen.findByRole('heading', { name: 'Sales invoice SI/26-27/00001' })).toBeTruthy();
+    expect(total('Invoice totals', 'Invoice total')).toBe('₹11,80,000.00');
+    expect(screen.getByRole('link', { name: 'Print tax invoice' }).getAttribute('href')).toBe(`/invoices/${inv.id}/print`);
+  });
+
+  it('prints a posted invoice as a tax invoice with GSTINs, the tax split and the amount in words', async () => {
+    const inv = invoice();
+    server.use(http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)));
+    renderApp(`/invoices/${inv.id}/print`);
+    const doc = await screen.findByRole('article', { name: 'Invoice' });
+    await waitFor(() => expect(within(doc).getByText(/12 Arera Colony/)).toBeTruthy());
+    const page = within(doc);
+    expect(page.getByRole('heading', { name: 'Aghora Buildcon' })).toBeTruthy();
+    expect(page.getByText('Tax Invoice')).toBeTruthy();
+    expect(page.getByText('GSTIN: 23AAAFA1234B1Z9')).toBeTruthy();
+    expect(page.getByText(`GSTIN: ${PARTIES.gstClient.gstin}`)).toBeTruthy();
+    expect(page.getByText('SI/26-27/00001')).toBeTruthy();
+    expect(page.getByRole('columnheader', { name: 'CGST' })).toBeTruthy();
+    expect(page.getByRole('columnheader', { name: 'SGST' })).toBeTruthy();
+    expect(page.queryByRole('columnheader', { name: 'IGST' })).toBeNull();
+    expect(page.getByText('Grand total').nextElementSibling!.textContent).toBe('₹11,80,000.00');
+    expect(page.getByText('Rupees Eleven Lakh Eighty Thousand Only')).toBeTruthy();
+    expect(page.queryByText(/not a tax invoice/)).toBeNull();
+  });
+
+  it('marks a draft "DRAFT – not a tax invoice" (inter-state: IGST)', async () => {
+    const inv = invoice({
+      status: 'draft',
+      docNo: null,
+      journalEntryId: null,
+      interState: true,
+      placeOfSupply: '27',
+      taxablePaise: 1_000_050,
+      cgstPaise: 0,
+      sgstPaise: 0,
+      igstPaise: 180_009,
+      roundOffPaise: 41,
+      totalPaise: 1_180_100,
+      lines: [{ lineNo: 1, description: 'Extra work', sac: '9954', taxablePaise: 1_000_050, gstBps: 1800, cgstPaise: 0, sgstPaise: 0, igstPaise: 180_009 }],
+    });
+    server.use(http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)));
+    renderApp(`/invoices/${inv.id}/print`);
+    const page = within(await screen.findByRole('article', { name: 'Invoice' }));
+    expect(page.getAllByText('DRAFT – not a tax invoice').length).toBeGreaterThan(0);
+    expect(page.queryByText('Tax Invoice')).toBeNull();
+    expect(page.getByRole('columnheader', { name: 'IGST' })).toBeTruthy();
+    expect(page.getByText('Round off').nextElementSibling!.textContent).toBe('₹0.41');
+    expect(page.getByText('Rupees Eleven Thousand Eight Hundred One Only')).toBeTruthy();
+  });
+});

@@ -10,9 +10,9 @@ import { Drawer } from '../../components/Drawer';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { StatusBadge } from '../../components/StatusBadge';
 import { btnSecondary } from '../../components/ui';
-import { useWorkflowContext, WorkflowActions } from '../../components/WorkflowActions';
+import { WorkflowActions } from '../../components/WorkflowActions';
+import { DocHistory } from '../../components/DocHistory';
 import { accountLabel, byId, projectLabel, useAccounts, useParties, useProjects } from '../../masterData';
-import { ACTION_LABEL, formatIstDateTime } from '../../workflow';
 import { VOUCHER_LABEL, voucherKey, type VoucherDetail, type VoucherLineRow } from './types';
 import { VoucherForm } from './VoucherForm';
 
@@ -24,7 +24,6 @@ const VOUCHERS_PATH: string = '/vouchers';
 export function VoucherDetailPage({ id }: { id: string }) {
   const qc = useQueryClient();
   const me = useMe().data;
-  const ctx = useWorkflowContext();
   const [editing, setEditing] = useState(false);
   const q = useQuery({ queryKey: voucherKey(id), queryFn: () => api<VoucherDetail>(`/api/vouchers/${id}`) });
   const accounts = byId(useAccounts().data);
@@ -73,6 +72,15 @@ export function VoucherDetailPage({ id }: { id: string }) {
               <dd>{projectName(v.projectId)}</dd>
             </>
           )}
+          {v.createdByName && (
+            <>
+              <dt className="font-medium">Created by</dt>
+              <dd>
+                {v.createdByName}
+                {v.createdByRole ? ` (${v.createdByRole})` : ''}
+              </dd>
+            </>
+          )}
           <dt className="font-medium">Narration</dt>
           <dd className="whitespace-pre-wrap">{v.narration}</dd>
         </dl>
@@ -108,28 +116,7 @@ export function VoucherDetailPage({ id }: { id: string }) {
         <WorkflowActions docType="voucher" doc={v} attachmentInputId={mayAttach ? fileInputId : undefined} />
       </section>
 
-      <section aria-labelledby="history-h" className="space-y-2">
-        <h2 id="history-h" className="text-lg font-bold">Approval history</h2>
-        {v.history.length === 0 ? (
-          <p className="text-slate-700">Not submitted yet.</p>
-        ) : (
-          <ol className="space-y-2">
-            {v.history.map((h, i) => (
-              <li key={i} className="rounded-lg border border-slate-300 p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{ACTION_LABEL[h.action]}</span>
-                  <StatusBadge status={h.toStatus} />
-                  <span className="text-sm text-slate-700">
-                    {formatIstDateTime(h.at)}
-                    {ctx.userName(h.actorId) ? ` · ${ctx.userName(h.actorId)}` : ''}
-                  </span>
-                </div>
-                {h.comment && <p className="mt-1 whitespace-pre-wrap">{h.comment}</p>}
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
+      <DocHistory history={v.history} />
 
       {editing && (
         <Drawer title={`Edit ${VOUCHER_LABEL[v.type].toLowerCase()} voucher`} onClose={() => setEditing(false)}>

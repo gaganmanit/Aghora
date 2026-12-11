@@ -10,3 +10,4 @@ export * from "./schemas/vouchers";
 export * from "./schemas/bills";
 export * from "./labour";
 export * from "./schemas/labour";
+export * from "./words";

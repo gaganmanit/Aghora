@@ -10,6 +10,8 @@ function account(code: string, name: string, extra: Partial<Account> = {}): Acco
   return { id: uuid(), code, name, kind: 'asset', parentId: null, isGroup: false, controlPartyType: null, requiresProject: false, isCashBank: false, partyId: null, active: true, ...extra };
 }
 
+const fixedAssets = account('1200', 'Fixed Assets', { isGroup: true });
+
 export const ACCOUNTS = {
   assets: account('1000', 'Assets', { isGroup: true }),
   cash: account('1110', 'Cash in Hand', { isCashBank: true }),
@@ -22,17 +24,32 @@ export const ACCOUNTS = {
   otherIncome: account('4200', 'Other Income', { kind: 'income' }),
   materials: account('5100', 'Materials', { kind: 'expense', requiresProject: true }),
   office: account('5800', 'Office & Admin', { kind: 'expense' }),
+  fixedAssets,
+  machinery: account('1210', 'Plant & Machinery', { parentId: fixedAssets.id }),
 };
 
-function party(type: Party['type'], name: string): Party {
-  return { id: uuid(), type, name, gstin: null, pan: null, stateCode: null, phone: null, address: null, bank: null, trade: null, dailyRatePaise: null, profitShareBps: null, active: true };
+function party(type: Party['type'], name: string, extra: Partial<Party> = {}): Party {
+  return { id: uuid(), type, name, gstin: null, pan: null, stateCode: null, phone: null, address: null, bank: null, trade: null, dailyRatePaise: null, profitShareBps: null, active: true, ...extra };
 }
 
 export const PARTIES = {
   vendor: party('vendor', 'Shree Traders'),
   labour: party('labour', 'Ramesh'),
   client: party('client', 'Acme Homes'),
+  /** GST-registered in Madhya Pradesh (23), the company's state. */
+  contractor: party('contractor', 'Ram Civil Works', { gstin: '23ABCDE1234F1Z5', stateCode: '23' }),
+  gstClient: party('client', 'Verma Developers', { gstin: '23AAACV1234K1Z2', stateCode: '23', address: '12 Arera Colony, Bhopal' }),
 };
+
+/** GET /api/settings as seeded. */
+export const SETTINGS = [
+  { key: 'approval.owner_self_approve', value: true },
+  { key: 'company.gstin', value: '23AAAFA1234B1Z9' },
+  { key: 'company.name', value: 'Aghora Buildcon' },
+  { key: 'company.state_code', value: '23' },
+  { key: 'gst.rates', value: [0, 100, 150, 500, 1200, 1800, 2800, 4000] },
+  { key: 'tds.sections', value: { '194C-IND': 100, '194C-OTH': 200 } },
+];
 
 export const PROJECT: Project = {
   id: uuid(),

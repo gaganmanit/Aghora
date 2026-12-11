@@ -12,7 +12,7 @@ import {
   type DocType,
 } from '@aghora/shared';
 import type { Actor } from '../accounting/posting.js';
-import { assertCanRead, docNotFound, getDocType, transition } from '../approvals/workflow.js';
+import { assertCanRead, docNotFound, getDocType, transition, withPeople, type DocWithHistory } from '../approvals/workflow.js';
 import { auditContext, type AuditEvent } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -50,7 +50,7 @@ type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 const forbidden = () => new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
 
 /** What the routes need from one document type. */
-interface DocApi<C, P, D, R> {
+interface DocApi<C, P, D extends DocWithHistory, R> {
   path: string;
   docType: DocType;
   createSchema: z.ZodType<C, z.ZodTypeDef, unknown>;
@@ -74,8 +74,10 @@ function actorAndAudit(req: FastifyRequest) {
  * create (bills.create); the office reads and acts through the workflow; supervisors may
  * only read documents on their projects, with every money field and the attachments
  * removed (the documents' canRead keeps them out of the files, inbox and workflow).
+ * Office responses name the creator and the history's actors (`withPeople`); the
+ * supervisor view does not.
  */
-function docRoutes<C, P, D, R>(app: FastifyInstance, api: DocApi<C, P, D, R>): void {
+function docRoutes<C, P, D extends DocWithHistory, R>(app: FastifyInstance, api: DocApi<C, P, D, R>): void {
   const office = [app.authenticate, requireRole('owner', 'manager', 'accountant')];
   const writers = [app.authenticate, requirePermission('bills.create')];
 
@@ -98,21 +100,21 @@ function docRoutes<C, P, D, R>(app: FastifyInstance, api: DocApi<C, P, D, R>): v
       return api.withoutMoney(await api.get(app.db, id));
     }
     assertCanRead(def, req.user, doc);
-    return api.get(app.db, id);
+    return withPeople(app.db, await api.get(app.db, id));
   });
 
   app.post(api.path, { preHandler: writers }, async (req, reply) => {
     const body = api.createSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => api.create(tx, body, actor, audit));
-    return reply.status(201).send(created);
+    return reply.status(201).send(await withPeople(app.db, created));
   });
 
   app.patch(`${api.path}/:id`, { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = api.patchSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
-    return app.db.transaction((tx) => api.update(tx, id, patch, actor, audit));
+    return withPeople(app.db, await app.db.transaction((tx) => api.update(tx, id, patch, actor, audit)));
   });
 
   app.post(`${api.path}/:id/:action`, { preHandler: office }, async (req) => {
@@ -121,7 +123,7 @@ function docRoutes<C, P, D, R>(app: FastifyInstance, api: DocApi<C, P, D, R>): v
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
       await transition(tx, api.docType, id, action, actor, body.comment, { date: body.date, audit });
-      return api.get(tx, id);
+      return withPeople(tx, await api.get(tx, id));
     });
   });
 }

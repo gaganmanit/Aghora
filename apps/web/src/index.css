@@ -7,3 +7,9 @@
 body {
   @apply bg-white text-slate-900 antialiased;
 }
+
+/* Printed documents (the tax invoice) are A4. */
+@page {
+  size: A4;
+  margin: 12mm;
+}
