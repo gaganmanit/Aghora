@@ -13,6 +13,11 @@ import { InvoicePrintPage } from './routes/invoices/InvoicePrintPage';
 import { InvoicesPage } from './routes/invoices/InvoicesPage';
 import { NewInvoicePage } from './routes/invoices/NewInvoicePage';
 import { DashboardPage } from './routes/dashboard';
+import { AttendancePage } from './routes/labour/AttendancePage';
+import { LABOUR_PATH } from './routes/labour/types';
+import { BalancesPage } from './routes/labour/BalancesPage';
+import { WageSheetDetailPage } from './routes/labour/WageSheetDetailPage';
+import { WageSheetsPage } from './routes/labour/WageSheetsPage';
 import { LoginPage } from './routes/login';
 import { MastersPage } from './routes/masters';
 import { PlaceholderPage } from './routes/placeholder';
@@ -55,6 +60,7 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/vouchers': VouchersPage,
   '/bills': BillsPage,
   '/invoices': InvoicesPage,
+  '/labour': AttendancePage,
   '/masters': MastersPage,
   '/users': UsersPage,
   '/settings': SettingsPage,
@@ -127,13 +133,26 @@ const invoicePrintRoute = createRoute({
   },
 });
 
-// The wage sheet screen the approvals inbox links to; Task 15 replaces this placeholder.
+/** Wage sheets and balances are for the office; a supervisor is sent back to attendance. */
+const guardOffice = ({ context }: { context: { queryClient: QueryClient } }) => {
+  guardSection('/labour')({ context });
+  const me = context.queryClient.getQueryData(meQuery.queryKey);
+  if (me?.role === 'supervisor') throw redirect({ to: LABOUR_PATH });
+};
+
+const wageSheetsRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/wage-sheets', beforeLoad: guardOffice, component: WageSheetsPage });
+
 const wageSheetDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/labour/wage-sheets/$id',
-  beforeLoad: guardSection('/labour'),
-  component: () => <PlaceholderPage title="Wage sheet" />,
+  beforeLoad: guardOffice,
+  component: function WageSheetDetailRoute() {
+    const { id } = wageSheetDetailRoute.useParams();
+    return <WageSheetDetailPage key={id} id={id} />;
+  },
 });
+
+const balancesRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/balances', beforeLoad: guardOffice, component: BalancesPage });
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -146,7 +165,9 @@ const routeTree = rootRoute.addChildren([
     newInvoiceRoute,
     invoiceDetailRoute,
     invoicePrintRoute,
+    wageSheetsRoute,
     wageSheetDetailRoute,
+    balancesRoute,
   ]),
 ]);
 

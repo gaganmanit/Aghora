@@ -1,0 +1,197 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { setTokens } from '../../api';
+import { newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
+import { todayIst } from '../../workflow';
+import { renderApp } from '../../test-utils';
+import type { WageSheetDetail } from './types';
+
+const today = todayIst();
+const ramesh = { ...PARTIES.labour, trade: 'Mason', dailyRatePaise: 80000 };
+const suresh = { ...PARTIES.labour, id: newId(), name: 'Suresh', trade: 'Helper', dailyRatePaise: 60000 };
+const mahesh = { ...PARTIES.labour, id: newId(), name: 'Mahesh', trade: 'Carpenter', dailyRatePaise: 70000 };
+
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+function asUser(role: Parameters<typeof user>[0]) {
+  const me = user(role);
+  server.use(
+    http.get('/api/me', () => HttpResponse.json(me)),
+    http.get('/api/projects', () => HttpResponse.json([PROJECT])),
+    http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key))),
+  );
+  return me;
+}
+
+/** Ramesh and Suresh are free; Mahesh's attendance today is already on a wage sheet. */
+function labourHandlers(puts: unknown[]) {
+  server.use(
+    http.get('/api/parties', () => HttpResponse.json([ramesh, suresh, mahesh])),
+    http.get(`/api/projects/${PROJECT.id}/attendance`, () =>
+      HttpResponse.json({
+        projectId: PROJECT.id,
+        from: today,
+        to: today,
+        labourers: [{ partyId: mahesh.id, name: mahesh.name, days: { [today]: { status: 'P', otHours: '0.0', outsideGeofence: false, locked: true } } }],
+      }),
+    ),
+    http.put(`/api/projects/${PROJECT.id}/attendance/${today}`, async ({ request }) => {
+      puts.push(await request.json());
+      return HttpResponse.json({ projectId: PROJECT.id, date: today, entries: [], outsideGeofence: [], distanceM: null });
+    }),
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+});
+
+describe('Attendance', () => {
+  it('Mark all present sets every free row to P and Save sends them, leaving the locked row out', async () => {
+    asUser('supervisor');
+    const puts: unknown[] = [];
+    labourHandlers(puts);
+    renderApp('/labour');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark all present' }));
+    expect(screen.getByRole('button', { name: 'Ramesh present' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Suresh present' }).getAttribute('aria-pressed')).toBe('true');
+
+    await userEvent.click(screen.getByRole('button', { name: /Save attendance/ }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    const body = puts[0] as { entries: { partyId: string; status: string; otHours: string }[] };
+    expect(body.entries.sort((a, b) => a.partyId.localeCompare(b.partyId))).toEqual(
+      [
+        { partyId: ramesh.id, status: 'P', otHours: '0.0' },
+        { partyId: suresh.id, status: 'P', otHours: '0.0' },
+      ].sort((a, b) => a.partyId.localeCompare(b.partyId)),
+    );
+    expect(await screen.findByText(`Attendance saved for ${today}.`)).toBeTruthy();
+  });
+
+  it('disables a row held by a wage sheet', async () => {
+    asUser('supervisor');
+    labourHandlers([]);
+    renderApp('/labour');
+    await screen.findByText('Mahesh');
+    for (const w of ['present', 'half day', 'absent']) {
+      await waitFor(() => expect((screen.getByRole('button', { name: `Mahesh ${w}` }) as HTMLButtonElement).disabled).toBe(true));
+    }
+    expect(screen.getByText(/On wage sheet/)).toBeTruthy();
+  });
+
+  it('steps overtime in half hours and zeroes it for an absent day', async () => {
+    asUser('supervisor');
+    const puts: unknown[] = [];
+    labourHandlers(puts);
+    renderApp('/labour');
+    await userEvent.click(await screen.findByRole('button', { name: 'Ramesh present' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Ramesh more overtime' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Ramesh more overtime' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Ramesh more overtime' }));
+    expect(screen.getByLabelText('Ramesh overtime hours').textContent).toBe('OT 1.5 h');
+    await userEvent.click(screen.getByRole('button', { name: 'Suresh present' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Suresh absent' }));
+    await userEvent.click(screen.getByRole('button', { name: /Save attendance/ }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    const entries = (puts[0] as { entries: { partyId: string; status: string; otHours: string }[] }).entries;
+    expect(entries.find((e) => e.partyId === ramesh.id)).toEqual({ partyId: ramesh.id, status: 'P', otHours: '1.5' });
+    expect(entries.find((e) => e.partyId === suresh.id)).toEqual({ partyId: suresh.id, status: 'A', otHours: '0.0' });
+  });
+
+  it('shows a supervisor no rupee amounts or office tabs', async () => {
+    asUser('supervisor');
+    labourHandlers([]);
+    const { container } = renderApp('/labour');
+    await screen.findByText('Suresh');
+    expect(container.textContent).not.toContain('₹');
+    expect(screen.queryByRole('link', { name: 'Wage sheets' })).toBeNull();
+  });
+
+  it('lists labourers outside the geofence after saving', async () => {
+    asUser('manager');
+    server.use(
+      http.get('/api/parties', () => HttpResponse.json([ramesh])),
+      http.get(`/api/projects/${PROJECT.id}/attendance`, () => HttpResponse.json({ projectId: PROJECT.id, from: today, to: today, labourers: [] })),
+      http.put(`/api/projects/${PROJECT.id}/attendance/${today}`, () =>
+        HttpResponse.json({ projectId: PROJECT.id, date: today, entries: [], outsideGeofence: [ramesh.id], distanceM: 420 }),
+      ),
+    );
+    renderApp('/labour');
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark all present' }));
+    await userEvent.click(screen.getByRole('button', { name: /Save attendance/ }));
+    expect(await screen.findByText(/outside the site \(420 m away\)/)).toBeTruthy();
+    expect(screen.getAllByText('Ramesh').length).toBeGreaterThan(1);
+  });
+});
+
+describe('Wage sheets', () => {
+  const sheet: WageSheetDetail = {
+    id: newId(),
+    projectId: PROJECT.id,
+    projectCode: 'P001',
+    projectName: 'Shivaji Nagar Villa',
+    fromDate: '2026-12-05',
+    toDate: today,
+    hoursPerDay: '8',
+    otMultiplier: '1.5',
+    totalPaise: 480000,
+    status: 'draft',
+    docNo: null,
+    createdBy: 'someone',
+    createdByName: 'Accountant A',
+    createdByRole: 'accountant',
+    lines: [
+      { lineNo: 1, partyId: ramesh.id, partyName: 'Ramesh', presentDays: 5, halfDays: 2, days: '6.0', otHours: '2.0', dailyRatePaise: 80000, otPaise: 30000, amountPaise: 480000 },
+    ],
+    history: [],
+  };
+
+  it('creates a sheet from project and dates, then opens its detail', async () => {
+    const me = asUser('accountant');
+    let posted: unknown;
+    server.use(
+      http.get('/api/wage-sheets', () => HttpResponse.json([])),
+      http.post('/api/wage-sheets', async ({ request }) => {
+        posted = await request.json();
+        return HttpResponse.json({ ...sheet, createdBy: me.id }, { status: 201 });
+      }),
+      http.get(`/api/wage-sheets/${sheet.id}`, () => HttpResponse.json({ ...sheet, createdBy: me.id })),
+    );
+    renderApp('/labour/wage-sheets');
+    await userEvent.click(await screen.findByRole('button', { name: 'New wage sheet' }));
+    await screen.findByRole('option', { name: /P001/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Create wage sheet' }));
+    await waitFor(() => expect(posted).toEqual({ projectId: PROJECT.id, from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), to: today }));
+    expect(await screen.findByRole('heading', { name: /Wage sheet 2026-12-05 to/ })).toBeTruthy();
+    expect(screen.getByText('₹4,800.00', { selector: 'span' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Submit' })).toBeTruthy();
+  });
+
+  it('shows NO_ATTENDANCE from the server and stays on the form', async () => {
+    asUser('accountant');
+    server.use(
+      http.get('/api/wage-sheets', () => HttpResponse.json([])),
+      http.post('/api/wage-sheets', () => HttpResponse.json({ code: 'NO_ATTENDANCE', message: 'No unbilled attendance with work in this range' }, { status: 422 })),
+    );
+    renderApp('/labour/wage-sheets');
+    await userEvent.click(await screen.findByRole('button', { name: 'New wage sheet' }));
+    await screen.findByRole('option', { name: /P001/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Create wage sheet' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('No unbilled attendance with work in this range');
+  });
+
+  it('sends a supervisor away from wage sheets', async () => {
+    asUser('supervisor');
+    labourHandlers([]);
+    renderApp('/labour/wage-sheets');
+    expect(await screen.findByRole('button', { name: 'Mark all present' })).toBeTruthy();
+  });
+});
