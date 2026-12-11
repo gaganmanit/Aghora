@@ -46,7 +46,8 @@ export async function createTestDb(
   const u = new URL(adminUrl());
   u.pathname = `/${name}`;
   const url = u.toString();
-  const db = createDb(url);
+  // Room for tests that hold 20 transactions open at once (numbering race test).
+  const db = createDb(url, { max: 25 });
 
   async function drop(): Promise<void> {
     await closeDb(db);

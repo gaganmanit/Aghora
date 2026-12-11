@@ -29,9 +29,16 @@ export function fyRange(fy: string): { from: string; to: string } {
   return { from: `${start}-04-01`, to: `${start + 1}-03-31` };
 }
 
-/** Document number such as "PV/26-27/00001" (sequence zero-padded to 5). */
+/** Longest allowed document number (GST invoice number rule). */
+export const DOC_NUMBER_MAX_LENGTH = 16;
+
+/** Document number such as "PV/26-27/00001" (sequence zero-padded to 5); at most 16 chars. */
 export function docNumber(prefix: string, fy: string, seq: number): string {
   if (!Number.isSafeInteger(seq) || seq < 1) throw new RangeError("seq must be a positive integer");
   if (!FY_RE.test(fy)) throw new RangeError(`invalid financial year: "${fy}"`);
-  return `${prefix}/${fy}/${String(seq).padStart(5, "0")}`;
+  const n = `${prefix}/${fy}/${String(seq).padStart(5, "0")}`;
+  if (n.length > DOC_NUMBER_MAX_LENGTH) {
+    throw new RangeError(`document number "${n}" is longer than ${DOC_NUMBER_MAX_LENGTH} characters`);
+  }
+  return n;
 }

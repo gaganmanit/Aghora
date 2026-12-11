@@ -17,7 +17,7 @@ export function rupeesToPaise(r: string): number {
   const paise = BigInt(whole!) * 100n + BigInt(frac.padEnd(2, "0"));
   if (paise > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError("amount too large");
   const n = Number(paise);
-  return sign ? -n : n;
+  return sign && n !== 0 ? -n : n; // "-0" is 0, never -0
 }
 
 /** Group digits Indian style: last three, then pairs. */

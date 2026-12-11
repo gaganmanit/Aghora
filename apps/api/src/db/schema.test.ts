@@ -264,4 +264,17 @@ describe('journal integrity triggers', () => {
     const delEntry = await pgError(db.delete(journalEntries).where(eq(journalEntries.id, entryId)));
     expect(delEntry.message).toMatch(/append-only/);
   });
+
+  it('blocks TRUNCATE on journal_entries, journal_lines and audit_log, also via CASCADE', async () => {
+    for (const stmt of [
+      'truncate journal_lines',
+      'truncate journal_entries cascade',
+      'truncate audit_log',
+      'truncate accounts cascade',
+    ]) {
+      const err = await pgError(db.execute(sql.raw(stmt)));
+      expect(err.message, stmt).toMatch(/append-only: TRUNCATE is not allowed/);
+    }
+    expect((await db.select().from(journalEntries)).length).toBeGreaterThan(0);
+  });
 });

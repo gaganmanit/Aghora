@@ -31,4 +31,9 @@ describe("fy", () => {
     expect(() => docNumber("PV", "26-27", 0)).toThrow(RangeError);
     expect(() => docNumber("PV", "26-27", 1.5)).toThrow(RangeError);
   });
+  it("docNumber rejects results longer than 16 chars (GST invoice rule)", () => {
+    expect(docNumber("ABCD", "26-27", 99999)).toBe("ABCD/26-27/99999"); // exactly 16
+    expect(() => docNumber("ABCDE", "26-27", 1)).toThrow(RangeError);
+    expect(() => docNumber("ABCD", "26-27", 100000)).toThrow(RangeError);
+  });
 });

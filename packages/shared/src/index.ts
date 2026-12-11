@@ -5,3 +5,4 @@ export * from "./gst";
 export * from "./tds";
 export * from "./permissions";
 export * from "./schemas/masters";
+export * from "./schemas/accounting";

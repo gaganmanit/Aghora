@@ -9,6 +9,8 @@ import { userRoutes } from './masters/users.js';
 import { projectRoutes } from './masters/projects.js';
 import { partyRoutes } from './masters/parties.js';
 import { settingRoutes } from './masters/settings.js';
+import { accountRoutes } from './accounting/accounts.js';
+import { periodRoutes } from './accounting/periods.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
@@ -27,6 +29,8 @@ export async function buildApp(opts: { db: Db; config: Config }): Promise<Fastif
   await app.register(projectRoutes);
   await app.register(partyRoutes);
   await app.register(settingRoutes);
+  await app.register(accountRoutes);
+  await app.register(periodRoutes);
 
   return app;
 }

@@ -1,0 +1,30 @@
+import { z } from "zod";
+
+/** Comma list of party types, as stored in accounts.control_party_type. */
+export const CONTROL_PARTY_TYPE_RE =
+  /^(client|vendor|contractor|labour|partner)(,(client|vendor|contractor|labour|partner))*$/;
+
+/** A new ledger (never a group) under an existing group account. Kind is inherited from the group. */
+export const accountCreateSchema = z
+  .object({
+    code: z.string().trim().regex(/^[0-9]{4,6}$/, "Code must be 4 to 6 digits"),
+    name: z.string().trim().min(1).max(150),
+    parentId: z.string().uuid(),
+    isCashBank: z.boolean().default(false),
+    requiresProject: z.boolean().default(false),
+    controlPartyType: z
+      .string()
+      .trim()
+      .regex(CONTROL_PARTY_TYPE_RE, "Comma list of client, vendor, contractor, labour, partner")
+      .nullish(),
+  })
+  .strict()
+  .superRefine((a, ctx) => {
+    if (a.isCashBank && a.controlPartyType) {
+      ctx.addIssue({ code: "custom", path: ["controlPartyType"], message: "A cash or bank account cannot be a party control account" });
+    }
+  });
+export type AccountCreate = z.infer<typeof accountCreateSchema>;
+
+/** A month as "YYYY-MM" (period lock routes). */
+export const monthSchema = z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/, "Month must be YYYY-MM");

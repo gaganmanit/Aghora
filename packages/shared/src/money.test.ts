@@ -11,6 +11,10 @@ describe("rupeesToPaise", () => {
     expect(rupeesToPaise(" 12.30 ")).toBe(1230);
     expect(rupeesToPaise("-1,234.00")).toBe(-123400);
   });
+  it("negative zero parses to 0, not -0", () => {
+    expect(Object.is(rupeesToPaise("-0"), 0)).toBe(true);
+    expect(Object.is(rupeesToPaise("-0.00"), 0)).toBe(true);
+  });
   it("rejects bad input", () => {
     for (const bad of ["", "abc", "1.234", "1..2", "--1", "1.", ".5x"]) {
       expect(() => rupeesToPaise(bad)).toThrow(RangeError);
