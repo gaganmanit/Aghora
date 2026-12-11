@@ -1,13 +1,16 @@
 import type { Action, DocStatus, DocType, Role } from '@aghora/shared';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import { CircleCheck, CircleX, Paperclip, Send, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { api, ApiError } from '../api';
 import { useMe } from '../auth';
 import { ACTION_LABEL, actionUrl, allowedActions, DOC_LABEL } from '../workflow';
 import { CommentDialog } from './CommentDialog';
 import { ErrorBanner } from './ErrorBanner';
-import { btnPrimary, btnSecondary } from './ui';
-import { buttonClass } from './ui/Button';
+import { Button, buttonClass, type ButtonSize } from './ui/Button';
+import { Callout } from './ui/Callout';
+import { toast } from './ui/Toast';
 
 /** One document waiting in GET /api/approvals/inbox. `narration` carries the narration or party name. */
 export interface InboxItem {
@@ -36,25 +39,37 @@ export function useWorkflowContext() {
   return { me, ownerSelfApprove: setting.data?.value === true };
 }
 
-const DIALOG: Partial<Record<Action, { title: string; label?: string; confirm: string; comment: boolean }>> = {
-  reject: { title: 'Reject document', label: 'Why is it rejected?', confirm: 'Reject', comment: true },
-  cancel: { title: 'Cancel posted document', label: 'Reason for cancelling (a reversal entry is posted)', confirm: 'Cancel document', comment: true },
-  discard: { title: 'Discard this draft?', confirm: 'Discard draft', comment: false },
+const DIALOG: Partial<Record<Action, { title: string; label?: string; description?: string; confirm: string; comment: boolean }>> = {
+  reject: { title: 'Reject document', description: 'It goes back to its maker with your reason.', label: 'Why is it rejected?', confirm: 'Reject', comment: true },
+  cancel: {
+    title: 'Cancel posted document',
+    description: 'A reversal entry is posted, so the books show both the entry and its reversal.',
+    label: 'Reason for cancelling (a reversal entry is posted)',
+    confirm: 'Cancel document',
+    comment: true,
+  },
+  discard: { title: 'Discard this draft?', description: 'The draft and its attachments are removed. This cannot be undone.', confirm: 'Discard draft', comment: false },
 };
 
-/**
- * Workflow buttons for a document, shown per the shared maker-checker rules. Reject and
- * cancel ask for a comment; discard asks for confirmation. `only` limits the actions
- * offered (the inbox shows verify/approve/reject).
- */
-export function WorkflowActions({
-  docType,
-  doc,
-  only,
-  awaitingMe,
-  attachmentInputId,
-  onDone,
-}: {
+const ICON: Record<Action, LucideIcon> = {
+  submit: Send,
+  verify: ShieldCheck,
+  approve: CircleCheck,
+  reject: CircleX,
+  cancel: Undo2,
+  discard: Trash2,
+};
+const DONE: Record<Action, string> = {
+  submit: 'submitted',
+  verify: 'verified',
+  approve: 'approved',
+  reject: 'rejected',
+  cancel: 'cancelled and reversed',
+  discard: 'discarded',
+};
+const NEGATIVE = new Set<Action>(['reject', 'cancel', 'discard']);
+
+interface WorkflowProps {
   docType: DocType;
   doc: { id: string; status: DocStatus; createdBy: string; createdByRole?: Role | null };
   only?: readonly Action[];
@@ -63,7 +78,20 @@ export function WorkflowActions({
   /** File input to point at when submit fails for want of an attachment. */
   attachmentInputId?: string;
   onDone?: (action: Action) => void;
-}) {
+  size?: ButtonSize;
+}
+
+/**
+ * Workflow buttons for a document, shown per the shared maker-checker rules, split in two so
+ * a page can put the buttons in its header and the feedback (errors) under it. The next
+ * step is the primary button; reject, cancel and discard are quieter and ask first (reject
+ * and cancel for a reason, discard for a confirmation). `buttons` is null when the user has
+ * nothing to do.
+ */
+export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentInputId, onDone, size = 'md' }: WorkflowProps): {
+  buttons: ReactNode;
+  feedback: ReactNode;
+} {
   const qc = useQueryClient();
   const ctx = useWorkflowContext();
   const [dialog, setDialog] = useState<Action | null>(null);
@@ -73,6 +101,7 @@ export function WorkflowActions({
       api(actionUrl(docType, doc.id, action), { method: 'POST', body: comment ? { comment } : {} }),
     onSuccess: async (_data, { action }) => {
       setDialog(null);
+      toast.success(`${DOC_LABEL[docType]} ${DONE[action]}`);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['approvals'] }),
         qc.invalidateQueries({ queryKey: ['docs', docType] }),
@@ -82,7 +111,7 @@ export function WorkflowActions({
     },
   });
 
-  if (!ctx.me) return null;
+  if (!ctx.me) return { buttons: null, feedback: null };
   const actions = allowedActions({
     role: ctx.me.role,
     userId: ctx.me.id,
@@ -92,7 +121,7 @@ export function WorkflowActions({
     ownerSelfApprove: ctx.ownerSelfApprove,
     awaitingMe: awaitingMe ?? false,
   }).filter((a) => !only || only.includes(a));
-  if (actions.length === 0) return null;
+  if (actions.length === 0) return { buttons: null, feedback: null };
 
   const start = (action: Action) => {
     run.reset();
@@ -102,40 +131,29 @@ export function WorkflowActions({
   const err = run.error;
   const needsFile = err instanceof ApiError && err.code === 'ATTACHMENT_REQUIRED';
   const open = dialog ? DIALOG[dialog] : undefined;
+  // Quiet actions first, the next step last (rightmost, where the eye ends).
+  const ordered = [...actions.filter((a) => NEGATIVE.has(a)), ...actions.filter((a) => !NEGATIVE.has(a))];
 
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-2">
-        {actions.map((a) => (
-          <button
-            key={a}
-            type="button"
-            className={a === 'reject' || a === 'cancel' || a === 'discard' ? buttonClass({ variant: 'danger-soft' }) : btnPrimary}
-            disabled={run.isPending}
-            onClick={() => start(a)}
-          >
-            {ACTION_LABEL[a]}
-          </button>
-        ))}
-      </div>
-      {!open &&
-        (needsFile ? (
-          <div role="alert" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-amber-950">
-            <p className="font-medium">Attach the bill or receipt first.</p>
-            <p>A photo or PDF of the bill or receipt is needed before this {DOC_LABEL[docType].toLowerCase()} can be submitted.</p>
-            {attachmentInputId && (
-              <label htmlFor={attachmentInputId} className={`${btnSecondary} mt-2 inline-flex cursor-pointer items-center`}>
-                Add a photo or PDF
-              </label>
-            )}
-          </div>
-        ) : (
-          <ErrorBanner error={err} />
-        ))}
+  const buttons = (
+    <>
+      {ordered.map((a) => (
+        <Button
+          key={a}
+          size={size}
+          icon={ICON[a]}
+          variant={NEGATIVE.has(a) ? 'danger-soft' : 'primary'}
+          disabled={run.isPending}
+          loading={run.isPending && run.variables?.action === a && !open}
+          onClick={() => start(a)}
+        >
+          {ACTION_LABEL[a]}
+        </Button>
+      ))}
       {open && dialog && (
         <CommentDialog
           title={open.title}
           label={open.label}
+          description={open.description}
           confirmLabel={open.confirm}
           askComment={open.comment}
           required={open.comment}
@@ -146,6 +164,40 @@ export function WorkflowActions({
           <ErrorBanner error={err} />
         </CommentDialog>
       )}
+    </>
+  );
+
+  const feedback = open ? null : needsFile ? (
+    <Callout
+      tone="warning"
+      role="alert"
+      icon={Paperclip}
+      title="Attach the bill or receipt first."
+      action={
+        attachmentInputId && (
+          <label htmlFor={attachmentInputId} className={buttonClass({ variant: 'secondary', size: 'sm', className: 'cursor-pointer' })}>
+            Add a photo or PDF
+          </label>
+        )
+      }
+    >
+      <p>A photo or PDF of the bill or receipt is needed before this {DOC_LABEL[docType].toLowerCase()} can be submitted.</p>
+    </Callout>
+  ) : err ? (
+    <ErrorBanner error={err} />
+  ) : null;
+
+  return { buttons, feedback };
+}
+
+/** The buttons with their feedback underneath, in one block (the approvals inbox). */
+export function WorkflowActions(props: WorkflowProps) {
+  const { buttons, feedback } = useWorkflowActions(props);
+  if (!buttons) return null;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">{buttons}</div>
+      {feedback}
     </div>
   );
 }

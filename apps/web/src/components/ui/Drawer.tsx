@@ -4,7 +4,7 @@ import { cn } from './cn';
 import { IconButton } from './IconButton';
 import { useOverlay } from './useOverlay';
 
-const WIDTHS = { md: 'md:max-w-xl', lg: 'md:max-w-2xl', xl: 'md:max-w-4xl' } as const;
+const WIDTHS = { md: 'md:max-w-xl', lg: 'md:max-w-2xl', xl: 'md:max-w-4xl', '2xl': 'md:max-w-6xl' } as const;
 
 /** Side panel (full screen on phones) for create/edit forms. Render it only while open. */
 export function Drawer({
@@ -44,7 +44,7 @@ export function Drawer({
           </div>
           <IconButton icon={X} label="Close" className="-mt-1 -mr-2" onClick={onClose} />
         </div>
-        <div className="flex-1 overflow-y-auto px-4 py-5 md:px-6">{children}</div>
+        <div className="flex flex-1 flex-col overflow-y-auto px-4 py-5 md:px-6 [&>form]:flex-1">{children}</div>
         {footer && (
           <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
             {footer}

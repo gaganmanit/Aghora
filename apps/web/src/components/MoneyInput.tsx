@@ -1,6 +1,7 @@
 import { formatINR, rupeesToPaise } from '@aghora/shared';
 import { useEffect, useRef, useState } from 'react';
-import { inputClass } from './ui';
+import { cn } from './ui/cn';
+import { controlClass, controlHeight } from './ui/Input';
 
 /** Paise as plain rupees for editing: 12345678 -> "123456.78". Integer maths only. */
 export function paiseToRupeeText(paise: number | null | undefined): string {
@@ -18,12 +19,16 @@ export function MoneyInput({
   onChange,
   id,
   invalid,
+  className,
+  align = 'left',
   ...rest
 }: {
   value: number | null | undefined;
   onChange: (paise: number | null) => void;
   id?: string;
   invalid?: boolean;
+  /** `right` for amount columns in a lines table. */
+  align?: 'left' | 'right';
 } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'>) {
   const [text, setText] = useState(paiseToRupeeText(value));
   const lastEmitted = useRef<number | null | undefined>(value);
@@ -38,13 +43,15 @@ export function MoneyInput({
     onChange(v);
   };
   return (
-    <div className="flex items-center gap-2">
-      <span aria-hidden className="text-slate-700">₹</span>
+    <div className="relative">
+      <span aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-slate-400">
+        ₹
+      </span>
       <input
         {...rest}
         id={id}
         inputMode="decimal"
-        className={inputClass}
+        className={cn(controlClass, controlHeight, 'pr-3 pl-7 tabular-nums', align === 'right' && 'text-right', className)}
         aria-invalid={invalid || undefined}
         value={text}
         onChange={(e) => {

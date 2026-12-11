@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { inputClass } from './ui';
+import { controlClass, controlHeight } from './ui/Input';
 
 const bpsToText = (bps: number | null | undefined) => (bps == null || Number.isNaN(bps) ? '' : String(bps / 100));
 
@@ -39,12 +39,12 @@ export function PercentInput({
     onChange(v);
   };
   return (
-    <div className="flex items-center gap-2">
+    <div className="relative">
       <input
         {...rest}
         id={id}
         inputMode="decimal"
-        className={inputClass}
+        className={`${controlClass} ${controlHeight} pr-8 pl-3 tabular-nums`}
         aria-invalid={invalid || undefined}
         value={text}
         onChange={(e) => {
@@ -61,7 +61,9 @@ export function PercentInput({
           if (value == null || !Number.isNaN(value)) setText(bpsToText(value));
         }}
       />
-      <span aria-hidden className="text-slate-700">%</span>
+      <span aria-hidden className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-slate-400">
+        %
+      </span>
     </div>
   );
 }

@@ -48,6 +48,7 @@ export function DataTable<T>({
   loading = false,
   toolbar,
   footer,
+  foot,
   onRowClick,
   rowLabel,
   pageSize,
@@ -64,6 +65,8 @@ export function DataTable<T>({
   loading?: boolean;
   toolbar?: ReactNode;
   footer?: ReactNode;
+  /** Table footer rows (`<tr>`s, e.g. totals aligned to the columns); use `FootCell`. */
+  foot?: ReactNode;
   onRowClick?: (row: T) => void;
   /** Accessible name of a clickable row (defaults to none: the row's link carries the name). */
   rowLabel?: (row: T) => string;
@@ -142,7 +145,7 @@ export function DataTable<T>({
     );
   } else {
     body = (
-      <TableShell columns={columns} label={label}>
+      <TableShell columns={columns} label={label} foot={foot}>
         {shown.map((r) => (
           <tr
             key={rowKey(r)}
@@ -194,7 +197,7 @@ export function DataTable<T>({
   );
 }
 
-function TableShell<T>({ columns, label, children }: { columns: Column<T>[]; label?: string; children: ReactNode }) {
+function TableShell<T>({ columns, label, foot, children }: { columns: Column<T>[]; label?: string; foot?: ReactNode; children: ReactNode }) {
   return (
     // Scrolls sideways on narrow screens; from lg it clips instead so the header can stick to the page.
     <div className="overflow-x-auto rounded-[inherit] lg:overflow-x-clip">
@@ -218,6 +221,7 @@ function TableShell<T>({ columns, label, children }: { columns: Column<T>[]; lab
           </tr>
         </thead>
         <tbody className="[&>tr:first-child>td]:border-t-0">{children}</tbody>
+        {foot && <tfoot>{foot}</tfoot>}
       </table>
     </div>
   );
@@ -246,5 +250,34 @@ export function SearchInput({
     <div className={cn('min-w-0 basis-full sm:flex-1 sm:basis-56', className)}>
       <Input icon={Search} type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
+  );
+}
+
+/** A cell of a `foot` row: ruled above, semibold; `numeric` right-aligns with tabular figures. */
+export function FootCell({
+  children,
+  numeric = false,
+  colSpan,
+  className,
+  hideOnSmall = false,
+}: {
+  children?: ReactNode;
+  numeric?: boolean;
+  colSpan?: number;
+  className?: string;
+  hideOnSmall?: boolean;
+}) {
+  return (
+    <td
+      colSpan={colSpan}
+      className={cn(
+        'border-t border-slate-300 bg-slate-50/70 px-4 py-3 text-sm font-semibold text-slate-900 first:pl-4 md:first:pl-5 md:last:pr-5',
+        numeric && 'text-right whitespace-nowrap tabular-nums',
+        hideOnSmall && 'hidden lg:table-cell',
+        className,
+      )}
+    >
+      {children}
+    </td>
   );
 }

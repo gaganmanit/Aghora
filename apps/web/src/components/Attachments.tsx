@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 import { api, apiBlob } from '../api';
 import type { Attachment } from '../workflow';
 import { ErrorBanner } from './ErrorBanner';
-import { btnSmall } from './ui';
+import { FileText, ImageOff, Paperclip, Upload } from 'lucide-react';
+import { Spinner } from './ui/Spinner';
+
+const TILE = 'flex size-24 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 shadow-xs transition-[border-color,box-shadow] hover:border-slate-300 hover:shadow-sm md:size-28';
 
 /** An object URL for a blob, revoked when the blob changes or the component unmounts. */
 function useObjectUrl(blob: Blob | undefined): string | undefined {
@@ -22,10 +25,24 @@ function useObjectUrl(blob: Blob | undefined): string | undefined {
 function ImageThumb({ file }: { file: Attachment }) {
   const blob = useQuery({ queryKey: ['file', file.id], queryFn: () => apiBlob(`/api/files/${file.id}`), staleTime: Infinity });
   const url = useObjectUrl(blob.data);
-  if (blob.isError) return <span className="text-sm text-red-700">Could not load {file.filename}</span>;
+  const [broken, setBroken] = useState(false);
+  if (blob.isError || broken)
+    return (
+      <span className={`${TILE} flex-col items-center justify-center gap-1 p-2 text-center text-xs text-red-700`}>
+        <ImageOff className="size-5" aria-hidden="true" />
+        Could not load {file.filename}
+      </span>
+    );
   return (
-    <a href={url} target="_blank" rel="noreferrer" className="block h-24 w-24 overflow-hidden rounded-lg border border-slate-300 bg-slate-100">
-      {url ? <img src={url} alt={file.filename} className="h-full w-full object-cover" /> : <span className="sr-only">Loading {file.filename}</span>}
+    <a href={url} target="_blank" rel="noreferrer" className={TILE} title={file.filename}>
+      {url ? (
+        <img src={url} alt={file.filename} className="h-full w-full object-cover" onError={() => setBroken(true)} />
+      ) : (
+        <span className="flex h-full w-full items-center justify-center text-slate-400">
+          <Spinner />
+          <span className="sr-only">Loading {file.filename}</span>
+        </span>
+      )}
     </a>
   );
 }
@@ -48,18 +65,26 @@ function PdfLink({ file }: { file: Attachment }) {
   };
   return (
     <div>
-      <button type="button" className={`${btnSmall} flex h-24 w-24 flex-col items-center justify-center text-center`} onClick={() => void open()}>
-        <span className="font-bold">PDF</span>
-        <span className="line-clamp-2 break-all text-xs">{file.filename}</span>
+      <button type="button" className={`${TILE} flex-col items-center justify-center gap-1.5 bg-white p-2 text-center`} onClick={() => void open()}>
+        <span className="flex size-9 items-center justify-center rounded-lg bg-red-50 text-red-600">
+          <FileText className="size-5" aria-hidden="true" />
+        </span>
+        <span className="line-clamp-2 text-xs font-medium break-all text-slate-700">{file.filename}</span>
       </button>
-      {error != null && <span className="text-sm text-red-700">Could not open the PDF</span>}
+      {error != null && <span className="mt-1 block text-xs text-red-700">Could not open the PDF</span>}
     </div>
   );
 }
 
 /** Thumbnails for images, a link for PDFs. */
 export function AttachmentList({ files, empty = 'No files attached.' }: { files: Attachment[]; empty?: string }) {
-  if (files.length === 0) return <p className="text-slate-700">{empty}</p>;
+  if (files.length === 0)
+    return (
+      <p className="flex items-center gap-2 text-sm text-slate-500">
+        <Paperclip className="size-4 text-slate-400" aria-hidden="true" />
+        {empty}
+      </p>
+    );
   return (
     <ul className="flex flex-wrap gap-3">
       {files.map((f) => (
@@ -86,26 +111,35 @@ export function FileCapture({ docType, docId, inputId, onUploaded }: { docType: 
     },
     onSettled: onUploaded,
   });
+  // The whole box is the label's click target (the label's ::after covers it); the input is
+  // visually hidden but stays focusable, and the box shows its focus ring.
   return (
     <div className="space-y-2">
-      <label htmlFor={inputId} className="block text-sm font-medium text-slate-800">
-        Add a photo or PDF
-      </label>
-      <input
-        id={inputId}
-        type="file"
-        accept="image/*,application/pdf"
-        capture="environment"
-        multiple
-        disabled={upload.isPending}
-        className="block min-h-11 w-full text-base file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:font-medium file:text-white"
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = '';
-          if (files.length > 0) upload.mutate(files);
-        }}
-      />
-      {upload.isPending && <p className="text-sm text-slate-700">Uploading…</p>}
+      <div className="relative flex items-center gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 px-4 py-3.5 transition-colors hover:border-blue-400 hover:bg-blue-50/40 has-[:focus-visible]:border-blue-500 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-blue-500/15">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white text-blue-600 shadow-xs ring-1 ring-slate-200">
+          {upload.isPending ? <Spinner /> : <Upload className="size-4" aria-hidden="true" />}
+        </span>
+        <div className="min-w-0">
+          <label htmlFor={inputId} className="block cursor-pointer text-sm font-medium text-slate-900 after:absolute after:inset-0">
+            Add a photo or PDF
+          </label>
+          <p className="text-label text-slate-500">{upload.isPending ? 'Uploading…' : 'Take a photo on a phone, or choose a JPG, PNG or PDF'}</p>
+        </div>
+        <input
+          id={inputId}
+          type="file"
+          accept="image/*,application/pdf"
+          capture="environment"
+          multiple
+          disabled={upload.isPending}
+          className="sr-only"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            if (files.length > 0) upload.mutate(files);
+          }}
+        />
+      </div>
       <ErrorBanner error={upload.error} />
     </div>
   );

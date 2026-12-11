@@ -1,9 +1,12 @@
+import { Construction } from 'lucide-react';
+import { EmptyState, PageHeader } from '../components/ui';
+
 /** Stands in for screens that later tasks build. */
 export function PlaceholderPage({ title }: { title: string }) {
   return (
     <div>
-      <h1 className="text-2xl font-bold">{title}</h1>
-      <p className="mt-2 text-slate-700">This screen is coming soon.</p>
+      <PageHeader title={title} />
+      <EmptyState bordered icon={Construction} title="This screen is coming soon" description="It is being built and will appear here in an update." />
     </div>
   );
 }

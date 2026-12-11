@@ -9,6 +9,7 @@ import { Textarea } from './ui/Input';
  */
 export function CommentDialog({
   title,
+  description,
   label,
   confirmLabel,
   required = false,
@@ -19,6 +20,7 @@ export function CommentDialog({
   onClose,
 }: {
   title: string;
+  description?: ReactNode;
   label?: string;
   confirmLabel: string;
   required?: boolean;
@@ -42,6 +44,7 @@ export function CommentDialog({
   return (
     <Dialog
       title={title}
+      description={description}
       tone={danger ? 'danger' : 'default'}
       onClose={onClose}
       footer={
@@ -49,13 +52,13 @@ export function CommentDialog({
           <Button variant="secondary" onClick={onClose}>
             Back
           </Button>
-          <Button type="submit" form={formId} variant={danger ? 'danger' : 'primary'} disabled={pending}>
-            {pending ? 'Working…' : confirmLabel}
+          <Button type="submit" form={formId} variant={danger ? 'danger' : 'primary'} loading={pending}>
+            {confirmLabel}
           </Button>
         </>
       }
     >
-      <form id={formId} onSubmit={submit} noValidate className="space-y-4">
+      <form id={formId} onSubmit={submit} noValidate className={askComment || children ? 'space-y-4' : 'hidden'}>
         {children}
         {askComment && (
           <div>
