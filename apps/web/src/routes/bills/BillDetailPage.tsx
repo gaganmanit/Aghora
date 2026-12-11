@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, FileCapture } from '../../components/Attachments';
 import { DocHistory } from '../../components/DocHistory';
-import { ErrorBanner } from '../../components/ErrorBanner';
+import { DocLoadError } from '../../components/DocLoadError';
 import {
   BackLink,
   Button,
@@ -42,7 +42,7 @@ const lineTax = (l: BillLineRow) => (l.cgstPaise ?? 0) + (l.sgstPaise ?? 0) + (l
 export function BillDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: billKey(id), queryFn: () => api<BillDetail>(`/api/purchase-bills/${id}`) });
   const me = useMe().data;
-  if (q.error) return <ErrorBanner error={q.error} />;
+  if (q.error) return <DocLoadError error={q.error} backTo={BILLS_PATH} backLabel="All bills" />;
   if (!q.data || !me) return <DocPageSkeleton />;
   return <BillView b={q.data} />;
 }

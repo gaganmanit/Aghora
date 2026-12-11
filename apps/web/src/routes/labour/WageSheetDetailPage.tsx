@@ -5,7 +5,7 @@ import { CalendarRange, Clock, FolderKanban, Hash, IndianRupee, UserRound, Users
 import { useMe } from '../../auth';
 import { api } from '../../api';
 import { DocHistory } from '../../components/DocHistory';
-import { ErrorBanner } from '../../components/ErrorBanner';
+import { DocLoadError } from '../../components/DocLoadError';
 import { BackLink, Card, DataTable, DetailList, DocPageSkeleton, FootCell, formatDate, PageHeader, StatusBadge, type Column } from '../../components/ui';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { wageSheetKey, type WageSheetDetail, type WageSheetLine } from './types';
@@ -34,7 +34,7 @@ const columns: Column<WageSheetLine>[] = [
 export function WageSheetDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: wageSheetKey(id), queryFn: () => api<WageSheetDetail>(`/api/wage-sheets/${id}`) });
   const me = useMe().data;
-  if (q.error) return <ErrorBanner error={q.error} />;
+  if (q.error) return <DocLoadError error={q.error} backTo="/labour/wage-sheets" backLabel="All wage sheets" />;
   if (!q.data || !me) return <DocPageSkeleton />;
   return <SheetView s={q.data} />;
 }

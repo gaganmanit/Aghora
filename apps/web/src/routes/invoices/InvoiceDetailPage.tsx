@@ -7,7 +7,7 @@ import { api } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, FileCapture } from '../../components/Attachments';
 import { DocHistory } from '../../components/DocHistory';
-import { ErrorBanner } from '../../components/ErrorBanner';
+import { DocLoadError } from '../../components/DocLoadError';
 import {
   BackLink,
   Button,
@@ -40,7 +40,7 @@ const lineTax = (l: InvoiceLineRow) => (l.cgstPaise ?? 0) + (l.sgstPaise ?? 0) +
 export function InvoiceDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: invoiceKey(id), queryFn: () => api<InvoiceDetail>(`/api/sales-invoices/${id}`) });
   const me = useMe().data;
-  if (q.error) return <ErrorBanner error={q.error} />;
+  if (q.error) return <DocLoadError error={q.error} backTo={INVOICES_PATH} backLabel="All invoices" />;
   if (!q.data || !me) return <DocPageSkeleton />;
   return <InvoiceView inv={q.data} />;
 }

@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, FileCapture } from '../../components/Attachments';
 import { DocHistory } from '../../components/DocHistory';
-import { ErrorBanner } from '../../components/ErrorBanner';
+import { DocLoadError } from '../../components/DocLoadError';
 import {
   BackLink,
   Button,
@@ -35,7 +35,7 @@ const VOUCHERS_PATH: string = '/vouchers';
 export function VoucherDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: voucherKey(id), queryFn: () => api<VoucherDetail>(`/api/vouchers/${id}`) });
   const me = useMe().data;
-  if (q.error) return <ErrorBanner error={q.error} />;
+  if (q.error) return <DocLoadError error={q.error} backTo={VOUCHERS_PATH} backLabel="All vouchers" />;
   if (!q.data || !me) return <DocPageSkeleton />;
   return <VoucherView v={q.data} />;
 }

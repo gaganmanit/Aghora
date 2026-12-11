@@ -23,7 +23,7 @@ import { LoginPage } from './routes/login';
 import { MastersPage } from './routes/masters';
 import { validateSearch as validateReportSearch } from './routes/reports/params';
 import { ReportsPage } from './routes/reports/ReportsPage';
-import { PlaceholderPage } from './routes/placeholder';
+import { NotFoundPage, PlaceholderPage, RouteErrorPage } from './routes/placeholder';
 import { SettingsPage } from './routes/settings';
 import { SsoPage } from './routes/sso';
 import { UsersPage } from './routes/users';
@@ -172,6 +172,9 @@ const wageSheetDetailRoute = createRoute({
 
 const balancesRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/balances', beforeLoad: guardOffice, component: BalancesPage });
 
+/** Any other address inside the app: a "not found" page within the shell. */
+const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   ssoRoute,
@@ -189,11 +192,19 @@ const routeTree = rootRoute.addChildren([
     wageSheetsRoute,
     wageSheetDetailRoute,
     balancesRoute,
+    notFoundRoute,
   ]),
 ]);
 
 export function makeRouter(queryClient: QueryClient, history?: RouterHistory) {
-  return createRouter({ routeTree, context: { queryClient }, defaultPreload: 'intent', ...(history ? { history } : {}) });
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    defaultPreload: 'intent',
+    defaultNotFoundComponent: NotFoundPage,
+    defaultErrorComponent: RouteErrorPage,
+    ...(history ? { history } : {}),
+  });
 }
 
 declare module '@tanstack/react-router' {
