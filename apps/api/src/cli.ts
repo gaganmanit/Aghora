@@ -3,11 +3,12 @@
  *   docker compose exec api npm run -s create-owner -- <phone> "<name>"
  *   docker compose exec api npm run -s reset-password -- <phone>
  *   docker compose exec api npm run -s reset-totp -- <phone>
+ *   docker compose exec api npm run -s revoke-all-sessions
  * The password comes from AGHORA_PASSWORD if set, else a hidden prompt (asked twice), else
  * the first line of stdin when stdin is not a terminal.
  */
 import { ZodError } from 'zod';
-import { createOwner, resetPassword, resetTotp } from './admin/commands.js';
+import { createOwner, resetPassword, resetTotp, revokeAllSessions } from './admin/commands.js';
 import { closeDb, createDb, type Db } from './db/client.js';
 import { DomainError } from './errors.js';
 
@@ -15,6 +16,7 @@ const USAGE = `Usage:
   create-owner <phone> <name>   add an owner (asks for the password)
   reset-password <phone>        set a new password (asks for it) and sign the user out
   reset-totp <phone>            turn off the authenticator code (lost phone) and sign the user out
+  revoke-all-sessions           sign every user out (after changing JWT_SECRET, or a suspected break-in)
 
 The password is read from AGHORA_PASSWORD if set, otherwise asked for.`;
 
@@ -86,6 +88,11 @@ async function run(db: Db, command: string | undefined, args: string[]): Promise
       if (!phone) throw new UsageError();
       const { revoked } = await resetTotp(db, { phone });
       return `Authenticator turned off for ${phone}; ${revoked} session(s) signed out. They should set it up again after signing in.`;
+    }
+    case 'revoke-all-sessions': {
+      if (args.length > 0) throw new UsageError();
+      const { revoked } = await revokeAllSessions(db);
+      return `${revoked} session(s) signed out. Everyone must sign in again; app tabs already open stop working within 15 minutes, at once if JWT_SECRET was changed.`;
     }
     default:
       throw new UsageError();

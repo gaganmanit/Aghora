@@ -12,6 +12,7 @@ Three Docker containers, started by `deploy/docker-compose.yml`:
 - **postgres**: the database. It is not reachable from outside the server.
 
 Data lives in Docker volumes: `aghora_pgdata` (database), `aghora_files` (bill photos and PDFs), `aghora_caddy_data` (HTTPS certificates).
+Inside the api container the files volume is always at `/data/files`. Do not change that path: the backup and restore scripts use it.
 Backups go to `/backups` on the server, encrypted, and optionally to an off-site store.
 
 To save typing, set this alias on the server (add it to `~/.bashrc`):
@@ -26,7 +27,7 @@ The rest of this runbook uses `dc`.
 
 You need: an Ubuntu 24.04 or Debian 12 server with at least 2 GB RAM and 20 GB disk, SSH access as a user with `sudo`, and a domain name.
 
-1. **Set the server clock to India time.** Nightly backups then run at 02:00 IST.
+1. **Set the server clock to India time.** Log times and dates then read in IST.
 
    ```sh
    sudo timedatectl set-timezone Asia/Kolkata
@@ -85,7 +86,7 @@ You need: an Ubuntu 24.04 or Debian 12 server with at least 2 GB RAM and 20 GB d
    dc ps
    ```
 
-   All three should say `Up`; api and postgres should say `(healthy)`.
+   All three should say `Up (healthy)`. Caddy and the api can take up to a minute to get there.
    Open `https://erp.example.com`. You should see the sign-in page with a padlock.
    If HTTPS fails, check `dc logs caddy`. The usual cause is DNS not pointing here yet, or port 80/443 blocked.
 
@@ -171,13 +172,16 @@ Both are recorded in the audit log as done by "system".
 
 ## Rotating secrets
 
-- **JWT_SECRET** (do this if it may have leaked). Everyone is signed out and must sign in again.
+- **JWT_SECRET** (do this if it may have leaked). Changing it alone does **not** sign anyone out: the app keeps people signed in with separate session tokens and gets new sign-in tokens with them. So change it, then end every session:
 
   ```sh
   openssl rand -base64 48        # new value
   nano deploy/.env               # replace JWT_SECRET
   dc up -d api
+  dc exec api npm run -s revoke-all-sessions
   ```
+
+  Everyone is now signed out and must sign in again. The audit log records it as done by "system".
 
 - **POSTGRES_PASSWORD.** Change it in the database first, then in `deploy/.env`:
 
@@ -189,6 +193,18 @@ Both are recorded in the audit log as done by "system".
   ```
 
 - **Backup key (age).** Make a new key pair (see [Backups](#backups)), put the new public key in `AGE_RECIPIENT`, and keep the **old private key** as long as you keep old backups. Old backups only open with the old key.
+
+## If you think someone got in
+
+For example: a lost laptop that was signed in, a leaked `deploy/.env`, or strange entries in the audit log.
+
+1. Change `JWT_SECRET` and sign everyone out, exactly as in [Rotating secrets](#rotating-secrets). This ends every session at once.
+2. Set new passwords for the affected users: `dc exec api npm run -s reset-password -- <phone>`.
+   If a phone with the authenticator app is gone, also run `reset-totp` for that user.
+3. If `deploy/.env` leaked, also change `POSTGRES_PASSWORD` (above).
+4. Look at what was done: in the database shell, `select at, actor_id, role, action, entity, entity_id, ip from audit_log order by at desc limit 100;`.
+
+Signing everyone out on its own (without a new `JWT_SECRET`) is `dc exec api npm run -s revoke-all-sessions`. App tabs that are already open then stop working within 15 minutes.
 
 ## Backups
 
@@ -215,11 +231,14 @@ Set it up once:
 
 3. **Off-site copy (recommended).** Configure an rclone remote (for example Backblaze B2 or Google Drive) with `rclone config`, then set `BACKUP_REMOTE=<remote>:<bucket-or-folder>` in `deploy/.env`. rclone copies each night's folder; set a retention rule at the storage provider to delete old copies.
 
-4. **Run it every night at 02:00.** Open `crontab -e` and add:
+4. **Run it every night at 02:00 India time.** Open `crontab -e` and add these two lines:
 
    ```
+   CRON_TZ=Asia/Kolkata
    0 2 * * * /opt/aghora/deploy/backup.sh >> /var/log/aghora-backup.log 2>&1
    ```
+
+   `CRON_TZ` keeps the time at 02:00 IST even if the server clock is in another zone. Some cron versions ignore it; step 1 of the first deploy (server clock on India time) covers that case.
 
    Create the log file once: `sudo touch /var/log/aghora-backup.log && sudo chown $USER /var/log/aghora-backup.log`.
 
@@ -239,6 +258,7 @@ shred -u /tmp/key.txt
 ```
 
 It should end with "drill passed". Compare the counts with what you expect (users, posted entries, attachments).
+The script first decrypts and reads both backup files to the end. If one is damaged or the key is wrong, it stops with an error before it changes anything.
 
 ## Full restore (disaster)
 
@@ -252,8 +272,11 @@ deploy/restore.sh /backups/20261211-020000 /tmp/key.txt     # type RESTORE when 
 shred -u /tmp/key.txt
 ```
 
-The api stops, the database and files are replaced, and the api starts again.
+The script first checks that both backup files decrypt and read; a damaged backup stops it before anything changes.
+Then the api stops, the database and files are replaced, and the api starts again.
 Sign in and check recent bills and the trial balance.
+
+**If it stops part-way** with "the restore failed part-way", the api is stopped and the database or files may be half restored. The site is down, not wrong. Read the error above that line and fix the cause (often a full disk: `df -h /`). Then run the same restore command again; it starts from scratch each time. If that backup cannot be restored, use the one before it. Start the api again only after a restore has finished: `dc up -d api`.
 
 ## Logs
 

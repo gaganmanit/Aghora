@@ -1,9 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import { hashPassword } from '../auth/password.js';
 import type { Db } from '../db/client.js';
-import { users } from '../db/schema/identity.js';
+import { sessions, users } from '../db/schema/identity.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { passwordSchema, phoneSchema, publicUser, revokeUserSessions } from '../masters/users.js';
 
@@ -69,6 +69,23 @@ export async function resetTotp(db: Db, input: { phone: string }): Promise<{ rev
     await tx.update(users).set({ totpSecret: null, totpEnabled: false }).where(eq(users.id, id));
     const revoked = await revokeUserSessions(tx, id);
     await writeAudit(tx, { ...SYSTEM, action: 'totp.reset', entity: 'users', entityId: id, after: { revoked } });
+    return { revoked };
+  });
+}
+
+/**
+ * Signs everyone out: revokes every open session (refresh token) of every user. Access tokens
+ * already handed out stay valid until they expire (15 minutes) unless JWT_SECRET is changed too.
+ */
+export async function revokeAllSessions(db: Db): Promise<{ revoked: number }> {
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(sessions)
+      .set({ revokedAt: new Date() })
+      .where(isNull(sessions.revokedAt))
+      .returning({ id: sessions.id });
+    const revoked = rows.length;
+    await writeAudit(tx, { ...SYSTEM, action: 'sessions.revoke_all', entity: 'sessions', after: { revoked } });
     return { revoked };
   });
 }

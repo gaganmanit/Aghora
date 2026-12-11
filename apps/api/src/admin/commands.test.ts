@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, isNull } from 'drizzle-orm';
 import { verifyPassword } from '../auth/password.js';
 import type { Db } from '../db/client.js';
 import { auditLog } from '../db/schema/documents.js';
 import { sessions, users } from '../db/schema/identity.js';
 import { seed } from '../db/seed.js';
 import { createTestDb } from '../test/helpers.js';
-import { createOwner, resetPassword, resetTotp } from './commands.js';
+import { createOwner, resetPassword, resetTotp, revokeAllSessions } from './commands.js';
 
 let t: Awaited<ReturnType<typeof createTestDb>>;
 let db: Db;
@@ -116,5 +116,46 @@ describe('resetPassword and resetTotp', () => {
     await expect(resetPassword(db, { phone: '9899999999', password: 'long-enough' })).rejects.toMatchObject({
       code: 'USER_NOT_FOUND',
     });
+  });
+});
+
+describe('revokeAllSessions', () => {
+  it('revokes every open session of every user, keeps old revocations, and audits once as system', async () => {
+    const a = (await createOwner(db, { phone: '9833333331', name: 'Owner A', password: 'pass-word-a' })).id;
+    const b = (await createOwner(db, { phone: '9833333332', name: 'Owner B', password: 'pass-word-b' })).id;
+    await liveSession(a, 1);
+    await liveSession(a, 2);
+    await liveSession(b, 1);
+    const earlier = new Date('2026-01-01T00:00:00Z');
+    await db.insert(sessions).values({
+      userId: b,
+      refreshHash: `hash-old-${Math.random()}`,
+      device: 'test',
+      expiresAt: new Date(Date.now() + 86_400_000),
+      revokedAt: earlier,
+    });
+    const open = (await db.select().from(sessions).where(isNull(sessions.revokedAt))).length;
+    expect(open).toBeGreaterThanOrEqual(3);
+
+    const result = await revokeAllSessions(db);
+
+    expect(result).toEqual({ revoked: open });
+    expect(await db.select().from(sessions).where(isNull(sessions.revokedAt))).toEqual([]);
+    const [old] = await db.select().from(sessions).where(eq(sessions.revokedAt, earlier));
+    expect(old!.userId).toBe(b);
+    const audit = await db.select().from(auditLog).where(eq(auditLog.action, 'sessions.revoke_all'));
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      actorId: null,
+      role: 'system',
+      device: 'cli',
+      entity: 'sessions',
+      entityId: null,
+      after: { revoked: open },
+    });
+  });
+
+  it('reports zero when nobody is signed in', async () => {
+    expect(await revokeAllSessions(db)).toEqual({ revoked: 0 });
   });
 });

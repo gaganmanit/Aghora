@@ -3,12 +3,13 @@
 # encrypted with age to $BACKUP_DIR/<yyyymmdd-hhmmss>/, kept $BACKUP_KEEP_DAYS days (14), then
 # copied off-site with rclone if BACKUP_REMOTE is set. Nothing unencrypted touches the disk.
 #
-# Runs on the server (host), next to the running compose stack. Cron, 02:00 server time
-# (set the server's time zone to Asia/Kolkata; see RUNBOOK.md):
+# Runs on the server (host), next to the running compose stack. Cron, 02:00 India time
+# (see RUNBOOK.md):
+#   CRON_TZ=Asia/Kolkata
 #   0 2 * * * /opt/aghora/deploy/backup.sh >> /var/log/aghora-backup.log 2>&1
 #
 # Settings come from the environment, else deploy/.env: AGE_RECIPIENT (required; one or more
-# age public keys separated by spaces), BACKUP_DIR, BACKUP_KEEP_DAYS, BACKUP_REMOTE, FILES_DIR.
+# age public keys separated by spaces), BACKUP_DIR, BACKUP_KEEP_DAYS, BACKUP_REMOTE.
 # Needs: docker (compose v2), age, and rclone if BACKUP_REMOTE is set.
 set -euo pipefail
 umask 077
@@ -34,7 +35,6 @@ AGE_RECIPIENT=$(setting AGE_RECIPIENT)
 BACKUP_DIR=$(setting BACKUP_DIR); BACKUP_DIR=${BACKUP_DIR:-/backups}
 KEEP_DAYS=$(setting BACKUP_KEEP_DAYS); KEEP_DAYS=${KEEP_DAYS:-14}
 BACKUP_REMOTE=$(setting BACKUP_REMOTE)
-FILES_DIR=$(setting FILES_DIR); FILES_DIR=${FILES_DIR:-/data/files}
 
 [[ -n "$AGE_RECIPIENT" ]] || die "AGE_RECIPIENT is not set (deploy/.env)"
 [[ "$KEEP_DAYS" =~ ^[0-9]+$ ]] || die "BACKUP_KEEP_DAYS must be a number of days"
@@ -61,7 +61,8 @@ log "dumping the database"
 compose exec -T postgres pg_dump -U aghora -d aghora -Fc | age "${recipients[@]}" -o "$work/db.dump.age"
 
 log "archiving uploaded files"
-compose exec -T api tar -C "$FILES_DIR" -cf - . | age "${recipients[@]}" -o "$work/files.tar.age"
+# /data/files is the fixed path of the files volume inside the api container (docker-compose.yml).
+compose exec -T api tar -C /data/files -cf - . | age "${recipients[@]}" -o "$work/files.tar.age"
 
 [[ -s "$work/db.dump.age" && -s "$work/files.tar.age" ]] || die "a backup file is empty"
 mv "$work" "$dest"

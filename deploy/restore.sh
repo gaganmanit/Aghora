@@ -11,7 +11,8 @@
 #
 # <backup-folder> holds db.dump.age and files.tar.age (e.g. /backups/20261211-020000).
 # <age-key-file> is the private key (AGE-SECRET-KEY-...) matching AGE_RECIPIENT.
-set -euo pipefail
+# -E: the ERR trap set during a live restore also fires for failures inside functions.
+set -Eeuo pipefail
 umask 077
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,10 +33,22 @@ command -v age >/dev/null || die "age is not installed (apt install age)"
 decrypt() { age -d -i "$KEY" "$1"; }
 psql_q() { compose exec -T postgres psql -U aghora -d "$1" -Atc "$2"; }
 
+file_list=$(mktemp)
+trap 'rm -f "$file_list"' EXIT
+
+# Both files are decrypted to the end, so a wrong key or a truncated/corrupt file is caught
+# here, before anything is changed. pg_restore --list reads only the table of contents, so the
+# rest of the dump is drained with cat (otherwise age dies with SIGPIPE on large dumps), while
+# pg_restore's own exit status is kept.
 log "checking the backup decrypts and reads"
-decrypt "$SRC/db.dump.age" | compose exec -T postgres pg_restore --list >/dev/null \
+# $? and $s belong to the shell inside the container (single quotes are intended).
+# shellcheck disable=SC2016
+decrypt "$SRC/db.dump.age" \
+  | compose exec -T postgres sh -c 'pg_restore --list >/dev/null; s=$?; cat >/dev/null; exit $s' \
   || die "the database dump could not be decrypted or read"
-file_count=$(decrypt "$SRC/files.tar.age" | tar -tf - | grep -vc '/$' || true)
+decrypt "$SRC/files.tar.age" | tar -tf - >"$file_list" \
+  || die "the files archive could not be decrypted or read"
+file_count=$(grep -vc '/$' "$file_list" || true)
 log "backup is readable; it holds $file_count uploaded file(s)"
 
 restore_db_into() {
@@ -63,19 +76,27 @@ echo "This REPLACES the live database and all uploaded files with the backup in 
 read -r -p "Type RESTORE to continue: " answer
 [[ "$answer" == "RESTORE" ]] || die "cancelled"
 
+on_live_error() {
+  # Report once: skip the pipeline subshells (they fail too) and the enclosing function calls.
+  (( BASH_SUBSHELL == 0 )) || return 0
+  trap - ERR
+  log "ERROR: the restore failed part-way. The api is stopped; the database and files may be partial."
+  log "See the 'Full restore' section of deploy/RUNBOOK.md. Fix the cause and run this restore again."
+}
+
 log "stopping the api"
 compose stop api
+trap on_live_error ERR
 
 log "restoring the database"
 restore_db_into "$DB"
 
 log "restoring uploaded files"
-# $FILES_DIR is expanded inside the api container (single quotes are intended).
-# shellcheck disable=SC2016
-compose run --rm --no-deps -T --entrypoint sh api -c 'find "$FILES_DIR" -mindepth 1 -delete'
-# shellcheck disable=SC2016
-decrypt "$SRC/files.tar.age" | compose run --rm --no-deps -T --entrypoint sh api -c 'tar -C "$FILES_DIR" -xf -'
+# /data/files is the fixed path of the files volume inside the api container (docker-compose.yml).
+compose run --rm --no-deps -T --entrypoint sh api -c 'find /data/files -mindepth 1 -delete'
+decrypt "$SRC/files.tar.age" | compose run --rm --no-deps -T --entrypoint sh api -c 'tar -C /data/files -xf -'
 
 log "starting the api (pending migrations run on start)"
 compose up -d api
+trap - ERR
 log "done. Check the app, then check the logs with: docker compose -f deploy/docker-compose.yml logs api"
