@@ -272,7 +272,7 @@ Docker keeps the last 50 MB of logs per container, so old lines roll off.
 ## What to watch
 
 - **Is the site up?** Use a free uptime checker (for example UptimeRobot) on `https://erp.example.com/api/health`. It should answer `{"ok":true,"db":true}`.
-- **Backups:** `tail /var/log/aghora-backup.log` should show "done" for last night. "FAILED" means no backup was made; read the line above it.
+- **Backups:** `tail /var/log/aghora-backup.log` should show "done" for last night. "FAILED" means no backup was made, or (when the line says "off-site copy") the local backup was saved but the off-site copy was not; read the line above it.
 - **Disk space:** `df -h /` should stay under 80%. Backups, Docker images and the database all use this disk. `docker image prune` removes old images after updates.
 - **Certificate:** Caddy renews by itself. If the site shows a certificate warning, read `dc logs caddy`.
 - **Containers restarting:** `dc ps` showing "Restarting" means the api cannot start. `dc logs api` says why (often a wrong `deploy/.env` value).

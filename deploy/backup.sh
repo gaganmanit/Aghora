@@ -75,6 +75,11 @@ find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -mmin +$((KEEP_DA
 
 if [[ -n "$BACKUP_REMOTE" ]]; then
   log "copying to $BACKUP_REMOTE/$stamp"
-  rclone copy "$dest" "$BACKUP_REMOTE/$stamp"
+  # The local backup is already saved; a failed off-site copy must still say FAILED (RUNBOOK).
+  rclone copy "$dest" "$BACKUP_REMOTE/$stamp" || {
+    status=$?
+    log "FAILED (rclone exit $status): the off-site copy to $BACKUP_REMOTE was not made; the local backup $dest was saved"
+    exit "$status"
+  }
 fi
 log "done"
