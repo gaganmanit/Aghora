@@ -315,7 +315,7 @@ describe('project cost', () => {
 });
 
 describe('GST summary', () => {
-  it('output - input per head with utilisation: IGST credit first, CGST and SGST never cross', async () => {
+  it('output - input per head with utilisation: own-head credit first, CGST and SGST never cross', async () => {
     const res = await go(w.accountant, '/api/reports/gst-summary?month=2026-12');
     expect(res.statusCode, res.body).toBe(200);
     const g = res.json();
@@ -333,9 +333,9 @@ describe('GST summary', () => {
     ]);
     expect(g.input.totals).toEqual({ cgst: 31_500, sgst: 31_500, igst: 63_000 });
     expect(g.utilisation).toEqual([
-      { from: 'igst', to: 'cgst', paise: 63_000 },
       { from: 'cgst', to: 'cgst', paise: 31_500 },
       { from: 'sgst', to: 'sgst', paise: 31_500 },
+      { from: 'igst', to: 'cgst', paise: 63_000 },
     ]);
     expect(g.netPayable).toEqual({ cgst: 9_000_000 - 63_000 - 31_500, sgst: 9_000_000 - 31_500, igst: 0 });
     expect(g.carryForward).toEqual({ cgst: 0, sgst: 0, igst: 0 });
@@ -375,6 +375,29 @@ describe('GST summary', () => {
       utilisation: [],
       netPayable: { cgst: 0, sgst: 100, igst: 0 },
       carryForward: { cgst: 40, sgst: 0, igst: 0 },
+    });
+  });
+
+  it('utilise (Rule 88A): own-head credit is used before IGST credit crosses over', () => {
+    expect(utilise({ cgst: 100, sgst: 100, igst: 0 }, { cgst: 100, sgst: 0, igst: 100 })).toEqual({
+      utilisation: [
+        { from: 'cgst', to: 'cgst', paise: 100 },
+        { from: 'igst', to: 'sgst', paise: 100 },
+      ],
+      netPayable: { cgst: 0, sgst: 0, igst: 0 },
+      carryForward: { cgst: 0, sgst: 0, igst: 0 },
+    });
+  });
+
+  it('utilise (Rule 88A): CGST and SGST credit cover IGST liability left after IGST credit', () => {
+    expect(utilise({ cgst: 0, sgst: 0, igst: 100 }, { cgst: 40, sgst: 30, igst: 20 })).toEqual({
+      utilisation: [
+        { from: 'igst', to: 'igst', paise: 20 },
+        { from: 'cgst', to: 'igst', paise: 40 },
+        { from: 'sgst', to: 'igst', paise: 30 },
+      ],
+      netPayable: { cgst: 0, sgst: 0, igst: 10 },
+      carryForward: { cgst: 0, sgst: 0, igst: 0 },
     });
   });
 });

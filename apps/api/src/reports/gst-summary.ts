@@ -80,32 +80,32 @@ function side(lines: LineRow[]): GstSide {
   return { rows, totals };
 }
 
-/** Which credit head may be set against which liability head, in order of use. */
-const UTILISATION_ORDER: Record<GstHead, GstHead[]> = {
-  igst: ['igst', 'cgst', 'sgst'],
-  cgst: ['cgst', 'igst'],
-  sgst: ['sgst', 'igst'],
-};
-
 /**
- * Sets input credit against output liability: IGST credit first (IGST, then CGST, then
- * SGST), then CGST credit (CGST, then IGST), then SGST credit (SGST, then IGST). CGST and
- * SGST never cross. Returns what is still payable and the unused credit.
+ * Sets input credit against output liability in the order of Rule 88A: (1) IGST credit
+ * against IGST liability; (2) CGST credit against CGST and SGST credit against SGST;
+ * (3) remaining IGST credit against the CGST then SGST shortfall; (4) remaining CGST and
+ * SGST credit against the remaining IGST liability. CGST and SGST never cross. Returns
+ * what is still payable and the unused credit.
  */
 export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
   const payable = { ...liability };
   const left = { ...credit };
   const steps: GstUtilisation[] = [];
-  for (const from of ['igst', 'cgst', 'sgst'] as const) {
-    for (const to of UTILISATION_ORDER[from]) {
-      const used = Math.min(left[from], payable[to]);
-      if (used > 0) {
-        left[from] -= used;
-        payable[to] -= used;
-        steps.push({ from, to, paise: used });
-      }
+  const apply = (from: GstHead, to: GstHead) => {
+    const used = Math.min(left[from], payable[to]);
+    if (used > 0) {
+      left[from] -= used;
+      payable[to] -= used;
+      steps.push({ from, to, paise: used });
     }
-  }
+  };
+  apply('igst', 'igst');
+  apply('cgst', 'cgst');
+  apply('sgst', 'sgst');
+  apply('igst', 'cgst');
+  apply('igst', 'sgst');
+  apply('cgst', 'igst');
+  apply('sgst', 'igst');
   return { utilisation: steps, netPayable: payable, carryForward: left };
 }
 
