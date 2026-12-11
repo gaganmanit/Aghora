@@ -1,78 +1,73 @@
 import { useMutation } from '@tanstack/react-query';
+import { Download, Search } from 'lucide-react';
 import { useState } from 'react';
-import { apiDownload } from '../../api';
-import { ErrorBanner } from '../../components/ErrorBanner';
-import { btnSecondary, btnSmall, inputClass } from '../../components/ui';
+import { apiDownload, ApiError } from '../../api';
+import { Button, cn, FilterField, Input, Select, toast } from '../../components/ui';
 import { accountLabel } from '../../masterData';
 import type { Account } from '../masters/types';
 import { quickRanges, type Range } from './params';
 
 export function RangePicker({ value, onChange }: { value: Range; onChange: (r: Range) => void }) {
   return (
-    <div className="flex flex-wrap items-end gap-3">
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">From</span>
-        <input
-          type="date"
-          className={inputClass}
-          value={value.from}
-          max={value.to}
-          onChange={(e) => e.target.value && onChange({ ...value, from: e.target.value })}
-        />
-      </label>
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">To</span>
-        <input
-          type="date"
-          className={inputClass}
-          value={value.to}
-          min={value.from}
-          onChange={(e) => e.target.value && onChange({ ...value, to: e.target.value })}
-        />
-      </label>
-      <div className="flex gap-2">
-        {quickRanges().map((q) => (
-          <button key={q.label} type="button" className={btnSmall} onClick={() => onChange(q.range)}>
-            {q.label}
-          </button>
-        ))}
+    <>
+      <FilterField label="From" className="w-[calc(50%-0.375rem)] sm:w-40">
+        <Input type="date" className="tabular-nums" value={value.from} max={value.to} onChange={(e) => e.target.value && onChange({ ...value, from: e.target.value })} />
+      </FilterField>
+      <FilterField label="To" className="w-[calc(50%-0.375rem)] sm:w-40">
+        <Input type="date" className="tabular-nums" value={value.to} min={value.from} onChange={(e) => e.target.value && onChange({ ...value, to: e.target.value })} />
+      </FilterField>
+      <div className="inline-flex w-full rounded-lg bg-slate-100 p-1 sm:w-auto" role="group" aria-label="Quick ranges">
+        {quickRanges().map((q) => {
+          const active = q.range.from === value.from && q.range.to === value.to;
+          return (
+            <button
+              key={q.label}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(q.range)}
+              className={cn(
+                'min-h-9 flex-1 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors sm:min-h-7',
+                active ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200' : 'text-slate-600 hover:text-slate-900',
+              )}
+            >
+              {q.label}
+            </button>
+          );
+        })}
       </div>
-    </div>
+    </>
   );
 }
 
 export function MonthPicker({ value, onChange }: { value: string; onChange: (m: string) => void }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-sm font-medium">Month</span>
-      <input type="month" className={inputClass} value={value} onChange={(e) => e.target.value && onChange(e.target.value)} />
-    </label>
+    <FilterField label="Month" className="w-full sm:w-48">
+      <Input type="month" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} />
+    </FilterField>
   );
 }
 
-/** Searchable account picker: a filter box narrows the list below it. */
+/** Searchable account picker: a filter box narrows the list beside it. */
 export function AccountPicker({ accounts, value, onChange }: { accounts: Account[]; value: string; onChange: (id: string) => void }) {
   const [filter, setFilter] = useState('');
   const needle = filter.trim().toLowerCase();
   const shown = accounts.filter((a) => a.id === value || !needle || accountLabel(a).toLowerCase().includes(needle));
   return (
-    <div className="grid gap-2 sm:max-w-md">
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">Find account</span>
-        <input type="search" className={inputClass} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Type a code or name" />
-      </label>
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">Account</span>
-        <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
+    <>
+      <FilterField label="Find account" className="w-full sm:w-48">
+        <Input type="search" icon={Search} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Code or name" />
+      </FilterField>
+      <FilterField label="Account" className="w-full sm:w-72">
+        <Select value={value} onChange={(e) => onChange(e.target.value)}>
           <option value="">Choose an account…</option>
           {shown.map((a) => (
             <option key={a.id} value={a.id}>
               {accountLabel(a)}
             </option>
           ))}
-        </select>
-      </label>
-    </div>
+        </Select>
+      </FilterField>
+    </>
   );
 }
 
@@ -90,17 +85,16 @@ export function OptionSelect({
   any: string;
 }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-sm font-medium">{label}</span>
-      <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
+    <FilterField label={label} className="w-full sm:w-56">
+      <Select value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">{any}</option>
         {options.map((o) => (
           <option key={o.id} value={o.id}>
             {o.label}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </FilterField>
   );
 }
 
@@ -118,13 +112,11 @@ export function CsvButton({ path, disabled }: { path: string; disabled?: boolean
       a.remove();
       URL.revokeObjectURL(url);
     },
+    onError: (e) => toast.error('Could not download the CSV', e instanceof ApiError ? e.message : 'Check your connection and try again.'),
   });
   return (
-    <div className="space-y-2">
-      <button type="button" className={btnSecondary} disabled={disabled || download.isPending} onClick={() => download.mutate()}>
-        {download.isPending ? 'Preparing…' : 'Download CSV'}
-      </button>
-      <ErrorBanner error={download.error} />
-    </div>
+    <Button variant="secondary" size="sm" icon={Download} loading={download.isPending} disabled={disabled} onClick={() => download.mutate()}>
+      {download.isPending ? 'Preparing…' : 'Download CSV'}
+    </Button>
   );
 }
