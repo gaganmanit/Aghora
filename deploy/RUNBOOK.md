@@ -118,7 +118,7 @@ Use this when the server already runs nginx on ports 80 and 443 for other sites.
    ```
 
    The vhost includes the urjaai SSO's snippets from `/etc/nginx/sso/` (see [Owner sign-in through the urjaai SSO](#owner-sign-in-through-the-urjaai-sso) below). Until you set that up, leave `CHANGE_ME_SSO_PROXY_SECRET` as it is: the API has SSO turned off and answers 404 there. On a server without the SSO, install it without that part instead:
-   `sed '/# SSO begin/,/# SSO end/d' deploy/nginx/erp.urjaai.in.conf | sudo tee /etc/nginx/conf.d/erp.urjaai.in.conf`
+   `sed '/^ *# SSO begin$/,/^ *# SSO end$/d' deploy/nginx/erp.urjaai.in.conf | sudo tee /etc/nginx/conf.d/erp.urjaai.in.conf`
 
 4. **Certificate.** First check how the other vhosts get theirs: `grep -rn ssl_certificate /etc/nginx/conf.d/`. If they use a wildcard certificate for `*.urjaai.in`, put those two paths into `ssl_certificate` and `ssl_certificate_key` in the new vhost and skip to step 5. Otherwise issue one with certbot. The vhost has no certificate yet, so for the first run comment out the whole `listen 443` server block (or use the nginx plugin, which edits for you), then:
 
