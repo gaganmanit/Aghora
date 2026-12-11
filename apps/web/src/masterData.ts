@@ -29,6 +29,8 @@ export function useSettings(enabled = true) {
 /** The settings documents need, with the seeded defaults while loading. */
 export interface DocSettings {
   companyName: string;
+  /** Supplier address for the tax invoice; empty until entered in Settings. */
+  companyAddress: string;
   companyState: string;
   companyGstin: string | null;
   gstRates: number[];
@@ -38,6 +40,7 @@ export interface DocSettings {
 export function docSettings(map: Map<string, unknown> | undefined): DocSettings {
   return {
     companyName: (map?.get('company.name') as string | undefined) ?? 'Aghora Buildcon',
+    companyAddress: (map?.get('company.address') as string | undefined) ?? '',
     companyState: (map?.get('company.state_code') as string | undefined) ?? '23',
     companyGstin: (map?.get('company.gstin') as string | null | undefined) ?? null,
     gstRates: (map?.get('gst.rates') as number[] | undefined) ?? [],

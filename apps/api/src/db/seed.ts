@@ -82,6 +82,7 @@ const KIND_BY_FIRST_DIGIT: Record<string, AccountKind> = {
 
 export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'company.name': 'Aghora Buildcon',
+  'company.address': '',
   'company.state_code': '23',
   'company.gstin': null,
   'gst.rates': [0, 100, 150, 500, 1200, 1800, 2800, 4000],

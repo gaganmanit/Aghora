@@ -263,6 +263,16 @@ describe('settings', () => {
     expect(bad.json().code).toBe('VALIDATION');
   });
 
+  it('company.address is seeded empty and the owner can set it (printed on the tax invoice)', async () => {
+    expect((await as(ownerToken, 'GET', '/api/settings/company.address')).json()).toEqual({ key: 'company.address', value: '' });
+    const address = 'Plot 7, Shivaji Nagar\nBhopal 462016';
+    const res = await as(ownerToken, 'PUT', '/api/settings/company.address', { value: `  ${address} ` });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({ key: 'company.address', value: address });
+    const tooLong = await as(ownerToken, 'PUT', '/api/settings/company.address', { value: 'x'.repeat(501) });
+    expect(tooLong.statusCode).toBe(400);
+  });
+
   it('unknown keys are 404 SETTING_NOT_FOUND on GET and PUT', async () => {
     const g = await as(ownerToken, 'GET', '/api/settings/nope.key');
     expect(g.statusCode).toBe(404);

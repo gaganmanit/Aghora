@@ -14,6 +14,8 @@ const toBps = (s: string) => Math.round(Number(s) * 100);
 interface Def {
   label: string;
   hint?: string;
+  /** Text that may run over several lines (shown as a text area). */
+  multiline?: boolean;
   /** Stored value -> editable draft. */
   toDraft: (v: unknown) => Draft;
   /** Draft -> value to send (may be invalid; the schema decides). */
@@ -24,6 +26,7 @@ const text: Pick<Def, 'toDraft' | 'toValue'> = { toDraft: (v) => String(v ?? '')
 
 const DEFS: Record<Key, Def> = {
   'company.name': { label: 'Company name', ...text },
+  'company.address': { label: 'Company address', hint: 'Printed on every tax invoice', multiline: true, ...text },
   'company.state_code': { label: 'Company state code', hint: '2 digits, e.g. 27', ...text },
   'company.gstin': { label: 'Company GSTIN', hint: 'Leave blank if not registered', toDraft: (v) => String(v ?? ''), toValue: (d) => String(d).trim() || null },
   'gst.rates': {
@@ -77,6 +80,8 @@ function SettingRow({ settingKey, stored }: { settingKey: Key; stored: unknown }
           <input type="checkbox" className="size-5" checked={draft} onChange={(e) => change(e.target.checked)} aria-label={def.label} />
           {draft ? 'Allowed' : 'Not allowed'}
         </label>
+      ) : typeof draft === 'string' && def.multiline ? (
+        <textarea className={inputClass} rows={3} aria-label={def.label} value={draft} onChange={(e) => change(e.target.value)} />
       ) : typeof draft === 'string' ? (
         <input className={inputClass} aria-label={def.label} value={draft} onChange={(e) => change(e.target.value)} />
       ) : (

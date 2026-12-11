@@ -149,6 +149,23 @@ describe('Invoice print', () => {
     expect(page.getByText('Grand total').nextElementSibling!.textContent).toBe('₹11,80,000.00');
     expect(page.getByText('Rupees Eleven Lakh Eighty Thousand Only')).toBeTruthy();
     expect(page.queryByText(/not a tax invoice/)).toBeNull();
+    // CGST Rule 46: the supplier's address and the reverse-charge statement.
+    const header = within(page.getByRole('heading', { name: 'Aghora Buildcon' }).parentElement!);
+    expect(header.getByText(/Plot 7, Shivaji Nagar/).textContent).toBe('Plot 7, Shivaji Nagar\nBhopal 462016');
+    expect(page.getByText('Tax payable on reverse charge: No')).toBeTruthy();
+  });
+
+  it('prints no supplier address line while the company address is not set', async () => {
+    const inv = invoice();
+    const unset = SETTINGS.map((s) => (s.key === 'company.address' ? { ...s, value: '' } : s));
+    server.use(
+      http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)),
+      http.get('/api/settings', () => HttpResponse.json(unset)),
+    );
+    renderApp(`/invoices/${inv.id}/print`);
+    const page = within(await screen.findByRole('article', { name: 'Invoice' }));
+    expect(page.queryByText(/Plot 7/)).toBeNull();
+    expect(page.getByText('Tax payable on reverse charge: No')).toBeTruthy();
   });
 
   it('marks a draft "DRAFT – not a tax invoice" (inter-state: IGST)', async () => {
@@ -225,5 +242,25 @@ describe('Invoice print', () => {
     expect(page.getByText(/99 Old Address/)).toBeTruthy();
     expect(page.queryByText(/12 Arera Colony/)).toBeNull();
     expect(page.queryByText(`GSTIN: ${PARTIES.gstClient.gstin}`)).toBeNull();
+  });
+});
+
+describe('Invoice approval without a company GSTIN', () => {
+  it('shows the server refusal (COMPANY_GSTIN_MISSING) and leaves the invoice as it was', async () => {
+    const owner = user('owner');
+    const inv = invoice({ status: 'verified', docNo: null, journalEntryId: null });
+    const message = "This invoice charges GST but the company's GSTIN is not set. The owner must enter it in Settings before the invoice can be approved.";
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(owner)),
+      http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)),
+      http.post(`/api/sales-invoices/${inv.id}/approve`, () =>
+        HttpResponse.json({ code: 'COMPANY_GSTIN_MISSING', message }, { status: 422 }),
+      ),
+    );
+    renderApp(`/invoices/${inv.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(message);
+    expect(screen.getByRole('heading', { name: 'Sales invoice (draft)' })).toBeTruthy();
   });
 });

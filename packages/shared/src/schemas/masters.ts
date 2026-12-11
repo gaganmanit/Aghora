@@ -116,6 +116,8 @@ export type ProjectPatch = z.infer<typeof projectPatchSchema>;
 /** Editable settings (only the seeded keys) and the shape each value must have. */
 export const SETTING_SCHEMAS = {
   "company.name": text(150),
+  /** Printed on the tax invoice (CGST Rule 46); empty until the owner enters it. */
+  "company.address": z.string().trim().max(500),
   "company.state_code": stateCode,
   "company.gstin": gstinSchema.nullable(),
   "gst.rates": z.array(z.number().int().min(0).max(10000)).min(1).max(30),

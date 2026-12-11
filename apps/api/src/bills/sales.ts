@@ -22,6 +22,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoiceLines, salesInvoices, type SalesInvoiceLineRow } from '../db/schema/bills.js';
 import { parties } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
+import { getSetting } from '../masters/settings.js';
 import { assertGstRates, assertProjectsExist, companyStateCode, loadParty, pick } from './common.js';
 
 const DOC_TYPE = 'sales_invoice';
@@ -299,6 +300,15 @@ registerDocType<WorkflowDoc>(DOC_TYPE, {
 
   async post(tx, doc, actor) {
     const invoice = await getSalesInvoice(tx, doc.id);
+    // Only a GST-registered supplier may charge GST (and issue a tax invoice).
+    const chargesGst = invoice.cgstPaise + invoice.sgstPaise + invoice.igstPaise > 0;
+    if (chargesGst && !(await getSetting<string | null>(tx, 'company.gstin'))) {
+      throw new DomainError(
+        'COMPANY_GSTIN_MISSING',
+        422,
+        "This invoice charges GST but the company's GSTIN is not set. The owner must enter it in Settings before the invoice can be approved.",
+      );
+    }
     // The recipient as billed is frozen with the posting, in the same transaction.
     const [party] = await tx.select().from(parties).where(eq(parties.id, invoice.partyId));
     await tx

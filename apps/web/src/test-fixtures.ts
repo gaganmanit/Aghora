@@ -41,9 +41,10 @@ export const PARTIES = {
   gstClient: party('client', 'Verma Developers', { gstin: '23AAACV1234K1Z2', stateCode: '23', address: '12 Arera Colony, Bhopal' }),
 };
 
-/** GET /api/settings as seeded. */
+/** GET /api/settings as seeded, with the company's GSTIN and address filled in. */
 export const SETTINGS = [
   { key: 'approval.owner_self_approve', value: true },
+  { key: 'company.address', value: 'Plot 7, Shivaji Nagar\nBhopal 462016' },
   { key: 'company.gstin', value: '23AAAFA1234B1Z9' },
   { key: 'company.name', value: 'Aghora Buildcon' },
   { key: 'company.state_code', value: '23' },

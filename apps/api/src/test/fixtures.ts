@@ -10,6 +10,7 @@ import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { accountByCode } from '../accounting/accounts.js';
 import { accounts, journalLines } from '../db/schema/accounting.js';
+import { setSetting } from '../masters/settings.js';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
 
@@ -157,12 +158,14 @@ export async function attachReceipt(w: VoucherWorld, voucherId: string, user: Si
 export type { Db };
 
 /**
- * The voucher world plus what bills need: GST-registered parties (a contractor and a
- * client in MP, state 23; a vendor in Maharashtra, 27), a second project the supervisor
- * is not on, and the GST/TDS account ids.
+ * The voucher world plus what bills need: the company's GSTIN (MP, state 23; a sales
+ * invoice charging GST cannot be posted without it), GST-registered parties (a contractor
+ * and a client in MP; a vendor in Maharashtra, 27), a second project the supervisor is
+ * not on, and the GST/TDS account ids.
  */
 export async function billWorld() {
   const w = await voucherWorld();
+  await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
   const party = async (type: 'vendor' | 'contractor' | 'client', name: string, gstin: string | null) => {
     const [row] = await w.db
       .insert(parties)
@@ -187,6 +190,9 @@ export async function billWorld() {
 }
 
 export type BillWorld = Awaited<ReturnType<typeof billWorld>>;
+
+/** The company GSTIN billWorld sets. */
+export const COMPANY_GSTIN = '23AAAFA1234B1Z9';
 
 /** The lines of a journal entry as `{code, debit, credit, partyId, projectId}`, ordered by account code then side. */
 export async function entryLines(db: Db, entryId: string) {

@@ -62,6 +62,7 @@ export function InvoicePrintPage({ id }: { id: string }) {
 
         <header className="border-b-2 border-black pb-3 text-center">
           <h1 className="text-2xl font-bold">{s.companyName}</h1>
+          {s.companyAddress && <p className="whitespace-pre-line">{s.companyAddress}</p>}
           <p>GSTIN: {s.companyGstin ?? 'Not registered'}</p>
           <p>State: {stateLabel(s.companyState)}</p>
           <p className="mt-2 text-lg font-bold uppercase tracking-wide">{isTaxInvoice ? 'Tax Invoice' : 'Draft invoice'}</p>
@@ -164,6 +165,7 @@ export function InvoicePrintPage({ id }: { id: string }) {
           <span className="font-bold">Amount in words: </span>
           {amountInWords(inv.totalPaise)}
         </p>
+        <p className="mt-2">Tax payable on reverse charge: No</p>
 
         <footer className="mt-12 flex justify-end">
           <div className="text-center">

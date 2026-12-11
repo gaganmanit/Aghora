@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { journalEntries } from '../db/schema/accounting.js';
 import { parties } from '../db/schema/masters.js';
-import { billWorld, call, entryLines, type BillWorld, type Signed } from '../test/fixtures.js';
+import { setSetting } from '../masters/settings.js';
+import { billWorld, call, COMPANY_GSTIN, entryLines, type BillWorld, type Signed } from '../test/fixtures.js';
 
 let w: BillWorld;
 
@@ -158,6 +159,38 @@ describe('sales invoice rules', () => {
     await failCreate(runningBill({ projectId: undefined }), 400, 'VALIDATION');
     await failCreate(runningBill({ lines: [{ description: 'x', taxablePaise: 100, gstBps: 1000 }] }), 422, 'GST_RATE_NOT_ALLOWED');
     await failCreate(runningBill({ lines: [{ description: 'x', taxablePaise: 0, gstBps: 1800 }] }), 400, 'VALIDATION');
+  });
+
+  it('an invoice charging GST cannot be approved while the company GSTIN is not set', async () => {
+    const draft = await create(runningBill());
+    await expect(act(w.accountant, draft.id, 'submit')).resolves.toMatchObject({ statusCode: 200 });
+    await expect(act(w.manager, draft.id, 'verify')).resolves.toMatchObject({ statusCode: 200 });
+    // A 0% invoice charges no GST, so it may be posted by an unregistered firm.
+    const nilRated = await create(runningBill({ lines: [{ description: 'Exempt item', taxablePaise: 50_000, gstBps: 0 }] }));
+    for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify']] as const) {
+      expect((await act(user, nilRated.id, action)).statusCode).toBe(200);
+    }
+
+    await setSetting(w.db, 'company.gstin', null);
+    try {
+      const refused = await act(w.owner, draft.id, 'approve');
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(refused.json()).toMatchObject({ code: 'COMPANY_GSTIN_MISSING' });
+      expect(refused.json().message).toMatch(/GSTIN/);
+      // Nothing was posted: the invoice still waits for approval, with no number.
+      const still = (await go(w.accountant, 'GET', `/api/sales-invoices/${draft.id}`)).json();
+      expect(still).toMatchObject({ status: 'verified', docNo: null, journalEntryId: null, recipientName: null });
+
+      const nil = await act(w.owner, nilRated.id, 'approve');
+      expect(nil.statusCode, nil.body).toBe(200);
+      expect(nil.json()).toMatchObject({ status: 'posted' });
+    } finally {
+      await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
+    }
+
+    const allowed = await act(w.owner, draft.id, 'approve');
+    expect(allowed.statusCode, allowed.body).toBe(200);
+    expect(allowed.json()).toMatchObject({ status: 'posted', docNo: expect.stringMatching(/^SI\/26-27\/\d{5}$/) });
   });
 
   it('the creator edits a draft and totals are recomputed', async () => {
