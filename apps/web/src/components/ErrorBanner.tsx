@@ -1,3 +1,4 @@
+import { CircleAlert } from 'lucide-react';
 import { useEffect } from 'react';
 import { ApiError } from '../api';
 
@@ -25,8 +26,9 @@ export function ErrorBanner({ error, setError }: { error: unknown; setError?: Se
   if (!error) return null;
   const message = error instanceof ApiError ? error.message : 'Something went wrong. Check your connection and try again.';
   return (
-    <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-red-900">
-      {message}
+    <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800">
+      <CircleAlert className="mt-px size-4 shrink-0 text-red-500" aria-hidden="true" />
+      <span>{message}</span>
     </div>
   );
 }

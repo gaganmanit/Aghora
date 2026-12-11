@@ -1,5 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
-import { btnPrimary, btnSecondary, inputClass } from './ui';
+import { Button } from './ui/Button';
+import { Dialog } from './ui/Dialog';
+import { Textarea } from './ui/Input';
 
 /**
  * Small modal that asks for a comment (reject, cancel) or just a confirmation (discard).
@@ -29,25 +31,39 @@ export function CommentDialog({
   const [comment, setComment] = useState('');
   const [missing, setMissing] = useState(false);
   const textId = useId();
+  const formId = useId();
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const text = comment.trim();
     if (askComment && required && !text) return setMissing(true);
     onConfirm(text);
   };
+  const danger = /reject|cancel|discard/i.test(confirmLabel);
   return (
-    <div className="fixed inset-0 z-30 flex items-end justify-center bg-slate-900/50 md:items-center" role="dialog" aria-modal="true" aria-label={title}>
-      <form onSubmit={submit} noValidate className="w-full space-y-4 rounded-t-xl bg-white p-4 shadow-xl md:max-w-md md:rounded-xl md:p-6">
-        <h2 className="text-xl font-bold">{title}</h2>
+    <Dialog
+      title={title}
+      tone={danger ? 'danger' : 'default'}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Back
+          </Button>
+          <Button type="submit" form={formId} variant={danger ? 'danger' : 'primary'} disabled={pending}>
+            {pending ? 'Working…' : confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} onSubmit={submit} noValidate className="space-y-4">
         {children}
         {askComment && (
           <div>
-            <label htmlFor={textId} className="mb-1 block text-sm font-medium text-slate-800">
+            <label htmlFor={textId} className="mb-1.5 block text-sm font-medium text-slate-700">
               {label ?? 'Comment'}
             </label>
-            <textarea
+            <Textarea
               id={textId}
-              className={inputClass}
               rows={3}
               maxLength={500}
               autoFocus
@@ -59,21 +75,13 @@ export function CommentDialog({
               }}
             />
             {missing && (
-              <span role="alert" className="mt-1 block text-sm text-red-700">
+              <span role="alert" className="mt-1.5 block text-label font-medium text-red-700">
                 Enter a reason
               </span>
             )}
           </div>
         )}
-        <div className="flex justify-end gap-2">
-          <button type="button" className={btnSecondary} onClick={onClose}>
-            Back
-          </button>
-          <button type="submit" className={btnPrimary} disabled={pending}>
-            {pending ? 'Working…' : confirmLabel}
-          </button>
-        </div>
       </form>
-    </div>
+    </Dialog>
   );
 }

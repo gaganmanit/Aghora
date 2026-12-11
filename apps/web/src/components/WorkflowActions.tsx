@@ -7,6 +7,7 @@ import { ACTION_LABEL, actionUrl, allowedActions, DOC_LABEL } from '../workflow'
 import { CommentDialog } from './CommentDialog';
 import { ErrorBanner } from './ErrorBanner';
 import { btnPrimary, btnSecondary } from './ui';
+import { buttonClass } from './ui/Button';
 
 /** One document waiting in GET /api/approvals/inbox. `narration` carries the narration or party name. */
 export interface InboxItem {
@@ -109,7 +110,7 @@ export function WorkflowActions({
           <button
             key={a}
             type="button"
-            className={a === 'reject' || a === 'cancel' || a === 'discard' ? btnSecondary : btnPrimary}
+            className={a === 'reject' || a === 'cancel' || a === 'discard' ? buttonClass({ variant: 'danger-soft' }) : btnPrimary}
             disabled={run.isPending}
             onClick={() => start(a)}
           >
