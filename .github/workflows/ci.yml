@@ -28,3 +28,4 @@ jobs:
       - run: pnpm i --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm --filter @aghora/web build

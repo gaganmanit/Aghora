@@ -1,0 +1,203 @@
+/** API client: bearer auth, single-flight token refresh, one retry after a 401. */
+
+export interface SessionUser {
+  id: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  role: 'owner' | 'manager' | 'accountant' | 'supervisor';
+  active: boolean;
+  totpEnabled: boolean;
+  projectIds: string[];
+}
+
+interface Tokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+const STORAGE_KEY = 'aghora.session';
+const LOCK_NAME = 'aghora-refresh';
+
+// --- session storage (localStorage, shared by tabs) ---------------------------------------------
+
+type Listener = () => void;
+const listeners = new Set<Listener>();
+const notify = () => listeners.forEach((l) => l());
+
+export function getTokens(): Tokens | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const t = JSON.parse(raw) as Partial<Tokens>;
+    return t.accessToken && t.refreshToken ? { accessToken: t.accessToken, refreshToken: t.refreshToken } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setTokens(tokens: Tokens): void {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(tokens));
+  notify();
+}
+
+export function clearSession(): void {
+  localStorage.removeItem(STORAGE_KEY);
+  notify();
+}
+
+/** Calls back on any session change in this tab or (via the storage event) another tab. */
+export function subscribeSession(l: Listener): () => void {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_KEY || e.key === null) notify();
+  });
+}
+
+// --- refresh ------------------------------------------------------------------------------------
+
+async function errorOf(res: Response): Promise<ApiError> {
+  let code = 'HTTP_ERROR';
+  let message = `Request failed (${res.status})`;
+  try {
+    const body = (await res.json()) as { code?: string; message?: string };
+    if (body.code) code = body.code;
+    if (body.message) message = body.message;
+  } catch {
+    // non-JSON error body: keep the defaults
+  }
+  return new ApiError(res.status, code, message);
+}
+
+async function doRefresh(usedAccessToken: string | null): Promise<Tokens> {
+  const current = getTokens();
+  if (!current) throw new ApiError(401, 'NO_SESSION', 'Not signed in');
+  // Another tab refreshed while we waited for the lock: use its tokens, do not rotate again.
+  if (usedAccessToken && current.accessToken !== usedAccessToken) return current;
+
+  const res = await fetch(`${location.origin}/api/auth/refresh`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ refreshToken: current.refreshToken }),
+  });
+  if (!res.ok) throw await errorOf(res);
+  const next = (await res.json()) as Tokens;
+  setTokens({ accessToken: next.accessToken, refreshToken: next.refreshToken });
+  return next;
+}
+
+let inFlight: Promise<Tokens> | null = null;
+
+/**
+ * Refreshes the token pair. Concurrent callers in this tab share one request; across tabs the Web
+ * Locks API (when present) serialises refreshes, and a tab that finds newer tokens after waiting
+ * uses them instead of rotating again. The server treats a second use of one refresh token as
+ * theft and revokes the session, so this must never fire twice for the same token.
+ */
+export function refreshTokens(usedAccessToken: string | null = getTokens()?.accessToken ?? null): Promise<Tokens> {
+  if (inFlight) return inFlight;
+  const run = () => doRefresh(usedAccessToken);
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  const p: Promise<Tokens> = locks ? (locks.request(LOCK_NAME, run) as unknown as Promise<Tokens>) : run();
+  const shared = p.finally(() => {
+    inFlight = null;
+  });
+  inFlight = shared;
+  return shared;
+}
+
+// --- requests -----------------------------------------------------------------------------------
+
+export interface ApiInit extends Omit<RequestInit, 'body'> {
+  body?: unknown;
+  /** Skip the bearer token and the refresh-on-401 logic (login). */
+  anonymous?: boolean;
+}
+
+async function send(path: string, init: ApiInit, accessToken: string | null): Promise<Response> {
+  const { body, anonymous: _anonymous, headers, ...rest } = init;
+  const h = new Headers(headers);
+  if (body !== undefined) h.set('content-type', 'application/json');
+  if (accessToken) h.set('authorization', `Bearer ${accessToken}`);
+  return fetch(`${location.origin}${path}`, {
+    ...rest,
+    headers: h,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function parse<T>(res: Response): Promise<T> {
+  if (!res.ok) throw await errorOf(res);
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+/** Calls the API. On 401 it refreshes once and retries; if that fails the session is cleared. */
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  if (init.anonymous) return parse<T>(await send(path, init, null));
+
+  const tokens = getTokens();
+  if (!tokens) throw new ApiError(401, 'NO_SESSION', 'Not signed in');
+  const res = await send(path, init, tokens.accessToken);
+  if (res.status !== 401) return parse<T>(res);
+
+  let fresh: Tokens;
+  try {
+    fresh = await refreshTokens(tokens.accessToken);
+  } catch (e) {
+    // A rejected refresh ends the session; a network failure does not.
+    if (e instanceof ApiError) clearSession();
+    throw e;
+  }
+  const retry = await send(path, init, fresh.accessToken);
+  if (retry.status === 401) {
+    clearSession();
+    throw await errorOf(retry);
+  }
+  return parse<T>(retry);
+}
+
+// --- auth endpoints -----------------------------------------------------------------------------
+
+export function deviceName(): string {
+  return `Web (${navigator.userAgent.slice(0, 120)})`;
+}
+
+export async function login(input: { phone: string; password: string; totp?: string }): Promise<void> {
+  const res = await api<Tokens & { user: SessionUser }>('/api/auth/login', {
+    method: 'POST',
+    anonymous: true,
+    body: { ...input, totp: input.totp || undefined, device: deviceName() },
+  });
+  setTokens({ accessToken: res.accessToken, refreshToken: res.refreshToken });
+}
+
+export async function logout(): Promise<void> {
+  const tokens = getTokens();
+  clearSession();
+  if (!tokens) return;
+  try {
+    await api('/api/auth/logout', { method: 'POST', anonymous: true, body: { refreshToken: tokens.refreshToken } });
+  } catch {
+    // best effort: the local session is already gone
+  }
+}
+
+export function fetchMe(): Promise<SessionUser> {
+  return api<SessionUser>('/api/me');
+}
