@@ -134,6 +134,36 @@ describe('POST /api/files', () => {
   });
 });
 
+describe('who may attach', () => {
+  const big = () => Buffer.concat([SAMPLE.jpeg, Buffer.alloc(15 * 1024 * 1024 + 1 - SAMPLE.jpeg.length)]);
+
+  it('checks the document and the caller before reading the file', async () => {
+    const before = await attachmentCount();
+    const missing = await upload(
+      w.app,
+      w.accountant,
+      { docType: 'voucher', docId: '00000000-0000-4000-8000-000000000000' },
+      { filename: 'huge.jpg', content: big() },
+    );
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().code).toBe('DOC_NOT_FOUND');
+    const outsider = await upload(w.app, w.supervisor, doc(), { filename: 'huge.jpg', content: big() });
+    expect(outsider.statusCode).toBe(403);
+    const reader = await upload(w.app, w.manager, doc(), { filename: 'huge.jpg', content: big() });
+    expect(reader.statusCode).toBe(403);
+    expect(await attachmentCount()).toBe(before);
+  });
+
+  it("a reader who neither created the document nor may create its type cannot attach; the owner can", async () => {
+    // The manager can read vouchers but lacks vouchers.create.
+    const res = await upload(w.app, w.manager, doc(), { filename: 'a.jpg', content: SAMPLE.jpeg });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('FORBIDDEN');
+    const owner = await upload(w.app, w.owner, doc(), { filename: 'a.jpg', content: SAMPLE.jpeg });
+    expect(owner.statusCode, owner.body).toBe(201);
+  });
+});
+
 describe('GET /api/files/:id', () => {
   it('returns the bytes with the detected content type to readers of the document', async () => {
     const id = await attachReceipt(w, voucherId);

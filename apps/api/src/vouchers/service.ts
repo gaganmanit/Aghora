@@ -13,12 +13,17 @@ import { postEntry, type Actor } from '../accounting/posting.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
-import { approvalActions } from '../db/schema/documents.js';
-import { attachments } from '../db/schema/files.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { voucherLines, vouchers, type Voucher, type VoucherLineRow } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
-import { registerDocType, type DocSummary, type WorkflowDoc } from '../approvals/workflow.js';
+import {
+  attachmentsOf,
+  hasAttachment,
+  historyOf,
+  registerDocType,
+  type DocSummary,
+  type WorkflowDoc,
+} from '../approvals/workflow.js';
 
 const DOC_TYPE = 'voucher';
 
@@ -104,30 +109,8 @@ export async function getVoucher(db: DbOrTx, id: string) {
   const [v] = await db.select().from(vouchers).where(eq(vouchers.id, id));
   if (!v) throw voucherNotFound();
   const lines = await linesOf(db, id);
-  const files = await db
-    .select({
-      id: attachments.id,
-      filename: attachments.filename,
-      mime: attachments.mime,
-      size: attachments.size,
-      uploadedBy: attachments.uploadedBy,
-      at: attachments.at,
-    })
-    .from(attachments)
-    .where(and(eq(attachments.docType, DOC_TYPE), eq(attachments.docId, id)))
-    .orderBy(asc(attachments.at));
-  const history = await db
-    .select({
-      action: approvalActions.action,
-      fromStatus: approvalActions.fromStatus,
-      toStatus: approvalActions.toStatus,
-      actorId: approvalActions.actorId,
-      comment: approvalActions.comment,
-      at: approvalActions.at,
-    })
-    .from(approvalActions)
-    .where(and(eq(approvalActions.docType, DOC_TYPE), eq(approvalActions.docId, id)))
-    .orderBy(asc(approvalActions.at));
+  const files = await attachmentsOf(db, DOC_TYPE, id);
+  const history = await historyOf(db, DOC_TYPE, id);
   return { ...v, amountPaise: voucherAmountPaise(lines), lines: lines.map(lineDto), attachments: files, history };
 }
 
@@ -294,15 +277,8 @@ registerDocType<VoucherDoc>(DOC_TYPE, {
   async beforeSubmit(tx, doc) {
     const lines = await linesOf(tx, doc.id);
     await assertVoucherShape(tx, { type: doc.type, projectId: doc.projectId, lines });
-    if (ATTACHMENT_TYPES.includes(doc.type)) {
-      const [attached] = await tx
-        .select({ id: attachments.id })
-        .from(attachments)
-        .where(and(eq(attachments.docType, DOC_TYPE), eq(attachments.docId, doc.id)))
-        .limit(1);
-      if (!attached) {
-        throw new DomainError('ATTACHMENT_REQUIRED', 422, `Attach the bill or receipt before submitting a ${doc.type} voucher`);
-      }
+    if (ATTACHMENT_TYPES.includes(doc.type) && !(await hasAttachment(tx, DOC_TYPE, doc.id))) {
+      throw new DomainError('ATTACHMENT_REQUIRED', 422, `Attach the bill or receipt before submitting a ${doc.type} voucher`);
     }
   },
 
@@ -316,13 +292,17 @@ registerDocType<VoucherDoc>(DOC_TYPE, {
         sourceType: `${doc.type}_voucher`,
         sourceId: doc.id,
         prefix: VOUCHER_PREFIX[doc.type],
-        lines: lines.map((l) => ({
-          accountId: l.accountId,
-          ...(l.partyId ? { partyId: l.partyId } : {}),
-          ...(l.projectId ? { projectId: l.projectId } : {}),
-          debitPaise: l.debitPaise,
-          creditPaise: l.creditPaise,
-        })),
+        lines: lines.map((l) => {
+          // A line without its own project takes the voucher's.
+          const projectId = l.projectId ?? doc.projectId;
+          return {
+            accountId: l.accountId,
+            ...(l.partyId ? { partyId: l.partyId } : {}),
+            ...(projectId ? { projectId } : {}),
+            debitPaise: l.debitPaise,
+            creditPaise: l.creditPaise,
+          };
+        }),
       },
       actor,
     );

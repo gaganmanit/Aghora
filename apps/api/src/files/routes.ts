@@ -3,9 +3,15 @@ import type { FastifyInstance } from 'fastify';
 import multipart, { type MultipartFile, type MultipartValue } from '@fastify/multipart';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { DOC_TYPES } from '@aghora/shared';
+import { can, DOC_CREATE_PERMISSION, DOC_TYPES } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
-import { assertCanRead, docNotFound, getDocType, isRegisteredDocType } from '../approvals/workflow.js';
+import {
+  assertCanRead,
+  docNotFound,
+  getDocType,
+  isRegisteredDocType,
+  type WorkflowDoc,
+} from '../approvals/workflow.js';
 import { attachments } from '../db/schema/files.js';
 import { DomainError } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from './storage.js';
@@ -52,7 +58,8 @@ function attachmentDto(row: typeof attachments.$inferSelect) {
 /**
  * Attachments: `POST /api/files` (multipart; fields docType and docId before the file;
  * jpeg/png/webp/pdf judged by content, at most 15 MB) attaches a file to a draft document
- * the caller can read; `GET /api/files/:id` serves it to anyone who can read the document.
+ * the caller can read and either created or may create (the type's create permission);
+ * `GET /api/files/:id` serves it to anyone who can read the document.
  */
 export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage }): Promise<void> {
   const storage = opts.storage ?? new DiskStorage(app.config.FILES_DIR);
@@ -61,6 +68,29 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
   app.post('/api/files', { preHandler: app.authenticate }, async (req, reply) => {
     const part = await req.file();
     if (!part) throw new DomainError('FILE_REQUIRED', 400, 'Attach a file');
+    // The fields come before the file, so the document and the caller's rights are
+    // checked before a single byte of the file is read.
+    const fields = uploadFields.parse({
+      docType: fieldValue(part.fields, 'docType'),
+      docId: fieldValue(part.fields, 'docId'),
+    });
+    if (!isRegisteredDocType(fields.docType)) {
+      throw new DomainError('UNKNOWN_DOC_TYPE', 400, `Documents of type ${fields.docType} do not take attachments yet`);
+    }
+    const def = getDocType(fields.docType);
+    const assertMayAttach = (doc: WorkflowDoc | null): WorkflowDoc => {
+      if (!doc) throw docNotFound();
+      assertCanRead(def, req.user, doc);
+      if (doc.createdBy !== req.user.id && !can(req.user.role, DOC_CREATE_PERMISSION[fields.docType])) {
+        throw new DomainError('FORBIDDEN', 403, 'Only the creator or someone who can create these documents can attach files');
+      }
+      if (doc.status !== 'draft') {
+        throw new DomainError('NOT_EDITABLE', 409, `A ${doc.status} document cannot take attachments`);
+      }
+      return doc;
+    };
+    assertMayAttach(await def.load(app.db, fields.docId));
+
     let bytes: Buffer;
     try {
       bytes = await part.toBuffer();
@@ -70,25 +100,12 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
       }
       throw err;
     }
-    const fields = uploadFields.parse({
-      docType: fieldValue(part.fields, 'docType'),
-      docId: fieldValue(part.fields, 'docId'),
-    });
-    if (!isRegisteredDocType(fields.docType)) {
-      throw new DomainError('UNKNOWN_DOC_TYPE', 400, `Documents of type ${fields.docType} do not take attachments yet`);
-    }
     const mime = detectFileType(bytes);
     if (!mime) throw new DomainError('UNSUPPORTED_FILE', 415, 'Only JPEG, PNG, WebP and PDF files can be attached');
 
-    const def = getDocType(fields.docType);
     const created = await app.db.transaction(async (tx) => {
-      // Locked so the document cannot be submitted while the file is being attached.
-      const doc = await def.loadForUpdate(tx, fields.docId);
-      if (!doc) throw docNotFound();
-      assertCanRead(def, req.user, doc);
-      if (doc.status !== 'draft') {
-        throw new DomainError('NOT_EDITABLE', 409, `A ${doc.status} document cannot take attachments`);
-      }
+      // Locked and checked again so the document cannot be submitted while the file is being attached.
+      const doc = assertMayAttach(await def.loadForUpdate(tx, fields.docId));
       const storageKey = newStorageKey();
       await storage.put(storageKey, Readable.from([bytes]));
       const [row] = await tx

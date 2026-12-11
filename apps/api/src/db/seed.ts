@@ -88,6 +88,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'approval.owner_self_approve': true,
   'labour.hours_per_day': 8,
   'labour.ot_multiplier': 1,
+  /** TDS rate (bps) per section, applied to a purchase bill's taxable value. */
+  'tds.sections': { '194C-IND': 100, '194C-OTH': 200 },
 };
 
 export interface SeedOptions {

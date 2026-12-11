@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { expect } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Role } from '@aghora/shared';
 import { testApp } from './helpers.js';
@@ -8,6 +9,7 @@ import type { Db } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { accountByCode } from '../accounting/accounts.js';
+import { accounts, journalLines } from '../db/schema/accounting.js';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
 
@@ -153,3 +155,51 @@ export async function attachReceipt(w: VoucherWorld, voucherId: string, user: Si
 }
 
 export type { Db };
+
+/**
+ * The voucher world plus what bills need: GST-registered parties (a contractor and a
+ * client in MP, state 23; a vendor in Maharashtra, 27), a second project the supervisor
+ * is not on, and the GST/TDS account ids.
+ */
+export async function billWorld() {
+  const w = await voucherWorld();
+  const party = async (type: 'vendor' | 'contractor' | 'client', name: string, gstin: string | null) => {
+    const [row] = await w.db
+      .insert(parties)
+      .values({ type, name, gstin, stateCode: gstin ? gstin.slice(0, 2) : null })
+      .returning({ id: parties.id });
+    return row!.id;
+  };
+  const [otherProject] = await w.db
+    .insert(projects)
+    .values({ code: 'P-2', name: 'Sharma Villa', type: 'turnkey', siteAddress: 'Indore', stateCode: '23' })
+    .returning({ id: projects.id });
+  for (const code of ['1000', '1170', '1171', '1172', '1200', '1210', '2130', '2131', '2132', '2140', '5000', '5900']) {
+    w.A[code] = (await accountByCode(w.db, code)).id;
+  }
+  return {
+    ...w,
+    otherProjectId: otherProject!.id,
+    contractorId: await party('contractor', 'Ram Civil Works', '23ABCDE1234F1Z5'),
+    mhVendorId: await party('vendor', 'Pune Steel', '27ABCDE1234F1Z5'),
+    gstClientId: await party('client', 'Verma Developers', '23AAACV1234K1Z2'),
+  };
+}
+
+export type BillWorld = Awaited<ReturnType<typeof billWorld>>;
+
+/** The lines of a journal entry as `{code, debit, credit, partyId, projectId}`, ordered by account code then side. */
+export async function entryLines(db: Db, entryId: string) {
+  const rows = await db
+    .select({
+      code: accounts.code,
+      debit: journalLines.debitPaise,
+      credit: journalLines.creditPaise,
+      partyId: journalLines.partyId,
+      projectId: journalLines.projectId,
+    })
+    .from(journalLines)
+    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
+    .where(eq(journalLines.entryId, entryId));
+  return rows.sort((a, b) => a.code.localeCompare(b.code) || b.debit - a.debit);
+}

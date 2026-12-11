@@ -50,6 +50,9 @@ export async function createTestDb(
   const url = u.toString();
   // Room for tests that hold 20 transactions open at once (numbering race test).
   const db = createDb(url, { max: 25 });
+  // `drop database ... with (force)` can reach a pooled connection that is still closing
+  // after pool.end(); its "terminating connection" error must not surface as unhandled.
+  db.$client.on('error', () => {});
 
   async function drop(): Promise<void> {
     await closeDb(db);

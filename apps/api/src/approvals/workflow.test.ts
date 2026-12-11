@@ -11,7 +11,15 @@ import { setSetting } from '../masters/settings.js';
 import { call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 import { withTx } from '../test/helpers.js';
 import { createVoucher } from '../vouchers/service.js';
-import { assertCanRead, getDocType, inboxFor, todayIst, transition, type DocTypeDef } from './workflow.js';
+import {
+  assertCanRead,
+  getDocType,
+  inboxFor,
+  registerDocType,
+  todayIst,
+  transition,
+  type DocTypeDef,
+} from './workflow.js';
 
 let w: VoucherWorld;
 let db: Db;
@@ -136,6 +144,22 @@ describe('transition', () => {
     await run(w.owner, id, 'verify');
     await run(w.owner, id, 'approve');
     expect((await statusOf(id)).status).toBe('posted');
+  });
+
+  it("the inbox leaves out documents the type's read rule hides from the user", async () => {
+    const id = await journal(w.accountant);
+    await run(w.accountant, id, 'submit');
+    const manager = { id: w.manager.id, role: 'manager' as const, projectIds: [] };
+    expect((await inboxFor(db, manager)).map((d) => d.id)).toContain(id);
+
+    const def = getDocType('voucher');
+    registerDocType('voucher', { ...def, canRead: (user, doc) => !(user.id === w.manager.id && doc.id === id) });
+    try {
+      expect((await inboxFor(db, manager)).map((d) => d.id)).not.toContain(id);
+    } finally {
+      registerDocType('voucher', def);
+    }
+    await run(w.manager, id, 'reject', 'clean up');
   });
 
   it('owner self-approval is controlled by approval.owner_self_approve', async () => {

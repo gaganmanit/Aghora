@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { eq, getTableName, inArray } from 'drizzle-orm';
+import { and, asc, eq, getTableName, inArray } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { checkTransition, DOC_TYPES, type Action, type DocStatus, type DocType, type Role } from '@aghora/shared';
 import { reverseEntry, type Actor, type PostedEntry } from '../accounting/posting.js';
@@ -7,6 +7,7 @@ import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import { requireRole, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { approvalActions } from '../db/schema/documents.js';
+import { attachments } from '../db/schema/files.js';
 import { users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -30,6 +31,9 @@ export interface WorkflowDoc {
   journalEntryId: string | null;
 }
 
+/** What a read-access rule may look at: a loaded document or an inbox summary. */
+export type ReadableDoc = Pick<WorkflowDoc, 'id' | 'status' | 'projectId' | 'createdBy'>;
+
 /** One document as the approval inbox lists it. `narration` carries the narration or party name. */
 export interface DocSummary {
   id: string;
@@ -52,8 +56,8 @@ export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
   post(tx: Tx, doc: D, actor: Actor): Promise<PostedEntry>;
   /** Extra checks before submit (shape, required attachments); throw a DomainError to refuse. */
   beforeSubmit?(tx: Tx, doc: D): Promise<void>;
-  /** Whether the user may see the document and its attachments. */
-  canRead(user: AuthUser, doc: D): boolean;
+  /** Whether the user may see the document and its attachments (supervisors are also held to their projects). */
+  canRead(user: AuthUser, doc: ReadableDoc): boolean;
   /** Documents in any of `statuses`, for the approval inbox. */
   listByStatus(db: DbOrTx, statuses: DocStatus[]): Promise<DocSummary[]>;
 }
@@ -77,14 +81,59 @@ export function isRegisteredDocType(type: string): type is DocType {
 }
 
 /**
- * 403 unless the user may read the document: the type's own rule, and supervisors only
- * for documents on their assigned projects.
+ * Whether the user may read the document: the type's own rule, and supervisors only for
+ * documents on their assigned projects.
  */
-export function assertCanRead<D extends WorkflowDoc>(def: DocTypeDef<D>, user: AuthUser, doc: D): void {
+export function mayRead<D extends WorkflowDoc>(def: DocTypeDef<D>, user: AuthUser, doc: ReadableDoc): boolean {
   const onTheirProject = doc.projectId !== null && user.projectIds.includes(doc.projectId);
-  if (!def.canRead(user, doc) || (user.role === 'supervisor' && !onTheirProject)) {
-    throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
-  }
+  return def.canRead(user, doc) && (user.role !== 'supervisor' || onTheirProject);
+}
+
+/** 403 unless the user may read the document (see `mayRead`). */
+export function assertCanRead<D extends WorkflowDoc>(def: DocTypeDef<D>, user: AuthUser, doc: ReadableDoc): void {
+  if (!mayRead(def, user, doc)) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+}
+
+/** A document's attachments (without storage keys), oldest first. */
+export async function attachmentsOf(db: DbOrTx, type: DocType, docId: string) {
+  return db
+    .select({
+      id: attachments.id,
+      filename: attachments.filename,
+      mime: attachments.mime,
+      size: attachments.size,
+      uploadedBy: attachments.uploadedBy,
+      at: attachments.at,
+    })
+    .from(attachments)
+    .where(and(eq(attachments.docType, type), eq(attachments.docId, docId)))
+    .orderBy(asc(attachments.at));
+}
+
+/** Whether a document has at least one attachment. */
+export async function hasAttachment(db: DbOrTx, type: DocType, docId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: attachments.id })
+    .from(attachments)
+    .where(and(eq(attachments.docType, type), eq(attachments.docId, docId)))
+    .limit(1);
+  return row !== undefined;
+}
+
+/** A document's workflow steps, oldest first. */
+export async function historyOf(db: DbOrTx, type: DocType, docId: string) {
+  return db
+    .select({
+      action: approvalActions.action,
+      fromStatus: approvalActions.fromStatus,
+      toStatus: approvalActions.toStatus,
+      actorId: approvalActions.actorId,
+      comment: approvalActions.comment,
+      at: approvalActions.at,
+    })
+    .from(approvalActions)
+    .where(and(eq(approvalActions.docType, type), eq(approvalActions.docId, docId)))
+    .orderBy(asc(approvalActions.at));
 }
 
 export const docNotFound = () => new DomainError('DOC_NOT_FOUND', 404, 'Document not found');
@@ -222,7 +271,8 @@ const PENDING: Partial<Record<DocStatus, Action>> = { submitted: 'verify', verif
  * Documents of every registered type that wait for this user's action: for a manager,
  * submitted documents they did not create; for the owner, verified documents plus
  * submitted documents created by a manager. Each is also checked against the
- * workflow rules (e.g. the owner's own documents need owner self-approval).
+ * workflow rules (e.g. the owner's own documents need owner self-approval) and the
+ * type's read rule (`mayRead`), so the inbox never lists a document the user cannot open.
  */
 export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]> {
   const statuses: DocStatus[] =
@@ -231,7 +281,9 @@ export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]>
 
   const candidates: InboxItem[] = [];
   for (const [docType, def] of registry) {
-    for (const doc of await def.listByStatus(db, statuses)) candidates.push({ docType, ...doc });
+    for (const doc of await def.listByStatus(db, statuses)) {
+      if (mayRead(def, user, doc)) candidates.push({ docType, ...doc });
+    }
   }
   const creatorIds = [...new Set(candidates.map((d) => d.createdBy))];
   const roleById = new Map(

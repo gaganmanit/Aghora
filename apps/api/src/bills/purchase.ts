@@ -1,0 +1,480 @@
+import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import {
+  fyOf,
+  normalizeBillNo,
+  purchaseBillAmounts,
+  purchaseBillCreateSchema,
+  PURCHASE_BILL_PREFIX,
+  type DocStatus,
+  type PurchaseBillCreate,
+  type PurchaseBillPatch,
+  type TdsSection,
+} from '@aghora/shared';
+import { accountByCode, requiresProject } from '../accounting/accounts.js';
+import { postEntry, type Actor, type PostLine } from '../accounting/posting.js';
+import {
+  attachmentsOf,
+  docNotFound,
+  hasAttachment,
+  historyOf,
+  registerDocType,
+  type DocSummary,
+  type WorkflowDoc,
+} from '../approvals/workflow.js';
+import { writeAudit, type AuditEvent } from '../audit/audit.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { accounts } from '../db/schema/accounting.js';
+import { purchaseBillLines, purchaseBills, type PurchaseBillLineRow } from '../db/schema/bills.js';
+import { parties } from '../db/schema/masters.js';
+import { DomainError, isUniqueViolation } from '../errors.js';
+import { getSetting } from '../masters/settings.js';
+import { assertGstRates, assertProjectsExist, companyStateCode, loadParty, pick, unknownRef } from './common.js';
+
+const DOC_TYPE = 'purchase_bill';
+const UNIQUE_BILL_NO = 'purchase_bills_party_fy_bill_no_unique';
+
+type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
+
+const duplicateBillNo = (billNo: string) =>
+  new DomainError('DUPLICATE_BILL_NO', 409, `This supplier already has bill ${billNo} in the same financial year`);
+
+/** A bill checked against the masters and settings, with its amounts, ready to store. */
+interface PreparedBill {
+  header: Omit<typeof purchaseBills.$inferInsert, 'id' | 'createdBy' | 'status'>;
+  lines: Array<Omit<typeof purchaseBillLines.$inferInsert, 'id' | 'billId'>>;
+}
+
+/**
+ * Validates a bill and computes its GST/TDS amounts with the shared maths:
+ * reverse charge → RCM_NOT_SUPPORTED; party a vendor/contractor (BAD_PARTY); rates in
+ * `gst.rates` (GST_RATE_NOT_ALLOWED); line ledgers expense or fixed asset
+ * (BAD_LINE_ACCOUNT); project-cost lines need a project, the line's or the bill's
+ * (PROJECT_REQUIRED); GST needs the supplier's state (PARTY_STATE_REQUIRED); the bill
+ * number is unique per supplier and FY, cancelled bills aside (DUPLICATE_BILL_NO).
+ * Inter-state = supplier state ≠ company state.
+ */
+async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: string): Promise<PreparedBill> {
+  if (input.reverseCharge) {
+    throw new DomainError('RCM_NOT_SUPPORTED', 422, 'Reverse-charge bills are not supported yet');
+  }
+  const party = await loadParty(db, input.partyId, ['vendor', 'contractor']);
+  await assertGstRates(db, input.lines.map((l) => l.gstBps));
+  await assertProjectsExist(db, [input.projectId, ...input.lines.map((l) => l.projectId)]);
+
+  const accountIds = [...new Set(input.lines.map((l) => l.accountId))];
+  const accountById = new Map(
+    (await db.select().from(accounts).where(inArray(accounts.id, accountIds))).map((a) => [a.id, a]),
+  );
+  const fixedAssets = await accountByCode(db, '1200');
+  input.lines.forEach((l, i) => {
+    const account = accountById.get(l.accountId);
+    if (!account) throw unknownRef(`Line ${i + 1}: unknown account`);
+    const usable = !account.isGroup && account.active && (account.kind === 'expense' || account.parentId === fixedAssets.id);
+    if (!usable) {
+      throw new DomainError(
+        'BAD_LINE_ACCOUNT',
+        422,
+        `Line ${i + 1}: ${account.code} ${account.name} cannot take a bill line; use an active expense or fixed-asset ledger`,
+      );
+    }
+    if (requiresProject(account) && !(l.projectId ?? input.projectId)) {
+      throw new DomainError('PROJECT_REQUIRED', 422, `Line ${i + 1}: ${account.code} ${account.name} needs a project`);
+    }
+  });
+
+  const companyState = await companyStateCode(db);
+  if (!party.stateCode && input.lines.some((l) => l.gstBps > 0)) {
+    throw new DomainError('PARTY_STATE_REQUIRED', 422, `Set the state or GSTIN of ${party.name} to work out the GST`);
+  }
+  const interState = party.stateCode !== null && party.stateCode !== companyState;
+
+  let tdsBps = 0;
+  if (input.tdsSection) {
+    const sections = await getSetting<Partial<Record<TdsSection, number>>>(db, 'tds.sections');
+    const rate = sections[input.tdsSection];
+    if (typeof rate !== 'number') {
+      throw new DomainError('TDS_SECTION_NOT_CONFIGURED', 422, `No TDS rate is set for section ${input.tdsSection}`);
+    }
+    tdsBps = rate;
+  }
+
+  const { lines: lineTax, totals } = purchaseBillAmounts(input.lines, { interState, tdsBps });
+  const fy = fyOf(input.billDate);
+  const billNoNorm = normalizeBillNo(input.billNo);
+  const [dup] = await db
+    .select({ id: purchaseBills.id })
+    .from(purchaseBills)
+    .where(
+      and(
+        eq(purchaseBills.partyId, party.id),
+        eq(purchaseBills.fy, fy),
+        eq(purchaseBills.billNoNorm, billNoNorm),
+        ne(purchaseBills.status, 'cancelled'),
+        selfId ? ne(purchaseBills.id, selfId) : undefined,
+      ),
+    )
+    .limit(1);
+  if (dup) throw duplicateBillNo(input.billNo);
+
+  return {
+    header: {
+      partyId: party.id,
+      billNo: input.billNo,
+      billNoNorm,
+      billDate: input.billDate,
+      fy,
+      projectId: input.projectId ?? null,
+      placeOfSupply: input.placeOfSupply,
+      tdsSection: input.tdsSection ?? null,
+      tdsBps,
+      notes: input.notes ?? null,
+      interState,
+      taxablePaise: totals.taxablePaise,
+      cgstPaise: totals.cgstPaise,
+      sgstPaise: totals.sgstPaise,
+      igstPaise: totals.igstPaise,
+      roundOffPaise: totals.roundOffPaise,
+      totalPaise: totals.totalPaise,
+      tdsPaise: totals.tdsPaise,
+      payablePaise: totals.payablePaise,
+    },
+    lines: input.lines.map((l, i) => ({
+      lineNo: i + 1,
+      description: l.description,
+      hsnSac: l.hsnSac ?? null,
+      accountId: l.accountId,
+      projectId: l.projectId ?? null,
+      qty: l.qty,
+      unit: l.unit,
+      ratePaise: l.ratePaise,
+      gstBps: l.gstBps,
+      itcEligible: l.itcEligible,
+      ...lineTax[i]!,
+    })),
+  };
+}
+
+/** Stores prepared values on an existing bill (header updated, lines replaced). */
+async function saveBill(tx: Tx, id: string, prepared: PreparedBill): Promise<void> {
+  try {
+    await tx
+      .update(purchaseBills)
+      .set({ ...prepared.header, updatedAt: new Date() })
+      .where(eq(purchaseBills.id, id));
+  } catch (err) {
+    if (isUniqueViolation(err, UNIQUE_BILL_NO)) throw duplicateBillNo(prepared.header.billNo);
+    throw err;
+  }
+  await tx.delete(purchaseBillLines).where(eq(purchaseBillLines.billId, id));
+  await tx.insert(purchaseBillLines).values(prepared.lines.map((l) => ({ ...l, billId: id })));
+}
+
+async function linesOf(db: DbOrTx, billId: string): Promise<PurchaseBillLineRow[]> {
+  return db
+    .select()
+    .from(purchaseBillLines)
+    .where(eq(purchaseBillLines.billId, billId))
+    .orderBy(asc(purchaseBillLines.lineNo));
+}
+
+function lineDto(l: PurchaseBillLineRow) {
+  return {
+    lineNo: l.lineNo,
+    description: l.description,
+    hsnSac: l.hsnSac,
+    accountId: l.accountId,
+    projectId: l.projectId,
+    qty: l.qty,
+    unit: l.unit,
+    ratePaise: l.ratePaise,
+    gstBps: l.gstBps,
+    itcEligible: l.itcEligible,
+    taxablePaise: l.taxablePaise,
+    cgstPaise: l.cgstPaise,
+    sgstPaise: l.sgstPaise,
+    igstPaise: l.igstPaise,
+  };
+}
+
+/** Header columns as the API shows them (the normalised bill number is internal). */
+const headerColumns = {
+  id: purchaseBills.id,
+  partyId: purchaseBills.partyId,
+  partyName: parties.name,
+  billNo: purchaseBills.billNo,
+  billDate: purchaseBills.billDate,
+  fy: purchaseBills.fy,
+  projectId: purchaseBills.projectId,
+  placeOfSupply: purchaseBills.placeOfSupply,
+  interState: purchaseBills.interState,
+  tdsSection: purchaseBills.tdsSection,
+  tdsBps: purchaseBills.tdsBps,
+  notes: purchaseBills.notes,
+  taxablePaise: purchaseBills.taxablePaise,
+  cgstPaise: purchaseBills.cgstPaise,
+  sgstPaise: purchaseBills.sgstPaise,
+  igstPaise: purchaseBills.igstPaise,
+  roundOffPaise: purchaseBills.roundOffPaise,
+  totalPaise: purchaseBills.totalPaise,
+  tdsPaise: purchaseBills.tdsPaise,
+  payablePaise: purchaseBills.payablePaise,
+  status: purchaseBills.status,
+  docNo: purchaseBills.docNo,
+  journalEntryId: purchaseBills.journalEntryId,
+  createdBy: purchaseBills.createdBy,
+  createdAt: purchaseBills.createdAt,
+  updatedAt: purchaseBills.updatedAt,
+};
+
+/** A bill with its lines, attachments and workflow history; 404 DOC_NOT_FOUND. */
+export async function getPurchaseBill(db: DbOrTx, id: string) {
+  const [bill] = await db
+    .select(headerColumns)
+    .from(purchaseBills)
+    .innerJoin(parties, eq(parties.id, purchaseBills.partyId))
+    .where(eq(purchaseBills.id, id));
+  if (!bill) throw docNotFound();
+  return {
+    ...bill,
+    lines: (await linesOf(db, id)).map(lineDto),
+    attachments: await attachmentsOf(db, DOC_TYPE, id),
+    history: await historyOf(db, DOC_TYPE, id),
+  };
+}
+
+export type PurchaseBillDetail = Awaited<ReturnType<typeof getPurchaseBill>>;
+
+/** Bills (without lines), newest first; `projectIds` limits them to those projects. */
+export async function listPurchaseBills(db: DbOrTx, filter: { status?: DocStatus; projectIds?: string[] }) {
+  if (filter.projectIds?.length === 0) return [];
+  const conds: Array<SQL | undefined> = [
+    filter.status ? eq(purchaseBills.status, filter.status) : undefined,
+    filter.projectIds ? inArray(purchaseBills.projectId, filter.projectIds) : undefined,
+  ];
+  return db
+    .select(headerColumns)
+    .from(purchaseBills)
+    .innerJoin(parties, eq(parties.id, purchaseBills.partyId))
+    .where(and(...conds))
+    .orderBy(desc(purchaseBills.billDate), desc(purchaseBills.createdAt));
+}
+
+const VIEW_HEADER = [
+  'id',
+  'partyId',
+  'partyName',
+  'billNo',
+  'billDate',
+  'fy',
+  'projectId',
+  'placeOfSupply',
+  'interState',
+  'tdsSection',
+  'notes',
+  'status',
+  'docNo',
+  'createdBy',
+  'createdAt',
+  'updatedAt',
+] as const;
+const VIEW_LINE = ['lineNo', 'description', 'hsnSac', 'accountId', 'projectId', 'qty', 'unit', 'gstBps', 'itcEligible'] as const;
+
+/** A bill as a supervisor sees it: no rates, amounts, taxes, totals, TDS or attachments. */
+export function billWithoutMoney(bill: PurchaseBillDetail) {
+  return {
+    ...pick(bill, VIEW_HEADER),
+    lines: bill.lines.map((l) => pick(l, VIEW_LINE)),
+    history: bill.history,
+  };
+}
+
+/** A list row as a supervisor sees it. */
+export function billSummaryWithoutMoney(bill: Awaited<ReturnType<typeof listPurchaseBills>>[number]) {
+  return pick(bill, VIEW_HEADER);
+}
+
+function snapshot(bill: PurchaseBillDetail) {
+  const { attachments: _files, history: _history, ...rest } = bill;
+  return rest;
+}
+
+/** Creates a draft bill (already parsed with purchaseBillCreateSchema). */
+export async function createPurchaseBill(
+  tx: Tx,
+  input: PurchaseBillCreate,
+  actor: Actor,
+  audit: AuditInfo = {},
+): Promise<PurchaseBillDetail> {
+  const prepared = await prepareBill(tx, input);
+  let id: string;
+  try {
+    const [row] = await tx
+      .insert(purchaseBills)
+      .values({ ...prepared.header, createdBy: actor.id })
+      .returning({ id: purchaseBills.id });
+    id = row!.id;
+  } catch (err) {
+    if (isUniqueViolation(err, UNIQUE_BILL_NO)) throw duplicateBillNo(input.billNo);
+    throw err;
+  }
+  await tx.insert(purchaseBillLines).values(prepared.lines.map((l) => ({ ...l, billId: id })));
+  const after = await getPurchaseBill(tx, id);
+  await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'purchase_bills', entityId: id, after: snapshot(after) });
+  return after;
+}
+
+/** The stored bill as create input, for re-validation. */
+function asInput(bill: PurchaseBillDetail): PurchaseBillCreate {
+  return {
+    partyId: bill.partyId,
+    billNo: bill.billNo,
+    billDate: bill.billDate,
+    projectId: bill.projectId,
+    placeOfSupply: bill.placeOfSupply,
+    tdsSection: bill.tdsSection as TdsSection | null,
+    notes: bill.notes,
+    lines: bill.lines.map((l) => ({
+      description: l.description,
+      hsnSac: l.hsnSac,
+      accountId: l.accountId,
+      projectId: l.projectId,
+      qty: l.qty,
+      unit: l.unit,
+      ratePaise: l.ratePaise,
+      gstBps: l.gstBps,
+      itcEligible: l.itcEligible,
+    })),
+  };
+}
+
+/** Edits a draft bill (creator only; 409 NOT_EDITABLE once submitted). `lines` replaces all lines. */
+export async function updatePurchaseBill(
+  tx: Tx,
+  id: string,
+  patch: PurchaseBillPatch,
+  actor: Actor,
+  audit: AuditInfo = {},
+): Promise<PurchaseBillDetail> {
+  const [locked] = await tx.select().from(purchaseBills).where(eq(purchaseBills.id, id)).for('update');
+  if (!locked) throw docNotFound();
+  if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} bill cannot be edited`);
+  if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft bill');
+  const before = await getPurchaseBill(tx, id);
+  const merged = purchaseBillCreateSchema.parse({ ...asInput(before), ...patch });
+  await saveBill(tx, id, await prepareBill(tx, merged, id));
+  const after = await getPurchaseBill(tx, id);
+  await writeAudit(tx, {
+    actor,
+    ...audit,
+    action: 'update',
+    entity: 'purchase_bills',
+    entityId: id,
+    before: snapshot(before),
+    after: snapshot(after),
+  });
+  return after;
+}
+
+/**
+ * Journal lines of a bill: Dr each line's ledger (taxable, plus its tax when no input
+ * credit; the line's project, else the bill's), Dr 1170/1171/1172 input credit, Cr 2110
+ * payable and Cr 2140 TDS (both tagged with the supplier), and 5900 round off on
+ * whichever side balances the entry. Zero amounts are left out.
+ */
+export async function billJournalLines(db: DbOrTx, bill: PurchaseBillDetail): Promise<PostLine[]> {
+  const id = async (code: string) => (await accountByCode(db, code)).id;
+  const out: PostLine[] = [];
+  const itc = { cgst: 0, sgst: 0, igst: 0 };
+  for (const l of bill.lines) {
+    const tax = l.cgstPaise + l.sgstPaise + l.igstPaise;
+    if (l.itcEligible) {
+      itc.cgst += l.cgstPaise;
+      itc.sgst += l.sgstPaise;
+      itc.igst += l.igstPaise;
+    }
+    const amount = l.taxablePaise + (l.itcEligible ? 0 : tax);
+    const projectId = l.projectId ?? bill.projectId;
+    if (amount > 0) out.push({ accountId: l.accountId, ...(projectId ? { projectId } : {}), debitPaise: amount });
+  }
+  for (const [code, amount] of [['1170', itc.cgst], ['1171', itc.sgst], ['1172', itc.igst]] as const) {
+    if (amount > 0) out.push({ accountId: await id(code), debitPaise: amount });
+  }
+  if (bill.payablePaise > 0) out.push({ accountId: await id('2110'), partyId: bill.partyId, creditPaise: bill.payablePaise });
+  if (bill.tdsPaise > 0) out.push({ accountId: await id('2140'), partyId: bill.partyId, creditPaise: bill.tdsPaise });
+  if (bill.roundOffPaise > 0) out.push({ accountId: await id('5900'), debitPaise: bill.roundOffPaise });
+  if (bill.roundOffPaise < 0) out.push({ accountId: await id('5900'), creditPaise: -bill.roundOffPaise });
+  return out;
+}
+
+type BillDoc = WorkflowDoc & { billNo: string };
+
+const docColumns = {
+  id: purchaseBills.id,
+  status: purchaseBills.status,
+  date: purchaseBills.billDate,
+  projectId: purchaseBills.projectId,
+  createdBy: purchaseBills.createdBy,
+  journalEntryId: purchaseBills.journalEntryId,
+  billNo: purchaseBills.billNo,
+};
+
+registerDocType<BillDoc>(DOC_TYPE, {
+  table: purchaseBills,
+
+  async load(db, id) {
+    const [row] = await db.select(docColumns).from(purchaseBills).where(eq(purchaseBills.id, id));
+    return row ?? null;
+  },
+
+  async loadForUpdate(tx, id) {
+    const [row] = await tx.select(docColumns).from(purchaseBills).where(eq(purchaseBills.id, id)).for('update');
+    return row ?? null;
+  },
+
+  // Re-checks the bill against today's masters and settings (and refreshes its amounts),
+  // and needs the bill photo.
+  async beforeSubmit(tx, doc) {
+    const bill = await getPurchaseBill(tx, doc.id);
+    await saveBill(tx, doc.id, await prepareBill(tx, asInput(bill), doc.id));
+    if (!(await hasAttachment(tx, DOC_TYPE, doc.id))) {
+      throw new DomainError('ATTACHMENT_REQUIRED', 422, 'Attach a photo of the bill before submitting it');
+    }
+  },
+
+  async post(tx, doc, actor) {
+    const bill = await getPurchaseBill(tx, doc.id);
+    return postEntry(
+      tx,
+      {
+        date: bill.billDate,
+        narration: `Purchase bill ${bill.billNo} from ${bill.partyName}`,
+        sourceType: DOC_TYPE,
+        sourceId: bill.id,
+        prefix: PURCHASE_BILL_PREFIX,
+        lines: await billJournalLines(tx, bill),
+      },
+      actor,
+    );
+  },
+
+  // The office only. Supervisors get a money-free view from the GET route, never the
+  // document, its attachments (bill photos show amounts) or a place in the workflow.
+  canRead: (user) => user.role !== 'supervisor',
+
+  async listByStatus(db, statuses): Promise<DocSummary[]> {
+    return db
+      .select({
+        id: purchaseBills.id,
+        status: purchaseBills.status,
+        date: purchaseBills.billDate,
+        amountPaise: purchaseBills.totalPaise,
+        narration: sql<string>`${parties.name} || ' bill ' || ${purchaseBills.billNo}`,
+        projectId: purchaseBills.projectId,
+        createdBy: purchaseBills.createdBy,
+        createdAt: purchaseBills.createdAt,
+      })
+      .from(purchaseBills)
+      .innerJoin(parties, eq(parties.id, purchaseBills.partyId))
+      .where(inArray(purchaseBills.status, statuses));
+  },
+});

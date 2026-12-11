@@ -427,3 +427,31 @@ describe('inbox', () => {
     expect((await go(w.accountant, 'GET', '/api/approvals/inbox')).json()).toEqual([]);
   });
 });
+
+describe('line projects', () => {
+  it('a line without its own project takes the voucher project when posted', async () => {
+    const id = await create(
+      {
+        type: 'journal',
+        date: '2026-12-13',
+        narration: 'Cement moved to site',
+        projectId: w.projectId,
+        lines: [
+          { accountId: w.A['5100'], debitPaise: 2_500 },
+          { accountId: w.A['5800'], creditPaise: 2_500 },
+        ],
+      },
+      w.accountant,
+    );
+    await expectOk(await act(w.accountant, id, 'submit'));
+    await expectOk(await act(w.manager, id, 'verify'));
+    const res = await act(w.owner, id, 'approve');
+    expect(res.statusCode, res.body).toBe(200);
+    const lines = await w.db
+      .select({ accountId: journalLines.accountId, projectId: journalLines.projectId })
+      .from(journalLines)
+      .where(eq(journalLines.entryId, res.json().journalEntryId));
+    expect(lines).toContainEqual({ accountId: w.A['5100'], projectId: w.projectId });
+    expect(lines).toContainEqual({ accountId: w.A['5800'], projectId: w.projectId });
+  });
+});

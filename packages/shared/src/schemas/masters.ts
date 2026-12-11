@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tdsSectionsSchema } from "./bills";
 
 export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -121,4 +122,5 @@ export const SETTING_SCHEMAS = {
   "approval.owner_self_approve": z.boolean(),
   "labour.hours_per_day": z.number().positive().max(24),
   "labour.ot_multiplier": z.number().min(1).max(10),
+  "tds.sections": tdsSectionsSchema,
 } as const satisfies Record<string, z.ZodTypeAny>;

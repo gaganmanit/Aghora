@@ -26,6 +26,14 @@ export function can(role: Role, permission: Permission): boolean {
 export const DOC_TYPES = ["voucher", "purchase_bill", "sales_invoice", "wage_sheet"] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
+/** The permission that lets a role create (and attach files to) documents of each type. */
+export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
+  voucher: "vouchers.create",
+  purchase_bill: "bills.create",
+  sales_invoice: "bills.create",
+  wage_sheet: "wages.create",
+};
+
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
 export const DOC_STATUSES = ["draft", "submitted", "verified", "posted", "cancelled"] as const;
 export type DocStatus = (typeof DOC_STATUSES)[number];

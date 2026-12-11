@@ -1,0 +1,183 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { accounts, journalEntries } from './accounting.js';
+import { users } from './identity.js';
+import { parties, projects } from './masters.js';
+import { DOC_STATUSES } from './vouchers.js';
+
+const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
+
+/** Columns shared by both documents: workflow state and the computed totals. */
+const workflowColumns = () => ({
+  status: text('status', { enum: DOC_STATUSES })
+    .notNull()
+    .default('draft'),
+  docNo: text('doc_no').unique(),
+  journalEntryId: uuid('journal_entry_id')
+    .unique()
+    .references(() => journalEntries.id),
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => users.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+const totalColumns = () => ({
+  interState: boolean('inter_state').notNull(),
+  taxablePaise: money('taxable_paise'),
+  cgstPaise: money('cgst_paise'),
+  sgstPaise: money('sgst_paise'),
+  igstPaise: money('igst_paise'),
+  roundOffPaise: money('round_off_paise'),
+  totalPaise: money('total_paise'),
+});
+
+/**
+ * Supplier (vendor / contractor) bills. Editable only in draft; on approval the bill is
+ * posted (PB series) and `doc_no` is the journal entry's number. Totals are computed by
+ * the API (shared GST maths) whenever the bill is saved or submitted.
+ */
+export const purchaseBills = pgTable(
+  'purchase_bills',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    billNo: text('bill_no').notNull(),
+    /** Bill number uppercased with only letters and digits, for the duplicate rule. */
+    billNoNorm: text('bill_no_norm').notNull(),
+    billDate: date('bill_date').notNull(),
+    fy: text('fy').notNull(),
+    projectId: uuid('project_id').references(() => projects.id),
+    placeOfSupply: text('place_of_supply').notNull(),
+    tdsSection: text('tds_section'),
+    tdsBps: integer('tds_bps').notNull().default(0),
+    notes: text('notes'),
+    ...totalColumns(),
+    tdsPaise: money('tds_paise'),
+    payablePaise: money('payable_paise'),
+    ...workflowColumns(),
+  },
+  (t) => [
+    check('purchase_bills_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
+    check(
+      'purchase_bills_posted_check',
+      sql`(${t.status} in ('posted', 'cancelled')) = (${t.docNo} is not null and ${t.journalEntryId} is not null)`,
+    ),
+    check('purchase_bills_tds_section_check', sql`${t.tdsSection} is null or ${t.tdsSection} in ('194C-IND', '194C-OTH')`),
+    // One live bill per supplier, financial year and bill number (case/punctuation-insensitive).
+    uniqueIndex('purchase_bills_party_fy_bill_no_unique')
+      .on(t.partyId, t.fy, t.billNoNorm)
+      .where(sql`${t.status} <> 'cancelled'`),
+    index('purchase_bills_status_idx').on(t.status),
+    index('purchase_bills_date_idx').on(t.billDate),
+  ],
+);
+
+export type PurchaseBill = typeof purchaseBills.$inferSelect;
+
+export const purchaseBillLines = pgTable(
+  'purchase_bill_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    billId: uuid('bill_id')
+      .notNull()
+      .references(() => purchaseBills.id),
+    lineNo: integer('line_no').notNull(),
+    description: text('description').notNull(),
+    hsnSac: text('hsn_sac'),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    /** Null means the bill's project. */
+    projectId: uuid('project_id').references(() => projects.id),
+    qty: numeric('qty', { precision: 14, scale: 3 }).notNull(),
+    unit: text('unit').notNull(),
+    ratePaise: money('rate_paise'),
+    gstBps: integer('gst_bps').notNull(),
+    itcEligible: boolean('itc_eligible').notNull().default(true),
+    taxablePaise: money('taxable_paise'),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+  },
+  (t) => [
+    unique('purchase_bill_lines_bill_line_unique').on(t.billId, t.lineNo),
+    check('purchase_bill_lines_amounts_check', sql`${t.ratePaise} >= 0 and ${t.taxablePaise} >= 0 and ${t.gstBps} >= 0`),
+  ],
+);
+
+export type PurchaseBillLineRow = typeof purchaseBillLines.$inferSelect;
+
+/**
+ * GST tax invoices to clients. On approval the invoice is posted (SI series) and its
+ * `doc_no` is the GST invoice number.
+ */
+export const salesInvoices = pgTable(
+  'sales_invoices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    invoiceDate: date('invoice_date').notNull(),
+    placeOfSupply: text('place_of_supply').notNull(),
+    notes: text('notes'),
+    ...totalColumns(),
+    ...workflowColumns(),
+  },
+  (t) => [
+    check('sales_invoices_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
+    check(
+      'sales_invoices_posted_check',
+      sql`(${t.status} in ('posted', 'cancelled')) = (${t.docNo} is not null and ${t.journalEntryId} is not null)`,
+    ),
+    index('sales_invoices_status_idx').on(t.status),
+    index('sales_invoices_date_idx').on(t.invoiceDate),
+  ],
+);
+
+export type SalesInvoice = typeof salesInvoices.$inferSelect;
+
+export const salesInvoiceLines = pgTable(
+  'sales_invoice_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => salesInvoices.id),
+    lineNo: integer('line_no').notNull(),
+    description: text('description').notNull(),
+    sac: text('sac').notNull(),
+    taxablePaise: money('taxable_paise'),
+    gstBps: integer('gst_bps').notNull(),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+  },
+  (t) => [
+    unique('sales_invoice_lines_invoice_line_unique').on(t.invoiceId, t.lineNo),
+    check('sales_invoice_lines_amounts_check', sql`${t.taxablePaise} > 0 and ${t.gstBps} >= 0`),
+  ],
+);
+
+export type SalesInvoiceLineRow = typeof salesInvoiceLines.$inferSelect;
