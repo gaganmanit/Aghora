@@ -186,6 +186,27 @@ describe('attendance', () => {
 
     expectCode(await grid(w.accountant, day(1), day(3)), 400, 'VALIDATION');
   });
+
+  it('markings of the same labourers in opposite orders, with a wage sheet, never deadlock (consistent lock order)', async () => {
+    const d = day(40);
+    const ids = [ramesh, suresh, mahesh];
+    const entries = (order: string[]) => order.map((partyId) => ({ partyId, status: 'P' }));
+    await marked(w.manager, d, entries(ids)); // rows exist, so the next markings lock them
+    for (let round = 0; round < 5; round++) {
+      const results = await Promise.all([
+        mark(w.manager, d, entries(ids)),
+        mark(w.owner, d, entries([...ids].reverse())),
+        mark(w.manager, d, entries([ids[1]!, ids[2]!, ids[0]!])),
+        createSheet(w.accountant, d, d),
+      ]);
+      // Whoever loses the race is refused cleanly (409 locked / 422 nothing to pay); a deadlock would be a 500.
+      for (const r of results) expect([200, 201, 409, 422], r.body).toContain(r.statusCode);
+      if (results[3]!.statusCode === 201) {
+        await act(w.accountant, results[3]!.json().id, 'discard');
+        break;
+      }
+    }
+  });
 });
 
 describe('wage sheets', () => {

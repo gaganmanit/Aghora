@@ -107,7 +107,10 @@ export async function markAttendance(
   const distanceM = hasFence && hasPosition ? Math.round(distanceMetres(project.lat!, project.lng!, input.lat!, input.lng!)) : null;
   const outside = distanceM !== null && distanceM > project.radiusM!;
 
-  const values = input.entries.map((e) => ({
+  // Sorted by labourer so concurrent markings and wage sheets take row locks in one order.
+  const values = [...input.entries]
+    .sort((a, b) => (a.partyId < b.partyId ? -1 : a.partyId > b.partyId ? 1 : 0))
+    .map((e) => ({
     projectId,
     partyId: e.partyId,
     date,

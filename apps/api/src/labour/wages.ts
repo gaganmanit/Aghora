@@ -59,7 +59,7 @@ export async function createWageSheet(tx: Tx, input: WageSheetCreate, actor: Act
         isNull(attendance.wageSheetId),
       ),
     )
-    .orderBy(asc(attendance.id))
+    .orderBy(asc(attendance.partyId), asc(attendance.date))
     .for('update');
 
   const byParty = new Map<string, LabourerTotals>();
