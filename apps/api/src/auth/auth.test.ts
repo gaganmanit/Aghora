@@ -116,21 +116,45 @@ describe('POST /api/auth/login', () => {
     const elsewhere = await login({ phone, password: 'right-pass-1' }, '10.9.9.10');
     expect(elsewhere.statusCode).toBe(200);
   });
+
+  it('caps concurrent wrong-password attempts at 10 per phone+IP', async () => {
+    const phone = '9800000061';
+    await addUser(phone, 'manager', 'right-pass-1');
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => login({ phone, password: 'wrong-pass' }, '10.8.8.8')),
+    );
+    const codes = results.map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 401)).toHaveLength(10);
+    const limited = results.filter((r) => r.statusCode === 429);
+    expect(limited).toHaveLength(10);
+    for (const r of limited) expect(r.json().code).toBe('RATE_LIMITED');
+  });
+
+  it('does not count successful logins against the limit', async () => {
+    const phone = '9800000062';
+    await addUser(phone, 'manager', 'right-pass-1');
+    for (let i = 0; i < 15; i++) {
+      const res = await login({ phone, password: 'right-pass-1' }, '10.7.7.7');
+      expect(res.statusCode).toBe(200);
+    }
+  });
 });
 
 describe('LoginRateLimiter', () => {
-  it('allows 10 failures per key per 15 minutes, then frees up as old failures age out', () => {
+  it('allows 10 attempts per key per 15 minutes, then frees up as old attempts age out', () => {
     let now = 0;
     const limiter = new LoginRateLimiter(10, 15 * 60_000, () => now);
     for (let i = 0; i < 10; i++) {
-      expect(limiter.isBlocked('k')).toBe(false);
-      limiter.recordFailure('k');
+      expect(limiter.tryReserve('k')).toBe(true);
       now += 1000;
     }
-    expect(limiter.isBlocked('k')).toBe(true);
-    expect(limiter.isBlocked('other')).toBe(false);
-    now = 15 * 60_000; // the first failure (t=0) has aged out
-    expect(limiter.isBlocked('k')).toBe(false);
+    expect(limiter.tryReserve('k')).toBe(false);
+    expect(limiter.tryReserve('other')).toBe(true);
+    now = 15 * 60_000; // the first attempt (t=0) has aged out
+    expect(limiter.tryReserve('k')).toBe(true);
+    expect(limiter.tryReserve('k')).toBe(false);
+    limiter.release('k'); // a successful login gives its slot back
+    expect(limiter.tryReserve('k')).toBe(true);
   });
 });
 

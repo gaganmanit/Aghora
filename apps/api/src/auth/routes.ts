@@ -18,11 +18,12 @@ import {
 import { newTotpSecret, verifyTotp } from './totp.js';
 
 /**
- * Counts failed logins per key in a sliding window, in memory (one API process in R1).
- * A blocked key is refused before the password is checked.
+ * Counts login attempts per key in a sliding window, in memory (one API process in R1).
+ * An attempt is reserved synchronously before any async work, so parallel requests cannot
+ * all slip past the check. A successful login releases its slot.
  */
 export class LoginRateLimiter {
-  private readonly failures = new Map<string, number[]>();
+  private readonly attempts = new Map<string, number[]>();
 
   constructor(
     private readonly max = 10,
@@ -32,21 +33,29 @@ export class LoginRateLimiter {
 
   private recent(key: string): number[] {
     const cutoff = this.now() - this.windowMs;
-    const kept = (this.failures.get(key) ?? []).filter((t) => t > cutoff);
-    if (kept.length > 0) this.failures.set(key, kept);
-    else this.failures.delete(key);
+    const kept = (this.attempts.get(key) ?? []).filter((t) => t > cutoff);
+    if (kept.length > 0) this.attempts.set(key, kept);
+    else this.attempts.delete(key);
     return kept;
   }
 
-  isBlocked(key: string): boolean {
-    return this.recent(key).length >= this.max;
+  /** Reserves an attempt for the key. Returns false, recording nothing, when the key is at its cap. */
+  tryReserve(key: string): boolean {
+    if (this.attempts.size > 10_000) {
+      for (const k of [...this.attempts.keys()]) this.recent(k);
+    }
+    const kept = this.recent(key);
+    if (kept.length >= this.max) return false;
+    this.attempts.set(key, [...kept, this.now()]);
+    return true;
   }
 
-  recordFailure(key: string): void {
-    if (this.failures.size > 10_000) {
-      for (const k of [...this.failures.keys()]) this.recent(k);
-    }
-    this.failures.set(key, [...this.recent(key), this.now()]);
+  /** Gives back the most recent reservation (after a successful login). */
+  release(key: string): void {
+    const kept = this.recent(key);
+    kept.pop();
+    if (kept.length > 0) this.attempts.set(key, kept);
+    else this.attempts.delete(key);
   }
 }
 
@@ -79,25 +88,23 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/login', async (req) => {
     const body = loginBody.parse(req.body);
     const limitKey = `${body.phone}|${req.ip}`;
-    if (limiter.isBlocked(limitKey)) {
-      throw new DomainError('RATE_LIMITED', 429, 'Too many failed attempts; try again in 15 minutes');
+    // Reserved before any await; the slot is released only if the login succeeds.
+    if (!limiter.tryReserve(limitKey)) {
+      throw new DomainError('RATE_LIMITED', 429, 'Too many login attempts; try again in 15 minutes');
     }
-    const fail = (err: DomainError) => {
-      limiter.recordFailure(limitKey);
-      return err;
-    };
 
     const [user] = await app.db.select().from(users).where(eq(users.phone, body.phone));
     const passwordOk = await verifyPassword(user?.passwordHash ?? (await dummyHash), body.password);
-    if (!user || !passwordOk || !user.active) throw fail(invalidCredentials());
+    if (!user || !passwordOk || !user.active) throw invalidCredentials();
 
     if (user.totpEnabled && user.totpSecret) {
-      if (!body.totp) throw fail(new DomainError('TOTP_REQUIRED', 401, 'Enter the code from your authenticator app'));
+      if (!body.totp) throw new DomainError('TOTP_REQUIRED', 401, 'Enter the code from your authenticator app');
       if (!verifyTotp(user.totpSecret, body.totp)) {
-        throw fail(new DomainError('TOTP_INVALID', 401, 'The authenticator code is not valid'));
+        throw new DomainError('TOTP_INVALID', 401, 'The authenticator code is not valid');
       }
     }
 
+    limiter.release(limitKey);
     const refresh = newRefreshToken();
     await app.db.insert(sessions).values({
       id: refresh.sessionId,
