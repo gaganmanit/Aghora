@@ -160,8 +160,8 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   try {
     fresh = await refreshTokens(tokens.accessToken);
   } catch (e) {
-    // A rejected refresh ends the session; a network failure does not.
-    if (e instanceof ApiError) clearSession();
+    // Only a definitive rejection ends the session; network failures, 5xx and 429 are transient.
+    if (e instanceof ApiError && [400, 401, 403].includes(e.status)) clearSession();
     throw e;
   }
   const retry = await send(path, init, fresh.accessToken);

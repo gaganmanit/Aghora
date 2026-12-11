@@ -59,6 +59,24 @@ describe('api()', () => {
     expect(getTokens()).toBeNull();
   });
 
+  it.each([503, 502, 429])('keeps the session when the refresh answers %i', async (status) => {
+    server.use(
+      http.get('/api/data', unauthorized),
+      http.post('/api/auth/refresh', () => HttpResponse.json({ code: 'UNAVAILABLE', message: 'try later' }, { status })),
+    );
+    await expect(api('/api/data')).rejects.toMatchObject({ status });
+    expect(getTokens()).toEqual({ accessToken: 'old', refreshToken: 'r1' });
+  });
+
+  it.each([400, 401, 403])('clears the session when the refresh answers %i', async (status) => {
+    server.use(
+      http.get('/api/data', unauthorized),
+      http.post('/api/auth/refresh', () => HttpResponse.json({ code: 'REJECTED', message: 'no' }, { status })),
+    );
+    await expect(api('/api/data')).rejects.toMatchObject({ status });
+    expect(getTokens()).toBeNull();
+  });
+
   it('keeps the session when the refresh fails on the network', async () => {
     server.use(
       http.get('/api/data', unauthorized),
