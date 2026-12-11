@@ -234,6 +234,16 @@ export async function fetchSsoEnabled(): Promise<boolean> {
 
 /** Swaps the single-use code from the SSO redirect (/sso#code=...) for a session. */
 export async function exchangeSsoCode(code: string): Promise<void> {
+  // A different session already stored in this browser (e.g. a staff user) would be dropped
+  // locally but stay live on the server: revoke it first, best effort.
+  const old = getTokens();
+  if (old) {
+    try {
+      await api('/api/auth/logout', { method: 'POST', anonymous: true, body: { refreshToken: old.refreshToken } });
+    } catch {
+      // ignore: the new sign-in goes ahead
+    }
+  }
   const res = await api<Tokens & { user: SessionUser }>('/api/auth/sso/exchange', {
     method: 'POST',
     anonymous: true,

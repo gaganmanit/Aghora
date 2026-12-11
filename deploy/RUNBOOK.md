@@ -165,7 +165,22 @@ How it works: the vhost protects only `location = /api/auth/sso` with the SSO (`
    SSO_PROXY_SECRET=<the 64 hex characters>
    ```
 
-2. **Put the same secret in the vhost**, replacing `CHANGE_ME_SSO_PROXY_SECRET` in `/etc/nginx/conf.d/erp.urjaai.in.conf`, then check and reload nginx:
+2. **Put the same secret in the vhost**, replacing `CHANGE_ME_SSO_PROXY_SECRET` in `/etc/nginx/conf.d/erp.urjaai.in.conf`.
+
+   *If the vhost is already installed* (from before the SSO), do not `cp` the template over it: that would lose your certificate lines. Diff first, then add the `# SSO begin` ... `# SSO end` block, the `proxy_set_header X-SSO-User/Role/Secret "";` and `proxy_set_header Cookie "";` lines in `location /`, keeping your own `ssl_certificate` lines and pasting the secret:
+
+   ```sh
+   diff -u /etc/nginx/conf.d/erp.urjaai.in.conf deploy/nginx/erp.urjaai.in.conf
+   ```
+
+   Keep any backup of the old file outside `conf.d/` (or with a name not ending in `.conf`), so nginx does not load it too.
+
+   **Before reloading, check the server's real SSO snippets** (`sudo cat /etc/nginx/sso/{endpoints,endpoints-owner,protect-owner}.inc`; the template was only tested against stand-ins):
+   - `protect-owner.inc` has no `proxy_pass` and no `proxy_set_header Host` of its own (a second `Host` header would be sent).
+   - No server-level `proxy_intercept_errors on;` in the included files. Together with an `error_page 401/403` it would swallow the API's own JSON 401/403 answers (wrong password, expired token) and send staff to the SSO login page.
+   - No regex or `^~` locations that overlap `/api/`, `/assets/` or `/sso`.
+
+   Then check and reload nginx:
 
    ```sh
    sudo nginx -t && sudo systemctl reload nginx
@@ -183,7 +198,34 @@ How it works: the vhost protects only `location = /api/auth/sso` with the SSO (`
 
 5. **Check.** `curl -s https://erp.urjaai.in/api/auth/sso/enabled` answers `{"enabled":true}`. Open https://erp.urjaai.in/login and press **Owner: sign in with urjaai SSO**: you land on the dashboard as the owner. If you come back to the sign-in page with "SSO sign-in failed", `dc logs api | grep "SSO sign-in refused"` says why (wrong secret, not an owner, a different SSO user, or the owner is not linked or is inactive).
 
+   Also run these after the reload (they prove the SSO did not take over the other paths):
+
+   ```sh
+   # wrong password: 401 with JSON, not a 302 to the SSO login
+   curl -si -X POST https://erp.urjaai.in/api/auth/login -H 'content-type: application/json' \
+     -d '{"phone":"0000000000","password":"x","device":"t"}'
+   curl -si https://erp.urjaai.in/api/me                    # 401 JSON
+   # forged identity headers sign nobody in (401 JSON, not a session)
+   curl -si https://erp.urjaai.in/api/me -H 'X-SSO-User: gagan' -H 'X-SSO-Role: owner'
+   # without the SSO cookie: 302 to auth.urjaai.in
+   curl -si https://erp.urjaai.in/api/auth/sso
+   ```
+
+   Last, confirm the access log keeps the secret out: after a test sign-in, `dc logs caddy | grep -ci sso-secret` must print `0` (and `dc logs caddy | grep -c 'sso#code'` too).
+
 Turning it off: empty `SSO_OWNER_USERNAME` or `SSO_PROXY_SECRET` and `dc up -d api`. To change the secret, change it in both `deploy/.env` and the vhost, reload nginx, then `dc up -d api`. The owner's ERP sessions are ordinary sessions: **Users -> Revoke sessions** and `revoke-all-sessions` end them as usual, and an SSO owner cannot use a password (password sign-in, My account's password and authenticator sections are not available to them).
+
+**The ERP session is independent of the SSO session.** It lasts up to 30 days and renews itself while used. Signing out of the SSO, changing the password there, or losing the owner role in the SSO does **not** end it. After an SSO compromise, or on a lost device, end it yourself: **My account** (sign out other devices), **Users -> Revoke sessions**, or `dc exec api npm run -s revoke-all-sessions`.
+
+**An existing phone-based owner.** `link-sso-owner` always creates a *new* owner, so an owner who already signs in with phone and password would have history under two users. Once SSO works, deactivate the old one (Users) or keep it deliberately as a break-glass login (below).
+
+**Break-glass when the SSO is down or misconfigured.** A user with an SSO username cannot use password sign-in at all, so `reset-password` on the SSO owner does nothing (it needs a phone), and giving that user a phone does not help (the login refuses any user with an SSO username). What works: add a phone-based owner from the server and use it until the SSO is back, then deactivate it:
+
+```sh
+dc exec api npm run -s create-owner -- 9876543210 "Gaggan Sharma (break-glass)"
+```
+
+Better still, create one such owner right after the first SSO sign-in works, and keep its password sealed. If an owner already signs in by phone, `reset-password` works for that one as usual.
 
 ## Everyday commands
 
@@ -249,6 +291,19 @@ Both are recorded in the audit log as done by "system".
 
   Everyone is now signed out and must sign in again. The audit log records it as done by "system".
 
+- **SSO_PROXY_SECRET** (the owner's urjaai SSO sign-in; do this if the vhost file, `deploy/.env` or a Caddy log may have leaked). Change it in `deploy/.env` **and** in `/etc/nginx/conf.d/erp.urjaai.in.conf`, reload nginx, restart the api, then end the owner's sessions:
+
+  ```sh
+  openssl rand -hex 32           # new value
+  nano deploy/.env               # replace SSO_PROXY_SECRET
+  sudo nano /etc/nginx/conf.d/erp.urjaai.in.conf   # same value in the X-SSO-Secret line
+  sudo nginx -t && sudo systemctl reload nginx
+  dc up -d api
+  dc exec api npm run -s revoke-all-sessions
+  ```
+
+  Until both sides match, owner SSO sign-in fails (everyone else is unaffected).
+
 - **POSTGRES_PASSWORD.** Change it in the database first, then in `deploy/.env`:
 
   ```sh
@@ -267,7 +322,7 @@ For example: a lost laptop that was signed in, a leaked `deploy/.env`, or strang
 1. Change `JWT_SECRET` and sign everyone out, exactly as in [Rotating secrets](#rotating-secrets). This ends every session at once.
 2. Set new passwords for the affected users: `dc exec api npm run -s reset-password -- <phone>`.
    If a phone with the authenticator app is gone, also run `reset-totp` for that user.
-3. If `deploy/.env` leaked, also change `POSTGRES_PASSWORD` (above).
+3. If `deploy/.env` leaked, also change `POSTGRES_PASSWORD` (above), and `SSO_PROXY_SECRET` in `.env` and the nginx vhost (see Rotating secrets). The same goes if the vhost file or a Caddy log was shared: anyone with `SSO_PROXY_SECRET` and access to the host can sign in as the owner.
 4. Look at what was done: in the database shell, `select at, actor_id, role, action, entity, entity_id, ip from audit_log order by at desc limit 100;`.
 
 Signing everyone out on its own (without a new `JWT_SECRET`) is `dc exec api npm run -s revoke-all-sessions`. App tabs that are already open then stop working within 15 minutes.

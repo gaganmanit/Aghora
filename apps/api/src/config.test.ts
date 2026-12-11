@@ -42,5 +42,9 @@ describe('loadConfig', () => {
     const on = loadConfig({ ...base, SSO_OWNER_USERNAME: 'gagan', SSO_PROXY_SECRET: 's'.repeat(32) });
     expect(on).toMatchObject({ SSO_OWNER_USERNAME: 'gagan', SSO_PROXY_SECRET: 's'.repeat(32) });
     expect(() => loadConfig({ ...base, SSO_PROXY_SECRET: 'short' })).toThrow(/at least 32/);
+    for (const bad of ['a$b'.padEnd(40, 'x'), 'a"b'.padEnd(40, 'x'), 'a;b'.padEnd(40, 'x'), 'a b'.padEnd(40, 'x')]) {
+      expect(() => loadConfig({ ...base, SSO_PROXY_SECRET: bad })).toThrow(/letters, digits/);
+    }
+    expect(loadConfig({ ...base, SSO_PROXY_SECRET: 'Ab_-'.repeat(10) }).SSO_PROXY_SECRET).toBe('Ab_-'.repeat(10));
   });
 });

@@ -41,7 +41,13 @@ const schema = z.object({
   SSO_OWNER_USERNAME: z.preprocess(blankIsUnset, z.string().trim().min(1).max(100).optional()),
   SSO_PROXY_SECRET: z.preprocess(
     blankIsUnset,
-    z.string().min(32, 'SSO_PROXY_SECRET must be at least 32 characters').optional(),
+    z
+      .string()
+      .regex(
+        /^[A-Za-z0-9_-]{32,}$/,
+        'SSO_PROXY_SECRET must be at least 32 characters of letters, digits, _ or - (it is pasted into the nginx vhost)',
+      )
+      .optional(),
   ),
 });
 

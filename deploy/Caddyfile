@@ -6,6 +6,15 @@
 # certificates, and nginx does TLS.
 
 {
+	# The default log (runtime and error messages, e.g. a 502 when the api is down) also prints
+	# the request headers: same filter as the access log below, or X-SSO-Secret would show up.
+	log {
+		format filter {
+			request>headers>X-Sso-Secret delete
+			resp_headers>Location delete
+		}
+	}
+
 	servers {
 		# Proxies whose X-Forwarded-For Caddy believes. Standalone: only loopback (real clients
 		# are never trusted, so Caddy sets the header itself). Behind nginx: the docker bridge
@@ -17,8 +26,15 @@
 {$DOMAIN} {
 	encode zstd gzip
 
-	# Access log as JSON on stdout: `docker compose logs caddy`.
-	log
+	# Access log as JSON on stdout: `docker compose logs caddy`. Never log what the nginx vhost
+	# adds for the owner's SSO sign-in: the shared secret (X-SSO-Secret; Caddy writes header
+	# names in this canonical form) and the single-use code in the redirect's Location.
+	log {
+		format filter {
+			request>headers>X-Sso-Secret delete
+			resp_headers>Location delete
+		}
+	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"

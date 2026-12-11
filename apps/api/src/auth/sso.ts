@@ -77,7 +77,8 @@ export async function ssoRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/auth/sso/enabled', async () => ({ enabled }));
 
-  app.get('/api/auth/sso', async (req, reply) => {
+  // No HEAD twin: a HEAD request must never open a session.
+  app.get('/api/auth/sso', { exposeHeadRoute: false }, async (req, reply) => {
     if (!enabled) throw notFound();
     reply.header('cache-control', 'no-store');
     const limitKey = `sso|${req.ip}`;
@@ -86,6 +87,12 @@ export async function ssoRoutes(app: FastifyInstance): Promise<void> {
       req.log.warn({ reason, ip: req.ip }, 'SSO sign-in refused');
       return reply.redirect(FAILURE_PATH, 302);
     };
+    // Only a top-level navigation may sign in: an <img>, fetch or prefetch on a sibling
+    // *.urjaai.in site (the SSO cookie is same-site) must not mint sessions. Every current
+    // browser sends both headers over HTTPS.
+    if (header(req, 'sec-fetch-mode') !== 'navigate' || header(req, 'sec-fetch-dest') !== 'document') {
+      return fail('not a top-level navigation (Sec-Fetch-Mode/Dest)');
+    }
     if (!limiter.tryReserve(limitKey)) return fail('rate limited');
 
     const secret = header(req, 'x-sso-secret');

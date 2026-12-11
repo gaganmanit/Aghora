@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { getTokens } from '../api';
+import { getTokens, setTokens } from '../api';
 import { user } from '../test-fixtures';
 import { renderApp } from '../test-utils';
 
@@ -39,6 +39,38 @@ describe('/sso (owner SSO landing)', () => {
     expect(getTokens()).toEqual({ accessToken: 'sso-access', refreshToken: 'sso-refresh' });
     expect(window.location.hash).toBe('');
     expect(window.location.href).not.toContain('abc123');
+  });
+
+  it('revokes a different session already stored in the browser before storing the new one', async () => {
+    setTokens({ accessToken: 'staff-access', refreshToken: 'staff-refresh' });
+    const logouts: unknown[] = [];
+    server.use(
+      http.post('/api/auth/logout', async ({ request }) => {
+        logouts.push(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post('/api/auth/sso/exchange', () =>
+        HttpResponse.json({ accessToken: 'sso-access', refreshToken: 'sso-refresh', user: SSO_OWNER }),
+      ),
+      http.get('/api/me', () => HttpResponse.json(SSO_OWNER)),
+    );
+    landOnSso('#code=swap-1');
+    await waitFor(() => expect(getTokens()?.refreshToken).toBe('sso-refresh'));
+    expect(logouts).toEqual([{ refreshToken: 'staff-refresh' }]);
+    expect(getTokens()).toEqual({ accessToken: 'sso-access', refreshToken: 'sso-refresh' });
+  });
+
+  it('still signs in when revoking the old session fails', async () => {
+    setTokens({ accessToken: 'staff-access', refreshToken: 'staff-refresh' });
+    server.use(
+      http.post('/api/auth/logout', () => HttpResponse.json({}, { status: 500 })),
+      http.post('/api/auth/sso/exchange', () =>
+        HttpResponse.json({ accessToken: 'sso-access', refreshToken: 'sso-refresh', user: SSO_OWNER }),
+      ),
+      http.get('/api/me', () => HttpResponse.json(SSO_OWNER)),
+    );
+    landOnSso('#code=swap-2');
+    await waitFor(() => expect(getTokens()?.refreshToken).toBe('sso-refresh'));
   });
 
   it('shows an error with a link back to sign-in when the code is refused, and stores nothing', async () => {

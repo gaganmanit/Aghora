@@ -15,7 +15,8 @@ import { safeEqual, SsoCodeStore } from './sso.js';
 const SECRET = 'sso-proxy-secret-sso-proxy-secret-0123';
 const OWNER = { phone: '9800000001', password: 'owner-pass-1' };
 const FAILED = '/login?sso=failed';
-const GOOD = { 'x-sso-secret': SECRET, 'x-sso-user': 'gagan', 'x-sso-role': 'owner' };
+const NAV = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+const GOOD = { ...NAV, 'x-sso-secret': SECRET, 'x-sso-user': 'gagan', 'x-sso-role': 'owner' };
 
 let ctx: Awaited<ReturnType<typeof testApp>>;
 let app: FastifyInstance;
@@ -105,19 +106,42 @@ describe('GET /api/auth/sso', () => {
   });
 
   it.each([
-    ['no secret', { 'x-sso-user': 'gagan', 'x-sso-role': 'owner' }],
+    ['no secret', { ...NAV, 'x-sso-user': 'gagan', 'x-sso-role': 'owner' }],
     ['a wrong secret', { ...GOOD, 'x-sso-secret': `${SECRET}x` }],
     ['an empty secret', { ...GOOD, 'x-sso-secret': '' }],
     ['role user', { ...GOOD, 'x-sso-role': 'user' }],
-    ['no role', { 'x-sso-secret': SECRET, 'x-sso-user': 'gagan' }],
+    ['no role', { ...NAV, 'x-sso-secret': SECRET, 'x-sso-user': 'gagan' }],
     ['another SSO user', { ...GOOD, 'x-sso-user': 'someone' }],
-    ['no SSO user', { 'x-sso-secret': SECRET, 'x-sso-role': 'owner' }],
+    ['no SSO user', { ...NAV, 'x-sso-secret': SECRET, 'x-sso-role': 'owner' }],
   ])('refuses %s: redirect to /login?sso=failed, no session', async (_, headers) => {
     const before = await sessionCount(ownerId);
     const res = await sso(headers);
     expect(res.statusCode).toBe(302);
     expect(res.headers.location).toBe(FAILED);
     expect(res.body).not.toMatch(/secret|role|user/i);
+    expect(await sessionCount(ownerId)).toBe(before);
+  });
+
+  it.each([
+    ['no Sec-Fetch headers', {}],
+    ['an image request', { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' }],
+    ['a fetch() call', { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' }],
+    ['a prefetch', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'empty' }],
+    ['an iframe navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' }],
+    ['only the mode', { 'sec-fetch-mode': 'navigate' }],
+  ])('refuses %s even with valid SSO headers: no session', async (_, fetchMeta) => {
+    const before = await sessionCount(ownerId);
+    const { 'sec-fetch-mode': _m, 'sec-fetch-dest': _d, ...ssoHeaders } = GOOD;
+    const res = await sso({ ...ssoHeaders, ...fetchMeta });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe(FAILED);
+    expect(await sessionCount(ownerId)).toBe(before);
+  });
+
+  it('does not answer HEAD (no session, no audit row)', async () => {
+    const before = await sessionCount(ownerId);
+    const res = await app.inject({ method: 'HEAD', url: '/api/auth/sso', headers: GOOD, remoteAddress: `10.1.0.${++ip}` });
+    expect(res.statusCode).toBe(404);
     expect(await sessionCount(ownerId)).toBe(before);
   });
 
@@ -133,7 +157,7 @@ describe('GET /api/auth/sso', () => {
 
   it('applies the sign-in rate limit per IP: after 10 failures even a correct request fails', async () => {
     const addr = '10.2.0.1';
-    for (let i = 0; i < 10; i++) expect((await sso({}, addr)).headers.location).toBe(FAILED);
+    for (let i = 0; i < 10; i++) expect((await sso({ ...NAV }, addr)).headers.location).toBe(FAILED);
     expect((await sso(GOOD, addr)).headers.location).toBe(FAILED);
     expect((await sso(GOOD, '10.2.0.2')).headers.location).toMatch(/^\/sso#code=/);
   });
