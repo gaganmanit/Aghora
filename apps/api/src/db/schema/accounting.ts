@@ -1,0 +1,120 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+  type AnyPgColumn,
+} from 'drizzle-orm/pg-core';
+import { users } from './identity.js';
+import { parties, projects } from './masters.js';
+
+export const ACCOUNT_KINDS = ['asset', 'liability', 'equity', 'income', 'expense'] as const;
+export type AccountKind = (typeof ACCOUNT_KINDS)[number];
+
+export const accounts = pgTable(
+  'accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    code: text('code').notNull().unique(),
+    name: text('name').notNull(),
+    kind: text('kind', { enum: ACCOUNT_KINDS }).notNull(),
+    parentId: uuid('parent_id').references((): AnyPgColumn => accounts.id),
+    isGroup: boolean('is_group').notNull().default(false),
+    /** Comma list of party types whose sub-ledger this is, e.g. 'vendor,contractor'. */
+    controlPartyType: text('control_party_type'),
+    requiresProject: boolean('requires_project').notNull().default(false),
+    isCashBank: boolean('is_cash_bank').notNull().default(false),
+    /** Set for per-party ledgers (e.g. a partner's capital / current account). */
+    partyId: uuid('party_id').references(() => parties.id),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [
+    check('accounts_kind_check', sql`${t.kind} in ('asset', 'liability', 'equity', 'income', 'expense')`),
+    check(
+      'accounts_control_party_type_check',
+      sql`${t.controlPartyType} is null or ${t.controlPartyType} ~ '^(client|vendor|contractor|labour|partner)(,(client|vendor|contractor|labour|partner))*$'`,
+    ),
+    index('accounts_parent_idx').on(t.parentId),
+  ],
+);
+
+export type Account = typeof accounts.$inferSelect;
+
+/** One row per month (first day of the month); locked months reject postings. */
+export const fiscalPeriods = pgTable(
+  'fiscal_periods',
+  {
+    month: date('month').primaryKey(),
+    lockedAt: timestamp('locked_at', { withTimezone: true }),
+    lockedBy: uuid('locked_by').references(() => users.id),
+  },
+  (t) => [check('fiscal_periods_first_of_month_check', sql`extract(day from ${t.month}) = 1`)],
+);
+
+export const numberSeries = pgTable(
+  'number_series',
+  {
+    prefix: text('prefix').notNull(),
+    fy: text('fy').notNull(),
+    next: integer('next').notNull().default(1),
+  },
+  (t) => [primaryKey({ columns: [t.prefix, t.fy] }), check('number_series_next_check', sql`${t.next} >= 1`)],
+);
+
+/** Append-only (trigger). Balanced per entry, checked at commit (deferred trigger). */
+export const journalEntries = pgTable(
+  'journal_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    entryNo: text('entry_no').notNull().unique(),
+    fy: text('fy').notNull(),
+    date: date('date').notNull(),
+    narration: text('narration').notNull(),
+    sourceType: text('source_type').notNull(),
+    sourceId: uuid('source_id'),
+    /** An entry can be reversed at most once. */
+    reversalOf: uuid('reversal_of')
+      .unique()
+      .references((): AnyPgColumn => journalEntries.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('journal_entries_date_idx').on(t.date), index('journal_entries_source_idx').on(t.sourceType, t.sourceId)],
+);
+
+/** Append-only (trigger). Exactly one of debit/credit is positive. */
+export const journalLines = pgTable(
+  'journal_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    entryId: uuid('entry_id')
+      .notNull()
+      .references(() => journalEntries.id),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    partyId: uuid('party_id').references(() => parties.id),
+    projectId: uuid('project_id').references(() => projects.id),
+    debitPaise: bigint('debit_paise', { mode: 'number' }).notNull().default(0),
+    creditPaise: bigint('credit_paise', { mode: 'number' }).notNull().default(0),
+  },
+  (t) => [
+    check('journal_lines_debit_check', sql`${t.debitPaise} >= 0`),
+    check('journal_lines_credit_check', sql`${t.creditPaise} >= 0`),
+    check('journal_lines_one_side_check', sql`(${t.debitPaise} > 0) <> (${t.creditPaise} > 0)`),
+    index('journal_lines_entry_idx').on(t.entryId),
+    index('journal_lines_account_idx').on(t.accountId),
+    index('journal_lines_party_idx').on(t.partyId),
+    index('journal_lines_project_idx').on(t.projectId),
+  ],
+);

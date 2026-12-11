@@ -1,0 +1,153 @@
+import { hashPassword } from '../auth/password.js';
+import { settingValue } from '../masters/settings.js';
+import type { Db } from './client.js';
+import { accounts, type AccountKind } from './schema/accounting.js';
+import { users } from './schema/identity.js';
+import { settings } from './schema/masters.js';
+
+interface SeedAccount {
+  code: string;
+  name: string;
+  parent: string | null;
+  group?: boolean;
+  controlPartyType?: string;
+  requiresProject?: boolean;
+  cashBank?: boolean;
+}
+
+/** Chart of accounts. Order matters: a parent is listed before its children. */
+export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
+  { code: '1000', name: 'Assets', parent: null, group: true },
+  { code: '1100', name: 'Current Assets', parent: '1000', group: true },
+  { code: '1110', name: 'Cash in Hand', parent: '1100', cashBank: true },
+  { code: '1120', name: 'Bank Accounts', parent: '1100', group: true },
+  { code: '1130', name: 'Sundry Debtors', parent: '1100', controlPartyType: 'client' },
+  {
+    code: '1140',
+    name: 'Advances to Suppliers & Contractors',
+    parent: '1100',
+    controlPartyType: 'vendor,contractor',
+  },
+  { code: '1150', name: 'Labour Advances', parent: '1100', controlPartyType: 'labour' },
+  { code: '1160', name: 'Site Imprest', parent: '1100', cashBank: true },
+  { code: '1170', name: 'GST Input CGST', parent: '1100' },
+  { code: '1171', name: 'GST Input SGST', parent: '1100' },
+  { code: '1172', name: 'GST Input IGST', parent: '1100' },
+  { code: '1180', name: 'TDS Receivable', parent: '1100' },
+  { code: '1190', name: 'Retention Receivable', parent: '1100' },
+  { code: '1200', name: 'Fixed Assets', parent: '1000', group: true },
+  { code: '1210', name: 'Plant & Machinery', parent: '1200' },
+  { code: '1220', name: 'Tools & Equipment', parent: '1200' },
+
+  { code: '2000', name: 'Liabilities', parent: null, group: true },
+  { code: '2100', name: 'Current Liabilities', parent: '2000', group: true },
+  { code: '2110', name: 'Sundry Creditors', parent: '2100', controlPartyType: 'vendor,contractor' },
+  { code: '2120', name: 'Wages Payable', parent: '2100', controlPartyType: 'labour' },
+  { code: '2130', name: 'GST Output CGST', parent: '2100' },
+  { code: '2131', name: 'GST Output SGST', parent: '2100' },
+  { code: '2132', name: 'GST Output IGST', parent: '2100' },
+  { code: '2140', name: 'TDS Payable', parent: '2100' },
+  { code: '2150', name: 'Retention Payable', parent: '2100' },
+  { code: '2160', name: 'Client Advances', parent: '2100', controlPartyType: 'client' },
+
+  { code: '3000', name: "Partners' Funds", parent: null, group: true },
+  { code: '3100', name: "Partners' Capital", parent: '3000', group: true },
+  { code: '3200', name: "Partners' Current", parent: '3000', group: true },
+
+  { code: '4000', name: 'Income', parent: null, group: true },
+  { code: '4100', name: 'Construction Contract Revenue', parent: '4000', requiresProject: true },
+  { code: '4200', name: 'Other Income', parent: '4000' },
+
+  { code: '5000', name: 'Expenses', parent: null, group: true },
+  { code: '5100', name: 'Materials', parent: '5000', requiresProject: true },
+  { code: '5200', name: 'Direct Labour Wages', parent: '5000', requiresProject: true },
+  { code: '5300', name: 'Sub-contractor Charges', parent: '5000', requiresProject: true },
+  { code: '5400', name: 'Machinery & Tool Hire', parent: '5000', requiresProject: true },
+  { code: '5500', name: 'Site Expenses', parent: '5000', requiresProject: true },
+  { code: '5600', name: 'Transport & Freight', parent: '5000', requiresProject: true },
+  { code: '5800', name: 'Office & Admin', parent: '5000' },
+  { code: '5850', name: 'Bank Charges', parent: '5000' },
+  { code: '5900', name: 'Round Off', parent: '5000' },
+  { code: '5950', name: "Interest on Partners' Capital", parent: '5000' },
+  { code: '5960', name: "Partners' Remuneration", parent: '5000' },
+];
+
+const KIND_BY_FIRST_DIGIT: Record<string, AccountKind> = {
+  '1': 'asset',
+  '2': 'liability',
+  '3': 'equity',
+  '4': 'income',
+  '5': 'expense',
+};
+
+export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
+  'company.name': 'Aghora Buildcon',
+  'company.state_code': '23',
+  'company.gstin': null,
+  'gst.rates': [0, 100, 150, 500, 1200, 1800, 2800, 4000],
+  'approval.owner_self_approve': true,
+  'labour.hours_per_day': 8,
+  'labour.ot_multiplier': 1,
+};
+
+export interface SeedOptions {
+  ownerPhone?: string;
+  ownerPassword?: string;
+}
+
+/**
+ * Idempotent; safe on every API start. Upserts the chart of accounts by code (name,
+ * kind, parent and flags are reset to the seed values; `active` is left alone), inserts
+ * settings that are missing (existing values are kept), and creates the first owner
+ * only if there are no users and a phone + password were given (options, else env
+ * SEED_OWNER_PHONE / SEED_OWNER_PASSWORD).
+ */
+export async function seed(db: Db, opts: SeedOptions = {}): Promise<{ ownerCreated: boolean }> {
+  const ownerPhone = opts.ownerPhone ?? process.env.SEED_OWNER_PHONE;
+  const ownerPassword = opts.ownerPassword ?? process.env.SEED_OWNER_PASSWORD;
+  if (Boolean(ownerPhone) !== Boolean(ownerPassword)) {
+    throw new Error('Seed owner needs both SEED_OWNER_PHONE and SEED_OWNER_PASSWORD');
+  }
+  // Hash outside the transaction (argon2 is deliberately slow), and only when an owner
+  // will actually be created; the no-users check is repeated inside the transaction.
+  const noUsersYet = (await db.select({ id: users.id }).from(users).limit(1)).length === 0;
+  const passwordHash = ownerPassword && noUsersYet ? await hashPassword(ownerPassword) : null;
+
+  return db.transaction(async (tx) => {
+    const idByCode = new Map<string, string>();
+    for (const a of CHART_OF_ACCOUNTS) {
+      const kind = KIND_BY_FIRST_DIGIT[a.code[0]!];
+      if (!kind) throw new Error(`No account kind for code ${a.code}`);
+      const parentId = a.parent ? idByCode.get(a.parent) : null;
+      if (parentId === undefined) throw new Error(`Parent ${a.parent} of ${a.code} not seeded yet`);
+      const values = {
+        name: a.name,
+        kind,
+        parentId,
+        isGroup: a.group ?? false,
+        controlPartyType: a.controlPartyType ?? null,
+        requiresProject: a.requiresProject ?? false,
+        isCashBank: a.cashBank ?? false,
+      };
+      const [row] = await tx
+        .insert(accounts)
+        .values({ code: a.code, ...values })
+        .onConflictDoUpdate({ target: accounts.code, set: values })
+        .returning({ id: accounts.id });
+      idByCode.set(a.code, row!.id);
+    }
+
+    for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+      await tx
+        .insert(settings)
+        .values({ key, value: settingValue(value) })
+        .onConflictDoNothing({ target: settings.key });
+    }
+
+    if (!ownerPhone || !passwordHash) return { ownerCreated: false };
+    const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
+    if (anyUser) return { ownerCreated: false };
+    await tx.insert(users).values({ name: 'Owner', phone: ownerPhone, passwordHash, role: 'owner' });
+    return { ownerCreated: true };
+  });
+}

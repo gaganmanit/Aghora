@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../app.js';
 import type { Config } from '../config.js';
-import { closeDb, createDb, type Db } from '../db/client.js';
+import { closeDb, createDb, type Db, type Tx } from '../db/client.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../db/migrations', import.meta.url));
 
@@ -16,8 +16,25 @@ function adminUrl(): string {
   return url;
 }
 
-export async function createTestDb(): Promise<{ db: Db; url: string; drop(): Promise<void> }> {
-  const name = `aghora_test_${randomBytes(6).toString('hex')}`;
+function hasJournal(folder: string): boolean {
+  return existsSync(`${folder}/meta/_journal.json`);
+}
+
+function hasSqlFiles(folder: string): boolean {
+  return existsSync(folder) && readdirSync(folder).some((f) => f.endsWith('.sql'));
+}
+
+/**
+ * Creates a throwaway database and migrates it. An empty migrations folder is
+ * tolerated; .sql files without drizzle's journal (a broken checkout) or a failing
+ * migration throw. On any setup failure the database is dropped before rethrowing.
+ */
+export async function createTestDb(
+  opts: { migrationsFolder?: string; name?: string } = {},
+): Promise<{ db: Db; url: string; drop(): Promise<void> }> {
+  const migrationsFolder = opts.migrationsFolder ?? MIGRATIONS_DIR;
+  const name = opts.name ?? `aghora_test_${randomBytes(6).toString('hex')}`;
+  if (!/^[a-z0-9_]+$/.test(name)) throw new Error(`invalid test database name: ${name}`);
   const admin = new pg.Client({ connectionString: adminUrl() });
   await admin.connect();
   try {
@@ -31,25 +48,31 @@ export async function createTestDb(): Promise<{ db: Db; url: string; drop(): Pro
   const url = u.toString();
   const db = createDb(url);
 
-  // Tolerate an empty migrations folder (drizzle needs meta/_journal.json).
-  if (existsSync(`${MIGRATIONS_DIR}/meta/_journal.json`)) {
-    await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+  async function drop(): Promise<void> {
+    await closeDb(db);
+    const a = new pg.Client({ connectionString: adminUrl() });
+    await a.connect();
+    try {
+      await a.query(`drop database if exists ${name} with (force)`);
+    } finally {
+      await a.end();
+    }
   }
 
-  return {
-    db,
-    url,
-    async drop() {
-      await closeDb(db);
-      const a = new pg.Client({ connectionString: adminUrl() });
-      await a.connect();
-      try {
-        await a.query(`drop database if exists ${name} with (force)`);
-      } finally {
-        await a.end();
-      }
-    },
-  };
+  try {
+    if (hasJournal(migrationsFolder)) {
+      await migrate(db, { migrationsFolder });
+    } else if (hasSqlFiles(migrationsFolder)) {
+      throw new Error(
+        `Migrations folder ${migrationsFolder} has .sql files but no meta/_journal.json`,
+      );
+    }
+  } catch (err) {
+    await drop();
+    throw err;
+  }
+
+  return { db, url, drop };
 }
 
 export async function testApp(): Promise<{ app: FastifyInstance; db: Db; close(): Promise<void> }> {
@@ -61,8 +84,14 @@ export async function testApp(): Promise<{ app: FastifyInstance; db: Db; close()
     FILES_DIR: './files-test',
     PORT: 3000,
   };
-  const app = await buildApp({ db: t.db, config });
-  await app.ready();
+  let app: FastifyInstance;
+  try {
+    app = await buildApp({ db: t.db, config });
+    await app.ready();
+  } catch (err) {
+    await t.drop();
+    throw err;
+  }
   return {
     app,
     db: t.db,
@@ -72,8 +101,6 @@ export async function testApp(): Promise<{ app: FastifyInstance; db: Db; close()
     },
   };
 }
-
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 export async function withTx<T>(db: Db, fn: (tx: Tx) => Promise<T>): Promise<T> {
   return db.transaction(fn);
