@@ -1,104 +1,195 @@
-import { can, DOC_STATUSES, formatINR, VOUCHER_TYPES, type DocStatus, type VoucherType } from '@aghora/shared';
+import { can, VOUCHER_TYPES, type DocStatus, type VoucherType } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BookOpen, ChevronDown, Plus, ReceiptText } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
-import { DataTable, type Column } from '../../components/DataTable';
-import { Drawer } from '../../components/Drawer';
+import { DocStatusTabs, matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { StatusBadge } from '../../components/StatusBadge';
-import { btnPrimary, inputClass } from '../../components/ui';
-import { byId, projectLabel, useProjects } from '../../masterData';
+import {
+  Button,
+  DataTable,
+  Drawer,
+  DropdownMenu,
+  formatDate,
+  Money,
+  PageHeader,
+  SearchInput,
+  Select,
+  StatusBadge,
+  TableToolbar,
+  type Column,
+  type MenuItem,
+} from '../../components/ui';
+import { byId, useProjects } from '../../masterData';
 import { VOUCHER_LABEL, VOUCHER_LISTS_KEY, type VoucherSummary } from './types';
 import { VoucherForm } from './VoucherForm';
 
-/** Vouchers list with status/type filters and a "New voucher" menu. */
+const TYPE_ICON = { payment: ArrowUpRight, receipt: ArrowDownLeft, contra: ArrowLeftRight, journal: BookOpen } as const;
+const TYPE_HINT: Record<VoucherType, string> = {
+  payment: 'Money paid out',
+  receipt: 'Money received',
+  contra: 'Cash ↔ bank transfer',
+  journal: 'Adjustment entry',
+};
+
+/** Vouchers list with status tabs, type/project filters, search and a "New voucher" menu. */
 export function VouchersPage() {
   const me = useMe().data;
   const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as { new?: unknown };
   const [status, setStatus] = useState<DocStatus | ''>('');
   const [type, setType] = useState<VoucherType | ''>('');
+  const [q, setQ] = useState('');
   const [creating, setCreating] = useState<VoucherType | null>(null);
-  const menu = useRef<HTMLDetailsElement>(null);
 
-  const params = new URLSearchParams();
-  if (status) params.set('status', status);
-  if (type) params.set('type', type);
-  const qs = params.toString();
-  const list = useQuery({
-    queryKey: [...VOUCHER_LISTS_KEY, { status, type }],
-    queryFn: () => api<VoucherSummary[]>(`/api/vouchers${qs ? `?${qs}` : ''}`),
-  });
+  const canCreate = !!me && can(me.role, 'vouchers.create');
+
+  // "New → Payment voucher" elsewhere in the app lands here with ?new=payment.
+  useEffect(() => {
+    const t = search.new;
+    if (typeof t === 'string' && (VOUCHER_TYPES as readonly string[]).includes(t)) {
+      if (canCreate) setCreating(t as VoucherType);
+      void navigate({ to: '.', search: {} as never, replace: true });
+    }
+  }, [search.new, canCreate, navigate]);
+
+  const list = useQuery({ queryKey: [...VOUCHER_LISTS_KEY, {}], queryFn: () => api<VoucherSummary[]>('/api/vouchers') });
   const projects = byId(useProjects().data);
 
+  const all = list.data ?? [];
+  const filtered = all.filter(
+    (v) => (!type || v.type === type) && matches(q, v.docNo, v.narration, String(v.amountPaise / 100)),
+  );
+  const rows = filtered.filter((v) => !status || v.status === status);
+  const filtering = !!(status || type || q);
+  const anyProject = all.some((v) => v.projectId);
+
+  const open = (v: VoucherSummary) => void navigate({ to: '/vouchers/$id', params: { id: v.id } });
+
   const columns: Column<VoucherSummary>[] = [
-    { header: 'Date', cell: (v) => v.date },
+    { header: 'Date', cell: (v) => <span className="whitespace-nowrap tabular-nums">{formatDate(v.date)}</span>, width: '120px' },
     {
       header: 'Number',
       cell: (v) => (
-        <Link to="/vouchers/$id" params={{ id: v.id }} className="font-medium underline">
-          {v.docNo ?? 'Draft'}
+        <Link to="/vouchers/$id" params={{ id: v.id }} className="font-medium whitespace-nowrap text-slate-900 tabular-nums hover:text-blue-700 hover:underline">
+          {v.docNo ?? <span className="text-slate-400 italic">Draft</span>}
         </Link>
       ),
     },
-    { header: 'Type', cell: (v) => VOUCHER_LABEL[v.type] },
-    { header: 'Narration', cell: (v) => <span className="line-clamp-2 max-w-xs">{v.narration}</span> },
-    { header: 'Project', cell: (v) => (v.projectId && projects.get(v.projectId) ? projectLabel(projects.get(v.projectId)!) : '') },
-    { header: 'Amount', numeric: true, cell: (v) => formatINR(v.amountPaise) },
+    {
+      header: 'Type',
+      cell: (v) => {
+        const Icon = TYPE_ICON[v.type];
+        return (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-slate-600">
+            <Icon className="size-3.5 text-slate-400" aria-hidden="true" />
+            {VOUCHER_LABEL[v.type]}
+          </span>
+        );
+      },
+    },
+    { header: 'Narration', cell: (v) => <span className="line-clamp-1 max-w-xs text-slate-900 xl:max-w-sm">{v.narration}</span> },
+    ...(anyProject ? [{
+      header: 'Project',
+      hideOnSmall: true,
+      cell: (v: VoucherSummary) => {
+        const p = v.projectId ? projects.get(v.projectId) : undefined;
+        return p ? (
+          <span className="whitespace-nowrap" title={p.name}>
+            <span className="font-medium text-slate-700">{p.code}</span>
+          </span>
+        ) : (
+          <span className="text-slate-300">—</span>
+        );
+      },
+    }] : []),
+    { header: 'Amount', numeric: true, cell: (v) => <Money paise={v.amountPaise} className="font-medium" /> },
     { header: 'Status', cell: (v) => <StatusBadge status={v.status} /> },
   ];
 
-  const startNew = (t: VoucherType) => {
-    if (menu.current) menu.current.open = false;
-    setCreating(t);
-  };
+  const newItems: MenuItem[] = VOUCHER_TYPES.map((t) => ({
+    label: VOUCHER_LABEL[t],
+    description: TYPE_HINT[t],
+    icon: TYPE_ICON[t],
+    onSelect: () => setCreating(t),
+  }));
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Vouchers</h1>
-        {me && can(me.role, 'vouchers.create') && (
-          <details ref={menu} className="relative">
-            <summary className={`${btnPrimary} flex cursor-pointer list-none items-center`}>New voucher</summary>
-            <div className="absolute right-0 z-10 mt-1 flex w-48 flex-col rounded-lg border border-slate-300 bg-white p-1 shadow-lg">
-              {VOUCHER_TYPES.map((t) => (
-                <button key={t} type="button" className="min-h-11 rounded-md px-3 text-left font-medium hover:bg-slate-100" onClick={() => startNew(t)}>
-                  {VOUCHER_LABEL[t]}
-                </button>
-              ))}
-            </div>
-          </details>
-        )}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2 md:max-w-xl">
-        <label className="block">
-          <span className="mb-1 block text-sm font-medium">Status</span>
-          <select className={inputClass} value={status} onChange={(e) => setStatus(e.target.value as DocStatus | '')}>
-            <option value="">All statuses</option>
-            {DOC_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s[0]!.toUpperCase() + s.slice(1)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-sm font-medium">Type</span>
-          <select className={inputClass} value={type} onChange={(e) => setType(e.target.value as VoucherType | '')}>
-            <option value="">All types</option>
-            {VOUCHER_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {VOUCHER_LABEL[t]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+    <div>
+      <PageHeader
+        title="Vouchers"
+        description="Payments, receipts, contra and journal entries."
+        actions={
+          canCreate && (
+            <DropdownMenu
+              label="New voucher type"
+              width="w-60"
+              items={newItems}
+              trigger={(p) => (
+                <Button {...p} icon={Plus} iconRight={ChevronDown}>
+                  New voucher
+                </Button>
+              )}
+            />
+          )
+        }
+      />
+      <DocStatusTabs value={status} onChange={setStatus} rows={list.data ? filtered : undefined} />
       <ErrorBanner error={list.error} />
-      {list.isPending ? <p>Loading…</p> : <DataTable columns={columns} rows={list.data ?? []} rowKey={(v) => v.id} empty="No vouchers match." />}
+      <DataTable
+        label="Vouchers"
+        columns={columns}
+        rows={rows}
+        rowKey={(v) => v.id}
+        loading={list.isPending}
+        onRowClick={open}
+        pageSize={25}
+        toolbar={
+          <TableToolbar>
+            <SearchInput value={q} onChange={setQ} placeholder="Search number, narration or amount" label="Search vouchers" />
+            <Select aria-label="Type" wrapperClassName="flex-1 sm:w-44 sm:flex-none" value={type} onChange={(e) => setType(e.target.value as VoucherType | '')}>
+              <option value="">All types</option>
+              {VOUCHER_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {VOUCHER_LABEL[t]}
+                </option>
+              ))}
+            </Select>
+          </TableToolbar>
+        }
+        empty={
+          filtering
+            ? { icon: ReceiptText, title: 'No vouchers match', description: 'Try a different status, type or search.' }
+            : {
+                icon: ReceiptText,
+                title: 'No vouchers yet',
+                description: 'Record payments, receipts and journal entries here.',
+                action: canCreate && (
+                  <Button icon={Plus} onClick={() => setCreating('payment')}>
+                    New payment voucher
+                  </Button>
+                ),
+              }
+        }
+        mobileCard={(v) => (
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-medium text-slate-900">{v.narration}</p>
+              <p className="mt-0.5 truncate text-label text-slate-500 tabular-nums">
+                {v.docNo ?? 'Draft'} · {VOUCHER_LABEL[v.type]} · {formatDate(v.date)}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-1.5">
+              <Money paise={v.amountPaise} className="text-[15px] font-semibold text-slate-900" />
+              <StatusBadge status={v.status} size="sm" />
+            </div>
+          </div>
+        )}
+      />
       {creating && (
-        <Drawer title={`New ${VOUCHER_LABEL[creating].toLowerCase()} voucher`} onClose={() => setCreating(null)}>
+        <Drawer title={`New ${VOUCHER_LABEL[creating].toLowerCase()} voucher`} description={TYPE_HINT[creating]} width="lg" onClose={() => setCreating(null)}>
           <VoucherForm
             key={creating}
             type={creating}

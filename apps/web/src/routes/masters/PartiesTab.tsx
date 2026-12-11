@@ -1,60 +1,101 @@
 import { formatINR, PARTY_TYPES, type PartyType } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Contact, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
-import { DataTable, type Column } from '../../components/DataTable';
-import { Drawer } from '../../components/Drawer';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { StatusBadge } from '../../components/StatusBadge';
-import { Tabs } from '../../components/Tabs';
-import { btnPrimary, btnSmall } from '../../components/ui';
+import { Avatar, Button, DataTable, Drawer, SearchInput, SegmentedTabs, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
 import { PartyForm } from './PartyForm';
 import type { Party } from './types';
 
 const LABELS: Record<PartyType, string> = { client: 'Client', vendor: 'Vendor', contractor: 'Contractor', labour: 'Labour', partner: 'Partner' };
-const TABS = PARTY_TYPES.map((t) => ({ id: t, label: LABELS[t] }));
+const PLURAL: Record<PartyType, string> = { client: 'Clients', vendor: 'Vendors', contractor: 'Contractors', labour: 'Labour', partner: 'Partners' };
+const TABS = PARTY_TYPES.map((t) => ({ id: t, label: PLURAL[t] }));
 
 export function PartiesTab() {
   const qc = useQueryClient();
   const [type, setType] = useState<PartyType>('client');
   const [editing, setEditing] = useState<Party | 'new' | null>(null);
+  const [q, setQ] = useState('');
   const list = useQuery({ queryKey: ['parties', type], queryFn: () => api<Party[]>(`/api/parties?type=${type}`) });
 
   const setActive = useMutation({
     mutationFn: (p: Party) => api<Party>(`/api/parties/${p.id}`, { method: 'PATCH', body: { active: !p.active } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['parties'] }),
+    onSuccess: (_r, p) => {
+      toast.success(p.active ? `${p.name} deactivated` : `${p.name} activated`);
+      return qc.invalidateQueries({ queryKey: ['parties'] });
+    },
   });
 
+  const needle = q.trim().toLowerCase();
+  const rows = (list.data ?? []).filter((p) => !needle || [p.name, p.gstin, p.phone, p.trade].some((t) => t?.toLowerCase().includes(needle)));
+  const label = LABELS[type].toLowerCase();
+
   const columns: Column<Party>[] = [
-    { header: 'Name', cell: (p) => p.name },
-    { header: type === 'labour' ? 'Trade' : 'GSTIN', cell: (p) => (type === 'labour' ? (p.trade ?? '') : (p.gstin ?? '')) },
-    { header: 'Phone', cell: (p) => p.phone ?? '' },
+    {
+      header: 'Name',
+      cell: (p) => (
+        <div className="flex items-center gap-3">
+          <Avatar name={p.name} size="sm" />
+          <div className="min-w-0">
+            <p className="truncate font-medium text-slate-900">{p.name}</p>
+            {p.address && <p className="max-w-xs truncate text-label text-slate-500">{p.address}</p>}
+          </div>
+        </div>
+      ),
+    },
+    {
+      header: type === 'labour' ? 'Trade' : 'GSTIN',
+      cell: (p) =>
+        type === 'labour' ? (p.trade ?? <span className="text-slate-300">—</span>) : p.gstin ? <span className="tabular-nums tracking-wide">{p.gstin}</span> : <span className="text-slate-300">—</span>,
+    },
+    { header: 'Phone', cell: (p) => (p.phone ? <span className="tabular-nums">{p.phone}</span> : <span className="text-slate-300">—</span>) },
     ...(type === 'labour' ? [{ header: 'Daily rate', numeric: true, cell: (p: Party) => (p.dailyRatePaise == null ? '' : formatINR(p.dailyRatePaise)) }] : []),
     ...(type === 'partner' ? [{ header: 'Profit share', numeric: true, cell: (p: Party) => (p.profitShareBps == null ? '' : `${p.profitShareBps / 100}%`) }] : []),
     { header: 'Status', cell: (p) => <StatusBadge status={p.active ? 'active' : 'inactive'} /> },
     {
       header: 'Actions',
+      srOnlyHeader: true,
+      width: '1%',
       cell: (p) => (
-        <div className="flex gap-2">
-          <button className={btnSmall} onClick={() => setEditing(p)}>Edit</button>
-          <button className={btnSmall} disabled={setActive.isPending} onClick={() => setActive.mutate(p)}>
+        <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="secondary" onClick={() => setEditing(p)}>
+            Edit
+          </Button>
+          <Button size="sm" variant="ghost" disabled={setActive.isPending} onClick={() => setActive.mutate(p)}>
             {p.active ? 'Deactivate' : 'Activate'}
-          </button>
+          </Button>
         </div>
       ),
     },
   ];
 
   return (
-    <div className="space-y-3">
-      <Tabs label="Party type" tabs={TABS} value={type} onChange={setType} />
-      <div className="flex justify-end">
-        <button className={btnPrimary} onClick={() => setEditing('new')}>Add {LABELS[type].toLowerCase()}</button>
-      </div>
+    <div className="space-y-4">
+      <SegmentedTabs label="Party type" tabs={TABS} value={type} onChange={(t) => (setType(t), setQ(''))} />
       <ErrorBanner error={list.error ?? setActive.error} />
-      {list.isPending ? <p>Loading…</p> : <DataTable columns={columns} rows={list.data ?? []} rowKey={(p) => p.id} empty={`No ${LABELS[type].toLowerCase()} parties yet.`} />}
+      <DataTable
+        label={PLURAL[type]}
+        columns={columns}
+        rows={rows}
+        rowKey={(p) => p.id}
+        loading={list.isPending}
+        toolbar={
+          <TableToolbar className="justify-between">
+            <SearchInput value={q} onChange={setQ} placeholder={`Search ${PLURAL[type].toLowerCase()}`} label={`Search ${PLURAL[type].toLowerCase()}`} className="sm:max-w-sm" />
+            <Button icon={Plus} onClick={() => setEditing('new')}>
+              Add {label}
+            </Button>
+          </TableToolbar>
+        }
+        empty={{
+          icon: Contact,
+          title: q ? `No ${label} parties match` : `No ${label} parties yet`,
+          description: q ? 'Try a different search.' : undefined,
+        }}
+      />
       {editing && (
-        <Drawer title={editing === 'new' ? `New ${LABELS[type].toLowerCase()}` : `Edit ${editing.name}`} onClose={() => setEditing(null)}>
+        <Drawer title={editing === 'new' ? `New ${label}` : `Edit ${editing.name}`} onClose={() => setEditing(null)}>
           <PartyForm key={editing === 'new' ? `new-${type}` : editing.id} type={type} party={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />
         </Drawer>
       )}

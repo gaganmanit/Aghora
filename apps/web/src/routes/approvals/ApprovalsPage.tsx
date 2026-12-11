@@ -1,12 +1,13 @@
-import { formatINR } from '@aghora/shared';
+import { DOC_TYPES, formatINR, type DocType } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { ArrowUpRight, CircleCheckBig, Paperclip } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { AttachmentList } from '../../components/Attachments';
+import { DocIcon } from '../../components/DocIcon';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { StatusBadge } from '../../components/StatusBadge';
-import { btnSmall } from '../../components/ui';
+import { buttonClass, Card, EmptyState, formatDate, formatRupees, PageHeader, Skeleton, StatusBadge, Tabs } from '../../components/ui';
 import { inboxQuery, WorkflowActions, type InboxItem } from '../../components/WorkflowActions';
 import { byId, projectLabel, useProjects } from '../../masterData';
 import { DOC_API_PATH, DOC_DETAIL_ROUTE, DOC_LABEL, type Attachment } from '../../workflow';
@@ -18,60 +19,120 @@ function DocFiles({ item }: { item: InboxItem }) {
     queryFn: () => api<{ attachments: Attachment[] }>(`${DOC_API_PATH[item.docType]}/${item.id}`),
   });
   if (doc.error) return <ErrorBanner error={doc.error} />;
-  if (!doc.data) return <p>Loading files…</p>;
+  if (!doc.data) return <p className="text-sm text-slate-500">Loading files…</p>;
   return <AttachmentList files={doc.data.attachments} />;
 }
 
-function InboxCard({ item, project }: { item: InboxItem; project: string }) {
+function InboxRow({ item, project }: { item: InboxItem; project: string }) {
   const [showFiles, setShowFiles] = useState(false);
   const label = DOC_LABEL[item.docType];
   return (
-    <li className="space-y-3 rounded-lg border border-slate-300 bg-white p-4" aria-label={`${label} ${item.narration}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold">{label}</span>
-            <StatusBadge status={item.status} />
+    <li className="px-4 py-4 md:px-5" aria-label={`${label} ${item.narration}`}>
+      <div className="flex gap-3 md:gap-4">
+        <DocIcon type={item.docType} className="hidden sm:flex" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[15px] font-medium whitespace-pre-wrap text-slate-900">{item.narration}</p>
+              <p className="mt-0.5 text-label text-slate-500">
+                {label} · {formatDate(item.date)}
+                {project && ` · ${project}`}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-1.5">
+              <p className="text-base font-semibold text-slate-900 tabular-nums">{formatINR(item.amountPaise)}</p>
+              <StatusBadge status={item.status} size="sm" />
+            </div>
           </div>
-          <p className="text-sm text-slate-700">{item.date}</p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+            <div className="flex flex-wrap items-center gap-1">
+              <Link
+                to={DOC_DETAIL_ROUTE[item.docType]}
+                params={{ id: item.id }}
+                className={buttonClass({ variant: 'ghost', size: 'sm', className: '-ml-2.5 text-blue-700 hover:text-blue-800' })}
+              >
+                Open {label.toLowerCase()}
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              </Link>
+              <button
+                type="button"
+                className={buttonClass({ variant: 'ghost', size: 'sm' })}
+                aria-expanded={showFiles}
+                onClick={() => setShowFiles((s) => !s)}
+              >
+                <Paperclip className="size-3.5" aria-hidden="true" />
+                {showFiles ? 'Hide files' : 'Show files'}
+              </button>
+            </div>
+            <WorkflowActions docType={item.docType} doc={item} only={['verify', 'approve', 'reject']} awaitingMe />
+          </div>
+          {showFiles && (
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <DocFiles item={item} />
+            </div>
+          )}
         </div>
-        <p className="text-xl font-bold tabular-nums">{formatINR(item.amountPaise)}</p>
       </div>
-      <p className="whitespace-pre-wrap">{item.narration}</p>
-      {project && <p className="text-sm text-slate-700">Project: {project}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Link to={DOC_DETAIL_ROUTE[item.docType]} params={{ id: item.id }} className={`${btnSmall} inline-flex items-center`}>
-          Open {label.toLowerCase()}
-        </Link>
-        <button type="button" className={btnSmall} aria-expanded={showFiles} onClick={() => setShowFiles((s) => !s)}>
-          {showFiles ? 'Hide files' : 'Show files'}
-        </button>
-      </div>
-      {showFiles && <DocFiles item={item} />}
-      <WorkflowActions docType={item.docType} doc={item} only={['verify', 'approve', 'reject']} awaitingMe />
     </li>
   );
 }
+
+const TYPE_TAB: Record<DocType, string> = { voucher: 'Vouchers', purchase_bill: 'Bills', sales_invoice: 'Invoices', wage_sheet: 'Wage sheets' };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */
 export function ApprovalsPage() {
   const inbox = useQuery(inboxQuery);
   const projects = byId(useProjects().data);
   const projectName = (id: string | null) => (id && projects.get(id) ? projectLabel(projects.get(id)!) : '');
+  const [type, setType] = useState<DocType | ''>('');
+  const items = inbox.data ?? [];
+  const shown = items.filter((i) => !type || i.docType === type);
+  const total = items.reduce((s, i) => s + i.amountPaise, 0);
+
+  const tabs = [
+    { id: '' as const, label: 'All', count: items.length },
+    ...DOC_TYPES.filter((t) => items.some((i) => i.docType === t)).map((t) => ({ id: t, label: TYPE_TAB[t], count: items.filter((i) => i.docType === t).length })),
+  ];
+
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Approvals</h1>
+    <div>
+      <PageHeader
+        title="Approvals"
+        description={
+          inbox.data && items.length > 0
+            ? `${items.length} document${items.length === 1 ? '' : 's'} worth ${formatRupees(total)} waiting for you, oldest first.`
+            : 'Documents waiting for your verification or approval.'
+        }
+      />
       <ErrorBanner error={inbox.error} />
       {inbox.isPending ? (
-        <p>Loading…</p>
-      ) : (inbox.data ?? []).length === 0 ? (
-        <p className="rounded-lg border border-dashed border-slate-400 p-6 text-center text-slate-700">Nothing is waiting for you.</p>
+        <Card flush>
+          <ul className="divide-y divide-slate-100">
+            {[0, 1, 2].map((i) => (
+              <li key={i} className="flex gap-4 px-5 py-5">
+                <Skeleton className="size-9 rounded-lg" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-1/3" />
+                  <Skeleton className="h-3 w-1/4" />
+                </div>
+                <Skeleton className="h-5 w-24" />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : items.length === 0 ? (
+        <EmptyState bordered icon={CircleCheckBig} title="You're all caught up" description="Nothing is waiting for you." />
       ) : (
-        <ul className="grid gap-3 lg:grid-cols-2">
-          {inbox.data!.map((item) => (
-            <InboxCard key={`${item.docType}:${item.id}`} item={item} project={projectName(item.projectId)} />
-          ))}
-        </ul>
+        <>
+          {tabs.length > 2 && <Tabs label="Document type" tabs={tabs as never} value={type} onChange={setType} className="mb-4" />}
+          <Card flush>
+            <ul className="divide-y divide-slate-100">
+              {shown.map((item) => (
+                <InboxRow key={`${item.docType}:${item.id}`} item={item} project={projectName(item.projectId)} />
+              ))}
+            </ul>
+          </Card>
+        </>
       )}
     </div>
   );

@@ -5,6 +5,7 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import type { Party } from '../masters/types';
 import { LabourTabs } from './LabourTabs';
+import { PageHeader } from '../../components/ui/PageHeader';
 import type { LabourBalance } from './types';
 
 /** What the company owes each labourer: wages posted, paid, advances, balance. Office roles only. */
@@ -28,10 +29,9 @@ export function BalancesPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Labour</h1>
-      <LabourTabs />
+      <PageHeader title="Labour" description="What each labourer has earned, been paid and is owed." tabs={<LabourTabs className="mb-0" />} flush />
       <ErrorBanner error={labourers.error} />
-      {labourers.isPending ? <p>Loading…</p> : <DataTable columns={columns} rows={rows} rowKey={(r) => r.party.id} empty="No labourers yet." />}
+      <DataTable columns={columns} rows={rows} rowKey={(r) => r.party.id} loading={labourers.isPending} empty="No labourers yet." />
     </div>
   );
 }

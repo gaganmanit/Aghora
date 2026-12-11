@@ -5,13 +5,30 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { api } from '../api';
-import { DataTable, type Column } from '../components/DataTable';
-import { Drawer } from '../components/Drawer';
+import { Ellipsis, FolderKanban, KeyRound, Plus, Power, ShieldCheck, Users as UsersIcon } from 'lucide-react';
 import { ErrorBanner } from '../components/ErrorBanner';
-import { FormField } from '../components/FormField';
-import { StatusBadge } from '../components/StatusBadge';
-import { btnPrimary, btnSmall, inputClass } from '../components/ui';
+import {
+  Avatar,
+  Badge,
+  Button,
+  DataTable,
+  Drawer,
+  DropdownMenu,
+  Field as FormField,
+  Input,
+  PageHeader,
+  SearchInput,
+  Select,
+  StatusBadge,
+  TableToolbar,
+  toast,
+  type BadgeTone,
+  type Column,
+} from '../components/ui';
 import type { Project } from './masters/types';
+
+const ROLE_TONE: Record<UserRow['role'], BadgeTone> = { owner: 'violet', manager: 'blue', accountant: 'green', supervisor: 'amber' };
+const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 interface UserRow {
   id: string;
@@ -55,25 +72,27 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
     <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="space-y-4">
       <ErrorBanner error={save.error} setError={setError as never} />
       <FormField label="Name" error={errors.name?.message}>
-        <input className={inputClass} {...register('name')} />
+        <Input aria-invalid={!!errors.name} {...register('name')} />
       </FormField>
       <FormField label="Phone (login)" error={errors.phone?.message}>
-        <input className={inputClass} inputMode="tel" {...register('phone')} />
+        <Input inputMode="tel" aria-invalid={!!errors.phone} {...register('phone')} />
       </FormField>
       <FormField label="Email (optional)" error={errors.email?.message}>
-        <input className={inputClass} type="email" {...register('email')} />
+        <Input type="email" aria-invalid={!!errors.email} {...register('email')} />
       </FormField>
       <FormField label="Role" error={errors.role?.message}>
-        <select className={inputClass} {...register('role')}>
+        <Select {...register('role')}>
           {ROLES.map((r) => (
-            <option key={r} value={r}>{r[0]!.toUpperCase() + r.slice(1)}</option>
+            <option key={r} value={r}>{cap(r)}</option>
           ))}
-        </select>
+        </Select>
       </FormField>
       <FormField label="Password" hint="At least 8 characters" error={errors.password?.message}>
-        <input className={inputClass} type="password" autoComplete="new-password" {...register('password')} />
+        <Input type="password" autoComplete="new-password" aria-invalid={!!errors.password} {...register('password')} />
       </FormField>
-      <button type="submit" className={btnPrimary} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Create user'}</button>
+      <div className="pt-2">
+        <Button type="submit" loading={save.isPending}>{save.isPending ? 'Saving…' : 'Create user'}</Button>
+      </div>
     </form>
   );
 }
@@ -98,14 +117,19 @@ function ProjectsForm({ user, projects, onDone }: { user: UserRow; projects: Pro
   return (
     <div className="space-y-3">
       <ErrorBanner error={save.error} />
-      {projects.length === 0 && <p>No projects yet.</p>}
-      {projects.map((p) => (
-        <label key={p.id} className="flex min-h-11 items-center gap-3">
-          <input type="checkbox" className="size-5" checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
-          {p.code} {p.name}
-        </label>
-      ))}
-      <button className={btnPrimary} disabled={save.isPending} onClick={() => save.mutate()}>Save projects</button>
+      <p className="text-sm text-slate-500">A site supervisor sees and marks attendance only on the projects ticked here.</p>
+      {projects.length === 0 && <p className="text-sm text-slate-500">No projects yet.</p>}
+      <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+        {projects.map((p) => (
+          <label key={p.id} className="flex min-h-12 cursor-pointer items-center gap-3 px-3.5 hover:bg-slate-50">
+            <input type="checkbox" className="size-4" checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
+            <span className="text-sm">
+              <span className="font-medium text-slate-900">{p.code}</span> <span className="text-slate-600">{p.name}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <Button loading={save.isPending} onClick={() => save.mutate()}>Save projects</Button>
     </div>
   );
 }
@@ -113,54 +137,114 @@ function ProjectsForm({ user, projects, onDone }: { user: UserRow; projects: Pro
 export function UsersPage() {
   const qc = useQueryClient();
   const [panel, setPanel] = useState<'new' | UserRow | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [q, setQ] = useState('');
   const users = useQuery({ queryKey: ['users'], queryFn: () => api<UserRow[]>('/api/users') });
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('/api/projects') });
 
   const setActive = useMutation({
     mutationFn: (u: UserRow) => api(`/api/users/${u.id}`, { method: 'PATCH', body: { active: !u.active } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
+    onSuccess: (_r, u) => {
+      toast.success(u.active ? `${u.name} deactivated` : `${u.name} activated`);
+      return qc.invalidateQueries({ queryKey: ['users'] });
+    },
   });
   const revoke = useMutation({
     mutationFn: (u: UserRow) => api<{ revoked: number }>(`/api/users/${u.id}/sessions/revoke`, { method: 'POST' }),
-    onSuccess: (r, u) => setNotice(`Signed ${u.name} out of ${r.revoked} session${r.revoked === 1 ? '' : 's'}.`),
+    onSuccess: (r, u) => toast.success('Sessions revoked', `Signed ${u.name} out of ${r.revoked} session${r.revoked === 1 ? '' : 's'}.`),
+  });
+
+  const rows = (users.data ?? []).filter((u) => {
+    const n = q.trim().toLowerCase();
+    return !n || [u.name, u.phone, u.email, u.ssoUsername, u.role].some((t) => t?.toLowerCase().includes(n));
   });
 
   const columns: Column<UserRow>[] = [
-    { header: 'Name', cell: (u) => u.name },
-    { header: 'Phone', cell: (u) => u.phone ?? (u.ssoUsername ? `urjaai SSO (${u.ssoUsername})` : '') },
-    { header: 'Role', cell: (u) => <span className="capitalize">{u.role}</span> },
-    { header: 'Projects', numeric: true, cell: (u) => (u.role === 'supervisor' ? u.projectIds.length : 'All') },
+    {
+      header: 'Name',
+      cell: (u) => (
+        <div className="flex items-center gap-3">
+          <Avatar name={u.name} size="sm" />
+          <div className="min-w-0">
+            <p className="truncate font-medium text-slate-900">{u.name}</p>
+            {u.email && <p className="truncate text-label text-slate-500">{u.email}</p>}
+          </div>
+        </div>
+      ),
+    },
+    {
+      header: 'Phone',
+      cell: (u) =>
+        u.phone ?? (u.ssoUsername ? (
+          <span className="inline-flex items-center gap-1.5 text-slate-600">
+            <ShieldCheck className="size-3.5 text-blue-600" aria-hidden="true" />
+            urjaai SSO ({u.ssoUsername})
+          </span>
+        ) : (
+          ''
+        )),
+      className: 'tabular-nums',
+    },
+    { header: 'Role', cell: (u) => <Badge tone={ROLE_TONE[u.role]}>{cap(u.role)}</Badge> },
+    {
+      header: 'Projects',
+      cell: (u) => (u.role === 'supervisor' ? <span className="tabular-nums">{u.projectIds.length}</span> : <span className="text-slate-500">All</span>),
+    },
     { header: 'Status', cell: (u) => <StatusBadge status={u.active ? 'active' : 'inactive'} /> },
     {
       header: 'Actions',
+      srOnlyHeader: true,
+      width: '1%',
       cell: (u) => (
-        <div className="flex gap-2">
-          {u.role === 'supervisor' && <button className={btnSmall} onClick={() => setPanel(u)}>Projects</button>}
-          <button className={btnSmall} onClick={() => setActive.mutate(u)}>{u.active ? 'Deactivate' : 'Activate'}</button>
-          <button className={btnSmall} onClick={() => revoke.mutate(u)}>Revoke sessions</button>
-        </div>
+        <DropdownMenu
+          label={`Actions for ${u.name}`}
+          width="w-52"
+          items={[
+            ...(u.role === 'supervisor' ? [{ label: 'Assign projects', icon: FolderKanban, onSelect: () => setPanel(u) }] : []),
+            { label: 'Revoke sessions', icon: KeyRound, onSelect: () => revoke.mutate(u) },
+            { type: 'separator' as const },
+            { label: u.active ? 'Deactivate' : 'Activate', icon: Power, danger: u.active, onSelect: () => setActive.mutate(u) },
+          ]}
+          trigger={(p) => (
+            <button {...p} type="button" aria-label={`Actions for ${u.name}`} className="flex size-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 aria-expanded:bg-slate-100">
+              <Ellipsis className="size-[18px]" aria-hidden="true" />
+            </button>
+          )}
+        />
       ),
     },
   ];
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Users</h1>
-        <button className={btnPrimary} onClick={() => setPanel('new')}>Add user</button>
+    <div>
+      <PageHeader
+        title="Users"
+        description="People who can sign in, their role and the sites they work on."
+        actions={<Button icon={Plus} onClick={() => setPanel('new')}>Add user</Button>}
+      />
+      <div className="mb-4">
+        <ErrorBanner error={users.error ?? setActive.error ?? revoke.error} />
       </div>
-      <ErrorBanner error={users.error ?? setActive.error ?? revoke.error} />
-      {notice && <p role="status" className="rounded-lg bg-green-50 p-3 text-green-900">{notice}</p>}
-      {users.isPending ? <p>Loading…</p> : <DataTable columns={columns} rows={users.data ?? []} rowKey={(u) => u.id} empty="No users." />}
+      <DataTable
+        label="Users"
+        columns={columns}
+        rows={rows}
+        rowKey={(u) => u.id}
+        loading={users.isPending}
+        toolbar={
+          <TableToolbar>
+            <SearchInput value={q} onChange={setQ} placeholder="Search name, phone, email or role" label="Search users" className="sm:max-w-sm" />
+          </TableToolbar>
+        }
+        empty={{ icon: UsersIcon, title: q ? 'No users match' : 'No users', description: q ? 'Try a different search.' : undefined }}
+      />
       {panel === 'new' && (
-        <Drawer title="New user" onClose={() => setPanel(null)}>
-          <CreateUserForm onDone={() => setPanel(null)} />
+        <Drawer title="New user" description="They sign in with their phone number and this password." onClose={() => setPanel(null)}>
+          <CreateUserForm onDone={() => { setPanel(null); toast.success('User created'); }} />
         </Drawer>
       )}
       {panel && panel !== 'new' && (
         <Drawer title={`Projects for ${panel.name}`} onClose={() => setPanel(null)}>
-          <ProjectsForm user={panel} projects={projects.data ?? []} onDone={() => setPanel(null)} />
+          <ProjectsForm user={panel} projects={projects.data ?? []} onDone={() => { setPanel(null); toast.success('Projects saved'); }} />
         </Drawer>
       )}
     </div>

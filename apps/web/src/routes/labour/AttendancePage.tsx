@@ -10,6 +10,7 @@ import { projectLabel, useProjects } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
 import type { Party } from '../masters/types';
 import { LabourTabs } from './LabourTabs';
+import { PageHeader } from '../../components/ui/PageHeader';
 import type { AttendanceGrid, MarkResult } from './types';
 
 const LAST_PROJECT_KEY = 'aghora.attendance.project';
@@ -148,8 +149,7 @@ export function AttendancePage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Labour</h1>
-      <LabourTabs />
+      <PageHeader title="Labour" description="Daily attendance by site. Overtime in half hours." tabs={<LabourTabs className="mb-0" />} flush />
 
       <div className="grid gap-3 sm:max-w-xl">
         <label className="block">
