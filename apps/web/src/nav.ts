@@ -1,21 +1,69 @@
 import { can, type Role } from '@aghora/shared';
+import type { LucideIcon } from 'lucide-react';
+import {
+  ChartColumn,
+  ClipboardCheck,
+  Database,
+  FileText,
+  HardHat,
+  LayoutDashboard,
+  ReceiptIndianRupee,
+  ReceiptText,
+  Settings,
+  Users,
+} from 'lucide-react';
+
+export type NavGroup = 'Overview' | 'Accounting' | 'Site' | 'Setup';
 
 export interface NavItem {
   label: string;
   path: string;
   allowed: (role: Role) => boolean;
+  group: NavGroup;
+  icon: LucideIcon;
 }
 
 export const NAV_ITEMS: readonly NavItem[] = [
-  { label: 'Approvals', path: '/approvals', allowed: (r) => r === 'owner' || r === 'manager' || r === 'accountant' },
-  { label: 'Vouchers', path: '/vouchers', allowed: (r) => can(r, 'vouchers.create') || can(r, 'reports.view') },
-  { label: 'Bills', path: '/bills', allowed: (r) => can(r, 'bills.create') || can(r, 'reports.view') },
-  { label: 'Invoices', path: '/invoices', allowed: (r) => can(r, 'bills.create') || can(r, 'reports.view') },
-  { label: 'Labour', path: '/labour', allowed: (r) => can(r, 'attendance.mark') || can(r, 'wages.create') },
-  { label: 'Reports', path: '/reports', allowed: (r) => can(r, 'reports.view') },
-  { label: 'Masters', path: '/masters', allowed: (r) => can(r, 'masters.write') },
-  { label: 'Users', path: '/users', allowed: (r) => can(r, 'users.manage') },
-  { label: 'Settings', path: '/settings', allowed: (r) => can(r, 'settings.write') },
+  { label: 'Approvals', path: '/approvals', group: 'Overview', icon: ClipboardCheck, allowed: (r) => r === 'owner' || r === 'manager' || r === 'accountant' },
+  { label: 'Vouchers', path: '/vouchers', group: 'Accounting', icon: ReceiptText, allowed: (r) => can(r, 'vouchers.create') || can(r, 'reports.view') },
+  { label: 'Bills', path: '/bills', group: 'Accounting', icon: ReceiptIndianRupee, allowed: (r) => can(r, 'bills.create') || can(r, 'reports.view') },
+  { label: 'Invoices', path: '/invoices', group: 'Accounting', icon: FileText, allowed: (r) => can(r, 'bills.create') || can(r, 'reports.view') },
+  { label: 'Labour', path: '/labour', group: 'Site', icon: HardHat, allowed: (r) => can(r, 'attendance.mark') || can(r, 'wages.create') },
+  { label: 'Reports', path: '/reports', group: 'Accounting', icon: ChartColumn, allowed: (r) => can(r, 'reports.view') },
+  { label: 'Masters', path: '/masters', group: 'Setup', icon: Database, allowed: (r) => can(r, 'masters.write') },
+  { label: 'Users', path: '/users', group: 'Setup', icon: Users, allowed: (r) => can(r, 'users.manage') },
+  { label: 'Settings', path: '/settings', group: 'Setup', icon: Settings, allowed: (r) => can(r, 'settings.write') },
 ];
 
 export const visibleNav = (role: Role): NavItem[] => NAV_ITEMS.filter((i) => i.allowed(role));
+
+/** Home for everyone; not part of NAV_ITEMS (it has no role guard). */
+export const DASHBOARD_ITEM: NavItem = { label: 'Dashboard', path: '/', group: 'Overview', icon: LayoutDashboard, allowed: () => true };
+
+export const NAV_GROUPS: readonly NavGroup[] = ['Overview', 'Accounting', 'Site', 'Setup'];
+
+/** Dashboard plus the role's sections, grouped in sidebar order. */
+export function groupedNav(role: Role): { group: NavGroup; items: NavItem[] }[] {
+  const items = [DASHBOARD_ITEM, ...visibleNav(role)];
+  return NAV_GROUPS.map((group) => ({ group, items: items.filter((i) => i.group === group) })).filter((g) => g.items.length > 0);
+}
+
+/** The phone tab bar's first slots per role (the rest go under "More"). */
+const MOBILE_PRIORITY: Record<Role, string[]> = {
+  owner: ['/', '/approvals', '/vouchers', '/labour'],
+  manager: ['/', '/approvals', '/vouchers', '/labour'],
+  accountant: ['/', '/vouchers', '/bills', '/invoices'],
+  supervisor: ['/', '/labour'],
+};
+
+export function mobileNav(role: Role): { tabs: NavItem[]; more: NavItem[] } {
+  const all = [DASHBOARD_ITEM, ...visibleNav(role)];
+  const tabs = MOBILE_PRIORITY[role].map((p) => all.find((i) => i.path === p)).filter((i): i is NavItem => !!i).slice(0, 4);
+  return { tabs, more: all.filter((i) => !tabs.includes(i)) };
+}
+
+/** The nav item a path belongs to ("/vouchers/123" → Vouchers). */
+export function navItemFor(pathname: string): NavItem | undefined {
+  if (pathname === '/') return DASHBOARD_ITEM;
+  return NAV_ITEMS.find((i) => pathname === i.path || pathname.startsWith(`${i.path}/`));
+}

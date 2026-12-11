@@ -218,7 +218,10 @@ describe('Voucher detail', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.getByText(/· Asha \(accountant\)/)).toBeTruthy();
     expect(screen.getByText('Asha (accountant)')).toBeTruthy();
-    expect(inbox).not.toHaveBeenCalled();
+    // The app shell asks the inbox for its nav badge, but the inbox lists nothing here: Verify
+    // comes from the voucher's creator role, not from an inbox lookup.
+    await waitFor(() => expect(inbox).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Verify' })).toBeTruthy();
   });
 
   it('uploads a file with docType and docId before the file part', async () => {
