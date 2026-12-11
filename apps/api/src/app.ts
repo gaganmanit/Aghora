@@ -17,6 +17,7 @@ import { fileRoutes } from './files/routes.js';
 import { billRoutes } from './bills/routes.js';
 import { labourRoutes } from './labour/routes.js';
 import { reportRoutes } from './reports/routes.js';
+import { dashboardRoutes } from './dashboard/routes.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -45,6 +46,7 @@ export async function buildApp(opts: { db: Db; config: Config }): Promise<Fastif
   await app.register(billRoutes);
   await app.register(labourRoutes);
   await app.register(reportRoutes);
+  await app.register(dashboardRoutes);
   await app.register(approvalRoutes);
   await app.register(fileRoutes, {});
 
