@@ -9,13 +9,15 @@ export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export interface AccessClaims {
   sub: string;
   role: Role;
+  /** The session (refresh-token family) this access token was issued for. */
+  sid: string;
 }
 
 const key = (secret: string) => new TextEncoder().encode(secret);
 
-/** HS256 JWT carrying `{ sub, role }`, valid for 15 minutes. */
+/** HS256 JWT carrying `{ sub, role, sid }`, valid for 15 minutes. */
 export async function signAccessToken(secret: string, claims: AccessClaims): Promise<string> {
-  return new SignJWT({ role: claims.role })
+  return new SignJWT({ role: claims.role, sid: claims.sid })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(claims.sub)
     .setIssuedAt()
@@ -28,7 +30,9 @@ export async function verifyAccessToken(secret: string, token: string): Promise<
   try {
     const { payload } = await jwtVerify(token, key(secret), { algorithms: ['HS256'] });
     if (typeof payload.sub !== 'string' || typeof payload.role !== 'string') return null;
-    return { sub: payload.sub, role: payload.role as Role };
+    // Tokens issued before `sid` existed are rejected, so the client refreshes and gets a new one.
+    if (typeof payload.sid !== 'string') return null;
+    return { sub: payload.sub, role: payload.role as Role, sid: payload.sid };
   } catch {
     return null;
   }

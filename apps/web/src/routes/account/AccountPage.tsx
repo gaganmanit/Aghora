@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, getTokens } from '../../api';
+import { api } from '../../api';
 import { ME_KEY, useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { FormField } from '../../components/FormField';
@@ -28,8 +28,8 @@ function PasswordCard() {
     mutationFn: () =>
       api('/api/auth/password', {
         method: 'POST',
-        // The refresh token tells the server which session to keep signed in.
-        body: { currentPassword: current, newPassword: next, refreshToken: getTokens()?.refreshToken ?? '' },
+        // The server keeps the session the access token belongs to and signs the others out.
+        body: { currentPassword: current, newPassword: next },
       }),
     onSuccess: () => {
       setCurrent('');
@@ -68,7 +68,7 @@ function PasswordCard() {
       <ErrorBanner error={change.error} />
       {done && (
         <p role="status" className="rounded-lg border border-green-300 bg-green-50 p-3 text-green-900">
-          Password changed. You were signed out on your other devices.
+          Password changed. Your other devices will be signed out within 15 minutes.
         </p>
       )}
       <button type="submit" className={btnPrimary} disabled={change.isPending}>

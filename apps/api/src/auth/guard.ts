@@ -13,6 +13,11 @@ export interface AuthUser {
   projectIds: string[];
 }
 
+/** The signed-in caller: the user plus the session their access token was issued for. */
+export interface RequestUser extends AuthUser {
+  sessionId: string;
+}
+
 type PreHandler = (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
 
 const unauthenticated = () => new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
@@ -32,7 +37,7 @@ export async function projectIdsOf(db: DbOrTx, userId: string): Promise<string[]
  * deactivated user or a role change takes effect immediately.
  */
 export function registerGuard(app: FastifyInstance): void {
-  app.decorateRequest('user', null as unknown as AuthUser);
+  app.decorateRequest('user', null as unknown as RequestUser);
   app.decorate('authenticate', async (req: FastifyRequest) => {
     const header = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) throw unauthenticated();
@@ -43,7 +48,7 @@ export function registerGuard(app: FastifyInstance): void {
       .from(users)
       .where(eq(users.id, claims.sub));
     if (!user?.active) throw unauthenticated();
-    req.user = { id: user.id, role: user.role, projectIds: await projectIdsOf(app.db, user.id) };
+    req.user = { id: user.id, role: user.role, sessionId: claims.sid, projectIds: await projectIdsOf(app.db, user.id) };
   });
 }
 
@@ -76,6 +81,6 @@ declare module 'fastify' {
   }
   interface FastifyRequest {
     /** Set by `app.authenticate`; only present on routes that use it. */
-    user: AuthUser;
+    user: RequestUser;
   }
 }

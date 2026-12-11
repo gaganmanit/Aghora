@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { setTokens } from '../../api';
+import { getTokens, setTokens } from '../../api';
 import { user } from '../../test-fixtures';
 import { renderApp } from '../../test-utils';
 
@@ -36,7 +36,7 @@ describe('My account', () => {
     expect(posted).toBe(false);
   });
 
-  it('changes the password, sending the refresh token, and shows API errors', async () => {
+  it('changes the password and shows API errors', async () => {
     serveMe('manager');
     const bodies: unknown[] = [];
     server.use(
@@ -61,7 +61,35 @@ describe('My account', () => {
     await userEvent.clear(screen.getByLabelText('Confirm new password'));
     await fill();
     expect(await screen.findByText(/Password changed/)).toBeTruthy();
-    expect(bodies[1]).toEqual({ currentPassword: 'old-password-1', newPassword: 'new-password-2', refreshToken: 'refresh-1' });
+    expect(screen.getByText(/within 15 minutes/)).toBeTruthy();
+    expect(bodies[1]).toEqual({ currentPassword: 'old-password-1', newPassword: 'new-password-2' });
+  });
+
+  it('refreshes an expired access token, retries the password change and stays signed in', async () => {
+    serveMe('manager');
+    const auth: Array<string | null> = [];
+    let refreshes = 0;
+    server.use(
+      http.post('/api/auth/password', ({ request }) => {
+        auth.push(request.headers.get('authorization'));
+        return auth.length === 1
+          ? HttpResponse.json({ code: 'UNAUTHENTICATED', message: 'Sign in required' }, { status: 401 })
+          : HttpResponse.json({ revoked: 1 });
+      }),
+      http.post('/api/auth/refresh', () => {
+        refreshes++;
+        return HttpResponse.json({ accessToken: 'fresh', refreshToken: 'refresh-2' });
+      }),
+    );
+    renderApp('/account');
+    await userEvent.type(await screen.findByLabelText('Current password'), 'old-password-1');
+    await userEvent.type(screen.getByLabelText('New password'), 'new-password-2');
+    await userEvent.type(screen.getByLabelText('Confirm new password'), 'new-password-2');
+    await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    expect(await screen.findByText(/Password changed/)).toBeTruthy();
+    expect(refreshes).toBe(1);
+    expect(auth).toEqual(['Bearer t', 'Bearer fresh']);
+    expect(getTokens()).toEqual({ accessToken: 'fresh', refreshToken: 'refresh-2' });
   });
 
   it('turns on two-step sign-in: setup, then enable with code and password', async () => {

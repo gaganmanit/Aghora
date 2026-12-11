@@ -14,8 +14,8 @@ import { DomainError } from './errors.js';
 
 const USAGE = `Usage:
   create-owner <phone> <name>   add an owner (asks for the password)
-  reset-password <phone>        set a new password (asks for it); signs the user out, and any open screen stops working within 15 minutes
-  reset-totp <phone>            turn off the authenticator code (lost phone); signs the user out, and any open screen stops working within 15 minutes
+  reset-password <phone>        set a new password (asks for it); signs the user out, and any already-open screen stops working within 15 minutes
+  reset-totp <phone>            turn off the authenticator code (lost phone); signs the user out, and any already-open screen stops working within 15 minutes
   revoke-all-sessions           sign every user out (after changing JWT_SECRET, or a suspected break-in)
 
 The password is read from AGHORA_PASSWORD if set, otherwise asked for.`;

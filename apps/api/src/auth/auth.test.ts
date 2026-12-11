@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { decodeJwt } from 'jose';
+import { decodeJwt, SignJWT } from 'jose';
 import * as OTPAuth from 'otpauth';
 import type { FastifyInstance } from 'fastify';
 import { testApp } from '../test/helpers.js';
@@ -12,7 +12,7 @@ import type { Db } from '../db/client.js';
 import { DomainError } from '../errors.js';
 import { hashPassword } from './password.js';
 import { assertProjectAccess } from './guard.js';
-import { LoginRateLimiter } from './routes.js';
+import { LoginRateLimiter } from './rate-limit.js';
 
 const OWNER = { phone: '9800000001', password: 'owner-pass-1' };
 const GENERIC = { code: 'INVALID_CREDENTIALS', message: 'Invalid phone or password' };
@@ -323,10 +323,10 @@ describe('POST /api/auth/password', () => {
   const USER = { phone: '9800000080', password: 'old-password-1' };
   const NEW = 'new-password-2';
 
-  it('rejects a wrong current password, a weak new one and a foreign refresh token', async () => {
+  it('rejects a wrong current password, a weak new one and a token whose session was revoked', async () => {
     await addUser(USER.phone, 'manager', USER.password);
     const a = (await login(USER)).json();
-    const other = (await login(OWNER)).json();
+    const dead = (await login(USER)).json();
     const send = (payload: Record<string, unknown>) =>
       app.inject({
         method: 'POST',
@@ -334,13 +334,21 @@ describe('POST /api/auth/password', () => {
         headers: { authorization: `Bearer ${a.accessToken}` },
         payload,
       });
-    const wrong = await send({ currentPassword: 'nope-nope', newPassword: NEW, refreshToken: a.refreshToken });
+    const wrong = await send({ currentPassword: 'nope-nope', newPassword: NEW});
     expect(wrong.statusCode).toBe(401);
     expect(wrong.json().code).toBe('INVALID_CREDENTIALS');
-    const weak = await send({ currentPassword: USER.password, newPassword: 'short', refreshToken: a.refreshToken });
+    const weak = await send({ currentPassword: USER.password, newPassword: 'short'});
     expect(weak.statusCode).toBe(400);
-    const foreign = await send({ currentPassword: USER.password, newPassword: NEW, refreshToken: other.refreshToken });
-    expect(foreign.statusCode).toBe(401);
+    // A token whose session was revoked (e.g. by a password change elsewhere) is not accepted as "current".
+    await app.inject({ method: 'POST', url: '/api/auth/logout', payload: { refreshToken: dead.refreshToken } });
+    const revoked = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: { authorization: `Bearer ${dead.accessToken}` },
+      payload: { currentPassword: USER.password, newPassword: NEW },
+    });
+    expect(revoked.statusCode).toBe(401);
+    expect(revoked.json().code).toBe('SESSION_REVOKED');
     expect((await login(USER)).statusCode).toBe(200); // unchanged
     const anon = await app.inject({ method: 'POST', url: '/api/auth/password', payload: {} });
     expect(anon.statusCode).toBe(401);
@@ -355,7 +363,7 @@ describe('POST /api/auth/password', () => {
       method: 'POST',
       url: '/api/auth/password',
       headers: { authorization: `Bearer ${a.accessToken}` },
-      payload: { currentPassword: USER.password, newPassword: NEW, refreshToken: a.refreshToken },
+      payload: { currentPassword: USER.password, newPassword: NEW},
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ revoked: 1 });
@@ -393,6 +401,36 @@ describe('assertProjectAccess', () => {
   it('does not limit other roles', () => {
     for (const role of ['owner', 'manager', 'accountant'] as const) {
       expect(() => assertProjectAccess({ id: 'u', role, projectIds: [] }, p2)).not.toThrow();
+    }
+  });
+
+  it('rejects an access token without a session id, and carries sid through login and refresh', async () => {
+    const u = await addUser('9800000082', 'manager', 'old-password-1');
+    const a = (await login({ phone: '9800000082', password: 'old-password-1' })).json();
+    expect(decodeJwt(a.accessToken).sid).toBe(a.refreshToken.split('.')[0]);
+    const r = (await refresh(a.refreshToken)).json();
+    expect(decodeJwt(r.accessToken).sid).toBe(a.refreshToken.split('.')[0]);
+    const old = await new SignJWT({ role: 'manager' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject(u.id)
+      .setExpirationTime('10m')
+      .sign(new TextEncoder().encode(app.config.JWT_SECRET));
+    const res = await app.inject({ method: 'GET', url: '/api/me', headers: { authorization: `Bearer ${old}` } });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().code).toBe('UNAUTHENTICATED');
+  });
+
+  it('does not use up password attempts on state errors such as TOTP_NOT_ENABLED', async () => {
+    await addUser('9800000083', 'manager', 'old-password-1');
+    const a = (await login({ phone: '9800000083', password: 'old-password-1' })).json();
+    for (let i = 0; i < 12; i++) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/auth/totp/disable',
+        headers: { authorization: `Bearer ${a.accessToken}` },
+        payload: { code: '123456', password: 'old-password-1' },
+      });
+      expect(res.json().code).toBe('TOTP_NOT_ENABLED');
     }
   });
 });
