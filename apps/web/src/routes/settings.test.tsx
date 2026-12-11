@@ -31,13 +31,15 @@ describe('Settings: company address', () => {
     renderWithQuery(<SettingsPage />);
     const field = await screen.findByLabelText('Company address');
     expect(field.tagName).toBe('TEXTAREA');
-    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    expect(headings.slice(0, 2)).toEqual(['Company name', 'Company address']);
+    // It sits in the Company card with the other company fields.
+    const company = screen.getByRole('region', { name: 'Company' });
+    expect(within(company).getByLabelText('Company name')).toBeTruthy();
+    expect(within(company).getByLabelText('Company address')).toBe(field);
+    expect(screen.getAllByRole('heading', { level: 2 })[0]!.textContent).toBe('Company');
 
     await userEvent.type(field, '  Plot 7, Shivaji Nagar{enter}Bhopal 462016 ');
-    const section = field.closest('section')!;
-    await userEvent.click(within(section).getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(put).toEqual({ value: 'Plot 7, Shivaji Nagar\nBhopal 462016' }));
-    expect(await within(section).findByRole('status')).toBeTruthy();
+    expect((await screen.findByRole('status')).textContent).toContain('Saved');
   });
 });
