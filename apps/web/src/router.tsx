@@ -20,6 +20,8 @@ import { WageSheetDetailPage } from './routes/labour/WageSheetDetailPage';
 import { WageSheetsPage } from './routes/labour/WageSheetsPage';
 import { LoginPage } from './routes/login';
 import { MastersPage } from './routes/masters';
+import { validateSearch as validateReportSearch } from './routes/reports/params';
+import { ReportsPage } from './routes/reports/ReportsPage';
 import { PlaceholderPage } from './routes/placeholder';
 import { SettingsPage } from './routes/settings';
 import { UsersPage } from './routes/users';
@@ -75,7 +77,7 @@ function guardSection(sectionPath: string) {
   };
 }
 
-const sectionRoutes = NAV_ITEMS.map((item) =>
+const sectionRoutes = NAV_ITEMS.filter((item) => item.path !== '/reports').map((item) =>
   createRoute({
     getParentRoute: () => appRoute,
     path: item.path,
@@ -83,6 +85,14 @@ const sectionRoutes = NAV_ITEMS.map((item) =>
     component: SCREENS[item.path] ?? (() => <PlaceholderPage title={item.label} />),
   }),
 );
+
+const reportsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/reports',
+  beforeLoad: guardSection('/reports'),
+  validateSearch: validateReportSearch,
+  component: ReportsPage,
+});
 
 const voucherDetailRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -159,6 +169,7 @@ const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     dashboardRoute,
     ...sectionRoutes,
+    reportsRoute,
     voucherDetailRoute,
     newBillRoute,
     billDetailRoute,

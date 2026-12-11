@@ -1,0 +1,110 @@
+export type Head = 'cgst' | 'sgst' | 'igst';
+export type HeadAmounts = Record<Head, number>;
+
+export interface DaybookEntry {
+  id: string;
+  entryNo: string;
+  date: string;
+  narration: string;
+  sourceType: string;
+  lines: Array<{
+    accountCode: string;
+    accountName: string;
+    partyId: string | null;
+    partyName: string | null;
+    projectId: string | null;
+    projectCode: string | null;
+    debitPaise: number;
+    creditPaise: number;
+  }>;
+}
+export interface DaybookReport {
+  from: string;
+  to: string;
+  entries: DaybookEntry[];
+}
+
+export interface LedgerReport {
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  from: string;
+  to: string;
+  openingPaise: number;
+  rows: Array<{
+    date: string;
+    entryNo: string;
+    narration: string;
+    debitPaise: number;
+    creditPaise: number;
+    balancePaise: number;
+  }>;
+  closingPaise: number;
+}
+
+export interface TrialBalanceReport {
+  from: string;
+  to: string;
+  rows: Array<{
+    code: string;
+    name: string;
+    debitPaise: number;
+    creditPaise: number;
+  }>;
+  totals: { debitPaise: number; creditPaise: number };
+}
+
+export interface ProjectCostRow {
+  projectId: string;
+  projectCode: string;
+  projectName: string;
+  costs: Array<{ code: string; name: string; paise: number }>;
+  totalCostPaise: number;
+  revenuePaise: number;
+  marginPaise: number;
+  marginBps: number | null;
+}
+export interface ProjectCostReport {
+  from: string;
+  to: string;
+  projects: ProjectCostRow[];
+}
+
+export interface GstSide {
+  rows: Array<{
+    gstBps: number;
+    head: Head;
+    taxablePaise: number;
+    taxPaise: number;
+  }>;
+  totals: HeadAmounts;
+}
+export interface GstSummary {
+  month: string;
+  output: GstSide;
+  input: GstSide;
+  utilisation: Array<{ from: Head; to: Head; paise: number }>;
+  netPayable: HeadAmounts;
+  carryForward: HeadAmounts;
+}
+
+export const REPORT_TABS = [
+  { id: 'daybook', label: 'Day book' },
+  { id: 'ledger', label: 'Ledger' },
+  { id: 'cashbank', label: 'Cash & bank book' },
+  { id: 'trial', label: 'Trial balance' },
+  { id: 'project', label: 'Project cost' },
+  { id: 'gst', label: 'GST summary' },
+] as const;
+export type ReportTab = (typeof REPORT_TABS)[number]['id'];
+
+/** Everything a report needs, kept in the URL so a report can be bookmarked or shared. */
+export interface ReportSearch {
+  tab?: ReportTab;
+  from?: string;
+  to?: string;
+  month?: string;
+  accountId?: string;
+  partyId?: string;
+  projectId?: string;
+}

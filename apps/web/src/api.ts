@@ -190,6 +190,14 @@ export async function apiBlob(path: string): Promise<Blob> {
   return res.blob();
 }
 
+/** Downloads a file response with the session's token; the filename comes from Content-Disposition. */
+export async function apiDownload(path: string): Promise<{ blob: Blob; filename: string | null }> {
+  const res = await authedFetch(path, {});
+  if (!res.ok) throw await errorOf(res);
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '');
+  return { blob: await res.blob(), filename: match?.[1] ? decodeURIComponent(match[1]) : null };
+}
+
 // --- auth endpoints -----------------------------------------------------------------------------
 
 export function deviceName(): string {

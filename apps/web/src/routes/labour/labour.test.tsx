@@ -115,6 +115,63 @@ describe('Attendance', () => {
     expect(screen.queryByRole('link', { name: 'Wage sheets' })).toBeNull();
   });
 
+  it('is read-only for an accountant: no toggles, no Mark all, no Save', async () => {
+    asUser('accountant');
+    labourHandlers([]);
+    renderApp('/labour');
+    await screen.findByText('Ramesh');
+    await screen.findByText(/On wage sheet/);
+    expect(screen.queryByRole('button', { name: 'Mark all present' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ramesh present' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save attendance/ })).toBeNull();
+    expect(screen.getByLabelText('Mahesh attendance').textContent).toBe('present');
+  });
+
+  it('disables Mark all present and the row toggles until the grid has loaded', async () => {
+    asUser('manager');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    server.use(
+      http.get('/api/parties', () => HttpResponse.json([ramesh])),
+      http.get(`/api/projects/${PROJECT.id}/attendance`, async () => {
+        await gate;
+        return HttpResponse.json({ projectId: PROJECT.id, from: today, to: today, labourers: [] });
+      }),
+    );
+    renderApp('/labour');
+    const markAll = (await screen.findByRole('button', { name: 'Mark all present' })) as HTMLButtonElement;
+    const present = (await screen.findByRole('button', { name: 'Ramesh present' })) as HTMLButtonElement;
+    expect(markAll.disabled).toBe(true);
+    expect(present.disabled).toBe(true);
+    release();
+    await waitFor(() => expect(markAll.disabled).toBe(false));
+    expect(present.disabled).toBe(false);
+  });
+
+  it('refreshes the grid when a save fails so rows locked meanwhile show as locked', async () => {
+    asUser('manager');
+    let gets = 0;
+    server.use(
+      http.get('/api/parties', () => HttpResponse.json([ramesh])),
+      http.get(`/api/projects/${PROJECT.id}/attendance`, () => {
+        gets += 1;
+        return HttpResponse.json({
+          projectId: PROJECT.id,
+          from: today,
+          to: today,
+          labourers: gets > 1 ? [{ partyId: ramesh.id, name: ramesh.name, days: { [today]: { status: 'P', otHours: '0.0', outsideGeofence: false, locked: true } } }] : [],
+        });
+      }),
+      http.put(`/api/projects/${PROJECT.id}/attendance/${today}`, () => HttpResponse.json({ code: 'LOCKED', message: 'Attendance is on a wage sheet' }, { status: 409 })),
+    );
+    renderApp('/labour');
+    await userEvent.click(await screen.findByRole('button', { name: 'Ramesh present' }));
+    await userEvent.click(screen.getByRole('button', { name: /Save attendance/ }));
+    expect(await screen.findByText('Attendance is on a wage sheet')).toBeTruthy();
+    expect(await screen.findByText(/On wage sheet/)).toBeTruthy();
+    expect(gets).toBe(2);
+  });
+
   it('lists labourers outside the geofence after saving', async () => {
     asUser('manager');
     server.use(

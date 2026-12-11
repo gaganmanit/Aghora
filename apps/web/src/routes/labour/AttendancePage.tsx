@@ -1,7 +1,9 @@
 import type { AttendanceStatus } from '@aghora/shared';
+import { can } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
+import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { btnPrimary, btnSecondary, inputClass } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
@@ -52,6 +54,9 @@ function currentPosition(): Promise<{ lat: number; lng: number } | undefined> {
 /** Daily attendance for a project: one big row per labourer, saved in one go. Never shows money. */
 export function AttendancePage() {
   const qc = useQueryClient();
+  const me = useMe().data;
+  // Office roles without attendance.mark (the accountant) see the grid but cannot change it.
+  const canMark = !!me && can(me.role, 'attendance.mark');
   const today = todayIst();
   const projects = useProjects();
   const projectRows = projects.data ?? [];
@@ -135,6 +140,8 @@ export function AttendancePage() {
       setResult({ date, res });
       await qc.invalidateQueries({ queryKey: ['attendance', projectId] });
     },
+    // A rejected save may mean rows were locked meanwhile: refresh so they show as locked.
+    onError: () => qc.invalidateQueries({ queryKey: ['attendance', projectId] }),
   });
   const names = new Map(rows.map((r) => [r.id, r.name]));
   const markedCount = rows.filter((r) => stateOf(r.id)).length;
@@ -178,9 +185,11 @@ export function AttendancePage() {
             <p className="text-slate-700">
               {markedCount} of {rows.length} marked
             </p>
-            <button type="button" className={`${btnSecondary} min-h-12`} disabled={unlocked.length === 0} onClick={markAll}>
-              Mark all present
-            </button>
+            {canMark && (
+              <button type="button" className={`${btnSecondary} min-h-12`} disabled={unlocked.length === 0 || grid.isPending} onClick={markAll}>
+                Mark all present
+              </button>
+            )}
           </div>
 
           {(labourers.isPending || grid.isPending) && <p>Loading…</p>}
@@ -204,46 +213,52 @@ export function AttendancePage() {
                     )}
                     {!locked && outside && <span className="rounded-md bg-amber-100 px-2 py-1 text-sm font-medium text-amber-950">Outside site</span>}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div role="group" aria-label={`${r.name} attendance`} className="flex gap-2">
-                      {STATUS_BUTTONS.map((b) => (
+                  {!canMark ? (
+                    <p className="text-base" aria-label={`${r.name} attendance`}>
+                      {s ? `${STATUS_BUTTONS.find((b) => b.status === s.status)!.word}${s.ot > 0 ? `, OT ${s.ot.toFixed(1)} h` : ''}` : 'Not marked'}
+                    </p>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <div role="group" aria-label={`${r.name} attendance`} className="flex gap-2">
+                        {STATUS_BUTTONS.map((b) => (
+                          <button
+                            key={b.status}
+                            type="button"
+                            aria-label={`${r.name} ${b.word}`}
+                            aria-pressed={s?.status === b.status}
+                            disabled={locked || grid.isPending}
+                            onClick={() => edit(r.id, { status: b.status, ot: s?.ot ?? 0 })}
+                            className={`h-12 min-w-12 rounded-lg border-2 px-4 text-lg font-bold disabled:opacity-60 ${s?.status === b.status ? b.on : STATUS_OFF}`}
+                          >
+                            {b.status}
+                          </button>
+                        ))}
+                      </div>
+                      <div role="group" aria-label={`${r.name} overtime`} className="ml-auto flex items-center gap-1">
                         <button
-                          key={b.status}
                           type="button"
-                          aria-label={`${r.name} ${b.word}`}
-                          aria-pressed={s?.status === b.status}
-                          disabled={locked}
-                          onClick={() => edit(r.id, { status: b.status, ot: s?.ot ?? 0 })}
-                          className={`h-12 min-w-12 rounded-lg border-2 px-4 text-lg font-bold disabled:opacity-60 ${s?.status === b.status ? b.on : STATUS_OFF}`}
+                          aria-label={`${r.name} less overtime`}
+                          disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot <= 0}
+                          onClick={() => edit(r.id, { status: s!.status, ot: Math.max(0, s!.ot - OT_STEP) })}
+                          className={`${btnSecondary} h-12 min-w-12 px-0 text-xl`}
                         >
-                          {b.status}
+                          −
                         </button>
-                      ))}
+                        <span className="min-w-16 text-center text-sm tabular-nums" aria-label={`${r.name} overtime hours`}>
+                          OT {(s?.ot ?? 0).toFixed(1)} h
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`${r.name} more overtime`}
+                          disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot >= MAX_OT}
+                          onClick={() => edit(r.id, { status: s!.status, ot: Math.min(MAX_OT, s!.ot + OT_STEP) })}
+                          className={`${btnSecondary} h-12 min-w-12 px-0 text-xl`}
+                        >
+                          +
+                        </button>
+                      </div>
                     </div>
-                    <div role="group" aria-label={`${r.name} overtime`} className="ml-auto flex items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`${r.name} less overtime`}
-                        disabled={locked || !s || s.status === 'A' || s.ot <= 0}
-                        onClick={() => edit(r.id, { status: s!.status, ot: Math.max(0, s!.ot - OT_STEP) })}
-                        className={`${btnSecondary} h-12 min-w-12 px-0 text-xl`}
-                      >
-                        −
-                      </button>
-                      <span className="min-w-16 text-center text-sm tabular-nums" aria-label={`${r.name} overtime hours`}>
-                        OT {(s?.ot ?? 0).toFixed(1)} h
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`${r.name} more overtime`}
-                        disabled={locked || !s || s.status === 'A' || s.ot >= MAX_OT}
-                        onClick={() => edit(r.id, { status: s!.status, ot: Math.min(MAX_OT, s!.ot + OT_STEP) })}
-                        className={`${btnSecondary} h-12 min-w-12 px-0 text-xl`}
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
+                  )}
                 </li>
               );
             })}
@@ -266,11 +281,13 @@ export function AttendancePage() {
           )}
           <ErrorBanner error={save.error} />
 
-          <div className="sticky bottom-16 z-[5] -mx-4 border-t border-slate-300 bg-white/95 p-3 md:bottom-0 md:mx-0">
-            <button type="button" className={`${btnPrimary} min-h-14 w-full text-lg`} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-              {save.isPending ? 'Saving…' : dirty ? `Save attendance (${Object.keys(edits).length})` : 'Save attendance'}
-            </button>
-          </div>
+          {canMark && (
+            <div className="sticky bottom-16 z-[5] -mx-4 border-t border-slate-300 bg-white/95 p-3 md:bottom-0 md:mx-0">
+              <button type="button" className={`${btnPrimary} min-h-14 w-full text-lg`} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
+                {save.isPending ? 'Saving…' : dirty ? `Save attendance (${Object.keys(edits).length})` : 'Save attendance'}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>
