@@ -19,7 +19,7 @@ export interface Column<T> {
   hideOnSmall?: boolean;
   /** Visually hide the header text (e.g. an actions column); it stays for screen readers. */
   srOnlyHeader?: boolean;
-  /** Fixed width, e.g. "120px" or "1%" (shrink to fit). */
+  /** Fixed width, e.g. "120px", or "1px" to shrink to fit. Avoid percentages: with the table's min-w-max they inflate the table. */
   width?: string;
 }
 
@@ -200,7 +200,7 @@ export function DataTable<T>({
 function TableShell<T>({ columns, label, foot, children }: { columns: Column<T>[]; label?: string; foot?: ReactNode; children: ReactNode }) {
   return (
     // Scrolls sideways on narrow screens; from lg it clips instead so the header can stick to the page.
-    <div className="overflow-x-auto rounded-[inherit] lg:overflow-x-clip">
+    <div className="relative overflow-x-auto rounded-[inherit] lg:overflow-x-clip">
       <table className="w-full min-w-max border-separate border-spacing-0 text-left lg:min-w-full" aria-label={label}>
         <thead>
           <tr>

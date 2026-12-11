@@ -47,7 +47,7 @@ export function ProjectsTab() {
     {
       header: 'Actions',
       srOnlyHeader: true,
-      width: '1%',
+      width: '1px',
       cell: (p) => (
         <div className="flex justify-end gap-1.5">
           <Button size="sm" variant="secondary" onClick={() => setEditing(p)}>

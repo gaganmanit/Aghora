@@ -5,8 +5,8 @@ import { useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { FormField } from '../../components/FormField';
-import { btnPrimary, btnSecondary, inputClass } from '../../components/ui';
+import { Building2, LocateFixed, MapPin } from 'lucide-react';
+import { Button, Callout, Field as FormField, FormActions, FormSection, Input, Select, Textarea, toast } from '../../components/ui';
 import type { Party, Project } from './types';
 
 interface ProjectValues {
@@ -55,8 +55,9 @@ export function ProjectForm({ project, onDone }: { project?: Project; onDone: ()
       project
         ? api<Project>(`/api/projects/${project.id}`, { method: 'PATCH', body })
         : api<Project>('/api/projects', { method: 'POST', body }),
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       await qc.invalidateQueries({ queryKey: ['projects'] });
+      toast.success(project ? 'Project saved' : 'Project created', `${saved.code} ${saved.name}`);
       onDone();
     },
   });
@@ -75,52 +76,80 @@ export function ProjectForm({ project, onDone }: { project?: Project; onDone: ()
   };
 
   return (
-    <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="space-y-4">
+    <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="flex flex-col gap-6">
       <ErrorBanner error={save.error} setError={setError as never} />
-      <FormField label="Project code" error={errors.code?.message}>
-        <input className={inputClass} aria-invalid={!!errors.code} {...register('code')} />
-      </FormField>
-      <FormField label="Project name" error={errors.name?.message}>
-        <input className={inputClass} aria-invalid={!!errors.name} {...register('name')} />
-      </FormField>
-      <FormField label="Type" error={errors.type?.message}>
-        <select className={inputClass} {...register('type')}>
-          {PROJECT_TYPES.map((t) => (
-            <option key={t} value={t}>{t === 'turnkey' ? 'Turnkey' : 'Development'}</option>
-          ))}
-        </select>
-      </FormField>
-      <FormField label="Client" error={errors.clientPartyId?.message}>
-        <select className={inputClass} {...register('clientPartyId', { setValueAs: (v) => v || null })}>
-          <option value="">No client</option>
-          {clients.data?.map((c) => (
-            <option key={c.id} value={c.id}>{c.name}</option>
-          ))}
-        </select>
-      </FormField>
-      <FormField label="Site address" error={errors.siteAddress?.message}>
-        <textarea className={inputClass} rows={2} aria-invalid={!!errors.siteAddress} {...register('siteAddress')} />
-      </FormField>
-      <FormField label="State code" hint="2 digits, e.g. 27" error={errors.stateCode?.message}>
-        <input className={inputClass} inputMode="numeric" aria-invalid={!!errors.stateCode} {...register('stateCode')} />
-      </FormField>
-      <fieldset className="space-y-3 rounded-lg border border-slate-300 p-3">
-        <legend className="px-1 text-sm font-medium">Site geofence for attendance (optional)</legend>
+      <FormSection title="Project" description="How the project appears on vouchers, bills and reports." icon={Building2}>
+        <FormField label="Project code" hint="Short, e.g. RV-01" error={errors.code?.message}>
+          <Input aria-invalid={!!errors.code} {...register('code')} />
+        </FormField>
+        <FormField label="Type" error={errors.type?.message}>
+          <Select {...register('type')}>
+            {PROJECT_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t === 'turnkey' ? 'Turnkey' : 'Development'}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        <FormField label="Project name" error={errors.name?.message} className="sm:col-span-2">
+          <Input aria-invalid={!!errors.name} {...register('name')} />
+        </FormField>
+        <FormField label="Client" error={errors.clientPartyId?.message} className="sm:col-span-2">
+          <Select {...register('clientPartyId', { setValueAs: (v) => v || null })}>
+            <option value="">No client</option>
+            {clients.data?.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      </FormSection>
+
+      <FormSection title="Site" description="The state code decides CGST/SGST or IGST on invoices." icon={MapPin}>
+        <FormField label="Site address" error={errors.siteAddress?.message} className="sm:col-span-2">
+          <Textarea rows={2} aria-invalid={!!errors.siteAddress} {...register('siteAddress')} />
+        </FormField>
+        <FormField label="State code" hint="2 digits, e.g. 27" error={errors.stateCode?.message}>
+          <Input inputMode="numeric" aria-invalid={!!errors.stateCode} {...register('stateCode')} />
+        </FormField>
+      </FormSection>
+
+      <FormSection
+        title="Site geofence for attendance (optional)"
+        description="Attendance marked outside this circle is flagged for review."
+        icon={LocateFixed}
+        gridClassName="grid gap-4 sm:grid-cols-3"
+      >
         <FormField label="Latitude" error={errors.geofenceLat?.message}>
-          <input className={inputClass} inputMode="decimal" aria-invalid={!!errors.geofenceLat} {...register('geofenceLat', { setValueAs: num })} />
+          <Input inputMode="decimal" aria-invalid={!!errors.geofenceLat} {...register('geofenceLat', { setValueAs: num })} />
         </FormField>
         <FormField label="Longitude" error={errors.geofenceLng?.message}>
-          <input className={inputClass} inputMode="decimal" {...register('geofenceLng', { setValueAs: num })} />
+          <Input inputMode="decimal" {...register('geofenceLng', { setValueAs: num })} />
         </FormField>
         <FormField label="Radius (metres)" error={errors.geofenceRadiusM?.message}>
-          <input className={inputClass} inputMode="numeric" {...register('geofenceRadiusM', { setValueAs: num })} />
+          <Input inputMode="numeric" {...register('geofenceRadiusM', { setValueAs: num })} />
         </FormField>
-        <button type="button" className={btnSecondary} onClick={useMyLocation}>Use my location</button>
-        {locError && <p role="alert" className="text-sm text-red-700">{locError}</p>}
-      </fieldset>
-      <button type="submit" className={btnPrimary} disabled={save.isPending}>
-        {save.isPending ? 'Saving…' : project ? 'Save changes' : 'Create'}
-      </button>
+        <div className="sm:col-span-3">
+          <Button type="button" variant="secondary" size="sm" icon={LocateFixed} onClick={useMyLocation}>
+            Use my location
+          </Button>
+        </div>
+        {locError && (
+          <Callout tone="danger" role="alert" className="sm:col-span-3">
+            {locError}
+          </Callout>
+        )}
+      </FormSection>
+
+      <FormActions>
+        <Button type="button" variant="secondary" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" loading={save.isPending}>
+          {save.isPending ? 'Saving…' : project ? 'Save changes' : 'Create'}
+        </Button>
+      </FormActions>
     </form>
   );
 }

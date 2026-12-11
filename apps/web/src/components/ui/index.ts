@@ -27,5 +27,6 @@ export { DetailList, type DetailItem } from './DetailList';
 export { TotalsPanel, type TotalsRow } from './TotalsPanel';
 export { StickyBar } from './StickyBar';
 export { FormSection, FormActions } from './FormSection';
+export { Checkbox, type CheckboxProps } from './Checkbox';
 export { LoadingState, DocPageSkeleton } from './Loading';
 export { BackLink } from './BackLink';

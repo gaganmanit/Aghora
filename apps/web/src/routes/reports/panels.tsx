@@ -105,7 +105,7 @@ interface Row {
 function FinTable({ cols, rows, label, empty, minWidth }: { cols: Col[]; rows: Row[]; label: string; empty?: string; minWidth?: string }) {
   if (rows.length === 0) return <EmptyState compact icon={FileSearch} title={empty ?? 'Nothing in this period.'} />;
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className={cn('w-full border-separate border-spacing-0 text-left text-[13px] sm:text-sm', minWidth)} aria-label={label}>
         <thead>
           <tr>

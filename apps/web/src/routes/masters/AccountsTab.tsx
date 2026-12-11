@@ -4,11 +4,26 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
 import { api } from '../../api';
-import { BookOpen, Folder, Landmark, Plus } from 'lucide-react';
+import { BookOpen, Folder, Landmark, Plus, Settings2, Users } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { FormField } from '../../components/FormField';
-import { Badge, Button, cn, DataTable, Drawer, SearchInput, Select, TableToolbar, type BadgeTone, type Column } from '../../components/ui';
-import { btnPrimary, inputClass } from '../../components/ui';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  cn,
+  DataTable,
+  Drawer,
+  Field as FormField,
+  FormActions,
+  FormSection,
+  Input,
+  SearchInput,
+  Select,
+  TableToolbar,
+  toast,
+  type BadgeTone,
+  type Column,
+} from '../../components/ui';
 import type { Account } from './types';
 
 interface AccountValues {
@@ -40,40 +55,55 @@ function AccountForm({ groups, onDone }: { groups: Account[]; onDone: () => void
   });
   const save = useMutation({
     mutationFn: (body: unknown) => api<Account>('/api/accounts', { method: 'POST', body }),
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       await qc.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success('Ledger created', `${saved.code} ${saved.name}`);
       onDone();
     },
   });
   return (
-    <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="space-y-4">
+    <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="flex flex-col gap-6">
       <ErrorBanner error={save.error} setError={setError as never} />
-      <FormField label="Code" hint="4 to 6 digits" error={errors.code?.message}>
-        <input className={inputClass} inputMode="numeric" aria-invalid={!!errors.code} {...register('code')} />
-      </FormField>
-      <FormField label="Name" error={errors.name?.message}>
-        <input className={inputClass} aria-invalid={!!errors.name} {...register('name')} />
-      </FormField>
-      <FormField label="Under group" error={errors.parentId?.message}>
-        <select className={inputClass} aria-invalid={!!errors.parentId} {...register('parentId')}>
-          <option value="">Choose a group</option>
-          {groups.map((g) => (
-            <option key={g.id} value={g.id}>{g.code} {g.name}</option>
-          ))}
-        </select>
-      </FormField>
-      <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5" {...register('isCashBank')} /> Cash or bank account</label>
-      <label className="flex min-h-11 items-center gap-3"><input type="checkbox" className="size-5" {...register('requiresProject')} /> Every entry needs a project</label>
-      <fieldset className="rounded-lg border border-slate-300 p-3">
-        <legend className="px-1 text-sm font-medium">Control account for parties (optional)</legend>
+      <FormSection title="Ledger" description="Where it sits in the chart of accounts." icon={BookOpen}>
+        <FormField label="Code" hint="4 to 6 digits" error={errors.code?.message}>
+          <Input inputMode="numeric" aria-invalid={!!errors.code} {...register('code')} />
+        </FormField>
+        <FormField label="Under group" error={errors.parentId?.message}>
+          <Select aria-invalid={!!errors.parentId} {...register('parentId')}>
+            <option value="">Choose a group</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.code} {g.name}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        <FormField label="Name" error={errors.name?.message} className="sm:col-span-2">
+          <Input aria-invalid={!!errors.name} {...register('name')} />
+        </FormField>
+      </FormSection>
+      <FormSection title="Behaviour" icon={Settings2} columns={1} gridClassName="grid gap-1">
+        <Checkbox label="Cash or bank account" description="Offered as the cash/bank side of payments and receipts." {...register('isCashBank')} />
+        <Checkbox label="Every entry needs a project" description="Use for site costs that must be charged to a project." {...register('requiresProject')} />
+      </FormSection>
+      <FormSection title="Control account for parties (optional)" description="Entries to this ledger must name a party of these types." icon={Users} gridClassName="grid gap-1 sm:grid-cols-2">
         {PARTY_TYPES.map((t) => (
-          <label key={t} className="flex min-h-11 items-center gap-3 capitalize">
-            <input type="checkbox" className="size-5" value={t} {...register('controlPartyType')} /> {t}
-          </label>
+          <Checkbox key={t} label={t[0]!.toUpperCase() + t.slice(1)} value={t} {...register('controlPartyType')} />
         ))}
-        {errors.controlPartyType?.message && <p role="alert" className="text-sm text-red-700">{String(errors.controlPartyType.message)}</p>}
-      </fieldset>
-      <button type="submit" className={btnPrimary} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Create ledger'}</button>
+        {errors.controlPartyType?.message && (
+          <p role="alert" className="text-label font-medium text-red-700 sm:col-span-2">
+            {String(errors.controlPartyType.message)}
+          </p>
+        )}
+      </FormSection>
+      <FormActions>
+        <Button type="button" variant="secondary" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" loading={save.isPending}>
+          {save.isPending ? 'Saving…' : 'Create ledger'}
+        </Button>
+      </FormActions>
     </form>
   );
 }
@@ -147,7 +177,7 @@ export function AccountsTab() {
         empty={{ icon: BookOpen, title: searching ? 'No accounts match' : 'No accounts.' }}
       />
       {adding && (
-        <Drawer title="New ledger" onClose={() => setAdding(false)}>
+        <Drawer title="New ledger" description="Add a ledger under an existing group." onClose={() => setAdding(false)}>
           <AccountForm groups={groups} onDone={() => setAdding(false)} />
         </Drawer>
       )}

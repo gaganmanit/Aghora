@@ -4,10 +4,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Controller, useForm, type Resolver } from 'react-hook-form';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { FormField } from '../../components/FormField';
+import { Landmark, Phone, UserRound } from 'lucide-react';
 import { MoneyInput } from '../../components/MoneyInput';
 import { PercentInput } from '../../components/PercentInput';
-import { btnPrimary, inputClass } from '../../components/ui';
+import { Button, Field as FormField, FormActions, FormSection, Input, Textarea, toast } from '../../components/ui';
 import type { Party } from './types';
 
 /** Form state in the same shape the API takes: money in paise, profit share in bps, blanks as null. */
@@ -101,8 +101,9 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
       const { type: _type, ...patch } = payload;
       return api<Party>(`/api/parties/${party.id}`, { method: 'PATCH', body: patch });
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       await qc.invalidateQueries({ queryKey: ['parties'] });
+      toast.success(party ? 'Changes saved' : 'Party added', saved.name);
       if (type === 'partner') await qc.invalidateQueries({ queryKey: ['accounts'] });
       onDone();
     },
@@ -112,72 +113,85 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
   const onSubmit = handleSubmit((data) => save.mutate(data as unknown as ReturnType<typeof toPartyPayload>));
   const err = (name: string) => (errors as Record<string, { message?: string } | undefined>)[name]?.message;
 
+  const kind = { client: 'Client', vendor: 'Vendor', contractor: 'Contractor', labour: 'Labourer', partner: 'Partner' }[type];
+
   return (
-    <form onSubmit={onSubmit} noValidate className="space-y-4">
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
       <ErrorBanner error={save.error} setError={setError as never} />
-      <FormField label="Name" error={errors.name?.message}>
-        <input className={inputClass} aria-invalid={!!errors.name} {...register('name')} />
-      </FormField>
-      {type !== 'labour' && (
-        <>
-          <FormField label="GSTIN" error={errors.gstin?.message}>
-            <input className={inputClass} aria-invalid={!!errors.gstin} {...register('gstin')} />
-          </FormField>
-          <FormField label="PAN" error={errors.pan?.message}>
-            <input className={inputClass} aria-invalid={!!errors.pan} {...register('pan')} />
-          </FormField>
-          <FormField label="State code" hint="2 digits, filled from the GSTIN if left blank" error={errors.stateCode?.message}>
-            <input className={inputClass} inputMode="numeric" aria-invalid={!!errors.stateCode} {...register('stateCode')} />
-          </FormField>
-        </>
-      )}
-      <FormField label="Phone" error={errors.phone?.message}>
-        <input className={inputClass} inputMode="tel" aria-invalid={!!errors.phone} {...register('phone')} />
-      </FormField>
-      <FormField label="Address" error={errors.address?.message}>
-        <textarea className={inputClass} rows={2} aria-invalid={!!errors.address} {...register('address')} />
-      </FormField>
-      {type === 'labour' && (
-        <>
-          <FormField label="Trade" error={errors.trade?.message}>
-            <input className={inputClass} {...register('trade')} />
-          </FormField>
-          <FormField label="Daily rate" error={err('dailyRatePaise')}>
+      <FormSection title={kind} description={type === 'labour' ? 'Name, trade and the daily wage used on wage sheets.' : 'Legal name and tax registration as printed on documents.'} icon={UserRound}>
+        <FormField label="Name" error={errors.name?.message} className="sm:col-span-2">
+          <Input aria-invalid={!!errors.name} {...register('name')} />
+        </FormField>
+        {type !== 'labour' && (
+          <>
+            <FormField label="GSTIN" hint="15 characters; leave blank if unregistered" error={errors.gstin?.message} className="sm:col-span-2">
+              <Input className="uppercase" aria-invalid={!!errors.gstin} {...register('gstin')} />
+            </FormField>
+            <FormField label="PAN" error={errors.pan?.message}>
+              <Input className="uppercase" aria-invalid={!!errors.pan} {...register('pan')} />
+            </FormField>
+            <FormField label="State code" hint="2 digits, filled from the GSTIN if left blank" error={errors.stateCode?.message}>
+              <Input inputMode="numeric" aria-invalid={!!errors.stateCode} {...register('stateCode')} />
+            </FormField>
+          </>
+        )}
+        {type === 'labour' && (
+          <>
+            <FormField label="Trade" error={errors.trade?.message}>
+              <Input placeholder="e.g. Mason" {...register('trade')} />
+            </FormField>
+            <FormField label="Daily rate" error={err('dailyRatePaise')}>
+              <Controller
+                control={control}
+                name="dailyRatePaise"
+                render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!err('dailyRatePaise')} />}
+              />
+            </FormField>
+          </>
+        )}
+        {type === 'partner' && (
+          <FormField label="Profit share" error={err('profitShareBps')}>
             <Controller
               control={control}
-              name="dailyRatePaise"
-              render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!err('dailyRatePaise')} />}
+              name="profitShareBps"
+              render={({ field }) => <PercentInput value={field.value} onChange={field.onChange} invalid={!!err('profitShareBps')} />}
             />
           </FormField>
-        </>
-      )}
-      {type === 'partner' && (
-        <FormField label="Profit share" error={err('profitShareBps')}>
-          <Controller
-            control={control}
-            name="profitShareBps"
-            render={({ field }) => <PercentInput value={field.value} onChange={field.onChange} invalid={!!err('profitShareBps')} />}
-          />
+        )}
+      </FormSection>
+
+      <FormSection title="Contact" icon={Phone}>
+        <FormField label="Phone" error={errors.phone?.message}>
+          <Input inputMode="tel" aria-invalid={!!errors.phone} {...register('phone')} />
         </FormField>
-      )}
-      <fieldset className="space-y-3 rounded-lg border border-slate-300 p-3">
-        <legend className="px-1 text-sm font-medium">Bank details (optional)</legend>
-        <FormField label="Account holder name">
-          <input className={inputClass} {...register('bank.accountName')} />
+        <FormField label="Address" error={errors.address?.message} className="sm:col-span-2">
+          <Textarea rows={2} aria-invalid={!!errors.address} {...register('address')} />
+        </FormField>
+      </FormSection>
+
+      <FormSection title="Bank details (optional)" description="Used when paying by bank transfer." icon={Landmark}>
+        <FormField label="Account holder name" className="sm:col-span-2">
+          <Input {...register('bank.accountName')} />
         </FormField>
         <FormField label="Account number" error={errors.bank?.accountNo?.message}>
-          <input className={inputClass} inputMode="numeric" {...register('bank.accountNo')} />
+          <Input inputMode="numeric" {...register('bank.accountNo')} />
         </FormField>
         <FormField label="IFSC" error={errors.bank?.ifsc?.message}>
-          <input className={inputClass} {...register('bank.ifsc')} />
+          <Input className="uppercase" {...register('bank.ifsc')} />
         </FormField>
-        <FormField label="Bank name">
-          <input className={inputClass} {...register('bank.bankName')} />
+        <FormField label="Bank name" className="sm:col-span-2">
+          <Input {...register('bank.bankName')} />
         </FormField>
-      </fieldset>
-      <button type="submit" className={btnPrimary} disabled={save.isPending}>
-        {save.isPending ? 'Saving…' : party ? 'Save changes' : 'Create'}
-      </button>
+      </FormSection>
+
+      <FormActions>
+        <Button type="button" variant="secondary" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" loading={save.isPending}>
+          {save.isPending ? 'Saving…' : party ? 'Save changes' : 'Create'}
+        </Button>
+      </FormActions>
     </form>
   );
 }

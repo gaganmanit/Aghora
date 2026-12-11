@@ -5,16 +5,19 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { api } from '../api';
-import { Ellipsis, FolderKanban, KeyRound, Plus, Power, ShieldCheck, Users as UsersIcon } from 'lucide-react';
+import { Ellipsis, FolderKanban, KeyRound, Plus, Power, ShieldCheck, UserRound, Users as UsersIcon } from 'lucide-react';
 import { ErrorBanner } from '../components/ErrorBanner';
 import {
   Avatar,
   Badge,
   Button,
+  Checkbox,
   DataTable,
   Drawer,
   DropdownMenu,
   Field as FormField,
+  FormActions,
+  FormSection,
   Input,
   PageHeader,
   SearchInput,
@@ -41,6 +44,13 @@ interface UserRow {
   projectIds: string[];
 }
 
+const ROLE_HELP: Record<UserRow['role'], string> = {
+  owner: 'Everything, including users and settings.',
+  manager: 'Approves and posts documents; sees all reports.',
+  accountant: 'Enters vouchers, bills and invoices for approval.',
+  supervisor: 'Marks attendance on the sites assigned to them.',
+};
+
 const createSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(100),
   phone: z.string().trim().regex(/^\+?\d{10,15}$/, 'Phone must be 10 to 15 digits'),
@@ -50,12 +60,13 @@ const createSchema = z.object({
 });
 type CreateValues = z.input<typeof createSchema>;
 
-function CreateUserForm({ onDone }: { onDone: () => void }) {
+function CreateUserForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const qc = useQueryClient();
   const {
     register,
     handleSubmit,
     setError,
+    watch,
     formState: { errors },
   } = useForm<CreateValues>({
     resolver: zodResolver(createSchema),
@@ -68,36 +79,48 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
       onDone();
     },
   });
+  const role = watch('role');
   return (
-    <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="space-y-4">
+    <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="flex flex-col gap-6">
       <ErrorBanner error={save.error} setError={setError as never} />
-      <FormField label="Name" error={errors.name?.message}>
-        <Input aria-invalid={!!errors.name} {...register('name')} />
-      </FormField>
-      <FormField label="Phone (login)" error={errors.phone?.message}>
-        <Input inputMode="tel" aria-invalid={!!errors.phone} {...register('phone')} />
-      </FormField>
-      <FormField label="Email (optional)" error={errors.email?.message}>
-        <Input type="email" aria-invalid={!!errors.email} {...register('email')} />
-      </FormField>
-      <FormField label="Role" error={errors.role?.message}>
-        <Select {...register('role')}>
-          {ROLES.map((r) => (
-            <option key={r} value={r}>{cap(r)}</option>
-          ))}
-        </Select>
-      </FormField>
-      <FormField label="Password" hint="At least 8 characters" error={errors.password?.message}>
-        <Input type="password" autoComplete="new-password" aria-invalid={!!errors.password} {...register('password')} />
-      </FormField>
-      <div className="pt-2">
-        <Button type="submit" loading={save.isPending}>{save.isPending ? 'Saving…' : 'Create user'}</Button>
-      </div>
+      <FormSection title="Person" icon={UserRound} columns={1}>
+        <FormField label="Name" error={errors.name?.message}>
+          <Input aria-invalid={!!errors.name} {...register('name')} />
+        </FormField>
+        <FormField label="Email (optional)" error={errors.email?.message}>
+          <Input type="email" aria-invalid={!!errors.email} {...register('email')} />
+        </FormField>
+        <FormField label="Role" hint={ROLE_HELP[role as UserRow['role']]} error={errors.role?.message}>
+          <Select {...register('role')}>
+            {ROLES.map((r) => (
+              <option key={r} value={r}>
+                {cap(r)}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      </FormSection>
+      <FormSection title="Sign-in" description="Share the phone number and password with them; they can change the password later." icon={KeyRound}>
+        <FormField label="Phone (login)" error={errors.phone?.message}>
+          <Input inputMode="tel" autoComplete="off" aria-invalid={!!errors.phone} {...register('phone')} />
+        </FormField>
+        <FormField label="Password" hint="At least 8 characters" error={errors.password?.message}>
+          <Input type="password" autoComplete="new-password" aria-invalid={!!errors.password} {...register('password')} />
+        </FormField>
+      </FormSection>
+      <FormActions>
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" loading={save.isPending}>
+          {save.isPending ? 'Saving…' : 'Create user'}
+        </Button>
+      </FormActions>
     </form>
   );
 }
 
-function ProjectsForm({ user, projects, onDone }: { user: UserRow; projects: Project[]; onDone: () => void }) {
+function ProjectsForm({ user, projects, onDone, onCancel }: { user: UserRow; projects: Project[]; onDone: () => void; onCancel: () => void }) {
   const qc = useQueryClient();
   const [selected, setSelected] = useState(new Set(user.projectIds));
   const save = useMutation({
@@ -115,21 +138,44 @@ function ProjectsForm({ user, projects, onDone }: { user: UserRow; projects: Pro
       return n;
     });
   return (
-    <div className="space-y-3">
+    <div className="flex flex-1 flex-col gap-4">
       <ErrorBanner error={save.error} />
-      <p className="text-sm text-slate-500">A site supervisor sees and marks attendance only on the projects ticked here.</p>
-      {projects.length === 0 && <p className="text-sm text-slate-500">No projects yet.</p>}
-      <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-        {projects.map((p) => (
-          <label key={p.id} className="flex min-h-12 cursor-pointer items-center gap-3 px-3.5 hover:bg-slate-50">
-            <input type="checkbox" className="size-4" checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
-            <span className="text-sm">
-              <span className="font-medium text-slate-900">{p.code}</span> <span className="text-slate-600">{p.name}</span>
+      {projects.length === 0 ? (
+        <p className="text-sm text-slate-500">No projects yet.</p>
+      ) : (
+        <fieldset>
+          <legend className="mb-2 flex w-full items-center justify-between text-sm font-semibold text-slate-900">
+            Sites
+            <span className="text-label font-normal text-slate-500 tabular-nums">
+              {selected.size} of {projects.length} selected
             </span>
-          </label>
-        ))}
-      </div>
-      <Button loading={save.isPending} onClick={() => save.mutate()}>Save projects</Button>
+          </legend>
+          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+            {projects.map((p) => (
+              <Checkbox
+                key={p.id}
+                className="px-3.5 py-2.5 hover:bg-slate-50"
+                checked={selected.has(p.id)}
+                onChange={() => toggle(p.id)}
+                label={
+                  <>
+                    <span className="tabular-nums">{p.code}</span> <span className="font-normal text-slate-600">{p.name}</span>
+                  </>
+                }
+                description={p.siteAddress || undefined}
+              />
+            ))}
+          </div>
+        </fieldset>
+      )}
+      <FormActions>
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button loading={save.isPending} onClick={() => save.mutate()}>
+          Save projects
+        </Button>
+      </FormActions>
     </div>
   );
 }
@@ -193,7 +239,7 @@ export function UsersPage() {
     {
       header: 'Actions',
       srOnlyHeader: true,
-      width: '1%',
+      width: '1px',
       cell: (u) => (
         <DropdownMenu
           label={`Actions for ${u.name}`}
@@ -239,12 +285,26 @@ export function UsersPage() {
       />
       {panel === 'new' && (
         <Drawer title="New user" description="They sign in with their phone number and this password." onClose={() => setPanel(null)}>
-          <CreateUserForm onDone={() => { setPanel(null); toast.success('User created'); }} />
+          <CreateUserForm
+            onCancel={() => setPanel(null)}
+            onDone={() => {
+              setPanel(null);
+              toast.success('User created');
+            }}
+          />
         </Drawer>
       )}
       {panel && panel !== 'new' && (
-        <Drawer title={`Projects for ${panel.name}`} onClose={() => setPanel(null)}>
-          <ProjectsForm user={panel} projects={projects.data ?? []} onDone={() => { setPanel(null); toast.success('Projects saved'); }} />
+        <Drawer title={`Projects for ${panel.name}`} description="A site supervisor sees and marks attendance only on the projects ticked here." onClose={() => setPanel(null)}>
+          <ProjectsForm
+            user={panel}
+            projects={projects.data ?? []}
+            onCancel={() => setPanel(null)}
+            onDone={() => {
+              setPanel(null);
+              toast.success('Projects saved');
+            }}
+          />
         </Drawer>
       )}
     </div>
