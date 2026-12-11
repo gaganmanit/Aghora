@@ -4,6 +4,7 @@ import { getTokens } from './api';
 import { isAuthError, meQuery } from './auth';
 import { Layout } from './components/Layout';
 import { NAV_ITEMS } from './nav';
+import { AccountPage } from './routes/account/AccountPage';
 import { ApprovalsPage } from './routes/approvals/ApprovalsPage';
 import { BillDetailPage } from './routes/bills/BillDetailPage';
 import { BillsPage } from './routes/bills/BillsPage';
@@ -56,6 +57,9 @@ const appRoute = createRoute({
 });
 
 const dashboardRoute = createRoute({ getParentRoute: () => appRoute, path: '/', component: DashboardPage });
+
+/** Open to every signed-in role; reached from the user menu, not the main nav. */
+const accountRoute = createRoute({ getParentRoute: () => appRoute, path: '/account', component: AccountPage });
 
 const SCREENS: Record<string, () => React.JSX.Element> = {
   '/approvals': ApprovalsPage,
@@ -168,6 +172,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   appRoute.addChildren([
     dashboardRoute,
+    accountRoute,
     ...sectionRoutes,
     reportsRoute,
     voucherDetailRoute,

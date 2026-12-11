@@ -98,25 +98,7 @@ You need: an Ubuntu 24.04 or Debian 12 server with at least 2 GB RAM and 20 GB d
 
    Until an owner exists, `dc logs api` shows a big "NO USERS" warning. That is expected.
 
-9. **Turn on the authenticator code (two-step sign-in) for the owner.** The app has no screen for this yet, so do it once from the server:
-
-   ```sh
-   sudo apt install -y jq qrencode
-   DOMAIN=erp.example.com; PHONE=9876543210
-   read -rsp 'Password: ' PW; echo
-   TOKEN=$(curl -s https://$DOMAIN/api/auth/login -H 'content-type: application/json' \
-     -d "{\"phone\":\"$PHONE\",\"password\":\"$PW\",\"device\":\"totp-setup\"}" | jq -r .accessToken)
-   curl -s -X POST https://$DOMAIN/api/auth/totp/setup -H "authorization: Bearer $TOKEN" | jq -r .otpauthUrl | qrencode -t ansiutf8
-   ```
-
-   Scan the QR code with Google Authenticator (or any authenticator app). Then confirm with the 6-digit code it shows:
-
-   ```sh
-   curl -s https://$DOMAIN/api/auth/totp/enable -H "authorization: Bearer $TOKEN" \
-     -H 'content-type: application/json' -d '{"code":"123456"}' | jq .totpEnabled
-   ```
-
-   It prints `true`. From now on sign-in asks for the code.
+9. **Turn on the authenticator code (two-step sign-in) for the owner.** Sign in to the app, open **My account**, and choose **Turn on two-step sign-in**. Scan the QR code with Google Authenticator (or any authenticator app), type the 6-digit code it shows together with your password, and confirm. From now on sign-in asks for the code.
 
 10. **Set up backups.** See [Backups](#backups) below. Do it on day one.
 
@@ -156,13 +138,13 @@ Users may need to reload the app once to get the new version.
 
 ## Lost phone or forgotten password
 
-- **Lost phone (authenticator):** this turns off the code for that user and signs them out everywhere. They should set it up again (step 9 of the first deploy).
+- **Lost phone (authenticator):** this turns off the code for that user and signs the user out; any already-open screen stops working within 15 minutes. They should set it up again (sign in, then My account, then Turn on two-step sign-in).
 
   ```sh
   dc exec api npm run -s reset-totp -- 9876543210
   ```
 
-- **Forgotten password:** set a new one from the server. It asks for the new password twice and signs the user out everywhere. Tell them the new password in person or by phone.
+- **Forgotten password:** set a new one from the server. It asks for the new password twice and signs the user out; any already-open screen stops working within 15 minutes. Tell them the new password in person or by phone.
 
   ```sh
   dc exec api npm run -s reset-password -- 9876543210
@@ -238,7 +220,7 @@ Set it up once:
    0 2 * * * /opt/aghora/deploy/backup.sh >> /var/log/aghora-backup.log 2>&1
    ```
 
-   `CRON_TZ` keeps the time at 02:00 IST even if the server clock is in another zone. Some cron versions ignore it; step 1 of the first deploy (server clock on India time) covers that case.
+   Debian/Ubuntu's default cron ignores `CRON_TZ`; the timezone step (`timedatectl`) is what makes backups run at 02:00 IST.
 
    Create the log file once: `sudo touch /var/log/aghora-backup.log && sudo chown $USER /var/log/aghora-backup.log`.
 

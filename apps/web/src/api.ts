@@ -153,6 +153,16 @@ async function parse<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** A 401 that answers the request itself (wrong password on My account), not an expired access token. */
+async function isActionRefusal(res: Response): Promise<boolean> {
+  try {
+    const { code } = (await res.clone().json()) as { code?: string };
+    return code === 'INVALID_CREDENTIALS';
+  } catch {
+    return false;
+  }
+}
+
 /** Sends a request with the bearer token. On 401 it refreshes once and retries; if that fails the session is cleared. */
 async function authedFetch(path: string, init: ApiInit): Promise<Response> {
   if (init.anonymous) return send(path, init, null);
@@ -160,7 +170,7 @@ async function authedFetch(path: string, init: ApiInit): Promise<Response> {
   const tokens = getTokens();
   if (!tokens) throw new ApiError(401, 'NO_SESSION', 'Not signed in');
   const res = await send(path, init, tokens.accessToken);
-  if (res.status !== 401) return res;
+  if (res.status !== 401 || (await isActionRefusal(res))) return res;
 
   let fresh: Tokens;
   try {

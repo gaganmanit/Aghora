@@ -5,6 +5,7 @@ import * as OTPAuth from 'otpauth';
 import type { FastifyInstance } from 'fastify';
 import { testApp } from '../test/helpers.js';
 import { seed } from '../db/seed.js';
+import { auditLog } from '../db/schema/documents.js';
 import { sessions, users } from '../db/schema/identity.js';
 import type { Role } from '../db/schema/identity.js';
 import type { Db } from '../db/client.js';
@@ -265,16 +266,22 @@ describe('TOTP', () => {
       method: 'POST',
       url: '/api/auth/totp/enable',
       headers: auth,
-      payload: { code: wrongCode(totp) },
+      payload: { code: wrongCode(totp), password: ACC.password },
     });
     expect(wrongEnable.statusCode).toBe(400);
     expect(wrongEnable.json().code).toBe('TOTP_INVALID');
+
+    for (const payload of [{ code: totp.generate() }, { code: totp.generate(), password: 'wrong-wrong' }]) {
+      const bad = await app.inject({ method: 'POST', url: '/api/auth/totp/enable', headers: auth, payload });
+      expect(bad.statusCode).toBe(payload.password ? 401 : 400);
+      if (payload.password) expect(bad.json().code).toBe('INVALID_CREDENTIALS');
+    }
 
     const enable = await app.inject({
       method: 'POST',
       url: '/api/auth/totp/enable',
       headers: auth,
-      payload: { code: totp.generate() },
+      payload: { code: totp.generate(), password: ACC.password },
     });
     expect(enable.statusCode).toBe(200);
     expect(enable.json()).toMatchObject({ totpEnabled: true });
@@ -298,6 +305,72 @@ describe('TOTP', () => {
     const again = await app.inject({ method: 'POST', url: '/api/auth/totp/setup', headers: auth });
     expect(again.statusCode).toBe(409);
     expect(again.json().code).toBe('TOTP_ALREADY_ENABLED');
+
+    // Turning it off needs the password and a valid code.
+    const disable = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'POST', url: '/api/auth/totp/disable', headers: auth, payload });
+    expect((await disable({ code: totp.generate(), password: 'wrong-wrong' })).json().code).toBe('INVALID_CREDENTIALS');
+    expect((await disable({ code: wrongCode(totp), password: ACC.password })).json().code).toBe('TOTP_INVALID');
+    const off = await disable({ code: totp.generate(), password: ACC.password });
+    expect(off.statusCode).toBe(200);
+    expect(off.json()).toMatchObject({ totpEnabled: false });
+    expect((await login(ACC)).statusCode).toBe(200);
+    expect((await disable({ code: totp.generate(), password: ACC.password })).json().code).toBe('TOTP_NOT_ENABLED');
+  });
+});
+
+describe('POST /api/auth/password', () => {
+  const USER = { phone: '9800000080', password: 'old-password-1' };
+  const NEW = 'new-password-2';
+
+  it('rejects a wrong current password, a weak new one and a foreign refresh token', async () => {
+    await addUser(USER.phone, 'manager', USER.password);
+    const a = (await login(USER)).json();
+    const other = (await login(OWNER)).json();
+    const send = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/auth/password',
+        headers: { authorization: `Bearer ${a.accessToken}` },
+        payload,
+      });
+    const wrong = await send({ currentPassword: 'nope-nope', newPassword: NEW, refreshToken: a.refreshToken });
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json().code).toBe('INVALID_CREDENTIALS');
+    const weak = await send({ currentPassword: USER.password, newPassword: 'short', refreshToken: a.refreshToken });
+    expect(weak.statusCode).toBe(400);
+    const foreign = await send({ currentPassword: USER.password, newPassword: NEW, refreshToken: other.refreshToken });
+    expect(foreign.statusCode).toBe(401);
+    expect((await login(USER)).statusCode).toBe(200); // unchanged
+    const anon = await app.inject({ method: 'POST', url: '/api/auth/password', payload: {} });
+    expect(anon.statusCode).toBe(401);
+  });
+
+  it('changes the password, keeps this session, revokes the others and audits it', async () => {
+    const u = await addUser('9800000081', 'manager', USER.password);
+    const phone = '9800000081';
+    const a = (await login({ phone, password: USER.password })).json();
+    const b = (await login({ phone, password: USER.password })).json();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: { authorization: `Bearer ${a.accessToken}` },
+      payload: { currentPassword: USER.password, newPassword: NEW, refreshToken: a.refreshToken },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ revoked: 1 });
+
+    expect((await refresh(a.refreshToken)).statusCode).toBe(200);
+    const gone = await refresh(b.refreshToken);
+    expect(gone.statusCode).toBe(401);
+    expect(gone.json().code).toBe('SESSION_REVOKED');
+    expect((await login({ phone, password: USER.password })).json()).toEqual(GENERIC);
+    expect((await login({ phone, password: NEW })).statusCode).toBe(200);
+
+    const rows = await db.select().from(auditLog).where(eq(auditLog.entityId, u.id));
+    const row = rows.find((r) => r.action === 'user.password_changed');
+    expect(row).toBeDefined();
+    expect(JSON.stringify(row)).not.toContain(NEW);
   });
 });
 

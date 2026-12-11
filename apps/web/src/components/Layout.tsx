@@ -53,6 +53,9 @@ export function Layout() {
         <div className="border-t border-slate-700 px-3 pt-3 text-sm">
           <div className="font-medium">{me.data.name}</div>
           <div className="mb-2 capitalize text-slate-300">{me.data.role}</div>
+          <Link to="/account" className="mb-2 flex min-h-11 items-center rounded-lg px-1 font-medium underline">
+            My account
+          </Link>
           <button onClick={onLogout} className="min-h-11 w-full rounded-lg border border-slate-500 font-medium hover:bg-slate-800">
             Sign out
           </button>
@@ -62,6 +65,9 @@ export function Layout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between bg-slate-900 px-4 py-2 text-white md:hidden print:hidden">
           <span className="text-lg font-bold">Aghora Buildcon</span>
+          <Link to="/account" className="flex min-h-11 items-center px-2 font-medium underline">
+            My account
+          </Link>
           <button onClick={onLogout} className="min-h-11 rounded-lg border border-slate-500 px-4 font-medium">
             Sign out
           </button>

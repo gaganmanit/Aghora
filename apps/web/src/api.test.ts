@@ -156,3 +156,18 @@ describe('login()', () => {
     expect(getTokens()).toEqual({ accessToken: 'a', refreshToken: 'r' });
   });
 });
+
+describe('api() wrong-password 401', () => {
+  it('returns INVALID_CREDENTIALS without refreshing or ending the session', async () => {
+    let refreshes = 0;
+    server.use(
+      http.post('/api/auth/password', () =>
+        HttpResponse.json({ code: 'INVALID_CREDENTIALS', message: 'Your password is not correct' }, { status: 401 }),
+      ),
+      http.post('/api/auth/refresh', () => (refreshes++, HttpResponse.json({ accessToken: 'n', refreshToken: 'n' }))),
+    );
+    await expect(api('/api/auth/password', { method: 'POST', body: {} })).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    expect(refreshes).toBe(0);
+    expect(getTokens()).toEqual({ accessToken: 'old', refreshToken: 'r1' });
+  });
+});

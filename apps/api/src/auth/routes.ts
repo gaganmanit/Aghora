@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { auditContext, writeAudit } from '../audit/audit.js';
 import { sessions, users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { publicUser } from '../masters/users.js';
+import { accountRoutes } from './account.js';
 import { projectIdsOf } from './guard.js';
 import { hashPassword, verifyPassword } from './password.js';
 import {
@@ -66,7 +66,6 @@ const loginBody = z.object({
   device: z.string().trim().min(1).max(200),
 });
 const refreshBody = z.object({ refreshToken: z.string().min(1).max(200) });
-const totpEnableBody = z.object({ code: z.string().trim().min(1).max(10) });
 
 const invalidCredentials = () => new DomainError('INVALID_CREDENTIALS', 401, 'Invalid phone or password');
 const invalidToken = () => new DomainError('INVALID_TOKEN', 401, 'Invalid refresh token');
@@ -189,28 +188,5 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return { secret, otpauthUrl };
   });
 
-  app.post('/api/auth/totp/enable', { preHandler: app.authenticate }, async (req) => {
-    const { code } = totpEnableBody.parse(req.body);
-    const [user] = await app.db.select().from(users).where(eq(users.id, req.user.id));
-    if (user!.totpEnabled) {
-      throw new DomainError('TOTP_ALREADY_ENABLED', 409, 'Two-factor authentication is already on');
-    }
-    if (!user!.totpSecret) throw new DomainError('TOTP_NOT_SET_UP', 409, 'Run TOTP setup first');
-    if (!verifyTotp(user!.totpSecret, code)) {
-      throw new DomainError('TOTP_INVALID', 400, 'The authenticator code is not valid');
-    }
-    return app.db.transaction(async (tx) => {
-      const [after] = await tx.update(users).set({ totpEnabled: true }).where(eq(users.id, user!.id)).returning();
-      const view = publicUser(after!);
-      await writeAudit(tx, {
-        ...auditContext(req),
-        action: 'totp.enable',
-        entity: 'users',
-        entityId: user!.id,
-        before: publicUser(user!),
-        after: view,
-      });
-      return view;
-    });
-  });
+  await app.register(accountRoutes);
 }
