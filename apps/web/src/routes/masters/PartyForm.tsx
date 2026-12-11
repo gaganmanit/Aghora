@@ -1,12 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { partyCreateSchema, type PartyType } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { Controller, useForm, type Resolver } from 'react-hook-form';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { FormField } from '../../components/FormField';
 import { MoneyInput } from '../../components/MoneyInput';
+import { PercentInput } from '../../components/PercentInput';
 import { btnPrimary, inputClass } from '../../components/ui';
 import type { Party } from './types';
 
@@ -53,36 +53,17 @@ export function toPartyPayload(v: PartyValues) {
   };
 }
 
-const resolver: Resolver<PartyValues> = (values, ctx, opts) =>
-  (zodResolver(partyCreateSchema) as unknown as Resolver<Record<string, unknown>>)(
-    toPartyPayload(values) as Record<string, unknown>,
-    ctx,
-    opts as never,
-  ) as never;
+const schemaResolver = zodResolver(partyCreateSchema) as unknown as Resolver<Record<string, unknown>>;
 
-/** Percent text box (e.g. "12.5") that emits whole basis points. */
-function PercentInput({ value, onChange, invalid, id }: { value: number | null; onChange: (bps: number | null) => void; invalid?: boolean; id?: string }) {
-  const [text, setText] = useState(value == null ? '' : String(value / 100));
-  return (
-    <div className="flex items-center gap-2">
-      <input
-        id={id}
-        inputMode="decimal"
-        className={inputClass}
-        aria-invalid={invalid || undefined}
-        value={text}
-        onChange={(e) => {
-          const t = e.target.value;
-          setText(t);
-          if (t.trim() === '') return onChange(null);
-          const n = Number(t);
-          if (Number.isFinite(n) && n >= 0) onChange(Math.round(n * 100));
-        }}
-      />
-      <span aria-hidden className="text-slate-700">%</span>
-    </div>
-  );
-}
+/** MoneyInput/PercentInput emit NaN for unparseable text; report it instead of letting the schema see a stale number. */
+const resolver: Resolver<PartyValues> = async (values, ctx, opts) => {
+  const result = await schemaResolver(toPartyPayload(values) as Record<string, unknown>, ctx, opts as never);
+  const bad: Record<string, { type: string; message: string }> = {};
+  if (values.type === 'labour' && Number.isNaN(values.dailyRatePaise)) bad.dailyRatePaise = { type: 'validate', message: 'Enter a valid amount' };
+  if (values.type === 'partner' && Number.isNaN(values.profitShareBps)) bad.profitShareBps = { type: 'validate', message: 'Enter a valid percentage' };
+  if (Object.keys(bad).length === 0) return result as never;
+  return { values: {}, errors: { ...(('errors' in result ? result.errors : {}) as object), ...bad } } as never;
+};
 
 export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Party; onDone: () => void }) {
   const qc = useQueryClient();

@@ -48,6 +48,32 @@ describe('PartyForm', () => {
   });
 });
 
+describe('PartyForm invalid numeric input', () => {
+  it('blocks submit when the labour daily rate is not a valid amount', async () => {
+    let posted = false;
+    server.use(http.post('/api/parties', () => ((posted = true), HttpResponse.json({}, { status: 201 }))));
+    wrap(<PartyForm type="labour" onDone={() => {}} />);
+    await userEvent.type(screen.getByLabelText('Name'), 'Ramesh');
+    await userEvent.type(screen.getByLabelText(/Daily rate/), '500');
+    await userEvent.type(screen.getByLabelText(/Daily rate/), 'a');
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('Enter a valid amount')).toBeTruthy();
+    expect(posted).toBe(false);
+  });
+
+  it('blocks submit when the partner profit share is not a valid percentage', async () => {
+    let posted = false;
+    server.use(http.post('/api/parties', () => ((posted = true), HttpResponse.json({}, { status: 201 }))));
+    wrap(<PartyForm type="partner" onDone={() => {}} />);
+    await userEvent.type(screen.getByLabelText('Name'), 'Asha');
+    await userEvent.type(screen.getByLabelText(/Profit share/), '12');
+    await userEvent.type(screen.getByLabelText(/Profit share/), 'a');
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('Enter a valid percentage')).toBeTruthy();
+    expect(posted).toBe(false);
+  });
+});
+
 describe('PartiesTab', () => {
   it('deactivates a party with PATCH {active:false}', async () => {
     let patch: { url: string; body: unknown } | undefined;
