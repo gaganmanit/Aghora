@@ -11,6 +11,7 @@
     "lint": "echo 'no lint configured'"
   },
   "devDependencies": {
+    "fast-check": "^4.11.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
   }
