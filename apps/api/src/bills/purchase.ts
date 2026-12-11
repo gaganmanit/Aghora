@@ -50,7 +50,8 @@ interface PreparedBill {
  * `gst.rates` (GST_RATE_NOT_ALLOWED); line ledgers expense or fixed asset
  * (BAD_LINE_ACCOUNT); project-cost lines need a project, the line's or the bill's
  * (PROJECT_REQUIRED); GST needs the supplier's state (PARTY_STATE_REQUIRED); the bill
- * number is unique per supplier and FY, cancelled bills aside (DUPLICATE_BILL_NO).
+ * number is unique per supplier and FY, cancelled bills aside (DUPLICATE_BILL_NO); the
+ * TDS may not exceed the (rounded) total (TDS_EXCEEDS_PAYABLE).
  * Inter-state = supplier state ≠ company state.
  */
 async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: string): Promise<PreparedBill> {
@@ -99,6 +100,9 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
   }
 
   const { lines: lineTax, totals } = purchaseBillAmounts(input.lines, { interState, tdsBps });
+  if (totals.payablePaise < 0) {
+    throw new DomainError('TDS_EXCEEDS_PAYABLE', 422, 'The TDS is more than the bill total; check the amounts or the TDS section');
+  }
   const fy = fyOf(input.billDate);
   const billNoNorm = normalizeBillNo(input.billNo);
   const [dup] = await db

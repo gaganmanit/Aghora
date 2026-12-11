@@ -205,6 +205,46 @@ describe('purchase bill rules', () => {
     await create(cementBill({ billNo: 'dup-77' }));
   });
 
+  it('a discarded draft frees its bill number; only the creator or the owner may discard', async () => {
+    const draft = await create(cementBill({ billNo: 'DISC-1' }));
+    await failCreate(cementBill({ billNo: 'disc 1' }), 409, 'DUPLICATE_BILL_NO');
+    const denied = await act(w.manager, draft.id, 'discard');
+    expect(denied.statusCode).toBe(403);
+    const res = await act(w.accountant, draft.id, 'discard', { comment: 'wrong supplier' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ status: 'cancelled', docNo: null, journalEntryId: null });
+    expect(res.json().history.at(-1)).toMatchObject({ action: 'discard', fromStatus: 'draft', toStatus: 'cancelled' });
+    await create(cementBill({ billNo: 'disc 1' }));
+    // A discarded bill cannot be edited or submitted.
+    const patch = await go(w.accountant, 'PATCH', `/api/purchase-bills/${draft.id}`, { notes: 'x' });
+    expect(patch.json().code).toBe('NOT_EDITABLE');
+    expect((await act(w.accountant, draft.id, 'submit')).json().code).toBe('INVALID_TRANSITION');
+  });
+
+  it('TDS above the payable amount is 422 TDS_EXCEEDS_PAYABLE at create, edit and submit', async () => {
+    // 40 paise at 0% GST rounds to a ₹0 total; 2% TDS on 40 paise is 1 paisa → payable -1.
+    const tiny = [{ description: 'Nails', accountId: w.A['5100'], qty: '1', unit: 'nos', ratePaise: 40, gstBps: 0 }];
+    await failCreate(cementBill({ billNo: 'TDS-1', lines: tiny }), 422, 'TDS_EXCEEDS_PAYABLE');
+
+    const ok = await create(cementBill({ billNo: 'TDS-2' }));
+    const patch = await go(w.accountant, 'PATCH', `/api/purchase-bills/${ok.id}`, { lines: tiny });
+    expect(patch.statusCode).toBe(422);
+    expect(patch.json().code).toBe('TDS_EXCEEDS_PAYABLE');
+
+    // At 1% the TDS on 40 paise rounds to 0; raising the rate before submit makes it 1 paisa.
+    const zero = await create(cementBill({ billNo: 'TDS-3', tdsSection: '194C-IND', lines: tiny }));
+    expect(zero).toMatchObject({ totalPaise: 0, tdsPaise: 0, payablePaise: 0 });
+    await attachPhoto(zero.id);
+    await go(w.owner, 'PUT', '/api/settings/tds.sections', { value: { '194C-IND': 200, '194C-OTH': 200 } });
+    try {
+      const submit = await act(w.accountant, zero.id, 'submit');
+      expect(submit.statusCode).toBe(422);
+      expect(submit.json().code).toBe('TDS_EXCEEDS_PAYABLE');
+    } finally {
+      await go(w.owner, 'PUT', '/api/settings/tds.sections', { value: { '194C-IND': 100, '194C-OTH': 200 } });
+    }
+  });
+
   it('the database refuses a duplicate even if the code check is bypassed', async () => {
     const [row] = await w.db.select().from(purchaseBills).where(eq(purchaseBills.billNo, 'INV-12'));
     const { id: _id, docNo: _docNo, journalEntryId: _je, ...copy } = row!;

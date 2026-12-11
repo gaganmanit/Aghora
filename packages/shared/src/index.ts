@@ -8,3 +8,5 @@ export * from "./schemas/masters";
 export * from "./schemas/accounting";
 export * from "./schemas/vouchers";
 export * from "./schemas/bills";
+export * from "./labour";
+export * from "./schemas/labour";

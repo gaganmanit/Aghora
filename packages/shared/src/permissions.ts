@@ -38,7 +38,7 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
 export const DOC_STATUSES = ["draft", "submitted", "verified", "posted", "cancelled"] as const;
 export type DocStatus = (typeof DOC_STATUSES)[number];
 
-export const ACTIONS = ["submit", "verify", "approve", "reject", "cancel"] as const;
+export const ACTIONS = ["submit", "verify", "approve", "reject", "cancel", "discard"] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** What the workflow needs to know about a document to judge an action on it. */
@@ -62,6 +62,7 @@ const FROM: Record<Action, readonly DocStatus[]> = {
   approve: ["verified"],
   reject: ["submitted", "verified"],
   cancel: ["posted"],
+  discard: ["draft"],
 };
 
 const TO: Record<Action, DocStatus> = {
@@ -70,6 +71,7 @@ const TO: Record<Action, DocStatus> = {
   approve: "posted",
   reject: "draft",
   cancel: "cancelled",
+  discard: "cancelled",
 };
 
 const deny = (code: "INVALID_TRANSITION" | "FORBIDDEN" | "SELF_VERIFY" | "SELF_APPROVE"): TransitionCheck => ({
@@ -96,7 +98,8 @@ function approveCheck(role: Role, c: TransitionContext): TransitionCheck | null 
 /**
  * Maker-checker rules: draft -submit-> submitted -verify-> verified -approve-> posted;
  * reject (submitted/verified -> draft) by whoever could take the pending step; cancel
- * (posted -> cancelled) by the owner. Submit is the creator's; verify is a manager's or
+ * (posted -> cancelled, reversing the posting) by the owner; discard (draft -> cancelled,
+ * nothing posted) by the creator or the owner. Submit is the creator's; verify is a manager's or
  * the owner's, never the creator's (SELF_VERIFY), and a manager's document is verified
  * by the owner; approve is the owner's, on their own document only with owner self-approval.
  */
@@ -118,6 +121,9 @@ export function checkTransition(role: Role, action: Action, c: TransitionContext
       break;
     case "cancel":
       denial = role === "owner" ? null : deny("FORBIDDEN");
+      break;
+    case "discard":
+      denial = c.isCreator || role === "owner" ? null : deny("FORBIDDEN");
       break;
   }
   return denial ?? { ok: true, to: TO[action] };

@@ -106,11 +106,21 @@ describe("checkTransition / canTransition", () => {
     expect(checkTransition("owner", "cancel", { ...base, status: "cancelled" })).toMatchObject({ code: "INVALID_TRANSITION" });
   });
 
+  it("discard: draft only, by the creator or the owner", () => {
+    expect(checkTransition("accountant", "discard", { ...base, status: "draft", isCreator: true })).toEqual({ ok: true, to: "cancelled" });
+    expect(checkTransition("owner", "discard", { ...base, status: "draft" })).toEqual({ ok: true, to: "cancelled" });
+    expect(checkTransition("manager", "discard", { ...base, status: "draft" })).toMatchObject({ code: "FORBIDDEN", status: 403 });
+    expect(checkTransition("accountant", "discard", { ...base, status: "draft" })).toMatchObject({ code: "FORBIDDEN" });
+    for (const status of ["submitted", "verified", "posted", "cancelled"] as const) {
+      expect(checkTransition("owner", "discard", { ...base, status, isCreator: true })).toMatchObject({ code: "INVALID_TRANSITION" });
+    }
+  });
+
   it("canTransition is the boolean form; unknown actions are refused", () => {
     expect(canTransition("manager", "verify", { ...base, status: "submitted" })).toBe(true);
     expect(canTransition("manager", "approve", { ...base, status: "verified" })).toBe(false);
     expect(canTransition("owner", "delete" as Action, { ...base, status: "draft" })).toBe(false);
-    expect(ACTIONS).toEqual(["submit", "verify", "approve", "reject", "cancel"]);
+    expect(ACTIONS).toEqual(["submit", "verify", "approve", "reject", "cancel", "discard"]);
     expect(DOC_STATUSES).toEqual(["draft", "submitted", "verified", "posted", "cancelled"]);
   });
 });

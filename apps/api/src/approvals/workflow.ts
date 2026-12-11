@@ -56,6 +56,11 @@ export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
   post(tx: Tx, doc: D, actor: Actor): Promise<PostedEntry>;
   /** Extra checks before submit (shape, required attachments); throw a DomainError to refuse. */
   beforeSubmit?(tx: Tx, doc: D): Promise<void>;
+  /**
+   * Runs once the document is cancelled: a posted one reversed (cancel) or a draft
+   * discarded (discard). E.g. a wage sheet releases the attendance it held.
+   */
+  onCancelled?(tx: Tx, doc: D): Promise<void>;
   /** Whether the user may see the document and its attachments (supervisors are also held to their projects). */
   canRead(user: AuthUser, doc: ReadableDoc): boolean;
   /** Documents in any of `statuses`, for the approval inbox. */
@@ -170,8 +175,10 @@ export interface TransitionResult {
  * Locks the document row first, checks the step against the maker-checker rules
  * (`checkTransition`), then: submit runs the type's `beforeSubmit`; approve runs its
  * `post` and stores the entry as `doc_no` / `journal_entry_id`; cancel reverses the
- * posted entry. Every step writes an approval_actions row and an audit row. Any error
- * leaves the caller to roll back, so a failed posting never leaves an approval behind.
+ * posted entry; discard drops a draft (status cancelled, nothing posted). After cancel
+ * and discard the type's `onCancelled` runs. Every step writes an approval_actions row
+ * and an audit row. Any error leaves the caller to roll back, so a failed posting never
+ * leaves an approval behind.
  * reject needs a comment (COMMENT_REQUIRED); cancel needs one as the reversal reason.
  */
 export async function transition(
@@ -232,6 +239,7 @@ export async function transition(
       break;
     }
     case 'verify':
+    case 'discard':
       break;
   }
 
@@ -239,6 +247,7 @@ export async function transition(
     .update(def.table)
     .set(set as never)
     .where(eq(def.table.id, doc.id));
+  if (check.to === 'cancelled') await def.onCancelled?.(tx, doc);
   await tx.insert(approvalActions).values({
     docType: type,
     docId: doc.id,

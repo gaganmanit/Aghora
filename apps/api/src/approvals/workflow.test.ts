@@ -244,6 +244,48 @@ describe('transition', () => {
     expect(await run(w.owner, id, 'reject', 'Wrong month')).toMatchObject({ from: 'verified', to: 'draft' });
   });
 
+  it('discard: the creator or the owner drops a draft (cancelled, nothing posted, history kept)', async () => {
+    const id = await journal(w.accountant);
+    const before = await counts(db);
+    expect(await fail(w.manager, id, 'discard')).toMatchObject({ code: 'FORBIDDEN', status: 403 });
+    expect(await run(w.accountant, id, 'discard', 'typed twice')).toMatchObject({ from: 'draft', to: 'cancelled' });
+    expect(await statusOf(id)).toEqual({ status: 'cancelled', docNo: null });
+    const after = await counts(db);
+    expect(after.entries).toBe(before.entries);
+    expect(after.series).toBe(before.series);
+    const [step] = await db
+      .select()
+      .from(approvalActions)
+      .where(and(eq(approvalActions.docId, id), eq(approvalActions.action, 'discard')));
+    expect(step).toMatchObject({ fromStatus: 'draft', toStatus: 'cancelled', actorId: w.accountant.id, comment: 'typed twice' });
+    // Only drafts: a discarded, submitted or posted document cannot be discarded.
+    expect(await fail(w.accountant, id, 'discard')).toMatchObject({ code: 'INVALID_TRANSITION', status: 409 });
+    const submitted = await journal(w.accountant);
+    await run(w.accountant, submitted, 'submit');
+    expect(await fail(w.accountant, submitted, 'discard')).toMatchObject({ code: 'INVALID_TRANSITION' });
+    // The owner may discard someone else's draft.
+    const other = await journal(w.accountant);
+    expect(await run(w.owner, other, 'discard')).toMatchObject({ to: 'cancelled' });
+  });
+
+  it('discard runs the type hook onCancelled, as cancel does', async () => {
+    const def = getDocType('voucher');
+    const seen: string[] = [];
+    registerDocType('voucher', { ...def, onCancelled: async (_tx, doc) => void seen.push(doc.id) });
+    try {
+      const id = await journal(w.accountant);
+      await run(w.accountant, id, 'discard');
+      const posted = await journal(w.accountant);
+      await run(w.accountant, posted, 'submit');
+      await run(w.manager, posted, 'verify');
+      await run(w.owner, posted, 'approve');
+      await run(w.owner, posted, 'cancel', 'wrong ledger');
+      expect(seen).toEqual([id, posted]);
+    } finally {
+      registerDocType('voucher', def);
+    }
+  });
+
   it('unknown document is 404 DOC_NOT_FOUND', async () => {
     expect(await fail(w.owner, '00000000-0000-4000-8000-000000000000', 'submit')).toMatchObject({
       code: 'DOC_NOT_FOUND',

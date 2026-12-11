@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { bigint, check, date, index, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { accounts, journalEntries } from './accounting.js';
 import { users } from './identity.js';
@@ -6,6 +6,15 @@ import { parties, projects } from './masters.js';
 
 export const VOUCHER_TYPES = ['payment', 'receipt', 'contra', 'journal'] as const;
 export const DOC_STATUSES = ['draft', 'submitted', 'verified', 'posted', 'cancelled'] as const;
+
+/**
+ * The posting columns of a workflow document: `doc_no` and `journal_entry_id` are set
+ * together, always when posted, never before; a cancelled document has them if it was
+ * posted (and reversed), not if it was discarded as a draft.
+ */
+export function postedCheckSql(t: { status: SQLWrapper; docNo: SQLWrapper; journalEntryId: SQLWrapper }): SQL {
+  return sql`(${t.docNo} is null) = (${t.journalEntryId} is null) and (${t.status} <> 'posted' or ${t.docNo} is not null) and (${t.status} not in ('draft', 'submitted', 'verified') or ${t.docNo} is null)`;
+}
 
 /**
  * Payment / receipt / contra / journal vouchers. Editable only in draft; on approval the
@@ -33,10 +42,7 @@ export const vouchers = pgTable(
   (t) => [
     check('vouchers_type_check', sql`${t.type} in ('payment', 'receipt', 'contra', 'journal')`),
     check('vouchers_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
-    check(
-      'vouchers_posted_check',
-      sql`(${t.status} in ('posted', 'cancelled')) = (${t.docNo} is not null and ${t.journalEntryId} is not null)`,
-    ),
+    check('vouchers_posted_check', postedCheckSql(t)),
     index('vouchers_status_idx').on(t.status),
     index('vouchers_date_idx').on(t.date),
   ],

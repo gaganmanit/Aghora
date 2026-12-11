@@ -43,6 +43,13 @@
       "when": 1796971516782,
       "tag": "0005_bills",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796973040544,
+      "tag": "0006_labour",
+      "breakpoints": true
     }
   ]
 }

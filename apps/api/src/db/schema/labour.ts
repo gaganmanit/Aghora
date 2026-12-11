@@ -1,0 +1,134 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  doublePrecision,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { journalEntries } from './accounting.js';
+import { users } from './identity.js';
+import { parties, projects } from './masters.js';
+import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
+
+export const ATTENDANCE_STATUSES = ['P', 'H', 'A'] as const;
+
+const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
+
+/**
+ * Wage sheets: a project's direct-labour wages for a date range, built from unbilled
+ * attendance. On approval the sheet is posted (WS series) and `doc_no` is the journal
+ * entry's number. `hours_per_day` and `ot_multiplier` are the settings used for its lines.
+ */
+export const wageSheets = pgTable(
+  'wage_sheets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    fromDate: date('from_date').notNull(),
+    toDate: date('to_date').notNull(),
+    hoursPerDay: numeric('hours_per_day').notNull(),
+    otMultiplier: numeric('ot_multiplier').notNull(),
+    totalPaise: money('total_paise'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    docNo: text('doc_no').unique(),
+    journalEntryId: uuid('journal_entry_id')
+      .unique()
+      .references(() => journalEntries.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('wage_sheets_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
+    check('wage_sheets_posted_check', postedCheckSql(t)),
+    check('wage_sheets_range_check', sql`${t.fromDate} <= ${t.toDate}`),
+    check('wage_sheets_total_check', sql`${t.totalPaise} > 0`),
+    index('wage_sheets_status_idx').on(t.status),
+    index('wage_sheets_project_idx').on(t.projectId),
+  ],
+);
+
+export type WageSheet = typeof wageSheets.$inferSelect;
+
+/** One labourer's line on a wage sheet; the daily rate is a snapshot taken when the sheet was built. */
+export const wageSheetLines = pgTable(
+  'wage_sheet_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sheetId: uuid('sheet_id')
+      .notNull()
+      .references(() => wageSheets.id),
+    lineNo: integer('line_no').notNull(),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    presentDays: integer('present_days').notNull(),
+    halfDays: integer('half_days').notNull(),
+    days: numeric('days', { precision: 6, scale: 1 }).notNull(),
+    otHours: numeric('ot_hours', { precision: 7, scale: 1 }).notNull(),
+    dailyRatePaise: money('daily_rate_paise'),
+    otPaise: money('ot_paise'),
+    amountPaise: money('amount_paise'),
+  },
+  (t) => [
+    unique('wage_sheet_lines_sheet_line_unique').on(t.sheetId, t.lineNo),
+    unique('wage_sheet_lines_sheet_party_unique').on(t.sheetId, t.partyId),
+    check(
+      'wage_sheet_lines_amounts_check',
+      sql`${t.presentDays} >= 0 and ${t.halfDays} >= 0 and ${t.dailyRatePaise} >= 0 and ${t.otPaise} >= 0 and ${t.amountPaise} > 0`,
+    ),
+  ],
+);
+
+export type WageSheetLineRow = typeof wageSheetLines.$inferSelect;
+
+/**
+ * Daily attendance of direct labour: one row per labourer per day, on one project.
+ * `wage_sheet_id` is set while a (non-cancelled) wage sheet holds the row; such rows can
+ * no longer be edited. `outside_geofence` flags a marking made away from the site.
+ */
+export const attendance = pgTable(
+  'attendance',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    date: date('date').notNull(),
+    status: text('status', { enum: ATTENDANCE_STATUSES }).notNull(),
+    otHours: numeric('ot_hours', { precision: 4, scale: 1 }).notNull().default('0'),
+    lat: doublePrecision('lat'),
+    lng: doublePrecision('lng'),
+    outsideGeofence: boolean('outside_geofence').notNull().default(false),
+    markedBy: uuid('marked_by')
+      .notNull()
+      .references(() => users.id),
+    markedAt: timestamp('marked_at', { withTimezone: true }).notNull().defaultNow(),
+    wageSheetId: uuid('wage_sheet_id').references(() => wageSheets.id),
+  },
+  (t) => [
+    unique('attendance_party_date_unique').on(t.partyId, t.date),
+    check('attendance_status_check', sql`${t.status} in ('P', 'H', 'A')`),
+    check('attendance_ot_check', sql`${t.otHours} >= 0 and (${t.status} <> 'A' or ${t.otHours} = 0)`),
+    index('attendance_project_date_idx').on(t.projectId, t.date),
+    index('attendance_wage_sheet_idx').on(t.wageSheetId),
+  ],
+);
+
+export type AttendanceRow = typeof attendance.$inferSelect;

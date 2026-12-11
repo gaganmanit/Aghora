@@ -1,0 +1,79 @@
+import { z } from "zod";
+import { dateSchema } from "./accounting";
+
+export const ATTENDANCE_STATUSES = ["P", "H", "A"] as const;
+export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
+
+export const WAGE_SHEET_PREFIX = "WS";
+
+/** Supervisors may mark attendance up to this many days back; older dates need a manager or the owner. */
+export const ATTENDANCE_BACKDATE_DAYS = 7;
+export const MAX_OT_HOURS = 24;
+/** Longest range the attendance grid returns. */
+export const MAX_ATTENDANCE_RANGE_DAYS = 92;
+
+const OT_RE = /^(\d{1,2})(?:\.(\d))?$/;
+
+/** Overtime hours (number or string), 0–24 with at most one decimal, as a string such as "4.0". */
+export const otHoursSchema = z.union([z.number(), z.string()]).transform((value, ctx) => {
+  const m = OT_RE.exec(String(value).trim());
+  const hours = m ? Number(`${m[1]}.${m[2] ?? 0}`) : NaN;
+  if (!m || hours > MAX_OT_HOURS) {
+    ctx.addIssue({ code: "custom", message: `OT hours must be 0 to ${MAX_OT_HOURS} with at most one decimal` });
+    return z.NEVER;
+  }
+  return `${Number(m[1])}.${m[2] ?? 0}`;
+});
+
+export const attendanceEntrySchema = z
+  .object({
+    partyId: z.string().uuid(),
+    status: z.enum(ATTENDANCE_STATUSES),
+    otHours: otHoursSchema.default("0.0"),
+  })
+  .strict();
+
+/** Body of PUT /api/projects/:id/attendance/:date: one entry per labourer, with the phone's position. */
+export const attendanceMarkSchema = z
+  .object({
+    entries: z.array(attendanceEntrySchema).min(1).max(500),
+    lat: z.number().min(-90).max(90).optional(),
+    lng: z.number().min(-180).max(180).optional(),
+  })
+  .strict()
+  .superRefine((body, ctx) => {
+    if ((body.lat === undefined) !== (body.lng === undefined)) {
+      ctx.addIssue({ code: "custom", path: ["lat"], message: "Give latitude and longitude together" });
+    }
+    const seen = new Set<string>();
+    body.entries.forEach((e, i) => {
+      if (seen.has(e.partyId)) {
+        ctx.addIssue({ code: "custom", path: ["entries", i, "partyId"], message: "Each labourer appears once" });
+      }
+      seen.add(e.partyId);
+      if (e.status === "A" && Number(e.otHours) > 0) {
+        ctx.addIssue({ code: "custom", path: ["entries", i, "otHours"], message: "No overtime on an absent day" });
+      }
+    });
+  });
+export type AttendanceMark = z.infer<typeof attendanceMarkSchema>;
+
+const daysBetween = (from: string, to: string) => (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+
+const fromNotAfterTo = (r: { from: string; to: string }) => r.from <= r.to;
+
+/** Query of GET /api/projects/:id/attendance. */
+export const attendanceRangeSchema = z
+  .object({ from: dateSchema, to: dateSchema })
+  .refine(fromNotAfterTo, { message: "from must not be after to", path: ["to"] })
+  .refine((r) => daysBetween(r.from, r.to) < MAX_ATTENDANCE_RANGE_DAYS, {
+    message: `Ask for at most ${MAX_ATTENDANCE_RANGE_DAYS} days at a time`,
+    path: ["to"],
+  });
+
+/** Body of POST /api/wage-sheets: wages for a project's unbilled attendance in a date range. */
+export const wageSheetCreateSchema = z
+  .object({ projectId: z.string().uuid(), from: dateSchema, to: dateSchema })
+  .strict()
+  .refine(fromNotAfterTo, { message: "from must not be after to", path: ["to"] });
+export type WageSheetCreate = z.infer<typeof wageSheetCreateSchema>;

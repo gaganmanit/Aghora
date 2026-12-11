@@ -17,7 +17,7 @@ import {
 import { accounts, journalEntries } from './accounting.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
-import { DOC_STATUSES } from './vouchers.js';
+import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
 
 const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
 
@@ -76,10 +76,7 @@ export const purchaseBills = pgTable(
   },
   (t) => [
     check('purchase_bills_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
-    check(
-      'purchase_bills_posted_check',
-      sql`(${t.status} in ('posted', 'cancelled')) = (${t.docNo} is not null and ${t.journalEntryId} is not null)`,
-    ),
+    check('purchase_bills_posted_check', postedCheckSql(t)),
     check('purchase_bills_tds_section_check', sql`${t.tdsSection} is null or ${t.tdsSection} in ('194C-IND', '194C-OTH')`),
     // One live bill per supplier, financial year and bill number (case/punctuation-insensitive).
     uniqueIndex('purchase_bills_party_fy_bill_no_unique')
@@ -147,10 +144,7 @@ export const salesInvoices = pgTable(
   },
   (t) => [
     check('sales_invoices_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
-    check(
-      'sales_invoices_posted_check',
-      sql`(${t.status} in ('posted', 'cancelled')) = (${t.docNo} is not null and ${t.journalEntryId} is not null)`,
-    ),
+    check('sales_invoices_posted_check', postedCheckSql(t)),
     index('sales_invoices_status_idx').on(t.status),
     index('sales_invoices_date_idx').on(t.invoiceDate),
   ],
