@@ -3,10 +3,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { api } from '../../api';
+import { Plus, Trash2 } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { FormField } from '../../components/FormField';
 import { MoneyInput } from '../../components/MoneyInput';
-import { btnPrimary, btnSecondary, btnSmall, inputClass } from '../../components/ui';
+import { Button, Card, Field as FormField, IconButton, Input, LoadingState, Select, StickyBar, Textarea } from '../../components/ui';
 import { bpsLabel, docSettings, projectLabel, useParties, useProjects, useSettings, type DocSettings } from '../../masterData';
 import { StateOptions, stateLabel } from '../../states';
 import { todayIst } from '../../workflow';
@@ -107,7 +107,7 @@ export function InvoiceForm({ invoice, onSaved, onCancel }: { invoice?: InvoiceD
   const settings = useSettings();
   const error = parties.error ?? projects.error ?? settings.error;
   if (error) return <ErrorBanner error={error} />;
-  if (!parties.data || !projects.data || !settings.data) return <p>Loading…</p>;
+  if (!parties.data || !projects.data || !settings.data) return <LoadingState />;
   return (
     <InvoiceFormInner
       invoice={invoice}
@@ -176,119 +176,176 @@ function InvoiceFormInner({
     },
   });
 
+  const COLS = 'md:grid-cols-[1.75rem_minmax(0,1fr)_6.5rem_10rem_6.5rem_7.5rem_8.5rem_2.25rem]';
   return (
-    <form onSubmit={handleSubmit((v) => save.mutate(invoicePayload(v)))} noValidate className="space-y-6">
+    <form onSubmit={handleSubmit((v) => save.mutate(invoicePayload(v)))} noValidate className="space-y-5">
       <ErrorBanner error={save.error} setError={setError} />
-      <div className="grid gap-4 md:grid-cols-2">
-        <FormField
-          label="Client"
-          error={errors.partyId?.message}
-          hint={client ? `${client.gstin ? `GSTIN ${client.gstin}` : 'No GSTIN (unregistered)'}${client.stateCode ? ` · ${stateLabel(client.stateCode)}` : ''}` : undefined}
-        >
-          <select className={inputClass} aria-invalid={!!errors.partyId} {...register('partyId')}>
-            <option value="">Choose a client</option>
-            {clients.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </FormField>
-        <FormField label="Project" error={errors.projectId?.message}>
-          <select className={inputClass} aria-invalid={!!errors.projectId} {...projectField} onChange={onProjectChange}>
-            <option value="">Choose a project</option>
-            {projectChoices.map((p) => (
-              <option key={p.id} value={p.id}>
-                {projectLabel(p)}
-              </option>
-            ))}
-          </select>
-        </FormField>
-        <FormField label="Invoice date" error={errors.invoiceDate?.message}>
-          <input type="date" className={inputClass} aria-invalid={!!errors.invoiceDate} {...register('invoiceDate')} />
-        </FormField>
-        <FormField
-          label="Place of supply"
-          error={errors.placeOfSupply?.message}
-          hint={interState ? 'Outside the company state: IGST' : 'Within the company state: CGST + SGST'}
-        >
-          <select className={inputClass} aria-invalid={!!errors.placeOfSupply} {...register('placeOfSupply')}>
-            <StateOptions />
-          </select>
-        </FormField>
+      <Card title="Invoice details" description="Who is billed, for which project, and where the work is.">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField
+            label="Client"
+            error={errors.partyId?.message}
+            hint={client ? `${client.gstin ? `GSTIN ${client.gstin}` : 'No GSTIN (unregistered)'}${client.stateCode ? ` · ${stateLabel(client.stateCode)}` : ''}` : undefined}
+          >
+            <Select aria-invalid={!!errors.partyId} {...register('partyId')}>
+              <option value="">Choose a client</option>
+              {clients.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          <FormField label="Project" error={errors.projectId?.message}>
+            <Select aria-invalid={!!errors.projectId} {...projectField} onChange={onProjectChange}>
+              <option value="">Choose a project</option>
+              {projectChoices.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {projectLabel(p)}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          <FormField label="Invoice date" error={errors.invoiceDate?.message}>
+            <Input type="date" aria-invalid={!!errors.invoiceDate} {...register('invoiceDate')} />
+          </FormField>
+          <FormField
+            label="Place of supply"
+            error={errors.placeOfSupply?.message}
+            hint={interState ? 'Outside the company state: IGST' : 'Within the company state: CGST + SGST'}
+          >
+            <Select aria-invalid={!!errors.placeOfSupply} {...register('placeOfSupply')}>
+              <StateOptions />
+            </Select>
+          </FormField>
+        </div>
+      </Card>
+
+      <Card flush title={<span id="inv-lines-h">Items</span>} description={`${fields.length} ${fields.length === 1 ? 'line' : 'lines'} · construction services`} aria-labelledby="inv-lines-h">
+        <fieldset className="min-w-0">
+          <legend className="sr-only">Lines</legend>
+          <div
+            aria-hidden="true"
+            className={`hidden gap-3 border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs font-medium tracking-wide text-slate-500 uppercase md:grid ${COLS}`}
+          >
+            <span>#</span>
+            <span>Description</span>
+            <span>SAC</span>
+            <span className="text-right">Taxable value</span>
+            <span>GST rate</span>
+            <span className="text-right">GST</span>
+            <span className="text-right">Amount</span>
+            <span />
+          </div>
+          <ol className="divide-y divide-slate-200 md:divide-slate-100">
+            {fields.map((f, i) => {
+              const n = i + 1;
+              const e = errors.lines?.[i];
+              const tax = amounts.lines[i];
+              const gst = (tax?.cgstPaise ?? 0) + (tax?.sgstPaise ?? 0) + (tax?.igstPaise ?? 0);
+              const lineLabel = 'mb-1 block text-label font-medium text-slate-500 md:sr-only';
+              return (
+                <li key={f.id} className="px-4 py-4 md:px-5 md:py-2.5">
+                  <fieldset className={`grid grid-cols-2 gap-3 md:items-start ${COLS}`}>
+                    <legend className="sr-only">Line {n}</legend>
+                    <div className="col-span-2 flex items-center justify-between md:col-span-1 md:block md:pt-2">
+                      <span className="text-xs font-semibold text-slate-500 tabular-nums md:text-sm md:font-normal md:text-slate-400">
+                        <span className="md:hidden">Line </span>
+                        {n}
+                      </span>
+                      <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="md:hidden" disabled={fields.length <= 1} onClick={() => remove(i)} />
+                    </div>
+                    <FormFieldInline label="Description" labelClass={lineLabel} error={e?.description?.message} className="col-span-2 md:col-span-1">
+                      <Input placeholder="e.g. Running bill 2: slab casting, 2nd floor" aria-label={`Line ${n} description`} aria-invalid={!!e?.description} {...register(`lines.${i}.description`)} />
+                    </FormFieldInline>
+                    <FormFieldInline label="SAC" labelClass={lineLabel} error={e?.sac?.message}>
+                      <Input inputMode="numeric" aria-label={`Line ${n} SAC`} aria-invalid={!!e?.sac} {...register(`lines.${i}.sac`)} />
+                    </FormFieldInline>
+                    <FormFieldInline label="Taxable value" labelClass={lineLabel} error={e?.taxablePaise?.message}>
+                      <Controller
+                        control={control}
+                        name={`lines.${i}.taxablePaise`}
+                        render={({ field }) => (
+                          <MoneyInput align="right" aria-label={`Line ${n} taxable value`} invalid={!!e?.taxablePaise} value={field.value} onChange={field.onChange} />
+                        )}
+                      />
+                    </FormFieldInline>
+                    <FormFieldInline label="GST rate" labelClass={lineLabel} error={e?.gstBps?.message}>
+                      <Select aria-label={`Line ${n} GST rate`} aria-invalid={!!e?.gstBps} {...register(`lines.${i}.gstBps`)}>
+                        {settings.gstRates.map((r) => (
+                          <option key={r} value={String(r)}>
+                            {bpsLabel(r)}
+                          </option>
+                        ))}
+                      </Select>
+                    </FormFieldInline>
+                    <p className="flex items-center justify-between text-sm tabular-nums md:block md:pt-2 md:text-right">
+                      <span className="text-label text-slate-500 md:sr-only">GST </span>
+                      <span className="text-slate-700">{formatINR(gst)}</span>
+                    </p>
+                    <p className="flex items-center justify-between text-sm tabular-nums md:block md:pt-2 md:text-right">
+                      <span className="text-label text-slate-500 md:sr-only">Amount </span>
+                      <span className="font-semibold text-slate-900">{formatINR((tax?.taxablePaise ?? 0) + gst)}</span>
+                    </p>
+                    <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="hidden md:inline-flex" disabled={fields.length <= 1} onClick={() => remove(i)} />
+                  </fieldset>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="border-t border-slate-200 bg-slate-50/60 px-4 py-2 md:px-5">
+            <Button variant="ghost" size="sm" icon={Plus} className="text-blue-700 hover:text-blue-800" onClick={() => append(blankLine(settings.gstRates))}>
+              Add line
+            </Button>
+          </div>
+        </fieldset>
+      </Card>
+
+      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] md:items-start">
+        <Card title="Notes" description="Printed on the invoice (optional).">
+          <Textarea rows={3} aria-label="Notes" aria-invalid={!!errors.notes} {...register('notes')} />
+          {errors.notes?.message && (
+            <span role="alert" className="mt-1.5 block text-label font-medium text-red-700">
+              {errors.notes.message}
+            </span>
+          )}
+        </Card>
+        <InvoiceTotals className="md:max-w-none" totals={amounts.totals} interState={interState} live />
       </div>
 
-      <fieldset className="space-y-3">
-        <legend className="mb-2 text-lg font-bold">Lines</legend>
-        {fields.map((f, i) => {
-          const n = i + 1;
-          const e = errors.lines?.[i];
-          const tax = amounts.lines[i];
-          return (
-            <fieldset key={f.id} className="grid gap-2 rounded-lg border border-slate-300 p-3 md:grid-cols-6">
-              <legend className="px-1 text-sm font-medium">Line {n}</legend>
-              <div className="md:col-span-6">
-                <FormField label="Description" error={e?.description?.message}>
-                  <input className={inputClass} aria-label={`Line ${n} description`} aria-invalid={!!e?.description} {...register(`lines.${i}.description`)} />
-                </FormField>
-              </div>
-              <FormField label="SAC" error={e?.sac?.message}>
-                <input className={inputClass} inputMode="numeric" aria-label={`Line ${n} SAC`} aria-invalid={!!e?.sac} {...register(`lines.${i}.sac`)} />
-              </FormField>
-              <div className="md:col-span-3">
-                <FormField label="Taxable value" error={e?.taxablePaise?.message}>
-                  <Controller
-                    control={control}
-                    name={`lines.${i}.taxablePaise`}
-                    render={({ field }) => (
-                      <MoneyInput aria-label={`Line ${n} taxable value`} invalid={!!e?.taxablePaise} value={field.value} onChange={field.onChange} />
-                    )}
-                  />
-                </FormField>
-              </div>
-              <div className="md:col-span-2">
-                <FormField label="GST rate" error={e?.gstBps?.message}>
-                  <select className={inputClass} aria-label={`Line ${n} GST rate`} aria-invalid={!!e?.gstBps} {...register(`lines.${i}.gstBps`)}>
-                    {settings.gstRates.map((r) => (
-                      <option key={r} value={String(r)}>
-                        {bpsLabel(r)}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-6">
-                <span className="text-sm tabular-nums text-slate-700">
-                  GST {formatINR((tax?.cgstPaise ?? 0) + (tax?.sgstPaise ?? 0) + (tax?.igstPaise ?? 0))}
-                </span>
-                <button type="button" className={btnSmall} disabled={fields.length <= 1} onClick={() => remove(i)} aria-label={`Remove line ${n}`}>
-                  Remove
-                </button>
-              </div>
-            </fieldset>
-          );
-        })}
-        <button type="button" className={btnSecondary} onClick={() => append(blankLine(settings.gstRates))}>
-          Add line
-        </button>
-      </fieldset>
-
-      <FormField label="Notes" error={errors.notes?.message}>
-        <textarea className={inputClass} rows={2} aria-invalid={!!errors.notes} {...register('notes')} />
-      </FormField>
-
-      <InvoiceTotals totals={amounts.totals} interState={interState} live />
-
-      <div className="flex flex-wrap gap-2">
-        <button type="submit" className={btnPrimary} disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save draft'}
-        </button>
-        {onCancel && (
-          <button type="button" className={btnSecondary} onClick={onCancel}>
-            Cancel
-          </button>
-        )}
-      </div>
+      <StickyBar>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="mr-auto text-sm text-slate-500">
+            <span className="hidden sm:inline">Invoice total </span>
+            <span className="font-semibold text-slate-900 tabular-nums">{formatINR(amounts.totals.totalPaise)}</span>
+          </p>
+          {onCancel && (
+            <Button variant="secondary" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" loading={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save draft'}
+          </Button>
+        </div>
+      </StickyBar>
     </form>
+  );
+}
+
+/** A lines-table cell: its label is visible on phones only (the column header names it on wider screens). */
+function FormFieldInline({ label, labelClass, error, className, children }: { label: string; labelClass: string; error?: string; className?: string; children: React.ReactNode }) {
+  return (
+    <div className={className}>
+      <label className="block">
+        <span className={labelClass}>{label}</span>
+        {children}
+      </label>
+      {error && (
+        <span role="alert" className="mt-1 block text-label font-medium text-red-700">
+          {error}
+        </span>
+      )}
+    </div>
   );
 }

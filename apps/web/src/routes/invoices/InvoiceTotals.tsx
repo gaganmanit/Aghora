@@ -1,36 +1,36 @@
-import { formatINR, type DocTotals } from '@aghora/shared';
+import { amountInWords, formatINR, type DocTotals } from '@aghora/shared';
+import { TotalsPanel, type TotalsRow } from '../../components/ui';
 
-/** Invoice totals: taxable value, CGST + SGST or IGST, round off and the invoice total. */
+/** Invoice totals: taxable value, CGST + SGST or IGST, round off and the invoice total (emphasised), in words underneath. */
 export function InvoiceTotals({
   totals,
   interState,
   live = false,
+  className,
 }: {
   totals: Pick<DocTotals, 'taxablePaise' | 'cgstPaise' | 'sgstPaise' | 'igstPaise' | 'roundOffPaise' | 'totalPaise'>;
   interState: boolean;
   live?: boolean;
+  className?: string;
 }) {
-  const rows: Array<readonly [label: string, paise: number, strong?: boolean]> = [
-    ['Taxable value', totals.taxablePaise],
+  const rows: TotalsRow[] = [
+    { label: 'Taxable value', value: formatINR(totals.taxablePaise) },
     ...(interState
-      ? ([['IGST', totals.igstPaise]] as const)
-      : ([
-          ['CGST', totals.cgstPaise],
-          ['SGST', totals.sgstPaise],
-        ] as const)),
-    ['Round off', totals.roundOffPaise],
-    ['Invoice total', totals.totalPaise, true],
+      ? [{ label: 'IGST', value: formatINR(totals.igstPaise) }]
+      : [
+          { label: 'CGST', value: formatINR(totals.cgstPaise) },
+          { label: 'SGST', value: formatINR(totals.sgstPaise) },
+        ]),
+    { label: 'Round off', value: formatINR(totals.roundOffPaise), muted: true },
+    { label: 'Invoice total', value: formatINR(totals.totalPaise), emphasis: true },
   ];
   return (
-    <section aria-label="Invoice totals" aria-live={live ? 'polite' : undefined} className="rounded-lg bg-slate-100 p-3 md:ml-auto md:max-w-sm">
-      <dl className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 tabular-nums">
-        {rows.map(([label, paise, strong]) => (
-          <div key={label} className="contents">
-            <dt className={strong ? 'font-bold' : ''}>{label}</dt>
-            <dd className={`text-right ${strong ? 'font-bold' : ''}`}>{formatINR(paise)}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+    <TotalsPanel
+      label="Invoice totals"
+      live={live}
+      rows={rows}
+      className={className}
+      footer={totals.totalPaise > 0 ? <span className="italic">{amountInWords(totals.totalPaise)}</span> : undefined}
+    />
   );
 }

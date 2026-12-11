@@ -12,6 +12,8 @@ export interface TotalsRow {
   negative?: boolean;
   /** Muted helper line (e.g. round off). */
   muted?: boolean;
+  /** A hairline above the row (a subtotal after its parts). */
+  rule?: boolean;
 }
 
 /**
@@ -33,26 +35,26 @@ export function TotalsPanel({
 }) {
   return (
     <section aria-label={label} aria-live={live ? 'polite' : undefined} className={cn('w-full rounded-xl border border-slate-200 bg-slate-50/70 md:max-w-sm', className)}>
-      <dl className="grid grid-cols-[1fr_auto] gap-x-6 px-4 py-3 text-sm tabular-nums md:px-5">
+      <dl className="px-4 py-3 text-sm tabular-nums md:px-5">
         {rows.map((r) => (
-          <div key={r.label} className="contents">
-            <dt
-              className={cn(
-                'py-1 text-slate-600',
-                r.strong && 'font-semibold text-slate-900',
-                r.muted && 'text-slate-500',
-                r.emphasis && 'mt-2 border-t border-slate-300 pt-3 text-[15px] font-semibold text-slate-900',
-              )}
-            >
+          <div
+            key={r.label}
+            className={cn(
+              'flex items-baseline justify-between gap-6 py-1',
+              r.rule && 'mt-1 border-t border-slate-200 pt-2',
+              r.emphasis && 'mt-2 border-t border-slate-300 pt-3',
+            )}
+          >
+            <dt className={cn('text-slate-600', r.strong && 'font-semibold text-slate-900', r.muted && 'text-slate-500', r.emphasis && 'text-[15px] font-semibold text-slate-900')}>
               {r.label}
             </dt>
             <dd
               className={cn(
-                'py-1 text-right text-slate-900',
+                'text-right text-slate-900',
                 r.strong && 'font-semibold',
                 r.muted && 'text-slate-500',
                 r.negative && 'text-red-700',
-                r.emphasis && 'mt-2 border-t border-slate-300 pt-3 text-lg font-semibold tracking-tight',
+                r.emphasis && 'text-lg font-semibold tracking-tight',
               )}
             >
               {r.value}

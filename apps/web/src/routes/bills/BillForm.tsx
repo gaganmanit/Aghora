@@ -3,10 +3,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { api, ApiError } from '../../api';
+import { Plus, Trash2 } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { FormField } from '../../components/FormField';
 import { MoneyInput } from '../../components/MoneyInput';
-import { btnPrimary, btnSecondary, btnSmall, inputClass } from '../../components/ui';
+import { Button, Callout, Card, Field as FormField, IconButton, Input, LoadingState, Select, StickyBar, Textarea } from '../../components/ui';
 import { accountLabel, bpsLabel, docSettings, useAccounts, useParties, useProjects, useSettings, type DocSettings } from '../../masterData';
 import { StateOptions, stateLabel } from '../../states';
 import { todayIst } from '../../workflow';
@@ -132,7 +132,7 @@ export function BillForm({ bill, onSaved, onCancel }: { bill?: BillDetail; onSav
   const settings = useSettings();
   const error = accounts.error ?? parties.error ?? projects.error ?? settings.error;
   if (error) return <ErrorBanner error={error} />;
-  if (!accounts.data || !parties.data || !projects.data || !settings.data) return <p>Loading…</p>;
+  if (!accounts.data || !parties.data || !projects.data || !settings.data) return <LoadingState />;
   return (
     <BillFormInner
       bill={bill}
@@ -224,169 +224,214 @@ function BillFormInner({
   const onSubmit = handleSubmit((v) => save.mutate(billPayload(v)));
 
   return (
-    <form onSubmit={onSubmit} noValidate className="space-y-6">
+    <form onSubmit={onSubmit} noValidate className="space-y-5">
       <ErrorBanner error={fieldCode ? null : save.error} setError={setError} />
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <FormField
-          label="Supplier"
-          error={errors.partyId?.message}
-          hint={party ? `${party.gstin ? `GSTIN ${party.gstin}` : 'No GSTIN'} · ${party.stateCode ? `State ${stateLabel(party.stateCode)}` : 'State not set'}` : undefined}
-        >
-          <select className={inputClass} aria-invalid={!!errors.partyId} {...register('partyId')}>
-            <option value="">Choose a vendor or contractor</option>
-            {(['vendor', 'contractor'] as const).map((type) => (
-              <optgroup key={type} label={type === 'vendor' ? 'Vendors' : 'Contractors'}>
-                {suppliers
-                  .filter((p) => p.type === type)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-              </optgroup>
-            ))}
-          </select>
-        </FormField>
-        <FormField label="Bill number" error={errors.billNo?.message}>
-          <input className={inputClass} aria-invalid={!!errors.billNo} {...register('billNo')} />
-        </FormField>
-        <FormField label="Bill date" error={errors.billDate?.message}>
-          <input type="date" className={inputClass} aria-invalid={!!errors.billDate} {...register('billDate')} />
-        </FormField>
-        <FormField label="Project" error={errors.projectId?.message} hint="Lines can name another project">
-          <select className={inputClass} {...register('projectId')}>
-            <ProjectOptions projects={projects} />
-          </select>
-        </FormField>
-        <FormField label="Place of supply" error={errors.placeOfSupply?.message}>
-          <select className={inputClass} aria-invalid={!!errors.placeOfSupply} {...register('placeOfSupply')}>
-            <StateOptions />
-          </select>
-        </FormField>
-        <FormField label="TDS section" error={errors.tdsSection?.message}>
-          <select className={inputClass} aria-invalid={!!errors.tdsSection} {...register('tdsSection')}>
-            <option value="">No TDS</option>
-            {tdsChoices.map((t: TdsSection) => (
-              <option key={t} value={t}>
-                {t} ({bpsLabel(settings.tdsSections[t]!)})
-              </option>
-            ))}
-          </select>
-        </FormField>
-      </div>
-
-      {stateMissing && (
-        <div role="alert" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-amber-950">
-          {party!.name} has no state or GSTIN, so the GST split cannot be worked out. Set it in Masters, or use 0% GST.
-        </div>
-      )}
-
-      <fieldset className="space-y-3">
-        <legend className="mb-2 text-lg font-bold">Lines</legend>
-        {fields.map((f, i) => {
-          const n = i + 1;
-          const e = errors.lines?.[i];
-          const tax = amounts.lines[i];
-          return (
-            <fieldset key={f.id} className="grid gap-2 rounded-lg border border-slate-300 p-3 md:grid-cols-6">
-              <legend className="px-1 text-sm font-medium">Line {n}</legend>
-              <div className="md:col-span-3">
-                <FormField label="Description" error={e?.description?.message}>
-                  <input className={inputClass} aria-label={`Line ${n} description`} aria-invalid={!!e?.description} {...register(`lines.${i}.description`)} />
-                </FormField>
-              </div>
-              <FormField label="HSN/SAC" error={e?.hsnSac?.message}>
-                <input className={inputClass} inputMode="numeric" aria-label={`Line ${n} HSN/SAC`} aria-invalid={!!e?.hsnSac} {...register(`lines.${i}.hsnSac`)} />
-              </FormField>
-              <div className="md:col-span-2">
-                <FormField label="Account" error={e?.accountId?.message}>
-                  <select className={inputClass} aria-label={`Line ${n} account`} aria-invalid={!!e?.accountId} {...register(`lines.${i}.accountId`)}>
-                    <option value="">Choose an account</option>
-                    {lineAccounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {accountLabel(a)}
+      <Card title="Bill details" description="As printed on the supplier's bill.">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <FormField
+            label="Supplier"
+            className="sm:col-span-2 lg:col-span-1"
+            error={errors.partyId?.message}
+            hint={party ? `${party.gstin ? `GSTIN ${party.gstin}` : 'No GSTIN'} · ${party.stateCode ? `State ${stateLabel(party.stateCode)}` : 'State not set'}` : undefined}
+          >
+            <Select aria-invalid={!!errors.partyId} {...register('partyId')}>
+              <option value="">Choose a vendor or contractor</option>
+              {(['vendor', 'contractor'] as const).map((type) => (
+                <optgroup key={type} label={type === 'vendor' ? 'Vendors' : 'Contractors'}>
+                  {suppliers
+                    .filter((p) => p.type === type)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
                       </option>
                     ))}
-                  </select>
-                </FormField>
-              </div>
-              <div className="md:col-span-2">
-                <FormField label="Project" error={e?.projectId?.message}>
-                  <select className={inputClass} aria-label={`Line ${n} project`} aria-invalid={!!e?.projectId} {...register(`lines.${i}.projectId`)}>
-                    <option value="">Same as the bill</option>
-                    {projects
-                      .filter((p) => p.status === 'active')
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.code} {p.name}
-                        </option>
-                      ))}
-                  </select>
-                </FormField>
-              </div>
-              <FormField label="Quantity" error={e?.qty?.message}>
-                <input className={inputClass} inputMode="decimal" aria-label={`Line ${n} quantity`} aria-invalid={!!e?.qty} {...register(`lines.${i}.qty`)} />
-              </FormField>
-              <FormField label="Unit" error={e?.unit?.message}>
-                <input className={inputClass} aria-label={`Line ${n} unit`} aria-invalid={!!e?.unit} {...register(`lines.${i}.unit`)} />
-              </FormField>
-              <div className="md:col-span-2">
-                <FormField label="Rate" error={e?.ratePaise?.message}>
-                  <Controller
-                    control={control}
-                    name={`lines.${i}.ratePaise`}
-                    render={({ field }) => (
-                      <MoneyInput aria-label={`Line ${n} rate`} invalid={!!e?.ratePaise} value={field.value} onChange={field.onChange} />
-                    )}
-                  />
-                </FormField>
-              </div>
-              <FormField label="GST rate" error={e?.gstBps?.message}>
-                <select className={inputClass} aria-label={`Line ${n} GST rate`} aria-invalid={!!e?.gstBps} {...register(`lines.${i}.gstBps`)}>
-                  {settings.gstRates.map((r) => (
-                    <option key={r} value={String(r)}>
-                      {bpsLabel(r)}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-              <label className="flex min-h-11 items-center gap-2 self-end">
-                <input type="checkbox" className="h-5 w-5" aria-label={`Line ${n} ITC eligible`} {...register(`lines.${i}.itcEligible`)} />
-                <span>ITC eligible</span>
-              </label>
-              <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-6">
-                <span className="text-sm tabular-nums text-slate-700">
-                  Taxable {formatINR(tax?.taxablePaise ?? 0)} + GST {formatINR((tax?.cgstPaise ?? 0) + (tax?.sgstPaise ?? 0) + (tax?.igstPaise ?? 0))}
-                </span>
-                <button type="button" className={btnSmall} disabled={fields.length <= 1} onClick={() => remove(i)} aria-label={`Remove line ${n}`}>
-                  Remove
-                </button>
-              </div>
-            </fieldset>
-          );
-        })}
-        <button type="button" className={btnSecondary} onClick={() => append(blankLine(settings.gstRates))}>
-          Add line
-        </button>
-      </fieldset>
+                </optgroup>
+              ))}
+            </Select>
+          </FormField>
+          <FormField label="Bill number" error={errors.billNo?.message}>
+            <Input placeholder="e.g. SCT/2611/0458" aria-invalid={!!errors.billNo} {...register('billNo')} />
+          </FormField>
+          <FormField label="Bill date" error={errors.billDate?.message}>
+            <Input type="date" aria-invalid={!!errors.billDate} {...register('billDate')} />
+          </FormField>
+          <FormField label="Project" error={errors.projectId?.message} hint="Lines can name another project">
+            <Select {...register('projectId')}>
+              <ProjectOptions projects={projects} />
+            </Select>
+          </FormField>
+          <FormField label="Place of supply" error={errors.placeOfSupply?.message}>
+            <Select aria-invalid={!!errors.placeOfSupply} {...register('placeOfSupply')}>
+              <StateOptions />
+            </Select>
+          </FormField>
+          <FormField label="TDS section" error={errors.tdsSection?.message}>
+            <Select aria-invalid={!!errors.tdsSection} {...register('tdsSection')}>
+              <option value="">No TDS</option>
+              {tdsChoices.map((t: TdsSection) => (
+                <option key={t} value={t}>
+                  {t} ({bpsLabel(settings.tdsSections[t]!)})
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        </div>
+      </Card>
 
-      <FormField label="Notes" error={errors.notes?.message}>
-        <textarea className={inputClass} rows={2} aria-invalid={!!errors.notes} {...register('notes')} />
-      </FormField>
+      {stateMissing && (
+        <Callout tone="warning" role="alert">
+          {party!.name} has no state or GSTIN, so the GST split cannot be worked out. Set it in Masters, or use 0% GST.
+        </Callout>
+      )}
 
-      <BillTotals totals={amounts.totals} interState={interState} tdsSection={values.tdsSection || null} tdsBps={values.tdsSection ? settings.tdsSections[values.tdsSection] : undefined} live />
+      <Card
+        flush
+        title={<span id="bill-lines-h">Items</span>}
+        description={`${fields.length} ${fields.length === 1 ? 'line' : 'lines'} · ${interState ? 'inter-state: IGST' : 'intra-state: CGST + SGST'}`}
+        aria-labelledby="bill-lines-h"
+      >
+        <fieldset className="min-w-0">
+          <legend className="sr-only">Lines</legend>
+          <ol className="divide-y divide-slate-200">
+            {fields.map((f, i) => {
+              const n = i + 1;
+              const e = errors.lines?.[i];
+              const tax = amounts.lines[i];
+              const gst = (tax?.cgstPaise ?? 0) + (tax?.sgstPaise ?? 0) + (tax?.igstPaise ?? 0);
+              return (
+                <li key={f.id} className="px-4 py-4 md:px-5">
+                  <fieldset className="grid gap-3 md:grid-cols-[1.75rem_minmax(0,1fr)]">
+                    <legend className="sr-only">Line {n}</legend>
+                    <div className="flex items-center justify-between md:flex-col md:justify-start md:gap-2 md:pt-6">
+                      <span className="flex size-7 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600 tabular-nums">{n}</span>
+                      <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="lg:hidden" disabled={fields.length <= 1} onClick={() => remove(i)} />
+                    </div>
+                    <div className="grid min-w-0 gap-3">
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2.2fr)_7.5rem_minmax(0,1.5fr)_minmax(0,1.5fr)_2.25rem]">
+                        <FormField compact label="Description" error={e?.description?.message} className="sm:col-span-2 lg:col-span-1">
+                          <Input placeholder="e.g. Cement OPC 53 grade" aria-label={`Line ${n} description`} aria-invalid={!!e?.description} {...register(`lines.${i}.description`)} />
+                        </FormField>
+                        <FormField compact label="HSN/SAC" error={e?.hsnSac?.message}>
+                          <Input inputMode="numeric" aria-label={`Line ${n} HSN/SAC`} aria-invalid={!!e?.hsnSac} {...register(`lines.${i}.hsnSac`)} />
+                        </FormField>
+                        <FormField compact label="Account" error={e?.accountId?.message}>
+                          <Select aria-label={`Line ${n} account`} aria-invalid={!!e?.accountId} {...register(`lines.${i}.accountId`)}>
+                            <option value="">Choose an account</option>
+                            {lineAccounts.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {accountLabel(a)}
+                              </option>
+                            ))}
+                          </Select>
+                        </FormField>
+                        <FormField compact label="Project" error={e?.projectId?.message} className="sm:col-span-2 lg:col-span-1">
+                          <Select aria-label={`Line ${n} project`} aria-invalid={!!e?.projectId} {...register(`lines.${i}.projectId`)}>
+                            <option value="">Same as the bill</option>
+                            {projects
+                              .filter((p) => p.status === 'active')
+                              .map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.code} {p.name}
+                                </option>
+                              ))}
+                          </Select>
+                        </FormField>
+                        <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="mt-6 hidden lg:inline-flex" disabled={fields.length <= 1} onClick={() => remove(i)} />
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-[7rem_6rem_9rem_7rem_auto_minmax(0,1fr)] lg:items-start">
+                        <FormField compact label="Quantity" error={e?.qty?.message}>
+                          <Input inputMode="decimal" className="text-right tabular-nums" aria-label={`Line ${n} quantity`} aria-invalid={!!e?.qty} {...register(`lines.${i}.qty`)} />
+                        </FormField>
+                        <FormField compact label="Unit" error={e?.unit?.message}>
+                          <Input placeholder="bag, kg, m³" aria-label={`Line ${n} unit`} aria-invalid={!!e?.unit} {...register(`lines.${i}.unit`)} />
+                        </FormField>
+                        <FormField compact label="Rate" error={e?.ratePaise?.message}>
+                          <Controller
+                            control={control}
+                            name={`lines.${i}.ratePaise`}
+                            render={({ field }) => (
+                              <MoneyInput align="right" aria-label={`Line ${n} rate`} invalid={!!e?.ratePaise} value={field.value} onChange={field.onChange} />
+                            )}
+                          />
+                        </FormField>
+                        <FormField compact label="GST rate" error={e?.gstBps?.message}>
+                          <Select aria-label={`Line ${n} GST rate`} aria-invalid={!!e?.gstBps} {...register(`lines.${i}.gstBps`)}>
+                            {settings.gstRates.map((r) => (
+                              <option key={r} value={String(r)}>
+                                {bpsLabel(r)}
+                              </option>
+                            ))}
+                          </Select>
+                        </FormField>
+                        <label className="col-span-2 flex min-h-11 items-center gap-2 self-end text-sm text-slate-700 sm:col-span-4 md:min-h-9 lg:col-span-1">
+                          <input type="checkbox" className="size-4 rounded" aria-label={`Line ${n} ITC eligible`} {...register(`lines.${i}.itcEligible`)} />
+                          <span aria-hidden="true">ITC eligible</span>
+                        </label>
+                        <dl className="col-span-2 grid grid-cols-3 gap-2 self-end rounded-lg bg-slate-50 px-3 py-1.5 text-right text-label tabular-nums sm:col-span-4 lg:col-span-1">
+                          <div>
+                            <dt className="text-micro tracking-wide text-slate-500 uppercase">Taxable</dt>
+                            <dd className="font-medium text-slate-900">{formatINR(tax?.taxablePaise ?? 0)}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-micro tracking-wide text-slate-500 uppercase">GST</dt>
+                            <dd className="font-medium text-slate-900">{formatINR(gst)}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-micro tracking-wide text-slate-500 uppercase">Amount</dt>
+                            <dd className="font-semibold text-slate-900">{formatINR((tax?.taxablePaise ?? 0) + gst)}</dd>
+                          </div>
+                        </dl>
+                      </div>
+                    </div>
+                  </fieldset>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="border-t border-slate-200 bg-slate-50/60 px-4 py-2 md:px-5">
+            <Button variant="ghost" size="sm" icon={Plus} className="text-blue-700 hover:text-blue-800" onClick={() => append(blankLine(settings.gstRates))}>
+              Add line
+            </Button>
+          </div>
+        </fieldset>
+      </Card>
 
-      <div className="flex flex-wrap gap-2">
-        <button type="submit" className={btnPrimary} disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save draft'}
-        </button>
-        {onCancel && (
-          <button type="button" className={btnSecondary} onClick={onCancel}>
-            Cancel
-          </button>
-        )}
+      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] md:items-start">
+        <Card title="Notes" description="Anything the approver should know (optional).">
+          <Textarea rows={3} aria-label="Notes" aria-invalid={!!errors.notes} {...register('notes')} />
+          {errors.notes?.message && (
+            <span role="alert" className="mt-1.5 block text-label font-medium text-red-700">
+              {errors.notes.message}
+            </span>
+          )}
+        </Card>
+        <BillTotals
+          className="md:max-w-none"
+          totals={amounts.totals}
+          interState={interState}
+          tdsSection={values.tdsSection || null}
+          tdsBps={values.tdsSection ? settings.tdsSections[values.tdsSection] : undefined}
+          live
+        />
       </div>
+
+      <StickyBar>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="mr-auto text-sm text-slate-500">
+            <span className="hidden sm:inline">Payable to supplier </span>
+            <span className="font-semibold text-slate-900 tabular-nums">{formatINR(amounts.totals.payablePaise)}</span>
+          </p>
+          {onCancel && (
+            <Button variant="secondary" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" loading={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save draft'}
+          </Button>
+        </div>
+      </StickyBar>
     </form>
   );
 }

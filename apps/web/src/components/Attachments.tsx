@@ -80,8 +80,8 @@ function PdfLink({ file }: { file: Attachment }) {
 export function AttachmentList({ files, empty = 'No files attached.' }: { files: Attachment[]; empty?: string }) {
   if (files.length === 0)
     return (
-      <p className="flex items-center gap-2 text-sm text-slate-500">
-        <Paperclip className="size-4 text-slate-400" aria-hidden="true" />
+      <p className="flex items-start gap-2 text-sm text-slate-500">
+        <Paperclip className="mt-0.5 size-4 shrink-0 text-slate-400" aria-hidden="true" />
         {empty}
       </p>
     );

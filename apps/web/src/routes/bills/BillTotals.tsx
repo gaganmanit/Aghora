@@ -1,13 +1,15 @@
-import { formatINR, type DocTotals } from '@aghora/shared';
+import { amountInWords, formatINR, type DocTotals } from '@aghora/shared';
+import { TotalsPanel, type TotalsRow } from '../../components/ui';
 import { bpsLabel } from '../../masterData';
 
-/** Bill totals: taxable, CGST + SGST or IGST, round off, total, TDS and the net payable. */
+/** Bill totals: taxable, CGST + SGST or IGST, round off, total, TDS and the net payable (emphasised), in words underneath. */
 export function BillTotals({
   totals,
   interState,
   tdsSection,
   tdsBps,
   live = false,
+  className,
 }: {
   totals: Pick<DocTotals, 'taxablePaise' | 'cgstPaise' | 'sgstPaise' | 'igstPaise' | 'roundOffPaise' | 'totalPaise' | 'tdsPaise' | 'payablePaise'>;
   interState: boolean;
@@ -15,31 +17,34 @@ export function BillTotals({
   tdsBps?: number;
   /** Updates as the form changes: announced politely to screen readers. */
   live?: boolean;
+  className?: string;
 }) {
-  const rows: Array<readonly [label: string, paise: number, strong?: boolean]> = [
-    ['Taxable value', totals.taxablePaise],
+  const rows: TotalsRow[] = [
+    { label: 'Taxable value', value: formatINR(totals.taxablePaise) },
     ...(interState
-      ? ([['IGST', totals.igstPaise]] as const)
-      : ([
-          ['CGST', totals.cgstPaise],
-          ['SGST', totals.sgstPaise],
-        ] as const)),
-    ['Round off', totals.roundOffPaise],
-    ['Bill total', totals.totalPaise, true],
+      ? [{ label: 'IGST', value: formatINR(totals.igstPaise) }]
+      : [
+          { label: 'CGST', value: formatINR(totals.cgstPaise) },
+          { label: 'SGST', value: formatINR(totals.sgstPaise) },
+        ]),
+    { label: 'Round off', value: formatINR(totals.roundOffPaise), muted: true },
+    { label: 'Bill total', value: formatINR(totals.totalPaise), strong: true, rule: true },
   ];
-  if (tdsSection) rows.push([`TDS ${tdsSection}${tdsBps !== undefined ? ` @ ${bpsLabel(tdsBps)}` : ''}`, -totals.tdsPaise]);
-  rows.push(['Payable to supplier', totals.payablePaise, true]);
+  if (tdsSection) rows.push({ label: `TDS ${tdsSection}${tdsBps !== undefined ? ` @ ${bpsLabel(tdsBps)}` : ''}`, value: formatINR(-totals.tdsPaise), negative: true });
+  rows.push({ label: 'Payable to supplier', value: formatINR(totals.payablePaise), emphasis: true });
   return (
-    <section aria-label="Bill totals" aria-live={live ? 'polite' : undefined} className="rounded-lg bg-slate-100 p-3 md:ml-auto md:max-w-sm">
-      <dl className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1 tabular-nums">
-        {rows.map(([label, paise, strong]) => (
-          <div key={label} className="contents">
-            <dt className={strong ? 'font-bold' : ''}>{label}</dt>
-            <dd className={`text-right ${strong ? 'font-bold' : ''}`}>{formatINR(paise)}</dd>
-          </div>
-        ))}
-      </dl>
-      {totals.payablePaise < 0 && <p className="mt-1 text-sm text-red-700">The TDS is more than the bill total.</p>}
-    </section>
+    <TotalsPanel
+      label="Bill totals"
+      live={live}
+      rows={rows}
+      className={className}
+      footer={
+        totals.payablePaise < 0 ? (
+          <span className="font-medium text-red-700">The TDS is more than the bill total.</span>
+        ) : totals.totalPaise > 0 ? (
+          <span className="italic">{amountInWords(totals.totalPaise)}</span>
+        ) : undefined
+      }
+    />
   );
 }

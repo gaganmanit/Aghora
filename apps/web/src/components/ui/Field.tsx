@@ -11,10 +11,13 @@ export function Field({
   error,
   hint,
   required,
+  compact = false,
   className,
   children,
 }: {
   label: string;
+  /** Smaller label (fields inside a lines table). */
+  compact?: boolean;
   error?: string;
   hint?: string;
   /** Shows a subtle marker; validation stays with the form. */
@@ -25,7 +28,7 @@ export function Field({
   return (
     <div className={className}>
       <label className="block">
-        <span className="mb-1.5 block text-sm font-medium text-slate-700">
+        <span className={cn('block font-medium', compact ? 'mb-1 text-label text-slate-500' : 'mb-1.5 text-sm text-slate-700')}>
           {label}
           {required && (
             <span className="ml-0.5 text-red-600" aria-hidden="true">

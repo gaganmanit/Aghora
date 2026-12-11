@@ -1,4 +1,5 @@
-import { Link, useNavigate } from '@tanstack/react-router';
+import { useNavigate } from '@tanstack/react-router';
+import { BackLink, PageHeader } from '../../components/ui';
 import { InvoiceForm } from './InvoiceForm';
 
 // The section routes are built from NAV_ITEMS, so their paths are plain strings to the router's types.
@@ -8,12 +9,13 @@ const INVOICES_PATH: string = '/invoices';
 export function NewInvoicePage() {
   const navigate = useNavigate();
   return (
-    <div className="space-y-4">
-      <Link to={INVOICES_PATH} className="text-sm underline">
-        ← All invoices
-      </Link>
-      <h1 className="text-2xl font-bold">New sales invoice</h1>
-      <InvoiceForm onSaved={(i) => void navigate({ to: '/invoices/$id', params: { id: i.id } })} />
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to={INVOICES_PATH}>All invoices</BackLink>}
+        title="New sales invoice"
+        description="A running or final bill to a client. The place of supply follows the project's site."
+      />
+      <InvoiceForm onSaved={(i) => void navigate({ to: '/invoices/$id', params: { id: i.id } })} onCancel={() => void navigate({ to: INVOICES_PATH })} />
     </div>
   );
 }

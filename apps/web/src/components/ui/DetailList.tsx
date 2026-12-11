@@ -20,9 +20,11 @@ export function DetailList({ items, columns = 3, className }: { items: (DetailIt
   const shown = items.filter(Boolean) as DetailItem[];
   const cols = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-2 lg:grid-cols-3', 4: 'sm:grid-cols-2 lg:grid-cols-4' }[columns];
   return (
-    <dl className={cn('grid grid-cols-1 gap-px overflow-hidden bg-slate-100', cols, className)}>
+    // Each cell draws its right and bottom rule; the wrapper clips the outer ones.
+    <div className={cn('overflow-hidden', className)}>
+    <dl className={cn('-mr-px -mb-px grid grid-cols-1', cols)}>
       {shown.map((it) => (
-        <div key={it.label} className={cn('min-w-0 bg-white px-4 py-3.5 md:px-5', it.wide && 'sm:col-span-full')}>
+        <div key={it.label} className={cn('min-w-0 border-r border-b border-slate-100 px-4 py-3.5 md:px-5', it.wide && 'sm:col-span-full')}>
           <dt className="flex items-center gap-1.5 text-label font-medium text-slate-500">
             {it.icon && <it.icon className="size-3.5 text-slate-400" aria-hidden="true" />}
             {it.label}
@@ -32,5 +34,6 @@ export function DetailList({ items, columns = 3, className }: { items: (DetailIt
         </div>
       ))}
     </dl>
+    </div>
   );
 }
