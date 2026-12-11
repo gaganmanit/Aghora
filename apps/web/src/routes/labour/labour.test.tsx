@@ -5,6 +5,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
+import { formatDate } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { renderApp } from '../../test-utils';
 import type { WageSheetDetail } from './types';
@@ -73,7 +74,7 @@ describe('Attendance', () => {
         { partyId: suresh.id, status: 'P', otHours: '0.0' },
       ].sort((a, b) => a.partyId.localeCompare(b.partyId)),
     );
-    expect(await screen.findByText(`Attendance saved for ${today}.`)).toBeTruthy();
+    expect(await screen.findByText(`Attendance saved for ${formatDate(today)}.`)).toBeTruthy();
   });
 
   it('disables a row held by a wage sheet', async () => {
@@ -227,7 +228,7 @@ describe('Wage sheets', () => {
     await screen.findByRole('option', { name: /P001/ });
     await userEvent.click(screen.getByRole('button', { name: 'Create wage sheet' }));
     await waitFor(() => expect(posted).toEqual({ projectId: PROJECT.id, from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), to: today }));
-    expect(await screen.findByRole('heading', { name: /Wage sheet 2026-12-05 to/ })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /Wage sheet 5 Dec 2026 to/ })).toBeTruthy();
     expect(screen.getByText('₹4,800.00', { selector: 'span' })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Submit' })).toBeTruthy();
   });

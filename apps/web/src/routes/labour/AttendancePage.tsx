@@ -4,8 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
+import { CalendarDays, CheckCheck, ChevronLeft, ChevronRight, HardHat, Lock, MapPinOff, Minus, Plus, Users } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { btnPrimary, btnSecondary, inputClass } from '../../components/ui';
+import { Avatar, Button, Callout, Card, cn, EmptyState, IconButton, Input, Select, Skeleton, StickyBar, formatDate } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
 import type { Party } from '../masters/types';
@@ -23,12 +24,14 @@ interface RowState {
   ot: number;
 }
 
-const STATUS_BUTTONS: { status: AttendanceStatus; word: string; on: string }[] = [
-  { status: 'P', word: 'present', on: 'border-green-800 bg-green-700 text-white' },
-  { status: 'H', word: 'half day', on: 'border-amber-700 bg-amber-500 text-slate-900' },
-  { status: 'A', word: 'absent', on: 'border-red-800 bg-red-700 text-white' },
+const STATUS_BUTTONS: { status: AttendanceStatus; word: string; label: string; on: string }[] = [
+  { status: 'P', word: 'present', label: 'Present', on: 'bg-emerald-600 text-white shadow-sm ring-emerald-700' },
+  { status: 'H', word: 'half day', label: 'Half day', on: 'bg-amber-400 text-slate-950 shadow-sm ring-amber-500' },
+  { status: 'A', word: 'absent', label: 'Absent', on: 'bg-red-600 text-white shadow-sm ring-red-700' },
 ];
-const STATUS_OFF = 'border-slate-400 bg-white text-slate-900 hover:bg-slate-100';
+const STATUS_OFF = 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50 hover:text-slate-900';
+
+const WEEKDAY = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', timeZone: 'UTC' });
 
 /** The phone's position, or nothing if it is denied, unavailable or slower than 5 seconds. Never rejects. */
 function currentPosition(): Promise<{ lat: number; lng: number } | undefined> {
@@ -146,150 +149,251 @@ export function AttendancePage() {
   });
   const names = new Map(rows.map((r) => [r.id, r.name]));
   const markedCount = rows.filter((r) => stateOf(r.id)).length;
+  const count = (st: AttendanceStatus) => rows.filter((r) => stateOf(r.id)?.status === st).length;
+  const changes = Object.keys(edits).length;
+  const loadingRows = labourers.isPending || (!!projectId && grid.isPending);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 md:space-y-5">
       <PageHeader title="Labour" description="Daily attendance by site. Overtime in half hours." tabs={<LabourTabs className="mb-0" />} flush />
 
-      <div className="grid gap-3 sm:max-w-xl">
-        <label className="block">
-          <span className="mb-1 block text-sm font-medium">Project</span>
-          <select className={inputClass} value={projectId} onChange={(e) => changeProject(e.target.value)}>
-            {projectRows.map((p) => (
-              <option key={p.id} value={p.id}>
-                {projectLabel(p)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="flex items-end gap-2">
-          <button type="button" className={`${btnSecondary} min-h-12 min-w-12`} aria-label="Previous day" onClick={() => changeDate(shiftDays(date, -1))}>
-            ‹
-          </button>
-          <label className="block flex-1">
-            <span className="mb-1 block text-sm font-medium">Date</span>
-            <input type="date" className={`${inputClass} min-h-12`} value={date} max={today} onChange={(e) => changeDate(e.target.value)} />
+      <Card bodyClassName="p-3 md:p-4">
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-4">
+          <label className="block">
+            <span className="mb-1.5 block text-sm font-medium text-slate-700">Project</span>
+            <Select className="min-h-12 text-base font-medium md:min-h-10 md:text-[15px]" value={projectId} onChange={(e) => changeProject(e.target.value)}>
+              {projectRows.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {projectLabel(p)}
+                </option>
+              ))}
+            </Select>
           </label>
-          <button type="button" className={`${btnSecondary} min-h-12 min-w-12`} aria-label="Next day" disabled={date >= today} onClick={() => changeDate(shiftDays(date, 1))}>
-            ›
-          </button>
+          <div>
+            <div className="flex items-end gap-2">
+              <IconButton icon={ChevronLeft} label="Previous day" variant="secondary" className="size-12 md:size-10" onClick={() => changeDate(shiftDays(date, -1))} />
+              <label className="block min-w-0 flex-1 md:w-48 md:flex-none">
+                <span className="mb-1.5 block text-sm font-medium text-slate-700">Date</span>
+                <Input type="date" className="min-h-12 text-base tabular-nums md:min-h-10" value={date} max={today} onChange={(e) => changeDate(e.target.value)} />
+              </label>
+              <IconButton icon={ChevronRight} label="Next day" variant="secondary" className="size-12 md:size-10" disabled={date >= today} onClick={() => changeDate(shiftDays(date, 1))} />
+            </div>
+          </div>
         </div>
-      </div>
+        <p className="mt-2.5 flex items-center gap-1.5 text-label text-slate-500">
+          <CalendarDays className="size-3.5" aria-hidden="true" />
+          {WEEKDAY(date)}, {formatDate(date)}
+          {date === today ? (
+            <span className="ml-1 rounded-full bg-blue-50 px-2 py-px text-micro font-semibold text-blue-700">Today</span>
+          ) : (
+            <button type="button" className="ml-1 font-medium text-blue-700 hover:underline" onClick={() => changeDate(today)}>
+              Go to today
+            </button>
+          )}
+        </p>
+      </Card>
 
       <ErrorBanner error={projects.error ?? labourers.error ?? grid.error} />
-      {!projects.isPending && projectRows.length === 0 && <p className="rounded-lg border border-dashed border-slate-400 p-6 text-center">No project is assigned to you yet.</p>}
+      {!projects.isPending && projectRows.length === 0 && (
+        <EmptyState bordered icon={HardHat} title="No project is assigned to you yet." description="Ask the office to add you to a project to mark its attendance." />
+      )}
 
       {projectId && (
         <>
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-slate-700">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="grid flex-1 grid-cols-4 gap-2 sm:flex sm:flex-none sm:gap-2" aria-label="Summary">
+              <SummaryChip tone="green" label="Present" value={count('P')} />
+              <SummaryChip tone="amber" label="Half day" value={count('H')} />
+              <SummaryChip tone="red" label="Absent" value={count('A')} />
+              <SummaryChip tone="slate" label="Not marked" value={rows.length - markedCount} />
+            </div>
+            <p className="sr-only" aria-live="polite">
               {markedCount} of {rows.length} marked
             </p>
             {canMark && (
-              <button type="button" className={`${btnSecondary} min-h-12`} disabled={unlocked.length === 0 || grid.isPending} onClick={markAll}>
+              <Button variant="secondary" icon={CheckCheck} className="w-full sm:w-auto" disabled={unlocked.length === 0 || grid.isPending} onClick={markAll}>
                 Mark all present
-              </button>
+              </Button>
             )}
           </div>
 
-          {(labourers.isPending || grid.isPending) && <p>Loading…</p>}
-          {labourers.data && rows.length === 0 && <p className="rounded-lg border border-dashed border-slate-400 p-6 text-center">No active labourers. Add them under Masters.</p>}
-          <ul className="space-y-3">
-            {rows.map((r) => {
-              const s = stateOf(r.id);
-              const locked = isLocked(r.id);
-              const outside = saved.get(r.id)?.outsideGeofence;
-              return (
-                <li key={r.id} className={`rounded-xl border p-3 ${locked ? 'border-slate-300 bg-slate-100' : 'border-slate-400 bg-white'}`}>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-lg font-semibold">{r.name}</div>
-                      {r.trade && <div className="text-sm text-slate-700">{r.trade}</div>}
-                    </div>
-                    {locked && (
-                      <span className="rounded-md bg-slate-200 px-2 py-1 text-sm font-medium text-slate-800">
-                        <span aria-hidden="true">🔒 </span>On wage sheet
-                      </span>
-                    )}
-                    {!locked && outside && <span className="rounded-md bg-amber-100 px-2 py-1 text-sm font-medium text-amber-950">Outside site</span>}
-                  </div>
-                  {!canMark ? (
-                    <p className="text-base" aria-label={`${r.name} attendance`}>
-                      {s ? `${STATUS_BUTTONS.find((b) => b.status === s.status)!.word}${s.ot > 0 ? `, OT ${s.ot.toFixed(1)} h` : ''}` : 'Not marked'}
-                    </p>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <div role="group" aria-label={`${r.name} attendance`} className="flex gap-2">
-                        {STATUS_BUTTONS.map((b) => (
-                          <button
-                            key={b.status}
-                            type="button"
-                            aria-label={`${r.name} ${b.word}`}
-                            aria-pressed={s?.status === b.status}
-                            disabled={locked || grid.isPending}
-                            onClick={() => edit(r.id, { status: b.status, ot: s?.ot ?? 0 })}
-                            className={`h-12 min-w-12 rounded-lg border-2 px-4 text-lg font-bold disabled:opacity-60 ${s?.status === b.status ? b.on : STATUS_OFF}`}
-                          >
-                            {b.status}
-                          </button>
-                        ))}
+          {labourers.data && rows.length === 0 && (
+            <EmptyState bordered icon={Users} title="No active labourers." description="Add them under Masters → Parties → Labour." />
+          )}
+          {(loadingRows || rows.length > 0) && (
+            <Card flush>
+              {loadingRows && rows.length === 0 ? (
+                <ul className="divide-y divide-slate-100" aria-busy="true">
+                  <li className="sr-only">Loading…</li>
+                  {[0, 1, 2, 3].map((i) => (
+                    <li key={i} className="flex items-center gap-3 px-4 py-4">
+                      <Skeleton className="size-10 rounded-full" />
+                      <div className="flex-1 space-y-2">
+                        <Skeleton className="h-4 w-1/3" />
+                        <Skeleton className="h-3 w-1/5" />
                       </div>
-                      <div role="group" aria-label={`${r.name} overtime`} className="ml-auto flex items-center gap-1">
-                        <button
-                          type="button"
-                          aria-label={`${r.name} less overtime`}
-                          disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot <= 0}
-                          onClick={() => edit(r.id, { status: s!.status, ot: Math.max(0, s!.ot - OT_STEP) })}
-                          className={`${btnSecondary} h-12 min-w-12 px-0 text-xl`}
-                        >
-                          −
-                        </button>
-                        <span className="min-w-16 text-center text-sm tabular-nums" aria-label={`${r.name} overtime hours`}>
-                          OT {(s?.ot ?? 0).toFixed(1)} h
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`${r.name} more overtime`}
-                          disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot >= MAX_OT}
-                          onClick={() => edit(r.id, { status: s!.status, ot: Math.min(MAX_OT, s!.ot + OT_STEP) })}
-                          className={`${btnSecondary} h-12 min-w-12 px-0 text-xl`}
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                      <Skeleton className="hidden h-11 w-48 rounded-lg sm:block" />
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {rows.map((r) => {
+                    const s = stateOf(r.id);
+                    const locked = isLocked(r.id);
+                    const outside = saved.get(r.id)?.outsideGeofence;
+                    const changed = !!edits[r.id];
+                    return (
+                      <li
+                        key={r.id}
+                        className={cn(
+                          'relative flex flex-col gap-3 px-4 py-3.5 md:flex-row md:items-center md:gap-5 md:px-5',
+                          locked && 'bg-slate-50/80',
+                          changed && 'bg-blue-50/40',
+                        )}
+                      >
+                        {changed && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-blue-500" />}
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <Avatar name={r.name} size="lg" className={locked ? 'opacity-60' : undefined} />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-base font-semibold text-slate-900">{r.name}</div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-slate-500">
+                              {r.trade && <span>{r.trade}</span>}
+                              {locked && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/70 px-2 py-px text-micro font-semibold text-slate-700">
+                                  <Lock className="size-3" aria-hidden="true" />
+                                  On wage sheet
+                                </span>
+                              )}
+                              {!locked && outside && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-px text-micro font-semibold text-amber-900">
+                                  <MapPinOff className="size-3" aria-hidden="true" />
+                                  Outside site
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        {!canMark ? (
+                          <p className="pl-[3.25rem] text-sm text-slate-700 md:pl-0">
+                            <span aria-label={`${r.name} attendance`} className={cn('font-medium', !s && 'text-slate-400')}>
+                              {s ? `${STATUS_BUTTONS.find((b) => b.status === s.status)!.word}${s.ot > 0 ? `, OT ${s.ot.toFixed(1)} h` : ''}` : 'Not marked'}
+                            </span>
+                          </p>
+                        ) : (
+                          <div className="flex items-center gap-3">
+                            <div role="group" aria-label={`${r.name} attendance`} className="grid flex-1 grid-cols-3 gap-1.5 md:flex-none">
+                              {STATUS_BUTTONS.map((b) => (
+                                <button
+                                  key={b.status}
+                                  type="button"
+                                  aria-label={`${r.name} ${b.word}`}
+                                  aria-pressed={s?.status === b.status}
+                                  disabled={locked || grid.isPending}
+                                  onClick={() => edit(r.id, { status: b.status, ot: s?.ot ?? 0 })}
+                                  className={cn(
+                                    'flex h-12 min-w-14 flex-col items-center justify-center rounded-lg ring-1 ring-inset transition-colors disabled:opacity-50 md:h-11 md:w-16',
+                                    s?.status === b.status ? b.on : STATUS_OFF,
+                                  )}
+                                >
+                                  <span className="text-lg leading-none font-bold">{b.status}</span>
+                                  <span className="mt-0.5 text-[10px] leading-none font-medium opacity-80">{b.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                            <div
+                              role="group"
+                              aria-label={`${r.name} overtime`}
+                              className="flex shrink-0 items-center rounded-lg bg-white ring-1 ring-slate-300 ring-inset"
+                            >
+                              <button
+                                type="button"
+                                aria-label={`${r.name} less overtime`}
+                                disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot <= 0}
+                                onClick={() => edit(r.id, { status: s!.status, ot: Math.max(0, s!.ot - OT_STEP) })}
+                                className="flex size-12 items-center justify-center rounded-l-lg text-slate-600 hover:bg-slate-50 disabled:text-slate-300 md:size-11"
+                              >
+                                <Minus className="size-4" aria-hidden="true" />
+                              </button>
+                              <span
+                                className={cn('min-w-14 text-center text-sm font-medium tabular-nums', (s?.ot ?? 0) > 0 ? 'text-blue-700' : 'text-slate-500')}
+                                aria-label={`${r.name} overtime hours`}
+                              >
+                                OT {(s?.ot ?? 0).toFixed(1)} h
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`${r.name} more overtime`}
+                                disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot >= MAX_OT}
+                                onClick={() => edit(r.id, { status: s!.status, ot: Math.min(MAX_OT, s!.ot + OT_STEP) })}
+                                className="flex size-12 items-center justify-center rounded-r-lg text-slate-600 hover:bg-slate-50 disabled:text-slate-300 md:size-11"
+                              >
+                                <Plus className="size-4" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Card>
+          )}
 
           {result && (
-            <div role="status" className="space-y-1 rounded-lg border border-green-400 bg-green-50 p-3 text-green-950">
-              <p className="font-medium">Attendance saved for {result.date}.</p>
+            <Callout tone="success" role="status" title={`Attendance saved for ${formatDate(result.date)}.`}>
               {result.res.outsideGeofence.length > 0 && (
-                <div className="rounded-md border border-amber-400 bg-amber-50 p-2 text-amber-950">
+                <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-amber-950">
                   <p className="font-medium">Marked from outside the site{result.res.distanceM !== null ? ` (${result.res.distanceM} m away)` : ''}:</p>
-                  <ul className="list-disc pl-5">
+                  <ul className="mt-1 list-disc pl-5">
                     {result.res.outsideGeofence.map((id) => (
                       <li key={id}>{names.get(id) ?? 'Labourer'}</li>
                     ))}
                   </ul>
                 </div>
               )}
-            </div>
+            </Callout>
           )}
           <ErrorBanner error={save.error} />
 
           {canMark && (
-            <div className="sticky bottom-16 z-[5] -mx-4 border-t border-slate-300 bg-white/95 p-3 md:bottom-0 md:mx-0">
-              <button type="button" className={`${btnPrimary} min-h-14 w-full text-lg`} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-                {save.isPending ? 'Saving…' : dirty ? `Save attendance (${Object.keys(edits).length})` : 'Save attendance'}
-              </button>
-            </div>
+            <StickyBar>
+              <div className="flex items-center gap-3">
+                <p className="hidden min-w-0 flex-1 text-sm text-slate-500 sm:block">
+                  {changes > 0 ? (
+                    <>
+                      <span className="font-semibold text-slate-900">{changes}</span> {changes === 1 ? 'change' : 'changes'} not saved yet
+                    </>
+                  ) : (
+                    `${markedCount} of ${rows.length} marked`
+                  )}
+                </p>
+                <Button size="lg" className="w-full sm:w-auto" disabled={!dirty || save.isPending} loading={save.isPending} onClick={() => save.mutate()}>
+                  {save.isPending ? 'Saving…' : dirty ? `Save attendance (${changes})` : 'Save attendance'}
+                </Button>
+              </div>
+            </StickyBar>
           )}
         </>
       )}
+    </div>
+  );
+}
+
+const CHIP = {
+  green: 'bg-emerald-50 text-emerald-800 ring-emerald-600/15',
+  amber: 'bg-amber-50 text-amber-900 ring-amber-600/20',
+  red: 'bg-red-50 text-red-800 ring-red-600/15',
+  slate: 'bg-white text-slate-700 ring-slate-300',
+} as const;
+
+/** One count of the day's summary strip. */
+function SummaryChip({ tone, label, value }: { tone: keyof typeof CHIP; label: string; value: number }) {
+  return (
+    <div className={cn('flex flex-col items-center rounded-lg px-2 py-1.5 ring-1 ring-inset sm:flex-row sm:gap-2 sm:px-3', CHIP[tone])}>
+      <span className="text-lg leading-6 font-semibold tabular-nums">{value}</span>
+      <span className="text-[11px] leading-4 font-medium sm:text-label">{label}</span>
     </div>
   );
 }

@@ -1,86 +1,111 @@
 import { formatINR } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { useNavigate } from '@tanstack/react-router';
+import { CalendarRange, Clock, FolderKanban, Hash, IndianRupee, UserRound, Users } from 'lucide-react';
+import { useMe } from '../../auth';
 import { api } from '../../api';
-import { DataTable, type Column } from '../../components/DataTable';
 import { DocHistory } from '../../components/DocHistory';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { StatusBadge } from '../../components/StatusBadge';
-import { WorkflowActions } from '../../components/WorkflowActions';
-import { useMe } from '../../auth';
+import { BackLink, Card, DataTable, DetailList, DocPageSkeleton, FootCell, formatDate, PageHeader, StatusBadge, type Column } from '../../components/ui';
+import { useWorkflowActions } from '../../components/WorkflowActions';
 import { wageSheetKey, type WageSheetDetail, type WageSheetLine } from './types';
 
 const columns: Column<WageSheetLine>[] = [
-  { header: 'Labourer', cell: (l) => l.partyName },
-  { header: 'Days', numeric: true, cell: (l) => `${l.days} (${l.presentDays}P ${l.halfDays}H)` },
+  { header: 'Labourer', cell: (l) => <span className="font-medium text-slate-900">{l.partyName}</span> },
+  {
+    header: 'Days',
+    numeric: true,
+    cell: (l) => (
+      <div className="flex flex-col items-end">
+        {l.days}
+        <span className="text-label text-slate-500">
+          {l.presentDays} P · {l.halfDays} H
+        </span>
+      </div>
+    ),
+  },
   { header: 'OT hours', numeric: true, cell: (l) => l.otHours },
   { header: 'Rate / day', numeric: true, cell: (l) => formatINR(l.dailyRatePaise) },
   { header: 'OT amount', numeric: true, cell: (l) => formatINR(l.otPaise) },
   { header: 'Amount', numeric: true, cell: (l) => formatINR(l.amountPaise) },
 ];
 
-/** One wage sheet: period, lines, total, workflow buttons and history. */
+/** One wage sheet: period and facts, lines with a totals row, workflow buttons and history. */
 export function WageSheetDetailPage({ id }: { id: string }) {
-  const me = useMe().data;
-  const navigate = useNavigate();
   const q = useQuery({ queryKey: wageSheetKey(id), queryFn: () => api<WageSheetDetail>(`/api/wage-sheets/${id}`) });
+  const me = useMe().data;
   if (q.error) return <ErrorBanner error={q.error} />;
-  if (!q.data || !me) return <p>Loading…</p>;
-  const s = q.data;
+  if (!q.data || !me) return <DocPageSkeleton />;
+  return <SheetView s={q.data} />;
+}
 
+function SheetView({ s }: { s: WageSheetDetail }) {
+  const navigate = useNavigate();
+  const workflow = useWorkflowActions({ docType: 'wage_sheet', doc: s, onDone: (a) => a === 'discard' && void navigate({ to: '/labour/wage-sheets' }) });
+  const sum = (pick: (l: WageSheetLine) => number) => s.lines.reduce((t, l) => t + pick(l), 0);
   return (
-    <div className="space-y-6">
-      <div>
-        <Link to="/labour/wage-sheets" className="text-sm underline">
-          ← All wage sheets
-        </Link>
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-bold">
-            Wage sheet {s.fromDate} to {s.toDate}
-          </h1>
-          <StatusBadge status={s.status} />
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to="/labour/wage-sheets">All wage sheets</BackLink>}
+        title={`Wage sheet ${formatDate(s.fromDate)} to ${formatDate(s.toDate)}`}
+        badge={<StatusBadge status={s.status} />}
+        meta={
+          <>
+            <span className="font-medium text-slate-700">
+              {s.projectCode} {s.projectName}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-slate-700 tabular-nums">{formatINR(s.totalPaise)}</span>
+          </>
+        }
+        actions={workflow.buttons ?? undefined}
+      />
+      {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <div className="min-w-0 space-y-5">
+          <Card flush>
+            <DetailList
+              items={[
+                { label: 'Project', icon: FolderKanban, value: `${s.projectCode} ${s.projectName}` },
+                { label: 'Period', icon: CalendarRange, value: `${formatDate(s.fromDate)} – ${formatDate(s.toDate)}` },
+                { label: 'Total wages', icon: IndianRupee, value: formatINR(s.totalPaise) },
+                { label: 'Labourers', icon: Users, value: String(s.lines.length) },
+                { label: 'Overtime', icon: Clock, value: `${s.hoursPerDay} h day, ${s.otMultiplier}× rate` },
+                s.docNo ? { label: 'Entry', icon: Hash, value: s.docNo } : s.createdByName && {
+                  label: 'Created by',
+                  icon: UserRound,
+                  value: (
+                    <>
+                      {s.createdByName}
+                      {s.createdByRole ? ` (${s.createdByRole})` : ''}
+                    </>
+                  ),
+                },
+              ]}
+            />
+          </Card>
+          <Card flush title={<span id="lines-h">Lines</span>} description="Days worked from attendance, at each labourer's daily rate." aria-labelledby="lines-h">
+            <DataTable
+              bare
+              label="Wage sheet lines"
+              columns={columns}
+              rows={s.lines}
+              rowKey={(l) => String(l.lineNo)}
+              foot={
+                <tr>
+                  <FootCell colSpan={4}>Total</FootCell>
+                  <FootCell numeric>{formatINR(sum((l) => l.otPaise))}</FootCell>
+                  <FootCell numeric className="text-base">
+                    {formatINR(s.totalPaise)}
+                  </FootCell>
+                </tr>
+              }
+            />
+          </Card>
         </div>
-        <dl className="mt-3 grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
-          <dt className="font-medium">Project</dt>
-          <dd>
-            {s.projectCode} {s.projectName}
-          </dd>
-          {s.docNo && (
-            <>
-              <dt className="font-medium">Entry</dt>
-              <dd>{s.docNo}</dd>
-            </>
-          )}
-          <dt className="font-medium">Overtime</dt>
-          <dd>
-            {s.hoursPerDay} h day, {s.otMultiplier}× rate
-          </dd>
-          {s.createdByName && (
-            <>
-              <dt className="font-medium">Created by</dt>
-              <dd>
-                {s.createdByName}
-                {s.createdByRole ? ` (${s.createdByRole})` : ''}
-              </dd>
-            </>
-          )}
-        </dl>
+        <DocHistory history={s.history} />
       </div>
-
-      <section aria-labelledby="lines-h" className="space-y-3">
-        <h2 id="lines-h" className="text-lg font-bold">Lines</h2>
-        <DataTable columns={columns} rows={s.lines} rowKey={(l) => String(l.lineNo)} />
-        <p className="text-right text-lg font-bold">
-          Total <span className="tabular-nums">{formatINR(s.totalPaise)}</span>
-        </p>
-      </section>
-
-      <section aria-labelledby="actions-h" className="space-y-2">
-        <h2 id="actions-h" className="sr-only">Actions</h2>
-        <WorkflowActions docType="wage_sheet" doc={s} onDone={(a) => a === 'discard' && void navigate({ to: '/labour/wage-sheets' })} />
-      </section>
-
-      <DocHistory history={s.history} />
     </div>
   );
 }
