@@ -6,7 +6,10 @@ import { Layout } from './components/Layout';
 import { NAV_ITEMS } from './nav';
 import { DashboardPage } from './routes/dashboard';
 import { LoginPage } from './routes/login';
+import { MastersPage } from './routes/masters';
 import { PlaceholderPage } from './routes/placeholder';
+import { SettingsPage } from './routes/settings';
+import { UsersPage } from './routes/users';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -37,6 +40,12 @@ const appRoute = createRoute({
 
 const dashboardRoute = createRoute({ getParentRoute: () => appRoute, path: '/', component: DashboardPage });
 
+const SCREENS: Record<string, () => React.JSX.Element> = {
+  '/masters': MastersPage,
+  '/users': UsersPage,
+  '/settings': SettingsPage,
+};
+
 const sectionRoutes = NAV_ITEMS.map((item) =>
   createRoute({
     getParentRoute: () => appRoute,
@@ -45,7 +54,7 @@ const sectionRoutes = NAV_ITEMS.map((item) =>
       const me = context.queryClient.getQueryData(meQuery.queryKey);
       if (me && !item.allowed(me.role)) throw redirect({ to: '/' });
     },
-    component: () => <PlaceholderPage title={item.label} />,
+    component: SCREENS[item.path] ?? (() => <PlaceholderPage title={item.label} />),
   }),
 );
 

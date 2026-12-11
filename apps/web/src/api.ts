@@ -21,6 +21,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Per-field messages of a VALIDATION error, keyed by field path. */
+    readonly fields?: Record<string, string[]>,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -74,14 +76,16 @@ if (typeof window !== 'undefined') {
 async function errorOf(res: Response): Promise<ApiError> {
   let code = 'HTTP_ERROR';
   let message = `Request failed (${res.status})`;
+  let fields: Record<string, string[]> | undefined;
   try {
-    const body = (await res.json()) as { code?: string; message?: string };
+    const body = (await res.json()) as { code?: string; message?: string; fields?: Record<string, string[]> };
     if (body.code) code = body.code;
     if (body.message) message = body.message;
+    fields = body.fields;
   } catch {
     // non-JSON error body: keep the defaults
   }
-  return new ApiError(res.status, code, message);
+  return new ApiError(res.status, code, message, fields);
 }
 
 async function doRefresh(usedAccessToken: string | null): Promise<Tokens> {
