@@ -2,16 +2,27 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { sql } from 'drizzle-orm';
 import type { Config } from './config.js';
 import type { Db } from './db/client.js';
+import { registerErrorHandler } from './errors.js';
+import { registerGuard } from './auth/guard.js';
+import { authRoutes } from './auth/routes.js';
+import { userRoutes } from './masters/users.js';
+import { projectRoutes } from './masters/projects.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   app.decorate('db', opts.db);
   app.decorate('config', opts.config);
+  registerErrorHandler(app);
+  registerGuard(app);
 
   app.get('/api/health', async () => {
     await opts.db.execute(sql`select 1`);
     return { ok: true, db: true };
   });
+
+  await app.register(authRoutes);
+  await app.register(userRoutes);
+  await app.register(projectRoutes);
 
   return app;
 }

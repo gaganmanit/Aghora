@@ -1,3 +1,4 @@
+import type { FastifyRequest } from 'fastify';
 import type { DbOrTx } from '../db/client.js';
 import { auditLog } from '../db/schema/documents.js';
 
@@ -26,4 +27,13 @@ export async function writeAudit(tx: DbOrTx, e: AuditEvent): Promise<void> {
     ip: e.ip ?? null,
     device: e.device ?? null,
   });
+}
+
+/** Actor, IP and device of a request (after `app.authenticate`), to spread into an AuditEvent. */
+export function auditContext(req: FastifyRequest): Pick<AuditEvent, 'actor' | 'ip' | 'device'> {
+  return {
+    actor: { id: req.user?.id ?? null, role: req.user?.role ?? null },
+    ip: req.ip,
+    device: req.headers['user-agent'] ?? null,
+  };
 }

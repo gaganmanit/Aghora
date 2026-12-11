@@ -3,3 +3,4 @@ export * from "./money";
 export * from "./fy";
 export * from "./gst";
 export * from "./tds";
+export * from "./permissions";

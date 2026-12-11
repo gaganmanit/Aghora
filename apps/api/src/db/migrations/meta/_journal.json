@@ -15,6 +15,13 @@
       "when": 1796967923249,
       "tag": "0001_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796968706405,
+      "tag": "0002_totp_enabled",
+      "breakpoints": true
     }
   ]
 }
