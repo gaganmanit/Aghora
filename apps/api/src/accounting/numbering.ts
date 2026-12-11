@@ -3,7 +3,7 @@ import { docNumber } from '@aghora/shared';
 import type { Tx } from '../db/client.js';
 import { numberSeries } from '../db/schema/accounting.js';
 
-/** Document prefixes are 1-4 capital letters (PV, RV, CV, JV, PB, SI, WS, ...). */
+/** Document prefixes are 1-4 capital letters (PV, RV, CV, JV, PB, SI, WS, REV, ...). */
 const PREFIX_RE = /^[A-Z]{1,4}$/;
 
 /**

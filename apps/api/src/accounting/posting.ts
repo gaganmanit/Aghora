@@ -1,5 +1,5 @@
 import { eq, inArray } from 'drizzle-orm';
-import { fyOf, type Role } from '@aghora/shared';
+import { fyOf, REVERSAL_PREFIX, type Role } from '@aghora/shared';
 import { writeAudit } from '../audit/audit.js';
 import type { Tx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
@@ -24,7 +24,7 @@ export interface PostEntryInput {
   /** The document that caused the posting, e.g. 'payment_voucher' + its id. */
   sourceType: string;
   sourceId: string;
-  /** Document prefix (PV, RV, CV, JV, PB, SI, WS); the entry number is `{prefix}/{FY}/{seq}`. */
+  /** Document prefix (PV, RV, CV, JV, PB, SI, WS; reversals use REV); the entry number is `{prefix}/{FY}/{seq}`. */
   prefix: string;
   lines: PostLine[];
 }
@@ -196,6 +196,7 @@ async function insertEntry(
  */
 export async function postEntry(tx: Tx, input: PostEntryInput, actor: Actor): Promise<PostedEntry> {
   if (!UUID_RE.test(input.sourceId)) throw new Error(`postEntry: sourceId must be a uuid, got "${input.sourceId}"`);
+  if (input.prefix === REVERSAL_PREFIX) throw new Error(`postEntry: the ${REVERSAL_PREFIX} series is for reversals only`);
   assertDate(input.date);
   const lines = normaliseLines(input.lines);
   assertBalanced(lines);
@@ -207,8 +208,9 @@ export async function postEntry(tx: Tx, input: PostEntryInput, actor: Actor): Pr
 const alreadyReversed = () => new DomainError('ALREADY_REVERSED', 409, 'This entry has already been reversed');
 
 /**
- * Posts the mirror image of an entry (debits and credits swapped) dated `date`, with the
- * original's prefix, source and party/project tags, and `reversal_of` set. An entry can
+ * Posts the mirror image of an entry (debits and credits swapped) dated `date`, numbered in
+ * the reversal series (REV/{FY}/{seq}, never the original's series), with the original's
+ * source and party/project tags, and `reversal_of` set. An entry can
  * be reversed once (409 ALREADY_REVERSED), never dated before it (422 BAD_DATE). Account
  * rules are not re-checked, so an entry stays reversible after one of its accounts is
  * deactivated; the period must be open.
@@ -259,7 +261,7 @@ export async function reverseEntry(
         narration: `Reversal of ${original.entryNo}: ${reason}`,
         sourceType: original.sourceType,
         sourceId: original.sourceId,
-        prefix: original.entryNo.slice(0, original.entryNo.indexOf('/')),
+        prefix: REVERSAL_PREFIX,
         lines,
         reversalOf: entryId,
       },

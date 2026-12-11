@@ -355,7 +355,7 @@ describe('cancel', () => {
 
     const [reversal] = await w.db.select().from(journalEntries).where(eq(journalEntries.reversalOf, posted.journalEntryId));
     expect(reversal).toMatchObject({ date: '2026-12-15', narration: `Reversal of ${posted.docNo}: Paid twice` });
-    expect(reversal!.entryNo).toMatch(/^PV\/26-27\/\d{5}$/);
+    expect(reversal!.entryNo).toMatch(/^REV\/26-27\/\d{5}$/);
     const net = await w.db
       .select({ n: sql<number>`sum(${journalLines.debitPaise} - ${journalLines.creditPaise})::int` })
       .from(journalLines)

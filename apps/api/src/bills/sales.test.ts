@@ -79,12 +79,29 @@ describe('sales invoice posting', () => {
     ]);
   });
 
+  it('cancelling SI/26-27/00001 keeps the invoice series gapless: reversal REV/26-27/00001, next invoice SI/26-27/00002', async () => {
+    const [first] = await w.db.select().from(journalEntries).where(eq(journalEntries.entryNo, 'SI/26-27/00001'));
+    const cancel = await act(w.owner, first!.sourceId!, 'cancel', { comment: 'raised on the wrong client', date: '2026-12-11' });
+    expect(cancel.statusCode, cancel.body).toBe(200);
+    expect(cancel.json()).toMatchObject({ status: 'cancelled', docNo: 'SI/26-27/00001' });
+    const [reversal] = await w.db.select().from(journalEntries).where(eq(journalEntries.reversalOf, first!.id));
+    expect(reversal).toMatchObject({
+      entryNo: 'REV/26-27/00001',
+      sourceType: 'sales_invoice',
+      sourceId: first!.sourceId,
+      narration: 'Reversal of SI/26-27/00001: raised on the wrong client',
+    });
+
+    const next = await post((await create(runningBill())).id);
+    expect(next.docNo).toBe('SI/26-27/00002');
+  });
+
   it('a place of supply in another state is IGST (2132)', async () => {
     const draft = await create(runningBill({ placeOfSupply: '27', lines: [{ description: 'Design fee', sac: '998311', taxablePaise: 5_000_000, gstBps: 1800 }] }));
     expect(draft).toMatchObject({ interState: true, igstPaise: 900_000, cgstPaise: 0, totalPaise: 5_900_000 });
     expect(draft.lines[0].sac).toBe('998311');
     const posted = await post(draft.id);
-    expect(posted.docNo).toBe('SI/26-27/00002');
+    expect(posted.docNo).toBe('SI/26-27/00003');
     expect(await entryLines(w.db, posted.journalEntryId)).toEqual([
       { code: '1130', debit: 5_900_000, credit: 0, partyId: w.gstClientId, projectId: null },
       { code: '2132', debit: 0, credit: 900_000, partyId: null, projectId: null },
@@ -131,7 +148,7 @@ describe('sales invoice posting', () => {
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json().status).toBe('cancelled');
     const [reversal] = await w.db.select().from(journalEntries).where(eq(journalEntries.reversalOf, posted.journalEntryId));
-    expect(reversal!.entryNo).toMatch(/^SI\/26-27\/\d{5}$/);
+    expect(reversal!.entryNo).toMatch(/^REV\/26-27\/\d{5}$/);
   });
 });
 

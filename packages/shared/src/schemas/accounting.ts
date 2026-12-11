@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { fyOf } from "../fy";
 
+/**
+ * Series of every reversal entry (cancel of a posted document): REV/{FY}/{seq}, gapless per FY.
+ * Reversals never take a number from the original document's series, so posted series
+ * (e.g. the sales-invoice register) stay gapless.
+ */
+export const REVERSAL_PREFIX = "REV";
+
 /** Comma list of party types, as stored in accounts.control_party_type. */
 export const CONTROL_PARTY_TYPE_RE =
   /^(client|vendor|contractor|labour|partner)(,(client|vendor|contractor|labour|partner))*$/;

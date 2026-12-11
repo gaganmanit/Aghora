@@ -404,7 +404,9 @@ describe('reverseEntry', () => {
     reversal = await withTx(db, (tx) =>
       reverseEntry(tx, original.entryId, { date: '2026-12-20', reason: 'entered twice' }, actor),
     );
-    expect(reversal.entryNo).toBe('PB/26-27/00002');
+    // Reversals have their own series; the PB series is left untouched.
+    expect(reversal.entryNo).toBe('REV/26-27/00001');
+    expect((await post(entry(simple(), { prefix: 'PB', date: '2026-12-20' }))).entryNo).toBe('PB/26-27/00002');
 
     const [orig] = await db.select().from(journalEntries).where(eq(journalEntries.id, original.entryId));
     const [rev] = await db.select().from(journalEntries).where(eq(journalEntries.id, reversal.entryId));
@@ -459,11 +461,15 @@ describe('reverseEntry', () => {
         (e: DomainError) => e.code,
       );
     const outcomes = (await Promise.all([attempt(), attempt()])).sort();
-    expect(outcomes).toEqual(['ALREADY_REVERSED', 'CV/26-27/00002']);
+    expect(outcomes).toEqual(['ALREADY_REVERSED', 'REV/26-27/00002']);
     const reversals = await db.select().from(journalEntries).where(eq(journalEntries.reversalOf, target.entryId));
     expect(reversals).toHaveLength(1);
-    // The losing transaction gave its number back: the series continues without a gap.
-    expect((await post(entry(simple(), { prefix: 'CV' }))).entryNo).toBe('CV/26-27/00003');
+    // The losing transaction gave its number back: the REV series continues without a gap,
+    // and the CV series never saw the reversal.
+    const next = await post(entry(simple(), { prefix: 'CV' }));
+    expect(next.entryNo).toBe('CV/26-27/00002');
+    const nextRev = await withTx(db, (tx) => reverseEntry(tx, next.entryId, { date: '2026-12-22', reason: 'x' }, actor));
+    expect(nextRev.entryNo).toBe('REV/26-27/00003');
   });
 
   it('a reversal dated in a locked month is PERIOD_LOCKED', async () => {
@@ -477,7 +483,7 @@ describe('reverseEntry', () => {
     });
     // ...but can be reversed in an open month.
     const r = await withTx(db, (tx) => reverseEntry(tx, target.entryId, { date: '2027-04-02', reason: 'x' }, actor));
-    expect(r.entryNo).toMatch(/^JV\/27-28\/\d{5}$/);
+    expect(r.entryNo).toBe('REV/27-28/00001'); // the reversal series is per FY
   });
 
   it('reverses even when an account on the entry has been deactivated since', async () => {
@@ -525,6 +531,10 @@ describe('reverseEntry', () => {
       expect(await counts(tx)).toEqual(before);
     });
     const r = await withTx(db, (tx) => reverseEntry(tx, target.entryId, { date: '2026-12-11', reason: 'x' }, actor));
-    expect(r.entryNo).toMatch(/^JV\//);
+    expect(r.entryNo).toMatch(/^REV\/26-27\/\d{5}$/);
+  });
+
+  it('postEntry refuses the reversal series for ordinary postings', async () => {
+    await expect(post(entry(simple(), { prefix: 'REV' }))).rejects.toThrow(/reversals only/);
   });
 });
