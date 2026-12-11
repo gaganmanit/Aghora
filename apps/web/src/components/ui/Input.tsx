@@ -39,7 +39,7 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
 export function Select({ className, wrapperClassName, children, ...rest }: SelectProps) {
   return (
     <div className={cn('relative', wrapperClassName)}>
-      <select className={cn(controlClass, controlHeight, 'appearance-none truncate py-0 pr-9 pl-3', className)} {...rest}>
+      <select data-ui-select="" className={cn(controlClass, controlHeight, 'appearance-none truncate py-0 pr-9 pl-3', className)} {...rest}>
         {children}
       </select>
       <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />

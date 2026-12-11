@@ -169,7 +169,8 @@ function RecentActivity({ summary, loading }: { summary?: Summary; loading: bool
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-slate-900">{r.narration}</p>
               <p className="mt-0.5 truncate text-label text-slate-500">
-                <span className="font-medium text-slate-600 tabular-nums">{r.entryNo}</span> · {kind} · {formatDateShort(r.date)}
+                <span className="font-medium text-slate-600 tabular-nums">{r.entryNo}</span>
+                <span className="hidden sm:inline"> · {kind}</span> · {formatDateShort(r.date)}
               </p>
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1">
@@ -283,7 +284,7 @@ function QuickActions({ role, className }: { role: Role; className?: string }) {
       <h2 id="quick-actions" className="mb-3 text-base font-semibold text-slate-900">
         Quick actions
       </h2>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className={cn('grid grid-cols-2 gap-3', actions.length === 3 ? 'lg:grid-cols-3' : actions.length === 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-4')}>
         {actions.map((a) => (
           <Link
             key={a.label}
