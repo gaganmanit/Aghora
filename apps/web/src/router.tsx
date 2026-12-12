@@ -36,6 +36,29 @@ import { NewPoPage, PurchaseOrdersPage } from './routes/purchase/PurchaseOrdersP
 import { StockPage } from './routes/purchase/StockPage';
 import { VendorDetailPage } from './routes/purchase/VendorDetailPage';
 import { VendorsPage } from './routes/purchase/VendorsPage';
+import { ChecklistDetailPage, ChecklistsPage, NewChecklistPage } from './routes/quality/ChecklistPages';
+import { FixRedirectPage } from './routes/quality/FixesCard';
+import { HandoverCertificatePage, HandoverDetailPage, HandoversPage, NewHandoverPage } from './routes/quality/HandoverPages';
+import { InspectionDetailPage } from './routes/quality/InspectionDetailPage';
+import { InspectionsPage } from './routes/quality/InspectionsPage';
+import { NewSnagPage, SnagDetailPage, SnagsPage } from './routes/quality/SnagPages';
+import { TicketDetailPage, TicketsPage } from './routes/quality/TicketPages';
+import { WarrantiesPage } from './routes/quality/WarrantiesPage';
+import { AssetDetailPage } from './routes/site/AssetDetailPage';
+import { NewAssetPage } from './routes/site/AssetForm';
+import { AssetsPage } from './routes/site/AssetsPage';
+import { AuditDetailPage } from './routes/site/AuditDetailPage';
+import { AuditsPage } from './routes/site/AuditsPage';
+import { ReconciliationPage } from './routes/site/ReconciliationPage';
+import { RecoveriesPage } from './routes/site/RecoveriesPage';
+import { TransferDetailPage } from './routes/site/TransferDetailPage';
+import { NewTransferPage } from './routes/site/TransferForm';
+import { TransfersPage } from './routes/site/TransfersPage';
+import { WastageDetailPage } from './routes/site/WastageDetailPage';
+import { EditWastagePage, NewWastagePage } from './routes/site/WastageForm';
+import { WastagePage } from './routes/site/WastagePage';
+import { WriteoffDetailPage, WriteoffsPage } from './routes/site/WriteoffPages';
+import { STOCK_CONTROL_PATH } from './routes/site/types';
 import { SettingsPage } from './routes/settings';
 import { SsoPage } from './routes/sso';
 import { UsersPage } from './routes/users';
@@ -92,6 +115,11 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/masters': MastersPage,
   '/users': UsersPage,
   '/settings': SettingsPage,
+  '/stock-control': WastagePage,
+  '/assets': AssetsPage,
+  '/quality': InspectionsPage,
+  '/snags': SnagsPage,
+  '/handover': HandoversPage,
 };
 
 /** Sends the user home when their role may not open the nav section at `sectionPath`. */
@@ -288,6 +316,157 @@ const wageSheetDetailRoute = createRoute({
 
 const balancesRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/balances', beforeLoad: guardOffice, component: BalancesPage });
 
+// --- site stock control and assets ------------------------------------------------------------------
+
+/** Contractor recoveries are settled by the office; a supervisor is sent back to stock control. */
+const guardStockOffice = ({ context }: { context: { queryClient: QueryClient } }) => {
+  guardSection('/stock-control')({ context });
+  const me = context.queryClient.getQueryData(meQuery.queryKey);
+  if (me?.role === 'supervisor') throw redirect({ to: STOCK_CONTROL_PATH });
+};
+const stock = guardSection('/stock-control');
+const assets = guardSection('/assets');
+
+const newWastageRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/wastage/new', beforeLoad: stock, component: NewWastagePage });
+const wastageDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/stock-control/wastage/$id',
+  beforeLoad: stock,
+  component: function WastageDetailRoute() {
+    const { id } = wastageDetailRoute.useParams();
+    return <WastageDetailPage key={id} id={id} />;
+  },
+});
+const editWastageRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/stock-control/wastage/$id/edit',
+  beforeLoad: stock,
+  component: function EditWastageRoute() {
+    const { id } = editWastageRoute.useParams();
+    return <EditWastagePage key={id} id={id} />;
+  },
+});
+const auditsRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/audits', beforeLoad: stock, component: AuditsPage });
+const auditDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/stock-control/audits/$id',
+  beforeLoad: stock,
+  component: function AuditDetailRoute() {
+    const { id } = auditDetailRoute.useParams();
+    return <AuditDetailPage key={id} id={id} />;
+  },
+});
+const transfersRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/transfers', beforeLoad: stock, component: TransfersPage });
+const newTransferRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/transfers/new', beforeLoad: stock, component: NewTransferPage });
+const transferDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/stock-control/transfers/$id',
+  beforeLoad: stock,
+  component: function TransferDetailRoute() {
+    const { id } = transferDetailRoute.useParams();
+    return <TransferDetailPage key={id} id={id} />;
+  },
+});
+const recoveriesRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/recoveries', beforeLoad: guardStockOffice, component: RecoveriesPage });
+const reconciliationRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/reconciliation', beforeLoad: stock, component: ReconciliationPage });
+
+const newAssetRoute = createRoute({ getParentRoute: () => appRoute, path: '/assets/new', beforeLoad: assets, component: NewAssetPage });
+const assetDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/assets/$id',
+  beforeLoad: assets,
+  component: function AssetDetailRoute() {
+    const { id } = assetDetailRoute.useParams();
+    return <AssetDetailPage key={id} id={id} />;
+  },
+});
+const writeoffsRoute = createRoute({ getParentRoute: () => appRoute, path: '/assets/write-offs', beforeLoad: assets, component: WriteoffsPage });
+const writeoffDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/assets/write-offs/$id',
+  beforeLoad: assets,
+  component: function WriteoffDetailRoute() {
+    const { id } = writeoffDetailRoute.useParams();
+    return <WriteoffDetailPage key={id} id={id} />;
+  },
+});
+
+// --- quality, snags, handover and DLP ---------------------------------------------------------------
+
+const quality = guardSection('/quality');
+const snagsGuard = guardSection('/snags');
+const handover = guardSection('/handover');
+
+const inspectionDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/quality/$id',
+  beforeLoad: quality,
+  component: function InspectionDetailRoute() {
+    const { id } = inspectionDetailRoute.useParams();
+    return <InspectionDetailPage key={id} id={id} />;
+  },
+});
+const checklistsRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists', beforeLoad: quality, component: ChecklistsPage });
+const newChecklistRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists/new', beforeLoad: quality, component: NewChecklistPage });
+const checklistDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/quality/checklists/$id',
+  beforeLoad: quality,
+  component: function ChecklistDetailRoute() {
+    const { id } = checklistDetailRoute.useParams();
+    return <ChecklistDetailPage key={id} id={id} />;
+  },
+});
+const newSnagRoute = createRoute({ getParentRoute: () => appRoute, path: '/snags/new', beforeLoad: snagsGuard, component: NewSnagPage });
+const snagDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/snags/$id',
+  beforeLoad: snagsGuard,
+  component: function SnagDetailRoute() {
+    const { id } = snagDetailRoute.useParams();
+    return <SnagDetailPage key={id} id={id} />;
+  },
+});
+const fixRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/snags/fixes/$id',
+  beforeLoad: snagsGuard,
+  component: function FixRoute() {
+    const { id } = fixRoute.useParams();
+    return <FixRedirectPage key={id} id={id} />;
+  },
+});
+const newHandoverRoute = createRoute({ getParentRoute: () => appRoute, path: '/handover/new', beforeLoad: handover, component: NewHandoverPage });
+const handoverDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/handover/$id',
+  beforeLoad: handover,
+  component: function HandoverDetailRoute() {
+    const { id } = handoverDetailRoute.useParams();
+    return <HandoverDetailPage key={id} id={id} />;
+  },
+});
+const certificateRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/handover/$id/certificate',
+  beforeLoad: handover,
+  component: function CertificateRoute() {
+    const { id } = certificateRoute.useParams();
+    return <HandoverCertificatePage key={id} id={id} />;
+  },
+});
+const ticketsRoute = createRoute({ getParentRoute: () => appRoute, path: '/handover/tickets', beforeLoad: handover, component: TicketsPage });
+const ticketDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/handover/tickets/$id',
+  beforeLoad: handover,
+  component: function TicketDetailRoute() {
+    const { id } = ticketDetailRoute.useParams();
+    return <TicketDetailPage key={id} id={id} />;
+  },
+});
+const warrantiesRoute = createRoute({ getParentRoute: () => appRoute, path: '/handover/warranties', beforeLoad: handover, component: WarrantiesPage });
+
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
 
@@ -317,6 +496,33 @@ const routeTree = rootRoute.addChildren([
     grnDetailRoute,
     vendorDetailRoute,
     itemDetailRoute,
+    newWastageRoute,
+    wastageDetailRoute,
+    editWastageRoute,
+    auditsRoute,
+    auditDetailRoute,
+    transfersRoute,
+    newTransferRoute,
+    transferDetailRoute,
+    recoveriesRoute,
+    reconciliationRoute,
+    newAssetRoute,
+    assetDetailRoute,
+    writeoffsRoute,
+    writeoffDetailRoute,
+    inspectionDetailRoute,
+    checklistsRoute,
+    newChecklistRoute,
+    checklistDetailRoute,
+    newSnagRoute,
+    snagDetailRoute,
+    fixRoute,
+    newHandoverRoute,
+    handoverDetailRoute,
+    certificateRoute,
+    ticketsRoute,
+    ticketDetailRoute,
+    warrantiesRoute,
     notFoundRoute,
   ]),
 ]);

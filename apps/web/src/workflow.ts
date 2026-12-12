@@ -10,6 +10,17 @@ export const DOC_API_PATH: Record<DocType, string> = {
   purchase_order: '/api/purchase-orders',
   grn: '/api/grns',
   vendor_verification: '/api/vendor-verifications',
+  stock_audit: '/api/stock-audits',
+  stock_transfer: '/api/stock-transfers',
+  wastage: '/api/wastage',
+  asset_verification: '/api/asset-verifications',
+  asset_writeoff: '/api/asset-writeoffs',
+  qa_inspection: '/api/qa-inspections',
+  snag: '/api/snags',
+  rectification: '/api/rectifications',
+  handover: '/api/handovers',
+  dlp_ticket: '/api/dlp-tickets',
+  warranty: '/api/warranties',
 };
 
 export const DOC_LABEL: Record<DocType, string> = {
@@ -21,6 +32,17 @@ export const DOC_LABEL: Record<DocType, string> = {
   purchase_order: 'Purchase order',
   grn: 'Delivery (GRN)',
   vendor_verification: 'Vendor visit',
+  stock_audit: 'Stock audit',
+  stock_transfer: 'Stock transfer',
+  wastage: 'Wastage',
+  asset_verification: 'Asset check-in',
+  asset_writeoff: 'Asset write-off',
+  qa_inspection: 'Quality inspection',
+  snag: 'Snag',
+  rectification: 'Fix',
+  handover: 'Handover',
+  dlp_ticket: 'Defect ticket',
+  warranty: 'Warranty',
 };
 
 /** Screen that shows one document of each type (a route with an `$id` param). */
@@ -33,6 +55,17 @@ export const DOC_DETAIL_ROUTE: Record<DocType, string> = {
   purchase_order: '/purchase-orders/$id',
   grn: '/deliveries/$id',
   vendor_verification: '/vendors',
+  stock_audit: '/stock-control/audits/$id',
+  stock_transfer: '/stock-control/transfers/$id',
+  wastage: '/stock-control/wastage/$id',
+  asset_verification: '/assets',
+  asset_writeoff: '/assets/write-offs/$id',
+  qa_inspection: '/quality/$id',
+  snag: '/snags/$id',
+  rectification: '/snags/fixes/$id',
+  handover: '/handover/$id',
+  dlp_ticket: '/handover/tickets/$id',
+  warranty: '/handover/warranties',
 };
 
 export const ACTION_LABEL: Record<Action, string> = {

@@ -3,23 +3,28 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Boxes,
   ChartColumn,
+  ClipboardPen,
   ClipboardCheck,
   ClipboardList,
   Database,
+  Drill,
   FileText,
+  Handshake,
   HardHat,
   LayoutDashboard,
   Package,
   PackageCheck,
   ReceiptIndianRupee,
   ReceiptText,
+  ListChecks,
   Settings,
   ShoppingCart,
   Store,
   Users,
+  Warehouse,
 } from 'lucide-react';
 
-export type NavGroup = 'Overview' | 'Accounting' | 'Purchase' | 'Site' | 'Setup';
+export type NavGroup = 'Overview' | 'Accounting' | 'Purchase' | 'Site' | 'Quality' | 'Setup';
 
 const office = (r: Role) => r === 'owner' || r === 'manager' || r === 'accountant';
 
@@ -43,6 +48,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Vendors', path: '/vendors', group: 'Purchase', icon: Store, allowed: office },
   { label: 'Items', path: '/items', group: 'Purchase', icon: Package, allowed: office },
   { label: 'Labour', path: '/labour', group: 'Site', icon: HardHat, allowed: (r) => can(r, 'attendance.mark') || can(r, 'wages.create') },
+  { label: 'Stock control', path: '/stock-control', group: 'Site', icon: Warehouse, allowed: () => true },
+  { label: 'Site assets', path: '/assets', group: 'Site', icon: Drill, allowed: () => true },
+  { label: 'Inspections', path: '/quality', group: 'Quality', icon: ClipboardPen, allowed: () => true },
+  { label: 'Snags', path: '/snags', group: 'Quality', icon: ListChecks, allowed: () => true },
+  { label: 'Handover & DLP', path: '/handover', group: 'Quality', icon: Handshake, allowed: () => true },
   { label: 'Reports', path: '/reports', group: 'Accounting', icon: ChartColumn, allowed: (r) => can(r, 'reports.view') },
   { label: 'Masters', path: '/masters', group: 'Setup', icon: Database, allowed: (r) => can(r, 'masters.write') },
   { label: 'Users', path: '/users', group: 'Setup', icon: Users, allowed: (r) => can(r, 'users.manage') },
@@ -54,7 +64,7 @@ export const visibleNav = (role: Role): NavItem[] => NAV_ITEMS.filter((i) => i.a
 /** Home for everyone; not part of NAV_ITEMS (it has no role guard). */
 export const DASHBOARD_ITEM: NavItem = { label: 'Dashboard', path: '/', group: 'Overview', icon: LayoutDashboard, allowed: () => true };
 
-export const NAV_GROUPS: readonly NavGroup[] = ['Overview', 'Accounting', 'Purchase', 'Site', 'Setup'];
+export const NAV_GROUPS: readonly NavGroup[] = ['Overview', 'Accounting', 'Purchase', 'Site', 'Quality', 'Setup'];
 
 /** Dashboard plus the role's sections, grouped in sidebar order. */
 export function groupedNav(role: Role): { group: NavGroup; items: NavItem[] }[] {

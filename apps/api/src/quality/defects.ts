@@ -495,7 +495,16 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
     const doc = (await def.load(app.db, id)) as FixDoc | null;
     if (!doc) throw docNotFound();
     assertCanRead(def, req.user, doc);
-    return doc.subjectType === 'snag' ? { subjectType: 'snag', subject: await getSnag(app.db, doc.subjectId) } : { subjectType: 'dlp_ticket', subject: await getTicket(app.db, doc.subjectId) };
+    const [fix] = await app.db.select({ note: rectifications.note }).from(rectifications).where(eq(rectifications.id, id));
+    return {
+      id,
+      status: doc.status,
+      note: fix!.note,
+      subjectType: doc.subjectType,
+      subjectId: doc.subjectId,
+      attachments: await attachmentsOf(app.db, 'rectification', id),
+      subject: doc.subjectType === 'snag' ? await getSnag(app.db, doc.subjectId) : await getTicket(app.db, doc.subjectId),
+    };
   });
 
   /** Workflow steps on a fix (submit = mark fixed, approve = accept, reject = send back, discard); the defect follows. */

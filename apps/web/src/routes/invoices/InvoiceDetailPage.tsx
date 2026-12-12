@@ -1,7 +1,7 @@
 import { can, formatINR } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Building, CalendarDays, FolderKanban, Hash, MapPin, Pencil, Printer, UserRound } from 'lucide-react';
+import { Building, CalendarDays, Flag, FolderKanban, Hash, MapPin, Pencil, Printer, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -26,6 +26,7 @@ import {
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { bpsLabel, byId, projectLabel, useParties, useProjects } from '../../masterData';
 import { stateLabel } from '../../states';
+import { QualityGateCallout } from '../quality/MilestoneField';
 import { InvoiceForm } from './InvoiceForm';
 import { InvoiceTotals } from './InvoiceTotals';
 import { invoiceKey, type InvoiceDetail, type InvoiceLineRow } from './types';
@@ -121,6 +122,7 @@ function InvoiceView({ inv }: { inv: InvoiceDetail }) {
         }
       />
       {office && workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+      {office && (inv.status === 'draft' || inv.status === 'submitted' || inv.status === 'verified') && <QualityGateCallout projectId={inv.projectId} milestone={inv.milestone} className="mb-5" />}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
@@ -137,6 +139,7 @@ function InvoiceView({ inv }: { inv: InvoiceDetail }) {
                   value: stateLabel(inv.placeOfSupply),
                   sub: inv.interState ? 'Inter-state, IGST' : 'Intra-state, CGST + SGST',
                 },
+                inv.milestone && { label: 'Billing milestone', icon: Flag, value: inv.milestone },
                 inv.createdByName && {
                   label: 'Created by',
                   icon: UserRound,

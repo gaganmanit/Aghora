@@ -1,6 +1,6 @@
 import type { DocType } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
-import { BadgeCheck, ClipboardList, FileText, HardHat, PackageCheck, ReceiptIndianRupee, ReceiptText, ShoppingCart } from 'lucide-react';
+import { ArchiveX, ArrowLeftRight, BadgeCheck, ClipboardCheck, ClipboardList, FileText, HardHat, KeyRound, ListChecks, PackageCheck, PackageX, ReceiptIndianRupee, ReceiptText, ShieldCheck, ShoppingCart, Siren, Wrench } from 'lucide-react';
 import { cn } from './ui/cn';
 
 export const DOC_ICON: Record<DocType, LucideIcon> = {
@@ -12,6 +12,17 @@ export const DOC_ICON: Record<DocType, LucideIcon> = {
   purchase_order: ShoppingCart,
   grn: PackageCheck,
   vendor_verification: BadgeCheck,
+  stock_audit: ClipboardCheck,
+  stock_transfer: ArrowLeftRight,
+  wastage: PackageX,
+  asset_verification: Wrench,
+  asset_writeoff: ArchiveX,
+  qa_inspection: ShieldCheck,
+  snag: ListChecks,
+  rectification: ListChecks,
+  handover: KeyRound,
+  dlp_ticket: Siren,
+  warranty: BadgeCheck,
 };
 
 /** Soft tint per document type, so lists of mixed documents scan quickly. */
@@ -24,6 +35,17 @@ export const DOC_TONE: Record<DocType, string> = {
   purchase_order: 'bg-indigo-50 text-indigo-600',
   grn: 'bg-teal-50 text-teal-600',
   vendor_verification: 'bg-emerald-50 text-emerald-600',
+  stock_audit: 'bg-cyan-50 text-cyan-700',
+  stock_transfer: 'bg-sky-50 text-sky-600',
+  wastage: 'bg-rose-50 text-rose-600',
+  asset_verification: 'bg-slate-100 text-slate-600',
+  asset_writeoff: 'bg-rose-50 text-rose-600',
+  qa_inspection: 'bg-indigo-50 text-indigo-600',
+  snag: 'bg-orange-50 text-orange-600',
+  rectification: 'bg-orange-50 text-orange-600',
+  handover: 'bg-emerald-50 text-emerald-600',
+  dlp_ticket: 'bg-red-50 text-red-600',
+  warranty: 'bg-slate-100 text-slate-600',
 };
 
 /** The document type's icon in a tinted square. */

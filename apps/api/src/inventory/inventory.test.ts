@@ -369,6 +369,19 @@ describe('site assets', () => {
   });
 });
 
+describe('site pick lists', () => {
+  it('gives supervisors contractors and the people on their site, names only', async () => {
+    const c = ok(await call(w.app, w.supervisor, 'GET', '/api/site/contractors'));
+    expect(c).toEqual([{ id: w.contractorId, name: 'Ram Civil Works', trade: null }]);
+    const people = ok(await call(w.app, w.supervisor, 'GET', `/api/site/people?projectId=${w.projectId}`));
+    expect(people.map((p: { role: string }) => p.role).sort()).toEqual(['manager', 'manager', 'owner', 'supervisor']);
+    expect(Object.keys(people[0]).sort()).toEqual(['id', 'name', 'role']);
+    expect((await call(w.app, w.supervisor, 'GET', `/api/site/people?projectId=${w.otherProjectId}`)).statusCode).toBe(403);
+    // Every active site, to send material to.
+    expect(ok(await call(w.app, w.supervisor, 'GET', '/api/site/sites')).map((p: { code: string }) => p.code)).toEqual(['P-1', 'P-2']);
+  });
+});
+
 describe('inventory summary', () => {
   it('gives stock value by site, audits, wastage this month, assets by condition and due check-ins (office roles only)', async () => {
     const s = ok(await call(w.app, w.manager, 'GET', '/api/inventory/summary?asOf=2026-12-12'));
