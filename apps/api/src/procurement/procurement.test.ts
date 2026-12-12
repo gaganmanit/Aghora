@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { auditLog } from '../db/schema/documents.js';
 import { parties } from '../db/schema/masters.js';
@@ -527,6 +527,19 @@ describe('dashboard procurement figures', () => {
     expect(s.delivery.deliveries).toBeGreaterThan(0);
     expect(s.delivery.onTimeBps).toBeGreaterThanOrEqual(0);
     expect(s.delivery.onTimeBps).toBeLessThanOrEqual(10_000);
+    // Closed orders, in full and days to deliver, checked against the same figures worked out here.
+    const { rows } = await w.db.execute(sql`
+      select count(*)::int as closed,
+        (count(*) filter (where po.receipt_status = 'received' and not exists (select 1 from purchase_order_lines l where l.po_id = po.id and l.rejected_qty > 0)))::int as in_full,
+        avg((select min(g.grn_date) from grns g where g.purchase_order_id = po.id and g.status = 'posted') - po.po_date)::float8 as avg_days
+      from purchase_orders po
+      where po.status = 'posted' and po.receipt_status in ('received', 'short_closed') and po.po_date >= '2026-06-11'`);
+    const want = rows[0] as { closed: number; in_full: number; avg_days: number | null };
+    expect(want.closed).toBeGreaterThan(0);
+    expect(s.delivery.closedOrders).toBe(want.closed);
+    expect(s.delivery.inFullBps).toBe(Math.round((want.in_full * 10_000) / want.closed));
+    expect(s.delivery.avgDaysToDeliver).not.toBeNull();
+    expect(s.delivery.avgDaysToDeliver).toBe(Math.round(want.avg_days! * 10) / 10);
     expect(s.vendorExceptions.length).toBeGreaterThan(0); // the overdue order above
     expect(s.vendorExceptions[0].overdueOrders + s.vendorExceptions[0].lateDeliveries + s.vendorExceptions[0].rejectedLines).toBeGreaterThan(0);
     expect(s.payablesAging.map((b: { label: string }) => b.label)).toEqual(['0-15 days', '16-30 days', '31-45 days', 'Over 45 days']);

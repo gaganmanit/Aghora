@@ -11,7 +11,13 @@ import { DomainError } from '../errors.js';
 import { analytics, budgetVsActual } from './analytics.js';
 
 const analyticsQuery = z
-  .object({ from: dateSchema.optional(), to: dateSchema.optional(), projectId: z.string().uuid().optional() })
+  .object({
+    from: dateSchema.optional(),
+    to: dateSchema.optional(),
+    projectId: z.string().uuid().optional(),
+    /** The GST return month to show (YYYY-MM); by default the last finished month in the period. */
+    gstPeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM').optional(),
+  })
   .refine((q) => !q.from || !q.to || q.from <= q.to, { message: 'From must be on or before To', path: ['from'] });
 const idParams = z.object({ id: z.string().uuid() });
 

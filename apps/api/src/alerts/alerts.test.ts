@@ -48,7 +48,7 @@ describe('notifications from the approval workflow', () => {
     for (const m of [w.manager, w.manager2]) {
       const { items, unreadCount } = await inbox(m);
       expect(unreadCount).toBe(1);
-      expect(items[0]).toMatchObject({ kind: 'approval_request', title: 'Voucher waiting for you to verify', body: 'Cement advance to Shree Cement · ₹25,000.00', link: `/vouchers/${id}` });
+      expect(items[0]).toMatchObject({ kind: 'approval_request', title: 'Voucher waiting for you to verify', body: 'Cement advance to Shree Cement · ₹25,000', link: `/vouchers/${id}` });
     }
     expect((await inbox(w.owner)).items).toEqual([]);
     expect((await inbox(w.accountant)).items).toEqual([]);

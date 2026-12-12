@@ -248,7 +248,18 @@ export async function governance(db: DbOrTx, today: string) {
 }
 
 /** Everything the Analytics page shows, for a period and optionally one project. */
-export async function analytics(db: DbOrTx, user: AuthUser, q: { from?: string; to?: string; projectId?: string }) {
+/**
+ * The GST return month the page shows: the month the period ends in, except that a month still
+ * running (today's) gives way to the month before it, the return actually being prepared and filed.
+ */
+export function gstReturnMonth(to: string, today: string): string {
+  const month = to.slice(0, 7);
+  if (month < today.slice(0, 7)) return month;
+  const [y, m] = today.slice(0, 7).split('-').map(Number) as [number, number];
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+export async function analytics(db: DbOrTx, user: AuthUser, q: { from?: string; to?: string; projectId?: string; gstPeriod?: string }) {
   const today = todayIst();
   const to = q.to ?? today;
   const from = q.from ?? fyRange(fyOf(to)).from;
@@ -258,7 +269,7 @@ export async function analytics(db: DbOrTx, user: AuthUser, q: { from?: string; 
     budgetVsActual(db, { projectId: q.projectId, to }),
     pendingApprovals(db, user, today),
     governance(db, today),
-    gstMonthSummary(db as never, to.slice(0, 7)),
+    gstMonthSummary(db as never, q.gstPeriod ?? gstReturnMonth(to, today)),
   ]);
   return { from, to, projectId: q.projectId ?? null, today, cashflow, forecast, budgets, approvals, governance: gov, gst };
 }

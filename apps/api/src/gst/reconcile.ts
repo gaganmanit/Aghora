@@ -17,10 +17,11 @@ import { DomainError } from '../errors.js';
 import { monthRange } from '../reports/gst-summary.js';
 import { getSetting } from '../masters/settings.js';
 import { registerEscalationSource } from '../alerts/escalations.js';
+import { rupeesText } from '../alerts/text.js';
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 
-const formatRupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const formatRupees = rupeesText;
 
 /** Imports a GSTR-2B JSON file for its period (or `period`), replacing an earlier import of that period, then reconciles it. */
 export async function importGstr2b(

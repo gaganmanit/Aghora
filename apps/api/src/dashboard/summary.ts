@@ -245,11 +245,13 @@ export async function procurementSummary(db: DbOrTx, asOf: string): Promise<Proc
     .from(grns)
     .innerJoin(purchaseOrders, eq(purchaseOrders.id, grns.purchaseOrderId))
     .where(and(eq(grns.status, 'posted'), sql`${grns.grnDate} between ${since} and ${asOf}`));
+  // A one-table query: drizzle leaves its columns unqualified, so the subqueries name the
+  // outer row as purchase_orders.* explicitly (a bare "id" would bind to the inner table).
   const [closed] = await db
     .select({
       closed: sql<number>`count(*)::int`,
-      inFull: sql<number>`(count(*) filter (where ${purchaseOrders.receiptStatus} = 'received' and not exists (select 1 from ${purchaseOrderLines} l where l.po_id = ${purchaseOrders.id} and l.rejected_qty > 0)))::int`,
-      avgDays: sql<string | null>`avg((select min(g.grn_date) from ${grns} g where g.purchase_order_id = ${purchaseOrders.id} and g.status = 'posted') - ${purchaseOrders.poDate})::text`,
+      inFull: sql<number>`(count(*) filter (where ${purchaseOrders.receiptStatus} = 'received' and not exists (select 1 from ${purchaseOrderLines} l where l.po_id = purchase_orders.id and l.rejected_qty > 0)))::int`,
+      avgDays: sql<string | null>`avg((select min(g.grn_date) from ${grns} g where g.purchase_order_id = purchase_orders.id and g.status = 'posted') - purchase_orders.po_date)::text`,
     })
     .from(purchaseOrders)
     .where(and(eq(purchaseOrders.status, 'posted'), inArray(purchaseOrders.receiptStatus, ['received', 'short_closed']), sql`${purchaseOrders.poDate} >= ${since}`));

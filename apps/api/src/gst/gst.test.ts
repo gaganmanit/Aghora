@@ -103,7 +103,7 @@ describe('GSTR-2B import and reconciliation', () => {
     const { items } = await ok(await go(w.manager, 'GET', '/api/gst/reconciliation?period=2026-11'));
     const by = (no: string) => items.find((i: { invoiceNo: string }) => i.invoiceNo === no);
     expect(by('PS/88')).toMatchObject({ status: 'amount_mismatch', booksTaxablePaise: 10_000_000, portalTaxablePaise: 9_900_000, itcAtRiskPaise: 18_000, partyName: 'Pune Steel' });
-    expect(by('PS/88').detail).toContain('taxable ₹1,00,000.00 in books, ₹99,000.00 in 2B');
+    expect(by('PS/88').detail).toContain('taxable ₹1,00,000 in books, ₹99,000 in 2B');
     expect(by('INV-15')).toMatchObject({ status: 'date_mismatch', booksDate: '2026-11-20', portalDate: '2026-11-21', itcAtRiskPaise: 0 });
     expect(by('RCW-77')).toMatchObject({ status: 'gstin_mismatch', partyName: 'Shiv Contractors', ctin: '23AAAAA0000A1Z5' });
     expect(by('X-999')).toMatchObject({ status: 'missing_in_books', billId: null, supplierName: 'Unknown Supplier' });

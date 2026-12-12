@@ -13,6 +13,7 @@ import { activeUsersWithRoles, notify } from '../alerts/notifications.js';
 import { adjustAdvance, advanceCandidates, advancesForMonth, listAdvances, markAdvance } from './advances.js';
 import { gstr1Summary } from './outward.js';
 import { gstHolds, importGstr2b, reconcilePeriod, reconItems, reconSummary, resolveReconItem } from './reconcile.js';
+import { rupeesText } from '../alerts/text.js';
 
 const periodQuery = z.object({ period: periodSchema.optional() });
 const reconQuery = z.object({ period: periodSchema, status: z.enum(GST_RECON_STATUSES).optional() });
@@ -111,7 +112,7 @@ export async function gstRoutes(app: FastifyInstance): Promise<void> {
           kind: 'gst',
           severity: 'warning',
           title: `GST held: ${row.invoiceNo} (${row.status.replace(/_/g, ' ')})`,
-          body: `Hold ₹${(row.itcAtRiskPaise / 100).toLocaleString('en-IN')} GST from the supplier until it is fixed. ${body.note ?? ''}`.trim(),
+          body: `Hold ${rupeesText(row.itcAtRiskPaise)} GST from the supplier until it is fixed. ${body.note ?? ''}`.trim(),
           link: `/gst?period=${row.period}`,
           entityType: 'gst_recon_item',
           entityId: row.id,

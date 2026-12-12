@@ -1,13 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { checkDocTransition, formatINR, pendingAction, type DocStatus, type DocType, type Role } from '@aghora/shared';
+import { checkDocTransition, pendingAction, type DocStatus, type DocType, type Role } from '@aghora/shared';
 import { getDocType, onTransition, type TransitionEvent } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { notifications } from '../db/schema/alerts.js';
 import { userProjects, users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
+import { rupeesText } from './text.js';
 
 export const NOTIFICATION_SEVERITIES = ['info', 'success', 'warning', 'critical'] as const;
 export type Severity = (typeof NOTIFICATION_SEVERITIES)[number];
@@ -150,7 +151,7 @@ async function onWorkflowStep(tx: DbOrTx, e: TransitionEvent): Promise<void> {
   const summary = e.to === 'submitted' || e.to === 'verified' ? (await def.listByStatus(tx, [e.to])).find((d) => d.id === e.doc.id) : undefined;
   const label = docLabel(e.type);
   const link = docLink(e.type, e.doc.id);
-  const what = summary ? `${summary.narration}${summary.amountPaise ? ` · ${formatINR(summary.amountPaise)}` : ''}` : null;
+  const what = summary ? `${summary.narration}${summary.amountPaise ? ` · ${rupeesText(summary.amountPaise)}` : ''}` : null;
 
   if (e.to === 'submitted' || e.to === 'verified') {
     const next = pendingAction(e.type, e.to);

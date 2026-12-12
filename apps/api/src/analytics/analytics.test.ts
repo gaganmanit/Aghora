@@ -4,7 +4,7 @@ import { accountByCode } from '../accounting/accounts.js';
 import { todayIst } from '../approvals/workflow.js';
 import { auditLog } from '../db/schema/documents.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { headOf } from './analytics.js';
+import { gstReturnMonth, headOf } from './analytics.js';
 
 let w: BillWorld;
 const go = (user: Signed, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => call(w.app, user, method, url, payload);
@@ -103,12 +103,20 @@ describe('GET /api/analytics', () => {
   });
 
   it('counts approvals waiting, the governance strip and the GST month', async () => {
-    const a = await ok(await go(w.owner, 'GET', '/api/analytics?to=2026-12-31'));
+    const a = await ok(await go(w.owner, 'GET', '/api/analytics?to=2026-12-31&gstPeriod=2026-12'));
     expect(a.from).toBe('2026-04-01');
     expect(a.approvals).toMatchObject({ count: 1, valuePaise: 750_000, byType: [{ docType: 'voucher', label: 'Voucher', count: 1 }] });
     expect(a.governance).toEqual({ escalations: { open: 0, byLevel: [0, 0, 0] }, documents: { expiringSoon: 0, expired: 0 }, bank: { unreconciledLines: 0, unreconciledPaise: 0 } });
     expect(a.gst).toMatchObject({ period: '2026-12', outputTaxPaise: 1_800_000 });
     expect((await go(w.supervisor, 'GET', '/api/analytics')).statusCode).toBe(403);
+    expect((await go(w.owner, 'GET', '/api/analytics?gstPeriod=2026-13')).statusCode).toBe(400);
+  });
+
+  it('shows the last finished month as the GST return month', () => {
+    expect(gstReturnMonth('2026-12-12', '2026-12-12')).toBe('2026-11');
+    expect(gstReturnMonth('2027-01-05', '2027-01-05')).toBe('2026-12');
+    expect(gstReturnMonth('2026-09-30', '2026-12-12')).toBe('2026-09');
+    expect(gstReturnMonth('2027-03-31', '2026-12-12')).toBe('2026-11');
   });
 });
 

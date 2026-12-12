@@ -10,6 +10,7 @@ import { vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { createVoucher } from '../vouchers/service.js';
 import { registerEscalationSource } from '../alerts/escalations.js';
+import { dateText, rupeesText } from '../alerts/text.js';
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 const BANK_GROUP_CODE = '1120';
@@ -422,7 +423,7 @@ registerEscalationSource('bank_unreconciled', {
     return rows.map((r) => ({
       entityType: 'bank_statement_line',
       entityId: r.id,
-      title: `${r.account}: ${r.amountPaise > 0 ? 'credit' : 'debit'} of ₹${(Math.abs(r.amountPaise) / 100).toLocaleString('en-IN')} on ${r.date} (${r.description.slice(0, 60)})`,
+      title: `${r.account}: ${r.amountPaise > 0 ? 'credit' : 'debit'} of ${rupeesText(Math.abs(r.amountPaise))} on ${dateText(r.date)} (${r.description.slice(0, 60)})`,
       link: `/bank-reco?accountId=${r.accountId}`,
       projectId: null,
       since: new Date(`${r.date}T00:00:00+05:30`),

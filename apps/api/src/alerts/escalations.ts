@@ -153,6 +153,9 @@ async function runEvaluation(db: Db, now: Date): Promise<EvaluationResult> {
           await tx.update(escalationTickets).set({ level, escalatedAt: now, title: item.title }).where(eq(escalationTickets.id, existing.id));
           out.escalated++;
           out.alerts += await alertLevel(tx, existing, rule, level, ageHours);
+        } else if (existing.title !== item.title) {
+          // The item was renamed (or its wording improved): keep the ticket's title current.
+          await tx.update(escalationTickets).set({ title: item.title }).where(eq(escalationTickets.id, existing.id));
         }
       }
       const cleared = open.filter((t) => !seen.has(`${t.entityType}:${t.entityId}`)).map((t) => t.id);

@@ -25,6 +25,7 @@ import { DomainError } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from '../files/storage.js';
 import { activeUsersWithRoles, notify } from '../alerts/notifications.js';
 import { registerEscalationSource, registerEvaluatorStep } from '../alerts/escalations.js';
+import { dateText } from '../alerts/text.js';
 
 export const MAX_DMS_BYTES = 25 * 1024 * 1024;
 const OFFICE: Role[] = ['owner', 'manager', 'accountant'];
@@ -368,7 +369,7 @@ export async function sendExpiryAlerts(db: Db, now = new Date()): Promise<number
       kind: 'document_expiry',
       severity: days < 0 ? 'critical' : days <= 7 ? 'warning' : 'info',
       title: days < 0 ? `${d.title} expired ${-days} day${days === -1 ? '' : 's'} ago` : days === 0 ? `${d.title} expires today` : `${d.title} expires in ${days} days`,
-      body: `Expiry ${d.expiryDate}. Upload the renewed document as a new version.`,
+      body: `Expires ${dateText(d.expiryDate)}. Upload the renewed document as a new version.`,
       link: `/documents?doc=${d.id}`,
       entityType: 'dms_document',
       entityId: d.id,
@@ -391,7 +392,7 @@ registerEscalationSource('document_expiry', {
     return rows.map((r) => ({
       entityType: 'dms_document',
       entityId: r.id,
-      title: `${r.title} expired on ${r.expiryDate}`,
+      title: `${r.title} expired on ${dateText(r.expiryDate)}`,
       link: `/documents?doc=${r.id}`,
       projectId: r.projectId,
       since: new Date(`${r.expiryDate}T00:00:00+05:30`),
