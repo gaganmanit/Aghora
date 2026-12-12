@@ -1,0 +1,371 @@
+import type { FastifyInstance } from 'fastify';
+import { and, asc, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  coverEndsOn,
+  dateSchema,
+  DOC_STATUSES,
+  fyOf,
+  HANDOVER_PREFIX,
+  handoverCreateSchema,
+  handoverPatchSchema,
+  normalizeMilestone as normalizeKey,
+  RETENTION_PAYABLE_ACCOUNT,
+  type DocStatus,
+  type HandoverCreate,
+} from '@aghora/shared';
+import { systemAccount } from '../accounting/accounts.js';
+import { assertRetentionCovered, retentionBalance } from '../accounting/retention.js';
+import { nextNumber } from '../accounting/numbering.js';
+import {
+  assertCanRead,
+  docNotFound,
+  getDocType,
+  historyOf,
+  registerDocType,
+  todayIst,
+  withPeople,
+  type DocSummary,
+  type WorkflowDoc,
+} from '../approvals/workflow.js';
+import { writeAudit } from '../audit/audit.js';
+import { requirePermission, requireRole, type AuthUser } from '../auth/guard.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { dlpTickets, handovers, snags, warranties } from '../db/schema/quality.js';
+import { DomainError, isUniqueViolation } from '../errors.js';
+import { getSetting } from '../masters/settings.js';
+import { activeProject, idParams, workflowActionRoute } from '../inventory/common.js';
+import { actorAndAudit, type AuditInfo } from '../procurement/common.js';
+import type { VoucherLineRow } from '../db/schema/vouchers.js';
+import { registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
+
+const DOC_TYPE = 'handover';
+const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
+const gateQuery = z.object({ projectId: z.string().uuid(), contractorId: z.string().uuid().optional(), asOf: dateSchema.optional() });
+
+const headerColumns = {
+  id: handovers.id,
+  docNo: handovers.docNo,
+  projectId: handovers.projectId,
+  projectCode: projects.code,
+  projectName: projects.name,
+  siteAddress: projects.siteAddress,
+  clientName: parties.name,
+  clientAddress: parties.address,
+  unit: handovers.unit,
+  handoverDate: handovers.handoverDate,
+  receivedBy: handovers.receivedBy,
+  dlpMonths: handovers.dlpMonths,
+  dlpEndsOn: handovers.dlpEndsOn,
+  checklist: handovers.checklist,
+  notes: handovers.notes,
+  status: handovers.status,
+  issuedAt: handovers.issuedAt,
+  createdBy: handovers.createdBy,
+  createdAt: handovers.createdAt,
+  updatedAt: handovers.updatedAt,
+};
+
+function base(db: DbOrTx) {
+  return db.select(headerColumns).from(handovers).innerJoin(projects, eq(projects.id, handovers.projectId)).leftJoin(parties, eq(parties.id, projects.clientPartyId));
+}
+
+/** Snags of a unit by status, and the ones still open. */
+async function unitSnags(db: DbOrTx, projectId: string, unitKey: string) {
+  const rows = await db
+    .select({ id: snags.id, docNo: snags.docNo, location: snags.location, description: snags.description, severity: snags.severity, status: snags.status, dueDate: snags.dueDate })
+    .from(snags)
+    .where(and(eq(snags.projectId, projectId), eq(snags.unitKey, unitKey)))
+    .orderBy(asc(snags.docNo));
+  return {
+    total: rows.length,
+    closed: rows.filter((s) => s.status === 'closed').length,
+    pending: rows.filter((s) => s.status !== 'closed'),
+  };
+}
+
+/** A handover with its unit's snag state, warranties, DLP tickets, company details (for the certificate) and history. */
+export async function getHandover(db: DbOrTx, id: string) {
+  const [h] = await base(db).where(eq(handovers.id, id));
+  if (!h) throw docNotFound();
+  const key = normalizeKey(h.unit);
+  const unitWarranties = await db
+    .select({ id: warranties.id, item: warranties.item, category: warranties.category, vendorName: sql<string>`coalesce(${parties.name}, ${warranties.vendorName})`, startDate: warranties.startDate, endsOn: warranties.endsOn, reference: warranties.reference })
+    .from(warranties)
+    .leftJoin(parties, eq(parties.id, warranties.vendorId))
+    // Only warranties still running on the handover date are passed on to the buyer.
+    .where(and(eq(warranties.projectId, h.projectId), eq(warranties.active, true), gte(warranties.endsOn, h.handoverDate), sql`(${warranties.unit} is null or lower(regexp_replace(trim(${warranties.unit}), '\\s+', ' ', 'g')) = ${key})`))
+    .orderBy(asc(warranties.endsOn));
+  const tickets = await db
+    .select({ id: dlpTickets.id, docNo: dlpTickets.docNo, reportedOn: dlpTickets.reportedOn, description: dlpTickets.description, status: dlpTickets.status, dueDate: dlpTickets.dueDate })
+    .from(dlpTickets)
+    .where(eq(dlpTickets.handoverId, id))
+    .orderBy(desc(dlpTickets.reportedOn));
+  return {
+    ...h,
+    company: { name: await getSetting<string>(db, 'company.name'), address: await getSetting<string>(db, 'company.address'), gstin: await getSetting<string | null>(db, 'company.gstin') },
+    snags: await unitSnags(db, h.projectId, key),
+    warranties: unitWarranties,
+    tickets,
+    dlpActive: h.status === 'posted' && h.dlpEndsOn >= todayIst(),
+    history: await historyOf(db, DOC_TYPE, id),
+  };
+}
+export type HandoverDetail = Awaited<ReturnType<typeof getHandover>>;
+
+export async function listHandovers(db: DbOrTx, f: { status?: DocStatus; projectId?: string; projectIds?: string[] }) {
+  if (f.projectIds?.length === 0) return [];
+  const conds: Array<SQL | undefined> = [
+    f.status ? eq(handovers.status, f.status) : undefined,
+    f.projectId ? eq(handovers.projectId, f.projectId) : undefined,
+    f.projectIds ? inArray(handovers.projectId, f.projectIds) : undefined,
+  ];
+  return db
+    .select({
+      ...headerColumns,
+      openSnags: sql<number>`(select count(*)::int from ${snags} s where s.project_id = "handovers"."project_id" and s.unit_key = "handovers"."unit_key" and s.status <> 'closed')`,
+      openTickets: sql<number>`(select count(*)::int from ${dlpTickets} t where t.handover_id = "handovers"."id" and t.status <> 'closed')`,
+    })
+    .from(handovers)
+    .innerJoin(projects, eq(projects.id, handovers.projectId))
+    .leftJoin(parties, eq(parties.id, projects.clientPartyId))
+    .where(and(...conds))
+    .orderBy(desc(handovers.handoverDate), desc(handovers.createdAt));
+}
+
+function checklistOf(input: Pick<HandoverCreate, 'checklist'>) {
+  return input.checklist.map((c) => ({ label: c.label, handed: c.handed, note: c.note ?? null }));
+}
+
+export async function createHandover(tx: Tx, input: HandoverCreate, user: AuthUser, audit: AuditInfo = {}) {
+  await activeProject(tx, input.projectId, user);
+  try {
+    const [row] = await tx
+      .insert(handovers)
+      .values({
+        projectId: input.projectId,
+        unit: input.unit,
+        unitKey: normalizeKey(input.unit),
+        handoverDate: input.handoverDate,
+        receivedBy: input.receivedBy,
+        dlpMonths: input.dlpMonths,
+        dlpEndsOn: coverEndsOn(input.handoverDate, input.dlpMonths),
+        checklist: checklistOf(input),
+        notes: input.notes ?? null,
+        createdBy: user.id,
+      })
+      .returning({ id: handovers.id });
+    const after = await getHandover(tx, row!.id);
+    await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'handovers', entityId: row!.id, after: input });
+    return after;
+  } catch (err) {
+    if (isUniqueViolation(err, 'handovers_unit_unique')) throw new DomainError('UNIT_HANDOVER_EXISTS', 409, `${input.unit} already has a handover; open that one`);
+    throw err;
+  }
+}
+
+type HandoverDoc = WorkflowDoc & { docNo: string | null };
+const docColumns = { id: handovers.id, status: handovers.status, date: handovers.handoverDate, projectId: handovers.projectId, createdBy: handovers.createdBy, docNo: handovers.docNo };
+
+registerDocType<HandoverDoc>(DOC_TYPE, {
+  table: handovers as never,
+  async load(db, id) {
+    const [r] = await db.select(docColumns).from(handovers).where(eq(handovers.id, id));
+    return r ? { ...r, journalEntryId: null } : null;
+  },
+  async loadForUpdate(tx, id) {
+    const [r] = await tx.select(docColumns).from(handovers).where(eq(handovers.id, id)).for('update');
+    return r ? { ...r, journalEntryId: null } : null;
+  },
+  /** Every snag of the unit closed (SNAGS_OPEN); everything on the checklist handed over or explained. */
+  async beforeSubmit(tx, doc) {
+    const [h] = await tx.select().from(handovers).where(eq(handovers.id, doc.id));
+    const s = await unitSnags(tx, h!.projectId, h!.unitKey);
+    if (s.pending.length > 0) {
+      throw new DomainError('SNAGS_OPEN', 409, `${s.pending.length} ${s.pending.length === 1 ? 'snag' : 'snags'} of ${h!.unit} ${s.pending.length === 1 ? 'is' : 'are'} not closed yet (${s.pending.map((x) => x.docNo).join(', ')})`);
+    }
+    const missing = h!.checklist.filter((c) => !c.handed && !c.note);
+    if (missing.length > 0) throw new DomainError('CHECKLIST_INCOMPLETE', 422, `Tick or explain: ${missing.map((c) => c.label).join(', ')}`);
+  },
+  /** Issue: the certificate takes its HC number; the DLP runs from the handover date. Snags are checked again. */
+  async post(tx, doc) {
+    const [h] = await tx.select().from(handovers).where(eq(handovers.id, doc.id));
+    const s = await unitSnags(tx, h!.projectId, h!.unitKey);
+    if (s.pending.length > 0) throw new DomainError('SNAGS_OPEN', 409, `${s.pending.length} snags of ${h!.unit} were reopened or added since; close them first`);
+    const docNo = await nextNumber(tx, HANDOVER_PREFIX, fyOf(h!.handoverDate));
+    await tx.update(handovers).set({ issuedAt: new Date(), dlpEndsOn: coverEndsOn(h!.handoverDate, h!.dlpMonths) }).where(eq(handovers.id, doc.id));
+    return { entryNo: docNo, entryId: null };
+  },
+  /** Cancel (owner): only while no defect ticket has been logged against the unit. */
+  async cancel(tx, doc) {
+    const [t] = await tx.select({ n: sql<number>`count(*)::int` }).from(dlpTickets).where(eq(dlpTickets.handoverId, doc.id));
+    if ((t?.n ?? 0) > 0) throw new DomainError('TICKETS_EXIST', 409, 'Defect tickets were logged against this handover; it cannot be withdrawn');
+  },
+  canRead: () => true,
+  async listByStatus(db, statuses): Promise<DocSummary[]> {
+    return db
+      .select({
+        id: handovers.id,
+        status: handovers.status,
+        date: handovers.handoverDate,
+        amountPaise: sql<number>`0`.mapWith(Number),
+        narration: sql<string>`'Handover of ' || ${handovers.unit} || ' at ' || ${projects.code} || ' to ' || ${handovers.receivedBy}`,
+        projectId: handovers.projectId,
+        createdBy: handovers.createdBy,
+        createdAt: handovers.createdAt,
+      })
+      .from(handovers)
+      .innerJoin(projects, eq(projects.id, handovers.projectId))
+      .where(inArray(handovers.status, statuses));
+  },
+});
+
+export interface RetentionGate {
+  projectId: string;
+  contractorId: string | null;
+  asOf: string;
+  blocked: boolean;
+  reasons: string[];
+  handedOverUnits: number;
+  /** The last day any unit's defect liability period runs to (null before any handover). */
+  dlpEndsOn: string | null;
+  dlpExpired: boolean;
+  openTickets: Array<{ id: string; docNo: string; unit: string; description: string; status: string; dueDate: string; contractorName: string | null }>;
+}
+
+/**
+ * Whether retention money of a project (or of one contractor on it) may be released: only
+ * once units are handed over, every unit's DLP has run out, and no defect ticket (the
+ * contractor's, when given) is open or awaiting a fix check.
+ */
+export async function retentionGate(db: DbOrTx, projectId: string, contractorId?: string | null, asOf = todayIst()): Promise<RetentionGate> {
+  const issued = await db
+    .select({ unit: handovers.unit, dlpEndsOn: handovers.dlpEndsOn })
+    .from(handovers)
+    .where(and(eq(handovers.projectId, projectId), eq(handovers.status, 'posted')));
+  const dlpEndsOn = issued.reduce<string | null>((m, h) => (m === null || h.dlpEndsOn > m ? h.dlpEndsOn : m), null);
+  const running = issued.filter((h) => h.dlpEndsOn >= asOf);
+  const open = await db
+    .select({ id: dlpTickets.id, docNo: dlpTickets.docNo, unit: handovers.unit, description: dlpTickets.description, status: dlpTickets.status, dueDate: dlpTickets.dueDate, contractorName: parties.name })
+    .from(dlpTickets)
+    .innerJoin(handovers, eq(handovers.id, dlpTickets.handoverId))
+    .leftJoin(parties, eq(parties.id, dlpTickets.contractorId))
+    .where(and(eq(dlpTickets.projectId, projectId), inArray(dlpTickets.status, ['open', 'fixed']), contractorId ? eq(dlpTickets.contractorId, contractorId) : undefined))
+    .orderBy(asc(dlpTickets.dueDate));
+  const reasons: string[] = [];
+  if (issued.length === 0) reasons.push('No unit of this project has been handed over, so the defect liability period has not started');
+  if (running.length > 0) {
+    const last = running.reduce((m, h) => (h.dlpEndsOn > m.dlpEndsOn ? h : m));
+    reasons.push(`The defect liability period runs until ${last.dlpEndsOn} (${running.length} ${running.length === 1 ? 'unit' : 'units'} still in DLP)`);
+  }
+  if (open.length > 0) reasons.push(`${open.length} defect ${open.length === 1 ? 'ticket is' : 'tickets are'} not closed (${open.map((t) => t.docNo).join(', ')})`);
+  return { projectId, contractorId: contractorId ?? null, asOf, blocked: reasons.length > 0, reasons, handedOverUnits: issued.length, dlpEndsOn, dlpExpired: issued.length > 0 && running.length === 0, openTickets: open };
+}
+
+/**
+ * The gate binds: a voucher that releases retention (a debit to 2150 Retention Payable) is
+ * refused at submit and again at approval while the project's gate is shut for that
+ * contractor (no handover yet, DLP still running on the voucher date, or open defect tickets).
+ */
+async function assertRetentionReleasable(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[], preview = false): Promise<void> {
+  const retention = await systemAccount(tx, RETENTION_PAYABLE_ACCOUNT);
+  const releases = lines.filter((l) => l.accountId === retention.id && l.debitPaise > 0);
+  if (releases.length === 0) return;
+  const groups = new Map<string, { projectId: string; partyId: string | null }>();
+  for (const l of releases) {
+    const projectId = l.projectId ?? doc.projectId;
+    if (!projectId) throw new DomainError('RETENTION_PROJECT_REQUIRED', 422, 'Name the project whose retention is being released');
+    groups.set(`${projectId}:${l.partyId ?? ''}`, { projectId, partyId: l.partyId });
+  }
+  for (const g of groups.values()) {
+    const gate = await retentionGate(tx, g.projectId, g.partyId, doc.date);
+    if (gate.blocked) {
+      const [p] = await tx.select({ code: projects.code }).from(projects).where(eq(projects.id, g.projectId));
+      throw new DomainError('RETENTION_HELD', 422, `Retention on ${p?.code ?? 'this project'} cannot be released yet: ${gate.reasons.join('; ')}`);
+    }
+  }
+  // Approval rechecks the balance under lock in the posting engine.
+  if (preview) {
+    const effective = lines.map((l) => ({ ...l, projectId: l.projectId ?? doc.projectId }));
+    await assertRetentionCovered(tx, retention.id, effective, doc.date, 'submit');
+  }
+}
+
+registerVoucherGuard({
+  beforeSubmit: (tx, doc, lines) => assertRetentionReleasable(tx, doc, lines, true),
+  beforeApprove: assertRetentionReleasable,
+});
+
+/** Handovers (handover.manage prepares, an owner or manager issues) and the retention release gate. */
+export async function handoverRoutes(app: FastifyInstance): Promise<void> {
+  const writers = [app.authenticate, requirePermission('handover.manage')];
+  const view = async (db: DbOrTx, id: string, user: AuthUser) => {
+    const h = await getHandover(db, id);
+    return user.role === 'supervisor' ? h : withPeople(db, h);
+  };
+
+  app.get('/api/handovers', { preHandler: app.authenticate }, async (req) => {
+    const q = listQuery.parse(req.query);
+    return listHandovers(app.db, { ...q, projectIds: req.user.role === 'supervisor' ? req.user.projectIds : undefined });
+  });
+
+  app.get('/api/handovers/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const def = getDocType(DOC_TYPE);
+    const doc = await def.load(app.db, id);
+    if (!doc) throw docNotFound();
+    assertCanRead(def, req.user, doc);
+    return view(app.db, id, req.user);
+  });
+
+  app.post('/api/handovers', { preHandler: writers }, async (req, reply) => {
+    const body = handoverCreateSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    const created = await app.db.transaction((tx) => createHandover(tx, body, req.user, audit));
+    return reply.status(201).send(await view(app.db, created.id, req.user));
+  });
+
+  app.patch('/api/handovers/:id', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const patch = handoverPatchSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    await app.db.transaction(async (tx) => {
+      const [h] = await tx.select().from(handovers).where(eq(handovers.id, id)).for('update');
+      if (!h) throw docNotFound();
+      if (h.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${h.status} handover cannot be edited`);
+      if (h.createdBy !== req.user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft handover');
+      const set: Record<string, unknown> = { ...patch, updatedAt: new Date() };
+      if (patch.unit) set.unitKey = normalizeKey(patch.unit);
+      if (patch.checklist) set.checklist = checklistOf({ checklist: patch.checklist });
+      set.dlpEndsOn = coverEndsOn(patch.handoverDate ?? h.handoverDate, patch.dlpMonths ?? h.dlpMonths);
+      try {
+        await tx.update(handovers).set(set).where(eq(handovers.id, id));
+      } catch (err) {
+        if (isUniqueViolation(err, 'handovers_unit_unique')) throw new DomainError('UNIT_HANDOVER_EXISTS', 409, `${patch.unit} already has a handover`);
+        throw err;
+      }
+      await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'handovers', entityId: id, before: h, after: patch });
+    });
+    return view(app.db, id, req.user);
+  });
+
+  workflowActionRoute(app, '/api/handovers', DOC_TYPE, view);
+
+  /** GET /api/dlp/retention-gate?projectId=&contractorId=&asOf= → {blocked, reasons, dlpEndsOn, openTickets} (office roles). */
+  app.get('/api/dlp/retention-gate', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req) => {
+    const q = gateQuery.parse(req.query);
+    const [p] = await app.db.select({ id: projects.id }).from(projects).where(eq(projects.id, q.projectId));
+    if (!p) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
+    const gate = await retentionGate(app.db, q.projectId, q.contractorId, q.asOf ?? todayIst());
+    if (!q.contractorId) return gate;
+    const account = await systemAccount(app.db, RETENTION_PAYABLE_ACCOUNT);
+    const { held, available } = await retentionBalance(app.db, account.id, { projectId: q.projectId, partyId: q.contractorId }, gate.asOf);
+    const heldPaise = Number(held);
+    const availablePaise = gate.blocked ? 0 : Number(available);
+    if (!Number.isSafeInteger(heldPaise) || !Number.isSafeInteger(availablePaise)) {
+      throw new DomainError('AMOUNT_TOO_LARGE', 422, 'This retention balance exceeds the supported range');
+    }
+    return { ...gate, heldPaise, availablePaise };
+  });
+}

@@ -1,0 +1,70 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      JWT_SECRET: ci-test-secret-ci-test-secret-ci-test-secret
+      FILES_DIR: ./files
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm i --frozen-lockfile
+      - run: pnpm typecheck
+      # Keep the database suite from competing with the browser DOM workers.
+      - run: pnpm test --concurrency=1
+      - run: pnpm --filter @aghora/web build
+
+  docker-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deploy scripts
+        run: shellcheck deploy/backup.sh deploy/restore.sh deploy/asset-retain.sh deploy/asset-retain.test.sh
+      - name: Check retained assets across two releases
+        run: sh deploy/asset-retain.test.sh
+      - name: Check compose file
+        env:
+          DOMAIN: ci.example.com
+          POSTGRES_PASSWORD: ci-password
+          JWT_SECRET: ci-test-secret-ci-test-secret-ci-test-secret
+        run: docker compose -f deploy/docker-compose.yml config --quiet
+      - name: Build API image (no push)
+        run: docker build -f deploy/api.Dockerfile -t aghora-api:ci .
+      - name: Build web image (no push)
+        run: docker build -f deploy/web.Dockerfile -t aghora-web:ci .
+      - name: Validate Caddyfile
+        run: docker run --rm -e DOMAIN=ci.example.com aghora-web:ci caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Check unprivileged web asset installation
+        run: |
+          asset_volume=$(docker volume create)
+          trap 'docker volume rm "$asset_volume"' EXIT
+          for run in 1 2; do
+            docker run --rm --network none \
+              --mount "type=volume,source=$asset_volume,target=/var/lib/aghora-web" \
+              --entrypoint sh aghora-web:ci -ec '
+                test "$(id -u)" -ne 0
+                asset-retain
+                test -s /var/lib/aghora-web/.active-assets
+                test -L /srv/assets
+                test -s /srv/index.html
+                test ! -e /var/lib/aghora-web/assets/index.html
+                test ! -e /var/lib/aghora-web/assets/sw.js
+              '
+          done

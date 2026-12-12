@@ -1,0 +1,99 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Building2, Plus } from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { Badge, Button, DataTable, Drawer, SearchInput, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
+import { stateLabel } from '../../states';
+import { ProjectForm } from './ProjectForm';
+import type { Project } from './types';
+
+export function ProjectsTab() {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState<Project | 'new' | null>(null);
+  const [q, setQ] = useState('');
+  const list = useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('/api/projects') });
+  const setStatus = useMutation({
+    mutationFn: (p: Project) => api<Project>(`/api/projects/${p.id}`, { method: 'PATCH', body: { status: p.status === 'active' ? 'closed' : 'active' } }),
+    onSuccess: (_r, p) => {
+      toast.success(p.status === 'active' ? `${p.name} closed` : `${p.name} reopened`);
+      return qc.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+
+  const needle = q.trim().toLowerCase();
+  const rows = (list.data ?? []).filter((p) => !needle || [p.code, p.name, p.siteAddress].some((t) => t.toLowerCase().includes(needle)));
+
+  const columns: Column<Project>[] = [
+    {
+      header: 'Project',
+      cell: (p) => (
+        <div className="flex items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+            <Building2 className="size-[18px]" aria-hidden="true" strokeWidth={1.8} />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate font-medium text-slate-900">{p.name}</p>
+            <p className="truncate text-label text-slate-500">
+              <span className="font-medium text-slate-600">{p.code}</span> · {p.siteAddress}
+            </p>
+          </div>
+        </div>
+      ),
+    },
+    { header: 'Type', cell: (p) => <Badge tone={p.type === 'turnkey' ? 'blue' : 'violet'}>{p.type === 'turnkey' ? 'Turnkey' : 'Development'}</Badge> },
+    { header: 'State', hideOnSmall: true, cell: (p) => <span className="whitespace-nowrap">{stateLabel(p.stateCode)}</span> },
+    { header: 'Status', cell: (p) => <StatusBadge status={p.status} /> },
+    {
+      header: 'Actions',
+      srOnlyHeader: true,
+      width: '1px',
+      cell: (p) => (
+        <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="secondary" onClick={() => setEditing(p)}>
+            Edit
+          </Button>
+          <Button size="sm" variant="ghost" disabled={setStatus.isPending} onClick={() => setStatus.mutate(p)}>
+            {p.status === 'active' ? 'Close' : 'Reopen'}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <ErrorBanner error={list.error ?? setStatus.error} />
+      <DataTable
+        label="Projects"
+        columns={columns}
+        rows={rows}
+        rowKey={(p) => p.id}
+        loading={list.isPending}
+        toolbar={
+          <TableToolbar className="justify-between">
+            <SearchInput value={q} onChange={setQ} placeholder="Search code, name or site" label="Search projects" className="sm:max-w-sm" />
+            <Button icon={Plus} onClick={() => setEditing('new')}>
+              Add project
+            </Button>
+          </TableToolbar>
+        }
+        empty={{
+          icon: Building2,
+          title: q ? 'No projects match' : 'No projects yet',
+          description: q ? 'Try a different search.' : 'Add a site to start booking costs, attendance and bills against it.',
+          action: !q && (
+            <Button icon={Plus} onClick={() => setEditing('new')}>
+              Add project
+            </Button>
+          ),
+        }}
+      />
+      {editing && (
+        <Drawer title={editing === 'new' ? 'New project' : `Edit ${editing.name}`} onClose={() => setEditing(null)}>
+          <ProjectForm key={editing === 'new' ? 'new' : editing.id} project={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />
+        </Drawer>
+      )}
+    </div>
+  );
+}

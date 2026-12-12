@@ -1,0 +1,104 @@
+# Aghora Buildcon ERP: one site, same origin.
+#   /api/*      -> the api container
+#   everything  -> the built PWA (apps/web/dist, copied to /srv), with SPA fallback
+# HTTPS certificates are automatic for {$DOMAIN} (Let's Encrypt; Caddy's local CA for "localhost").
+# Behind an existing nginx (deploy/docker-compose.nginx.yml) DOMAIN is ":80": plain HTTP, no
+# certificates, and nginx does TLS.
+
+{
+	# The default log (runtime and error messages, e.g. a 502 when the api is down) also prints
+	# the request headers: same filter as the access log below, or X-SSO-Secret would show up.
+	log {
+		format filter {
+			request>headers>X-Sso-Secret delete
+			resp_headers>Location delete
+		}
+	}
+
+	servers {
+		# Proxies whose X-Forwarded-For Caddy believes. Standalone: only loopback (real clients
+		# are never trusted, so Caddy sets the header itself). Behind nginx: the docker bridge
+		# ranges (see TRUSTED_PROXIES in deploy/.env.example), so nginx's header is passed on.
+		trusted_proxies static {$TRUSTED_PROXIES:127.0.0.1/32}
+	}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Access log as JSON on stdout: `docker compose logs caddy`. Never log what the nginx vhost
+	# adds for the owner's SSO sign-in: the shared secret (X-SSO-Secret; Caddy writes header
+	# names in this canonical form) and the single-use code in the redirect's Location.
+	log {
+		format filter {
+			request>headers>X-Sso-Secret delete
+			resp_headers>Location delete
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(self), geolocation=(self), microphone=(), payment=(), usb=()"
+		# The built app loads only its own hashed JS/CSS; images can be blob: (attachment previews)
+		# or data:; all API calls are same-origin.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# The DMS accepts 25 MiB plus multipart metadata for new documents and versions.
+	@documentUpload path /api/dms/documents /api/dms/documents/*/versions
+	request_body @documentUpload {
+		max_size 27MB
+	}
+	# Other attachments have a 15 MiB application limit.
+	@upload path /api/files /api/files/* /api/bookings/*/signed-agreement
+	request_body @upload {
+		max_size 20MB
+	}
+	@otherApi {
+		path /api/*
+		not path /api/files /api/files/* /api/bookings/*/signed-agreement /api/dms/documents /api/dms/documents/*/versions
+	}
+	request_body @otherApi {
+		max_size 2MB
+	}
+
+	handle /api/* {
+		# Caddy sets X-Forwarded-For to the real client address (incoming values from clients
+		# are not trusted unless they come from a trusted proxy, see the top), so the API's
+		# login rate limiter sees the real IP.
+		reverse_proxy api:3000
+		header Cache-Control "no-store"
+	}
+
+	root * /srv
+
+	# Content-hashed files never change: cache for a year. A missing one is a plain 404, never
+	# the app page (a stale tab asking for an old hash must not cache HTML under that name).
+	@hashed {
+		path /assets/* /workbox-*.js
+		file
+	}
+	handle @hashed {
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	@hashedMissing {
+		path /assets/* /workbox-*.js
+		not file
+	}
+	handle @hashedMissing {
+		respond 404
+	}
+
+	# Everything else (index.html, sw.js, the manifest, icons, app routes such as /bills/123)
+	# is revalidated on every load so a new release shows at once. Unknown paths get the app.
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

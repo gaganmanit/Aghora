@@ -1,0 +1,174 @@
+import { z } from "zod";
+import { tdsSectionsSchema } from "./bills";
+import { paymentStagesSchema } from "./stages";
+
+export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+export const PROJECT_TYPES = ["turnkey", "development"] as const;
+export const PROJECT_STATUSES = ["active", "closed"] as const;
+export const PARTY_TYPES = ["client", "vendor", "contractor", "labour", "partner"] as const;
+export type PartyType = (typeof PARTY_TYPES)[number];
+
+const upper = (v: unknown) => (typeof v === "string" ? v.trim().toUpperCase() : v);
+const stateCode = z.string().regex(/^[0-9]{2}$/, "State code must be 2 digits");
+const text = (max: number) => z.string().trim().min(1).max(max);
+
+export const gstinSchema = z.preprocess(upper, z.string().regex(GSTIN_RE, "Invalid GSTIN"));
+export const panSchema = z.preprocess(upper, z.string().regex(PAN_RE, "Invalid PAN"));
+
+export const bankSchema = z
+  .object({
+    accountName: text(100).optional(),
+    accountNo: text(30),
+    ifsc: z.preprocess(upper, z.string().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "Invalid IFSC")),
+    bankName: text(100).optional(),
+  })
+  .strict();
+
+const partyFields = {
+  name: text(150),
+  gstin: gstinSchema.nullish(),
+  pan: panSchema.nullish(),
+  stateCode: stateCode.nullish(),
+  phone: z.string().trim().regex(/^\+?\d{10,15}$/, "Phone must be 10 to 15 digits").nullish(),
+  address: text(500).nullish(),
+  bank: bankSchema.nullish(),
+  trade: text(80).nullish(),
+  /** Vendors: name over the shop, when it differs from the legal name. */
+  tradeName: text(150).nullish(),
+  /** Vendors: days of credit allowed on bills. */
+  creditDays: z.number().int().min(0).max(365).nullish(),
+  dailyRatePaise: z.number().int().nullish(),
+  profitShareBps: z.number().int().min(0).max(10000).nullish(),
+  active: z.boolean().optional(),
+};
+
+/**
+ * Cross-field rules shared by create and (merged) patch. Also derives `stateCode`
+ * from the GSTIN when only the GSTIN is given.
+ */
+function partyRules<T extends { type: PartyType; gstin?: string | null; stateCode?: string | null; dailyRatePaise?: number | null; profitShareBps?: number | null }>(
+  p: T,
+  ctx: z.RefinementCtx,
+): void {
+  if (p.gstin && p.stateCode && p.gstin.slice(0, 2) !== p.stateCode) {
+    ctx.addIssue({ code: "custom", path: ["gstin"], message: "GSTIN state does not match state code" });
+  }
+  if (p.type === "labour" && !(p.dailyRatePaise != null && p.dailyRatePaise > 0)) {
+    ctx.addIssue({ code: "custom", path: ["dailyRatePaise"], message: "Labour needs a daily rate above zero" });
+  }
+  if (p.type === "partner" && p.profitShareBps == null) {
+    ctx.addIssue({ code: "custom", path: ["profitShareBps"], message: "Partner needs a profit share" });
+  }
+}
+
+function deriveState<T extends { gstin?: string | null; stateCode?: string | null }>(p: T): T {
+  return p.gstin && !p.stateCode ? { ...p, stateCode: p.gstin.slice(0, 2) } : p;
+}
+
+export const partyCreateSchema = z
+  .object({ type: z.enum(PARTY_TYPES), ...partyFields })
+  .strict()
+  .superRefine(partyRules)
+  .transform(deriveState);
+export type PartyCreate = z.infer<typeof partyCreateSchema>;
+
+/** Patch fields only; the server merges them onto the stored party and re-validates with partyCreateSchema. Type cannot change. */
+export const partyPatchSchema = z
+  .object(partyFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type PartyPatch = z.infer<typeof partyPatchSchema>;
+
+const geofence = {
+  geofenceLat: z.number().min(-90).max(90).nullish(),
+  geofenceLng: z.number().min(-180).max(180).nullish(),
+  geofenceRadiusM: z.number().int().min(1).max(100000).nullish(),
+};
+
+export function geofenceRule(
+  p: { geofenceLat?: number | null; geofenceLng?: number | null; geofenceRadiusM?: number | null },
+  ctx: z.RefinementCtx,
+): void {
+  const n = [p.geofenceLat, p.geofenceLng, p.geofenceRadiusM].filter((v) => v != null).length;
+  if (n !== 0 && n !== 3) {
+    ctx.addIssue({ code: "custom", path: ["geofenceLat"], message: "Give latitude, longitude and radius together" });
+  }
+}
+
+const projectFields = {
+  code: text(30),
+  name: text(150),
+  type: z.enum(PROJECT_TYPES),
+  clientPartyId: z.string().uuid().nullish(),
+  siteAddress: text(500),
+  stateCode,
+  ...geofence,
+};
+
+export const projectCreateSchema = z.object(projectFields).strict().superRefine(geofenceRule);
+export type ProjectCreate = z.infer<typeof projectCreateSchema>;
+
+export const projectPatchSchema = z
+  .object({ ...projectFields, status: z.enum(PROJECT_STATUSES) })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type ProjectPatch = z.infer<typeof projectPatchSchema>;
+
+/** Editable settings (only the seeded keys) and the shape each value must have. */
+export const SETTING_SCHEMAS = {
+  "company.name": text(150),
+  /** Printed on the tax invoice (CGST Rule 46); empty until the owner enters it. */
+  "company.address": z.string().trim().max(500),
+  "company.state_code": stateCode,
+  "company.gstin": gstinSchema.nullable(),
+  "gst.rates": z.array(z.number().int().min(0).max(10000)).min(1).max(30),
+  "approval.owner_self_approve": z.boolean(),
+  "labour.hours_per_day": z.number().positive().max(24),
+  "labour.ot_multiplier": z.number().min(1).max(10),
+  "tds.sections": tdsSectionsSchema,
+  /** Purchase orders above this total (paise) are approved by the owner only; null: always the owner. */
+  "po.owner_approval_threshold_paise": z.number().int().min(0).nullable(),
+  /** A GRN may take a line this far past its ordered quantity (percent). */
+  "grn.over_receipt_tolerance_pct": z.number().min(0).max(100),
+  /** 3-way match: quantity and rate differences within this percent count as matched. */
+  "match.tolerance_pct": z.number().min(0).max(100),
+  /** Physical stock audit: a count off the book by more than this percent is flagged for approval with a reason. */
+  "stock_audit.tolerance_pct": z.number().min(0).max(100),
+  /** A tool costing at least this much per piece is capitalised (Tools & Equipment); cheaper tools are charged to the project. Machinery is always capitalised. */
+  "assets.capitalisation_threshold_paise": z.number().int().min(0),
+  /** Every asset is due a physical check-in at site this many days after the last one. */
+  "assets.verification_interval_days": z.number().int().min(1).max(730),
+  /** Default defect liability period offered on a handover, in months. */
+  "dlp.default_months": z.number().int().min(0).max(120),
+  /** Days a client defect ticket may stay open before it is overdue (its default due date). */
+  "dlp.ticket_sla_days": z.number().int().min(1).max(365),
+  /** Warranties ending within this many days are listed as expiring. */
+  "warranty.alert_days": z.number().int().min(1).max(365),
+  /** GST on turnkey construction (bps; 1800 = 18%). CA to confirm. */
+  "sales.gst_bps": z.number().int().min(0).max(10000),
+  /** GST on residential unit sales in our developments (bps). CA to confirm. */
+  "sales.unit_gst_bps": z.number().int().min(0).max(10000),
+  "sales.quote_validity_days": z.number().int().min(1).max(365),
+  /** A manager may approve quotations discounted up to this far off the rate card (bps); null: only the owner approves discounts. */
+  "sales.manager_discount_limit_bps": z.number().int().min(0).max(10000).nullable(),
+  /** Default construction-linked payment schedule. */
+  "sales.payment_stages": paymentStagesSchema,
+  /** Channel partner commission on the agreement value (bps; 100 = 1%). */
+  "sales.commission_bps": z.number().int().min(0).max(10000),
+  /** TDS deducted on commission (section 194H, bps). CA to confirm the rate. */
+  "sales.commission_tds_bps": z.number().int().min(0).max(10000),
+  /** The highest commission a partner may be given (bps); above it only the owner sets the rate. */
+  "sales.max_commission_bps": z.number().int().min(0).max(10000),
+  /** Days a pre-booking holds a unit before the hold expires. */
+  "sales.hold_days": z.number().int().min(1).max(365),
+  /** JV approvals expiring within this many days are flagged. */
+  "jv.expiry_alert_days": z.number().int().min(1).max(365),
+  /** The dashboard design everyone sees unless they picked their own (web design registry id). */
+  "dashboard.default_design": z.string().trim().min(1).max(60).regex(/^[a-z0-9-]+$/),
+  /** Escalation evaluator: hours between automatic runs (0 turns the timer off; it still runs on request). */
+  "escalation.interval_minutes": z.number().int().min(0).max(1440),
+} as const satisfies Record<string, z.ZodTypeAny>;

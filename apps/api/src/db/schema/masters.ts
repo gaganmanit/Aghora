@@ -1,0 +1,95 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  customType,
+  doublePrecision,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+export const PROJECT_TYPES = ['turnkey', 'development'] as const;
+export const PROJECT_STATUSES = ['active', 'closed'] as const;
+export const PARTY_TYPES = ['client', 'vendor', 'contractor', 'labour', 'partner'] as const;
+export type PartyType = (typeof PARTY_TYPES)[number];
+
+/**
+ * jsonb holding any JSON value. Unlike drizzle's `jsonb`, it does not re-parse a value
+ * that is a JSON string (drizzle would turn the stored string "23" into the number 23).
+ */
+const jsonValue = customType<{ data: unknown; driverData: unknown }>({
+  dataType: () => 'jsonb',
+  toDriver: (value) => JSON.stringify(value),
+  fromDriver: (value) => value, // node-postgres already parsed the jsonb
+});
+
+/** Key/value company settings; `value` is any JSON (including JSON null). */
+export const settings = pgTable('settings', {
+  key: text('key').primaryKey(),
+  value: jsonValue('value').notNull(),
+});
+
+export const VERIFICATION_STATUSES = ['unverified', 'verified', 'rejected'] as const;
+
+export const parties = pgTable(
+  'parties',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    type: text('type', { enum: PARTY_TYPES }).notNull(),
+    name: text('name').notNull(),
+    gstin: text('gstin'),
+    pan: text('pan'),
+    stateCode: text('state_code'),
+    phone: text('phone'),
+    address: text('address'),
+    bank: jsonb('bank'),
+    trade: text('trade'),
+    dailyRatePaise: bigint('daily_rate_paise', { mode: 'number' }),
+    profitShareBps: integer('profit_share_bps'),
+    /** Vendors: name over the shop, credit allowed, and the last physical verification. */
+    tradeName: text('trade_name'),
+    creditDays: integer('credit_days'),
+    verificationStatus: text('verification_status', { enum: VERIFICATION_STATUSES }).notNull().default('unverified'),
+    /** The verification visit that set the status (null after a reset or before any visit). */
+    verificationId: uuid('verification_id'),
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('parties_type_check', sql`${t.type} in ('client', 'vendor', 'contractor', 'labour', 'partner')`),
+    check('parties_daily_rate_check', sql`${t.dailyRatePaise} is null or ${t.dailyRatePaise} >= 0`),
+    check('parties_credit_days_check', sql`${t.creditDays} is null or (${t.creditDays} >= 0 and ${t.creditDays} <= 365)`),
+    check('parties_verification_status_check', sql`${t.verificationStatus} in ('unverified', 'verified', 'rejected')`),
+    check(
+      'parties_profit_share_check',
+      sql`${t.profitShareBps} is null or (${t.profitShareBps} >= 0 and ${t.profitShareBps} <= 10000)`,
+    ),
+  ],
+);
+
+export const projects = pgTable(
+  'projects',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    code: text('code').notNull().unique(),
+    name: text('name').notNull(),
+    type: text('type', { enum: PROJECT_TYPES }).notNull(),
+    clientPartyId: uuid('client_party_id').references(() => parties.id),
+    siteAddress: text('site_address').notNull(),
+    stateCode: text('state_code').notNull(),
+    geofenceLat: doublePrecision('geofence_lat'),
+    geofenceLng: doublePrecision('geofence_lng'),
+    geofenceRadiusM: integer('geofence_radius_m'),
+    status: text('status', { enum: PROJECT_STATUSES }).notNull().default('active'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('projects_type_check', sql`${t.type} in ('turnkey', 'development')`),
+    check('projects_status_check', sql`${t.status} in ('active', 'closed')`),
+  ],
+);

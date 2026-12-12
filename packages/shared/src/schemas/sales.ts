@@ -1,0 +1,376 @@
+import { z } from "zod";
+import {
+  AUTHORITY_STATUSES,
+  JV_APPROVAL_KINDS,
+  JV_SHARE_MODELS,
+  JV_STATUSES,
+  LEAD_SOURCES,
+  LEAD_STAGES,
+  MANUAL_ACTIVITY_KINDS,
+  QUOTE_TIERS,
+  SALE_PATHS,
+  TRANCHE_KINDS,
+} from "../sales";
+import { dateSchema } from "./accounting";
+import { bankSchema, gstinSchema, panSchema } from "./masters";
+import { paymentStagesSchema } from "./stages";
+
+export { paymentStagesSchema };
+
+const uuid = z.string().uuid();
+const text = (max: number) => z.string().trim().min(1).max(max);
+const bps = z.number().int().min(0).max(10000);
+/** Up to ₹1,000 crore. */
+const paise = z.number().int().min(0).max(10_000_000_000_000);
+const phone = z.string().trim().regex(/^\+?\d{10,15}$/, "Phone must be 10 to 15 digits");
+const email = z.string().trim().toLowerCase().email("Enter a valid email").max(150);
+const stateCode = z.string().regex(/^[0-9]{2}$/, "State code must be 2 digits");
+
+/** Area in sq ft as a decimal string (up to 3 decimals, above zero); plain numbers are accepted. */
+export const areaSchema = z.preprocess(
+  (v) => (typeof v === "number" && Number.isFinite(v) ? String(v) : v),
+  z
+    .string()
+    .trim()
+    .regex(/^\d{1,9}(\.\d{1,3})?$/, "Area must be a number with up to 3 decimals")
+    .refine((a) => Number(a) > 0, "Area must be above zero"),
+);
+
+// --- rate card ---------------------------------------------------------------------------------
+
+export const specRowSchema = z.object({ label: text(60), value: text(300) }).strict();
+
+/** Owner's edit of one tier on the rate card. */
+export const tierUpdateSchema = z
+  .object({
+    ratePaise: z.number().int().min(100).max(100_000_000),
+    tagline: z.string().trim().max(160).nullish(),
+    specs: z.array(specRowSchema).min(1, "Give at least one specification").max(25),
+  })
+  .strict();
+export type TierUpdate = z.infer<typeof tierUpdateSchema>;
+
+// --- leads -------------------------------------------------------------------------------------
+
+const leadFields = {
+  name: text(120),
+  phone,
+  email: email.nullish(),
+  location: text(200).nullish(),
+  source: z.enum(LEAD_SOURCES),
+  channelPartnerId: uuid.nullish(),
+  path: z.enum(SALE_PATHS).default("turnkey"),
+  plotAreaSqft: areaSchema.nullish(),
+  plotDimensions: text(60).nullish(),
+  budgetPaise: paise.nullish(),
+  tierInterest: z.enum(QUOTE_TIERS).nullish(),
+  /** Unit leads: the development project they are interested in. */
+  projectId: uuid.nullish(),
+  assignedTo: uuid.nullish(),
+  notes: text(2000).nullish(),
+};
+
+function leadRules(l: { source?: string; channelPartnerId?: string | null }, ctx: z.RefinementCtx): void {
+  if (l.source === "channel_partner" && !l.channelPartnerId) {
+    ctx.addIssue({ code: "custom", path: ["channelPartnerId"], message: "Choose the channel partner who brought the lead" });
+  }
+}
+
+export const leadCreateSchema = z.object(leadFields).strict().superRefine(leadRules);
+export type LeadCreate = z.infer<typeof leadCreateSchema>;
+
+export const leadPatchSchema = z
+  .object(leadFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type LeadPatch = z.infer<typeof leadPatchSchema>;
+
+export const leadStageSchema = z
+  .object({ stage: z.enum(LEAD_STAGES), reason: text(300).nullish() })
+  .strict()
+  .superRefine((s, ctx) => {
+    if (s.stage === "lost" && !s.reason) ctx.addIssue({ code: "custom", path: ["reason"], message: "Say why the lead was lost" });
+  });
+
+export const activityCreateSchema = z.object({ kind: z.enum(MANUAL_ACTIVITY_KINDS), body: text(2000) }).strict();
+
+export const followUpCreateSchema = z
+  .object({ dueDate: dateSchema, purpose: text(300), assignedTo: uuid.nullish() })
+  .strict();
+export type FollowUpCreate = z.infer<typeof followUpCreateSchema>;
+
+/** Close a follow-up with what came of it, optionally booking the next one. */
+export const followUpDoneSchema = z
+  .object({ outcome: text(500).nullish(), next: followUpCreateSchema.nullish() })
+  .strict();
+
+// --- quotations --------------------------------------------------------------------------------
+
+export const quoteFloorSchema = z.object({ name: text(40), areaSqft: areaSchema }).strict();
+export const quoteExtraSchema = z
+  .object({
+    description: text(200),
+    qty: areaSchema,
+    unit: text(20),
+    ratePaise: z.number().int().min(1).max(10_000_000_000),
+  })
+  .strict();
+export type QuoteExtra = z.infer<typeof quoteExtraSchema>;
+
+const quotationFields = {
+  quoteDate: dateSchema,
+  validUntil: dateSchema,
+  plotAreaSqft: areaSchema.nullish(),
+  plotDimensions: text(60).nullish(),
+  facing: text(30).nullish(),
+  siteLocation: text(300).nullish(),
+  floors: z.array(quoteFloorSchema).min(1, "Add the built-up area of at least one floor").max(10),
+  /** The quoted rate of each tier (the list rate comes from the rate card). */
+  tiers: z
+    .array(z.object({ tier: z.enum(QUOTE_TIERS), ratePaise: z.number().int().min(100).max(100_000_000) }).strict())
+    .length(3, "Price all three tiers")
+    .refine((t) => new Set(t.map((x) => x.tier)).size === 3, "Each tier once"),
+  extras: z.array(quoteExtraSchema).max(30).default([]),
+  stages: paymentStagesSchema,
+  terms: text(4000).nullish(),
+  notes: text(1000).nullish(),
+};
+
+function quoteRules(q: { quoteDate?: string; validUntil?: string }, ctx: z.RefinementCtx): void {
+  if (q.quoteDate && q.validUntil && q.validUntil < q.quoteDate) {
+    ctx.addIssue({ code: "custom", path: ["validUntil"], message: "Valid-until cannot be before the quotation date" });
+  }
+}
+
+export const quotationCreateSchema = z
+  .object({ leadId: uuid, ...quotationFields })
+  .strict()
+  .superRefine(quoteRules);
+export type QuotationCreate = z.infer<typeof quotationCreateSchema>;
+
+export const quotationPatchSchema = z
+  .object(quotationFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type QuotationPatch = z.infer<typeof quotationPatchSchema>;
+
+export const quoteAcceptSchema = z.object({ tier: z.enum(QUOTE_TIERS), note: text(500).nullish() }).strict();
+export const quoteDeclineSchema = z.object({ reason: text(500) }).strict();
+
+// --- channel partners --------------------------------------------------------------------------
+
+const partnerFields = {
+  name: text(120),
+  firmName: text(150).nullish(),
+  phone,
+  email: email.nullish(),
+  pan: panSchema.nullish(),
+  gstin: gstinSchema.nullish(),
+  reraNo: text(60).nullish(),
+  address: text(500).nullish(),
+  bank: bankSchema.nullish(),
+  /** Overrides setting `sales.commission_bps` for this partner. */
+  commissionBps: bps.nullish(),
+  active: z.boolean().optional(),
+};
+export const channelPartnerCreateSchema = z.object(partnerFields).strict();
+export type ChannelPartnerCreate = z.infer<typeof channelPartnerCreateSchema>;
+export const channelPartnerPatchSchema = z
+  .object(partnerFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+
+// --- units -------------------------------------------------------------------------------------
+
+const unitFields = {
+  unitNo: text(30),
+  unitType: text(40),
+  block: text(30).nullish(),
+  floor: text(20).nullish(),
+  areaSqft: areaSchema,
+  carpetAreaSqft: areaSchema.nullish(),
+  ratePaise: z.number().int().min(1).max(100_000_000),
+  otherChargesPaise: paise.default(0),
+  facing: text(30).nullish(),
+  notes: text(500).nullish(),
+};
+export const unitCreateSchema = z.object({ projectId: uuid, ...unitFields }).strict();
+export type UnitCreate = z.infer<typeof unitCreateSchema>;
+export const unitBulkSchema = z
+  .object({ projectId: uuid, units: z.array(z.object(unitFields).strict()).min(1).max(500) })
+  .strict()
+  .refine((b) => new Set(b.units.map((u) => u.unitNo.toUpperCase())).size === b.units.length, "Unit numbers must be unique");
+export const unitPatchSchema = z
+  .object(unitFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+
+// --- bookings ----------------------------------------------------------------------------------
+
+/** The buyer or client: an existing client party, or a new one to create. */
+export const bookingClientSchema = z.union([
+  z.object({ partyId: uuid }).strict(),
+  z
+    .object({
+      name: text(150),
+      phone: phone.nullish(),
+      pan: panSchema.nullish(),
+      gstin: gstinSchema.nullish(),
+      stateCode: stateCode.nullish(),
+      address: text(500).nullish(),
+    })
+    .strict(),
+]);
+export type BookingClient = z.infer<typeof bookingClientSchema>;
+
+const bookingCommon = {
+  client: bookingClientSchema,
+  leadId: uuid.nullish(),
+  channelPartnerId: uuid.nullish(),
+  bookingDate: dateSchema,
+  /** Consideration before GST. */
+  agreementValuePaise: paise.refine((p) => p > 0, "Enter the agreement value"),
+  gstBps: bps,
+  /** Token / EOI amount the buyer pays to hold the unit (recorded through a receipt voucher). */
+  tokenAmountPaise: paise.nullish(),
+  holdUntil: dateSchema.nullish(),
+  stages: paymentStagesSchema,
+  notes: text(1000).nullish(),
+};
+
+/** A unit sale from our own or JV development. */
+export const unitBookingCreateSchema = z.object({ unitId: uuid, ...bookingCommon }).strict();
+export type UnitBookingCreate = z.infer<typeof unitBookingCreateSchema>;
+
+/** A won turnkey lead becomes a client, a project and a booking with its payment schedule. */
+export const leadConvertSchema = z
+  .object({
+    quotationId: uuid,
+    tier: z.enum(QUOTE_TIERS),
+    client: bookingClientSchema,
+    project: z.object({ code: text(30), name: text(150), siteAddress: text(500), stateCode }).strict(),
+    channelPartnerId: uuid.nullish(),
+    bookingDate: dateSchema,
+    agreementRevision: z.number().int().positive().optional(),
+    /** Default: the accepted tier's value before GST. */
+    agreementValuePaise: paise.refine((p) => p > 0, "Enter the contract value").nullish(),
+    tokenAmountPaise: paise.nullish(),
+    /** The construction agreement is signed now (else the booking starts as a pre-booking). */
+    agreementDate: dateSchema.nullish(),
+    notes: text(1000).nullish(),
+  })
+  .strict();
+export type LeadConvert = z.infer<typeof leadConvertSchema>;
+
+export const agreementSchema = z.object({ agreementDate: dateSchema }).strict();
+export const bookingCancelSchema = z.object({ reason: text(500) }).strict();
+export const holdExtendSchema = z.object({ holdUntil: dateSchema }).strict();
+export const registerSaleSchema = z.object({ registeredOn: dateSchema, note: text(300).nullish() }).strict();
+
+/** Money received from the client: becomes a draft receipt voucher for the accountant. */
+export const bookingReceiptSchema = z
+  .object({
+    kind: z.enum(["token", "payment"]),
+    date: dateSchema,
+    cashBankAccountId: uuid,
+    amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+    narration: text(300).nullish(),
+  })
+  .strict();
+export type BookingReceiptInput = z.infer<typeof bookingReceiptSchema>;
+
+export const demandCreateSchema = z.object({ invoiceDate: dateSchema, dueDate: dateSchema.nullish() }).strict();
+export const advanceAdjustSchema = z.object({ date: dateSchema, amountPaise: paise.refine((p) => p > 0, "Enter the amount") }).strict();
+
+/** Pays an approved commission: a draft payment voucher for the accountant. */
+export const commissionPaySchema = z.object({ date: dateSchema, cashBankAccountId: uuid }).strict();
+
+// --- JV land -----------------------------------------------------------------------------------
+
+export const landownerSchema = z
+  .object({
+    name: text(120),
+    phone: phone.nullish(),
+    pan: panSchema.nullish(),
+    address: text(500).nullish(),
+    /** This owner's part of the landowners' share. */
+    shareBps: bps,
+  })
+  .strict();
+
+export const trancheInputSchema = z
+  .object({
+    name: text(120),
+    kind: z.enum(TRANCHE_KINDS),
+    amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+    dueDate: dateSchema.nullish(),
+    /** Approvals that must be signed off before this tranche can be paid. */
+    requires: z.array(z.enum(JV_APPROVAL_KINDS)).max(11).default([]),
+  })
+  .strict();
+export type TrancheInput = z.infer<typeof trancheInputSchema>;
+
+const jvFields = {
+  name: text(150),
+  village: text(120),
+  tehsil: text(80).nullish(),
+  district: text(80),
+  khasraNos: text(300),
+  areaSqft: areaSchema,
+  shareModel: z.enum(JV_SHARE_MODELS),
+  /** Landowners' share of the built area or revenue; the firm keeps the rest. */
+  ownerShareBps: bps,
+  depositPaise: paise.default(0),
+  advancePaise: paise.default(0),
+  agreementDate: dateSchema.nullish(),
+  status: z.enum(JV_STATUSES).default("negotiation"),
+  projectId: uuid.nullish(),
+  notes: text(2000).nullish(),
+  landowners: z
+    .array(landownerSchema)
+    .min(1, "Add the landowner")
+    .max(20)
+    .superRefine((owners, ctx) => {
+      const total = owners.reduce((s, o) => s + o.shareBps, 0);
+      if (total !== 10000) ctx.addIssue({ code: "custom", message: `Landowners' shares must total 100% (now ${total / 100}%)` });
+    }),
+};
+
+export const jvCreateSchema = z
+  .object({ ...jvFields, tranches: z.array(trancheInputSchema).max(30).default([]) })
+  .strict();
+export type JvCreate = z.infer<typeof jvCreateSchema>;
+export const jvPatchSchema = z
+  .object(jvFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type JvPatch = z.infer<typeof jvPatchSchema>;
+
+export const jvApprovalPatchSchema = z
+  .object({
+    authorityStatus: z.enum(AUTHORITY_STATUSES),
+    authority: text(120).nullish(),
+    refNo: text(80).nullish(),
+    appliedOn: dateSchema.nullish(),
+    grantedOn: dateSchema.nullish(),
+    validUntil: dateSchema.nullish(),
+    notes: text(1000).nullish(),
+  })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export const jvApprovalCreateSchema = z.object({ kind: z.enum(JV_APPROVAL_KINDS), label: text(120).nullish() }).strict();
+
+export const tranchePaySchema = z
+  .object({
+    date: dateSchema,
+    cashBankAccountId: uuid,
+    amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+    narration: text(300).nullish(),
+  })
+  .strict();

@@ -1,0 +1,429 @@
+import {
+  agreementAmounts,
+  agreementDraftSchema,
+  bpsPct,
+  can,
+  defaultAgreement,
+  formatINR,
+  splitByStages,
+  TIER_LABEL,
+  type AgreementDraft,
+  type AgreementState,
+  type QuoteTier,
+} from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useBlocker } from '@tanstack/react-router';
+import { Download, Save } from 'lucide-react';
+import { useState } from 'react';
+import { api, ApiError } from '../../api';
+import { useMe } from '../../auth';
+import { DocLoadError } from '../../components/DocLoadError';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { BackLink, Button, Callout, Card, DocPageSkeleton, Field, Input, PageHeader, Select, Tabs, toast } from '../../components/ui';
+import { docSettings, useSettings, type DocSettings } from '../../masterData';
+import { AgreementDetails, AgreementPreview, PriceItems, Sections } from './AgreementFields';
+import { agreementsKey } from './AgreementsPage';
+import { fieldErrors } from './form';
+import { SignedDownloadButton } from './SignedAgreement';
+import { readPreview } from './TierChoice';
+import { AGREEMENTS_PATH, SALES_ROOT, sqft, type QuoteDetail } from './types';
+
+type Tab = 'pricing' | 'sections' | 'details' | 'preview' | 'history';
+const tabs = [
+  { id: 'pricing', label: 'Pricing' },
+  { id: 'sections', label: 'Sections' },
+  { id: 'details', label: 'Details' },
+  { id: 'preview', label: 'Preview' },
+  { id: 'history', label: 'History' },
+] as const;
+const agreementUrl = (id: string) => '/api/quotations/' + id + '/agreement';
+const agreementKey = (id: string) => [...SALES_ROOT, 'agreement', id] as const;
+type RecordData = AgreementState & { currentQuote: QuoteDetail; quoteSnapshot: QuoteDetail };
+const getAgreement = (id: string, revision?: number) => api<RecordData>(agreementUrl(id) + (revision ? '?revision=' + revision : ''));
+
+function initialDraft(record: RecordData, settings: DocSettings) {
+  const q = record.currentQuote;
+  if (record.draft) return record.stale && record.editable && q.acceptedTier ? { ...record.draft, tier: q.acceptedTier } : record.draft;
+  const draft = defaultAgreement(q.acceptedTier ?? readPreview(q.id) ?? 'smart');
+  draft.details.office = settings.companyAddress;
+  draft.details.gstin = settings.companyGstin ?? '';
+  draft.details.site = q.siteLocation ?? q.lead.location ?? '';
+  return draft;
+}
+
+function canPrint(q: QuoteDetail, draft: AgreementDraft) {
+  return q.status === 'posted' && q.outcome === 'accepted' && q.acceptedTier === draft.tier && !q.superseded;
+}
+
+export function AgreementPage({ id }: { id: string }) {
+  const settings = useSettings();
+  const me = useMe().data;
+  const result = useQuery({
+    queryKey: agreementKey(id),
+    queryFn: () => getAgreement(id),
+    retry: false,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+  });
+  if (result.error)
+    return (
+      <div className="space-y-3">
+        <DocLoadError error={result.error} backTo="/agreements" backLabel="All agreements" />
+        <Button variant="secondary" onClick={() => void result.refetch()} loading={result.isFetching}>
+          Retry
+        </Button>
+      </div>
+    );
+  if (!me || settings.isPending || !result.data || (result.isFetching && !result.isFetchedAfterMount)) return <DocPageSkeleton />;
+  return <AgreementEditor initial={result.data} settings={docSettings(settings.data)} allowed={can(me.role, 'quotes.create')} />;
+}
+
+/** Keep the base revision pinned during editing. Background fetches must never replace unsaved terms. */
+function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; settings: DocSettings; allowed: boolean }) {
+  const qc = useQueryClient();
+  const [record, setRecord] = useState(initial);
+  const [draft, setDraft] = useState(() => initialDraft(initial, settings));
+  const [tried, setTried] = useState(false);
+  const [earlier, setEarlier] = useState('');
+  const [tab, setTab] = useState<Tab>(initial.editable && allowed ? 'pricing' : 'preview');
+  const [changed, setChanged] = useState(false);
+  const [previous, setPrevious] = useState<RecordData | null>(null);
+  const current = record.currentQuote;
+  const id = current.id;
+  const shown = previous ?? record;
+  const frozen = !!previous || !record.editable;
+  const editable = allowed && !frozen;
+  const quote = frozen && shown.draft ? { ...current, ...shown.quoteSnapshot, docNo: shown.quoteSnapshot.docNo ?? current.docNo } : current;
+  const view = previous?.draft ?? draft;
+  const tier = quote.tiers.find((t) => t.tier === view.tier)!;
+  const valid = agreementDraftSchema.safeParse(draft);
+  const errors = tried ? fieldErrors(valid.error) : {};
+  const amounts = (() => {
+    try {
+      return agreementAmounts(tier.taxablePaise, quote.gstBps, view.items);
+    } catch {
+      return null;
+    }
+  })();
+  const signed = !previous && record.signedCopyOnFile && current.booking;
+  const printable = (state:RecordData) => !state.signedCopyOnFile && !state.stale && !!state.draft && canPrint(state.currentQuote,state.draft)
+    && (state.editable || state.currentQuote.booking?.stage === 'pre_booking');
+  const ready = !changed && !previous && printable(record);
+  const changes = changed || !record.draft || record.stale;
+  const save = useMutation({
+    mutationFn: (next: AgreementDraft) =>
+      api<RecordData>(agreementUrl(id), { method: 'PUT', body: { basis: record.basis, revision: record.revision, draft: next } }),
+    onError: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+    onSuccess: (saved) => {
+      setRecord(saved);
+      setDraft(saved.draft!);
+      setChanged(false);
+      setTried(false);
+      qc.setQueryData(agreementKey(id), saved);
+      void qc.invalidateQueries({ queryKey: agreementsKey });
+      toast.success('Agreement saved · Revision ' + saved.revision);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+  });
+  const historic = useMutation({
+    mutationFn: (revision: number) => getAgreement(id, revision),
+    onSuccess: (data) => {
+      setPrevious(data);
+      setTab('preview');
+      window.scrollTo({ top: 0 });
+    },
+  });
+  const download = useMutation({
+    mutationFn: async () => {
+      try {
+        const latest = await getAgreement(id, previous?.revision);
+        if (!latest.draft || latest.revision !== shown.revision || (!previous && latest.basis !== record.basis)) {
+          throw new ApiError(409, 'AGREEMENT_CONFLICT', 'The agreement or quotation changed. Reload to review the latest revision.');
+        }
+        if ((ready && !printable(latest)) || (!previous && latest.signedCopyOnFile)) {
+          throw new ApiError(409, 'AGREEMENT_CHANGED', 'The approval or package changed. Reopen the agreement before printing.');
+        }
+        const source =
+          previous || !latest.editable
+            ? { ...latest.currentQuote, ...latest.quoteSnapshot, docNo: latest.quoteSnapshot.docNo ?? latest.currentQuote.docNo }
+            : latest.currentQuote;
+        const renderer = await import('./pdf/agreementPdf').catch(() => {
+          throw new ApiError(0, 'PDF_MODULE', 'PDF tools could not load. Reload the agreement and retry.');
+        });
+        const pdf = await renderer.buildAgreementPdf(source, latest.draft, latest.revision, ready);
+        await pdf.save(renderer.agreementPdfFilename(source, latest.revision), { returnPromise: true });
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
+        throw new ApiError(0, 'AGREEMENT_PDF', 'Could not load or save the agreement PDF. Check your connection and retry.');
+      }
+    },
+  });
+  const busy = save.isPending || download.isPending || historic.isPending;
+  useBlocker({ shouldBlockFn: () => changed && !window.confirm('Discard unsaved agreement changes?'), enableBeforeUnload: changed });
+
+  const update = (patch: Partial<AgreementDraft>) => {
+    setDraft({ ...draft, ...patch });
+    setChanged(true);
+    if (download.error) download.reset();
+  };
+  const saveDraft = () => {
+    setTried(true);
+    if (!valid.success || !amounts) window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!valid.success) {
+      const path = valid.error.issues[0]?.path[0];
+      setTab(path === 'details' ? 'details' : path === 'segments' ? 'sections' : 'pricing');
+    } else if (!amounts) setTab('pricing');
+    else save.mutate(valid.data);
+  };
+  const props = { draft, update, errors };
+  const parts = amounts ? splitByStages(amounts.taxablePaise, quote.stages) : [];
+  const priceRows: [string, number][] = [
+    ['Quoted before GST', tier.taxablePaise],
+    ...(amounts
+      ? ([
+          ['Negotiated changes', amounts.adjustmentPaise],
+          ['Agreed before GST', amounts.taxablePaise],
+          ['GST ' + bpsPct(quote.gstBps), amounts.gstPaise],
+          ...(amounts.roundOffPaise ? [['Rounding', amounts.roundOffPaise]] : []),
+        ] as [string, number][])
+      : []),
+  ];
+  const total = amounts ? formatINR(amounts.totalPaise) : '—';
+  const noContract = frozen && !shown.draft;
+  const firstListed = record.history.at(-1)?.revision ?? 1;
+  const earlierNumber = Number(earlier);
+  const canOpenEarlier = Number.isInteger(earlierNumber) && earlierNumber >= 1 && earlierNumber < firstListed;
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        flush
+        title="Home Construction Agreement"
+        eyebrow={<BackLink to={'/quotations/' + id}>Back to quotation</BackLink>}
+        meta={
+          <>
+            <span className="font-medium text-slate-800">{quote.lead.name}</span> · {quote.docNo ?? 'Draft quotation'} v{quote.version} ·{' '}
+            {sqft(quote.builtUpSqft)} · {shown.revision ? 'Revision ' + shown.revision : signed ? 'Signed copy' : noContract ? 'No saved revision' : 'New agreement'}
+            {changed && <span className="text-amber-700">Unsaved changes</span>}
+          </>
+        }
+        actions={
+          <>
+            <Link to={AGREEMENTS_PATH} className="px-2 text-sm font-medium text-blue-700 hover:underline">
+              All agreements
+            </Link>
+            {signed && <SignedDownloadButton bookingId={signed.id} bookingNo={signed.bookingNo}/>}
+            {!signed && shown.draft && !changed && (!shown.stale || frozen) && (
+              <Button variant="secondary" icon={Download} disabled={busy} loading={download.isPending} onClick={() => download.mutate()}>
+                {ready ? 'PDF for signing' : 'Download draft PDF'}
+              </Button>
+            )}
+            {editable && (
+              <Button icon={Save} disabled={busy || !changes} loading={save.isPending} onClick={saveDraft}>
+                Save agreement
+              </Button>
+            )}
+          </>
+        }
+      />
+      <ErrorBanner error={save.error || historic.error || download.error} />
+      {tried && !valid.success && (
+        <Callout role="alert" tone="danger">
+          Check the highlighted fields before saving.
+        </Callout>
+      )}
+      {previous ? (
+        <Callout
+          title={'Viewing revision ' + previous.revision}
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setPrevious(null);
+                setTab('history');
+              }}
+            >
+              Back to latest revision
+            </Button>
+          }
+        >
+          This copy uses the original quotation values.
+        </Callout>
+      ) : signed ? (
+        <Callout title={signed.stage==='cancelled' ? 'Cancelled booking · Signed copy retained' : 'Signed copy on file'}>
+          The original PDF is on file with the signature details.{' '}
+          <Link className="underline" to="/bookings/$id" params={{id:signed.id}}>View booking {signed.bookingNo}</Link>
+        </Callout>
+      ) : noContract ? (
+        <Callout>No editor revision was saved for this quotation.{' '}
+          {current.booking && <Link className="underline" to="/bookings/$id" params={{id:current.booking.id}}>View booking {current.booking.bookingNo}</Link>}
+        </Callout>
+      ) : frozen ? (
+        <Callout title="Read-only agreement">
+          This quotation is closed for negotiation.{' '}
+          {current.booking && (
+            <Link className="underline" to="/bookings/$id" params={{ id: current.booking.id }}>
+              View booking {current.booking.bookingNo}
+            </Link>
+          )}
+        </Callout>
+      ) : record.stale ? (
+        <Callout tone="warning" title="The quotation or accepted package changed">
+          Review the current {TIER_LABEL[draft.tier]} price, allowances and site details, then save a new revision. The previous terms are in
+          History.
+        </Callout>
+      ) : null}
+      {!noContract && (
+        <>
+          <Tabs<Tab>
+            label="Agreement editor"
+            value={tab}
+            onChange={setTab}
+            tabs={tabs.filter((t) => editable || t.id === 'preview' || (t.id === 'history' && !previous))}
+            className="mb-0"
+          />
+          <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+            <fieldset className="min-w-0 space-y-4 xl:col-start-1 xl:row-start-1" disabled={busy}>
+              {tab === 'pricing' && (
+                <>
+                  <Card title="Quoted package" bodyClassName="space-y-3">
+                    {quote.acceptedTier ? (
+                      <p className="text-sm font-medium text-emerald-700">{TIER_LABEL[quote.acceptedTier]} · Accepted by client</p>
+                    ) : (
+                      <Field label="Package for negotiation" hint="The client’s acceptance is recorded on the quotation.">
+                        <Select value={draft.tier} onChange={(e) => update({ tier: e.target.value as QuoteTier })}>
+                          {quote.tiers.map((t) => (
+                            <option key={t.tier} value={t.tier}>
+                              {TIER_LABEL[t.tier]} · {formatINR(t.taxablePaise)} before GST
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    )}
+                    <div className="text-sm text-slate-600">
+                      {sqft(quote.builtUpSqft)} × {formatINR(tier.ratePaise)} per sq ft
+                      {tier.extrasPaise > 0 && ' + ' + formatINR(tier.extrasPaise) + ' in quoted extras'}
+                    </div>
+                  </Card>
+                  <PriceItems {...props} />
+                </>
+              )}
+              {tab === 'sections' && <Sections {...props} />}
+              {tab === 'details' && <AgreementDetails {...props} />}
+              {tab === 'preview' && <AgreementPreview draft={view} />}
+              {tab === 'history' && (
+                <Card
+                  title="Saved revisions"
+                  description="Earlier versions keep their original pricing and terms."
+                  bodyClassName="divide-y divide-slate-200"
+                >
+                  {record.history.length === 0 && <p className="text-sm text-slate-600">Save the agreement to start its history.</p>}
+                  {record.history.map((h) => (
+                    <div key={h.revision} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                      <div className="text-sm text-slate-800">
+                        <p className="font-semibold">
+                          Revision {h.revision} · {TIER_LABEL[h.tier]} · {formatINR(h.taxablePaise)} before GST
+                        </p>
+                        <p className="mt-1 text-slate-500">
+                          {new Date(h.savedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {h.savedBy}
+                        </p>
+                      </div>
+                      <Button size="sm" variant="secondary" disabled={changed} onClick={() => historic.mutate(h.revision)}>
+                        View revision {h.revision}
+                      </Button>
+                    </div>
+                  ))}
+                  {firstListed > 1 && (
+                    <div className="flex flex-wrap items-end gap-2 py-3">
+                      <Field label="Earlier revision">
+                        <Input
+                          type="number"
+                          min={1}
+                          max={firstListed - 1}
+                          placeholder={'1 to ' + (firstListed - 1)}
+                          value={earlier}
+                          onChange={(e) => setEarlier(e.target.value)}
+                        />
+                      </Field>
+                      <Button variant="secondary" disabled={changed || !canOpenEarlier} onClick={() => historic.mutate(earlierNumber)}>
+                        Open revision
+                      </Button>
+                    </div>
+                  )}
+                  {changed && <p className="pt-3 text-sm text-slate-600">Save your changes to view an earlier revision.</p>}
+                </Card>
+              )}
+              {(tab === 'pricing' || tab === 'preview') && (
+                <Card
+                  title={TIER_LABEL[view.tier] + ' specifications'}
+                  description="Included in the quotation"
+                  bodyClassName="space-y-3 text-sm text-slate-700"
+                >
+                  {tier.specs.map((s, i) => (
+                    <div key={i} className="grid gap-1 sm:grid-cols-[10rem_minmax(0,1fr)]">
+                      <strong>{s.label}</strong>
+                      <span className="[overflow-wrap:anywhere]">{s.value}</span>
+                    </div>
+                  ))}
+                  {quote.extras.map((e, i) => (
+                    <p key={'extra' + i}>
+                      {e.description} · {e.qty} {e.unit} · {formatINR(e.amountPaise)}
+                    </p>
+                  ))}
+                </Card>
+              )}
+            </fieldset>
+            <aside className="min-w-0 space-y-4 max-xl:row-start-1 xl:sticky xl:top-20">
+              <Card title={TIER_LABEL[view.tier] + ' · Agreement total'} bodyClassName="space-y-3">
+                <p aria-label="Agreement total" aria-live="polite" className="text-2xl font-semibold text-slate-900 tabular-nums">
+                  {total}
+                </p>
+                {priceRows.map(([name, value]) => (
+                  <div key={name} className="flex flex-wrap justify-between gap-1 text-sm text-slate-600">
+                    <span>{name}</span>
+                    <span className="font-medium text-slate-900 tabular-nums">{formatINR(value)}</span>
+                  </div>
+                ))}
+                {!amounts && (
+                  <p role="alert" className="text-sm text-red-700">
+                    Check quantities, unit prices, allowances and credits. The agreement value must stay positive.
+                  </p>
+                )}
+                {amounts && (
+                  <details className="border-t border-slate-200 pt-3 text-sm">
+                    <summary className="cursor-pointer font-semibold text-slate-800">Payment stages before GST</summary>
+                    {quote.stages.map((stage, i) => (
+                      <div key={i} className="mt-2 flex justify-between gap-2 text-slate-700">
+                        <span>
+                          {stage.name} · {bpsPct(stage.bps)}
+                        </span>
+                        <span className="tabular-nums">{formatINR(parts[i]!)}</span>
+                      </div>
+                    ))}
+                  </details>
+                )}
+              </Card>
+              {editable && (
+                <p className="px-1 text-sm leading-5 text-slate-500">
+                  {!canPrint(quote, view)
+                    ? 'Save to download a draft. Approval and client acceptance unlock the signing copy.'
+                    : 'Save changes before printing. Both parties sign the PDF before you record execution.'}
+                </p>
+              )}
+            </aside>
+          </div>
+          {editable && changed && (
+            <div className="sticky bottom-16 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-md md:bottom-3">
+              <span className="text-sm text-slate-700">
+                With GST · <b>{total}</b>
+              </span>
+              <Button size="sm" icon={Save} loading={save.isPending} disabled={busy} onClick={saveDraft}>
+                Save changes
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

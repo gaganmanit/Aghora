@@ -1,0 +1,311 @@
+import { z } from "zod";
+import { dateSchema } from "./accounting";
+
+/** QA/QC inspection numbers, taken on submit. */
+export const QA_INSPECTION_PREFIX = "QI";
+/** Handover certificate numbers, taken when the certificate is issued. */
+export const HANDOVER_PREFIX = "HC";
+/** Snag numbers, taken when the snag is logged. */
+export const SNAG_PREFIX = "SNG";
+/** DLP defect ticket numbers, taken when the ticket is logged. */
+export const DLP_TICKET_PREFIX = "DT";
+
+/** Construction stages a checklist (and an inspection) belongs to, in building order. */
+export const QA_STAGES = [
+  "excavation",
+  "pcc",
+  "rcc_footing",
+  "rcc_column",
+  "rcc_slab",
+  "brickwork",
+  "plaster",
+  "plumbing",
+  "electrical",
+  "waterproofing",
+  "flooring",
+  "finishing",
+  "other",
+] as const;
+export type QaStage = (typeof QA_STAGES)[number];
+export const QA_STAGE_LABEL: Record<QaStage, string> = {
+  excavation: "Excavation",
+  pcc: "PCC",
+  rcc_footing: "RCC footing",
+  rcc_column: "RCC column",
+  rcc_slab: "RCC beam & slab",
+  brickwork: "Brickwork",
+  plaster: "Plaster",
+  plumbing: "Plumbing",
+  electrical: "Electrical",
+  waterproofing: "Waterproofing",
+  flooring: "Flooring & tiling",
+  finishing: "Finishing",
+  other: "Other",
+};
+
+export const QA_ITEM_RESULTS = ["pass", "fail", "na"] as const;
+export type QaItemResult = (typeof QA_ITEM_RESULTS)[number];
+/** An inspection's outcome once every item is checked: any fail fails it. */
+export const QA_RESULTS = ["pass", "fail"] as const;
+export type QaResult = (typeof QA_RESULTS)[number];
+
+export const SNAG_CATEGORIES = ["civil", "plaster", "plumbing", "electrical", "carpentry", "painting", "tiling", "waterproofing", "fixtures", "other"] as const;
+export type SnagCategory = (typeof SNAG_CATEGORIES)[number];
+export const SNAG_CATEGORY_LABEL: Record<SnagCategory, string> = {
+  civil: "Civil",
+  plaster: "Plaster",
+  plumbing: "Plumbing",
+  electrical: "Electrical",
+  carpentry: "Carpentry & doors",
+  painting: "Painting",
+  tiling: "Tiling",
+  waterproofing: "Waterproofing / leakage",
+  fixtures: "Fixtures & fittings",
+  other: "Other",
+};
+export const SEVERITIES = ["minor", "major", "critical"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+/** Snags and DLP tickets: open → fixed (a fix awaits checking) → closed (fix accepted). */
+export const DEFECT_STATUSES = ["open", "fixed", "closed"] as const;
+export type DefectStatus = (typeof DEFECT_STATUSES)[number];
+export const ASSIGNEE_TYPES = ["user", "contractor"] as const;
+export type AssigneeType = (typeof ASSIGNEE_TYPES)[number];
+/** What a rectification (a recorded fix with after-photos) is for. */
+export const RECTIFICATION_SUBJECTS = ["snag", "dlp_ticket"] as const;
+export type RectificationSubject = (typeof RECTIFICATION_SUBJECTS)[number];
+
+export const WARRANTY_CATEGORIES = ["lift", "pump", "waterproofing", "solar", "electrical_panel", "dg_set", "fittings", "appliances", "structure", "other"] as const;
+export type WarrantyCategory = (typeof WARRANTY_CATEGORIES)[number];
+export const WARRANTY_CATEGORY_LABEL: Record<WarrantyCategory, string> = {
+  lift: "Lift",
+  pump: "Pump & motor",
+  waterproofing: "Waterproofing",
+  solar: "Solar system",
+  electrical_panel: "Electrical panel",
+  dg_set: "DG set",
+  fittings: "Sanitary & CP fittings",
+  appliances: "Appliances",
+  structure: "Structure",
+  other: "Other",
+};
+
+/** What is handed to the client with the keys; each is ticked on the certificate. */
+export const DEFAULT_HANDOVER_CHECKLIST = [
+  "Main door and room keys",
+  "Electricity meter reading noted",
+  "Water meter reading noted",
+  "Warranty cards and manuals",
+  "As-built drawings (plumbing, electrical)",
+  "Completion / occupancy papers",
+] as const;
+
+const uuid = z.string().uuid();
+const text = (max: number) => z.string().trim().min(1).max(max);
+
+// --- checklist templates ------------------------------------------------------------------------
+
+export const qaTemplateItemSchema = z
+  .object({
+    text: text(300),
+    /** A critical check that fails holds billing even when the rest pass (all fails do). */
+    critical: z.boolean().default(false),
+    /** What "pass" means: tolerance, standard, how to check. */
+    hint: text(300).nullish(),
+  })
+  .strict();
+
+const templateFields = {
+  code: z.preprocess((v) => (typeof v === "string" ? v.trim().toUpperCase() : v), z.string().regex(/^[A-Z0-9][A-Z0-9-]{0,29}$/, "Code: letters, digits and dashes, up to 30")),
+  name: text(120),
+  stage: z.enum(QA_STAGES),
+  description: text(500).nullish(),
+  items: z.array(qaTemplateItemSchema).min(1, "A checklist needs at least one check").max(80),
+};
+
+export const qaTemplateCreateSchema = z.object(templateFields).strict();
+export type QaTemplateCreate = z.infer<typeof qaTemplateCreateSchema>;
+export const qaTemplatePatchSchema = z
+  .object({ ...templateFields, active: z.boolean() })
+  .omit({ code: true })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type QaTemplatePatch = z.infer<typeof qaTemplatePatchSchema>;
+
+// --- inspections --------------------------------------------------------------------------------
+
+/** Milestones are matched without regard to case or extra spaces ("Plinth  level" = "plinth level"). */
+export function normalizeMilestone(m: string): string {
+  return m.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export const qaInspectionCreateSchema = z
+  .object({
+    projectId: uuid,
+    templateId: uuid,
+    inspectionDate: dateSchema,
+    /** Where on site: "Block A, 2nd floor slab", "Villa 4 footings". */
+    location: text(120),
+    /** The billing milestone this check gates (e.g. "Plinth", "Slab 1"); a failed check holds it. */
+    milestone: text(100).nullish(),
+    /** The failed inspection this one re-checks after rework. */
+    reinspectionOf: uuid.nullish(),
+    note: text(500).nullish(),
+  })
+  .strict();
+export type QaInspectionCreate = z.infer<typeof qaInspectionCreateSchema>;
+
+export const qaInspectionPatchSchema = z
+  .object({
+    inspectionDate: dateSchema,
+    location: text(120),
+    milestone: text(100).nullable(),
+    note: text(500).nullable(),
+    items: z
+      .array(z.object({ lineNo: z.number().int().min(1), result: z.enum(QA_ITEM_RESULTS).nullable(), remark: text(300).nullish() }).strict())
+      .max(80),
+  })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type QaInspectionPatch = z.infer<typeof qaInspectionPatchSchema>;
+
+/** Outcome of a checklist: incomplete while any item is unchecked, else fail if any item failed. */
+export function inspectionOutcome(results: ReadonlyArray<QaItemResult | null>): QaResult | "incomplete" {
+  if (results.length === 0 || results.some((r) => r === null)) return "incomplete";
+  return results.includes("fail") ? "fail" : "pass";
+}
+
+// --- snags, fixes, handover ---------------------------------------------------------------------
+
+const assigneeFields = {
+  assigneeType: z.enum(ASSIGNEE_TYPES),
+  assigneeUserId: uuid.nullish(),
+  assigneeContractorId: uuid.nullish(),
+};
+function checkAssignee(v: { assigneeType?: AssigneeType; assigneeUserId?: string | null; assigneeContractorId?: string | null }, ctx: z.RefinementCtx) {
+  if (v.assigneeType === "user" && !v.assigneeUserId) ctx.addIssue({ code: "custom", path: ["assigneeUserId"], message: "Choose who will fix it" });
+  if (v.assigneeType === "contractor" && !v.assigneeContractorId) ctx.addIssue({ code: "custom", path: ["assigneeContractorId"], message: "Choose the contractor who will fix it" });
+}
+
+const snagFields = {
+  projectId: uuid,
+  /** Flat, villa or block: "Flat 302", "Villa 4". */
+  unit: text(60),
+  /** Room or area within it: "Master bathroom". */
+  location: text(120),
+  description: text(500),
+  category: z.enum(SNAG_CATEGORIES),
+  severity: z.enum(SEVERITIES),
+  ...assigneeFields,
+  dueDate: dateSchema.nullish(),
+};
+export const snagCreateSchema = z.object(snagFields).strict().superRefine(checkAssignee);
+export type SnagCreate = z.infer<typeof snagCreateSchema>;
+export const snagPatchSchema = z
+  .object(snagFields)
+  .omit({ projectId: true })
+  .partial()
+  .strict()
+  .superRefine((v, ctx) => {
+    if (Object.keys(v).length === 0) ctx.addIssue({ code: "custom", message: "Nothing to update" });
+    checkAssignee(v, ctx);
+  });
+export type SnagPatch = z.infer<typeof snagPatchSchema>;
+
+export const rectificationCreateSchema = z.object({ note: text(500) }).strict();
+
+const handoverFields = {
+  projectId: uuid,
+  unit: text(60),
+  handoverDate: dateSchema,
+  /** Who takes the keys (the client or their representative). */
+  receivedBy: text(120),
+  /** Defect liability period from the handover date, in months. */
+  dlpMonths: z.number().int().min(0).max(120),
+  checklist: z.array(z.object({ label: text(150), handed: z.boolean(), note: text(150).nullish() }).strict()).max(30),
+  notes: text(1000).nullish(),
+};
+export const handoverCreateSchema = z.object(handoverFields).strict();
+export type HandoverCreate = z.infer<typeof handoverCreateSchema>;
+export const handoverPatchSchema = z
+  .object(handoverFields)
+  .omit({ projectId: true })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type HandoverPatch = z.infer<typeof handoverPatchSchema>;
+
+// --- warranty register --------------------------------------------------------------------------
+
+const warrantyFields = {
+  projectId: uuid,
+  unit: text(60).nullish(),
+  item: text(150),
+  category: z.enum(WARRANTY_CATEGORIES),
+  vendorId: uuid.nullish(),
+  /** Supplier or service company as printed on the warranty card (when not a vendor in the ERP). */
+  vendorName: text(150).nullish(),
+  contact: text(150).nullish(),
+  startDate: dateSchema,
+  periodMonths: z.number().int().min(1).max(360),
+  /** Warranty card, invoice or serial number. */
+  reference: text(100).nullish(),
+  notes: text(500).nullish(),
+};
+export const warrantyCreateSchema = z
+  .object(warrantyFields)
+  .strict()
+  .refine((w) => w.vendorId || w.vendorName, { path: ["vendorName"], message: "Choose the vendor or type the supplier's name" });
+export type WarrantyCreate = z.infer<typeof warrantyCreateSchema>;
+export const warrantyPatchSchema = z
+  .object({ ...warrantyFields, active: z.boolean() })
+  .omit({ projectId: true })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type WarrantyPatch = z.infer<typeof warrantyPatchSchema>;
+
+/** `months` calendar months after an ISO date, clamped to the month's end (31 Jan + 1 → 28/29 Feb). */
+export function addMonths(date: string, months: number): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  const total = y * 12 + (m - 1) + months;
+  const ny = Math.floor(total / 12);
+  const nm = total % 12;
+  const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+  return `${String(ny).padStart(4, "0")}-${String(nm + 1).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
+}
+
+/** Last day a warranty (or a DLP) covers: the start plus the period, less a day. */
+export function coverEndsOn(startDate: string, months: number): string {
+  const end = new Date(`${addMonths(startDate, months)}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() - 1);
+  return end.toISOString().slice(0, 10);
+}
+
+// --- DLP defect tickets -------------------------------------------------------------------------
+
+const ticketFields = {
+  projectId: uuid,
+  /** The handed-over unit the defect is in. */
+  handoverId: uuid,
+  reportedOn: dateSchema,
+  /** Client or occupant who reported it. */
+  reportedBy: text(120),
+  contact: text(60).nullish(),
+  description: text(500),
+  category: z.enum(SNAG_CATEGORIES),
+  severity: z.enum(SEVERITIES),
+  /** The contractor the rectification is routed to (whose retention it holds). */
+  contractorId: uuid.nullish(),
+  dueDate: dateSchema.nullish(),
+};
+export const dlpTicketCreateSchema = z.object(ticketFields).strict();
+export type DlpTicketCreate = z.infer<typeof dlpTicketCreateSchema>;
+export const dlpTicketPatchSchema = z
+  .object(ticketFields)
+  .omit({ projectId: true, handoverId: true })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type DlpTicketPatch = z.infer<typeof dlpTicketPatchSchema>;

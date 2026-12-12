@@ -1,0 +1,626 @@
+import { ASSET_CONDITION_LABEL, can, formatINR, WRITEOFF_REASON_LABEL, WRITEOFF_REASONS, type AssetCondition, type CustodianType, type WriteoffReason } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import type { LucideIcon } from 'lucide-react';
+import {
+  ArchiveX,
+  ArrowLeftRight,
+  CalendarClock,
+  CalendarDays,
+  ChevronDown,
+  ClipboardCheck,
+  FileText,
+  FolderKanban,
+  Hash,
+  IndianRupee,
+  MapPin,
+  PackagePlus,
+  ScanEye,
+  Settings2,
+  UserRound,
+  UserRoundCog,
+  Wrench,
+} from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useMe } from '../../auth';
+import { AttachmentList, FileCapture, uploadAttachment } from '../../components/Attachments';
+import { DocLoadError } from '../../components/DocLoadError';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { BackLink, Badge, Button, Callout, Card, cn, DetailList, Dialog, DocPageSkeleton, DropdownMenu, Field, formatDate, Input, PageHeader, Select, StatusBadge, Textarea, toast } from '../../components/ui';
+import { formatIstDateTime, todayIst } from '../../workflow';
+import { ContractorSelect, PersonSelect, PhotoPicker, QtyStepper } from './parts';
+import { ASSETS_PATH, docKey, listKey, type AssetDetail, type AssetEvent, type WriteoffDetail } from './types';
+
+const key = (id: string) => docKey('asset', id);
+
+export function AssetDetailPage({ id }: { id: string }) {
+  const q = useQuery({ queryKey: key(id), queryFn: () => api<AssetDetail>(`/api/assets/${id}`) });
+  const me = useMe().data;
+  if (q.error) return <DocLoadError error={q.error} backTo={ASSETS_PATH} backLabel="Site assets" />;
+  if (!q.data || !me) return <DocPageSkeleton />;
+  return <AssetView a={q.data} />;
+}
+
+type DialogKind = 'checkin' | 'transfer' | 'custody' | 'condition' | 'writeoff';
+
+function AssetView({ a }: { a: AssetDetail }) {
+  const me = useMe().data!;
+  const [open, setOpen] = useState<DialogKind | null>(null);
+  const live = a.condition !== 'written_off';
+  const onSite = me.role !== 'supervisor' || me.projectIds.includes(a.projectId);
+  const manage = can(me.role, 'assets.manage');
+  const verify = can(me.role, 'assets.verify') && onSite;
+  const handle = manage || verify;
+  const money = a.costPaise !== undefined;
+  const pendingCheck = a.verifications.find((v) => v.status === 'draft' && v.createdBy === me.id);
+
+  const menu = [
+    handle && { label: 'Change holder', icon: UserRoundCog, onSelect: () => setOpen('custody') },
+    handle && { label: 'Report condition', icon: Settings2, onSelect: () => setOpen('condition') },
+    manage && { label: 'Move to another site', icon: ArrowLeftRight, onSelect: () => setOpen('transfer') },
+    verify && { label: 'Write off', icon: ArchiveX, onSelect: () => setOpen('writeoff'), danger: true },
+  ].filter(Boolean) as Array<{ label: string; icon: LucideIcon; onSelect: () => void; danger?: boolean }>;
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to={ASSETS_PATH}>Site assets</BackLink>}
+        title={
+          <span>
+            {a.name}
+            {a.qty > 1 && <span className="font-normal text-slate-500"> × {a.qty}</span>}
+          </span>
+        }
+        badge={<StatusBadge status={a.condition} />}
+        meta={
+          <>
+            <span className="font-mono font-medium text-slate-700">{a.tag}</span>
+            <span aria-hidden="true">·</span>
+            <span>{a.category === 'machinery' ? 'Machinery' : 'Tool'}</span>
+            <span aria-hidden="true">·</span>
+            <span>{a.projectCode}</span>
+          </>
+        }
+        actions={
+          live && (
+            <>
+              {menu.length > 0 && (
+                <DropdownMenu
+                  label="More actions"
+                  trigger={(p) => (
+                    <Button {...p} variant="secondary" iconRight={ChevronDown}>
+                      More
+                    </Button>
+                  )}
+                  items={menu.map((m) => ({ label: m.label, icon: m.icon, onSelect: m.onSelect, danger: m.danger }))}
+                />
+              )}
+              {verify && !pendingCheck && (
+                <Button icon={ScanEye} onClick={() => setOpen('checkin')}>
+                  Check in
+                </Button>
+              )}
+            </>
+          )
+        }
+      />
+      {a.verificationDue && live && (
+        <Callout tone="warning" icon={CalendarClock} className="mb-5" title={`Check-in due since ${formatDate(a.verificationDueOn!)}`}>
+          {a.lastVerifiedOn ? `Last seen on ${formatDate(a.lastVerifiedOn)}.` : 'Not checked since it was registered.'} A check-in records that it was seen, with a photo.
+        </Callout>
+      )}
+      {pendingCheck && <PendingCheckIn a={a} checkId={pendingCheck.id} />}
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+        <div className="min-w-0 space-y-5">
+          <Card flush>
+            <DetailList
+              items={[
+                { label: 'Site', icon: FolderKanban, value: `${a.projectCode} ${a.projectName}` },
+                { label: 'With', icon: UserRound, value: a.custodianName, sub: a.custodianType === 'contractor' ? 'Contractor' : 'Staff' },
+                { label: 'Last seen', icon: ScanEye, value: a.lastVerifiedOn ? formatDate(a.lastVerifiedOn) : 'Not checked yet', sub: live && a.verificationDueOn ? `Next check-in by ${formatDate(a.verificationDueOn)}` : undefined },
+                { label: 'Pieces', icon: Hash, value: a.qty === a.originalQty ? String(a.qty) : `${a.qty} of ${a.originalQty}`, sub: a.qty !== a.originalQty ? `${a.originalQty - a.qty} written off` : undefined },
+                { label: 'In use since', icon: CalendarDays, value: formatDate(a.acquiredOn), sub: a.source === 'site_stock' ? 'Taken from site stock' : 'Entered directly' },
+                money && {
+                  label: 'Book cost',
+                  icon: IndianRupee,
+                  value: formatINR(a.costPaise ?? 0),
+                  sub: a.capitalised ? (a.costInBooks ? `Capitalised (${a.category === 'machinery' ? '1210 Plant & Machinery' : '1220 Tools & Equipment'})` : 'Capitalised in the register; cost expensed in the books') : 'Expensed to the site (5630 Small Tools)',
+                },
+                (a.makeModel || a.serialNo) && { label: 'Make / serial', icon: Wrench, value: [a.makeModel, a.serialNo].filter(Boolean).join(' · ') },
+                a.purchaseRef && { label: 'Purchase ref', icon: FileText, value: a.purchaseRef },
+                a.notes && { label: 'Notes', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{a.notes}</span>, wide: true },
+              ]}
+            />
+          </Card>
+          <Card title="Check-ins" description="Each time someone saw it at site, with a photo.">
+            {a.verifications.filter((v) => v.status === 'posted').length === 0 ? (
+              <p className="text-sm text-slate-500">No check-ins yet.</p>
+            ) : (
+              <ul className="space-y-4">
+                {a.verifications
+                  .filter((v) => v.status === 'posted')
+                  .map((v) => (
+                    <li key={v.id} className="rounded-lg border border-slate-200 p-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-medium text-slate-900">
+                            Found {v.foundQty} · {ASSET_CONDITION_LABEL[v.condition]}
+                          </p>
+                          <p className="text-label text-slate-500">
+                            {formatIstDateTime(v.recordedAt ?? v.createdAt)} · {v.byName}
+                            {v.lat !== null && v.lng !== null && (
+                              <span className="ml-1 inline-flex items-center gap-0.5">
+                                · <MapPin className="size-3" aria-hidden="true" /> {v.lat.toFixed(4)}, {v.lng.toFixed(4)}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        {v.foundQty < a.qty && (
+                          <Badge tone="red" size="sm">
+                            {a.qty - v.foundQty} missing
+                          </Badge>
+                        )}
+                      </div>
+                      {v.note && <p className="mt-2 text-sm text-slate-700">{v.note}</p>}
+                      <div className="mt-3">
+                        <AttachmentList files={v.attachments} />
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </Card>
+          {a.writeoffs.length > 0 && (
+            <Card title="Write-offs">
+              <ul className="divide-y divide-slate-100">
+                {a.writeoffs.map((w) => (
+                  <li key={w.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <Link to="/assets/write-offs/$id" params={{ id: w.id }} className="text-sm font-medium text-slate-900 hover:text-blue-700 hover:underline">
+                        {w.docNo ?? 'Draft write-off'} · {w.qty} {w.qty === 1 ? 'piece' : 'pieces'} {WRITEOFF_REASON_LABEL[w.reason].toLowerCase()}
+                      </Link>
+                      <p className="text-label text-slate-500">{formatDate(w.writeoffDate)}</p>
+                    </div>
+                    <StatusBadge status={w.status} size="sm" />
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+        </div>
+        <EventTimeline events={a.events} />
+      </div>
+
+      {open === 'checkin' && <CheckInDialog a={a} onClose={() => setOpen(null)} />}
+      {open === 'transfer' && <MoveDialog a={a} onClose={() => setOpen(null)} />}
+      {open === 'custody' && <CustodyDialog a={a} onClose={() => setOpen(null)} />}
+      {open === 'condition' && <ConditionDialog a={a} onClose={() => setOpen(null)} />}
+      {open === 'writeoff' && <WriteoffDialog a={a} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+const EVENT: Record<AssetEvent['event'], { icon: LucideIcon; label: string; tone: string }> = {
+  register: { icon: PackagePlus, label: 'Registered', tone: 'bg-blue-50 text-blue-600 ring-blue-200' },
+  transfer: { icon: ArrowLeftRight, label: 'Moved site', tone: 'bg-sky-50 text-sky-600 ring-sky-200' },
+  custody: { icon: UserRoundCog, label: 'Handed over', tone: 'bg-violet-50 text-violet-600 ring-violet-200' },
+  condition: { icon: Settings2, label: 'Condition', tone: 'bg-amber-50 text-amber-600 ring-amber-200' },
+  verify: { icon: ClipboardCheck, label: 'Checked in', tone: 'bg-emerald-50 text-emerald-600 ring-emerald-200' },
+  write_off: { icon: ArchiveX, label: 'Written off', tone: 'bg-red-50 text-red-600 ring-red-200' },
+};
+
+const cond = (c: string | null) => (c ? (ASSET_CONDITION_LABEL[c as AssetCondition] ?? c) : '');
+
+function eventText(e: AssetEvent): string {
+  switch (e.event) {
+    case 'register':
+      return `At ${e.toProjectCode ?? ''}${e.toCustodian ? `, with ${e.toCustodian}` : ''}${e.qty ? ` (${e.qty} ${e.qty === 1 ? 'piece' : 'pieces'})` : ''}`;
+    case 'transfer':
+      return `${e.fromProjectCode} → ${e.toProjectCode}${e.toCustodian ? `, now with ${e.toCustodian}` : ''}`;
+    case 'custody':
+      return `${e.fromCustodian ?? '—'} → ${e.toCustodian}`;
+    case 'condition':
+      return `${cond(e.fromCondition)} → ${cond(e.toCondition)}`;
+    case 'verify':
+      return `Seen: ${e.qty ?? ''} ${e.toCondition ? `· ${cond(e.toCondition)}` : ''}`;
+    case 'write_off':
+      return `${e.qty ?? ''} ${e.qty === 1 ? 'piece' : 'pieces'} off the register`;
+  }
+}
+
+function EventTimeline({ events }: { events: AssetEvent[] }) {
+  return (
+    <Card title="History" description="Every move, hand-over and check.">
+      <ol>
+        {events.map((e, i) => {
+          const s = EVENT[e.event];
+          return (
+            <li key={e.id} className="relative flex gap-3 pb-5 last:pb-0">
+              {i < events.length - 1 && <span aria-hidden="true" className="absolute top-8 bottom-0 left-[13px] w-px bg-slate-200" />}
+              <span className={cn('relative flex size-7 shrink-0 items-center justify-center rounded-full ring-1 ring-inset', s.tone)}>
+                <s.icon className="size-3.5" aria-hidden="true" strokeWidth={2.2} />
+              </span>
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p className="text-sm font-medium text-slate-900">{s.label}</p>
+                <p className="text-sm text-slate-700">{eventText(e)}</p>
+                <p className="mt-0.5 text-label text-slate-500">
+                  {formatDate(e.date)} · {e.byName}
+                </p>
+                {e.note && <p className="mt-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700">{e.note}</p>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </Card>
+  );
+}
+
+function useRefresh(a: AssetDetail) {
+  const qc = useQueryClient();
+  return () => Promise.all([qc.invalidateQueries({ queryKey: key(a.id) }), qc.invalidateQueries({ queryKey: listKey('asset') })]);
+}
+
+/** A check-in whose photo upload or recording did not finish: add the photo and record it, or discard it. */
+function PendingCheckIn({ a, checkId }: { a: AssetDetail; checkId: string }) {
+  const refresh = useRefresh(a);
+  const v = a.verifications.find((x) => x.id === checkId)!;
+  const record = useMutation({
+    mutationFn: () => api(`/api/asset-verifications/${checkId}/record`, { method: 'POST', body: {} }),
+    onSuccess: async () => {
+      await refresh();
+      toast.success('Check-in recorded');
+    },
+  });
+  const discard = useMutation({ mutationFn: () => api(`/api/asset-verifications/${checkId}/discard`, { method: 'POST', body: {} }), onSuccess: refresh });
+  return (
+    <Callout
+      tone="info"
+      icon={ScanEye}
+      className="mb-5"
+      title="Your check-in is not recorded yet"
+      action={
+        <div className="flex gap-2">
+          <Button variant="ghost" size="sm" loading={discard.isPending} onClick={() => discard.mutate()}>
+            Discard
+          </Button>
+          <Button size="sm" loading={record.isPending} onClick={() => record.mutate()}>
+            Record check-in
+          </Button>
+        </div>
+      }
+    >
+      <p>
+        Found {v.foundQty}, {ASSET_CONDITION_LABEL[v.condition].toLowerCase()}. {v.attachments.length ? 'Photo attached.' : 'Add a photo, then record it.'}
+      </p>
+      <div className="mt-3 space-y-3">
+        <AttachmentList files={v.attachments} empty="No photo yet." />
+        <FileCapture docType="asset_verification" docId={checkId} inputId={`chk-${checkId}`} onUploaded={() => void refresh()} />
+        <ErrorBanner error={record.error ?? discard.error} />
+      </div>
+    </Callout>
+  );
+}
+
+function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
+  const refresh = useRefresh(a);
+  const [found, setFound] = useState(String(a.qty));
+  const [condition, setCondition] = useState<'active' | 'under_repair' | 'damaged'>(a.condition === 'written_off' ? 'active' : a.condition);
+  const [note, setNote] = useState('');
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [geo, setGeo] = useState<{ lat: number; lng: number; accuracyM: number } | null>(null);
+  const [geoState, setGeoState] = useState<'idle' | 'asking' | 'denied'>('idle');
+  const [tried, setTried] = useState(false);
+  const foundN = Number(found);
+  const bad = !/^\d{1,6}$/.test(found) || foundN > a.qty;
+
+  const locate = () => {
+    if (!navigator.geolocation) return setGeoState('denied');
+    setGeoState('asking');
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        setGeo({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: Math.round(p.coords.accuracy) });
+        setGeoState('idle');
+      },
+      () => setGeoState('denied'),
+      { enableHighAccuracy: true, timeout: 15_000 },
+    );
+  };
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const v = await api<{ id: string }>(`/api/assets/${a.id}/verifications`, { method: 'POST', body: { foundQty: foundN, condition, note: note.trim() || null, ...(geo ?? {}) } });
+      for (const f of photos) await uploadAttachment('asset_verification', v.id, f);
+      await api(`/api/asset-verifications/${v.id}/record`, { method: 'POST', body: {} });
+    },
+    onSuccess: async () => {
+      toast.success('Check-in recorded');
+      onClose();
+    },
+    onSettled: () => void refresh(),
+  });
+
+  return (
+    <Dialog
+      title={`Check in ${a.tag}`}
+      description={`${a.name} at ${a.projectCode}, with ${a.custodianName}`}
+      icon={ScanEye}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          <Button
+            loading={save.isPending}
+            onClick={() => {
+              setTried(true);
+              if (!bad && photos.length > 0) save.mutate();
+            }}
+          >
+            Record check-in
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div>
+          <span className="mb-1.5 block text-sm font-medium text-slate-700" aria-hidden="true">
+            How many did you see?
+          </span>
+          <QtyStepper label="Pieces seen" value={found} onChange={setFound} unit={`of ${a.qty}`} invalid={tried && bad} />
+          {foundN < a.qty && !bad && <p className="mt-1.5 text-label font-medium text-amber-800">{a.qty - foundN} not found: say where they are, or raise a write-off.</p>}
+        </div>
+        <Field label="Condition">
+          <Select value={condition} onChange={(e) => setCondition(e.target.value as typeof condition)}>
+            <option value="active">Working</option>
+            <option value="under_repair">Under repair</option>
+            <option value="damaged">Damaged</option>
+          </Select>
+        </Field>
+        <Field label="Note (optional)">
+          <Textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="secondary" size="sm" icon={MapPin} loading={geoState === 'asking'} onClick={locate}>
+            {geo ? 'Location added' : 'Add my location'}
+          </Button>
+          <span className="text-label text-slate-500">{geo ? `${geo.lat.toFixed(4)}, ${geo.lng.toFixed(4)} (±${geo.accuracyM} m)` : geoState === 'denied' ? 'Location not available' : 'Optional, from the phone'}</span>
+        </div>
+        <PhotoPicker files={photos} onChange={setPhotos} required invalid={tried && photos.length === 0} />
+        <ErrorBanner error={save.error} />
+      </div>
+    </Dialog>
+  );
+}
+
+function CustodianFields({
+  projectId,
+  type,
+  setType,
+  userId,
+  setUserId,
+  contractorId,
+  setContractorId,
+}: {
+  projectId: string;
+  type: CustodianType;
+  setType: (t: CustodianType) => void;
+  userId: string;
+  setUserId: (v: string) => void;
+  contractorId: string;
+  setContractorId: (v: string) => void;
+}) {
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field label="Held by">
+        <Select value={type} onChange={(e) => setType(e.target.value as CustodianType)}>
+          <option value="user">Our staff</option>
+          <option value="contractor">A contractor</option>
+        </Select>
+      </Field>
+      <Field label={type === 'user' ? 'Person' : 'Contractor'}>
+        {type === 'user' ? <PersonSelect projectId={projectId} value={userId} onChange={setUserId} /> : <ContractorSelect value={contractorId} onChange={setContractorId} placeholder="Choose the contractor" />}
+      </Field>
+    </div>
+  );
+}
+
+function useCustodian(a: AssetDetail) {
+  const [type, setType] = useState<CustodianType>(a.custodianType);
+  const [userId, setUserId] = useState(a.custodianUserId ?? '');
+  const [contractorId, setContractorId] = useState(a.custodianContractorId ?? '');
+  const ready = type === 'user' ? !!userId : !!contractorId;
+  const body = { custodianType: type, custodianUserId: type === 'user' ? userId : null, custodianContractorId: type === 'contractor' ? contractorId : null };
+  return { type, setType, userId, setUserId, contractorId, setContractorId, ready, body };
+}
+
+function ActionDialog({ title, icon, onClose, onSave, pending, error, ready, confirm, children }: { title: string; icon: LucideIcon; onClose: () => void; onSave: () => void; pending: boolean; error: unknown; ready: boolean; confirm: string; children: React.ReactNode }) {
+  return (
+    <Dialog
+      title={title}
+      icon={icon}
+      size="md"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          <Button disabled={!ready} loading={pending} onClick={onSave}>
+            {confirm}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {children}
+        <ErrorBanner error={error} />
+      </div>
+    </Dialog>
+  );
+}
+
+interface Site {
+  id: string;
+  code: string;
+  name: string;
+}
+
+function MoveDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
+  const refresh = useRefresh(a);
+  const sites = useQuery({ queryKey: ['site', 'sites'], queryFn: () => api<Site[]>('/api/site/sites') });
+  const [toProjectId, setTo] = useState('');
+  const [date, setDate] = useState(todayIst());
+  const [note, setNote] = useState('');
+  const c = useCustodian(a);
+  const save = useMutation({
+    mutationFn: () => api(`/api/assets/${a.id}/transfer`, { method: 'POST', body: { toProjectId, date, note: note.trim() || null, ...c.body } }),
+    onSuccess: async () => {
+      await refresh();
+      toast.success(`${a.tag} moved`);
+      onClose();
+    },
+  });
+  return (
+    <ActionDialog title={`Move ${a.tag} to another site`} icon={ArrowLeftRight} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!!toProjectId && c.ready} confirm="Move">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="To site">
+          <Select value={toProjectId} onChange={(e) => setTo(e.target.value)}>
+            <option value="">Choose the site</option>
+            {(sites.data ?? [])
+              .filter((p) => p.id !== a.projectId)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} · {p.name}
+                </option>
+              ))}
+          </Select>
+        </Field>
+        <Field label="Date">
+          <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+      </div>
+      <CustodianFields projectId={toProjectId} {...c} />
+      <Field label="Note (optional)">
+        <Textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+    </ActionDialog>
+  );
+}
+
+function CustodyDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
+  const refresh = useRefresh(a);
+  const [date, setDate] = useState(todayIst());
+  const [note, setNote] = useState('');
+  const c = useCustodian(a);
+  const save = useMutation({
+    mutationFn: () => api(`/api/assets/${a.id}/custody`, { method: 'POST', body: { date, note: note.trim() || null, ...c.body } }),
+    onSuccess: async () => {
+      await refresh();
+      toast.success('Holder changed');
+      onClose();
+    },
+  });
+  return (
+    <ActionDialog title={`Hand ${a.tag} to someone else`} icon={UserRoundCog} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={c.ready} confirm="Save">
+      <CustodianFields projectId={a.projectId} {...c} />
+      <Field label="Date">
+        <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+      </Field>
+      <Field label="Note (optional)">
+        <Textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+    </ActionDialog>
+  );
+}
+
+function ConditionDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
+  const refresh = useRefresh(a);
+  const [condition, setCondition] = useState<'active' | 'under_repair' | 'damaged'>(a.condition === 'active' ? 'under_repair' : 'active');
+  const [date, setDate] = useState(todayIst());
+  const [note, setNote] = useState('');
+  const save = useMutation({
+    mutationFn: () => api(`/api/assets/${a.id}/condition`, { method: 'POST', body: { condition, date, note: note.trim() } }),
+    onSuccess: async () => {
+      await refresh();
+      toast.success('Condition updated');
+      onClose();
+    },
+  });
+  return (
+    <ActionDialog title={`Condition of ${a.tag}`} icon={Settings2} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!!note.trim() && condition !== a.condition} confirm="Save">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Now">
+          <Select value={condition} onChange={(e) => setCondition(e.target.value as typeof condition)}>
+            <option value="active">Working</option>
+            <option value="under_repair">Sent for repair</option>
+            <option value="damaged">Damaged</option>
+          </Select>
+        </Field>
+        <Field label="Date">
+          <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+      </div>
+      <Field label="What happened">
+        <Textarea rows={2} maxLength={300} value={note} placeholder="e.g. Motor burnt; sent to Sharma Electricals" onChange={(e) => setNote(e.target.value)} />
+      </Field>
+    </ActionDialog>
+  );
+}
+
+function WriteoffDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [qty, setQty] = useState(String(a.qty));
+  const [reason, setReason] = useState<WriteoffReason>('lost');
+  const [date, setDate] = useState(todayIst());
+  const [note, setNote] = useState('');
+  const [contractorId, setContractorId] = useState(a.custodianType === 'contractor' ? (a.custodianContractorId ?? '') : '');
+  const [photos, setPhotos] = useState<File[]>([]);
+  const n = Number(qty);
+  const ok = /^\d{1,6}$/.test(qty) && n >= 1 && n <= a.qty && !!note.trim();
+  const save = useMutation({
+    mutationFn: async () => {
+      const w = await api<WriteoffDetail>('/api/asset-writeoffs', { method: 'POST', body: { assetId: a.id, writeoffDate: date, qty: n, reason, note: note.trim(), contractorId: contractorId || null } });
+      for (const f of photos) await uploadAttachment('asset_writeoff', w.id, f);
+      return api<WriteoffDetail>(`/api/asset-writeoffs/${w.id}/submit`, { method: 'POST', body: {} });
+    },
+    onSuccess: async (w) => {
+      await Promise.all([qc.invalidateQueries({ queryKey: key(a.id) }), qc.invalidateQueries({ queryKey: listKey('asset_writeoff') }), qc.invalidateQueries({ queryKey: ['approvals'] })]);
+      toast.success('Write-off sent for approval');
+      void navigate({ to: '/assets/write-offs/$id', params: { id: w.id } });
+    },
+  });
+  return (
+    <ActionDialog title={`Write off ${a.tag}`} icon={ArchiveX} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={ok} confirm="Send for approval">
+      <Callout tone="warning">An owner or manager approves it. {a.capitalised && a.costInBooks ? 'Its book cost is then charged to 5640 Loss on Assets Written Off.' : 'Its cost was expensed, so nothing more is posted.'}</Callout>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Reason">
+          <Select value={reason} onChange={(e) => setReason(e.target.value as WriteoffReason)}>
+            {WRITEOFF_REASONS.map((r) => (
+              <option key={r} value={r}>
+                {WRITEOFF_REASON_LABEL[r]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={`Pieces (of ${a.qty})`}>
+          <Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
+        </Field>
+        <Field label="Date">
+          <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+        <Field label="Recover from contractor (optional)">
+          <ContractorSelect value={contractorId} onChange={setContractorId} placeholder="Nobody" />
+        </Field>
+      </div>
+      <Field label="What happened">
+        <Textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+      <PhotoPicker files={photos} onChange={setPhotos} hint="A photo of the damage, or the police complaint for a theft (optional)" />
+    </ActionDialog>
+  );
+}

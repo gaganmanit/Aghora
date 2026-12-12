@@ -1,0 +1,485 @@
+import type {
+  ActivityKind,
+  AgingBucket,
+  BookingReceiptKind,
+  BookingStage,
+  CommissionStatus,
+  DocStatus,
+  FollowUpStatus,
+  LeadSource,
+  LeadStage,
+  PaymentStage,
+  QuoteOutcome,
+  QuoteTier,
+  Role,
+  SalePath,
+  SignedAgreementEvidence,
+  UnitStatus,
+} from '@aghora/shared';
+import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
+
+export const LEADS_PATH = '/leads';
+export const AGREEMENTS_PATH: string = '/agreements';
+export const QUOTATIONS_PATH: string = '/quotations';
+export const BOOKINGS_PATH = '/bookings';
+export const UNITS_PATH = '/units';
+export const PARTNERS_PATH = '/channel-partners';
+export const RECEIVABLES_PATH = '/receivables';
+export const RATE_CARD_PATH: string = '/rate-card';
+
+// --- query keys --------------------------------------------------------------------------------
+export const LEADS_KEY = ['sales', 'leads'] as const;
+export const leadKey = (id: string) => ['sales', 'lead', id] as const;
+export const FOLLOW_UPS_KEY = ['sales', 'follow-ups'] as const;
+export const QUOTES_KEY = ['docs', 'quotation'] as const;
+export const quoteKey = (id: string) => ['doc', 'quotation', id] as const;
+export const TIERS_KEY = ['sales', 'tiers'] as const;
+export const BOOKINGS_KEY = ['sales', 'bookings'] as const;
+export const bookingKey = (id: string) => ['sales', 'booking', id] as const;
+export const UNITS_KEY = ['sales', 'units'] as const;
+export const PARTNERS_KEY = ['sales', 'partners'] as const;
+export const partnerKey = (id: string) => ['sales', 'partner', id] as const;
+export const COMMISSIONS_KEY = ['sales', 'commissions'] as const;
+export const SUMMARY_KEY = ['sales', 'summary'] as const;
+export const RECEIVABLES_KEY = ['sales', 'receivables'] as const;
+
+/** Every sales query: invalidate after anything that moves money or stages. */
+export const SALES_ROOT = ['sales'] as const;
+
+// --- API shapes --------------------------------------------------------------------------------
+export interface Person {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface LeadRow {
+  id: string;
+  leadNo: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  location: string | null;
+  source: LeadSource;
+  channelPartnerId: string | null;
+  channelPartnerName: string | null;
+  path: SalePath;
+  plotAreaSqft: string | null;
+  plotDimensions: string | null;
+  budgetPaise: number | null;
+  tierInterest: QuoteTier | null;
+  projectId: string | null;
+  projectCode: string | null;
+  projectName: string | null;
+  assignedTo: string | null;
+  assignedName: string | null;
+  stage: LeadStage;
+  stageChangedAt: string;
+  lostReason: string | null;
+  notes: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  nextFollowUp: string | null;
+  openFollowUps: number;
+  lastActivityAt: string | null;
+  quoteCount: number;
+}
+
+export interface FollowUp {
+  id: string;
+  leadId: string;
+  leadNo: string;
+  leadName: string;
+  phone: string;
+  stage: LeadStage;
+  dueDate: string;
+  purpose: string;
+  assignedTo: string | null;
+  assignedName: string | null;
+  status: FollowUpStatus;
+  outcome: string | null;
+  doneAt: string | null;
+  overdue: boolean;
+}
+
+export interface Activity {
+  id: string;
+  kind: ActivityKind;
+  body: string;
+  refType: string | null;
+  refId: string | null;
+  at: string;
+  byName: string | null;
+}
+
+export type TierTotals = Record<QuoteTier, number>;
+
+export interface LeadDetail extends LeadRow {
+  followUps: FollowUp[];
+  activities: Activity[];
+  quotations: {
+    id: string;
+    docNo: string | null;
+    version: number;
+    status: DocStatus;
+    outcome: QuoteOutcome | null;
+    acceptedTier: QuoteTier | null;
+    quoteDate: string;
+    validUntil: string;
+    sentAt: string | null;
+    builtUpSqft: string;
+    tiers: TierTotals;
+  }[];
+  bookings: { id: string; bookingNo: string; stage: BookingStage; kind: SalePath; agreementValuePaise: number; bookingDate: string }[];
+}
+
+export interface SpecRow {
+  label: string;
+  value: string;
+}
+
+export interface RateTier {
+  tier: QuoteTier;
+  label: string;
+  tagline: string | null;
+  ratePaise: number;
+  specs: SpecRow[];
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface QuoteRow {
+  id: string;
+  docNo: string | null;
+  version: number;
+  status: DocStatus;
+  outcome: QuoteOutcome | null;
+  acceptedTier: QuoteTier | null;
+  leadId: string;
+  leadNo: string;
+  leadName: string;
+  location: string | null;
+  quoteDate: string;
+  validUntil: string;
+  builtUpSqft: string;
+  discountBps: number;
+  sentAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  latest: boolean;
+  tiers: TierTotals;
+}
+
+export interface QuoteTierLine {
+  tier: QuoteTier;
+  label: string;
+  tagline: string | null;
+  listRatePaise: number;
+  ratePaise: number;
+  specs: SpecRow[];
+  constructionPaise: number;
+  extrasPaise: number;
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  roundOffPaise: number;
+  totalPaise: number;
+}
+
+export interface QuoteExtra {
+  description: string;
+  qty: string;
+  unit: string;
+  ratePaise: number;
+  amountPaise: number;
+}
+
+export interface QuoteDetail extends DocCreator {
+  id: string;
+  docNo: string | null;
+  version: number;
+  parentId: string | null;
+  leadId: string;
+  quoteDate: string;
+  validUntil: string;
+  plotAreaSqft: string | null;
+  plotDimensions: string | null;
+  facing: string | null;
+  siteLocation: string | null;
+  builtUpSqft: string;
+  gstBps: number;
+  discountBps: number;
+  terms: string | null;
+  notes: string | null;
+  status: DocStatus;
+  sentAt: string | null;
+  outcome: QuoteOutcome | null;
+  acceptedTier: QuoteTier | null;
+  outcomeAt: string | null;
+  outcomeNote: string | null;
+  createdAt: string;
+  lead: { id: string; leadNo: string; name: string; phone: string; email: string | null; location: string | null; stage: LeadStage; channelPartnerId: string | null };
+  floors: { name: string; areaSqft: string }[];
+  tiers: QuoteTierLine[];
+  extras: QuoteExtra[];
+  stages: PaymentStage[];
+  versions: { id: string; version: number; status: DocStatus; outcome: QuoteOutcome | null; quoteDate: string; createdAt: string }[];
+  superseded: boolean;
+  newerVersionId: string | null;
+  booking: { id: string; bookingNo: string; stage: BookingStage } | null;
+  attachments: Attachment[];
+  history: HistoryStep[];
+}
+
+export interface UnitRow {
+  id: string;
+  projectId: string;
+  projectCode: string;
+  projectName: string;
+  unitNo: string;
+  unitType: string;
+  block: string | null;
+  floor: string | null;
+  areaSqft: string;
+  carpetAreaSqft: string | null;
+  ratePaise: number;
+  otherChargesPaise: number;
+  facing: string | null;
+  notes: string | null;
+  status: UnitStatus;
+  bookingId: string | null;
+  bookingNo: string | null;
+  holdUntil: string | null;
+  buyerName: string | null;
+  agreementValuePaise: number | null;
+  listPricePaise: number;
+}
+
+export interface BookingRow {
+  id: string;
+  bookingNo: string;
+  kind: SalePath;
+  stage: BookingStage;
+  projectId: string;
+  projectCode: string;
+  projectName: string;
+  unitId: string | null;
+  unitNo: string | null;
+  unitType: string | null;
+  tier: QuoteTier | null;
+  clientPartyId: string;
+  clientName: string;
+  clientPhone: string | null;
+  channelPartnerName: string | null;
+  bookingDate: string;
+  holdUntil: string | null;
+  agreementDate: string | null;
+  agreementValuePaise: number;
+  gstBps: number;
+  registeredOn: string | null;
+  demandedPaise: number;
+  receivedPaise: number;
+  createdAt: string;
+}
+
+export interface BookingStageRow {
+  id: string;
+  lineNo: number;
+  name: string;
+  bps: number;
+  amountPaise: number;
+  gstPaise: number;
+  dueDate: string | null;
+  demandedAt: string | null;
+  invoiceId: string | null;
+  invoiceNo: string | null;
+  invoiceStatus: DocStatus | null;
+  invoiceDate: string | null;
+  invoiceTotalPaise: number | null;
+  state: 'pending' | 'demanded' | 'invoiced';
+}
+
+export interface BookingReceipt {
+  id: string;
+  kind: BookingReceiptKind;
+  amountPaise: number;
+  voucherId: string;
+  voucherNo: string | null;
+  voucherStatus: DocStatus;
+  voucherType: string;
+  date: string;
+  narration: string;
+  createdAt: string;
+}
+
+export interface Commission {
+  id: string;
+  bookingId: string;
+  bookingNo: string;
+  bookingStage: BookingStage;
+  projectId?: string;
+  projectCode: string;
+  unitNo: string | null;
+  clientName: string;
+  channelPartnerId?: string;
+  partnerName?: string;
+  partnerKyc?: DocStatus;
+  basePaise: number;
+  bps: number;
+  amountPaise: number;
+  tdsBps?: number;
+  tdsPaise: number;
+  netPaise: number;
+  status: CommissionStatus;
+  entryNo: string | null;
+  journalEntryId?: string | null;
+  approvedAt: string | null;
+  voucherId: string | null;
+  voucherNo?: string | null;
+  voucherStatus?: DocStatus | null;
+  createdAt: string;
+}
+
+export interface BookingDetail {
+  id: string;
+  bookingNo: string;
+  kind: SalePath;
+  projectId: string;
+  unitId: string | null;
+  clientPartyId: string;
+  leadId: string | null;
+  quotationId: string | null;
+  tier: QuoteTier | null;
+  channelPartnerId: string | null;
+  stage: BookingStage;
+  bookingDate: string;
+  holdUntil: string | null;
+  agreementDate: string | null;
+  agreementRevision?: number;
+  signedAgreement?: SignedAgreementEvidence | null;
+  agreementValuePaise: number;
+  gstBps: number;
+  tokenAmountPaise: number | null;
+  registeredOn: string | null;
+  notes: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdAt: string;
+  client: { id: string; name: string; phone: string | null; address: string | null; gstin: string | null; pan: string | null; stateCode: string | null };
+  project: { id: string; code: string; name: string; type: string; siteAddress: string; stateCode: string };
+  unit: (Omit<UnitRow, 'projectCode' | 'projectName' | 'bookingNo' | 'holdUntil' | 'buyerName' | 'agreementValuePaise'>) | null;
+  lead: { id: string; leadNo: string; name: string } | null;
+  quotation: { id: string; docNo: string | null; version: number; builtUpSqft: string } | null;
+  channelPartner: { id: string; name: string; firmName: string | null; phone: string } | null;
+  stages: BookingStageRow[];
+  receipts: BookingReceipt[];
+  commission: (Omit<Commission, 'bookingNo' | 'bookingStage' | 'projectCode' | 'unitNo' | 'clientName'> & { tdsBps: number }) | null;
+  money: {
+    agreementValuePaise: number;
+    gstPaise: number;
+    contractTotalPaise: number;
+    demandedPaise: number;
+    receivedPaise: number;
+    advanceHeldPaise: number;
+    adjustedPaise: number;
+    outstandingPaise: number;
+    collectedPaise: number;
+  };
+}
+
+export interface PartnerRow {
+  id: string;
+  name: string;
+  firmName: string | null;
+  phone: string;
+  email: string | null;
+  reraNo: string | null;
+  commissionBps: number | null;
+  active: boolean;
+  status: DocStatus;
+  kycVerifiedAt: string | null;
+  leadCount: number;
+  bookingCount: number;
+  accruedPaise: number;
+  eligiblePaise: number;
+  payablePaise: number;
+  paidPaise: number;
+}
+
+export interface PartnerBank {
+  accountName?: string | null;
+  accountNo?: string | null;
+  ifsc?: string | null;
+  bankName?: string | null;
+}
+
+export interface PartnerDetail extends Omit<PartnerRow, 'leadCount' | 'bookingCount' | 'accruedPaise' | 'eligiblePaise' | 'payablePaise' | 'paidPaise'> {
+  pan: string | null;
+  gstin: string | null;
+  address: string | null;
+  bank: PartnerBank | null;
+  kycVerifiedByName: string | null;
+  defaultCommissionBps: number;
+  createdBy: string;
+  createdAt: string;
+  leads: { id: string; leadNo: string; name: string; stage: LeadStage; createdAt: string }[];
+  commissions: Commission[];
+  attachments: Attachment[];
+  history: HistoryStep[];
+}
+
+export interface AgingRow extends Record<AgingBucket, number> {
+  partyId: string;
+  name: string;
+  phone: string | null;
+  totalPaise: number;
+  unappliedPaise: number;
+  oldestDate: string | null;
+  advancePaise: number;
+  bookingNos: string[];
+}
+
+export interface Receivables {
+  asOf: string;
+  clients: AgingRow[];
+  totals: Record<AgingBucket, number> & { totalPaise: number; unappliedPaise: number; advancePaise: number };
+}
+
+export interface SalesSummary {
+  asOf: string;
+  leads: { byStage: Record<LeadStage, number>; open: number; total: number };
+  followUps: { overdue: number; dueToday: number };
+  quotes: { awaitingApproval: number; sentOpen: number; sentOpenValuePaise: number; won: number; wonValuePaise: number };
+  conversionBps: number | null;
+  bookings: { thisMonth: number; thisMonthValuePaise: number; preBookings: number; expiredHolds: number };
+  units: Record<UnitStatus, number>;
+  receivables: Receivables['totals'];
+  commission: { accruedPaise: number; eligiblePaise: number; payablePaise: number; paidPaise: number };
+}
+
+/** How a quotation reads to people: its workflow status, then what happened once approved. */
+export type QuoteDisplayStatus = 'draft' | 'submitted' | 'approved' | 'sent' | 'accepted' | 'declined' | 'superseded' | 'expired' | 'cancelled' | 'rejected';
+
+export function quoteDisplayStatus(q: Pick<QuoteRow, 'status' | 'outcome' | 'sentAt' | 'validUntil'>, today: string): QuoteDisplayStatus {
+  if (q.status === 'cancelled') return 'cancelled';
+  if (q.status !== 'posted') return q.status === 'verified' ? 'submitted' : (q.status as 'draft' | 'submitted');
+  if (q.outcome) return q.outcome;
+  if (q.validUntil < today) return 'expired';
+  return q.sentAt ? 'sent' : 'approved';
+}
+
+/** "1,850.5 sq ft" from a "1850.500" area. */
+export const sqft = (area: string | number | null | undefined) =>
+  area == null || area === '' ? '—' : `${Number(area).toLocaleString('en-IN', { maximumFractionDigits: 3 })} sq ft`;
+
+/** "₹1,550" per sq ft from paise. */
+export const perSqft = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}/sq ft`;
+
+/** ₹ in lakh or crore, for compact KPIs: 35320650 paise → "₹3.53 L". */
+export function compactINR(paise: number): string {
+  const rupees = paise / 100;
+  if (Math.abs(rupees) >= 1e7) return `₹${(rupees / 1e7).toLocaleString('en-IN', { maximumFractionDigits: 2 })} Cr`;
+  if (Math.abs(rupees) >= 1e5) return `₹${(rupees / 1e5).toLocaleString('en-IN', { maximumFractionDigits: 2 })} L`;
+  return `₹${rupees.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+}

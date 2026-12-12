@@ -1,0 +1,330 @@
+import { z } from "zod";
+import { MAX_LINE_PAISE, purchaseBillAmounts, type DocAmounts } from "./bills";
+import { dateSchema } from "./accounting";
+
+/** Document prefixes of the procurement series (gapless per FY, like the ledger's). */
+export const INDENT_PREFIX = "IND";
+export const PURCHASE_ORDER_PREFIX = "PO";
+export const GRN_PREFIX = "GRN";
+/** Journal entries for site stock (GRN receipts and issues to work). */
+export const STOCK_ENTRY_PREFIX = "ST";
+
+export const ITEM_CATEGORIES = ["material", "tool", "machinery", "consumable"] as const;
+export type ItemCategory = (typeof ITEM_CATEGORIES)[number];
+
+export const VERIFICATION_STATUSES = ["unverified", "verified", "rejected"] as const;
+export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
+export const VERIFICATION_OUTCOMES = ["verified", "rejected"] as const;
+
+export const STOCK_MOVEMENT_TYPES = ["GRN_IN", "ISSUE", "WASTAGE", "TRANSFER_IN", "TRANSFER_OUT", "ADJUSTMENT"] as const;
+export type StockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
+
+/** A purchase order's receiving state once issued (status `posted`). */
+export const PO_RECEIPT_STATUSES = ["open", "partial", "received", "short_closed"] as const;
+export type PoReceiptStatus = (typeof PO_RECEIPT_STATUSES)[number];
+
+/** Chart codes the procurement postings use. */
+export const SITE_STOCK_ACCOUNT = "1195";
+export const GOODS_RECEIVED_NOT_BILLED_ACCOUNT = "2170";
+export const MATERIALS_ACCOUNT = "5100";
+
+// --- quantities --------------------------------------------------------------------------------
+
+const QTY_RE = /^(-?)(\d{1,11})(?:\.(\d{1,3}))?$/;
+
+/** "12.5" → 12500n (thousandths of a unit); signed. Throws on anything else. */
+export function qtyToMilli(qty: string): bigint {
+  const m = QTY_RE.exec(qty.trim());
+  if (!m) throw new RangeError(`invalid quantity: "${qty}"`);
+  const v = BigInt(m[2]!) * 1000n + BigInt((m[3] ?? "").padEnd(3, "0"));
+  return m[1] ? -v : v;
+}
+
+/** 12500n → "12.500" (always 3 decimals, as numeric(14,3) stores it). */
+export function milliToQty(milli: bigint): string {
+  const neg = milli < 0n;
+  const abs = neg ? -milli : milli;
+  return `${neg && abs !== 0n ? "-" : ""}${abs / 1000n}.${String(abs % 1000n).padStart(3, "0")}`;
+}
+
+/** qty (thousandths) × rate, in paise, rounded half away from zero. */
+export function qtyValuePaise(milli: bigint, ratePaise: number): number {
+  const n = milli * BigInt(ratePaise);
+  const neg = n < 0n;
+  const abs = neg ? -n : n;
+  const v = Number((2n * abs + 1000n) / 2000n);
+  return neg ? -v : v;
+}
+
+/** "12.500" → "12.5", "10.000" → "10". */
+export function trimQty(qty: string): string {
+  return qty.includes(".") ? qty.replace(/\.?0+$/, "") : qty;
+}
+
+/** Quantity above zero as a decimal string with up to 3 decimals; plain numbers are accepted. */
+export const positiveQtySchema = z.preprocess(
+  (v) => (typeof v === "number" && Number.isFinite(v) ? String(v) : v),
+  z
+    .string()
+    .trim()
+    .regex(/^\d{1,11}(\.\d{1,3})?$/, "Quantity must be a number with up to 3 decimals")
+    .refine((q) => Number(q) > 0, "Quantity must be above zero"),
+);
+
+/** Quantity of zero or more. */
+export const nonNegativeQtySchema = z.preprocess(
+  (v) => (typeof v === "number" && Number.isFinite(v) ? String(v) : v),
+  z.string().trim().regex(/^\d{1,11}(\.\d{1,3})?$/, "Quantity must be a number with up to 3 decimals"),
+);
+
+const uuid = z.string().uuid();
+const text = (max: number) => z.string().trim().min(1).max(max);
+const bps = z.number().int().min(0).max(10000);
+const hsnSac = z.string().trim().regex(/^[0-9]{4,8}$/, "HSN/SAC must be 4 to 8 digits");
+
+// --- item master ---------------------------------------------------------------------------------
+
+const itemFields = {
+  /** Short code, e.g. "CEM-OPC53". Stored upper case. */
+  code: z.preprocess(
+    (v) => (typeof v === "string" ? v.trim().toUpperCase() : v),
+    z.string().regex(/^[A-Z0-9][A-Z0-9-]{0,29}$/, "Code: letters, digits and dashes, up to 30"),
+  ),
+  name: text(150),
+  category: z.enum(ITEM_CATEGORIES),
+  /** Unit of measure, e.g. bag, kg, cft, brass, nos, sqft. */
+  uom: text(20),
+  hsnSac: hsnSac.nullish(),
+  /** GST rate in basis points; must be one of setting `gst.rates`. */
+  gstBps: bps,
+  /** Site stock at or under this level is flagged as low (per project). */
+  reorderLevel: nonNegativeQtySchema.nullish(),
+  active: z.boolean().optional(),
+};
+
+export const itemCreateSchema = z.object(itemFields).strict();
+export type ItemCreate = z.infer<typeof itemCreateSchema>;
+
+export const itemPatchSchema = z
+  .object(itemFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type ItemPatch = z.infer<typeof itemPatchSchema>;
+
+// --- vendor-item rates ---------------------------------------------------------------------------
+
+const vendorItemFields = {
+  vendorId: uuid,
+  itemId: uuid,
+  /** Agreed base rate per unit, before GST. */
+  ratePaise: z.number().int().min(1).max(MAX_LINE_PAISE),
+  gstBps: bps,
+  /** 1 = preferred vendor for the item. */
+  preferredRank: z.number().int().min(1).max(99),
+  validFrom: dateSchema,
+  active: z.boolean().optional(),
+};
+
+export const vendorItemCreateSchema = z.object(vendorItemFields).strict();
+export type VendorItemCreate = z.infer<typeof vendorItemCreateSchema>;
+
+export const vendorItemPatchSchema = z
+  .object({
+    ratePaise: vendorItemFields.ratePaise,
+    gstBps: vendorItemFields.gstBps,
+    preferredRank: vendorItemFields.preferredRank,
+    validFrom: vendorItemFields.validFrom,
+    active: z.boolean(),
+  })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type VendorItemPatch = z.infer<typeof vendorItemPatchSchema>;
+
+// --- vendor verification -------------------------------------------------------------------------
+
+/** A verification visit: the outcome, a note, and where the phone was (photos are attached to it). */
+export const vendorVerificationCreateSchema = z
+  .object({
+    outcome: z.enum(VERIFICATION_OUTCOMES),
+    note: text(500).nullish(),
+    lat: z.number().min(-90).max(90).nullish(),
+    lng: z.number().min(-180).max(180).nullish(),
+    accuracyM: z.number().min(0).max(100000).nullish(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if ((v.lat == null) !== (v.lng == null)) {
+      ctx.addIssue({ code: "custom", path: ["lat"], message: "Give latitude and longitude together" });
+    }
+    if (v.outcome === "rejected" && !v.note) {
+      ctx.addIssue({ code: "custom", path: ["note"], message: "Say why the vendor is rejected" });
+    }
+  });
+export type VendorVerificationCreate = z.infer<typeof vendorVerificationCreateSchema>;
+
+// --- indents -------------------------------------------------------------------------------------
+
+export const indentLineSchema = z
+  .object({ itemId: uuid, qty: positiveQtySchema, note: text(200).nullish() })
+  .strict();
+
+const indentFields = {
+  projectId: uuid,
+  requiredBy: dateSchema,
+  note: text(500).nullish(),
+  lines: z.array(indentLineSchema).min(1, "An indent needs at least one item").max(100),
+};
+
+export const indentCreateSchema = z.object(indentFields).strict();
+export type IndentCreate = z.infer<typeof indentCreateSchema>;
+
+export const indentPatchSchema = z
+  .object(indentFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type IndentPatch = z.infer<typeof indentPatchSchema>;
+
+// --- purchase orders -----------------------------------------------------------------------------
+
+export const poLineSchema = z
+  .object({
+    itemId: uuid,
+    /** Defaults to the item's name. */
+    description: text(300).nullish(),
+    qty: positiveQtySchema,
+    ratePaise: z.number().int().min(1).max(MAX_LINE_PAISE),
+    gstBps: bps,
+    /** The indent line this order line fills, if any. */
+    indentLineId: uuid.nullish(),
+  })
+  .strict();
+export type PoLine = z.infer<typeof poLineSchema>;
+
+const poFields = {
+  vendorId: uuid,
+  projectId: uuid,
+  poDate: dateSchema,
+  expectedDate: dateSchema.nullish(),
+  /** Delivery, payment and other terms printed on the order. */
+  terms: text(2000).nullish(),
+  notes: text(500).nullish(),
+  lines: z.array(poLineSchema).min(1, "An order needs at least one line").max(200),
+};
+
+export const poCreateSchema = z
+  .object(poFields)
+  .strict()
+  .refine((p) => !p.expectedDate || p.expectedDate >= p.poDate, { path: ["expectedDate"], message: "Expected date cannot be before the order date" });
+export type PoCreate = z.infer<typeof poCreateSchema>;
+
+export const poPatchSchema = z
+  .object(poFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type PoPatch = z.infer<typeof poPatchSchema>;
+
+export const poShortCloseSchema = z.object({ reason: text(500) }).strict();
+
+/**
+ * Line taxes and totals of a purchase order (rounded to the rupee, no TDS). Inter-state =
+ * the vendor's state differs from the place of supply, the project site's state (goods
+ * are delivered there).
+ */
+export function poAmounts(lines: ReadonlyArray<{ qty: string; ratePaise: number; gstBps: number }>, opts: { interState: boolean }): DocAmounts {
+  return purchaseBillAmounts(lines, { interState: opts.interState, tdsBps: 0 });
+}
+
+// --- GRN and issues ------------------------------------------------------------------------------
+
+export const grnLineSchema = z
+  .object({
+    poLineId: uuid,
+    /** Quantity that arrived, including any rejected. */
+    receivedQty: nonNegativeQtySchema,
+    /** Of what arrived, refused as short, damaged or below spec. */
+    rejectedQty: nonNegativeQtySchema.default("0"),
+    rejectReason: text(200).nullish(),
+  })
+  .strict()
+  .superRefine((l, ctx) => {
+    if (qtyToMilli(l.rejectedQty) > qtyToMilli(l.receivedQty)) {
+      ctx.addIssue({ code: "custom", path: ["rejectedQty"], message: "Rejected cannot be more than received" });
+    }
+    if (qtyToMilli(l.rejectedQty) > 0n && !l.rejectReason) {
+      ctx.addIssue({ code: "custom", path: ["rejectReason"], message: "Say why it was rejected" });
+    }
+  });
+export type GrnLine = z.infer<typeof grnLineSchema>;
+
+const grnFields = {
+  purchaseOrderId: uuid,
+  grnDate: dateSchema,
+  challanNo: text(50).nullish(),
+  vehicleNo: z.preprocess((v) => (typeof v === "string" ? v.trim().toUpperCase() : v), z.string().min(1).max(20)).nullish(),
+  notes: text(500).nullish(),
+  lines: z.array(grnLineSchema).min(1).max(200),
+};
+
+export const grnCreateSchema = z
+  .object(grnFields)
+  .strict()
+  .refine((g) => g.lines.some((l) => qtyToMilli(l.receivedQty) > 0n), { path: ["lines"], message: "Enter the quantity received of at least one item" });
+export type GrnCreate = z.infer<typeof grnCreateSchema>;
+
+export const grnPatchSchema = z
+  .object(grnFields)
+  .omit({ purchaseOrderId: true })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type GrnPatch = z.infer<typeof grnPatchSchema>;
+
+export const stockIssueSchema = z
+  .object({
+    projectId: uuid,
+    itemId: uuid,
+    date: dateSchema,
+    qty: positiveQtySchema,
+    note: text(300).nullish(),
+  })
+  .strict();
+export type StockIssue = z.infer<typeof stockIssueSchema>;
+
+// --- 3-way match ---------------------------------------------------------------------------------
+
+export const MATCH_STATUSES = ["matched", "qty_mismatch", "rate_mismatch"] as const;
+export type MatchStatus = (typeof MATCH_STATUSES)[number];
+
+/**
+ * One PO line against what was received and billed. Qty mismatch: billed so far (all live
+ * bills, this one included) is more than accepted at site by over `tolerancePct`. Rate
+ * mismatch: the bill's rate or GST rate differs from the order's by over `tolerancePct`
+ * (the GST rate must match exactly). Quantity is judged first.
+ */
+export function matchLine(l: {
+  receivedQty: string;
+  billedQty: string;
+  poRatePaise: number;
+  billRatePaise: number;
+  poGstBps: number;
+  billGstBps: number;
+  tolerancePct: number;
+}): { status: MatchStatus; qtyOk: boolean; rateOk: boolean } {
+  const tolBps = BigInt(Math.round(l.tolerancePct * 100));
+  const received = qtyToMilli(l.receivedQty);
+  const billed = qtyToMilli(l.billedQty);
+  const qtyOk = billed * 10000n <= received * (10000n + tolBps);
+  const diff = BigInt(Math.abs(l.billRatePaise - l.poRatePaise));
+  const rateOk = diff * 10000n <= BigInt(l.poRatePaise) * tolBps && l.poGstBps === l.billGstBps;
+  return { status: !qtyOk ? "qty_mismatch" : !rateOk ? "rate_mismatch" : "matched", qtyOk, rateOk };
+}
+
+/** Whether accepting `acceptedMilli` more keeps a line within ordered × (1 + tolerance). */
+export function withinOrder(orderedMilli: bigint, alreadyMilli: bigint, acceptedMilli: bigint, tolerancePct: number): boolean {
+  const tolBps = BigInt(Math.round(tolerancePct * 100));
+  return (alreadyMilli + acceptedMilli) * 10000n <= orderedMilli * (10000n + tolBps);
+}

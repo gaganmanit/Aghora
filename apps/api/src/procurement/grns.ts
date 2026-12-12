@@ -1,0 +1,499 @@
+import type { FastifyInstance } from 'fastify';
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  dateSchema,
+  fyOf,
+  GOODS_RECEIVED_NOT_BILLED_ACCOUNT,
+  GRN_PREFIX,
+  grnCreateSchema,
+  grnPatchSchema,
+  milliToQty,
+  qtyToMilli,
+  qtyValuePaise,
+  SITE_STOCK_ACCOUNT,
+  STOCK_ENTRY_PREFIX,
+  trimQty,
+  withinOrder,
+  type GrnCreate,
+  type GrnPatch,
+} from '@aghora/shared';
+import { systemAccount } from '../accounting/accounts.js';
+import { nextNumber } from '../accounting/numbering.js';
+import { postEntry, reverseEntry, type Actor } from '../accounting/posting.js';
+import {
+  assertCanRead,
+  attachmentsOf,
+  docNotFound,
+  getDocType,
+  historyOf,
+  registerDocType,
+  transition,
+  withPeople,
+  type WorkflowDoc,
+} from '../approvals/workflow.js';
+import { writeAudit } from '../audit/audit.js';
+import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { approvalActions } from '../db/schema/documents.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { grnLines, grns, items, purchaseOrderLines, purchaseOrders, stockMovements } from '../db/schema/procurement.js';
+import { DomainError } from '../errors.js';
+import { getSetting } from '../masters/settings.js';
+import { actorAndAudit, qtyOut, type AuditInfo } from './common.js';
+import { lockStock } from './stock.js';
+import { billedByLine, receiptStatusOf } from './purchase-orders.js';
+import { reverseMovements } from '../inventory/common.js';
+
+const DOC_TYPE = 'grn';
+const idParams = z.object({ id: z.string().uuid() });
+const listQuery = z.object({
+  status: z.enum(['draft', 'posted']).optional(),
+  projectId: z.string().uuid().optional(),
+  purchaseOrderId: z.string().uuid().optional(),
+});
+
+const cancelBody = z.object({ reason: z.string().trim().min(1, 'Give a reason').max(500), date: dateSchema.optional() }).strict();
+
+const notOpen = () => new DomainError('PO_NOT_OPEN', 409, 'Goods can be received only against an issued order that is still open');
+
+/** The order a GRN is against: issued (posted) and still awaiting delivery. */
+async function openOrder(db: DbOrTx, poId: string, lock = false) {
+  const q = db.select().from(purchaseOrders).where(eq(purchaseOrders.id, poId));
+  const [po] = lock ? await q.for('update') : await q;
+  if (!po) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown purchase order');
+  if (po.status !== 'posted' || (po.receiptStatus !== 'open' && po.receiptStatus !== 'partial')) throw notOpen();
+  return po;
+}
+
+/** Checks the lines against the order: each a line of it, once; dated on or after the order. */
+async function checkGrn(db: DbOrTx, input: GrnCreate, user: AuthUser) {
+  const po = await openOrder(db, input.purchaseOrderId);
+  assertProjectAccess(user, po.projectId);
+  if (input.grnDate < po.poDate) throw new DomainError('BAD_DATE', 422, 'A delivery cannot be dated before its order');
+  const poLines = await db.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po.id));
+  const byId = new Map(poLines.map((l) => [l.id, l]));
+  const seen = new Set<string>();
+  input.lines.forEach((l, i) => {
+    if (!byId.has(l.poLineId)) throw new DomainError('BAD_PO_LINE', 422, `Line ${i + 1} is not on this order`);
+    if (seen.has(l.poLineId)) throw new DomainError('BAD_PO_LINE', 422, `Line ${i + 1}: each order line can appear once`);
+    seen.add(l.poLineId);
+  });
+  return { po, byId };
+}
+
+async function writeLines(tx: Tx, grnId: string, input: GrnCreate, byId: Map<string, { itemId: string }>) {
+  await tx.delete(grnLines).where(eq(grnLines.grnId, grnId));
+  await tx.insert(grnLines).values(
+    input.lines.map((l, i) => ({
+      grnId,
+      lineNo: i + 1,
+      poLineId: l.poLineId,
+      itemId: byId.get(l.poLineId)!.itemId,
+      receivedQty: l.receivedQty,
+      rejectedQty: l.rejectedQty,
+      rejectReason: l.rejectReason ?? null,
+    })),
+  );
+}
+
+/** A GRN with its lines (ordered, received before it, now) and photos. */
+export async function getGrn(db: DbOrTx, id: string) {
+  const [h] = await db
+    .select({
+      id: grns.id,
+      docNo: grns.docNo,
+      purchaseOrderId: grns.purchaseOrderId,
+      poNo: purchaseOrders.docNo,
+      projectId: grns.projectId,
+      projectCode: projects.code,
+      projectName: projects.name,
+      vendorId: grns.vendorId,
+      vendorName: parties.name,
+      grnDate: grns.grnDate,
+      challanNo: grns.challanNo,
+      vehicleNo: grns.vehicleNo,
+      notes: grns.notes,
+      acceptedValuePaise: grns.acceptedValuePaise,
+      status: grns.status,
+      journalEntryId: grns.journalEntryId,
+      postedAt: grns.postedAt,
+      createdBy: grns.createdBy,
+      createdAt: grns.createdAt,
+      updatedAt: grns.updatedAt,
+    })
+    .from(grns)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, grns.purchaseOrderId))
+    .innerJoin(projects, eq(projects.id, grns.projectId))
+    .innerJoin(parties, eq(parties.id, grns.vendorId))
+    .where(eq(grns.id, id));
+  if (!h) throw docNotFound();
+  const rows = await db
+    .select({
+      lineNo: grnLines.lineNo,
+      poLineId: grnLines.poLineId,
+      itemId: grnLines.itemId,
+      itemCode: items.code,
+      description: purchaseOrderLines.description,
+      unit: purchaseOrderLines.unit,
+      orderedQty: purchaseOrderLines.qty,
+      poReceivedQty: purchaseOrderLines.receivedQty,
+      ratePaise: purchaseOrderLines.ratePaise,
+      receivedQty: grnLines.receivedQty,
+      rejectedQty: grnLines.rejectedQty,
+      rejectReason: grnLines.rejectReason,
+    })
+    .from(grnLines)
+    .innerJoin(purchaseOrderLines, eq(purchaseOrderLines.id, grnLines.poLineId))
+    .innerJoin(items, eq(items.id, grnLines.itemId))
+    .where(eq(grnLines.grnId, id))
+    .orderBy(asc(grnLines.lineNo));
+  const lines = rows.map((r) => {
+    const accepted = qtyToMilli(r.receivedQty) - qtyToMilli(r.rejectedQty);
+    // Accepted before this GRN: the order line's running total, less this GRN once it is posted.
+    const before = qtyToMilli(r.poReceivedQty) - (h.status === 'posted' ? accepted : 0n);
+    return {
+      ...r,
+      orderedQty: qtyOut(r.orderedQty)!,
+      poReceivedQty: undefined,
+      previouslyAcceptedQty: milliToQty(before),
+      receivedQty: qtyOut(r.receivedQty)!,
+      rejectedQty: qtyOut(r.rejectedQty)!,
+      acceptedQty: milliToQty(accepted),
+      valuePaise: qtyValuePaise(accepted, r.ratePaise),
+    };
+  });
+  return { ...h, lines, attachments: await attachmentsOf(db, DOC_TYPE, id), history: await historyOf(db, DOC_TYPE, id) };
+}
+export type GrnDetail = Awaited<ReturnType<typeof getGrn>>;
+
+export async function listGrns(db: DbOrTx, f: { status?: 'draft' | 'posted'; projectId?: string; purchaseOrderId?: string; projectIds?: string[] }) {
+  if (f.projectIds?.length === 0) return [];
+  const conds: Array<SQL | undefined> = [
+    f.status ? eq(grns.status, f.status) : inArray(grns.status, ['draft', 'posted']),
+    f.projectId ? eq(grns.projectId, f.projectId) : undefined,
+    f.purchaseOrderId ? eq(grns.purchaseOrderId, f.purchaseOrderId) : undefined,
+    f.projectIds ? inArray(grns.projectId, f.projectIds) : undefined,
+  ];
+  return db
+    .select({
+      id: grns.id,
+      docNo: grns.docNo,
+      purchaseOrderId: grns.purchaseOrderId,
+      poNo: purchaseOrders.docNo,
+      projectId: grns.projectId,
+      projectCode: projects.code,
+      vendorId: grns.vendorId,
+      vendorName: parties.name,
+      grnDate: grns.grnDate,
+      challanNo: grns.challanNo,
+      vehicleNo: grns.vehicleNo,
+      acceptedValuePaise: grns.acceptedValuePaise,
+      status: grns.status,
+      createdBy: grns.createdBy,
+      createdAt: grns.createdAt,
+      itemsSummary: sql<string>`(select string_agg(i.name, ', ' order by l.line_no) from ${grnLines} l join ${items} i on i.id = l.item_id where l.grn_id = ${grns.id} and l.received_qty > 0)`,
+      hasRejection: sql<boolean>`exists (select 1 from ${grnLines} l where l.grn_id = ${grns.id} and l.rejected_qty > 0)`,
+    })
+    .from(grns)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, grns.purchaseOrderId))
+    .innerJoin(projects, eq(projects.id, grns.projectId))
+    .innerJoin(parties, eq(parties.id, grns.vendorId))
+    .where(and(...conds))
+    .orderBy(desc(grns.grnDate), desc(grns.createdAt));
+}
+
+export async function createGrn(tx: Tx, input: GrnCreate, user: AuthUser, audit: AuditInfo = {}) {
+  const { po, byId } = await checkGrn(tx, input, user);
+  const [row] = await tx
+    .insert(grns)
+    .values({
+      purchaseOrderId: po.id,
+      projectId: po.projectId,
+      vendorId: po.vendorId,
+      grnDate: input.grnDate,
+      challanNo: input.challanNo ?? null,
+      vehicleNo: input.vehicleNo ?? null,
+      notes: input.notes ?? null,
+      createdBy: user.id,
+    })
+    .returning({ id: grns.id });
+  await writeLines(tx, row!.id, input, byId);
+  const after = await getGrn(tx, row!.id);
+  await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'grns', entityId: row!.id, after });
+  return after;
+}
+
+export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthUser, audit: AuditInfo = {}) {
+  const [locked] = await tx.select().from(grns).where(eq(grns.id, id)).for('update');
+  if (!locked) throw docNotFound();
+  if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} delivery cannot be edited`);
+  if (locked.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft delivery');
+  const before = await getGrn(tx, id);
+  const merged = grnCreateSchema.parse({
+    purchaseOrderId: before.purchaseOrderId,
+    grnDate: before.grnDate,
+    challanNo: before.challanNo,
+    vehicleNo: before.vehicleNo,
+    notes: before.notes,
+    lines: before.lines.map((l) => ({ poLineId: l.poLineId, receivedQty: l.receivedQty, rejectedQty: l.rejectedQty, rejectReason: l.rejectReason })),
+    ...patch,
+  });
+  const { byId } = await checkGrn(tx, merged, user);
+  await tx
+    .update(grns)
+    .set({ grnDate: merged.grnDate, challanNo: merged.challanNo ?? null, vehicleNo: merged.vehicleNo ?? null, notes: merged.notes ?? null, updatedAt: new Date() })
+    .where(eq(grns.id, id));
+  await writeLines(tx, id, merged, byId);
+  const after = await getGrn(tx, id);
+  await writeAudit(tx, { actor: user, ...audit, action: 'update', entity: 'grns', entityId: id, before, after });
+  return after;
+}
+
+/**
+ * Posts a draft GRN (its creator, or anyone with grn.create on the project): per line the
+ * accepted quantity (received − rejected) must keep the order line within ordered × (1 +
+ * setting `grn.over_receipt_tolerance_pct`) (OVER_RECEIPT); the order's received quantities
+ * and receiving state are updated; accepted goods enter site stock at the PO rate (GRN_IN);
+ * and an ST journal entry takes their value into 1195 Site Stock against 2170 Goods Received
+ * Not Billed (both for the project; the vendor on the credit). The GRN takes the next GRN
+ * number of its date's FY. Not a maker-checker document: the audit row records who posted it.
+ */
+export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: AuditInfo = {}) {
+  const [g] = await tx.select().from(grns).where(eq(grns.id, id)).for('update');
+  if (!g) throw docNotFound();
+  assertProjectAccess(user, g.projectId);
+  if (g.status !== 'draft') throw new DomainError('INVALID_TRANSITION', 409, `This delivery is already ${g.status === 'posted' ? 'posted' : 'discarded'}`);
+  const po = await openOrder(tx, g.purchaseOrderId, true);
+  const tolerance = await getSetting<number>(tx, 'grn.over_receipt_tolerance_pct');
+  const lines = await tx.select().from(grnLines).where(eq(grnLines.grnId, id)).orderBy(asc(grnLines.lineNo));
+  const poLines = await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po.id)).for('update');
+  const poLineById = new Map(poLines.map((l) => [l.id, l]));
+  const itemNames = new Map(
+    (await tx.select({ id: items.id, name: items.name, uom: items.uom }).from(items).where(inArray(items.id, poLines.map((l) => l.itemId)))).map((i) => [i.id, i]),
+  );
+  if (!lines.some((l) => qtyToMilli(l.receivedQty) > 0n)) {
+    throw new DomainError('NOTHING_RECEIVED', 422, 'Enter the quantity received of at least one item');
+  }
+
+  const newReceived = new Map<string, { received: bigint; rejected: bigint }>();
+  let total = 0;
+  const movements: Array<{ itemId: string; accepted: bigint; ratePaise: number; value: number }> = [];
+  for (const l of lines) {
+    const pl = poLineById.get(l.poLineId)!;
+    const accepted = qtyToMilli(l.receivedQty) - qtyToMilli(l.rejectedQty);
+    const ordered = qtyToMilli(pl.qty);
+    const already = qtyToMilli(pl.receivedQty);
+    if (!withinOrder(ordered, already, accepted, tolerance)) {
+      const item = itemNames.get(pl.itemId)!;
+      const room = (ordered * BigInt(10000 + Math.round(tolerance * 100))) / 10000n - already;
+      throw new DomainError(
+        'OVER_RECEIPT',
+        422,
+        `${item.name}: ${trimQty(milliToQty(accepted))} ${item.uom} accepted is more than the order allows (${trimQty(milliToQty(room > 0n ? room : 0n))} ${item.uom} left, with ${tolerance}% tolerance)`,
+      );
+    }
+    newReceived.set(pl.id, { received: already + accepted, rejected: qtyToMilli(pl.rejectedQty) + qtyToMilli(l.rejectedQty) });
+    if (accepted > 0n) {
+      const value = qtyValuePaise(accepted, pl.ratePaise);
+      total += value;
+      movements.push({ itemId: pl.itemId, accepted, ratePaise: pl.ratePaise, value });
+    }
+  }
+
+  for (const [lineId, q] of newReceived) {
+    await tx.update(purchaseOrderLines).set({ receivedQty: milliToQty(q.received), rejectedQty: milliToQty(q.rejected) }).where(eq(purchaseOrderLines.id, lineId));
+  }
+  const receiptStatus = receiptStatusOf(
+    poLines.map((l) => ({ qty: l.qty, receivedQty: newReceived.has(l.id) ? milliToQty(newReceived.get(l.id)!.received) : l.receivedQty })),
+  );
+  await tx.update(purchaseOrders).set({ receiptStatus, updatedAt: new Date() }).where(eq(purchaseOrders.id, po.id));
+
+  const actor: Actor = { id: user.id, role: user.role };
+  const docNo = await nextNumber(tx, GRN_PREFIX, fyOf(g.grnDate));
+  let entryId: string | null = null;
+  if (total > 0) {
+    const [vendor] = await tx.select({ name: parties.name }).from(parties).where(eq(parties.id, g.vendorId));
+    const posted = await postEntry(
+      tx,
+      {
+        date: g.grnDate,
+        narration: `${docNo}: goods received from ${vendor!.name} against ${po.docNo}`,
+        sourceType: 'grn',
+        sourceId: g.id,
+        prefix: STOCK_ENTRY_PREFIX,
+        lines: [
+          { accountId: (await systemAccount(tx, SITE_STOCK_ACCOUNT)).id, projectId: g.projectId, debitPaise: total },
+          { accountId: (await systemAccount(tx, GOODS_RECEIVED_NOT_BILLED_ACCOUNT)).id, projectId: g.projectId, partyId: g.vendorId, creditPaise: total },
+        ],
+      },
+      actor,
+    );
+    entryId = posted.entryId;
+  }
+  for (const m of movements) {
+    await lockStock(tx, g.projectId, m.itemId);
+    await tx.insert(stockMovements).values({
+      projectId: g.projectId,
+      itemId: m.itemId,
+      date: g.grnDate,
+      type: 'GRN_IN',
+      qty: milliToQty(m.accepted),
+      unitCostPaise: m.ratePaise,
+      valuePaise: m.value,
+      sourceType: 'grn',
+      sourceId: g.id,
+      sourceNo: docNo,
+      journalEntryId: entryId,
+      createdBy: user.id,
+    });
+  }
+  const now = new Date();
+  await tx.update(grns).set({ status: 'posted', docNo, acceptedValuePaise: total, journalEntryId: entryId, postedAt: now, updatedAt: now }).where(eq(grns.id, id));
+  await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'submit', fromStatus: 'draft', toStatus: 'posted', actorId: user.id, comment: null });
+  await writeAudit(tx, {
+    actor,
+    ...audit,
+    action: 'post',
+    entity: 'grns',
+    entityId: id,
+    before: { status: 'draft' },
+    after: { status: 'posted', docNo, acceptedValuePaise: total, journalEntryId: entryId, purchaseOrderReceiptStatus: receiptStatus },
+  });
+}
+
+/**
+ * Undoes a posted GRN (the owner, through the workflow's cancel, with a reason): refused while
+ * live bills on the order have billed more of a line than would remain received
+ * (GRN_BILLED: cancel or correct the bill first) or once the goods have been issued or moved
+ * (STOCK_ALREADY_USED); otherwise the ST entry is reversed, the stock-in is written back
+ * negated, and the order's received and rejected quantities and receiving state are rolled
+ * back (a short-closed order stays closed). The GRN keeps its number.
+ */
+async function cancelGrn(tx: Tx, id: string, actor: Actor, reason: string, date: string) {
+  const [g] = await tx.select().from(grns).where(eq(grns.id, id));
+  if (!g) throw docNotFound();
+  const [po] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, g.purchaseOrderId)).for('update');
+  const poLines = await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po!.id)).for('update');
+  const lines = await tx.select().from(grnLines).where(eq(grnLines.grnId, id));
+  const billed = await billedByLine(tx, lines.map((l) => l.poLineId));
+  const back = new Map<string, { received: bigint; rejected: bigint }>();
+  for (const l of lines) {
+    const pl = poLines.find((p) => p.id === l.poLineId)!;
+    const received = qtyToMilli(pl.receivedQty) - (qtyToMilli(l.receivedQty) - qtyToMilli(l.rejectedQty));
+    const rejected = qtyToMilli(pl.rejectedQty) - qtyToMilli(l.rejectedQty);
+    const billedQty = qtyToMilli(billed.get(pl.id) ?? '0');
+    if (billedQty > received) {
+      throw new DomainError(
+        'GRN_BILLED',
+        409,
+        `${pl.description}: ${trimQty(milliToQty(billedQty))} ${pl.unit} is already billed on this order, more than would remain received (${trimQty(milliToQty(received))}). Cancel or correct the bill first.`,
+      );
+    }
+    back.set(pl.id, { received, rejected });
+  }
+  let reversalId: string | null = null;
+  if (g.journalEntryId) reversalId = (await reverseEntry(tx, g.journalEntryId, { date, reason: `${g.docNo} cancelled: ${reason}` }, actor)).entryId;
+  await reverseMovements(tx, 'grn', id, date, actor, reversalId);
+  for (const [lineId, q] of back) {
+    await tx.update(purchaseOrderLines).set({ receivedQty: milliToQty(q.received), rejectedQty: milliToQty(q.rejected) }).where(eq(purchaseOrderLines.id, lineId));
+  }
+  if (po!.receiptStatus !== 'short_closed') {
+    const receiptStatus = receiptStatusOf(poLines.map((l) => ({ qty: l.qty, receivedQty: back.has(l.id) ? milliToQty(back.get(l.id)!.received) : l.receivedQty })));
+    await tx.update(purchaseOrders).set({ receiptStatus, updatedAt: new Date() }).where(eq(purchaseOrders.id, po!.id));
+  }
+}
+
+type GrnDoc = WorkflowDoc;
+const docColumns = { id: grns.id, status: grns.status, date: grns.grnDate, projectId: grns.projectId, createdBy: grns.createdBy, journalEntryId: grns.journalEntryId };
+
+registerDocType<GrnDoc>(DOC_TYPE, {
+  table: grns as never,
+  async load(db, id) {
+    const [r] = await db.select(docColumns).from(grns).where(eq(grns.id, id));
+    return r ?? null;
+  },
+  async loadForUpdate(tx, id) {
+    const [r] = await tx.select(docColumns).from(grns).where(eq(grns.id, id)).for('update');
+    return r ?? null;
+  },
+  async post() {
+    throw new Error('GRNs are posted by submitGrn');
+  },
+  async cancel(tx, doc, actor, reason, date) {
+    await cancelGrn(tx, doc.id, actor, reason, date);
+  },
+  canRead: () => true,
+  async listByStatus() {
+    return [];
+  },
+});
+
+const MONEY = ['acceptedValuePaise', 'valuePaise', 'ratePaise'];
+const strip = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([k]) => !MONEY.includes(k)));
+function withoutMoney(g: GrnDetail) {
+  return { ...strip(g), lines: g.lines.map(strip) };
+}
+
+/** Deliveries at site (GRNs): grn.create records on the user's projects; everyone with project access reads. */
+export async function grnRoutes(app: FastifyInstance): Promise<void> {
+  const writers = [app.authenticate, requirePermission('grn.create')];
+  const view = async (user: AuthUser, g: GrnDetail) => (user.role === 'supervisor' ? withoutMoney(g) : withPeople(app.db, g));
+
+  app.get('/api/grns', { preHandler: app.authenticate }, async (req) => {
+    const q = listQuery.parse(req.query);
+    const sup = req.user.role === 'supervisor';
+    const rows = await listGrns(app.db, { ...q, projectIds: sup ? req.user.projectIds : undefined });
+    return sup ? rows.map(strip) : rows;
+  });
+
+  app.get('/api/grns/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const def = getDocType(DOC_TYPE);
+    const doc = await def.load(app.db, id);
+    if (!doc) throw docNotFound();
+    assertCanRead(def, req.user, doc);
+    return view(req.user, await getGrn(app.db, id));
+  });
+
+  app.post('/api/grns', { preHandler: writers }, async (req, reply) => {
+    const body = grnCreateSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    const created = await app.db.transaction((tx) => createGrn(tx, body, req.user, audit));
+    return reply.status(201).send(await view(req.user, created));
+  });
+
+  app.patch('/api/grns/:id', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const patch = grnPatchSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    return view(req.user, await app.db.transaction((tx) => updateGrn(tx, id, patch, req.user, audit)));
+  });
+
+  app.post('/api/grns/:id/submit', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => submitGrn(tx, id, req.user, audit));
+    return view(req.user, await getGrn(app.db, id));
+  });
+
+  /** The owner undoes a posted delivery entered wrongly; body { reason, date? } (date of the reversal, default today). */
+  app.post('/api/grns/:id/cancel', { preHandler: [app.authenticate, requirePermission('grn.create')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = cancelBody.parse(req.body ?? {});
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => transition(tx, DOC_TYPE, id, 'cancel', actor, body.reason, { date: body.date, audit }));
+    return view(req.user, await getGrn(app.db, id));
+  });
+
+  app.post('/api/grns/:id/discard', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { actor, audit } = actorAndAudit(req);
+    const def = getDocType(DOC_TYPE);
+    const doc = await def.load(app.db, id);
+    if (!doc) throw docNotFound();
+    assertCanRead(def, req.user, doc);
+    await app.db.transaction((tx) => transition(tx, DOC_TYPE, id, 'discard', actor, undefined, { audit }));
+    return view(req.user, await getGrn(app.db, id));
+  });
+}

@@ -1,0 +1,617 @@
+import type { FastifyInstance } from 'fastify';
+import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  ACTIONS,
+  DOC_STATUSES,
+  fyOf,
+  milliToQty,
+  PO_RECEIPT_STATUSES,
+  poAmounts,
+  poCreateSchema,
+  poPatchSchema,
+  poShortCloseSchema,
+  PURCHASE_ORDER_PREFIX,
+  qtyToMilli,
+  type DocStatus,
+  type PoCreate,
+  type PoPatch,
+  type PoReceiptStatus,
+} from '@aghora/shared';
+import { nextNumber } from '../accounting/numbering.js';
+import type { Actor } from '../accounting/posting.js';
+import {
+  attachmentsOf,
+  docNotFound,
+  getDocType,
+  historyOf,
+  registerDocType,
+  transition,
+  withPeople,
+  type DocSummary,
+  type WorkflowDoc,
+} from '../approvals/workflow.js';
+import { writeAudit } from '../audit/audit.js';
+import { requirePermission, requireRole, type AuthUser } from '../auth/guard.js';
+import { assertGstRates, loadParty, pick } from '../bills/common.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { purchaseBillLines, purchaseBills } from '../db/schema/bills.js';
+import { approvalActions } from '../db/schema/documents.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { grns, indentLines, indents, items, purchaseOrderLines, purchaseOrders, vendorItems } from '../db/schema/procurement.js';
+import { DomainError } from '../errors.js';
+import { actorAndAudit, forbidden, loadItems, qtyOut, type AuditInfo } from './common.js';
+
+const DOC_TYPE = 'purchase_order';
+const idParams = z.object({ id: z.string().uuid() });
+const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
+const actionBody = z.object({ comment: z.string().max(500).optional() }).strict();
+const listQuery = z.object({
+  status: z.enum(DOC_STATUSES).optional(),
+  receiptStatus: z.enum(PO_RECEIPT_STATUSES).optional(),
+  vendorId: z.string().uuid().optional(),
+  projectId: z.string().uuid().optional(),
+});
+const billableQuery = z.object({ excludeBillId: z.string().uuid().optional() });
+
+interface PreparedPo {
+  header: Omit<typeof purchaseOrders.$inferInsert, 'id' | 'createdBy' | 'status'>;
+  lines: Array<Omit<typeof purchaseOrderLines.$inferInsert, 'id' | 'poId'>>;
+}
+
+/**
+ * Checks an order against the masters and works out its GST: the vendor (an active vendor
+ * party), an active project, active items, allowed GST rates, indent lines from approved
+ * indents of the same project and item; inter-state when the vendor's state differs from the
+ * project site's (the place of supply). PARTY_STATE_REQUIRED if the vendor has no state.
+ */
+async function preparePo(db: DbOrTx, input: PoCreate, keepItems: string[] = []): Promise<PreparedPo> {
+  const vendor = await loadParty(db, input.vendorId, ['vendor']);
+  const [project] = await db.select().from(projects).where(eq(projects.id, input.projectId));
+  if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
+  if (project.status !== 'active') throw new DomainError('PROJECT_CLOSED', 422, 'The project is closed');
+  const itemById = await loadItems(db, input.lines.map((l) => l.itemId), { allowInactive: keepItems });
+  await assertGstRates(db, input.lines.map((l) => l.gstBps));
+
+  const indentLineIds = input.lines.map((l) => l.indentLineId).filter((x): x is string => !!x);
+  if (new Set(indentLineIds).size !== indentLineIds.length) {
+    throw new DomainError('DUPLICATE_INDENT_LINE', 422, 'An indent line can be on one order line only');
+  }
+  if (indentLineIds.length > 0) {
+    const rows = await db
+      .select({ id: indentLines.id, itemId: indentLines.itemId, projectId: indents.projectId, status: indents.status })
+      .from(indentLines)
+      .innerJoin(indents, eq(indents.id, indentLines.indentId))
+      .where(inArray(indentLines.id, indentLineIds));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    input.lines.forEach((l, i) => {
+      if (!l.indentLineId) return;
+      const il = byId.get(l.indentLineId);
+      if (!il || il.status !== 'posted' || il.projectId !== input.projectId || il.itemId !== l.itemId) {
+        throw new DomainError('BAD_INDENT_LINE', 422, `Line ${i + 1}: the indent line must be an approved indent's, for the same project and item`);
+      }
+    });
+  }
+
+  if (!vendor.stateCode && input.lines.some((l) => l.gstBps > 0)) {
+    throw new DomainError('PARTY_STATE_REQUIRED', 422, `Set the state or GSTIN of ${vendor.name} to work out the GST`);
+  }
+  const interState = vendor.stateCode !== null && vendor.stateCode !== project.stateCode;
+  const { lines: tax, totals } = poAmounts(input.lines, { interState });
+  return {
+    header: {
+      vendorId: vendor.id,
+      projectId: project.id,
+      poDate: input.poDate,
+      expectedDate: input.expectedDate ?? null,
+      placeOfSupply: project.stateCode,
+      interState,
+      terms: input.terms ?? null,
+      notes: input.notes ?? null,
+      taxablePaise: totals.taxablePaise,
+      cgstPaise: totals.cgstPaise,
+      sgstPaise: totals.sgstPaise,
+      igstPaise: totals.igstPaise,
+      roundOffPaise: totals.roundOffPaise,
+      totalPaise: totals.totalPaise,
+    },
+    lines: input.lines.map((l, i) => {
+      const item = itemById.get(l.itemId)!;
+      return {
+        lineNo: i + 1,
+        itemId: item.id,
+        description: l.description ?? item.name,
+        hsnSac: item.hsnSac,
+        unit: item.uom,
+        qty: l.qty,
+        ratePaise: l.ratePaise,
+        gstBps: l.gstBps,
+        indentLineId: l.indentLineId ?? null,
+        ...tax[i]!,
+      };
+    }),
+  };
+}
+
+async function savePo(tx: Tx, id: string, p: PreparedPo): Promise<void> {
+  await tx.update(purchaseOrders).set({ ...p.header, updatedAt: new Date() }).where(eq(purchaseOrders.id, id));
+  await tx.delete(purchaseOrderLines).where(eq(purchaseOrderLines.poId, id));
+  await tx.insert(purchaseOrderLines).values(p.lines.map((l) => ({ ...l, poId: id })));
+}
+
+/** Quantity billed per PO line on live bills (not cancelled), leaving out one bill if asked. */
+export async function billedByLine(db: DbOrTx, poLineIds: string[], excludeBillId?: string): Promise<Map<string, string>> {
+  if (poLineIds.length === 0) return new Map();
+  const rows = await db
+    .select({ lineId: purchaseBillLines.poLineId, qty: sql<string>`sum(${purchaseBillLines.qty})::text` })
+    .from(purchaseBillLines)
+    .innerJoin(purchaseBills, eq(purchaseBills.id, purchaseBillLines.billId))
+    .where(
+      and(
+        inArray(purchaseBillLines.poLineId, poLineIds),
+        ne(purchaseBills.status, 'cancelled'),
+        excludeBillId ? ne(purchaseBills.id, excludeBillId) : undefined,
+      ),
+    )
+    .groupBy(purchaseBillLines.poLineId);
+  return new Map(rows.map((r) => [r.lineId!, qtyOut(r.qty)!]));
+}
+
+const headerColumns = {
+  id: purchaseOrders.id,
+  docNo: purchaseOrders.docNo,
+  vendorId: purchaseOrders.vendorId,
+  vendorName: parties.name,
+  projectId: purchaseOrders.projectId,
+  projectCode: projects.code,
+  projectName: projects.name,
+  poDate: purchaseOrders.poDate,
+  expectedDate: purchaseOrders.expectedDate,
+  placeOfSupply: purchaseOrders.placeOfSupply,
+  interState: purchaseOrders.interState,
+  terms: purchaseOrders.terms,
+  notes: purchaseOrders.notes,
+  taxablePaise: purchaseOrders.taxablePaise,
+  cgstPaise: purchaseOrders.cgstPaise,
+  sgstPaise: purchaseOrders.sgstPaise,
+  igstPaise: purchaseOrders.igstPaise,
+  roundOffPaise: purchaseOrders.roundOffPaise,
+  totalPaise: purchaseOrders.totalPaise,
+  status: purchaseOrders.status,
+  receiptStatus: purchaseOrders.receiptStatus,
+  shortCloseReason: purchaseOrders.shortCloseReason,
+  issuedAt: purchaseOrders.issuedAt,
+  createdBy: purchaseOrders.createdBy,
+  createdAt: purchaseOrders.createdAt,
+  updatedAt: purchaseOrders.updatedAt,
+};
+
+/** An order with vendor and site details, lines (ordered / received / billed), receipts, bills and history. */
+export async function getPurchaseOrder(db: DbOrTx, id: string) {
+  const [h] = await db
+    .select(headerColumns)
+    .from(purchaseOrders)
+    .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))
+    .innerJoin(projects, eq(projects.id, purchaseOrders.projectId))
+    .where(eq(purchaseOrders.id, id));
+  if (!h) throw docNotFound();
+  const [vendor] = await db
+    .select({
+      name: parties.name,
+      tradeName: parties.tradeName,
+      gstin: parties.gstin,
+      pan: parties.pan,
+      stateCode: parties.stateCode,
+      phone: parties.phone,
+      address: parties.address,
+      creditDays: parties.creditDays,
+      verificationStatus: parties.verificationStatus,
+    })
+    .from(parties)
+    .where(eq(parties.id, h.vendorId));
+  const [site] = await db
+    .select({ code: projects.code, name: projects.name, siteAddress: projects.siteAddress, stateCode: projects.stateCode })
+    .from(projects)
+    .where(eq(projects.id, h.projectId));
+  const rows = await db
+    .select({
+      id: purchaseOrderLines.id,
+      lineNo: purchaseOrderLines.lineNo,
+      itemId: purchaseOrderLines.itemId,
+      itemCode: items.code,
+      description: purchaseOrderLines.description,
+      hsnSac: purchaseOrderLines.hsnSac,
+      unit: purchaseOrderLines.unit,
+      qty: purchaseOrderLines.qty,
+      ratePaise: purchaseOrderLines.ratePaise,
+      gstBps: purchaseOrderLines.gstBps,
+      taxablePaise: purchaseOrderLines.taxablePaise,
+      cgstPaise: purchaseOrderLines.cgstPaise,
+      sgstPaise: purchaseOrderLines.sgstPaise,
+      igstPaise: purchaseOrderLines.igstPaise,
+      receivedQty: purchaseOrderLines.receivedQty,
+      rejectedQty: purchaseOrderLines.rejectedQty,
+      indentLineId: purchaseOrderLines.indentLineId,
+      indentId: indentLines.indentId,
+      indentNo: indents.docNo,
+    })
+    .from(purchaseOrderLines)
+    .innerJoin(items, eq(items.id, purchaseOrderLines.itemId))
+    .leftJoin(indentLines, eq(indentLines.id, purchaseOrderLines.indentLineId))
+    .leftJoin(indents, eq(indents.id, indentLines.indentId))
+    .where(eq(purchaseOrderLines.poId, id))
+    .orderBy(asc(purchaseOrderLines.lineNo));
+  const billed = await billedByLine(db, rows.map((r) => r.id));
+  const lines = rows.map((r) => ({
+    ...r,
+    qty: qtyOut(r.qty)!,
+    receivedQty: qtyOut(r.receivedQty)!,
+    rejectedQty: qtyOut(r.rejectedQty)!,
+    billedQty: billed.get(r.id) ?? '0.000',
+  }));
+  const receipts = await db
+    .select({
+      id: grns.id,
+      docNo: grns.docNo,
+      grnDate: grns.grnDate,
+      challanNo: grns.challanNo,
+      vehicleNo: grns.vehicleNo,
+      status: grns.status,
+      acceptedValuePaise: grns.acceptedValuePaise,
+    })
+    .from(grns)
+    .where(and(eq(grns.purchaseOrderId, id), ne(grns.status, 'cancelled')))
+    .orderBy(desc(grns.grnDate), desc(grns.createdAt));
+  const bills = await db
+    .select({
+      id: purchaseBills.id,
+      billNo: purchaseBills.billNo,
+      billDate: purchaseBills.billDate,
+      status: purchaseBills.status,
+      docNo: purchaseBills.docNo,
+      totalPaise: purchaseBills.totalPaise,
+    })
+    .from(purchaseBills)
+    .where(and(eq(purchaseBills.purchaseOrderId, id), ne(purchaseBills.status, 'cancelled')))
+    .orderBy(desc(purchaseBills.billDate));
+  return {
+    ...h,
+    vendor: vendor!,
+    site: site!,
+    lines,
+    receipts,
+    bills,
+    attachments: await attachmentsOf(db, DOC_TYPE, id),
+    history: await historyOf(db, DOC_TYPE, id),
+  };
+}
+export type PurchaseOrderDetail = Awaited<ReturnType<typeof getPurchaseOrder>>;
+
+/** Orders without lines, newest first. */
+export async function listPurchaseOrders(
+  db: DbOrTx,
+  f: { status?: DocStatus; receiptStatus?: PoReceiptStatus; vendorId?: string; projectId?: string; projectIds?: string[] },
+) {
+  if (f.projectIds?.length === 0) return [];
+  const conds: Array<SQL | undefined> = [
+    f.status ? eq(purchaseOrders.status, f.status) : undefined,
+    f.receiptStatus ? eq(purchaseOrders.receiptStatus, f.receiptStatus) : undefined,
+    f.vendorId ? eq(purchaseOrders.vendorId, f.vendorId) : undefined,
+    f.projectId ? eq(purchaseOrders.projectId, f.projectId) : undefined,
+    f.projectIds ? inArray(purchaseOrders.projectId, f.projectIds) : undefined,
+  ];
+  return db
+    .select({
+      ...headerColumns,
+      lineCount: sql<number>`(select count(*)::int from ${purchaseOrderLines} where ${purchaseOrderLines.poId} = ${purchaseOrders.id})`,
+      /** Share of ordered quantity accepted at site, 0-100 (averaged over lines). */
+      receivedPct: sql<number>`(select coalesce(round(avg(least(${purchaseOrderLines.receivedQty} / ${purchaseOrderLines.qty}, 1)) * 100), 0)::int from ${purchaseOrderLines} where ${purchaseOrderLines.poId} = ${purchaseOrders.id})`,
+    })
+    .from(purchaseOrders)
+    .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))
+    .innerJoin(projects, eq(projects.id, purchaseOrders.projectId))
+    .where(and(...conds))
+    .orderBy(desc(purchaseOrders.poDate), desc(purchaseOrders.createdAt));
+}
+
+const MONEY_HEADER = ['taxablePaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'totalPaise'] as const;
+const MONEY_LINE = ['ratePaise', 'taxablePaise', 'cgstPaise', 'sgstPaise', 'igstPaise'] as const;
+
+function omit<T extends object>(obj: T, keys: readonly string[]): Partial<T> {
+  return Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k))) as Partial<T>;
+}
+
+/** An order as a supervisor sees it: quantities, no rates, values or bills. */
+export function poWithoutMoney(po: PurchaseOrderDetail) {
+  const { bills: _b, attachments: _a, vendor, ...rest } = po;
+  return {
+    ...omit(rest, MONEY_HEADER),
+    vendor: pick(vendor, ['name', 'tradeName', 'phone']),
+    lines: po.lines.map((l) => omit(l, [...MONEY_LINE, 'billedQty'])),
+    receipts: po.receipts.map((r) => omit(r, ['acceptedValuePaise'])),
+  };
+}
+
+function asInput(po: PurchaseOrderDetail): PoCreate {
+  return {
+    vendorId: po.vendorId,
+    projectId: po.projectId,
+    poDate: po.poDate,
+    expectedDate: po.expectedDate,
+    terms: po.terms,
+    notes: po.notes,
+    lines: po.lines.map((l) => ({
+      itemId: l.itemId,
+      description: l.description,
+      qty: l.qty,
+      ratePaise: l.ratePaise,
+      gstBps: l.gstBps,
+      indentLineId: l.indentLineId,
+    })),
+  };
+}
+
+const snapshot = (po: PurchaseOrderDetail) => omit(po, ['attachments', 'history', 'receipts', 'bills']);
+
+export async function createPurchaseOrder(tx: Tx, input: PoCreate, actor: Actor, audit: AuditInfo = {}) {
+  const p = await preparePo(tx, input);
+  const [row] = await tx
+    .insert(purchaseOrders)
+    .values({ ...p.header, createdBy: actor.id })
+    .returning({ id: purchaseOrders.id });
+  await tx.insert(purchaseOrderLines).values(p.lines.map((l) => ({ ...l, poId: row!.id })));
+  const after = await getPurchaseOrder(tx, row!.id);
+  await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'purchase_orders', entityId: row!.id, after: snapshot(after) });
+  return after;
+}
+
+/** Edits a draft order (its creator only); `lines` replaces all lines. */
+export async function updatePurchaseOrder(tx: Tx, id: string, patch: PoPatch, actor: Actor, audit: AuditInfo = {}) {
+  const [locked] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, id)).for('update');
+  if (!locked) throw docNotFound();
+  if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} order cannot be edited`);
+  if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft order');
+  const before = await getPurchaseOrder(tx, id);
+  const merged = poCreateSchema.parse({ ...asInput(before), ...patch });
+  await savePo(tx, id, await preparePo(tx, merged, before.lines.map((l) => l.itemId)));
+  const after = await getPurchaseOrder(tx, id);
+  await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'purchase_orders', entityId: id, before: snapshot(before), after: snapshot(after) });
+  return after;
+}
+
+/** Receiving state from the lines: received when every line is fully accepted, partial when any is. */
+export function receiptStatusOf(lines: Array<{ qty: string; receivedQty: string }>): PoReceiptStatus {
+  const got = lines.filter((l) => qtyToMilli(l.receivedQty) > 0n);
+  if (got.length === 0) return 'open';
+  return lines.every((l) => qtyToMilli(l.receivedQty) >= qtyToMilli(l.qty)) ? 'received' : 'partial';
+}
+
+/**
+ * Closes an issued order that will not be delivered in full (owner or manager): nothing more
+ * can be received against it. Needs a reason; refused once fully received or already closed.
+ */
+export async function shortClosePurchaseOrder(tx: Tx, id: string, reason: string, actor: Actor, audit: AuditInfo = {}) {
+  const [po] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, id)).for('update');
+  if (!po) throw docNotFound();
+  if (po.status !== 'posted' || (po.receiptStatus !== 'open' && po.receiptStatus !== 'partial')) {
+    throw new DomainError('INVALID_TRANSITION', 409, 'Only an issued order still awaiting delivery can be short-closed');
+  }
+  await tx
+    .update(purchaseOrders)
+    .set({ receiptStatus: 'short_closed', shortCloseReason: reason, updatedAt: new Date() })
+    .where(eq(purchaseOrders.id, id));
+  await tx.insert(approvalActions).values({
+    docType: DOC_TYPE,
+    docId: id,
+    action: 'short_close',
+    fromStatus: 'posted',
+    toStatus: 'posted',
+    actorId: actor.id,
+    comment: reason,
+  });
+  await writeAudit(tx, {
+    actor,
+    ...audit,
+    action: 'short_close',
+    entity: 'purchase_orders',
+    entityId: id,
+    before: { receiptStatus: po.receiptStatus },
+    after: { receiptStatus: 'short_closed', reason },
+  });
+}
+
+/** PO lines with what is received but not yet billed (live bills, leaving out `excludeBillId`). */
+export async function billableLines(db: DbOrTx, poId: string, excludeBillId?: string) {
+  const po = await getPurchaseOrder(db, poId);
+  const billed = await billedByLine(db, po.lines.map((l) => l.id), excludeBillId);
+  return {
+    purchaseOrderId: po.id,
+    docNo: po.docNo,
+    vendorId: po.vendorId,
+    projectId: po.projectId,
+    status: po.status,
+    lines: po.lines.map((l) => {
+      const b = billed.get(l.id) ?? '0.000';
+      const left = qtyToMilli(l.receivedQty) - qtyToMilli(b);
+      return {
+        poLineId: l.id,
+        itemId: l.itemId,
+        description: l.description,
+        hsnSac: l.hsnSac,
+        unit: l.unit,
+        ratePaise: l.ratePaise,
+        gstBps: l.gstBps,
+        orderedQty: l.qty,
+        receivedQty: l.receivedQty,
+        billedQty: b,
+        billableQty: milliToQty(left > 0n ? left : 0n),
+      };
+    }),
+  };
+}
+
+type PoDoc = WorkflowDoc & { vendorId: string; poDate: string };
+
+const docColumns = {
+  id: purchaseOrders.id,
+  status: purchaseOrders.status,
+  date: purchaseOrders.poDate,
+  poDate: purchaseOrders.poDate,
+  projectId: purchaseOrders.projectId,
+  createdBy: purchaseOrders.createdBy,
+  vendorId: purchaseOrders.vendorId,
+  amountPaise: purchaseOrders.totalPaise,
+};
+
+registerDocType<PoDoc>(DOC_TYPE, {
+  table: purchaseOrders as never,
+  async load(db, id) {
+    const [r] = await db.select(docColumns).from(purchaseOrders).where(eq(purchaseOrders.id, id));
+    return r ? { ...r, journalEntryId: null } : null;
+  },
+  async loadForUpdate(tx, id) {
+    const [r] = await tx.select(docColumns).from(purchaseOrders).where(eq(purchaseOrders.id, id)).for('update');
+    return r ? { ...r, journalEntryId: null } : null;
+  },
+  // Re-checks the order against today's masters and refreshes its amounts.
+  async beforeSubmit(tx, doc) {
+    const po = await getPurchaseOrder(tx, doc.id);
+    const prepared = await preparePo(tx, asInput(po));
+    await savePo(tx, doc.id, prepared);
+    doc.amountPaise = prepared.header.totalPaise;
+  },
+  /**
+   * Issue: the vendor must be physically verified (VENDOR_NOT_VERIFIED) and hold an active
+   * rate for every item on the order (VENDOR_ITEM_NOT_MAPPED). The order takes the next PO
+   * number of its date's FY; no journal entry (an order is not a financial event).
+   */
+  async post(tx, doc) {
+    const [vendor] = await tx.select().from(parties).where(eq(parties.id, doc.vendorId)).for('share');
+    if (!vendor || vendor.verificationStatus !== 'verified') {
+      throw new DomainError('VENDOR_NOT_VERIFIED', 422, `${vendor?.name ?? 'The vendor'} has not been physically verified; verify the vendor before approving this order`);
+    }
+    const lines = await tx
+      .select({ itemId: purchaseOrderLines.itemId, name: items.name })
+      .from(purchaseOrderLines)
+      .innerJoin(items, eq(items.id, purchaseOrderLines.itemId))
+      .where(eq(purchaseOrderLines.poId, doc.id));
+    const mapped = new Set(
+      (
+        await tx
+          .select({ itemId: vendorItems.itemId })
+          .from(vendorItems)
+          .where(and(eq(vendorItems.vendorId, doc.vendorId), eq(vendorItems.active, true)))
+      ).map((r) => r.itemId),
+    );
+    const missing = lines.filter((l) => !mapped.has(l.itemId));
+    if (missing.length > 0) {
+      throw new DomainError('VENDOR_ITEM_NOT_MAPPED', 422, `${vendor.name} has no agreed rate for ${missing.map((m) => m.name).join(', ')}; map the items to the vendor first`);
+    }
+    const entryNo = await nextNumber(tx, PURCHASE_ORDER_PREFIX, fyOf(doc.poDate));
+    await tx.update(purchaseOrders).set({ issuedAt: new Date(), receiptStatus: 'open' }).where(eq(purchaseOrders.id, doc.id));
+    return { entryNo, entryId: null };
+  },
+  async cancel(tx, doc) {
+    const [got] = await tx.select({ id: grns.id }).from(grns).where(and(eq(grns.purchaseOrderId, doc.id), eq(grns.status, 'posted'))).limit(1);
+    if (got) throw new DomainError('PO_HAS_RECEIPTS', 409, 'Goods were received against this order; short-close it instead');
+    const [bill] = await tx
+      .select({ id: purchaseBills.id })
+      .from(purchaseBills)
+      .where(and(eq(purchaseBills.purchaseOrderId, doc.id), ne(purchaseBills.status, 'cancelled')))
+      .limit(1);
+    if (bill) throw new DomainError('PO_HAS_BILLS', 409, 'A bill is linked to this order; cancel the bill first');
+    const [draft] = await tx.select({ id: grns.id }).from(grns).where(and(eq(grns.purchaseOrderId, doc.id), eq(grns.status, 'draft'))).limit(1);
+    if (draft) throw new DomainError('PO_HAS_DRAFT_RECEIPTS', 409, 'A delivery is being recorded against this order; discard it first');
+  },
+  // PO attachments are vendor quotations with rates: not for supervisors (their PO view has its own route).
+  canRead: (user) => user.role !== 'supervisor',
+  async listByStatus(db, statuses): Promise<DocSummary[]> {
+    return db
+      .select({
+        id: purchaseOrders.id,
+        status: purchaseOrders.status,
+        date: purchaseOrders.poDate,
+        amountPaise: purchaseOrders.totalPaise,
+        narration: sql<string>`${parties.name} || ' order for ' || ${projects.code}`,
+        projectId: purchaseOrders.projectId,
+        createdBy: purchaseOrders.createdBy,
+        createdAt: purchaseOrders.createdAt,
+      })
+      .from(purchaseOrders)
+      .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))
+      .innerJoin(projects, eq(projects.id, purchaseOrders.projectId))
+      .where(inArray(purchaseOrders.status, statuses));
+  },
+});
+
+/**
+ * Purchase orders: purchase.manage creates and edits drafts; the office acts through the
+ * workflow; owner or manager short-closes. Supervisors read issued orders of their projects
+ * without money (to receive against them).
+ */
+export async function purchaseOrderRoutes(app: FastifyInstance): Promise<void> {
+  const writers = [app.authenticate, requirePermission('purchase.manage')];
+  const office = [app.authenticate, requireRole('owner', 'manager', 'accountant')];
+
+  const supervisorView = (user: AuthUser, po: PurchaseOrderDetail) => {
+    if (po.status !== 'posted' || !user.projectIds.includes(po.projectId)) throw forbidden();
+    return poWithoutMoney(po);
+  };
+
+  app.get('/api/purchase-orders', { preHandler: app.authenticate }, async (req) => {
+    const q = listQuery.parse(req.query);
+    if (req.user.role === 'supervisor') {
+      const rows = await listPurchaseOrders(app.db, { ...q, status: 'posted', projectIds: req.user.projectIds });
+      return rows.map((r) => omit(r, MONEY_HEADER));
+    }
+    return listPurchaseOrders(app.db, q);
+  });
+
+  app.get('/api/purchase-orders/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const po = await getPurchaseOrder(app.db, id);
+    if (req.user.role === 'supervisor') return supervisorView(req.user, po);
+    return withPeople(app.db, po);
+  });
+
+  app.get('/api/purchase-orders/:id/billable', { preHandler: office }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { excludeBillId } = billableQuery.parse(req.query);
+    return billableLines(app.db, id, excludeBillId);
+  });
+
+  app.post('/api/purchase-orders', { preHandler: writers }, async (req, reply) => {
+    const body = poCreateSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const created = await app.db.transaction((tx) => createPurchaseOrder(tx, body, actor, audit));
+    return reply.status(201).send(await withPeople(app.db, created));
+  });
+
+  app.patch('/api/purchase-orders/:id', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const patch = poPatchSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return withPeople(app.db, await app.db.transaction((tx) => updatePurchaseOrder(tx, id, patch, actor, audit)));
+  });
+
+  app.post('/api/purchase-orders/:id/short-close', { preHandler: [app.authenticate, requireRole('owner', 'manager')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { reason } = poShortCloseSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      await shortClosePurchaseOrder(tx, id, reason, actor, audit);
+      return withPeople(tx, await getPurchaseOrder(tx, id));
+    });
+  });
+
+  app.post('/api/purchase-orders/:id/:action', { preHandler: office }, async (req) => {
+    const { id, action } = actionParams.parse(req.params);
+    const body = actionBody.parse(req.body ?? {});
+    const { actor, audit } = actorAndAudit(req);
+    if (!(await getDocType(DOC_TYPE).load(app.db, id))) throw docNotFound();
+    return app.db.transaction(async (tx) => {
+      await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
+      return withPeople(tx, await getPurchaseOrder(tx, id));
+    });
+  });
+}

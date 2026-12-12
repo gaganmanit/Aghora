@@ -1,0 +1,485 @@
+import { formatINR } from '@aghora/shared';
+import { useQuery } from '@tanstack/react-query';
+import type { LucideIcon } from 'lucide-react';
+import { CircleAlert, CircleCheck, FileSearch } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { api } from '../../api';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { Badge, Card, cn, EmptyState, formatDate, Skeleton } from '../../components/ui';
+import { bpsLabel } from '../../masterData';
+import { CsvButton } from './controls';
+import { drCr, marginPct, qs, type Range } from './params';
+import type { DaybookReport, GstSide, GstSummary, Head, HeadAmounts, LedgerReport, ProjectCostReport, TrialBalanceReport } from './types';
+
+/** Loads one report as JSON; `enabled` false keeps it idle until its filters are complete. */
+function useReport<T>(name: string, params: Record<string, string | undefined>, enabled = true) {
+  const query = qs(params);
+  const path = `/api/reports/${name}?${query}`;
+  const csvPath = `/api/reports/${name}?${query}&format=csv`;
+  const result = useQuery({
+    queryKey: ['report', name, query],
+    queryFn: () => api<T>(path),
+    enabled,
+  });
+  return { result, csvPath };
+}
+
+const period = (r: { from: string; to: string }) => `${formatDate(r.from)} – ${formatDate(r.to)}`;
+
+/** Frame shared by every report: a card with title, period, status and the CSV button; skeleton while loading. */
+function ReportBody<T>({
+  state,
+  csvPath,
+  title,
+  subtitle,
+  status,
+  children,
+}: {
+  state: ReturnType<typeof useReport<T>>['result'];
+  csvPath: string;
+  title: (data: T) => ReactNode;
+  subtitle?: (data: T) => ReactNode;
+  status?: (data: T) => ReactNode;
+  children: (data: T) => ReactNode;
+}) {
+  if (state.error) return <ErrorBanner error={state.error} />;
+  if (!state.data)
+    return state.fetchStatus === 'idle' ? null : (
+      <Card flush aria-busy="true">
+        <span className="sr-only">Loading…</span>
+        <div className="space-y-2 border-b border-slate-200 px-5 py-4">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-3 w-56" />
+        </div>
+        <div className="space-y-3 p-5">
+          {Array.from({ length: 7 }, (_, i) => (
+            <div key={i} className="flex gap-4">
+              <Skeleton className="h-4 w-20" />
+              <Skeleton className="h-4 flex-1" />
+              <Skeleton className="h-4 w-24" />
+            </div>
+          ))}
+        </div>
+      </Card>
+    );
+  const d = state.data;
+  return (
+    <Card
+      flush
+      title={title(d)}
+      description={subtitle?.(d)}
+      actions={
+        <>
+          {status?.(d)}
+          <CsvButton path={csvPath} />
+        </>
+      }
+    >
+      {children(d)}
+    </Card>
+  );
+}
+
+// --- a financial table --------------------------------------------------------------------------
+
+interface Col {
+  label: string;
+  numeric?: boolean;
+  /** Hidden below the sm breakpoint (the value is shown elsewhere on phones). */
+  hideOnSmall?: boolean;
+  /** Shown only below the sm breakpoint (a compact stand-in for hidden columns). */
+  smallOnly?: boolean;
+  className?: string;
+}
+type RowKind = 'line' | 'group' | 'subtotal' | 'total' | 'entry';
+interface Row {
+  key: string;
+  kind?: RowKind;
+  cells: ReactNode[];
+}
+
+/**
+ * Report table: group rows (shaded caption), line rows, subtotals (semibold, ruled) and a
+ * grand total (bold, double top rule). Amount columns are right-aligned with tabular figures.
+ */
+function FinTable({ cols, rows, label, empty, minWidth }: { cols: Col[]; rows: Row[]; label: string; empty?: string; minWidth?: string }) {
+  if (rows.length === 0) return <EmptyState compact icon={FileSearch} title={empty ?? 'Nothing in this period.'} />;
+  return (
+    <div className="relative overflow-x-auto">
+      <table className={cn('w-full border-separate border-spacing-0 text-left text-[13px] sm:text-sm', minWidth)} aria-label={label}>
+        <thead>
+          <tr>
+            {cols.map((c) => (
+              <th
+                key={c.label}
+                scope="col"
+                className={cn(
+                  'border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium tracking-wide whitespace-nowrap text-slate-500 uppercase first:pl-4 last:pr-4 sm:px-4 sm:first:pl-5 sm:last:pr-5',
+                  c.numeric && 'text-right',
+                  c.hideOnSmall && 'hidden sm:table-cell',
+                  c.smallOnly && 'sm:hidden',
+                  c.className,
+                )}
+              >
+                {c.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const kind = r.kind ?? 'line';
+            if (kind === 'group')
+              return (
+                <tr key={r.key}>
+                  <td colSpan={cols.length} className="border-b border-slate-200 bg-slate-50/70 px-4 pt-4 pb-1.5 sm:px-5 text-xs font-semibold tracking-wide text-slate-600 uppercase">
+                    {r.cells[0]}
+                  </td>
+                </tr>
+              );
+            return (
+              <tr key={r.key} className={cn(kind === 'line' && 'hover:bg-slate-50/60')}>
+                {r.cells.map((cell, i) => (
+                  <td
+                    key={i}
+                    className={cn(
+                      'px-3 py-2.5 align-top first:pl-4 last:pr-4 sm:px-4 sm:first:pl-5 sm:last:pr-5',
+                      cols[i]?.numeric && 'text-right whitespace-nowrap tabular-nums',
+                      cols[i]?.hideOnSmall && 'hidden sm:table-cell',
+                      cols[i]?.smallOnly && 'sm:hidden',
+                      kind === 'line' && 'border-b border-slate-100 text-slate-700',
+                      kind === 'entry' && 'border-b border-slate-100 bg-white pt-3.5 font-medium text-slate-900',
+                      kind === 'subtotal' && 'border-t border-b border-slate-200 bg-white font-semibold text-slate-900',
+                      kind === 'total' && 'border-t-2 border-slate-300 bg-slate-50 py-3 text-sm font-semibold sm:text-[15px] text-slate-900',
+                    )}
+                  >
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const money = (paise: number) => formatINR(paise);
+const amt = (paise: number) => (paise ? money(paise) : '');
+/** A signed amount: negative in red parentheses. */
+const signed = (paise: number) =>
+  paise < 0 ? <span className="text-red-700">({money(-paise)})</span> : money(paise);
+const upper = (h: string) => h.toUpperCase();
+
+function Pill({ tone, icon: Icon, children, role }: { tone: 'green' | 'red'; icon: LucideIcon; children: ReactNode; role?: 'status' | 'alert' }) {
+  return (
+    <span
+      role={role}
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset',
+        tone === 'green' ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' : 'bg-red-50 text-red-700 ring-red-600/20',
+      )}
+    >
+      <Icon className="size-3.5" aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+// --- day book -----------------------------------------------------------------------------------
+
+export function DaybookPanel({ range }: { range: Range }) {
+  const { result, csvPath } = useReport<DaybookReport>('daybook', { ...range });
+  return (
+    <ReportBody state={result} csvPath={csvPath} title={() => 'Day book'} subtitle={(d) => `${period(d)} · ${d.entries.length} entries`}>
+      {(d) => {
+        const rows: Row[] = [];
+        let dr = 0;
+        let cr = 0;
+        for (const e of d.entries) {
+          rows.push({
+            key: e.id,
+            kind: 'entry',
+            cells: [
+              <span className="whitespace-nowrap tabular-nums">{formatDate(e.date)}</span>,
+              <span className="whitespace-nowrap tabular-nums">{e.entryNo}</span>,
+              <span>{e.narration}</span>,
+              '',
+              '',
+            ],
+          });
+          e.lines.forEach((l, i) => {
+            dr += l.debitPaise;
+            cr += l.creditPaise;
+            rows.push({
+              key: `${e.id}-${i}`,
+              cells: [
+                '',
+                '',
+                <div className={l.creditPaise ? 'pl-5' : undefined}>
+                  <span className="text-slate-900">
+                    {l.accountCode} {l.accountName}
+                  </span>
+                  {(l.partyName || l.projectCode) && (
+                    <span className="text-label text-slate-500"> · {[l.partyName, l.projectCode].filter(Boolean).join(' · ')}</span>
+                  )}
+                </div>,
+                amt(l.debitPaise),
+                amt(l.creditPaise),
+              ],
+            });
+          });
+        }
+        if (rows.length) rows.push({ key: 'total', kind: 'total', cells: ['Total', '', '', money(dr), money(cr)] });
+        return (
+          <FinTable
+            label="Day book"
+            minWidth="min-w-[760px]"
+            empty="No entries in this period."
+            cols={[{ label: 'Date', className: 'w-32' }, { label: 'Entry no', className: 'w-36' }, { label: 'Particulars' }, { label: 'Debit', numeric: true }, { label: 'Credit', numeric: true }]}
+            rows={rows}
+          />
+        );
+      }}
+    </ReportBody>
+  );
+}
+
+// --- ledger -------------------------------------------------------------------------------------
+
+export function LedgerPanel({ range, accountId, partyId, projectId }: { range: Range; accountId: string; partyId: string; projectId: string }) {
+  const { result, csvPath } = useReport<LedgerReport>('ledger', { accountId, partyId, projectId, ...range }, !!accountId);
+  if (!accountId)
+    return <EmptyState bordered icon={FileSearch} title="Choose an account to see its ledger." description="Pick a ledger above; party and project narrow it further." />;
+  return (
+    <ReportBody
+      state={result}
+      csvPath={csvPath}
+      title={(l) => `${l.accountCode} ${l.accountName}`}
+      subtitle={(l) => `${period(l)} · ${l.rows.length} ${l.rows.length === 1 ? 'entry' : 'entries'}`}
+    >
+      {(l) => {
+        const dr = l.rows.reduce((s, r) => s + r.debitPaise, 0);
+        const cr = l.rows.reduce((s, r) => s + r.creditPaise, 0);
+        const rows: Row[] = [
+          { key: 'open', kind: 'subtotal', cells: [formatDate(l.from), '', 'Opening balance', '', '', drCr(l.openingPaise)] },
+          ...l.rows.map((r, i) => ({
+            key: `r${i}`,
+            cells: [
+              <span className="whitespace-nowrap tabular-nums">{formatDate(r.date)}</span>,
+              <span className="whitespace-nowrap tabular-nums">{r.entryNo}</span>,
+              r.narration,
+              amt(r.debitPaise),
+              amt(r.creditPaise),
+              <span className="text-slate-900">{drCr(r.balancePaise)}</span>,
+            ],
+          })),
+          { key: 'close', kind: 'total', cells: [formatDate(l.to), '', 'Closing balance', money(dr), money(cr), drCr(l.closingPaise)] },
+        ];
+        return (
+          <FinTable
+            label="Ledger"
+            minWidth="min-w-[760px]"
+            cols={[
+              { label: 'Date', className: 'w-32' },
+              { label: 'Entry no', className: 'w-36' },
+              { label: 'Narration' },
+              { label: 'Debit', numeric: true },
+              { label: 'Credit', numeric: true },
+              { label: 'Balance', numeric: true },
+            ]}
+            rows={rows}
+          />
+        );
+      }}
+    </ReportBody>
+  );
+}
+
+// --- trial balance ------------------------------------------------------------------------------
+
+const TB_GROUPS: Record<string, string> = { '1': 'Assets', '2': 'Liabilities', '3': 'Capital and equity', '4': 'Income', '5': 'Expenses' };
+
+export function TrialBalancePanel({ range }: { range: Range }) {
+  const { result, csvPath } = useReport<TrialBalanceReport>('trial-balance', {
+    ...range,
+  });
+  return (
+    <ReportBody
+      state={result}
+      csvPath={csvPath}
+      title={() => 'Trial balance'}
+      subtitle={(t) => `${period(t)} · ${t.rows.length} ledgers with a balance`}
+      status={(t) => {
+        const diff = t.totals.debitPaise - t.totals.creditPaise;
+        return diff === 0 ? (
+          <Pill tone="green" icon={CircleCheck} role="status">
+            Balanced
+          </Pill>
+        ) : (
+          <Pill tone="red" icon={CircleAlert} role="alert">
+            NOT balanced — difference {money(Math.abs(diff))}
+          </Pill>
+        );
+      }}
+    >
+      {(t) => {
+        const groups = new Map<string, TrialBalanceReport['rows']>();
+        for (const r of t.rows) {
+          const g = TB_GROUPS[r.code[0] ?? ''] ?? 'Other';
+          groups.set(g, [...(groups.get(g) ?? []), r]);
+        }
+        const rows: Row[] = [];
+        for (const [g, list] of groups) {
+          rows.push({ key: `g-${g}`, kind: 'group', cells: [g] });
+          for (const r of list) rows.push({ key: r.code, cells: [
+                <span className="tabular-nums text-slate-500">{r.code}</span>,
+                <span className="text-slate-900">
+                  <span className="mr-1.5 text-xs text-slate-500 tabular-nums sm:hidden">{r.code}</span>
+                  {r.name}
+                </span>,
+                amt(r.debitPaise),
+                amt(r.creditPaise),
+                drCr(r.debitPaise - r.creditPaise),
+              ] });
+          const dr = list.reduce((s, r) => s + r.debitPaise, 0);
+          const cr = list.reduce((s, r) => s + r.creditPaise, 0);
+          rows.push({ key: `s-${g}`, kind: 'subtotal', cells: ['', `Total ${g.toLowerCase()}`, amt(dr), amt(cr), drCr(dr - cr)] });
+        }
+        if (rows.length) rows.push({ key: 'total', kind: 'total', cells: ['', 'Total', money(t.totals.debitPaise), money(t.totals.creditPaise), drCr(t.totals.debitPaise - t.totals.creditPaise)] });
+        return (
+          <FinTable
+            label="Trial balance"
+            empty="No balances in this period."
+            cols={[{ label: 'Code', className: 'w-24', hideOnSmall: true }, { label: 'Account' }, { label: 'Debit', numeric: true, hideOnSmall: true, className: 'w-44' }, { label: 'Credit', numeric: true, hideOnSmall: true, className: 'w-44' }, { label: 'Balance', numeric: true, smallOnly: true }]}
+            rows={rows}
+          />
+        );
+      }}
+    </ReportBody>
+  );
+}
+
+// --- project cost -------------------------------------------------------------------------------
+
+export function ProjectCostPanel({ range, projectId }: { range: Range; projectId: string }) {
+  const { result, csvPath } = useReport<ProjectCostReport>('project-cost', {
+    projectId,
+    ...range,
+  });
+  return (
+    <ReportBody state={result} csvPath={csvPath} title={() => 'Project cost'} subtitle={(r) => `${period(r)} · ${r.projects.length} ${r.projects.length === 1 ? 'project' : 'projects'}`}>
+      {(r) =>
+        r.projects.length === 0 ? (
+          <EmptyState compact icon={FileSearch} title="No project costs in this period." />
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {r.projects.map((p) => {
+              const share = p.revenuePaise > 0 ? Math.min(100, (p.totalCostPaise / p.revenuePaise) * 100) : 100;
+              return (
+                <section key={p.projectId} aria-label={`${p.projectCode} ${p.projectName}`}>
+                  <div className="flex flex-wrap items-end justify-between gap-3 px-5 pt-5 pb-3">
+                    <div>
+                      <h3 className="text-[15px] font-semibold text-slate-900">
+                        {p.projectCode} {p.projectName}
+                      </h3>
+                      <p className="mt-0.5 text-label text-slate-500 tabular-nums">
+                        Cost {money(p.totalCostPaise)} of revenue {money(p.revenuePaise)}
+                      </p>
+                    </div>
+                    <Badge tone={p.marginPaise < 0 ? 'red' : p.marginBps === null ? 'slate' : 'green'}>Margin %: {marginPct(p.marginBps)}</Badge>
+                  </div>
+                  <div className="mx-5 mb-4 h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                    <div className={cn('h-full rounded-full', p.marginPaise < 0 ? 'bg-red-500' : 'bg-blue-500')} style={{ width: `${share}%` }} />
+                  </div>
+                  <FinTable
+                    label={`${p.projectCode} cost`}
+                    cols={[{ label: 'Item' }, { label: 'Amount', numeric: true, className: 'w-48' }]}
+                    rows={[
+                      ...p.costs.map((c) => ({ key: c.code, cells: [`${c.code} ${c.name}`, money(c.paise)] })),
+                      { key: 'total', kind: 'subtotal' as const, cells: ['Total cost', money(p.totalCostPaise)] },
+                      { key: 'revenue', kind: 'subtotal' as const, cells: ['Revenue', money(p.revenuePaise)] },
+                      {
+                        key: 'margin',
+                        kind: 'total' as const,
+                        cells: ['Margin', <span className={p.marginPaise < 0 ? 'text-red-700' : 'text-emerald-700'}>{signed(p.marginPaise)}</span>],
+                      },
+                    ]}
+                  />
+                </section>
+              );
+            })}
+          </div>
+        )
+      }
+    </ReportBody>
+  );
+}
+
+// --- GST summary --------------------------------------------------------------------------------
+
+const HEADS: Head[] = ['cgst', 'sgst', 'igst'];
+
+function GstSection({ title, side }: { title: string; side: GstSide }) {
+  return (
+    <section aria-label={title}>
+      <h3 className="px-5 pt-5 pb-2 text-sm font-semibold text-slate-900">{title}</h3>
+      <FinTable
+        label={title}
+        empty="Nothing in this month."
+        cols={[{ label: 'Rate', className: 'w-28' }, { label: 'Head' }, { label: 'Taxable value', numeric: true }, { label: 'Tax', numeric: true }]}
+        rows={[
+          ...side.rows.map((r) => ({ key: `${r.gstBps}-${r.head}`, cells: [bpsLabel(r.gstBps), upper(r.head), money(r.taxablePaise), money(r.taxPaise)] })),
+          ...(side.rows.length
+            ? [{ key: 'tot', kind: 'subtotal' as const, cells: ['Total', HEADS.map((h) => `${upper(h)} ${money(side.totals[h])}`).join('  ·  '), '', money(HEADS.reduce((s, h) => s + side.totals[h], 0))] }]
+            : []),
+        ]}
+      />
+    </section>
+  );
+}
+
+function HeadCard({ title, region, amounts, tone }: { title: string; region: string; amounts: HeadAmounts; tone: 'blue' | 'slate' }) {
+  return (
+    <section aria-label={region} className={cn('rounded-xl border p-4', tone === 'blue' ? 'border-blue-200 bg-blue-50/50' : 'border-slate-200 bg-slate-50/60')}>
+      <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+      <dl className="mt-3 space-y-1.5 text-sm tabular-nums">
+        {HEADS.map((h) => (
+          <div key={h} className="flex justify-between">
+            <dt className="text-slate-600">{upper(h)}</dt>
+            <dd className="text-slate-900">{money(amounts[h])}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+export function GstPanel({ month }: { month: string }) {
+  const { result, csvPath } = useReport<GstSummary>('gst-summary', { month });
+  const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return (
+    <ReportBody state={result} csvPath={csvPath} title={() => 'GST summary'} subtitle={(g) => `${monthName(g.month)} · output tax, input credit and what is payable`}>
+      {(g) => (
+        <div className="divide-y divide-slate-200">
+          <GstSection title="Output tax (sales)" side={g.output} />
+          <GstSection title="Input tax credit (purchases)" side={g.input} />
+          <section aria-label="Utilisation">
+            <h3 className="px-5 pt-5 pb-2 text-sm font-semibold text-slate-900">Credit utilisation</h3>
+            <FinTable
+              label="Credit utilisation"
+              empty="No credit was set off."
+              cols={[{ label: 'Credit of' }, { label: 'Set off against' }, { label: 'Amount', numeric: true }]}
+              rows={g.utilisation.map((u) => ({ key: `${u.from}-${u.to}`, cells: [upper(u.from), upper(u.to), money(u.paise)] }))}
+            />
+          </section>
+          <div className="grid gap-4 p-5 md:grid-cols-2">
+            <HeadCard title="Net payable" region="Net payable" amounts={g.netPayable} tone="blue" />
+            <HeadCard title="Credit carried forward" region="Carry forward" amounts={g.carryForward} tone="slate" />
+          </div>
+        </div>
+      )}
+    </ReportBody>
+  );
+}

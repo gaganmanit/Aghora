@@ -1,0 +1,1 @@
+ALTER TABLE "purchase_bills" ADD COLUMN "open_grn_note" text;

@@ -1,0 +1,242 @@
+import type { FastifyInstance } from 'fastify';
+import { and, asc, between, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  ATTENDANCE_BACKDATE_DAYS,
+  attendanceDaySchema,
+  attendanceRangeSchema,
+  dateSchema,
+  distanceMetres,
+  taskCreateSchema,
+  taskPatchSchema,
+  wageAmount,
+} from '@aghora/shared';
+import { attachmentsOf, registerDocType, todayIst, type WorkflowDoc } from '../approvals/workflow.js';
+import { writeAudit } from '../audit/audit.js';
+import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
+import type { DbOrTx } from '../db/client.js';
+import { attendance, wageSheetLines } from '../db/schema/labour.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { attendanceDays, projectTasks } from '../db/schema/site.js';
+import { DomainError, isUniqueViolation } from '../errors.js';
+import { getSetting } from '../masters/settings.js';
+import { actorAndAudit } from '../procurement/common.js';
+
+const projectParams = z.object({ id: z.string().uuid() });
+const taskParams = z.object({ id: z.string().uuid(), taskId: z.string().uuid() });
+const dayParams = z.object({ id: z.string().uuid(), date: dateSchema });
+
+const projectNotFound = () => new DomainError('PROJECT_NOT_FOUND', 404, 'Project not found');
+const taskTaken = () => new DomainError('TASK_NAME_TAKEN', 409, 'This project already has a task with that name');
+
+/** `date` minus `days` calendar days. */
+function minusDays(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Whether a day is still open on site (supervisors' back-dating window), so its photo can change. */
+export const dayOpen = (date: string, today = todayIst()) => date <= today && date >= minusDays(today, ATTENDANCE_BACKDATE_DAYS);
+
+async function assertProject(db: DbOrTx, id: string) {
+  const [p] = await db.select().from(projects).where(eq(projects.id, id));
+  if (!p) throw projectNotFound();
+  return p;
+}
+
+/** A project's tasks with the labour days marked on each (P = 1, H = ½). */
+export async function listTasks(db: DbOrTx, projectId: string) {
+  return db
+    .select({
+      id: projectTasks.id,
+      projectId: projectTasks.projectId,
+      code: projectTasks.code,
+      name: projectTasks.name,
+      active: projectTasks.active,
+      createdAt: projectTasks.createdAt,
+      labourDays: sql<string>`(select coalesce(sum(case a.status when 'P' then 1 when 'H' then 0.5 else 0 end), 0)::numeric(10,1)::text from ${attendance} a where a.task_id = "project_tasks"."id")`,
+      lastWorked: sql<string | null>`(select max(a.date)::text from ${attendance} a where a.task_id = "project_tasks"."id" and a.status <> 'A')`,
+    })
+    .from(projectTasks)
+    .where(eq(projectTasks.projectId, projectId))
+    .orderBy(asc(projectTasks.name));
+}
+
+/**
+ * Direct-labour cost of a project by task over a date range: days (P + ½H), OT hours and
+ * wages at each labourer's rate (the wage sheet's snapshot rate where the day is on one, else
+ * the current master rate), worked out with the wage maths per labourer and task. Days with no
+ * task show under "Not tagged".
+ */
+export async function taskCosts(db: DbOrTx, projectId: string, from: string, to: string) {
+  const rows = await db
+    .select({
+      taskId: attendance.taskId,
+      taskName: projectTasks.name,
+      partyId: attendance.partyId,
+      rate: sql<number>`coalesce(${wageSheetLines.dailyRatePaise}, ${parties.dailyRatePaise}, 0)::bigint::float8`,
+      present: sql<number>`count(*) filter (where ${attendance.status} = 'P')::int`,
+      half: sql<number>`count(*) filter (where ${attendance.status} = 'H')::int`,
+      ot: sql<string>`coalesce(sum(${attendance.otHours}), 0)::numeric(8,1)::text`,
+    })
+    .from(attendance)
+    .innerJoin(parties, eq(parties.id, attendance.partyId))
+    .leftJoin(projectTasks, eq(projectTasks.id, attendance.taskId))
+    .leftJoin(wageSheetLines, and(eq(wageSheetLines.sheetId, attendance.wageSheetId), eq(wageSheetLines.partyId, attendance.partyId)))
+    .where(and(eq(attendance.projectId, projectId), between(attendance.date, from, to)))
+    .groupBy(attendance.taskId, projectTasks.name, attendance.partyId, sql`coalesce(${wageSheetLines.dailyRatePaise}, ${parties.dailyRatePaise}, 0)`);
+  const hoursPerDay = await getSetting<number>(db, 'labour.hours_per_day');
+  const otMultiplier = await getSetting<number>(db, 'labour.ot_multiplier');
+  const byTask = new Map<string, { taskId: string | null; taskName: string; labourers: Set<string>; halfDays: number; otHours: number; costPaise: number }>();
+  for (const r of rows) {
+    const key = r.taskId ?? '-';
+    let t = byTask.get(key);
+    if (!t) {
+      t = { taskId: r.taskId, taskName: r.taskName ?? 'Not tagged', labourers: new Set(), halfDays: 0, otHours: 0, costPaise: 0 };
+      byTask.set(key, t);
+    }
+    if (r.present + r.half > 0) t.labourers.add(r.partyId);
+    t.halfDays += 2 * r.present + r.half;
+    t.otHours += Number(r.ot);
+    t.costPaise += wageAmount({ present: r.present, half: r.half, otHours: r.ot, dailyRatePaise: r.rate, hoursPerDay, otMultiplier }).amountPaise;
+  }
+  const tasks = [...byTask.values()]
+    .map((t) => ({ taskId: t.taskId, taskName: t.taskName, labourers: t.labourers.size, days: (t.halfDays / 2).toFixed(1), otHours: t.otHours.toFixed(1), costPaise: t.costPaise }))
+    .sort((a, b) => (a.taskId === null ? 1 : b.taskId === null ? -1 : b.costPaise - a.costPaise));
+  return { projectId, from, to, tasks, totalPaise: tasks.reduce((s, t) => s + t.costPaise, 0) };
+}
+
+type DayDoc = WorkflowDoc;
+
+/**
+ * The attendance day (doc type attendance_day) only carries the group photo: it reads as a
+ * draft while the day is within the back-dating window (photos can be added), and as posted
+ * (locked) after. It takes no workflow step.
+ */
+registerDocType<DayDoc>('attendance_day', {
+  table: attendanceDays as never,
+  async load(db, id) {
+    const [r] = await db.select().from(attendanceDays).where(eq(attendanceDays.id, id));
+    return r ? { id: r.id, status: dayOpen(r.date) ? 'draft' : 'posted', date: r.date, projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null } : null;
+  },
+  async loadForUpdate(tx, id) {
+    const [r] = await tx.select().from(attendanceDays).where(eq(attendanceDays.id, id)).for('update');
+    return r ? { id: r.id, status: dayOpen(r.date) ? 'draft' : 'posted', date: r.date, projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null } : null;
+  },
+  async post() {
+    throw new DomainError('INVALID_TRANSITION', 409, 'An attendance day is not approved');
+  },
+  canRead: () => true,
+  async listByStatus() {
+    return [];
+  },
+});
+
+async function getDay(db: DbOrTx, projectId: string, date: string) {
+  const [d] = await db.select().from(attendanceDays).where(and(eq(attendanceDays.projectId, projectId), eq(attendanceDays.date, date)));
+  if (!d) return null;
+  return { ...d, open: dayOpen(d.date), attachments: await attachmentsOf(db, 'attendance_day', d.id) };
+}
+
+/**
+ * Project tasks (tasks.manage on their projects writes; everyone with project access reads),
+ * labour cost by task (the office) and the attendance day record with its group photo
+ * (attendance.mark creates it; photos go through /api/files with doc type attendance_day).
+ */
+export async function taskRoutes(app: FastifyInstance): Promise<void> {
+  const writers = [app.authenticate, requirePermission('tasks.manage')];
+  const office = [app.authenticate, requireRole('owner', 'manager', 'accountant')];
+
+  app.get('/api/projects/:id/tasks', { preHandler: app.authenticate }, async (req) => {
+    const { id } = projectParams.parse(req.params);
+    assertProjectAccess(req.user, id);
+    await assertProject(app.db, id);
+    return listTasks(app.db, id);
+  });
+
+  app.post('/api/projects/:id/tasks', { preHandler: writers }, async (req, reply) => {
+    const { id } = projectParams.parse(req.params);
+    assertProjectAccess(req.user, id);
+    const body = taskCreateSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    try {
+      const row = await app.db.transaction(async (tx) => {
+        const p = await assertProject(tx, id);
+        if (p.status !== 'active') throw new DomainError('PROJECT_CLOSED', 422, 'The project is closed');
+        const [t] = await tx.insert(projectTasks).values({ projectId: id, name: body.name, code: body.code ?? null, active: body.active ?? true, createdBy: actor.id }).returning();
+        await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'project_tasks', entityId: t!.id, after: t });
+        return t!;
+      });
+      return reply.status(201).send(row);
+    } catch (err) {
+      if (isUniqueViolation(err, 'project_tasks_name_unique')) throw taskTaken();
+      throw err;
+    }
+  });
+
+  app.patch('/api/projects/:id/tasks/:taskId', { preHandler: writers }, async (req) => {
+    const { id, taskId } = taskParams.parse(req.params);
+    assertProjectAccess(req.user, id);
+    const patch = taskPatchSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    try {
+      return await app.db.transaction(async (tx) => {
+        const [before] = await tx.select().from(projectTasks).where(and(eq(projectTasks.id, taskId), eq(projectTasks.projectId, id))).for('update');
+        if (!before) throw new DomainError('TASK_NOT_FOUND', 404, 'Task not found');
+        const [after] = await tx.update(projectTasks).set(patch).where(eq(projectTasks.id, taskId)).returning();
+        await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'project_tasks', entityId: taskId, before, after });
+        return after!;
+      });
+    } catch (err) {
+      if (isUniqueViolation(err, 'project_tasks_name_unique')) throw taskTaken();
+      throw err;
+    }
+  });
+
+  app.get('/api/projects/:id/task-costs', { preHandler: office }, async (req) => {
+    const { id } = projectParams.parse(req.params);
+    await assertProject(app.db, id);
+    const { from, to } = attendanceRangeSchema.parse(req.query);
+    return taskCosts(app.db, id, from, to);
+  });
+
+  app.get('/api/projects/:id/attendance/:date/day', { preHandler: app.authenticate }, async (req) => {
+    const { id, date } = dayParams.parse(req.params);
+    assertProjectAccess(req.user, id);
+    await assertProject(app.db, id);
+    return { day: await getDay(app.db, id, date) };
+  });
+
+  /** Opens (or updates the position and note of) the day's record, so its group photo can be attached. */
+  app.post('/api/projects/:id/attendance/:date/day', { preHandler: [app.authenticate, requirePermission('attendance.mark')] }, async (req) => {
+    const { id, date } = dayParams.parse(req.params);
+    assertProjectAccess(req.user, id);
+    const body = attendanceDaySchema.parse(req.body ?? {});
+    const { actor, audit } = actorAndAudit(req);
+    if (date > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'Attendance cannot be marked for a future date');
+    if (!dayOpen(date) && req.user.role === 'supervisor') {
+      throw new DomainError('BACKDATE_NOT_ALLOWED', 403, `Days more than ${ATTENDANCE_BACKDATE_DAYS} days old can only be changed by a manager or the owner`);
+    }
+    await app.db.transaction(async (tx) => {
+      const p = await assertProject(tx, id);
+      const hasFence = p.geofenceLat !== null && p.geofenceLng !== null && p.geofenceRadiusM !== null;
+      const hasPos = body.lat != null && body.lng != null;
+      const distanceM = hasFence && hasPos ? Math.round(distanceMetres(p.geofenceLat!, p.geofenceLng!, body.lat!, body.lng!)) : null;
+      const values = {
+        lat: body.lat ?? null,
+        lng: body.lng ?? null,
+        distanceM,
+        outsideGeofence: distanceM !== null && distanceM > p.geofenceRadiusM!,
+        note: body.note ?? null,
+        updatedAt: new Date(),
+      };
+      const [before] = await tx.select().from(attendanceDays).where(and(eq(attendanceDays.projectId, id), eq(attendanceDays.date, date))).for('update');
+      const [after] = before
+        ? await tx.update(attendanceDays).set(values).where(eq(attendanceDays.id, before.id)).returning()
+        : await tx.insert(attendanceDays).values({ projectId: id, date, createdBy: actor.id, ...values }).returning();
+      await writeAudit(tx, { actor, ...audit, action: before ? 'update' : 'create', entity: 'attendance_days', entityId: after!.id, before: before ?? null, after });
+    });
+    return { day: await getDay(app.db, id, date) };
+  });
+}

@@ -1,0 +1,383 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setTokens } from '../../api';
+import { ACCOUNTS, newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
+import { renderApp, renderWithQuery } from '../../test-utils';
+import type { Account } from '../masters/types';
+import { BillForm } from '../bills/BillForm';
+import { MatchPanel } from '../bills/MatchPanel';
+import type { BillMatch } from '../bills/types';
+import { GrnForm } from './GrnForm';
+import { IndentForm } from './IndentForm';
+import { PoForm, preferredVendor } from './PoForm';
+import type { GrnDetail, IndentDetail, Item, PoDetail, PoSummary, VendorItem, VendorRow } from './types';
+
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+const NOW = '2026-12-12T06:00:00.000Z';
+
+function item(code: string, name: string, uom: string, gstBps = 1800): Item {
+  return { id: newId(), code, name, category: 'material', uom, hsnSac: '2523', gstBps, reorderLevel: null, active: true, createdAt: NOW };
+}
+const CEMENT = item('CEM-OPC53', 'Cement OPC 53', 'bag');
+const TMT = item('STL-TMT12', 'TMT bar 12 mm', 'kg');
+const ITEMS = [CEMENT, TMT];
+
+function vendor(name: string, extra: Partial<VendorRow> = {}): VendorRow {
+  return {
+    id: newId(), name, tradeName: null, gstin: '23ABCDE1234F1Z5', pan: null, stateCode: '23', phone: null, address: null, creditDays: 30,
+    verificationStatus: 'verified', verifiedAt: NOW, active: true, itemCount: 0, openOrders: 0, openValuePaise: 0, ...extra,
+  };
+}
+const SHREE = vendor('Shree Cement');
+const BHOPAL = vendor('Bhopal Steel');
+
+function rate(v: VendorRow, it: Item, ratePaise: number, preferredRank = 1): VendorItem {
+  return {
+    id: newId(), vendorId: v.id, vendorName: v.name, verificationStatus: v.verificationStatus, itemId: it.id, itemCode: it.code, itemName: it.name,
+    uom: it.uom, category: it.category, ratePaise, gstBps: it.gstBps, preferredRank, validFrom: '2026-11-01', active: true,
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+  server.use(
+    http.get('/api/projects', () => HttpResponse.json([PROJECT])),
+    http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
+    http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key) ?? { key: params.key, value: null })),
+    http.get('/api/items', () => HttpResponse.json(ITEMS)),
+    http.get('/api/vendors', () => HttpResponse.json([SHREE, BHOPAL])),
+  );
+});
+
+describe('Indent form', () => {
+  it('will not send an indent without an item and a quantity', async () => {
+    const posted = vi.fn();
+    server.use(http.post('/api/indents', () => { posted(); return HttpResponse.json({}, { status: 201 }); }));
+    renderWithQuery(<IndentForm onSaved={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit' }));
+    expect(screen.getByText('Choose the item')).toBeTruthy();
+    expect(screen.getByText('Enter how much is needed')).toBeTruthy();
+    expect(posted).not.toHaveBeenCalled();
+  });
+
+  it('saves the indent and sends it for approval, and a retry after a failed submit reuses the draft', async () => {
+    const id = newId();
+    const bodies: unknown[] = [];
+    let creates = 0;
+    let submits = 0;
+    server.use(
+      http.post('/api/indents', async ({ request }) => {
+        creates += 1;
+        bodies.push(await request.json());
+        return HttpResponse.json({ id, docNo: null, status: 'draft', lines: [] }, { status: 201 });
+      }),
+      http.patch(`/api/indents/${id}`, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ id, docNo: null, status: 'draft', lines: [] });
+      }),
+      http.post(`/api/indents/${id}/submit`, () => {
+        submits += 1;
+        if (submits === 1) return HttpResponse.json({ error: { code: 'BOOM', message: 'Network hiccup' } }, { status: 500 });
+        return HttpResponse.json({ id, docNo: 'IND/26-27/00001', status: 'submitted', lines: [] });
+      }),
+    );
+    const onSaved = vi.fn();
+    renderWithQuery(<IndentForm onSaved={onSaved} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Item 1'), CEMENT.id);
+    await userEvent.type(screen.getByLabelText('Item 1 quantity'), ' 120 ');
+    await userEvent.click(screen.getByRole('button', { name: 'Add item' }));
+    await userEvent.selectOptions(screen.getByLabelText('Item 2'), TMT.id);
+    await userEvent.type(screen.getByLabelText('Item 2 quantity'), '1500.5');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(submits).toBe(1));
+    expect(onSaved).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ status: 'submitted' })));
+
+    expect(creates).toBe(1);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toEqual({
+      projectId: PROJECT.id,
+      requiredBy: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      note: null,
+      lines: [
+        { itemId: CEMENT.id, qty: '120', note: null },
+        { itemId: TMT.id, qty: '1500.5', note: null },
+      ],
+    });
+  });
+});
+
+function poDetail(extra: Partial<PoDetail> = {}): PoDetail {
+  const id = newId();
+  return {
+    id, docNo: 'PO/26-27/00001', vendorId: SHREE.id, vendorName: SHREE.name, projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name,
+    poDate: '2026-12-06', expectedDate: '2026-12-09', placeOfSupply: '23', interState: false, terms: null, notes: null, status: 'posted', receiptStatus: 'open',
+    shortCloseReason: null, issuedAt: NOW, createdAt: NOW, updatedAt: NOW, createdBy: null, createdByName: null,
+    vendor: { name: SHREE.name, tradeName: null, phone: null },
+    site: { code: PROJECT.code, name: PROJECT.name, siteAddress: null, stateCode: '23' },
+    lines: [
+      { id: newId(), lineNo: 1, itemId: CEMENT.id, itemCode: CEMENT.code, description: 'Cement OPC 53', hsnSac: '2523', unit: 'bag', qty: '200', gstBps: 1800, receivedQty: '0', rejectedQty: '0', indentLineId: null, indentId: null, indentNo: null },
+      { id: newId(), lineNo: 2, itemId: TMT.id, itemCode: TMT.code, description: 'TMT bar 12 mm', hsnSac: '7214', unit: 'kg', qty: '1500', gstBps: 1800, receivedQty: '0', rejectedQty: '0', indentLineId: null, indentId: null, indentNo: null },
+    ],
+    receipts: [],
+    history: [],
+    ...extra,
+  } as PoDetail;
+}
+
+describe('Delivery (GRN) form', () => {
+  it('needs a reason for a rejection and sends only the lines that came', async () => {
+    const po = poDetail();
+    let posted: Record<string, unknown> | undefined;
+    const grnId = newId();
+    server.use(
+      http.get('/api/purchase-orders', () => HttpResponse.json([po])),
+      http.get(`/api/purchase-orders/${po.id}`, () => HttpResponse.json(po)),
+      http.post('/api/grns', async ({ request }) => {
+        posted = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: grnId, status: 'draft', lines: [] }, { status: 201 });
+      }),
+      http.post(`/api/grns/${grnId}/submit`, () => HttpResponse.json({ id: grnId, docNo: 'GRN/26-27/00001', status: 'posted', lines: [] })),
+    );
+    const onDone = vi.fn();
+    renderWithQuery(<GrnForm poId={po.id} onDone={onDone} />);
+    await userEvent.type(await screen.findByLabelText('Cement OPC 53 received now'), '82');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Some of it rejected?' })[0]!);
+    await userEvent.type(screen.getByLabelText('Rejected (bag)'), '2');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
+    expect(await screen.findByText('Say why')).toBeTruthy();
+    expect(posted).toBeUndefined();
+
+    await userEvent.type(screen.getByLabelText('Why?'), 'Torn bags');
+    await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ status: 'posted' })));
+    expect(posted).toEqual({
+      purchaseOrderId: po.id,
+      grnDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      challanNo: null,
+      vehicleNo: null,
+      notes: null,
+      lines: [{ poLineId: po.lines[0]!.id, receivedQty: '82', rejectedQty: '2', rejectReason: 'Torn bags' }],
+    });
+  });
+
+  it('does not record an empty delivery', async () => {
+    const po = poDetail();
+    const posted = vi.fn();
+    server.use(
+      http.get('/api/purchase-orders', () => HttpResponse.json([po])),
+      http.get(`/api/purchase-orders/${po.id}`, () => HttpResponse.json(po)),
+      http.post('/api/grns', () => { posted(); return HttpResponse.json({}, { status: 201 }); }),
+    );
+    renderWithQuery(<GrnForm poId={po.id} onDone={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Record delivery' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Enter the quantity received of at least one item.');
+    expect(posted).not.toHaveBeenCalled();
+  });
+});
+
+describe('Purchase order form', () => {
+  it('picks the vendor preferred for most items', () => {
+    const rates = [rate(SHREE, CEMENT, 38000, 1), rate(BHOPAL, CEMENT, 39000, 2), rate(BHOPAL, TMT, 5950, 1)];
+    // One preferred item each: the tie goes to the vendor who has rates for more of them.
+    expect(preferredVendor([CEMENT.id, TMT.id], rates)).toBe(BHOPAL.id);
+    expect(preferredVendor([CEMENT.id], rates)).toBe(SHREE.id);
+    expect(preferredVendor([newId()], rates)).toBeNull();
+  });
+
+  it('starts from what is left to order on an approved indent, at the agreed rates', async () => {
+    const indent = {
+      id: newId(), docNo: 'IND/26-27/00002', projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name, requiredBy: '2026-12-18',
+      note: null, status: 'posted', createdAt: NOW, updatedAt: NOW, orderStatus: 'partly_ordered', orders: [], history: [],
+      lines: [
+        { id: newId(), lineNo: 1, itemId: CEMENT.id, itemCode: CEMENT.code, itemName: CEMENT.name, uom: 'bag', qty: '200', note: null, orderedQty: '200' },
+        { id: newId(), lineNo: 2, itemId: TMT.id, itemCode: TMT.code, itemName: TMT.name, uom: 'kg', qty: '1500', note: null, orderedQty: '500' },
+      ],
+    } as unknown as IndentDetail;
+    let posted: Record<string, unknown> | undefined;
+    server.use(
+      http.get('/api/vendor-items', () => HttpResponse.json([rate(SHREE, CEMENT, 38000), rate(BHOPAL, TMT, 5950)])),
+      http.get(`/api/indents/${indent.id}`, () => HttpResponse.json(indent)),
+      http.post('/api/purchase-orders', async ({ request }) => {
+        posted = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: newId(), lines: [] }, { status: 201 });
+      }),
+    );
+    const onSaved = vi.fn();
+    renderWithQuery(<PoForm indentId={indent.id} onSaved={onSaved} />);
+    expect(await screen.findByText('From indent IND/26-27/00002')).toBeTruthy();
+    // Cement is fully ordered; only the 1,000 kg of TMT left, from the vendor with its rate.
+    expect((screen.getByLabelText('Vendor') as HTMLSelectElement).value).toBe(BHOPAL.id);
+    expect((screen.getByLabelText('Line 1 item') as HTMLSelectElement).value).toBe(TMT.id);
+    expect((screen.getByLabelText('Line 1 quantity') as HTMLInputElement).value).toBe('1000');
+    expect(screen.queryByLabelText('Line 2 item')).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(posted).toMatchObject({
+      vendorId: BHOPAL.id,
+      projectId: PROJECT.id,
+      lines: [{ itemId: TMT.id, qty: '1000', ratePaise: 5950, gstBps: 1800, indentLineId: indent.lines[1]!.id }],
+    });
+  });
+
+  it('refuses to start an order from an indent that is not approved', async () => {
+    const indent = { id: newId(), docNo: 'IND/26-27/00004', projectId: PROJECT.id, status: 'submitted', lines: [], orders: [], history: [] };
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('accountant'))),
+      http.get('/api/vendor-items', () => HttpResponse.json([])),
+      http.get(`/api/indents/${indent.id}`, () => HttpResponse.json(indent)),
+    );
+    renderApp(`/purchase-orders/new?indentId=${indent.id}`);
+    expect(await screen.findByText('Indent IND/26-27/00004 is not approved yet')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull();
+  });
+});
+
+describe('Delivery detail', () => {
+  function postedGrn(): GrnDetail {
+    return {
+      id: newId(), docNo: 'GRN/26-27/00009', purchaseOrderId: newId(), poNo: 'PO/26-27/00003', projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name,
+      vendorId: PARTIES.vendor.id, vendorName: 'Shree Cement', grnDate: '2026-12-06', challanNo: 'CH-9', vehicleNo: null, acceptedValuePaise: 3420000, status: 'posted',
+      createdBy: newId(), createdAt: NOW, notes: null, journalEntryId: newId(), postedAt: NOW, updatedAt: NOW, attachments: [], history: [],
+      lines: [{ lineNo: 1, poLineId: newId(), itemId: CEMENT.id, itemCode: CEMENT.code, description: 'Cement OPC 53', unit: 'bag', orderedQty: '100', previouslyAcceptedQty: '0', receivedQty: '90', rejectedQty: '0', rejectReason: null, acceptedQty: '90', ratePaise: 38000, valuePaise: 3420000 }],
+    };
+  }
+
+  it('lets the owner cancel a posted delivery with a reason', async () => {
+    const g = postedGrn();
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('owner'))),
+      http.get(`/api/grns/${g.id}`, () => HttpResponse.json(g)),
+      http.post(`/api/grns/${g.id}/cancel`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...g, status: 'cancelled' });
+      }),
+    );
+    renderApp(`/deliveries/${g.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel delivery' }));
+    await userEvent.type(screen.getByLabelText('Reason'), '90 keyed for 9');
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel delivery' }));
+    await waitFor(() => expect(body).toEqual({ reason: '90 keyed for 9' }));
+  });
+
+  it('offers no cancel to a manager', async () => {
+    const g = postedGrn();
+    server.use(http.get('/api/me', () => HttpResponse.json(user('manager'))), http.get(`/api/grns/${g.id}`, () => HttpResponse.json(g)));
+    renderApp(`/deliveries/${g.id}`);
+    expect(await screen.findByText('Delivery GRN/26-27/00009')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel delivery' })).toBeNull();
+  });
+});
+
+describe('Bill against a purchase order', () => {
+  it('fills the lines from what was received and not billed, booked to goods received not billed', async () => {
+    const grni: Account = { ...ACCOUNTS.creditors, id: newId(), code: '2170', systemKey: '2170', name: 'Goods Received Not Billed', controlPartyType: null };
+    const poId = newId();
+    const poLineId = newId();
+    const order = { id: poId, docNo: 'PO/26-27/00001', vendorId: PARTIES.vendor.id, projectId: PROJECT.id, projectCode: PROJECT.code, placeOfSupply: '23', totalPaise: 8968000, status: 'posted', receiptStatus: 'partial' } as unknown as PoSummary;
+    let posted: Record<string, unknown> | undefined;
+    server.use(
+      http.get('/api/accounts', () => HttpResponse.json([...Object.values(ACCOUNTS), grni])),
+      http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
+      http.get('/api/purchase-orders', ({ request }) => HttpResponse.json(new URL(request.url).searchParams.get('vendorId') === PARTIES.vendor.id ? [order] : [])),
+      http.get(`/api/purchase-orders/${poId}/billable`, () =>
+        HttpResponse.json({
+          purchaseOrderId: poId, docNo: order.docNo, vendorId: PARTIES.vendor.id, projectId: PROJECT.id, status: 'posted',
+          lines: [{ poLineId, itemId: CEMENT.id, description: 'Cement OPC 53', hsnSac: '2523', unit: 'bag', ratePaise: 38000, gstBps: 1800, orderedQty: '200', receivedQty: '195', billedQty: '115', billableQty: '80' }],
+        }),
+      ),
+      http.post('/api/purchase-bills', async ({ request }) => {
+        posted = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: newId(), lines: [] }, { status: 201 });
+      }),
+    );
+    const onSaved = vi.fn();
+    renderWithQuery(<BillForm onSaved={onSaved} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Supplier'), PARTIES.vendor.id);
+    await userEvent.selectOptions(await screen.findByLabelText('Against purchase order'), poId);
+    expect(await screen.findByText(/1 line filled with what was received and not yet billed/)).toBeTruthy();
+    expect((screen.getByLabelText('Line 1 quantity') as HTMLInputElement).value).toBe('80');
+    expect((screen.getByLabelText('Line 1 description') as HTMLInputElement).value).toBe('Cement OPC 53');
+    await userEvent.type(screen.getByLabelText('Bill number'), 'SCT/0471');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(posted).toMatchObject({
+      purchaseOrderId: poId,
+      partyId: PARTIES.vendor.id,
+      projectId: PROJECT.id,
+      lines: [{ accountId: grni.id, qty: '80', ratePaise: 38000, gstBps: 1800, poLineId }],
+    });
+  });
+
+  it('warns of deliveries not billed yet when a vendor bill skips the order, and sends the reason given', async () => {
+    const poId = newId();
+    const order = { id: poId, docNo: 'PO/26-27/00007', vendorId: PARTIES.vendor.id, projectId: PROJECT.id, projectCode: PROJECT.code, placeOfSupply: '23', totalPaise: 3800000, status: 'posted', receiptStatus: 'received' } as unknown as PoSummary;
+    const bodies: Array<Record<string, unknown>> = [];
+    server.use(
+      http.get('/api/accounts', () => HttpResponse.json(Object.values(ACCOUNTS))),
+      http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
+      http.get('/api/purchase-orders', () => HttpResponse.json([order])),
+      http.get('/api/purchase-bills/open-grns', ({ request }) => {
+        const q = new URL(request.url).searchParams;
+        return HttpResponse.json(q.get('partyId') === PARTIES.vendor.id && q.get('projectId') === PROJECT.id ? [{ purchaseOrderId: poId, poNo: order.docNo, projectId: PROJECT.id, valuePaise: 3800000 }] : []);
+      }),
+      http.post('/api/purchase-bills', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        if (!body.openGrnNote) {
+          return HttpResponse.json({ code: 'OPEN_GRNS_UNBILLED', message: 'Shree Cement has goods received and not billed on this project' }, { status: 422 });
+        }
+        return HttpResponse.json({ id: newId(), lines: [] }, { status: 201 });
+      }),
+    );
+    const onSaved = vi.fn();
+    renderWithQuery(<BillForm onSaved={onSaved} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Supplier'), PARTIES.vendor.id);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), PROJECT.id);
+    expect(await screen.findByText(/has deliveries on this project that are not billed yet/)).toBeTruthy();
+    expect(screen.getByText(/PO\/26-27\/00007 · ₹38,000.00 received, not billed/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bill against PO/26-27/00007' })).toBeTruthy();
+
+    await userEvent.type(screen.getByLabelText('Bill number'), 'SC/88');
+    await userEvent.type(screen.getByLabelText('Line 1 description'), 'Unloading');
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 account'), ACCOUNTS.materials.id);
+    await userEvent.type(screen.getByLabelText('Line 1 quantity'), '1');
+    await userEvent.type(screen.getByLabelText('Line 1 unit'), 'job');
+    await userEvent.type(screen.getByLabelText('Line 1 rate'), '1500');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Shree Cement has goods received and not billed on this project')).toBeTruthy();
+
+    await userEvent.type(screen.getByLabelText('Why these lines are not billed against the order'), 'Unloading charged separately');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(bodies.at(-1)).toMatchObject({ openGrnNote: 'Unloading charged separately', purchaseOrderId: null });
+  });
+
+  it('shows a rate mismatch line by line', () => {
+    const match: BillMatch = {
+      purchaseOrderId: newId(), poNo: 'PO/26-27/00001', tolerancePct: 1, status: 'rate_mismatch', unlinkedLines: 0,
+      lines: [{ lineNo: 1, poLineId: newId(), description: 'Cement OPC 53', unit: 'bag', orderedQty: '200', receivedQty: '195', billQty: '115', billedTotalQty: '115', poRatePaise: 38000, billRatePaise: 39500, poGstBps: 1800, billGstBps: 1800, status: 'rate_mismatch', qtyOk: true, rateOk: false }],
+    };
+    render(<MatchPanel match={match} />);
+    const table = screen.getByRole('table', { name: '3-way match' });
+    expect(within(table).getByText('₹380.00')).toBeTruthy();
+    expect(within(table).getByText('₹395.00')).toBeTruthy();
+    expect(screen.getAllByText('Rate mismatch')).toHaveLength(2);
+    expect(screen.getByText(/Approving needs a reason/)).toBeTruthy();
+  });
+});

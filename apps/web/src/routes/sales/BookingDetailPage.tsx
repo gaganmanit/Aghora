@@ -1,0 +1,583 @@
+import { bpsPct, BOOKING_RECEIPT_KINDS, can, formatINR, TIER_LABEL, type BookingReceiptKind } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import {
+  Building2,
+  CalendarCheck,
+  CalendarClock,
+  ChevronDown,
+  CircleX,
+  FileSignature,
+  FileText,
+  Handshake,
+  Home,
+  IndianRupee,
+  MoreHorizontal,
+  Printer,
+  Receipt,
+  Repeat,
+  ScrollText,
+  Stamp,
+  UserRound,
+} from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { api } from '../../api';
+import { useMe } from '../../auth';
+import { DocLoadError } from '../../components/DocLoadError';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { MoneyInput } from '../../components/MoneyInput';
+import {
+  BackLink,
+  Button,
+  buttonClass,
+  Callout,
+  Card,
+  cn,
+  DetailList,
+  Dialog,
+  DocPageSkeleton,
+  DropdownMenu,
+  Field,
+  formatDate,
+  Input,
+  PageHeader,
+  SegmentedTabs,
+  StatusBadge,
+  Textarea,
+  toast,
+  type MenuItem,
+} from '../../components/ui';
+import { todayIst } from '../../workflow';
+import { CashBankSelect } from './CashBankSelect';
+import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
+import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
+import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
+
+const RECEIPT_LABEL: Record<BookingReceiptKind, string> = { token: 'Token / booking amount', payment: 'Stage payment', advance_adjustment: 'Advance adjusted' };
+
+export function BookingDetailPage({ id }: { id: string }) {
+  const q = useQuery({ queryKey: bookingKey(id), queryFn: () => api<BookingDetail>(`/api/bookings/${id}`) });
+  const me = useMe().data;
+  if (q.error) return <DocLoadError error={q.error} backTo={BOOKINGS_PATH} backLabel="All bookings" />;
+  if (!q.data || !me) return <DocPageSkeleton />;
+  return <BookingView b={q.data} />;
+}
+
+type Modal = null | 'agreement' | 'hold' | 'register' | 'cancel' | 'receipt' | 'adjust' | { demand: BookingStageRow };
+
+function BookingView({ b }: { b: BookingDetail }) {
+  const me = useMe().data!;
+  const qc = useQueryClient();
+  const [modal, setModal] = useState<Modal>(null);
+  const today = todayIst();
+  const live = b.stage !== 'cancelled';
+  const pre = b.stage === 'pre_booking';
+  const holdExpired = pre && !!b.holdUntil && b.holdUntil < today;
+  const canManage = can(me.role, 'bookings.manage');
+  const canApprove = can(me.role, 'bookings.approve');
+  const canReceive = can(me.role, 'vouchers.create');
+  const canDemand = can(me.role, 'bills.create');
+  const m = b.money;
+  const nextStage = b.stages.find((s) => s.state === 'pending');
+  const done = async (msg: string) => {
+    await qc.invalidateQueries({ queryKey: SALES_ROOT });
+    toast.success(msg);
+    setModal(null);
+  };
+
+  const more: MenuItem[] = [
+    ...(pre && b.unitId && canManage ? [{ label: 'Extend the hold', icon: CalendarClock, onSelect: () => setModal('hold') }] : []),
+    ...(live && b.kind === 'unit' && b.stage === 'booked' && !b.registeredOn && canApprove ? [{ label: 'Record sale deed registration', icon: Stamp, onSelect: () => setModal('register') }] : []),
+    ...(live && canReceive && m.advanceHeldPaise > 0 && m.outstandingPaise > 0 ? [{ label: 'Adjust advance against demands', icon: Repeat, onSelect: () => setModal('adjust') }] : []),
+    { label: b.stage === 'booked' ? (b.kind === 'unit' ? 'Allotment letter' : 'Contract summary') : 'Booking form', icon: Printer, to: `/bookings/${b.id}/print` },
+    ...(live && !b.registeredOn && canApprove ? [{ type: 'separator' as const }, { label: 'Cancel booking', icon: CircleX, danger: true, onSelect: () => setModal('cancel') }] : []),
+  ];
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to={BOOKINGS_PATH}>All bookings</BackLink>}
+        title={`Booking ${b.bookingNo}`}
+        badge={<BookingStageBadge stage={b.stage} holdUntil={b.holdUntil} registeredOn={b.registeredOn} />}
+        meta={
+          <>
+            <span className="font-medium text-slate-700">{b.client.name}</span>
+            <span aria-hidden="true">·</span>
+            <span>{b.kind === 'turnkey' ? `Turnkey house${b.tier ? `, ${TIER_LABEL[b.tier]}` : ''}` : `Unit ${b.unit?.unitNo} · ${b.unit?.unitType}`}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {b.project.code} {b.project.name}
+            </span>
+          </>
+        }
+        actions={
+          <>
+            {b.kind === 'turnkey' && b.quotationId && (
+              <Link to="/quotations/$id/agreement" params={{ id: b.quotationId }} className={buttonClass({ variant: 'secondary' })}>
+                <FileSignature className="size-4" aria-hidden="true" />
+                View agreement
+              </Link>
+            )}
+            <DropdownMenu
+              label="More actions"
+              items={more}
+              trigger={(p) => (
+                <button type="button" {...p} className={buttonClass({ variant: 'secondary' })}>
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                  More
+                  <ChevronDown className="size-4 text-slate-400" aria-hidden="true" />
+                </button>
+              )}
+            />
+            {live && canReceive && (
+              <Button variant={pre && canApprove ? 'secondary' : 'primary'} icon={IndianRupee} onClick={() => setModal('receipt')}>
+                Record receipt
+              </Button>
+            )}
+            {pre && canApprove && (
+              <Button icon={FileSignature} onClick={() => setModal('agreement')}>
+                {b.kind === 'turnkey' ? 'Record signed agreement' : 'Execute agreement'}
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      <div className="-mt-1 mb-5 space-y-3 empty:hidden">
+        {holdExpired && (
+          <Callout tone="danger" title={`The hold lapsed on ${formatDate(b.holdUntil!)}`}>
+            <p>Execute the agreement, extend the hold, or cancel the booking to free unit {b.unit?.unitNo}.</p>
+          </Callout>
+        )}
+        {pre && !holdExpired && (
+          <Callout tone="warning" title="Pre-booking">
+            <p>
+              {b.holdUntil ? `Unit held until ${formatDate(b.holdUntil)}. ` : ''}Stage demands can be raised now; a partner’s commission becomes payable once the agreement is executed.
+            </p>
+          </Callout>
+        )}
+        {b.stage === 'cancelled' && (
+          <Callout tone="danger" title={`Cancelled${b.cancelledAt ? ` on ${formatDate(b.cancelledAt.slice(0, 10))}` : ''}`}>
+            <p>{b.cancelReason}</p>
+          </Callout>
+        )}
+        {b.registeredOn && (
+          <Callout tone="success" title={`Sale deed registered on ${formatDate(b.registeredOn)}`}>
+            <p>Unit {b.unit?.unitNo} is sold.</p>
+          </Callout>
+        )}
+      </div>
+
+      <section aria-label="Money" className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Money label="Contract, incl. GST" value={m.contractTotalPaise} sub={`${formatINR(m.agreementValuePaise).replace(/\.00$/, '')} + GST ${bpsPct(b.gstBps)}`} />
+        <Money label="Demanded" value={m.demandedPaise} sub={`${b.stages.filter((s) => s.state !== 'pending').length} of ${b.stages.length} stages`}>
+          <Meter value={m.demandedPaise} total={m.contractTotalPaise} label="Demanded of the contract" />
+        </Money>
+        <Money label="Collected" value={m.collectedPaise} sub={m.advanceHeldPaise > 0 ? `${formatINR(m.advanceHeldPaise)} advance held` : 'Receipts posted'} tone="green">
+          <Meter value={m.collectedPaise} total={m.contractTotalPaise} tone="green" label="Collected of the contract" />
+        </Money>
+        <Money label="Due now" value={m.outstandingPaise} sub={m.outstandingPaise > 0 ? 'Demanded, not yet received' : 'Nothing due'} tone={m.outstandingPaise > 0 ? 'amber' : undefined} />
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <div className="min-w-0 space-y-5">
+          <Card flush title="Payment schedule" description={nextStage ? `Next to demand: ${nextStage.name}` : 'Every stage has been demanded.'}>
+            <ol className="divide-y divide-slate-100">
+              {b.stages.map((s) => (
+                <li key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 md:px-5">
+                  <span
+                    className={cn(
+                      'flex size-7 shrink-0 items-center justify-center rounded-full text-label font-semibold ring-1 ring-inset',
+                      s.invoiceStatus === 'posted' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : s.state !== 'pending' ? 'bg-blue-50 text-blue-700 ring-blue-200' : 'bg-white text-slate-500 ring-slate-300',
+                    )}
+                  >
+                    {s.lineNo}
+                  </span>
+                  <div className="min-w-[12rem] flex-1">
+                    <p className="font-medium text-slate-900">{s.name}</p>
+                    <p className="text-label text-slate-500 tabular-nums">
+                      {bpsPct(s.bps)} · {formatINR(s.amountPaise)} + GST {formatINR(s.gstPaise)}
+                      {s.dueDate ? ` · due ${formatDate(s.dueDate)}` : ''}
+                    </p>
+                  </div>
+                  <div className="ml-11 flex items-center gap-3 sm:ml-0">
+                    {s.invoiceId ? (
+                      <Link to="/invoices/$id" params={{ id: s.invoiceId }} className="flex items-center gap-2 text-sm font-medium text-blue-700 hover:underline">
+                        <FileText className="size-4" aria-hidden="true" />
+                        {s.invoiceNo ?? 'Draft invoice'}
+                      </Link>
+                    ) : null}
+                    {s.invoiceStatus ? (
+                      <StatusBadge status={s.invoiceStatus} size="sm" />
+                    ) : live && canDemand ? (
+                      <Button size="sm" variant={s === nextStage ? 'primary' : 'secondary'} icon={Receipt} onClick={() => setModal({ demand: s })}>
+                        Raise demand
+                      </Button>
+                    ) : (
+                      <span className="text-label text-slate-400">Not demanded</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </Card>
+
+          <Card flush title="Receipts" description="Each becomes a voucher for the accountant to check and post.">
+            {b.receipts.length === 0 ? (
+              <p className="px-4 py-6 text-center text-sm text-slate-500 md:px-5">No money recorded yet.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {b.receipts.map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-5">
+                    <div className="min-w-0">
+                      <p className="font-medium text-slate-900">{RECEIPT_LABEL[r.kind]}</p>
+                      <p className="text-label text-slate-500 tabular-nums">
+                        {formatDate(r.date)} ·{' '}
+                        <Link to="/vouchers/$id" params={{ id: r.voucherId }} className="text-blue-700 hover:underline">
+                          {r.voucherNo ?? 'Draft voucher'}
+                        </Link>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-semibold text-slate-900 tabular-nums">{formatINR(r.amountPaise)}</span>
+                      <StatusBadge status={r.voucherStatus} size="sm" />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+
+        <div className="min-w-0 space-y-5">
+          {b.kind === 'turnkey' && <SignedAgreementCard booking={b} />}
+          <Card flush>
+            <DetailList
+              columns={2}
+              items={[
+                { label: b.kind === 'unit' ? 'Buyer' : 'Client', icon: UserRound, value: b.client.name, sub: [b.client.phone, b.client.pan && `PAN ${b.client.pan}`].filter(Boolean).join(' · ') || undefined, wide: true },
+                b.kind === 'unit' && b.unit
+                  ? { label: 'Unit', icon: Building2, value: `${b.unit.unitNo} · ${b.unit.unitType}`, sub: `${sqft(b.unit.areaSqft)}${b.unit.floor ? ` · floor ${b.unit.floor}` : ''}${b.unit.facing ? ` · ${b.unit.facing}` : ''}` }
+                  : { label: 'Site', icon: Home, value: b.project.name, sub: b.project.siteAddress },
+                { label: 'Booked on', icon: CalendarCheck, value: formatDate(b.bookingDate), sub: b.agreementDate ? `Agreement ${formatDate(b.agreementDate)}` : b.holdUntil ? `Held until ${formatDate(b.holdUntil)}` : undefined },
+                b.tokenAmountPaise ? { label: 'Token agreed', icon: IndianRupee, value: formatINR(b.tokenAmountPaise).replace(/\.00$/, '') } : null,
+                b.lead && { label: 'Lead', icon: ScrollText, value: <Link to="/leads/$id" params={{ id: b.lead.id }} className="text-blue-700 hover:underline">{b.lead.leadNo}</Link>, sub: b.lead.name },
+                b.quotation && {
+                  label: 'Quotation',
+                  icon: FileText,
+                  value: (
+                    <Link to="/quotations/$id" params={{ id: b.quotation.id }} className="text-blue-700 hover:underline">
+                      {b.quotation.docNo}
+                      {b.quotation.version > 1 ? ` v${b.quotation.version}` : ''}
+                    </Link>
+                  ),
+                  sub: sqft(b.quotation.builtUpSqft),
+                },
+                b.notes && { label: 'Notes', value: <span className="font-normal whitespace-pre-wrap">{b.notes}</span> },
+              ]}
+            />
+          </Card>
+
+          {b.channelPartner && (
+            <Card title="Channel partner" actions={b.commission ? <CommissionBadge status={b.commission.status} size="sm" /> : undefined}>
+              <Link to="/channel-partners/$id" params={{ id: b.channelPartner.id }} className="flex items-center gap-2 font-medium text-slate-900 hover:text-blue-700">
+                <Handshake className="size-4 text-slate-400" aria-hidden="true" />
+                {b.channelPartner.name}
+                {b.channelPartner.firmName && <span className="font-normal text-slate-500">· {b.channelPartner.firmName}</span>}
+              </Link>
+              {b.commission && (
+                <dl className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
+                  <Fact label={`Commission ${bpsPct(b.commission.bps)}`}>{formatINR(b.commission.amountPaise)}</Fact>
+                  <Fact label={`TDS ${bpsPct(b.commission.tdsBps)} (194H)`}>− {formatINR(b.commission.tdsPaise)}</Fact>
+                  <Fact label="Net payable">{formatINR(b.commission.netPaise)}</Fact>
+                </dl>
+              )}
+            </Card>
+          )}
+        </div>
+      </div>
+
+      {modal === 'agreement' && b.kind === 'turnkey' && (
+        <SignedAgreementDialog booking={b} onClose={() => setModal(null)} onDone={() => done('Signed agreement recorded')} />
+      )}
+      {modal === 'agreement' && b.kind === 'unit' && (
+        <DateDialog
+          title="Execute the agreement?"
+          description={`Unit ${b.unit?.unitNo} moves from held to booked.`}
+          label="Agreement date"
+          min={b.bookingDate}
+          confirm="Execute agreement"
+          path={`/api/bookings/${b.id}/agreement`}
+          field="agreementDate"
+          onClose={() => setModal(null)}
+          onDone={() => done('Agreement executed')}
+        />
+      )}
+      {modal === 'hold' && (
+        <DateDialog
+          title="Extend the hold"
+          description={`Unit ${b.unit?.unitNo} stays held for ${b.client.name} until this date.`}
+          label="Hold until"
+          initial={b.holdUntil && b.holdUntil > today ? b.holdUntil : today}
+          min={b.bookingDate}
+          confirm="Extend hold"
+          path={`/api/bookings/${b.id}/hold`}
+          field="holdUntil"
+          onClose={() => setModal(null)}
+          onDone={() => done('Hold extended')}
+        />
+      )}
+      {modal === 'register' && (
+        <DateDialog
+          title="Sale deed registered?"
+          description={`Unit ${b.unit?.unitNo} is marked sold.`}
+          label="Registered on"
+          min={b.agreementDate ?? b.bookingDate}
+          confirm="Mark sold"
+          path={`/api/bookings/${b.id}/register`}
+          field="registeredOn"
+          note
+          onClose={() => setModal(null)}
+          onDone={() => done('Sale registered')}
+        />
+      )}
+      {modal && typeof modal === 'object' && (
+        <DateDialog
+          title={`Raise the ${modal.demand.name} demand`}
+          description={`A draft tax invoice for ${formatINR(modal.demand.amountPaise)} + GST ${formatINR(modal.demand.gstPaise)} goes to the invoice approvals.`}
+          label="Demand date"
+          min={b.bookingDate}
+          confirm="Create demand"
+          path={`/api/bookings/${b.id}/stages/${modal.demand.id}/demand`}
+          field="invoiceDate"
+          due
+          onClose={() => setModal(null)}
+          onDone={() => done(`${modal.demand.name} demand raised as a draft invoice`)}
+        />
+      )}
+      {modal === 'cancel' && <CancelDialog b={b} onClose={() => setModal(null)} onDone={() => done('Booking cancelled')} />}
+      {modal === 'receipt' && <ReceiptDialog b={b} onClose={() => setModal(null)} onDone={() => done('Receipt sent to the accountant as a draft voucher')} />}
+      {modal === 'adjust' && <AdjustDialog b={b} onClose={() => setModal(null)} onDone={() => done('Adjustment sent as a draft journal')} />}
+    </div>
+  );
+}
+
+function Money({ label, value, sub, tone, children }: { label: string; value: number; sub: string; tone?: 'green' | 'amber'; children?: ReactNode }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-card">
+      <p className="text-label font-medium text-slate-500">{label}</p>
+      <p className={cn('mt-1 text-xl font-semibold tracking-tight tabular-nums', tone === 'green' ? 'text-emerald-700' : tone === 'amber' ? 'text-amber-700' : 'text-slate-900')}>
+        {formatINR(value).replace(/\.00$/, '')}
+      </p>
+      {children && <div className="mt-2">{children}</div>}
+      <p className="mt-1.5 text-label text-slate-500">{sub}</p>
+    </div>
+  );
+}
+
+function DateDialog({
+  title,
+  description,
+  label,
+  initial,
+  min,
+  confirm,
+  path,
+  field,
+  note,
+  due,
+  onClose,
+  onDone,
+}: {
+  title: string;
+  description: string;
+  label: string;
+  initial?: string;
+  min?: string;
+  confirm: string;
+  path: string;
+  field: string;
+  note?: boolean;
+  due?: boolean;
+  onClose: () => void;
+  onDone: () => Promise<void>;
+}) {
+  const [date, setDate] = useState(initial ?? todayIst());
+  const [dueDate, setDue] = useState('');
+  const [text, setText] = useState('');
+  const bad = min && date < min ? `Cannot be before ${formatDate(min)}` : dueDate && dueDate < date ? 'The due date cannot be before the demand' : null;
+  const save = useMutation({
+    mutationFn: () => api(path, { method: 'POST', body: { [field]: date, ...(note ? { note: text.trim() || null } : {}), ...(due ? { dueDate: dueDate || null } : {}) } }),
+    onSuccess: onDone,
+  });
+  return (
+    <Dialog
+      title={title}
+      description={description}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={save.isPending} disabled={!date || !!bad} onClick={() => save.mutate()}>
+            {confirm}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={label} error={bad && !dueDate ? bad : undefined}>
+            <Input type="date" value={date} min={min} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+          {due && (
+            <Field label="Payment due by" hint="Optional" error={bad && dueDate ? bad : undefined}>
+              <Input type="date" value={dueDate} min={date} onChange={(e) => setDue(e.target.value)} />
+            </Field>
+          )}
+        </div>
+        {note && (
+          <Field label="Note (optional)">
+            <Input value={text} maxLength={300} placeholder="e.g. Registry no. and sub-registrar office" onChange={(e) => setText(e.target.value)} />
+          </Field>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function CancelDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () => void; onDone: () => Promise<void> }) {
+  const [reason, setReason] = useState('');
+  const save = useMutation({ mutationFn: () => api(`/api/bookings/${b.id}/cancel`, { method: 'POST', body: { reason: reason.trim() } }), onSuccess: onDone });
+  return (
+    <Dialog
+      tone="danger"
+      title={`Cancel ${b.bookingNo}?`}
+      description={`${b.unit ? `Unit ${b.unit.unitNo} becomes available again. ` : ''}Money received stays in the client’s ledger to refund or adjust; a partner’s unpaid commission is cancelled.`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Keep booking
+          </Button>
+          <Button variant="danger" loading={save.isPending} disabled={!reason.trim()} onClick={() => save.mutate()}>
+            Cancel booking
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <Field label="Reason">
+          <Textarea rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+function ReceiptDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () => void; onDone: () => Promise<void> }) {
+  const tokenFirst = b.stage === 'pre_booking' && b.money.demandedPaise === 0;
+  const [kind, setKind] = useState<'token' | 'payment'>(tokenFirst ? 'token' : 'payment');
+  const [date, setDate] = useState(todayIst());
+  const [account, setAccount] = useState('');
+  const [amount, setAmount] = useState<number | null>(tokenFirst ? b.tokenAmountPaise : b.money.outstandingPaise || null);
+  const [narration, setNarration] = useState('');
+  const [tried, setTried] = useState(false);
+  const ok = !!account && !!amount && amount > 0 && !!date;
+  const save = useMutation({
+    mutationFn: () => api(`/api/bookings/${b.id}/receipts`, { method: 'POST', body: { kind, date, cashBankAccountId: account, amountPaise: amount, narration: narration.trim() || null } }),
+    onSuccess: onDone,
+  });
+  return (
+    <Dialog
+      title="Record money received"
+      description={`From ${b.client.name} for ${b.bookingNo}. Attach the bank slip or cheque on the voucher before it is submitted.`}
+      size="md"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            icon={IndianRupee}
+            loading={save.isPending}
+            onClick={() => {
+              setTried(true);
+              if (ok) save.mutate();
+            }}
+          >
+            Create receipt
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <ErrorBanner error={save.error} />
+        <SegmentedTabs
+          label="Kind"
+          value={kind}
+          onChange={setKind}
+          tabs={BOOKING_RECEIPT_KINDS.filter((k): k is 'token' | 'payment' => k !== 'advance_adjustment').map((k) => ({ id: k, label: RECEIPT_LABEL[k] }))}
+        />
+        <p className="-mt-2 text-label text-slate-500">
+          {kind === 'token' ? 'Held as a client advance until adjusted against stage demands.' : 'Credited to the client’s account against demands raised.'}
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Amount" error={tried && !(amount && amount > 0) ? 'Enter the amount' : undefined}>
+            <MoneyInput value={amount} onChange={setAmount} invalid={tried && !(amount && amount > 0)} />
+          </Field>
+          <Field label="Date">
+            <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+          <Field label="Into" className="sm:col-span-2" error={tried && !account ? 'Choose the cash or bank account' : undefined}>
+            <CashBankSelect value={account} onChange={setAccount} invalid={tried && !account} />
+          </Field>
+          <Field label="Narration (optional)" className="sm:col-span-2">
+            <Input value={narration} maxLength={300} placeholder="e.g. NEFT UTR 1234 from HDFC" onChange={(e) => setNarration(e.target.value)} />
+          </Field>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function AdjustDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () => void; onDone: () => Promise<void> }) {
+  const max = Math.min(b.money.advanceHeldPaise, b.money.outstandingPaise);
+  const [amount, setAmount] = useState<number | null>(max);
+  const [date, setDate] = useState(todayIst());
+  const bad = !amount || amount <= 0 ? 'Enter the amount' : amount > max ? `At most ${formatINR(max)}` : null;
+  const save = useMutation({ mutationFn: () => api(`/api/bookings/${b.id}/adjust-advance`, { method: 'POST', body: { date, amountPaise: amount } }), onSuccess: onDone });
+  return (
+    <Dialog
+      title="Adjust the advance"
+      description={`${formatINR(b.money.advanceHeldPaise)} of token money is held; ${formatINR(b.money.outstandingPaise)} is demanded and due. A journal moves the advance against the demands.`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button icon={Repeat} loading={save.isPending} disabled={!!bad} onClick={() => save.mutate()}>
+            Create journal
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Amount" error={amount ? (bad ?? undefined) : undefined}>
+            <MoneyInput value={amount} onChange={setAmount} />
+          </Field>
+          <Field label="Date">
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

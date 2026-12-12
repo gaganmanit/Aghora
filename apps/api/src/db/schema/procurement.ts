@@ -1,0 +1,346 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  doublePrecision,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { journalEntries } from './accounting.js';
+import { users } from './identity.js';
+import { parties, projects } from './masters.js';
+import { DOC_STATUSES } from './vouchers.js';
+
+const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
+const qty = (name: string) => numeric(name, { precision: 14, scale: 3 });
+
+export const ITEM_CATEGORIES = ['material', 'tool', 'machinery', 'consumable'] as const;
+export const PO_RECEIPT_STATUSES = ['open', 'partial', 'received', 'short_closed'] as const;
+export const STOCK_MOVEMENT_TYPES = ['GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT'] as const;
+const statusCheck = (name: string, col: unknown) =>
+  check(name, sql`${col} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`);
+
+/** Materials, tools, machinery and consumables bought for sites. */
+export const items = pgTable(
+  'items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    code: text('code').notNull().unique(),
+    name: text('name').notNull(),
+    category: text('category', { enum: ITEM_CATEGORIES }).notNull(),
+    uom: text('uom').notNull(),
+    hsnSac: text('hsn_sac'),
+    gstBps: integer('gst_bps').notNull(),
+    reorderLevel: qty('reorder_level'),
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('items_category_check', sql`${t.category} in ('material', 'tool', 'machinery', 'consumable')`),
+    check('items_gst_check', sql`${t.gstBps} >= 0 and ${t.gstBps} <= 10000`),
+    check('items_reorder_check', sql`${t.reorderLevel} is null or ${t.reorderLevel} >= 0`),
+  ],
+);
+export type Item = typeof items.$inferSelect;
+
+/** Agreed rate of a vendor for an item; rank 1 is the preferred vendor. One row per vendor and item. */
+export const vendorItems = pgTable(
+  'vendor_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    vendorId: uuid('vendor_id')
+      .notNull()
+      .references(() => parties.id),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    ratePaise: money('rate_paise'),
+    gstBps: integer('gst_bps').notNull(),
+    preferredRank: integer('preferred_rank').notNull().default(1),
+    validFrom: date('valid_from').notNull(),
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('vendor_items_vendor_item_unique').on(t.vendorId, t.itemId),
+    check('vendor_items_rate_check', sql`${t.ratePaise} > 0`),
+    check('vendor_items_rank_check', sql`${t.preferredRank} >= 1`),
+    index('vendor_items_item_idx').on(t.itemId),
+  ],
+);
+
+/**
+ * A physical verification visit to a vendor. Draft while photos are being attached; once
+ * recorded (status posted) it sets the vendor's verification status.
+ */
+export const vendorVerifications = pgTable(
+  'vendor_verifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    vendorId: uuid('vendor_id')
+      .notNull()
+      .references(() => parties.id),
+    outcome: text('outcome', { enum: ['verified', 'rejected'] }).notNull(),
+    note: text('note'),
+    lat: doublePrecision('lat'),
+    lng: doublePrecision('lng'),
+    accuracyM: doublePrecision('accuracy_m'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('vendor_verifications_outcome_check', sql`${t.outcome} in ('verified', 'rejected')`),
+    check('vendor_verifications_status_check', sql`${t.status} in ('draft', 'posted', 'cancelled')`),
+    check('vendor_verifications_recorded_check', sql`(${t.status} = 'posted') = (${t.recordedAt} is not null)`),
+    index('vendor_verifications_vendor_idx').on(t.vendorId),
+  ],
+);
+
+/** Site requisition. Numbered (IND series) when first submitted; approval is the workflow's. */
+export const indents = pgTable(
+  'indents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').unique(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    requiredBy: date('required_by').notNull(),
+    note: text('note'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    statusCheck('indents_status_check', t.status),
+    check('indents_numbered_check', sql`${t.status} in ('draft', 'cancelled') or ${t.docNo} is not null`),
+    index('indents_status_idx').on(t.status),
+    index('indents_project_idx').on(t.projectId),
+  ],
+);
+
+export const indentLines = pgTable(
+  'indent_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    indentId: uuid('indent_id')
+      .notNull()
+      .references(() => indents.id),
+    lineNo: integer('line_no').notNull(),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    qty: qty('qty').notNull(),
+    note: text('note'),
+  },
+  (t) => [unique('indent_lines_indent_line_unique').on(t.indentId, t.lineNo), check('indent_lines_qty_check', sql`${t.qty} > 0`)],
+);
+
+/**
+ * Purchase order to a vendor, delivered to a project site. Numbered (PO series, its own
+ * gapless register; not a journal entry) on approval, when it is issued (status posted).
+ * `receipt_status` follows the GRNs once issued.
+ */
+export const purchaseOrders = pgTable(
+  'purchase_orders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').unique(),
+    vendorId: uuid('vendor_id')
+      .notNull()
+      .references(() => parties.id),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    poDate: date('po_date').notNull(),
+    expectedDate: date('expected_date'),
+    /** The project site's state: goods are delivered there. */
+    placeOfSupply: text('place_of_supply').notNull(),
+    interState: boolean('inter_state').notNull(),
+    terms: text('terms'),
+    notes: text('notes'),
+    taxablePaise: money('taxable_paise'),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+    roundOffPaise: money('round_off_paise'),
+    totalPaise: money('total_paise'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    receiptStatus: text('receipt_status', { enum: PO_RECEIPT_STATUSES }).notNull().default('open'),
+    shortCloseReason: text('short_close_reason'),
+    issuedAt: timestamp('issued_at', { withTimezone: true }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    statusCheck('purchase_orders_status_check', t.status),
+    check('purchase_orders_receipt_status_check', sql`${t.receiptStatus} in ('open', 'partial', 'received', 'short_closed')`),
+    check('purchase_orders_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
+    check('purchase_orders_short_close_check', sql`(${t.receiptStatus} = 'short_closed') = (${t.shortCloseReason} is not null)`),
+    index('purchase_orders_status_idx').on(t.status),
+    index('purchase_orders_vendor_idx').on(t.vendorId),
+    index('purchase_orders_project_idx').on(t.projectId),
+  ],
+);
+export type PurchaseOrder = typeof purchaseOrders.$inferSelect;
+
+export const purchaseOrderLines = pgTable(
+  'purchase_order_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    poId: uuid('po_id')
+      .notNull()
+      .references(() => purchaseOrders.id),
+    lineNo: integer('line_no').notNull(),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    description: text('description').notNull(),
+    hsnSac: text('hsn_sac'),
+    unit: text('unit').notNull(),
+    qty: qty('qty').notNull(),
+    ratePaise: money('rate_paise'),
+    gstBps: integer('gst_bps').notNull(),
+    taxablePaise: money('taxable_paise'),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+    /** Accepted at site so far (posted GRNs), and refused. */
+    receivedQty: qty('received_qty').notNull().default('0'),
+    rejectedQty: qty('rejected_qty').notNull().default('0'),
+    indentLineId: uuid('indent_line_id').references(() => indentLines.id),
+  },
+  (t) => [
+    unique('purchase_order_lines_po_line_unique').on(t.poId, t.lineNo),
+    check('purchase_order_lines_qty_check', sql`${t.qty} > 0 and ${t.receivedQty} >= 0 and ${t.rejectedQty} >= 0`),
+    check('purchase_order_lines_rate_check', sql`${t.ratePaise} > 0`),
+    index('purchase_order_lines_indent_line_idx').on(t.indentLineId),
+  ],
+);
+export type PurchaseOrderLine = typeof purchaseOrderLines.$inferSelect;
+
+/**
+ * Goods receipt at a project site against one issued PO. A draft takes photos; submitting
+ * posts it (GRN number, stock movements, the ST journal entry) at once.
+ */
+export const grns = pgTable(
+  'grns',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').unique(),
+    purchaseOrderId: uuid('purchase_order_id')
+      .notNull()
+      .references(() => purchaseOrders.id),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    vendorId: uuid('vendor_id')
+      .notNull()
+      .references(() => parties.id),
+    grnDate: date('grn_date').notNull(),
+    challanNo: text('challan_no'),
+    vehicleNo: text('vehicle_no'),
+    notes: text('notes'),
+    /** Accepted quantity at PO rates, the value taken into site stock. */
+    acceptedValuePaise: money('accepted_value_paise').default(0),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
+    postedAt: timestamp('posted_at', { withTimezone: true }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('grns_status_check', sql`${t.status} in ('draft', 'posted', 'cancelled')`),
+    // A posted GRN keeps its number when the owner cancels it; a discarded draft never had one.
+    check('grns_posted_check', sql`(${t.status} <> 'posted' or ${t.docNo} is not null) and (${t.status} <> 'draft' or ${t.docNo} is null)`),
+    index('grns_po_idx').on(t.purchaseOrderId),
+    index('grns_project_idx').on(t.projectId),
+  ],
+);
+
+export const grnLines = pgTable(
+  'grn_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    grnId: uuid('grn_id')
+      .notNull()
+      .references(() => grns.id),
+    lineNo: integer('line_no').notNull(),
+    poLineId: uuid('po_line_id')
+      .notNull()
+      .references(() => purchaseOrderLines.id),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    receivedQty: qty('received_qty').notNull(),
+    rejectedQty: qty('rejected_qty').notNull().default('0'),
+    rejectReason: text('reject_reason'),
+  },
+  (t) => [
+    unique('grn_lines_grn_line_unique').on(t.grnId, t.lineNo),
+    check('grn_lines_qty_check', sql`${t.receivedQty} >= 0 and ${t.rejectedQty} >= 0 and ${t.rejectedQty} <= ${t.receivedQty}`),
+  ],
+);
+
+/**
+ * Append-only (trigger) site stock ledger per project and item. `qty` is signed (in > 0,
+ * out < 0); `value_paise` is signed too, so a balance is a plain sum. Outflows are valued
+ * at the project-item weighted average cost.
+ */
+export const stockMovements = pgTable(
+  'stock_movements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    date: date('date').notNull(),
+    type: text('type', { enum: STOCK_MOVEMENT_TYPES }).notNull(),
+    qty: qty('qty').notNull(),
+    unitCostPaise: money('unit_cost_paise'),
+    valuePaise: money('value_paise'),
+    /** The document that moved the stock: grn, issue, ... */
+    sourceType: text('source_type').notNull(),
+    sourceId: uuid('source_id'),
+    sourceNo: text('source_no'),
+    note: text('note'),
+    journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('stock_movements_type_check', sql`${t.type} in ('GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT')`),
+    check('stock_movements_qty_check', sql`${t.qty} <> 0`),
+    check('stock_movements_unit_cost_check', sql`${t.unitCostPaise} >= 0`),
+    index('stock_movements_project_item_idx').on(t.projectId, t.itemId),
+    index('stock_movements_source_idx').on(t.sourceType, t.sourceId),
+  ],
+);

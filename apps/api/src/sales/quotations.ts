@@ -1,0 +1,467 @@
+import type { FastifyInstance } from 'fastify';
+import { and, asc, desc, eq, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  ACTIONS,
+  DOC_STATUSES,
+  discountBps,
+  extraLinePaise,
+  fyOf,
+  QUOTATION_PREFIX,
+  quotationCreateSchema,
+  quotationPatchSchema,
+  quoteAcceptSchema,
+  quoteDeclineSchema,
+  QUOTE_TIERS,
+  sumAreas,
+  TIER_LABEL,
+  tierAmounts,
+  type DocStatus,
+  type QuotationCreate,
+  type QuotationPatch,
+  type QuoteTier,
+} from '@aghora/shared';
+import { nextNumber } from '../accounting/numbering.js';
+import type { Actor } from '../accounting/posting.js';
+import {
+  attachmentsOf,
+  docNotFound,
+  getDocType,
+  historyOf,
+  registerDocType,
+  todayIst,
+  transition,
+  withPeople,
+  type DocSummary,
+  type WorkflowDoc,
+} from '../approvals/workflow.js';
+import { writeAudit } from '../audit/audit.js';
+import { requirePermission } from '../auth/guard.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { bookings, leads, quotationExtras, quotationFloors, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
+import { DomainError } from '../errors.js';
+import { getSetting } from '../masters/settings.js';
+import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
+import { advanceLead, logActivity } from './leads.js';
+
+const DOC_TYPE = 'quotation';
+const idParams = z.object({ id: z.string().uuid() });
+const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
+const actionBody = z.object({ comment: z.string().max(500).optional() }).strict();
+const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), leadId: z.string().uuid().optional() });
+
+interface Prepared {
+  header: Omit<typeof quotations.$inferInsert, 'id' | 'createdBy' | 'status' | 'leadId' | 'docNo' | 'version' | 'parentId'>;
+  floors: Array<Omit<typeof quotationFloors.$inferInsert, 'id' | 'quotationId'>>;
+  tiers: Array<Omit<typeof quotationTiers.$inferInsert, 'id' | 'quotationId'>>;
+  extras: Array<Omit<typeof quotationExtras.$inferInsert, 'id' | 'quotationId'>>;
+  stages: Array<Omit<typeof quotationStages.$inferInsert, 'id' | 'quotationId'>>;
+}
+
+type Input = Omit<QuotationCreate, 'leadId'>;
+
+/**
+ * Prices a quotation from today's rate card: built-up area = the floors' areas; each tier's
+ * list rate and spec sheet come from the rate card (snapshotted), its quoted rate from the
+ * input; extras are the same for every tier; GST at setting `sales.gst_bps`. The discount is
+ * the deepest cut of a quoted rate below its list rate.
+ */
+async function prepare(db: DbOrTx, leadId: string, input: Input): Promise<Prepared> {
+  const [lead] = await db.select({ path: leads.path, stage: leads.stage }).from(leads).where(eq(leads.id, leadId));
+  if (!lead) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown lead');
+  if (lead.path !== 'turnkey') throw new DomainError('LEAD_NOT_TURNKEY', 422, 'Three-tier quotations are for turnkey construction leads');
+  if (lead.stage === 'lost') throw new DomainError('LEAD_CLOSED', 409, 'The lead is lost; reopen it first');
+  const card = new Map((await db.select().from(quoteTiers)).map((t) => [t.tier, t]));
+  const gstBps = await getSetting<number>(db, 'sales.gst_bps');
+  const builtUpSqft = sumAreas(input.floors.map((f) => f.areaSqft));
+  const extras = input.extras ?? [];
+  const tiers = QUOTE_TIERS.map((tier) => {
+    const list = card.get(tier);
+    if (!list) throw new Error(`Rate card tier missing: ${tier}`);
+    const quoted = input.tiers.find((t) => t.tier === tier)!;
+    const a = tierAmounts({ builtUpSqft, ratePaise: quoted.ratePaise, extras, gstBps });
+    return {
+      tier,
+      label: list.label,
+      tagline: list.tagline,
+      listRatePaise: list.ratePaise,
+      ratePaise: quoted.ratePaise,
+      specs: list.specs,
+      constructionPaise: a.constructionPaise,
+      extrasPaise: a.extrasPaise,
+      taxablePaise: a.taxablePaise,
+      cgstPaise: a.cgstPaise,
+      sgstPaise: a.sgstPaise,
+      roundOffPaise: a.roundOffPaise,
+      totalPaise: a.totalPaise,
+    };
+  });
+  return {
+    header: {
+      quoteDate: input.quoteDate,
+      validUntil: input.validUntil,
+      plotAreaSqft: input.plotAreaSqft ?? null,
+      plotDimensions: input.plotDimensions ?? null,
+      facing: input.facing ?? null,
+      siteLocation: input.siteLocation ?? null,
+      builtUpSqft,
+      gstBps,
+      discountBps: Math.max(...tiers.map((t) => discountBps(t.listRatePaise, t.ratePaise))),
+      terms: input.terms ?? null,
+      notes: input.notes ?? null,
+    },
+    floors: input.floors.map((f, i) => ({ lineNo: i + 1, name: f.name, areaSqft: f.areaSqft })),
+    tiers,
+    extras: extras.map((e, i) => ({ lineNo: i + 1, description: e.description, qty: e.qty, unit: e.unit, ratePaise: e.ratePaise, amountPaise: extraLinePaise(e) })),
+    stages: input.stages.map((s, i) => ({ lineNo: i + 1, name: s.name, bps: s.bps })),
+  };
+}
+
+async function saveChildren(tx: Tx, id: string, p: Prepared): Promise<void> {
+  for (const t of [quotationFloors, quotationTiers, quotationExtras, quotationStages]) await tx.delete(t).where(eq(t.quotationId, id));
+  await tx.insert(quotationFloors).values(p.floors.map((f) => ({ ...f, quotationId: id })));
+  await tx.insert(quotationTiers).values(p.tiers.map((t) => ({ ...t, quotationId: id })));
+  if (p.extras.length) await tx.insert(quotationExtras).values(p.extras.map((e) => ({ ...e, quotationId: id })));
+  await tx.insert(quotationStages).values(p.stages.map((s) => ({ ...s, quotationId: id })));
+}
+
+const tierOrder = sql`array_position(array['essential','smart','premium']::text[], ${quotationTiers.tier})`;
+
+/** A quotation with the lead, floors, the three tiers, extras, stages, versions, files and history. */
+export async function getQuotation(db: DbOrTx, id: string) {
+  const [q] = await db.select().from(quotations).where(eq(quotations.id, id));
+  if (!q) throw docNotFound();
+  const [lead] = await db
+    .select({ id: leads.id, leadNo: leads.leadNo, name: leads.name, phone: leads.phone, email: leads.email, location: leads.location, stage: leads.stage, channelPartnerId: leads.channelPartnerId })
+    .from(leads)
+    .where(eq(leads.id, q.leadId));
+  const floors = await db.select().from(quotationFloors).where(eq(quotationFloors.quotationId, id)).orderBy(asc(quotationFloors.lineNo));
+  const tiers = await db.select().from(quotationTiers).where(eq(quotationTiers.quotationId, id)).orderBy(tierOrder);
+  const extras = await db.select().from(quotationExtras).where(eq(quotationExtras.quotationId, id)).orderBy(asc(quotationExtras.lineNo));
+  const stages = await db.select().from(quotationStages).where(eq(quotationStages.quotationId, id)).orderBy(asc(quotationStages.lineNo));
+  const versions = q.docNo
+    ? await db
+        .select({ id: quotations.id, version: quotations.version, status: quotations.status, outcome: quotations.outcome, quoteDate: quotations.quoteDate, createdAt: quotations.createdAt })
+        .from(quotations)
+        .where(eq(quotations.docNo, q.docNo))
+        .orderBy(asc(quotations.version))
+    : [];
+  const [newer] = await db
+    .select({ id: quotations.id })
+    .from(quotations)
+    .where(and(eq(quotations.leadId, q.leadId), ne(quotations.status, 'cancelled'), q.docNo ? eq(quotations.docNo, q.docNo) : sql`false`, gt(quotations.version, q.version)))
+    .limit(1);
+  const [booking] = await db.select({ id: bookings.id, bookingNo: bookings.bookingNo, stage: bookings.stage }).from(bookings)
+    .where(eq(bookings.quotationId, id))
+    .orderBy(sql`${bookings.stage} = 'cancelled'`, desc(bookings.createdAt), desc(bookings.id)).limit(1);
+  return {
+    ...q,
+    plotAreaSqft: areaOut(q.plotAreaSqft),
+    builtUpSqft: areaOut(q.builtUpSqft)!,
+    lead: lead!,
+    floors: floors.map((f) => ({ name: f.name, areaSqft: areaOut(f.areaSqft)! })),
+    tiers: tiers.map(({ id: _id, quotationId: _q, ...t }) => t),
+    extras: extras.map((e) => ({ description: e.description, qty: areaOut(e.qty)!, unit: e.unit, ratePaise: e.ratePaise, amountPaise: e.amountPaise })),
+    stages: stages.map((s) => ({ name: s.name, bps: s.bps })),
+    versions,
+    /** A later version exists (this one can no longer be revised, accepted or sent). */
+    superseded: !!newer || q.outcome === 'superseded',
+    newerVersionId: newer?.id ?? null,
+    booking: booking ?? null,
+    attachments: await attachmentsOf(db, DOC_TYPE, id),
+    history: await historyOf(db, DOC_TYPE, id),
+  };
+}
+export type QuotationDetail = Awaited<ReturnType<typeof getQuotation>>;
+
+function asInput(q: QuotationDetail): Input {
+  return {
+    quoteDate: q.quoteDate,
+    validUntil: q.validUntil,
+    plotAreaSqft: q.plotAreaSqft,
+    plotDimensions: q.plotDimensions,
+    facing: q.facing,
+    siteLocation: q.siteLocation,
+    floors: q.floors,
+    tiers: q.tiers.map((t) => ({ tier: t.tier, ratePaise: t.ratePaise })),
+    extras: q.extras.map((e) => ({ description: e.description, qty: e.qty, unit: e.unit, ratePaise: e.ratePaise })),
+    stages: q.stages,
+    terms: q.terms,
+    notes: q.notes,
+  };
+}
+
+const snapshot = (q: QuotationDetail) => {
+  const { attachments: _a, history: _h, versions: _v, ...rest } = q;
+  return rest;
+};
+
+/** Quotations newest first, each with its three tier totals. */
+export async function listQuotations(db: DbOrTx, f: { status?: DocStatus; leadId?: string }) {
+  const conds: Array<SQL | undefined> = [f.status ? eq(quotations.status, f.status) : undefined, f.leadId ? eq(quotations.leadId, f.leadId) : undefined];
+  const rows = await db
+    .select({
+      id: quotations.id,
+      docNo: quotations.docNo,
+      version: quotations.version,
+      status: quotations.status,
+      outcome: quotations.outcome,
+      acceptedTier: quotations.acceptedTier,
+      leadId: quotations.leadId,
+      leadNo: leads.leadNo,
+      leadName: leads.name,
+      location: sql<string | null>`coalesce(${quotations.siteLocation}, ${leads.location})`,
+      quoteDate: quotations.quoteDate,
+      validUntil: quotations.validUntil,
+      builtUpSqft: quotations.builtUpSqft,
+      discountBps: quotations.discountBps,
+      sentAt: quotations.sentAt,
+      createdBy: quotations.createdBy,
+      createdAt: quotations.createdAt,
+      latest: sql<boolean>`not exists (select 1 from quotations n where n.doc_no = "quotations"."doc_no" and n.version > "quotations"."version" and n.status <> 'cancelled')`,
+    })
+    .from(quotations)
+    .innerJoin(leads, eq(leads.id, quotations.leadId))
+    .where(and(...conds))
+    .orderBy(desc(quotations.quoteDate), desc(quotations.createdAt));
+  const totals = rows.length
+    ? await db
+        .select({ quotationId: quotationTiers.quotationId, tier: quotationTiers.tier, totalPaise: quotationTiers.totalPaise })
+        .from(quotationTiers)
+        .where(inArray(quotationTiers.quotationId, rows.map((r) => r.id)))
+    : [];
+  return rows.map((r) => ({
+    ...r,
+    builtUpSqft: areaOut(r.builtUpSqft)!,
+    tiers: Object.fromEntries(totals.filter((t) => t.quotationId === r.id).map((t) => [t.tier, t.totalPaise])) as Record<QuoteTier, number>,
+  }));
+}
+
+export async function createQuotation(tx: Tx, input: QuotationCreate, actor: Actor, audit: AuditInfo = {}, from?: { docNo: string; version: number; parentId: string }) {
+  const { leadId, ...rest } = input;
+  const p = await prepare(tx, leadId, rest);
+  const [row] = await tx
+    .insert(quotations)
+    .values({ ...p.header, leadId, createdBy: actor.id, docNo: from?.docNo ?? null, version: from?.version ?? 1, parentId: from?.parentId ?? null })
+    .returning({ id: quotations.id });
+  await saveChildren(tx, row!.id, p);
+  const after = await getQuotation(tx, row!.id);
+  await logActivity(tx, leadId, 'quote', from ? `Revision v${from.version} of ${from.docNo} drafted` : 'Quotation drafted', actor.id, { type: 'quotation', id: row!.id });
+  await writeAudit(tx, { actor, ...audit, action: from ? 'revise' : 'create', entity: 'quotations', entityId: row!.id, after: snapshot(after) });
+  return after;
+}
+
+export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch, actor: Actor, audit: AuditInfo = {}) {
+  const [locked] = await tx.select().from(quotations).where(eq(quotations.id, id)).for('update');
+  if (!locked) throw docNotFound();
+  if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} quotation cannot be edited`);
+  if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft quotation');
+  const before = await getQuotation(tx, id);
+  const merged = quotationCreateSchema.parse({ leadId: locked.leadId, ...asInput(before), ...patch });
+  const { leadId, ...rest } = merged;
+  const p = await prepare(tx, leadId, rest);
+  await tx.update(quotations).set({ ...p.header, updatedAt: new Date() }).where(eq(quotations.id, id));
+  await saveChildren(tx, id, p);
+  const after = await getQuotation(tx, id);
+  await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'quotations', entityId: id, before: snapshot(before), after: snapshot(after) });
+  return after;
+}
+
+/** An approved quotation still open with the client: not superseded, no outcome. */
+function assertOpen(q: QuotationDetail, what: string): void {
+  if (q.status !== 'posted') throw new DomainError('NOT_APPROVED', 409, `Only an approved quotation can be ${what}`);
+  if (q.superseded) throw new DomainError('SUPERSEDED', 409, 'A newer version of this quotation exists');
+  if (q.outcome) throw new DomainError('QUOTE_CLOSED', 409, `This quotation is already ${q.outcome}`);
+}
+
+const smartTotal = sql<number>`(select t.total_paise from quotation_tiers t where t.quotation_id = "quotations"."id" and t.tier = 'smart')`.mapWith(Number);
+
+type QuoteDoc = WorkflowDoc & { leadId: string; quoteDate: string; docNo: string | null; version: number; validUntil: string };
+
+async function loadDoc(db: DbOrTx, id: string, lock: boolean): Promise<QuoteDoc | null> {
+  const base = () =>
+    db
+    .select({
+      id: quotations.id,
+      status: quotations.status,
+      date: quotations.quoteDate,
+      createdBy: quotations.createdBy,
+      leadId: quotations.leadId,
+      quoteDate: quotations.quoteDate,
+      validUntil: quotations.validUntil,
+      docNo: quotations.docNo,
+      version: quotations.version,
+      discount: quotations.discountBps,
+      amountPaise: smartTotal,
+    })
+    .from(quotations)
+    .where(eq(quotations.id, id));
+  const [r] = lock ? await base().for('update') : await base();
+  if (!r) return null;
+  const limit = await getSetting<number | null>(db, 'sales.manager_discount_limit_bps');
+  const { discount, ...rest } = r;
+  return { ...rest, projectId: null, journalEntryId: null, rules: { discountBps: discount, discountLimitBps: limit } };
+}
+
+registerDocType<QuoteDoc>(DOC_TYPE, {
+  table: quotations as never,
+  load: (db, id) => loadDoc(db, id, false),
+  loadForUpdate: (tx, id) => loadDoc(tx, id, true),
+  /** Re-prices against today's rate card and GST; an expired validity is refused. */
+  async beforeSubmit(tx, doc) {
+    const q = await getQuotation(tx, doc.id);
+    if (q.validUntil < todayIst()) throw new DomainError('QUOTE_EXPIRED', 422, 'The validity date has passed; set a new one before submitting');
+    const p = await prepare(tx, q.leadId, asInput(q));
+    await tx.update(quotations).set({ ...p.header, updatedAt: new Date() }).where(eq(quotations.id, doc.id));
+    await saveChildren(tx, doc.id, p);
+    doc.rules = { ...doc.rules, discountBps: p.header.discountBps };
+  },
+  /** Approval clears the quotation to send: v1 takes the next QT number, a revision keeps its own and supersedes the one before. */
+  async post(tx, doc, actor) {
+    const entryNo = doc.docNo ?? (await nextNumber(tx, QUOTATION_PREFIX, fyOf(doc.quoteDate)));
+    if (doc.docNo) {
+      await tx
+        .update(quotations)
+        .set({ outcome: 'superseded', outcomeAt: new Date(), outcomeBy: actor.id, updatedAt: new Date() })
+        .where(and(eq(quotations.docNo, doc.docNo), sql`${quotations.version} < ${doc.version}`, eq(quotations.status, 'posted'), sql`${quotations.outcome} is null`));
+    }
+    await logActivity(tx, doc.leadId, 'quote', `Quotation ${entryNo}${doc.version > 1 ? ` v${doc.version}` : ''} approved`, actor.id, { type: 'quotation', id: doc.id });
+    return { entryNo, entryId: null };
+  },
+  /** Withdraw an approved quotation; not once it is booked. */
+  async cancel(tx, doc, actor, reason) {
+    const [b] = await tx.select({ id: bookings.id }).from(bookings).where(and(eq(bookings.quotationId, doc.id), ne(bookings.stage, 'cancelled'))).limit(1);
+    if (b) throw new DomainError('QUOTE_BOOKED', 409, 'A booking was made from this quotation; cancel the booking first');
+    await logActivity(tx, doc.leadId, 'quote', `Quotation ${doc.docNo ?? ''} withdrawn: ${reason}`, actor.id, { type: 'quotation', id: doc.id });
+  },
+  canRead: (user) => user.role !== 'supervisor',
+  async listByStatus(db, statuses): Promise<DocSummary[]> {
+    const limit = await getSetting<number | null>(db, 'sales.manager_discount_limit_bps');
+    const rows = await db
+      .select({
+        id: quotations.id,
+        status: quotations.status,
+        date: quotations.quoteDate,
+        amountPaise: smartTotal,
+        narration: sql<string>`${leads.name} || ' · three-tier quotation'`,
+        createdBy: quotations.createdBy,
+        createdAt: quotations.createdAt,
+        discount: quotations.discountBps,
+      })
+      .from(quotations)
+      .innerJoin(leads, eq(leads.id, quotations.leadId))
+      .where(inArray(quotations.status, statuses));
+    return rows.map(({ discount, ...r }) => ({
+      ...r,
+      projectId: null,
+      rules: { discountBps: discount, discountLimitBps: limit },
+      ownerStep: discount > 0 && (limit === null || discount > limit),
+    }));
+  },
+});
+
+/**
+ * Quotations: quotes.create drafts and revises; an owner or manager approves (deeper discounts:
+ * the owner); then sent, accepted (one tier) or declined. Office roles read.
+ */
+export async function quotationRoutes(app: FastifyInstance): Promise<void> {
+  const readers = officeOnly(app);
+  const writers = [app.authenticate, requirePermission('quotes.create')];
+
+  app.get('/api/quotations', { preHandler: readers }, async (req) => listQuotations(app.db, listQuery.parse(req.query)));
+
+  app.get('/api/quotations/:id', { preHandler: readers }, async (req) => withPeople(app.db, await getQuotation(app.db, idParams.parse(req.params).id)));
+
+  app.post('/api/quotations', { preHandler: writers }, async (req, reply) => {
+    const body = quotationCreateSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const created = await app.db.transaction((tx) => createQuotation(tx, body, actor, audit));
+    return reply.status(201).send(await withPeople(app.db, created));
+  });
+
+  app.patch('/api/quotations/:id', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const patch = quotationPatchSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return withPeople(app.db, await app.db.transaction((tx) => updateQuotation(tx, id, patch, actor, audit)));
+  });
+
+  app.post('/api/quotations/:id/revise', { preHandler: writers }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const { actor, audit } = actorAndAudit(req);
+    const created = await app.db.transaction(async (tx) => {
+      await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
+      const q = await getQuotation(tx, id);
+      if (q.status !== 'posted') throw new DomainError('NOT_APPROVED', 409, 'Only an approved quotation can be revised');
+      if (q.superseded) throw new DomainError('REVISION_EXISTS', 409, 'A newer version of this quotation already exists');
+      if (q.outcome === 'accepted') throw new DomainError('QUOTE_CLOSED', 409, 'An accepted quotation cannot be revised');
+      const days = await getSetting<number>(tx, 'sales.quote_validity_days');
+      const today = todayIst();
+      const input = { ...asInput(q), leadId: q.leadId, quoteDate: today, validUntil: addDays(today, days) };
+      // The rate card may have moved: tiers start from the old quoted rates; the form shows the new list rates.
+      return createQuotation(tx, quotationCreateSchema.parse(input), actor, audit, { docNo: q.docNo!, version: q.version + 1, parentId: q.id });
+    });
+    return reply.status(201).send(await withPeople(app.db, created));
+  });
+
+  app.post('/api/quotations/:id/send', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
+      const q = await getQuotation(tx, id);
+      assertOpen(q, 'sent');
+      await tx.update(quotations).set({ sentAt: new Date(), sentBy: actor.id, updatedAt: new Date() }).where(eq(quotations.id, id));
+      await logActivity(tx, q.leadId, 'quote', `Quotation ${q.docNo}${q.version > 1 ? ` v${q.version}` : ''} sent to the client`, actor.id, { type: 'quotation', id });
+      await advanceLead(tx, q.leadId, 'quoted', actor, `quotation ${q.docNo} sent`);
+      await writeAudit(tx, { actor, ...audit, action: 'send', entity: 'quotations', entityId: id });
+      return withPeople(tx, await getQuotation(tx, id));
+    });
+  });
+
+  app.post('/api/quotations/:id/accept', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { tier, note } = quoteAcceptSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
+      const q = await getQuotation(tx, id);
+      assertOpen(q, 'accepted');
+      if (q.validUntil < todayIst()) throw new DomainError('QUOTE_EXPIRED', 422, 'This quotation has expired; revise it with a new validity date');
+      await tx
+        .update(quotations)
+        .set({ outcome: 'accepted', acceptedTier: tier, outcomeAt: new Date(), outcomeBy: actor.id, outcomeNote: note ?? null, sentAt: q.sentAt ?? new Date(), sentBy: q.sentBy ?? actor.id, updatedAt: new Date() })
+        .where(eq(quotations.id, id));
+      await logActivity(tx, q.leadId, 'quote', `Client accepted the ${TIER_LABEL[tier]} tier of ${q.docNo}${note ? `: ${note}` : ''}`, actor.id, { type: 'quotation', id });
+      await advanceLead(tx, q.leadId, 'negotiation', actor, `${TIER_LABEL[tier]} tier accepted`);
+      await writeAudit(tx, { actor, ...audit, action: 'accept', entity: 'quotations', entityId: id, after: { tier, note: note ?? null } });
+      return withPeople(tx, await getQuotation(tx, id));
+    });
+  });
+
+  app.post('/api/quotations/:id/decline', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { reason } = quoteDeclineSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
+      const q = await getQuotation(tx, id);
+      assertOpen(q, 'declined');
+      await tx.update(quotations).set({ outcome: 'declined', outcomeAt: new Date(), outcomeBy: actor.id, outcomeNote: reason, updatedAt: new Date() }).where(eq(quotations.id, id));
+      await logActivity(tx, q.leadId, 'quote', `Client declined ${q.docNo}: ${reason}`, actor.id, { type: 'quotation', id });
+      await writeAudit(tx, { actor, ...audit, action: 'decline', entity: 'quotations', entityId: id, after: { reason } });
+      return withPeople(tx, await getQuotation(tx, id));
+    });
+  });
+
+  app.post('/api/quotations/:id/:action', { preHandler: readers }, async (req) => {
+    const { id, action } = actionParams.parse(req.params);
+    const body = actionBody.parse(req.body ?? {});
+    const { actor, audit } = actorAndAudit(req);
+    if (!(await getDocType(DOC_TYPE).load(app.db, id))) throw docNotFound();
+    return app.db.transaction(async (tx) => {
+      await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
+      return withPeople(tx, await getQuotation(tx, id));
+    });
+  });
+}

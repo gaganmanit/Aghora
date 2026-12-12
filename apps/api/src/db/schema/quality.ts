@@ -1,0 +1,329 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+  type AnyPgColumn,
+} from 'drizzle-orm/pg-core';
+import { users } from './identity.js';
+import { parties, projects } from './masters.js';
+import { DOC_STATUSES } from './vouchers.js';
+
+const at = (name: string) => timestamp(name, { withTimezone: true });
+const siteStatusCheck = (name: string, col: unknown) => check(name, sql`${col} in ('draft', 'submitted', 'posted', 'cancelled')`);
+
+export const QA_STAGES = [
+  'excavation',
+  'pcc',
+  'rcc_footing',
+  'rcc_column',
+  'rcc_slab',
+  'brickwork',
+  'plaster',
+  'plumbing',
+  'electrical',
+  'waterproofing',
+  'flooring',
+  'finishing',
+  'other',
+] as const;
+export const QA_ITEM_RESULTS = ['pass', 'fail', 'na'] as const;
+export const QA_RESULTS = ['pass', 'fail'] as const;
+export const SNAG_CATEGORIES = ['civil', 'plaster', 'plumbing', 'electrical', 'carpentry', 'painting', 'tiling', 'waterproofing', 'fixtures', 'other'] as const;
+export const SEVERITIES = ['minor', 'major', 'critical'] as const;
+export const DEFECT_STATUSES = ['open', 'fixed', 'closed'] as const;
+export const ASSIGNEE_TYPES = ['user', 'contractor'] as const;
+export const RECTIFICATION_SUBJECTS = ['snag', 'dlp_ticket'] as const;
+export const WARRANTY_CATEGORIES = ['lift', 'pump', 'waterproofing', 'solar', 'electrical_panel', 'dg_set', 'fittings', 'appliances', 'structure', 'other'] as const;
+
+const inList = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '));
+
+/** A stage checklist (template); inspections copy its checks when they start. */
+export const qaTemplates = pgTable(
+  'qa_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    code: text('code').notNull().unique(),
+    name: text('name').notNull(),
+    stage: text('stage', { enum: QA_STAGES }).notNull(),
+    description: text('description'),
+    active: boolean('active').notNull().default(true),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [check('qa_templates_stage_check', sql`${t.stage} in (${inList(QA_STAGES)})`)],
+);
+
+export const qaTemplateItems = pgTable(
+  'qa_template_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    templateId: uuid('template_id')
+      .notNull()
+      .references(() => qaTemplates.id),
+    lineNo: integer('line_no').notNull(),
+    text: text('text').notNull(),
+    critical: boolean('critical').notNull().default(false),
+    hint: text('hint'),
+  },
+  (t) => [unique('qa_template_items_line_unique').on(t.templateId, t.lineNo)],
+);
+
+/**
+ * A QA/QC inspection of a stage at a place on site, from a checklist. Filled at site (draft,
+ * photos), submitted (QI number, outcome), signed off by an owner or manager (posted). A
+ * signed-off fail holds billing of its milestone until a re-inspection passes (resolved_by).
+ */
+export const qaInspections = pgTable(
+  'qa_inspections',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').unique(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    templateId: uuid('template_id')
+      .notNull()
+      .references(() => qaTemplates.id),
+    templateName: text('template_name').notNull(),
+    stage: text('stage', { enum: QA_STAGES }).notNull(),
+    inspectionDate: date('inspection_date').notNull(),
+    location: text('location').notNull(),
+    milestone: text('milestone'),
+    /** `milestone` normalised (lower case, single spaces) for matching billing milestones. */
+    milestoneKey: text('milestone_key'),
+    reinspectionOf: uuid('reinspection_of').references((): AnyPgColumn => qaInspections.id),
+    /** Set on a failed inspection when its re-inspection passes sign-off. */
+    resolvedBy: uuid('resolved_by').references((): AnyPgColumn => qaInspections.id),
+    result: text('result', { enum: QA_RESULTS }),
+    note: text('note'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    postedAt: at('posted_at'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    siteStatusCheck('qa_inspections_status_check', t.status),
+    check('qa_inspections_numbered_check', sql`${t.status} in ('draft', 'cancelled') or ${t.docNo} is not null`),
+    check('qa_inspections_result_check', sql`${t.result} is null or ${t.result} in ('pass', 'fail')`),
+    check('qa_inspections_judged_check', sql`${t.status} not in ('submitted', 'posted') or ${t.result} is not null`),
+    check('qa_inspections_stage_check', sql`${t.stage} in (${inList(QA_STAGES)})`),
+    index('qa_inspections_project_idx').on(t.projectId, t.milestoneKey),
+  ],
+);
+
+export const qaInspectionItems = pgTable(
+  'qa_inspection_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    inspectionId: uuid('inspection_id')
+      .notNull()
+      .references(() => qaInspections.id),
+    lineNo: integer('line_no').notNull(),
+    text: text('text').notNull(),
+    critical: boolean('critical').notNull().default(false),
+    hint: text('hint'),
+    result: text('result', { enum: QA_ITEM_RESULTS }),
+    remark: text('remark'),
+  },
+  (t) => [
+    unique('qa_inspection_items_line_unique').on(t.inspectionId, t.lineNo),
+    check('qa_inspection_items_result_check', sql`${t.result} is null or ${t.result} in ('pass', 'fail', 'na')`),
+  ],
+);
+
+/** A defect found before handover, assigned to a person or a contractor; closed when its fix is accepted. */
+export const snags = pgTable(
+  'snags',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').notNull().unique(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    unit: text('unit').notNull(),
+    unitKey: text('unit_key').notNull(),
+    location: text('location').notNull(),
+    description: text('description').notNull(),
+    category: text('category', { enum: SNAG_CATEGORIES }).notNull(),
+    severity: text('severity', { enum: SEVERITIES }).notNull(),
+    assigneeType: text('assignee_type', { enum: ASSIGNEE_TYPES }).notNull(),
+    assigneeUserId: uuid('assignee_user_id').references(() => users.id),
+    assigneeContractorId: uuid('assignee_contractor_id').references(() => parties.id),
+    dueDate: date('due_date'),
+    status: text('status', { enum: DEFECT_STATUSES }).notNull().default('open'),
+    closedAt: at('closed_at'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('snags_status_check', sql`${t.status} in ('open', 'fixed', 'closed')`),
+    check('snags_severity_check', sql`${t.severity} in ('minor', 'major', 'critical')`),
+    check('snags_category_check', sql`${t.category} in (${inList(SNAG_CATEGORIES)})`),
+    check(
+      'snags_assignee_check',
+      sql`(${t.assigneeType} = 'user' and ${t.assigneeUserId} is not null and ${t.assigneeContractorId} is null) or (${t.assigneeType} = 'contractor' and ${t.assigneeContractorId} is not null and ${t.assigneeUserId} is null)`,
+    ),
+    check('snags_closed_check', sql`(${t.status} = 'closed') = (${t.closedAt} is not null)`),
+    index('snags_project_unit_idx').on(t.projectId, t.unitKey),
+  ],
+);
+
+/**
+ * The handover of a unit to its client: drafted (keys and papers checklist), submitted once
+ * every snag of the unit is closed, issued (posted, HC number) by an owner or manager. The
+ * defect liability period runs from the handover date to `dlp_ends_on`.
+ */
+export const handovers = pgTable(
+  'handovers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').unique(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    unit: text('unit').notNull(),
+    unitKey: text('unit_key').notNull(),
+    handoverDate: date('handover_date').notNull(),
+    receivedBy: text('received_by').notNull(),
+    dlpMonths: integer('dlp_months').notNull(),
+    dlpEndsOn: date('dlp_ends_on').notNull(),
+    checklist: jsonb('checklist').notNull().$type<Array<{ label: string; handed: boolean; note?: string | null }>>(),
+    notes: text('notes'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    issuedAt: at('issued_at'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    siteStatusCheck('handovers_status_check', t.status),
+    check('handovers_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
+    check('handovers_dlp_check', sql`${t.dlpMonths} >= 0 and ${t.dlpEndsOn} >= ${t.handoverDate} - 1`),
+    // One live handover per unit.
+    uniqueIndex('handovers_unit_unique').on(t.projectId, t.unitKey).where(sql`${t.status} <> 'cancelled'`),
+  ],
+);
+
+/** A defect the client reports during the DLP, routed to the contractor who must rectify it. */
+export const dlpTickets = pgTable(
+  'dlp_tickets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').notNull().unique(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    handoverId: uuid('handover_id')
+      .notNull()
+      .references(() => handovers.id),
+    reportedOn: date('reported_on').notNull(),
+    reportedBy: text('reported_by').notNull(),
+    contact: text('contact'),
+    description: text('description').notNull(),
+    category: text('category', { enum: SNAG_CATEGORIES }).notNull(),
+    severity: text('severity', { enum: SEVERITIES }).notNull(),
+    contractorId: uuid('contractor_id').references(() => parties.id),
+    dueDate: date('due_date').notNull(),
+    status: text('status', { enum: DEFECT_STATUSES }).notNull().default('open'),
+    closedAt: at('closed_at'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('dlp_tickets_status_check', sql`${t.status} in ('open', 'fixed', 'closed')`),
+    check('dlp_tickets_severity_check', sql`${t.severity} in ('minor', 'major', 'critical')`),
+    check('dlp_tickets_category_check', sql`${t.category} in (${inList(SNAG_CATEGORIES)})`),
+    check('dlp_tickets_closed_check', sql`(${t.status} = 'closed') = (${t.closedAt} is not null)`),
+    index('dlp_tickets_project_idx').on(t.projectId, t.status),
+    index('dlp_tickets_contractor_idx').on(t.contractorId, t.status),
+  ],
+);
+
+/**
+ * A fix of a snag or DLP ticket with after-photos: drafted by whoever did or saw the work,
+ * submitted (the defect becomes `fixed`), accepted by an owner or manager (posted: the
+ * defect is closed) or rejected back to draft (the defect is open again).
+ */
+export const rectifications = pgTable(
+  'rectifications',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    subjectType: text('subject_type', { enum: RECTIFICATION_SUBJECTS }).notNull(),
+    subjectId: uuid('subject_id').notNull(),
+    /** The defect's number, set when the fix is accepted. */
+    docNo: text('doc_no'),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    note: text('note').notNull(),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    siteStatusCheck('rectifications_status_check', t.status),
+    check('rectifications_subject_check', sql`${t.subjectType} in ('snag', 'dlp_ticket')`),
+    // At most one fix in progress (draft or submitted) per defect.
+    uniqueIndex('rectifications_live_unique').on(t.subjectType, t.subjectId).where(sql`${t.status} in ('draft', 'submitted')`),
+    index('rectifications_subject_idx').on(t.subjectType, t.subjectId),
+  ],
+);
+
+/** Warranty register: equipment and systems installed at a project, with their cover. */
+export const warranties = pgTable(
+  'warranties',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    unit: text('unit'),
+    item: text('item').notNull(),
+    category: text('category', { enum: WARRANTY_CATEGORIES }).notNull(),
+    vendorId: uuid('vendor_id').references(() => parties.id),
+    vendorName: text('vendor_name'),
+    contact: text('contact'),
+    startDate: date('start_date').notNull(),
+    periodMonths: integer('period_months').notNull(),
+    endsOn: date('ends_on').notNull(),
+    reference: text('reference'),
+    notes: text('notes'),
+    active: boolean('active').notNull().default(true),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('warranties_category_check', sql`${t.category} in (${inList(WARRANTY_CATEGORIES)})`),
+    check('warranties_period_check', sql`${t.periodMonths} >= 1 and ${t.endsOn} >= ${t.startDate}`),
+    check('warranties_vendor_check', sql`${t.vendorId} is not null or ${t.vendorName} is not null`),
+    index('warranties_project_idx').on(t.projectId),
+    index('warranties_ends_idx').on(t.endsOn),
+  ],
+);

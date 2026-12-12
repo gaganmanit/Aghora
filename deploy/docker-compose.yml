@@ -1,0 +1,110 @@
+# Aghora Buildcon ERP on one server.
+#   cp deploy/.env.example deploy/.env   # then fill it in
+#   docker compose -f deploy/docker-compose.yml up -d --build
+# Only Caddy is reachable from outside (80/443). On a server that already runs nginx on 80/443,
+# add the override instead: -f deploy/docker-compose.nginx.yml (RUNBOOK.md, "Behind an existing nginx"). Postgres and the API stay on the private network.
+name: aghora
+
+x-tz: &tz
+  TZ: ${TZ:-Asia/Kolkata}
+
+# Keep at most 5 x 10 MB of logs per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      <<: *tz
+      POSTGRES_USER: aghora
+      POSTGRES_DB: aghora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aghora -d aghora"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+    # No "ports:": the database is never exposed on the host.
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    image: aghora-api:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *tz
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: ${DATABASE_URL:-postgres://aghora:${POSTGRES_PASSWORD}@postgres:5432/aghora}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in deploy/.env (at least 32 characters)}
+      # Fixed path: backup.sh and restore.sh read and write the files volume here. Do not change it.
+      FILES_DIR: /data/files
+      SEED_OWNER_PHONE: ${SEED_OWNER_PHONE:-}
+      SEED_OWNER_PASSWORD: ${SEED_OWNER_PASSWORD:-}
+      # Owner sign-in through the urjaai SSO: off unless both are set (RUNBOOK.md).
+      SSO_OWNER_USERNAME: ${SSO_OWNER_USERNAME:-}
+      SSO_PROXY_SECRET: ${SSO_PROXY_SECRET:-}
+      # Caddy is the only client and it overwrites X-Forwarded-For, so trusting it is safe.
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - files:/data/files
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
+    stop_grace_period: 20s
+    logging: *logging
+
+  caddy:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    image: aghora-web:latest
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      <<: *tz
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/.env}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # Certificates and keys: keep this volume, or Caddy re-issues on every rebuild.
+      - caddy_data:/data
+      - caddy_config:/config
+      # Hashed public files remain available to tabs opened before a web release.
+      - web_assets:/var/lib/aghora-web
+    healthcheck:
+      # Caddy's admin API answers only from inside the container (localhost:2019).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging: *logging
+
+volumes:
+  pgdata:
+  files:
+  caddy_data:
+  caddy_config:
+  web_assets:

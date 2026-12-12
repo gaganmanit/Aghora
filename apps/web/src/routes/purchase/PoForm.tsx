@@ -1,0 +1,455 @@
+import { amountInWords, formatINR, poAmounts, type DocTotals } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { Plus, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { api } from '../../api';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { MoneyInput } from '../../components/MoneyInput';
+import { Button, Callout, Card, Field, formatDate, IconButton, Input, LoadingState, Select, StickyBar, Textarea, TotalsPanel, type TotalsRow } from '../../components/ui';
+import { bpsLabel, docSettings, projectLabel, useProjects, useSettings } from '../../masterData';
+import { stateLabel } from '../../states';
+import { shiftDays, todayIst } from '../../workflow';
+import type { Project } from '../masters/types';
+import { cleanQty, useItems, useVendorItems, useVendors, VerificationBadge } from './parts';
+import { indentKey, PO_LISTS_KEY, poKey, type IndentDetail, type Item, type PoDetail, type VendorItem, type VendorRow } from './types';
+
+interface LineValues {
+  key: number;
+  itemId: string;
+  description: string;
+  qty: string;
+  ratePaise: number | null;
+  gstBps: string;
+  indentLineId: string | null;
+}
+
+const QTY_RE = /^\d{1,11}(\.\d{1,3})?$/;
+let nextKey = 1;
+const blank = (): LineValues => ({ key: nextKey++, itemId: '', description: '', qty: '', ratePaise: null, gstBps: '', indentLineId: null });
+const validQty = (q: string) => QTY_RE.test(q.trim()) && Number(q) > 0;
+
+const DEFAULT_TERMS = 'Delivery at site, unloaded. Rates are firm till delivery. Payment as per credit terms after the bill and a signed delivery challan.';
+
+/** The order's totals panel: taxable, GST split, round off, order total in words. */
+export function PoTotals({ totals, interState, live = false, className }: { totals: Pick<DocTotals, 'taxablePaise' | 'cgstPaise' | 'sgstPaise' | 'igstPaise' | 'roundOffPaise' | 'totalPaise'>; interState: boolean; live?: boolean; className?: string }) {
+  const rows: TotalsRow[] = [
+    { label: 'Taxable value', value: formatINR(totals.taxablePaise) },
+    ...(interState
+      ? [{ label: 'IGST', value: formatINR(totals.igstPaise) }]
+      : [
+          { label: 'CGST', value: formatINR(totals.cgstPaise) },
+          { label: 'SGST', value: formatINR(totals.sgstPaise) },
+        ]),
+    { label: 'Round off', value: formatINR(totals.roundOffPaise), muted: true },
+    { label: 'Order total', value: formatINR(totals.totalPaise), emphasis: true, rule: true },
+  ];
+  return (
+    <TotalsPanel
+      label="Order totals"
+      live={live}
+      rows={rows}
+      className={className}
+      footer={totals.totalPaise > 0 ? <span className="italic">{amountInWords(totals.totalPaise)}</span> : undefined}
+    />
+  );
+}
+
+/**
+ * Purchase order entry, laid out like the bill form: vendor, site and dates, a line grid
+ * (item, quantity, rate, GST) prefilled with the vendor's agreed rates, terms and live totals.
+ * With `indentId`, starts from what is still to order on that indent and picks the vendor
+ * preferred for most of its items. Saves a draft.
+ */
+export function PoForm({ po, indentId, onSaved, onCancel }: { po?: PoDetail; indentId?: string; onSaved: (p: PoDetail) => void; onCancel?: () => void }) {
+  const vendors = useVendors();
+  const items = useItems();
+  const rates = useVendorItems();
+  const projects = useProjects();
+  const settings = useSettings();
+  const indent = useQuery({ queryKey: indentKey(indentId ?? ''), queryFn: () => api<IndentDetail>(`/api/indents/${indentId}`), enabled: !!indentId });
+  const error = vendors.error ?? items.error ?? rates.error ?? projects.error ?? settings.error ?? indent.error;
+  if (error) return <ErrorBanner error={error} />;
+  if (!vendors.data || !items.data || !rates.data || !projects.data || !settings.data || (indentId && !indent.data)) return <LoadingState />;
+  if (indent.data && indent.data.status !== 'posted' && !po) {
+    return (
+      <Callout tone="warning" title={indent.data.docNo ? `Indent ${indent.data.docNo} is not approved yet` : 'This indent is not approved yet'}>
+        <p>An order can be raised against an indent once an owner or manager approves it.</p>
+        <p className="mt-2">
+          <Link to="/indents/$id" params={{ id: indent.data.id }} className="font-medium underline underline-offset-2">
+            Open the indent
+          </Link>
+        </p>
+      </Callout>
+    );
+  }
+  return (
+    <Inner
+      po={po}
+      indent={indent.data}
+      vendors={vendors.data}
+      items={items.data}
+      rates={rates.data}
+      projects={projects.data}
+      gstRates={docSettings(settings.data).gstRates}
+      onSaved={onSaved}
+      onCancel={onCancel}
+    />
+  );
+}
+
+/** The vendor preferred (lowest rank) for the most of these items; ties go to more items mapped. */
+export function preferredVendor(itemIds: string[], rates: VendorItem[]): string | null {
+  const score = new Map<string, { preferred: number; mapped: number }>();
+  for (const id of itemIds) {
+    const offers = rates.filter((r) => r.itemId === id && r.active);
+    const best = Math.min(...offers.map((r) => r.preferredRank));
+    for (const r of offers) {
+      const s = score.get(r.vendorId) ?? { preferred: 0, mapped: 0 };
+      s.mapped += 1;
+      if (r.preferredRank === best) s.preferred += 1;
+      score.set(r.vendorId, s);
+    }
+  }
+  let winner: string | null = null;
+  let top = { preferred: -1, mapped: -1 };
+  for (const [vendorId, s] of score) {
+    if (s.preferred > top.preferred || (s.preferred === top.preferred && s.mapped > top.mapped)) {
+      winner = vendorId;
+      top = s;
+    }
+  }
+  return winner;
+}
+
+function Inner({
+  po,
+  indent,
+  vendors,
+  items,
+  rates,
+  projects,
+  gstRates,
+  onSaved,
+  onCancel,
+}: {
+  po?: PoDetail;
+  indent?: IndentDetail;
+  vendors: VendorRow[];
+  items: Item[];
+  rates: VendorItem[];
+  projects: Project[];
+  gstRates: number[];
+  onSaved: (p: PoDetail) => void;
+  onCancel?: () => void;
+}) {
+  const qc = useQueryClient();
+  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  const rateOf = (vendorId: string, itemId: string) => rates.find((r) => r.vendorId === vendorId && r.itemId === itemId && r.active);
+
+  // Starting values: an existing draft, else what is left to order on the indent, else blank.
+  const [init] = useState(() => {
+    if (po) {
+      return {
+        vendorId: po.vendorId,
+        projectId: po.projectId,
+        lines: po.lines.map((l) => ({ key: nextKey++, itemId: l.itemId, description: l.description, qty: cleanQty(Number(l.qty)), ratePaise: l.ratePaise ?? null, gstBps: String(l.gstBps), indentLineId: l.indentLineId })),
+      };
+    }
+    if (indent) {
+      const left = indent.lines
+        .map((l) => ({ l, qty: Number(l.qty) - Number(l.orderedQty) }))
+        .filter((x) => x.qty > 0);
+      const vendorId = preferredVendor(left.map((x) => x.l.itemId), rates) ?? '';
+      return {
+        vendorId,
+        projectId: indent.projectId,
+        lines: left.map(({ l, qty }) => {
+          const r = vendorId ? rateOf(vendorId, l.itemId) : undefined;
+          const it = itemById.get(l.itemId);
+          return { key: nextKey++, itemId: l.itemId, description: l.itemName, qty: cleanQty(qty), ratePaise: r?.ratePaise ?? null, gstBps: String(r?.gstBps ?? it?.gstBps ?? ''), indentLineId: l.id };
+        }),
+      };
+    }
+    return { vendorId: '', projectId: '', lines: [blank()] };
+  });
+  const [vendorId, setVendorId] = useState(init.vendorId);
+  const [projectId, setProjectId] = useState(init.projectId);
+  const [poDate, setPoDate] = useState(po?.poDate ?? todayIst());
+  const [expectedDate, setExpectedDate] = useState(po?.expectedDate ?? shiftDays(todayIst(), 7));
+  const [terms, setTerms] = useState(po?.terms ?? DEFAULT_TERMS);
+  const [notes, setNotes] = useState(po?.notes ?? '');
+  const [lines, setLines] = useState<LineValues[]>(init.lines.length ? init.lines : [blank()]);
+  const [tried, setTried] = useState(false);
+
+  const vendor = vendors.find((v) => v.id === vendorId);
+  const project = projects.find((p) => p.id === projectId);
+  const interState = !!vendor?.stateCode && !!project && vendor.stateCode !== project.stateCode;
+  const activeVendors = vendors.filter((v) => v.active || v.id === vendorId);
+  const activeProjects = projects.filter((p) => p.status === 'active' || p.id === projectId);
+  const usableItems = items.filter((i) => i.active || lines.some((l) => l.itemId === i.id));
+
+  const amounts = poAmounts(
+    lines.map((l) =>
+      validQty(l.qty) && l.ratePaise && l.ratePaise > 0 && l.gstBps !== '' ? { qty: l.qty.trim(), ratePaise: l.ratePaise, gstBps: Number(l.gstBps) } : { qty: '0', ratePaise: 0, gstBps: 0 },
+    ),
+    { interState },
+  );
+
+  const lineErr = (l: LineValues) => ({
+    itemId: !l.itemId ? 'Choose the item' : undefined,
+    qty: !validQty(l.qty) ? 'Enter a quantity above zero' : undefined,
+    ratePaise: l.ratePaise == null || Number.isNaN(l.ratePaise) || l.ratePaise <= 0 ? 'Enter the rate' : undefined,
+    gstBps: l.gstBps === '' ? 'Choose the GST rate' : undefined,
+  });
+  const headErr = {
+    vendorId: !vendorId ? 'Choose the vendor' : vendor && !vendor.stateCode ? 'Set the vendor’s state or GSTIN in Masters first' : undefined,
+    projectId: !projectId ? 'Choose the site' : undefined,
+    poDate: !/^\d{4}-\d{2}-\d{2}$/.test(poDate) ? 'Choose the date' : undefined,
+    expectedDate: expectedDate && expectedDate < poDate ? 'Cannot be before the order date' : undefined,
+  };
+  const invalid = Object.values(headErr).some(Boolean) || lines.some((l) => Object.values(lineErr(l)).some(Boolean));
+  const unmapped = vendorId ? lines.filter((l) => l.itemId && !rateOf(vendorId, l.itemId)) : [];
+
+  const setLine = (key: number, patch: Partial<LineValues>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const pickItem = (l: LineValues, itemId: string) => {
+    const it = itemById.get(itemId);
+    const r = vendorId ? rateOf(vendorId, itemId) : undefined;
+    setLine(l.key, {
+      itemId,
+      description: it?.name ?? '',
+      ratePaise: r?.ratePaise ?? l.ratePaise,
+      gstBps: String(r?.gstBps ?? it?.gstBps ?? ''),
+      indentLineId: itemId === l.itemId ? l.indentLineId : null,
+    });
+  };
+  /** A new vendor brings its agreed rates to lines that have one. */
+  const pickVendor = (id: string) => {
+    setVendorId(id);
+    setLines((ls) =>
+      ls.map((l) => {
+        const r = l.itemId ? rateOf(id, l.itemId) : undefined;
+        return r ? { ...l, ratePaise: r.ratePaise, gstBps: String(r.gstBps) } : l;
+      }),
+    );
+  };
+
+  const save = useMutation({
+    mutationFn: () => {
+      const body = {
+        vendorId,
+        projectId,
+        poDate,
+        expectedDate: expectedDate || null,
+        terms: terms.trim() || null,
+        notes: notes.trim() || null,
+        lines: lines.map((l) => ({
+          itemId: l.itemId,
+          description: l.description.trim() || null,
+          qty: l.qty.trim(),
+          ratePaise: l.ratePaise!,
+          gstBps: Number(l.gstBps),
+          indentLineId: l.indentLineId,
+        })),
+      };
+      return po ? api<PoDetail>(`/api/purchase-orders/${po.id}`, { method: 'PATCH', body }) : api<PoDetail>('/api/purchase-orders', { method: 'POST', body });
+    },
+    onSuccess: async (saved) => {
+      qc.setQueryData(poKey(saved.id), saved);
+      await Promise.all([qc.invalidateQueries({ queryKey: PO_LISTS_KEY }), qc.invalidateQueries({ queryKey: ['vendors'] }), indent ? qc.invalidateQueries({ queryKey: ['doc', 'indent'] }) : null]);
+      onSaved(saved);
+    },
+  });
+
+  return (
+    <form
+      noValidate
+      className="space-y-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setTried(true);
+        if (!invalid) save.mutate();
+      }}
+    >
+      <ErrorBanner error={save.error} />
+      {indent && !po && (
+        <Callout tone="info" title={`From indent ${indent.docNo ?? ''}`}>
+          <p>
+            {lines.length} {lines.length === 1 ? 'item' : 'items'} still to order for {indent.projectCode}, needed by {formatDate(indent.requiredBy)}.
+            {init.vendorId ? ' The vendor preferred for most of them is picked; change it if needed.' : ' No vendor has agreed rates for these items yet.'}
+          </p>
+        </Callout>
+      )}
+
+      <Card title="Order details" description="Who supplies, where it goes, and when it is due.">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Field
+            label="Vendor"
+            className="sm:col-span-2"
+            error={tried ? headErr.vendorId : undefined}
+            hint={vendor ? `${vendor.gstin ? `GSTIN ${vendor.gstin}` : 'Unregistered'} · ${vendor.stateCode ? stateLabel(vendor.stateCode) : 'State not set'}${vendor.creditDays != null ? ` · ${vendor.creditDays} days credit` : ''}` : undefined}
+          >
+            <Select value={vendorId} aria-invalid={tried && !!headErr.vendorId} onChange={(e) => pickVendor(e.target.value)}>
+              <option value="">Choose a vendor</option>
+              {activeVendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                  {v.verificationStatus !== 'verified' ? ' (not verified)' : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Deliver to site" className="sm:col-span-2" error={tried ? headErr.projectId : undefined} hint={project ? `${project.siteAddress} · ${stateLabel(project.stateCode)}` : undefined}>
+            <Select value={projectId} aria-invalid={tried && !!headErr.projectId} disabled={!!indent && !po} onChange={(e) => setProjectId(e.target.value)}>
+              <option value="">Choose the site</option>
+              {activeProjects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {projectLabel(p)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Order date" error={tried ? headErr.poDate : undefined}>
+            <Input type="date" value={poDate} onChange={(e) => setPoDate(e.target.value)} />
+          </Field>
+          <Field label="Expected delivery" error={tried ? headErr.expectedDate : undefined}>
+            <Input type="date" value={expectedDate} aria-invalid={tried && !!headErr.expectedDate} onChange={(e) => setExpectedDate(e.target.value)} />
+          </Field>
+          {vendor && (
+            <div className="flex items-end pb-2 sm:col-span-2">
+              <span className="flex items-center gap-2 text-label text-slate-500">
+                <VerificationBadge status={vendor.verificationStatus} size="sm" />
+                {interState ? 'Inter-state: IGST' : 'Intra-state: CGST + SGST'}
+              </span>
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {vendor && vendor.verificationStatus !== 'verified' && (
+        <Callout tone="warning" title={`${vendor.name} is not verified`}>
+          <p>You can save and submit this order, but it cannot be approved until an owner or manager verifies the vendor at their shop or yard.</p>
+        </Callout>
+      )}
+
+      <Card flush title={<span id="po-lines-h">Items</span>} description={`${lines.length} ${lines.length === 1 ? 'line' : 'lines'}${vendor ? ` · ${interState ? 'IGST' : 'CGST + SGST'}` : ''}`} aria-labelledby="po-lines-h">
+        <ol className="divide-y divide-slate-200">
+          {lines.map((l, i) => {
+            const n = i + 1;
+            const e = tried ? lineErr(l) : ({} as Partial<ReturnType<typeof lineErr>>);
+            const it = itemById.get(l.itemId);
+            const agreed = vendorId && l.itemId ? rateOf(vendorId, l.itemId) : undefined;
+            const tax = amounts.lines[i];
+            const gst = (tax?.cgstPaise ?? 0) + (tax?.sgstPaise ?? 0) + (tax?.igstPaise ?? 0);
+            const rateHint = !l.itemId || !vendorId ? undefined : agreed ? (agreed.ratePaise === l.ratePaise ? 'Agreed rate' : `Agreed ${formatINR(agreed.ratePaise)}`) : 'No agreed rate: add one before approval';
+            return (
+              <li key={l.key} className="px-4 py-4 md:px-5">
+                <fieldset className="grid gap-3 md:grid-cols-[1.75rem_minmax(0,1fr)]">
+                  <legend className="sr-only">Line {n}</legend>
+                  <div className="flex items-center justify-between md:flex-col md:justify-start md:gap-2 md:pt-6">
+                    <span className="flex size-7 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600 tabular-nums">{n}</span>
+                    <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="lg:hidden" disabled={lines.length <= 1} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} />
+                  </div>
+                  <div className="grid min-w-0 gap-3">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.7fr)_2.25rem]">
+                      <Field compact label="Item" error={e.itemId} hint={it ? `${it.code}${it.hsnSac ? ` · HSN ${it.hsnSac}` : ''}${l.indentLineId ? ' · from indent' : ''}` : undefined}>
+                        <Select aria-label={`Line ${n} item`} value={l.itemId} aria-invalid={!!e.itemId} onChange={(ev) => pickItem(l, ev.target.value)}>
+                          <option value="">Choose an item</option>
+                          {usableItems.map((x) => (
+                            <option key={x.id} value={x.id}>
+                              {x.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <Field compact label="Description on the order">
+                        <Input aria-label={`Line ${n} description`} value={l.description} maxLength={300} placeholder={it?.name} onChange={(ev) => setLine(l.key, { description: ev.target.value })} />
+                      </Field>
+                      <div className="hidden lg:block">
+                        <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="mt-6" disabled={lines.length <= 1} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-[8rem_9.5rem_7rem_minmax(0,1fr)] lg:items-start">
+                      <Field compact label={`Quantity${it ? ` (${it.uom})` : ''}`} error={e.qty}>
+                        <Input inputMode="decimal" className="text-right tabular-nums" aria-label={`Line ${n} quantity`} aria-invalid={!!e.qty} value={l.qty} onChange={(ev) => setLine(l.key, { qty: ev.target.value })} />
+                      </Field>
+                      <Field compact label={`Rate${it ? ` per ${it.uom}` : ''}`} error={e.ratePaise} hint={e.ratePaise ? undefined : rateHint}>
+                        <MoneyInput align="right" aria-label={`Line ${n} rate`} invalid={!!e.ratePaise} value={l.ratePaise} onChange={(v) => setLine(l.key, { ratePaise: v })} />
+                      </Field>
+                      <Field compact label="GST rate" error={e.gstBps}>
+                        <Select aria-label={`Line ${n} GST rate`} value={l.gstBps} aria-invalid={!!e.gstBps} onChange={(ev) => setLine(l.key, { gstBps: ev.target.value })}>
+                          {l.gstBps === '' && <option value="">Choose</option>}
+                          {gstRates.map((r) => (
+                            <option key={r} value={String(r)}>
+                              {bpsLabel(r)}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <dl className="col-span-2 grid grid-cols-3 gap-2 self-end rounded-lg bg-slate-50 px-3 py-1.5 text-right text-label tabular-nums sm:col-span-1 lg:col-span-1">
+                        <div>
+                          <dt className="text-micro tracking-wide text-slate-500 uppercase">Taxable</dt>
+                          <dd className="font-medium text-slate-900">{formatINR(tax?.taxablePaise ?? 0)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-micro tracking-wide text-slate-500 uppercase">GST</dt>
+                          <dd className="font-medium text-slate-900">{formatINR(gst)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-micro tracking-wide text-slate-500 uppercase">Amount</dt>
+                          <dd className="font-semibold text-slate-900">{formatINR((tax?.taxablePaise ?? 0) + gst)}</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </div>
+                </fieldset>
+              </li>
+            );
+          })}
+        </ol>
+        <div className="border-t border-slate-200 bg-slate-50/60 px-4 py-2 md:px-5">
+          <Button variant="ghost" size="sm" icon={Plus} className="text-blue-700 hover:text-blue-800" onClick={() => setLines((ls) => [...ls, blank()])}>
+            Add line
+          </Button>
+        </div>
+      </Card>
+
+      {unmapped.length > 0 && (
+        <Callout tone="warning" title="Some items have no agreed rate with this vendor">
+          <p>Add the rate on the vendor&rsquo;s page before the order is approved: {unmapped.map((l) => itemById.get(l.itemId)?.name).join(', ')}.</p>
+        </Callout>
+      )}
+
+      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] md:items-start">
+        <Card title="Terms and notes" description="Terms print on the order; the note is for the approver only.">
+          <div className="space-y-4">
+            <Field label="Terms">
+              <Textarea rows={3} maxLength={2000} value={terms} onChange={(e) => setTerms(e.target.value)} />
+            </Field>
+            <Field label="Note for the approver (optional)">
+              <Textarea rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </Field>
+          </div>
+        </Card>
+        <PoTotals className="md:max-w-none" totals={amounts.totals} interState={interState} live />
+      </div>
+
+      <StickyBar>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="mr-auto text-sm text-slate-500">
+            <span className="hidden sm:inline">Order total </span>
+            <span className="font-semibold text-slate-900 tabular-nums">{formatINR(amounts.totals.totalPaise)}</span>
+          </p>
+          {onCancel && (
+            <Button variant="secondary" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <Button type="submit" loading={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save draft'}
+          </Button>
+        </div>
+      </StickyBar>
+    </form>
+  );
+}
