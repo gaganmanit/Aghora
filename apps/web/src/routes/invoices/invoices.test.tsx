@@ -17,6 +17,7 @@ beforeEach(() => {
   localStorage.clear();
   setTokens({ accessToken: 't', refreshToken: 'r' });
   server.use(
+    http.get('/api/approvals/inbox', () => HttpResponse.json([])),
     http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
     http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
@@ -176,6 +177,42 @@ describe('Invoice print', () => {
     const page = within(await screen.findByRole('article', { name: 'Invoice' }));
     expect(page.queryByText(/Plot 7/)).toBeNull();
     expect(page.getByText('Tax payable on reverse charge: No')).toBeTruthy();
+  });
+
+  it('prints a posted zero-rate invoice without a company GSTIN as Bill of Supply', async () => {
+    const inv = invoice({
+      recipientName: 'Original buyer',
+      cgstPaise: 0,
+      sgstPaise: 0,
+      totalPaise: 100_000_000,
+      lines: [{ lineNo: 1, description: 'Construction work', sac: '9954', taxablePaise: 100_000_000, gstBps: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0 }],
+    });
+    server.use(
+      http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)),
+      http.get('/api/settings', () => HttpResponse.json(SETTINGS.filter((s) => s.key !== 'company.gstin'))),
+    );
+    renderApp(`/invoices/${inv.id}/print`);
+    const page = within(await screen.findByRole('article', { name: 'Invoice' }));
+    expect(page.getByText('Bill of Supply')).toBeTruthy();
+    expect(page.queryByText('Tax Invoice')).toBeNull();
+    expect(page.queryByText(/DRAFT/)).toBeNull();
+    expect(page.getByText('Original buyer')).toBeTruthy();
+    expect(page.getByText('Grand total').nextElementSibling!.textContent).toBe('₹10,00,000.00');
+  });
+
+  it('keeps an unposted zero-rate invoice marked as a draft without a company GSTIN', async () => {
+    const inv = invoice({ status: 'draft', cgstPaise: 0, sgstPaise: 0, totalPaise: 100_000_000,
+      lines: [{ lineNo: 1, description: 'Construction work', sac: '9954', taxablePaise: 100_000_000, gstBps: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0 }],
+    });
+    server.use(
+      http.get(`/api/sales-invoices/${inv.id}`, () => HttpResponse.json(inv)),
+      http.get('/api/settings', () => HttpResponse.json(SETTINGS.filter((s) => s.key !== 'company.gstin'))),
+    );
+    renderApp(`/invoices/${inv.id}/print`);
+    const page = within(await screen.findByRole('article', { name: 'Invoice' }));
+    expect(page.getByText('Draft invoice')).toBeTruthy();
+    expect(page.queryByText('Bill of Supply')).toBeNull();
+    expect(page.getAllByText('DRAFT – not a tax invoice').length).toBeGreaterThan(0);
   });
 
   it('marks a draft "DRAFT – not a tax invoice" (inter-state: IGST)', async () => {

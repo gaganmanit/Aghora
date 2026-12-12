@@ -1,4 +1,5 @@
-import { amountInWords, bpsPct, DEFAULT_QUOTE_TERMS, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
+import { proposalTerms, specification } from './proposal';
+import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 import { api } from '../../api';
@@ -6,6 +7,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, cn, formatDate, LoadingState, LogoMark } from '../../components/ui';
 import { docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
+import { QuotationPdfButton } from './pdf/QuotationPdfButton';
 import { quoteDisplayStatus, quoteKey, sqft, type QuoteDetail } from './types';
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
@@ -14,7 +16,7 @@ const head = 'border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-[11px] fon
 const page = 'relative bg-white px-[14mm] py-[12mm] print:px-0 print:py-0';
 const rupees = (p: number) => formatINR(p).replace(/\.00$/, '');
 
-/** The client proposal: cover, tier comparison, specifications, payment stages and terms; A4 via the browser's print dialog. */
+/** Screen preview with a dedicated, paginated PDF download for sharing with the client. */
 export function QuotationPrintPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: quoteKey(id), queryFn: () => api<QuoteDetail>(`/api/quotations/${id}`) });
   const settingsQ = useSettings();
@@ -44,11 +46,14 @@ export function QuotationPrintPage({ id }: { id: string }) {
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
           <BackLink to={`/quotations/${quote.id}`}>Back to the quotation</BackLink>
-          <p className="mt-1 text-sm text-slate-500">A4 preview, three pages. Use Print and choose "Save as PDF" to share it with the client.</p>
+          <p className="mt-1 text-sm text-slate-500">Download the A4 proposal PDF to share with the client. The document includes all specifications and terms.</p>
         </div>
-        <Button icon={Printer} onClick={() => window.print()}>
-          Print
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <QuotationPdfButton quote={quote} />
+          <Button variant="secondary" icon={Printer} onClick={() => window.print()}>
+            Print preview
+          </Button>
+        </div>
       </div>
 
       <article
@@ -108,7 +113,7 @@ export function QuotationPrintPage({ id }: { id: string }) {
           <footer className="mt-auto flex items-end justify-between gap-6 border-t border-slate-300 pt-4 text-[11px] text-slate-500">
             <div>
               {s.companyAddress && <p className="whitespace-pre-line">{s.companyAddress}</p>}
-              <p>GSTIN: {s.companyGstin ?? 'Not registered'}</p>
+              {s.companyGstin && <p>GSTIN: {s.companyGstin}</p>}
             </div>
             <p className="text-right">Page 1 of 3</p>
           </footer>
@@ -190,8 +195,8 @@ export function QuotationPrintPage({ id }: { id: string }) {
                     {label}
                   </th>
                   {quote.tiers.map((t) => (
-                    <td key={t.tier} className={`${cell} text-[11.5px]`}>
-                      {t.specs.find((x) => x.label === label)?.value ?? '—'}
+                    <td key={t.tier} className={`${cell} whitespace-pre-line text-[11.5px]`}>
+                      {specification(t.specs, label)}
                     </td>
                   ))}
                 </tr>
@@ -259,11 +264,7 @@ export function QuotationPrintPage({ id }: { id: string }) {
 
           <h2 className="mt-7 text-[15px] font-bold tracking-tight">Terms</h2>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-[11.5px] text-slate-800">
-            {(quote.terms?.trim() ? quote.terms : DEFAULT_QUOTE_TERMS)
-              .split('\n')
-              .map((l) => l.replace(/^\s*(\d+[.)]|[-•])\s*/, '').trim())
-              .filter(Boolean)
-              .map((l, i) => (
+            {proposalTerms(quote.terms).map((l, i) => (
                 <li key={i}>{l}</li>
               ))}
           </ol>

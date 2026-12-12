@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
 import { formatDate } from '../../components/ui';
@@ -60,6 +60,56 @@ beforeEach(() => {
 });
 
 describe('Attendance', () => {
+  it('keeps the day, site and marks fixed until a slow save has finished', async () => {
+    asUser('supervisor');
+    labourHandlers([], [slab]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    server.use(http.put(`/api/projects/${PROJECT.id}/attendance/${today}`, async () => {
+      await gate;
+      return HttpResponse.json({ projectId: PROJECT.id, date: today, entries: [], outsideGeofence: [], distanceM: null });
+    }));
+    renderApp('/labour');
+    await userEvent.click(await screen.findByRole('button', { name: 'Ramesh present' }));
+    await userEvent.click(screen.getByRole('button', { name: /Save attendance/ }));
+    try {
+      await screen.findByRole('button', { name: 'Saving…' });
+      expect((screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).disabled).toBe(true);
+      expect((screen.getByLabelText('Date') as HTMLInputElement).disabled).toBe(true);
+      for (const name of ['Previous day', 'Next day', 'Mark all present', 'Ramesh absent', 'Ramesh more overtime', 'Ramesh less overtime']) {
+        expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+      }
+      expect((screen.getByRole('combobox', { name: 'Ramesh task' }) as HTMLSelectElement).disabled).toBe(true);
+      expect((screen.getByRole('combobox', { name: 'Book everyone marked to a task' }) as HTMLSelectElement).disabled).toBe(true);
+      await userEvent.click(screen.getByRole('button', { name: 'Ramesh absent' }));
+      expect(screen.getByRole('button', { name: 'Ramesh present' }).getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      release();
+    }
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Ramesh present' }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('keeps unsaved attendance when navigation is cancelled and lets the supervisor discard it', async () => {
+    asUser('supervisor');
+    labourHandlers([]);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      renderApp('/labour');
+      await userEvent.click(await screen.findByRole('button', { name: 'Ramesh present' }));
+      await userEvent.click(screen.getByRole('link', { name: 'Tasks' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Ramesh present' }).getAttribute('aria-pressed')).toBe('true'));
+      expect(screen.getByRole('button', { name: 'Save attendance (1)' })).toBeTruthy();
+
+      confirm.mockReturnValue(true);
+      await userEvent.click(screen.getByRole('link', { name: 'Tasks' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Ramesh present' })).toBeNull());
+      await userEvent.click(screen.getByRole('link', { name: 'Attendance' }));
+      expect((await screen.findByRole('button', { name: 'Ramesh present' })).getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('Mark all present sets every free row to P and Save sends them, leaving the locked row out', async () => {
     asUser('supervisor');
     const puts: unknown[] = [];

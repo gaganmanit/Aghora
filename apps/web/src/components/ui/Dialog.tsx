@@ -36,7 +36,7 @@ export function Dialog({
   const descId = useId();
   const Icon = icon ?? (tone === 'danger' ? TriangleAlert : undefined);
   return (
-    <div className="fixed inset-0 z-50 flex animate-fade-in items-end justify-center bg-slate-950/40 backdrop-blur-[2px] md:items-center md:p-4">
+    <div className="fixed inset-0 z-[70] flex animate-fade-in items-end justify-center bg-slate-950/40 backdrop-blur-[2px] md:items-center md:p-4">
       <div className="absolute inset-0" aria-hidden="true" onClick={onClose} />
       <div
         ref={panel}
@@ -46,7 +46,7 @@ export function Dialog({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative w-full animate-slide-in-up rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-pop ring-1 ring-slate-900/5 focus:outline-none md:animate-pop-in md:rounded-xl md:pb-0',
+          'relative max-h-[calc(100dvh-1rem)] w-full overflow-y-auto overscroll-contain animate-slide-in-up md:max-h-[calc(100dvh-2rem)] rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-pop ring-1 ring-slate-900/5 focus:outline-none md:animate-pop-in md:rounded-xl md:pb-0',
           SIZES[size],
         )}
       >

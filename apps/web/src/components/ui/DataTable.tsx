@@ -56,6 +56,7 @@ export function DataTable<T>({
   label,
   className,
   bare = false,
+  horizontalScroll = false,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -77,6 +78,8 @@ export function DataTable<T>({
   className?: string;
   /** No card chrome (when already inside a Card). */
   bare?: boolean;
+  /** Keep every column reachable in a constrained desktop panel. */
+  horizontalScroll?: boolean;
 }) {
   const isMobile = useIsMobile();
   const [page, setPage] = useState(0);
@@ -115,7 +118,7 @@ export function DataTable<T>({
         ))}
       </ul>
     ) : (
-      <TableShell columns={columns}>
+      <TableShell columns={columns} horizontalScroll={horizontalScroll}>
         {Array.from({ length: 6 }, (_, i) => (
           <tr key={i}>
             {columns.map((c, j) => (
@@ -145,7 +148,7 @@ export function DataTable<T>({
     );
   } else {
     body = (
-      <TableShell columns={columns} label={label} foot={foot}>
+      <TableShell columns={columns} label={label} foot={foot} horizontalScroll={horizontalScroll}>
         {shown.map((r) => (
           <tr
             key={rowKey(r)}
@@ -197,10 +200,11 @@ export function DataTable<T>({
   );
 }
 
-function TableShell<T>({ columns, label, foot, children }: { columns: Column<T>[]; label?: string; foot?: ReactNode; children: ReactNode }) {
+function TableShell<T>({ columns, label, foot, children, horizontalScroll }: { columns: Column<T>[]; label?: string; foot?: ReactNode; children: ReactNode; horizontalScroll?: boolean }) {
   return (
-    // Scrolls sideways on narrow screens; from lg it clips instead so the header can stick to the page.
-    <div className="relative overflow-x-auto rounded-[inherit] lg:overflow-x-clip">
+    // Full-width desktop reports keep page-sticky headings. Embedded tables need a
+    // scroll container so their final columns and action buttons remain reachable.
+    <div className={cn('relative overflow-x-auto rounded-[inherit]', !horizontalScroll && 'lg:overflow-x-clip')}>
       <table className="w-full min-w-max border-separate border-spacing-0 text-left lg:min-w-full" aria-label={label}>
         <thead>
           <tr>
@@ -210,7 +214,8 @@ function TableShell<T>({ columns, label, foot, children }: { columns: Column<T>[
                 scope="col"
                 style={c.width ? { width: c.width } : undefined}
                 className={cn(
-                  'border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium tracking-wide whitespace-nowrap text-slate-500 uppercase first:pl-4 md:first:pl-5 md:last:pr-5 lg:sticky lg:top-14 lg:z-[1]',
+                  'border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium tracking-wide whitespace-nowrap text-slate-500 uppercase first:pl-4 md:first:pl-5 md:last:pr-5',
+                  !horizontalScroll && 'lg:sticky lg:top-14 lg:z-[1]',
                   c.numeric && 'text-right',
                   c.hideOnSmall && 'hidden lg:table-cell',
                 )}

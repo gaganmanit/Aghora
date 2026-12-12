@@ -1,3 +1,4 @@
+import { sampleQuotation } from './pdf/quotationPdf.fixture';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -64,6 +65,38 @@ describe('Payment stages', () => {
 });
 
 describe('Quotation form', () => {
+  it('uses lead interest for the preview and updates the total and payment schedule when a tier is picked', async () => {
+    const l = lead({ tierInterest: 'premium' });
+    server.use(http.get('/api/leads', () => HttpResponse.json([l])));
+    renderWithQuery(<QuotationForm leadId={l.id} onSaved={vi.fn()} />);
+    await userEvent.type(await screen.findByLabelText('Floor 1 area'), '1200');
+    await userEvent.type(screen.getByLabelText('Floor 2 area'), '800');
+    expect(screen.getByRole('radio', { name: 'Premium' })).toHaveProperty('checked', true);
+    for (const [name, total, advance] of [
+      ['Premium', '₹40,12,000.00', '₹3,40,000.00'],
+      ['Essential', '₹34,22,000.00', '₹2,90,000.00'],
+      ['Smart', '₹36,58,000.00', '₹3,10,000.00'],
+      ['Premium', '₹40,12,000.00', '₹3,40,000.00'],
+    ] as const) {
+      await userEvent.click(screen.getByText(name));
+      expect((screen.getByRole('radio', { name }) as HTMLInputElement).checked).toBe(true);
+      expect(screen.getByLabelText('Selected tier total').textContent).toContain(total);
+      expect(screen.getByLabelText('Stage 1 name').closest('li')?.textContent).toContain(advance);
+    }
+    expect(screen.getByLabelText('Smart rate per sq ft')).toHaveProperty('value', '1550.00');
+  });
+
+  it('points out a missing floor name instead of leaving the draft silently unsaved', async () => {
+    const l = lead();
+    server.use(http.get('/api/leads', () => HttpResponse.json([l])));
+    renderWithQuery(<QuotationForm leadId={l.id} onSaved={vi.fn()} />);
+    await userEvent.type(await screen.findByLabelText('Floor 1 area'), '900');
+    await userEvent.type(screen.getByLabelText('Floor 2 area'), '700');
+    await userEvent.clear(screen.getByLabelText('Floor 2 name'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(screen.getByRole('alert').textContent).toContain('Enter a floor name');
+  });
+
   it('prices all three tiers from the rate card and will not save until the stages total 100%', async () => {
     const l = lead();
     const bodies: Record<string, unknown>[] = [];
@@ -134,6 +167,20 @@ describe('Quotation form', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Save draft' }));
     expect(screen.getByText('Choose the lead')).toBeTruthy();
     expect(posted).not.toHaveBeenCalled();
+  });
+
+  it('replaces the previous lead’s site, area, dimensions and interest together', async () => {
+    const first = lead();
+    const next = lead({ name: 'Second client', location: 'Bawadia Kalan', plotAreaSqft: '1850.000', plotDimensions: null, tierInterest: 'essential' });
+    server.use(http.get('/api/leads', () => HttpResponse.json([first, next])));
+    renderWithQuery(<QuotationForm leadId={first.id} onSaved={vi.fn()} />);
+    const select = await screen.findByRole('combobox', { name: /Lead/ });
+    expect(screen.getByLabelText('Site')).toHaveProperty('value', 'Kolar Road');
+    await userEvent.selectOptions(select, next.id);
+    expect(screen.getByLabelText('Site')).toHaveProperty('value', 'Bawadia Kalan');
+    expect(screen.getByLabelText('Size')).toHaveProperty('value', '');
+    expect(screen.getByLabelText('Plot area (sq ft)')).toHaveProperty('value', '1850');
+    expect(screen.getByRole('radio', { name: 'Essential' })).toHaveProperty('checked', true);
   });
 
   it('offers only open turnkey leads', async () => {
@@ -364,6 +411,34 @@ describe('JV parcel page', () => {
 });
 
 describe('Client proposal', () => {
+  it('keeps the old version separate when opening and revisiting a new revision', async () => {
+    const first = sampleQuotation({ id: newId(), version: 1, acceptedTier: null, outcome: null });
+    const revision = sampleQuotation({ id: newId(), version: 2, status: 'draft', acceptedTier: null, outcome: null });
+    revision.versions = [first, revision].map(({ id, version, status, outcome, quoteDate, createdAt }) =>
+      ({ id, version, status, outcome, quoteDate, createdAt }));
+    let revised = false;
+    let reads = 0;
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('owner'))),
+      http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+      http.get(`/api/quotations/${first.id}`, () => {
+        reads++;
+        return HttpResponse.json(revised ? { ...first, superseded: true, newerVersionId: revision.id } : first);
+      }),
+      http.post(`/api/quotations/${first.id}/revise`, () => {
+        revised = true;
+        return HttpResponse.json(revision, { status: 201 });
+      }),
+      http.get(`/api/quotations/${revision.id}`, () => HttpResponse.json(revision)),
+    );
+    renderApp(`/quotations/${first.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Revise' }));
+    await screen.findByRole('link', { name: /Version 1/ });
+    expect(reads).toBe(2);
+    await userEvent.click(screen.getByRole('link', { name: /Version 1/ }));
+    expect(await screen.findByText('A newer version exists')).toBeTruthy();
+  });
+
   it('prints cover, all three tiers side by side, specifications, the stage split and the standard terms', async () => {
     const id = newId();
     const tierLine = (tier: QuoteTierLine['tier'], label: string, ratePaise: number): QuoteTierLine => {

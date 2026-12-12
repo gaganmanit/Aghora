@@ -118,14 +118,14 @@ function ResolveDialog({ item, resolution, onClose }: { item: ReconItem; resolut
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant={resolution === 'flagged' ? 'danger' : 'primary'} disabled={resolution === 'flagged' && !note.trim()} loading={run.isPending} onClick={() => run.mutate()}>
+          <Button variant={resolution === 'flagged' ? 'danger' : 'primary'} disabled={resolution !== 'open' && !note.trim()} loading={run.isPending} onClick={() => run.mutate()}>
             {title}
           </Button>
         </>
       }
     >
       {resolution !== 'open' && (
-        <Field label={resolution === 'flagged' ? 'Reason (sent to the supplier follow-up)' : 'Note'} hint={resolution === 'flagged' ? 'Required' : 'Optional'}>
+        <Field label={resolution === 'flagged' ? 'Reason (sent to the supplier follow-up)' : 'Note'} hint="Required">
           <Textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={resolution === 'flagged' ? 'e.g. Supplier to amend the invoice value in GSTR-1' : 'e.g. Date typo by supplier; ITC fine'} />
         </Field>
       )}

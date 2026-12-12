@@ -130,6 +130,22 @@ describe('GST: GSTR-2B reconciliation', () => {
     await userEvent.click(submit);
     await waitFor(() => expect(posts).toContainEqual({ url: `/api/gst/reconciliation/${item.id}/resolve`, body: { resolution: 'flagged', note: 'Supplier to amend value in GSTR-1' } }));
   });
+
+  it('requires a note before accepting a reconciliation difference, as the API requires', async () => {
+    renderApp('/gst?period=2026-11');
+    const item = GST_RECON.items.find((i) => i.status === 'amount_mismatch')!;
+    const row = (await screen.findByText(item.invoiceNo)).closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'Accept' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Accept this difference' });
+    const submit = within(dialog).getByRole('button', { name: 'Accept this difference' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(within(dialog).getByText('Required')).toBeTruthy();
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Note' }), '   ');
+    expect(submit.disabled).toBe(true);
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Note' }), 'Supplier correction verified');
+    await userEvent.click(submit);
+    await waitFor(() => expect(posts).toContainEqual({ url: `/api/gst/reconciliation/${item.id}/resolve`, body: { resolution: 'accepted', note: 'Supplier correction verified' } }));
+  });
 });
 
 describe('Bank reconciliation', () => {

@@ -14,8 +14,8 @@ const num = `${cell} text-right tabular-nums whitespace-nowrap`;
 const head = 'border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-[11px] font-semibold tracking-wide text-slate-700 uppercase print:border-slate-500 print:bg-slate-100';
 
 /**
- * A4 tax invoice for the browser's print dialog (the app's navigation is hidden in print).
- * Only a posted invoice is a tax invoice; any other is marked as not one.
+ * A4 invoice for the browser's print dialog (the app's navigation is hidden in print).
+ * A posted zero-rate invoice from an unregistered company is a Bill of Supply.
  */
 export function InvoicePrintPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: invoiceKey(id), queryFn: () => api<InvoiceDetail>(`/api/sales-invoices/${id}`) });
@@ -33,15 +33,16 @@ export function InvoicePrintPage({ id }: { id: string }) {
   const inv = q.data;
   if (inv.totalPaise === undefined) return <Callout tone="info">This invoice cannot be printed from your account.</Callout>;
   const s = docSettings(settingsQ.data);
-  const isTaxInvoice = inv.status === 'posted';
+  const isPosted = inv.status === 'posted';
+  const isBillOfSupply = isPosted && !s.companyGstin && inv.lines.length > 0 && inv.lines.every((l) => l.gstBps === 0);
   // A posted invoice prints the recipient as billed; drafts show the party as it is now.
   const live = parties.get(inv.partyId);
-  const snap = isTaxInvoice && inv.recipientName != null;
+  const snap = isPosted && inv.recipientName != null;
   const recipient = snap
     ? { name: inv.recipientName!, gstin: inv.recipientGstin ?? null, stateCode: inv.recipientStateCode ?? null, address: inv.recipientAddress ?? null }
     : { name: inv.partyName, gstin: live?.gstin ?? null, stateCode: live?.stateCode ?? null, address: live?.address ?? null };
   const project = projects.get(inv.projectId);
-  const watermark = isTaxInvoice ? null : inv.status === 'cancelled' ? 'CANCELLED – not a valid tax invoice' : 'DRAFT – not a tax invoice';
+  const watermark = isPosted ? null : inv.status === 'cancelled' ? 'CANCELLED – not a valid tax invoice' : 'DRAFT – not a tax invoice';
   const lineTotal = (l: InvoiceDetail['lines'][number]) => (l.taxablePaise ?? 0) + (l.cgstPaise ?? 0) + (l.sgstPaise ?? 0) + (l.igstPaise ?? 0);
 
   const words = amountInWords(inv.totalPaise);
@@ -79,7 +80,7 @@ export function InvoicePrintPage({ id }: { id: string }) {
             </div>
           </div>
           <div className="shrink-0 text-right">
-            <p className="text-lg font-bold tracking-[0.12em] uppercase">{isTaxInvoice ? 'Tax Invoice' : 'Draft invoice'}</p>
+            <p className="text-lg font-bold tracking-[0.12em] uppercase">{isBillOfSupply ? 'Bill of Supply' : isPosted ? 'Tax Invoice' : 'Draft invoice'}</p>
             <p className="text-[11px] text-slate-500">Original for recipient</p>
             {watermark && <p className="mt-1 font-bold text-red-700">{watermark}</p>}
           </div>

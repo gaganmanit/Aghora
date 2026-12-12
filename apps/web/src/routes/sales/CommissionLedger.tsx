@@ -146,6 +146,7 @@ export function CommissionLedger({ partnerId, rows: given }: { partnerId?: strin
         rowKey={(c) => c.id}
         loading={!given && list.isPending}
         bare={!!given}
+        horizontalScroll={!!given}
         empty={{ icon: Coins, title: tab === 'open' ? 'Nothing to approve or pay' : 'No commissions here', description: 'A commission accrues when a partner’s buyer books; it is approved once the agreement is executed.' }}
         foot={
           rows.length > 1 ? (

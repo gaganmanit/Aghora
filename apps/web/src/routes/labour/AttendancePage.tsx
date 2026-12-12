@@ -1,7 +1,8 @@
 import type { AttendanceStatus } from '@aghora/shared';
 import { can } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useBlocker } from '@tanstack/react-router';
+import { useMemo, useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { CalendarDays, CheckCheck, ChevronLeft, ChevronRight, HardHat, ListChecks, Lock, MapPinOff, Minus, Plus, Users } from 'lucide-react';
@@ -103,12 +104,10 @@ export function AttendancePage() {
     ...(grid.data?.labourers ?? []).filter((l) => !active.some((p) => p.id === l.partyId)).map((l) => ({ id: l.partyId, name: l.name, trade: null as string | null })),
   ];
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  useBlocker({
+    shouldBlockFn: () => dirty && !window.confirm('You have unsaved attendance. Discard it?'),
+    enableBeforeUnload: dirty,
+  });
 
   const stateOf = (id: string): RowState | undefined => {
     if (edits[id]) return edits[id];
@@ -182,7 +181,7 @@ export function AttendancePage() {
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-4">
           <label className="block">
             <span className="mb-1.5 block text-sm font-medium text-slate-700">Project</span>
-            <Select className="min-h-12 text-base font-medium md:min-h-10 md:text-[15px]" value={projectId} onChange={(e) => changeProject(e.target.value)}>
+            <Select className="min-h-12 text-base font-medium md:min-h-10 md:text-[15px]" value={projectId} disabled={save.isPending} onChange={(e) => changeProject(e.target.value)}>
               {projectRows.map((p) => (
                 <option key={p.id} value={p.id}>
                   {projectLabel(p)}
@@ -192,12 +191,12 @@ export function AttendancePage() {
           </label>
           <div>
             <div className="flex items-end gap-2">
-              <IconButton icon={ChevronLeft} label="Previous day" variant="secondary" className="size-12 md:size-10" onClick={() => changeDate(shiftDays(date, -1))} />
+              <IconButton icon={ChevronLeft} label="Previous day" variant="secondary" className="size-12 md:size-10" disabled={save.isPending} onClick={() => changeDate(shiftDays(date, -1))} />
               <label className="block min-w-0 flex-1 md:w-48 md:flex-none">
                 <span className="mb-1.5 block text-sm font-medium text-slate-700">Date</span>
-                <Input type="date" className="min-h-12 text-base tabular-nums md:min-h-10" value={date} max={today} onChange={(e) => changeDate(e.target.value)} />
+                <Input type="date" className="min-h-12 text-base tabular-nums md:min-h-10" value={date} max={today} disabled={save.isPending} onChange={(e) => changeDate(e.target.value)} />
               </label>
-              <IconButton icon={ChevronRight} label="Next day" variant="secondary" className="size-12 md:size-10" disabled={date >= today} onClick={() => changeDate(shiftDays(date, 1))} />
+              <IconButton icon={ChevronRight} label="Next day" variant="secondary" className="size-12 md:size-10" disabled={save.isPending || date >= today} onClick={() => changeDate(shiftDays(date, 1))} />
             </div>
           </div>
         </div>
@@ -207,7 +206,7 @@ export function AttendancePage() {
           {date === today ? (
             <span className="ml-1 rounded-full bg-blue-50 px-2 py-px text-micro font-semibold text-blue-700">Today</span>
           ) : (
-            <button type="button" className="ml-1 font-medium text-blue-700 hover:underline" onClick={() => changeDate(today)}>
+            <button type="button" className="ml-1 font-medium text-blue-700 hover:underline" disabled={save.isPending} onClick={() => changeDate(today)}>
               Go to today
             </button>
           )}
@@ -239,7 +238,7 @@ export function AttendancePage() {
                     wrapperClassName="sm:w-60"
                     className="min-h-11 md:min-h-10"
                     value=""
-                    disabled={grid.isPending || count('P') + count('H') === 0}
+                    disabled={save.isPending || grid.isPending || count('P') + count('H') === 0}
                     onChange={(e) => e.target.value && bookAll(e.target.value === '-' ? null : e.target.value)}
                   >
                     <option value="">Book everyone marked to…</option>
@@ -251,7 +250,7 @@ export function AttendancePage() {
                     <option value="-">No task</option>
                   </Select>
                 )}
-                <Button variant="secondary" icon={CheckCheck} className="w-full sm:w-auto" disabled={unlocked.length === 0 || grid.isPending} onClick={markAll}>
+                <Button variant="secondary" icon={CheckCheck} className="w-full sm:w-auto" disabled={save.isPending || unlocked.length === 0 || grid.isPending} onClick={markAll}>
                   Mark all present
                 </Button>
               </div>
@@ -330,7 +329,7 @@ export function AttendancePage() {
                                   type="button"
                                   aria-label={`${r.name} ${b.word}`}
                                   aria-pressed={s?.status === b.status}
-                                  disabled={locked || grid.isPending}
+                                  disabled={save.isPending || locked || grid.isPending}
                                   onClick={() => edit(r.id, { status: b.status, ot: s?.ot ?? 0, taskId: s?.taskId ?? null })}
                                   className={cn(
                                     'flex h-12 min-w-14 flex-col items-center justify-center rounded-lg ring-1 ring-inset transition-colors disabled:opacity-50 md:h-11 md:w-16',
@@ -350,7 +349,7 @@ export function AttendancePage() {
                               <button
                                 type="button"
                                 aria-label={`${r.name} less overtime`}
-                                disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot <= 0}
+                                disabled={save.isPending || locked || grid.isPending || !s || s.status === 'A' || s.ot <= 0}
                                 onClick={() => edit(r.id, { ...s!, ot: Math.max(0, s!.ot - OT_STEP) })}
                                 className="flex size-12 items-center justify-center rounded-l-lg text-slate-600 hover:bg-slate-50 disabled:text-slate-300 md:size-11"
                               >
@@ -365,7 +364,7 @@ export function AttendancePage() {
                               <button
                                 type="button"
                                 aria-label={`${r.name} more overtime`}
-                                disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot >= MAX_OT}
+                                disabled={save.isPending || locked || grid.isPending || !s || s.status === 'A' || s.ot >= MAX_OT}
                                 onClick={() => edit(r.id, { ...s!, ot: Math.min(MAX_OT, s!.ot + OT_STEP) })}
                                 className="flex size-12 items-center justify-center rounded-r-lg text-slate-600 hover:bg-slate-50 disabled:text-slate-300 md:size-11"
                               >
@@ -379,7 +378,7 @@ export function AttendancePage() {
                             aria-label={`${r.name} task`}
                             wrapperClassName="md:w-52 md:shrink-0"
                             className={cn('min-h-11 md:min-h-10', !s.taskId && 'text-slate-500')}
-                            disabled={locked || grid.isPending}
+                            disabled={save.isPending || locked || grid.isPending}
                             value={s.taskId ?? ''}
                             onChange={(e) => edit(r.id, { ...s, taskId: e.target.value || null })}
                           >

@@ -131,19 +131,19 @@ test('owner, accountant and manager take a purchase bill from entry to a balance
   await accountant.locator('input[type="file"]').setInputFiles({ name: 'bill-photo.png', mimeType: 'image/png', buffer: PHOTO });
   await expect(accountant.getByRole('img', { name: 'bill-photo.png' })).toBeVisible();
   await accountant.getByRole('button', { name: 'Submit', exact: true }).click();
-  await expect(billStatus(accountant)).toHaveText('submitted');
+  await expect(billStatus(accountant)).toHaveText('Submitted');
 
   // --- manager: verify ----------------------------------------------------------------------------
   const manager = await signIn(browser, MANAGER.phone, MANAGER.password);
   await manager.goto(billUrl);
   await manager.getByRole('button', { name: 'Verify', exact: true }).click();
-  await expect(billStatus(manager)).toHaveText('verified');
+  await expect(billStatus(manager)).toHaveText('Verified');
 
   // --- owner: approve (posts the bill) ----------------------------------------------------------
   await owner.goto(billUrl);
   await owner.getByRole('button', { name: 'Approve', exact: true }).click();
-  await expect(billStatus(owner)).toHaveText('posted');
-  await expect(owner.getByText(/^PB\/\d{2}-\d{2}\/\d{5}$/)).toBeVisible();
+  await expect(billStatus(owner)).toHaveText('Posted');
+  await expect(owner.getByRole('definition').filter({ hasText: /^PB\/\d{2}-\d{2}\/\d{5}$/ })).toBeVisible();
 
   // --- owner: trial balance -----------------------------------------------------------------------
   await owner.goto('/reports?tab=trial');

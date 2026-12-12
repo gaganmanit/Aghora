@@ -25,7 +25,8 @@ import { Button, Callout, Card, cn, Field, IconButton, Input, LoadingState, Sele
 import { useSettings } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
 import { areaText, fieldErrors, orNull } from './form';
-import { TierChip, tierStyle, useTiers } from './parts';
+import { tierStyle, useTiers } from './parts';
+import { readPreview, rememberPreview, TierChoice } from './TierChoice';
 import { fromDrafts, StagesEditor, stagesProblem, toDrafts } from './StagesEditor';
 import { LEADS_KEY, quoteKey, QUOTES_KEY, SALES_ROOT, sqft, type LeadRow, type QuoteDetail, type RateTier } from './types';
 
@@ -87,6 +88,7 @@ function Inner({
   const candidates = leads.filter((l) => l.path === 'turnkey' && (OPEN_LEAD_STAGES.includes(l.stage) || l.id === (quote?.leadId ?? initialLead)));
   const [leadId, setLeadId] = useState(quote?.leadId ?? initialLead ?? '');
   const lead = leads.find((l) => l.id === leadId);
+  const [preview, setPreview] = useState<QuoteTier>(() => (quote && readPreview(quote.id)) ?? lead?.tierInterest ?? 'smart');
   const [quoteDate, setQuoteDate] = useState(quote?.quoteDate ?? todayIst());
   const [validUntil, setValidUntil] = useState(quote?.validUntil ?? shiftDays(todayIst(), validityDays));
   const [plotArea, setPlotArea] = useState(quote?.plotAreaSqft ? String(Number(quote.plotAreaSqft)) : lead?.plotAreaSqft ? String(Number(lead.plotAreaSqft)) : '');
@@ -106,10 +108,13 @@ function Inner({
   const pickLead = (id: string) => {
     setLeadId(id);
     const l = leads.find((x) => x.id === id);
-    if (l && !quote) {
-      if (!plotArea && l.plotAreaSqft) setPlotArea(String(Number(l.plotAreaSqft)));
-      if (!plotDimensions && l.plotDimensions) setDims(l.plotDimensions);
-      if (!siteLocation && l.location) setSite(l.location);
+    setPreview(l?.tierInterest ?? 'smart');
+    if (!quote) {
+      // Never send one lead's plot or address to another customer.
+      setPlotArea(l?.plotAreaSqft ? String(Number(l.plotAreaSqft)) : '');
+      setDims(l?.plotDimensions ?? '');
+      setSite(l?.location ?? '');
+      setFacing('');
     }
   };
 
@@ -150,6 +155,7 @@ function Inner({
       return quote ? api<QuoteDetail>(`/api/quotations/${quote.id}`, { method: 'PATCH', body: patch }) : api<QuoteDetail>('/api/quotations', { method: 'POST', body });
     },
     onSuccess: async (saved) => {
+      rememberPreview(saved.id, preview);
       qc.setQueryData(quoteKey(saved.id), saved);
       await Promise.all([qc.invalidateQueries({ queryKey: QUOTES_KEY }), qc.invalidateQueries({ queryKey: SALES_ROOT })]);
       onSaved(saved);
@@ -199,7 +205,7 @@ function Inner({
             <Field label="Size" error={errors.plotDimensions}>
               <Input value={plotDimensions} placeholder="30 x 50" onChange={(e) => setDims(e.target.value)} />
             </Field>
-            <Field label="Facing">
+            <Field label="Facing" error={errors.facing}>
               <Input value={facing} placeholder="East" onChange={(e) => setFacing(e.target.value)} />
             </Field>
           </div>
@@ -218,7 +224,10 @@ function Inner({
             const bad = tried && !(AREA_OK.test(areaText(f.area)) && Number(areaText(f.area)) > 0);
             return (
               <li key={f.key} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-start gap-2 px-4 py-3 md:grid-cols-[minmax(0,1fr)_9rem_auto] md:gap-3 md:px-5">
-                <Input aria-label={`Floor ${i + 1} name`} value={f.name} maxLength={40} onChange={(e) => setFloor(f.key, { name: e.target.value })} />
+                <div>
+                  <Input aria-label={`Floor ${i + 1} name`} value={f.name} maxLength={40} aria-invalid={tried && !f.name.trim()} onChange={(e) => setFloor(f.key, { name: e.target.value })} />
+                  {tried && !f.name.trim() && <p role="alert" className="mt-1 text-label font-medium text-red-700">Enter a floor name</p>}
+                </div>
                 <div>
                   <div className="relative">
                     <Input aria-label={`Floor ${i + 1} area`} inputMode="decimal" className="pr-12 text-right tabular-nums" value={f.area} aria-invalid={bad} onChange={(e) => setFloor(f.key, { area: e.target.value })} />
@@ -246,24 +255,24 @@ function Inner({
             <h2 id="q-tiers-h" className="text-base font-semibold text-slate-900">
               Tier prices
             </h2>
-            <p className="text-label text-slate-500">Rates per sq ft before GST. List rates come from the rate card; quote lower to give a discount.</p>
+            <p className="text-label text-slate-500">Select a tier to preview its total and payment schedule. All three rates are saved before GST.</p>
           </div>
           <span className="text-label text-slate-500">GST {bpsPct(gstBps)} on every tier</span>
         </div>
-        <div className="grid gap-4 md:grid-cols-3">
+        <div role="radiogroup" aria-label="Preview tier" className="grid gap-4 md:grid-cols-3">
           {QUOTE_TIERS.map((t) => {
             const a = priced[t];
             const st = tierStyle(t);
             const d = discounts[t];
             const over = d > 0 && (limit == null || d > limit);
             return (
-              <div key={t} className={cn('overflow-hidden rounded-xl border bg-white shadow-card', t === 'smart' ? 'border-blue-300 ring-1 ring-blue-200' : 'border-slate-200')}>
-                <div className={cn('flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3', st.head)}>
-                  <TierChip tier={t} />
+              <div key={t} className={cn('relative min-w-0 overflow-hidden rounded-xl border bg-white shadow-card transition-colors', preview === t ? 'border-blue-500 ring-2 ring-blue-200' : 'border-slate-200 hover:border-blue-300')}>
+                <div className={cn('flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3', st.head)}>
+                  <TierChoice tier={t} selected={preview} onChange={setPreview} />
                   <span className="text-label text-slate-500 tabular-nums">List {formatINR(listRate(t)).replace(/\.00$/, '')}/sq ft</span>
                 </div>
                 <div className="space-y-3 p-4">
-                  <Field compact label="Quoted rate per sq ft" error={errors[`tiers.${QUOTE_TIERS.indexOf(t)}.ratePaise`] ? 'Enter the rate' : undefined} hint={d > 0 ? `${bpsPct(d)} below list${over ? ' · owner approves' : ''}` : 'At list rate'}>
+                  <Field className="relative z-10" compact label="Quoted rate per sq ft" error={errors[`tiers.${QUOTE_TIERS.indexOf(t)}.ratePaise`] ? 'Enter the rate' : undefined} hint={d > 0 ? `${bpsPct(d)} below list${over ? ' · owner approves' : ''}` : 'At list rate'}>
                     <MoneyInput align="right" aria-label={`${TIER_LABEL[t]} rate per sq ft`} value={rates[t]} onChange={(v) => setRates((r) => ({ ...r, [t]: v }))} />
                   </Field>
                   <dl className="space-y-1 text-sm tabular-nums">
@@ -339,8 +348,8 @@ function Inner({
         </div>
       </Card>
 
-      <Card title={<span className="flex items-center gap-2"><Layers className="size-4 text-slate-400" aria-hidden="true" />Payment schedule</span>} description="Construction-linked stages; amounts shown for the Smart tier before GST.">
-        <StagesEditor value={stages} onChange={setStages} amountPaise={priced.smart.taxablePaise || undefined} defaults={defaultStages} showError={tried} />
+      <Card title={<span className="flex items-center gap-2"><Layers className="size-4 text-slate-400" aria-hidden="true" />Payment schedule</span>} description={`Amounts for the ${TIER_LABEL[preview]} tier, before GST.`}>
+        <StagesEditor value={stages} onChange={setStages} amountPaise={priced[preview].taxablePaise || undefined} defaults={defaultStages} showError={tried} />
       </Card>
 
       <div className="grid gap-5 md:grid-cols-2">
@@ -348,16 +357,16 @@ function Inner({
           <Textarea rows={7} maxLength={4000} value={terms} onChange={(e) => setTerms(e.target.value)} />
         </Card>
         <Card title="Note for the approver" description="Why the discount, what the client asked. Not printed.">
-          <Textarea rows={7} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <Textarea aria-label="Note for the approver" rows={7} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Card>
       </div>
 
       <StickyBar>
         <div className="flex flex-wrap items-center gap-3">
-          <p className="mr-auto min-w-0 text-sm text-slate-500">
-            <span className="hidden sm:inline">Smart tier </span>
-            <span className="font-semibold text-slate-900 tabular-nums">{formatINR(priced.smart.totalPaise)}</span>
-            <span className="ml-2 hidden text-label italic lg:inline">{priced.smart.totalPaise > 0 ? amountInWords(priced.smart.totalPaise) : ''}</span>
+          <p aria-label="Selected tier total" aria-live="polite" className="mr-auto min-w-0 text-sm text-slate-500">
+            <span className="block sm:inline">{TIER_LABEL[preview]} tier </span>
+            <span className="font-semibold text-slate-900 tabular-nums">{formatINR(priced[preview].totalPaise)}</span>
+            <span className="ml-2 hidden text-label italic lg:inline">{priced[preview].totalPaise > 0 ? amountInWords(priced[preview].totalPaise) : ''}</span>
           </p>
           {onCancel && (
             <Button variant="secondary" onClick={onCancel}>

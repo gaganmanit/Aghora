@@ -1,0 +1,213 @@
+import { proposalTerms, specification } from '../proposal';
+import { ApiError } from '../../../api';
+import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
+import { jsPDF } from 'jspdf';
+import { autoTable, type UserOptions } from 'jspdf-autotable';
+import { bold, regular } from '../../../assets/pdf-fonts/fonts';
+import type { DocSettings } from '../../../masterData';
+import { sqft, type QuoteDetail } from '../types';
+
+const INK = '#0f172a';
+const MUTED = '#64748b';
+const BLUE = '#1d4ed8';
+const AMBER = '#f59e0b';
+const RULE = '#e2e8f0';
+const LEFT = 16;
+const RIGHT = 194;
+const WIDTH = RIGHT - LEFT;
+const BOTTOM = 274;
+
+const date = (value: string) => new Date(`${value}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const clean = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[\u2010-\u2015]/g, '-');
+
+/** Draws from the saved quotation amounts and snapshots; never re-prices a customer document. */
+export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, today: string): jsPDF {
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
+  pdf.addFileToVFS('NotoSans-Regular.ttf', regular);
+  pdf.addFont('NotoSans-Regular.ttf', 'NotoSans', 'normal');
+  pdf.addFileToVFS('NotoSans-Bold.ttf', bold);
+  pdf.addFont('NotoSans-Bold.ttf', 'NotoSans', 'bold');
+  pdf.setFont('NotoSans', 'normal');
+  // jsPDF otherwise drops characters missing from the embedded font without warning.
+  // Check only customer-facing strings. Internal notes must never block or enter the PDF.
+  const font = pdf.getFont().metadata;
+  const printed = [
+    settings.companyName, settings.companyAddress, settings.companyGstin, quote.docNo,
+    quote.lead.name, quote.lead.phone, quote.lead.email, quote.siteLocation ?? quote.lead.location,
+    quote.plotDimensions, quote.facing, quote.terms, ...quote.floors.map(f => f.name),
+    ...quote.stages.map(s => s.name), ...quote.extras.flatMap(e => [e.description, e.unit]),
+    ...quote.tiers.flatMap(t => t.specs.flatMap(s => [s.label, s.value])),
+  ];
+  for (const value of printed) {
+    for (const character of clean(value ?? '')) {
+      if (!/\s/u.test(character) && !font.characterToGlyph(character.codePointAt(0))) {
+        throw new ApiError(422, 'PDF_FONT', `The PDF font cannot render “${character}”. No file was saved. Review the text in the quotation preview.`);
+      }
+    }
+  }
+  pdf.setProperties({ title: `Construction proposal - ${quote.docNo ?? 'Draft'} - Version ${quote.version}`, subject: `Prepared for ${quote.lead.name}`, author: settings.companyName, creator: 'Aghora Buildcon' });
+  const ref = quote.docNo ?? 'Draft quotation';
+  const tiers = QUOTE_TIERS.flatMap((tier) => quote.tiers.filter((t) => t.tier === tier));
+  const selected = tiers.find((t) => t.tier === quote.acceptedTier);
+  const status = quote.status === 'cancelled' ? 'WITHDRAWN'
+    : quote.superseded || quote.outcome === 'superseded' ? 'SUPERSEDED'
+      : quote.status !== 'posted' ? 'DRAFT - NOT APPROVED'
+        : quote.outcome === 'declined' ? 'DECLINED'
+          : !quote.outcome && quote.validUntil < today ? 'EXPIRED' : null;
+  let y = 40;
+  const text = (value: string, x: number, yy: number, size = 9, color = INK, weight: 'normal' | 'bold' = 'normal', opts: Parameters<jsPDF['text']>[3] = {}) => {
+    pdf.setFont('NotoSans', weight).setFontSize(size).setTextColor(color);
+    pdf.text(clean(value), x, yy, opts);
+  };
+  const paragraph = (value: string, x: number, yy: number, width: number, size = 9, color = INK, weight: 'normal' | 'bold' = 'normal') => {
+    pdf.setFont('NotoSans', weight).setFontSize(size).setTextColor(color);
+    const lines: string[] = pdf.splitTextToSize(clean(value), width);
+    pdf.text(lines, x, yy, { lineHeightFactor: 1.45 });
+    return yy + lines.length * size * 0.3528 * 1.45;
+  };
+  const newPage = () => { pdf.addPage(); y = 40; };
+  const heading = (title: string, note?: string) => {
+    if (y > BOTTOM - 25) newPage();
+    text(title, LEFT, y, 15, INK, 'bold');
+    y += 7;
+    if (note) y = paragraph(note, LEFT, y, WIDTH, 9, MUTED) + 3;
+  };
+  const table = (options: UserOptions) => {
+    autoTable(pdf, {
+      startY: y,
+      margin: { top: 38, right: 16, bottom: 23, left: 16 },
+      tableWidth: WIDTH,
+      theme: 'plain',
+      styles: { font: 'NotoSans', fontStyle: 'normal', fontSize: 8, cellPadding: 2.5, textColor: INK, lineColor: RULE, lineWidth: { bottom: 0.2 }, overflow: 'linebreak' },
+      headStyles: { fillColor: INK, textColor: '#ffffff', fontStyle: 'bold', fontSize: 8, cellPadding: 3 },
+      alternateRowStyles: { fillColor: '#f8fafc' },
+      rowPageBreak: 'avoid',
+      ...options,
+    });
+    y = (pdf as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
+  };
+  const tierHeads = tiers.map((t) => TIER_LABEL[t.tier]);
+  const numericColumns = Object.fromEntries(tiers.map((_, i) => [i + 1, { halign: 'right' as const, cellWidth: 43 }]));
+
+  // Cover. Cards and details flow from the actual client name and site length.
+  text('CONSTRUCTION PROPOSAL', LEFT, y + 8, 10, BLUE, 'bold');
+  y += 26;
+  y = paragraph('Your home,\nbuilt with care.', LEFT, y, WIDTH, 32, INK, 'bold') + 7;
+  y = paragraph(`Prepared for ${quote.lead.name}`, LEFT, y, WIDTH, 13, INK, 'bold') + 2;
+  y = paragraph(`Compare construction packages for ${sqft(quote.builtUpSqft)} at ${quote.siteLocation ?? quote.lead.location ?? 'your proposed site'}.`, LEFT, y, WIDTH, 10, MUTED) + 8;
+  table({
+    head: [['Package', 'Rate / sq ft, excl. GST', 'Total, incl. GST']],
+    body: tiers.map((t) => [
+      `${TIER_LABEL[t.tier]}${selected?.tier === t.tier ? '\nSelected by client' : ''}`,
+      formatINR(t.ratePaise),
+      { content: formatINR(t.totalPaise), styles: { fontStyle: 'bold', textColor: BLUE } },
+    ]),
+    columnStyles: { 0: { cellWidth: 62, fontStyle: 'bold' }, 1: { halign: 'right' }, 2: { halign: 'right' } },
+    styles: { font: 'NotoSans', fontSize: 11, cellPadding: 5, textColor: INK, lineColor: RULE, lineWidth: { bottom: 0.2 } },
+  });
+  table({
+    body: [
+      ['Client', `${quote.lead.name}\n${[quote.lead.phone, quote.lead.email].filter(Boolean).join(' | ')}`],
+      ['Site', [quote.siteLocation ?? quote.lead.location, quote.plotDimensions, quote.facing ? `${quote.facing} facing` : null].filter(Boolean).join(' | ') || 'Not specified'],
+      ['Built-up area', `${sqft(quote.builtUpSqft)}\n${quote.floors.map((f) => `${f.name} - ${sqft(f.areaSqft)}`).join('\n')}`],
+      ...(quote.plotAreaSqft ? [['Plot area', sqft(quote.plotAreaSqft)]] : []),
+      ['Quotation date', date(quote.quoteDate)],
+      ['Valid until', date(quote.validUntil)],
+    ],
+    columnStyles: { 0: { cellWidth: 39, textColor: MUTED, fontStyle: 'bold' } },
+  });
+  y = paragraph('This proposal includes the package comparison, construction specifications, payment stages and agreed terms.', LEFT, y, WIDTH, 9, MUTED);
+
+  newPage();
+  heading('Your investment', 'All amounts are in Indian rupees. Package rates exclude GST. The totals below include GST and the listed extras.');
+  table({
+    head: [['Price comparison', ...tierHeads]],
+    body: [
+      ['Rate per sq ft', ...tiers.map((t) => formatINR(t.ratePaise))],
+      [`Construction (${sqft(quote.builtUpSqft)})`, ...tiers.map((t) => formatINR(t.constructionPaise))],
+      ...(quote.extras.length ? [['Extras', ...tiers.map((t) => formatINR(t.extrasPaise))]] : []),
+      ['Contract value, excl. GST', ...tiers.map((t) => formatINR(t.taxablePaise))],
+      [`CGST ${bpsPct(quote.gstBps / 2)}`, ...tiers.map((t) => formatINR(t.cgstPaise))],
+      [`SGST ${bpsPct(quote.gstBps / 2)}`, ...tiers.map((t) => formatINR(t.sgstPaise))],
+      ...(tiers.some((t) => t.roundOffPaise !== 0) ? [['Round off', ...tiers.map((t) => formatINR(t.roundOffPaise))]] : []),
+      ['Total, incl. GST', ...tiers.map((t) => formatINR(t.totalPaise))],
+    ],
+    columnStyles: numericColumns,
+    didParseCell: (data) => {
+      if (data.section === 'body' && (data.row.index === data.table.body.length - 1 || data.row.cells[0]?.text.join(' ') === 'Contract value, excl. GST')) {
+        data.cell.styles.fontStyle = 'bold';
+        if (data.row.index === data.table.body.length - 1) { data.cell.styles.fillColor = '#eff6ff'; data.cell.styles.textColor = BLUE; }
+      }
+    },
+  });
+  if (quote.extras.length) {
+    heading('Extras included in every package');
+    table({
+      head: [['Description', 'Quantity', 'Rate', 'Amount']],
+      body: quote.extras.map((e) => [clean(e.description), `${Number(e.qty).toLocaleString('en-IN')} ${e.unit}`, formatINR(e.ratePaise), formatINR(e.amountPaise)]),
+      columnStyles: { 0: { cellWidth: 77 }, 1: { halign: 'right', cellWidth: 29 }, 2: { halign: 'right', cellWidth: 36 }, 3: { halign: 'right', cellWidth: 36 } },
+    });
+  }
+  heading('Construction specifications', 'Materials, finishes and installation included in each package.');
+  const labels = [...new Set(tiers.flatMap((t) => t.specs.map((s) => s.label)))];
+  table({
+    head: [['Specification', ...tierHeads]],
+    body: labels.map((label) => [clean(label), ...tiers.map((t) => clean(specification(t.specs, label)))]),
+    columnStyles: { 0: { cellWidth: 34, fontStyle: 'bold' }, ...Object.fromEntries(tiers.map((_, i) => [i + 1, { cellWidth: (WIDTH - 34) / tiers.length }])) },
+    styles: { font: 'NotoSans', fontSize: 8, cellPadding: 2.5, textColor: INK, lineColor: RULE, lineWidth: { bottom: 0.2 }, overflow: 'linebreak' },
+  });
+
+  newPage();
+  heading('Payment stages', 'Stage amounts are the contract value before GST. GST is added to each stage bill.');
+  const splits = tiers.map((t) => splitByStages(t.taxablePaise, quote.stages));
+  table({
+    head: [['Stage / share', ...tierHeads]],
+    body: [
+      ...quote.stages.map((s, i) => [clean(`${i + 1}. ${s.name}\n${bpsPct(s.bps)}`), ...tiers.map((_, ti) => formatINR(splits[ti]![i]!))]),
+      ['Contract value - 100%', ...tiers.map((t) => formatINR(t.taxablePaise))],
+    ],
+    columnStyles: numericColumns,
+  });
+  if (selected) {
+    if (y > BOTTOM - 30) newPage();
+    text(`Selected by client - ${TIER_LABEL[selected.tier]}`, LEFT, y, 10, BLUE, 'bold');
+    y = paragraph(`${amountInWords(selected.totalPaise)} including GST.`, LEFT, y + 6, WIDTH, 9, MUTED) + 7;
+  }
+  newPage();
+  heading('Terms', 'Please read these terms with the package specifications and payment schedule.');
+  const terms = proposalTerms(quote.terms).map(clean);
+  table({
+    body: terms.map((line, i) => [`${i + 1}.`, line]),
+    columnStyles: { 0: { cellWidth: 9, textColor: MUTED }, 1: { cellWidth: WIDTH - 9 } },
+    alternateRowStyles: {},
+    styles: { font: 'NotoSans', fontSize: 8.5, cellPadding: { top: 2, bottom: 2, left: 0, right: 1 }, textColor: INK, lineWidth: 0 },
+  });
+  if (y > BOTTOM - 43) newPage();
+  text(`For ${settings.companyName}`, LEFT, y + 3, 9, INK, 'bold');
+  text('Accepted by the client', 112, y + 3, 9, INK, 'bold');
+  pdf.setDrawColor(RULE).setLineWidth(0.3).line(LEFT, y + 23, 96, y + 23).line(112, y + 23, RIGHT, y + 23);
+  text('Authorised signatory', LEFT, y + 28, 8, MUTED);
+  const signatureY = paragraph(quote.lead.name, 112, y + 28, 82, 8, MUTED);
+  paragraph(`Package - ${selected ? TIER_LABEL[selected.tier] : '________________'}   Date - __________`, 112, signatureY + 2, 82, 8, MUTED);
+
+  // Add the actual page count once the content has finished flowing.
+  const pageCount = pdf.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    pdf.setPage(i);
+    pdf.setFillColor(AMBER).rect(0, 0, 210, 2, 'F');
+    text(settings.companyName, LEFT, 15, 13, INK, 'bold');
+    text('Design and build | Turnkey construction', LEFT, 21, 8, MUTED);
+    text(ref, RIGHT, 14, 8, INK, 'bold', { align: 'right' });
+    text(`Version ${quote.version}`, RIGHT, 20, 8, MUTED, 'normal', { align: 'right' });
+    if (status) text(status, RIGHT, 28, 8, '#b91c1c', 'bold', { align: 'right' });
+    pdf.setDrawColor(RULE).setLineWidth(0.3).line(LEFT, 31, RIGHT, 31).line(LEFT, 279, RIGHT, 279);
+    const footer = [settings.companyAddress, settings.companyGstin ? `GSTIN ${settings.companyGstin}` : null].filter(Boolean).join(' | ');
+    paragraph(footer, LEFT, 285, 137, 7, MUTED);
+    text(`Page ${i} of ${pageCount}`, RIGHT, 285, 7, MUTED, 'normal', { align: 'right' });
+  }
+  return pdf;
+}
+
+export function quotationPdfFilename(quote: Pick<QuoteDetail, 'docNo' | 'id' | 'version'>): string {
+  return `Aghora-Buildcon-${(quote.docNo ?? `Draft-${quote.id.slice(0, 8)}`).replace(/[^a-zA-Z0-9-]/g, '-')}-v${quote.version}.pdf`;
+}

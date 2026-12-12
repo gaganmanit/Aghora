@@ -1,3 +1,4 @@
+import { specification } from './proposal';
 import { bpsPct, can, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -30,6 +31,8 @@ import { todayIst } from '../../workflow';
 import { ConvertDrawer } from './ConvertDrawer';
 import { QuoteStatusBadge, TierChip, tierStyle } from './parts';
 import { QuotationForm } from './QuotationForm';
+import { readPreview, rememberPreview, TierChoice } from './TierChoice';
+import { QuotationPdfButton } from './pdf/QuotationPdfButton';
 import { leadKey, quoteDisplayStatus, quoteKey, QUOTATIONS_PATH, QUOTES_KEY, SALES_ROOT, sqft, type LeadDetail, type QuoteDetail } from './types';
 
 const STEPS = { approve: 'Approved', cancel: 'Cancelled' };
@@ -40,7 +43,7 @@ export function QuotationDetailPage({ id }: { id: string }) {
   const me = useMe().data;
   if (q.error) return <DocLoadError error={q.error} backTo={QUOTATIONS_PATH} backLabel="All quotations" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <QuoteView quote={q.data} />;
+  return <QuoteView key={q.data.id} quote={q.data} />;
 }
 
 /** /quotations/new?leadId= */
@@ -71,6 +74,12 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
   const open = quote.status === 'posted' && !quote.outcome && !quote.superseded;
   const needsOwner = (quote.status === 'submitted' || quote.status === 'verified') && quote.discountBps > 0 && (limit == null || quote.discountBps > limit);
   const accepted = quote.acceptedTier;
+  const [preview, setPreview] = useState<QuoteTier>(() => readPreview(quote.id) ?? 'smart');
+  const scheduleTier = accepted ?? preview;
+  const selectPreview = (tier: QuoteTier) => {
+    setPreview(tier);
+    rememberPreview(quote.id, tier);
+  };
   const lead = useQuery({ queryKey: leadKey(quote.leadId), queryFn: () => api<LeadDetail>(`/api/leads/${quote.leadId}`), enabled: !!accepted && !quote.booking });
 
   const workflow = useWorkflowActions({
@@ -82,13 +91,16 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
   });
 
   const refresh = async (saved: QuoteDetail) => {
-    qc.setQueryData(quoteKey(quote.id), saved);
+    qc.setQueryData(quoteKey(saved.id), saved);
+    // A revision creates a new document. The predecessor remains visible in history.
+    if (saved.id !== quote.id) await qc.invalidateQueries({ queryKey: quoteKey(quote.id) });
     await Promise.all([qc.invalidateQueries({ queryKey: QUOTES_KEY }), qc.invalidateQueries({ queryKey: SALES_ROOT })]);
   };
   const send = useMutation({ mutationFn: () => api<QuoteDetail>(`/api/quotations/${quote.id}/send`, { method: 'POST', body: {} }), onSuccess: async (s) => (await refresh(s), toast.success('Marked as sent to the client')) });
   const revise = useMutation({
     mutationFn: () => api<QuoteDetail>(`/api/quotations/${quote.id}/revise`, { method: 'POST', body: {} }),
     onSuccess: async (s) => {
+      rememberPreview(s.id, scheduleTier);
       await refresh(s);
       toast.success(`Version ${s.version} started`);
       void navigate({ to: '/quotations/$id', params: { id: s.id } });
@@ -99,13 +111,12 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
     return (
       <div>
         <PageHeader eyebrow={<BackLink to={QUOTATIONS_PATH}>All quotations</BackLink>} title={quote.version > 1 ? `Edit ${quote.docNo} v${quote.version}` : 'Edit draft quotation'} />
-        <QuotationForm quote={quote} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
+        <QuotationForm quote={quote} onSaved={(saved) => { setPreview(readPreview(saved.id) ?? preview); setEditing(false); }} onCancel={() => setEditing(false)} />
       </div>
     );
   }
 
   const title = quote.docNo ? `Quotation ${quote.docNo}${quote.version > 1 ? ` v${quote.version}` : ''}` : 'Draft quotation';
-  const scheduleTier: QuoteTier = accepted ?? 'smart';
   const scheduleTaxable = quote.tiers.find((t) => t.tier === scheduleTier)!.taxablePaise;
   const parts = splitByStages(scheduleTaxable, quote.stages);
   const specLabels = [...new Set(quote.tiers.flatMap((t) => t.specs.map((s) => s.label)))];
@@ -134,6 +145,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                 Edit draft
               </Button>
             )}
+            <QuotationPdfButton quote={quote} />
             <Link to="/quotations/$id/print" params={{ id: quote.id }} className={buttonClass({ variant: 'secondary' })}>
               <Printer className="size-4" aria-hidden="true" />
               {quote.status === 'posted' ? 'Proposal' : 'Preview'}
@@ -221,15 +233,17 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
-          <section aria-label="Tier prices" className="grid gap-4 md:grid-cols-3">
+          <section aria-label="Tier prices" className="space-y-2">
+            {!accepted && <p className="text-sm text-slate-600" id="preview-hint">Choose a tier to compare payment stages. Client acceptance is recorded separately.</p>}
+            <div role={accepted ? undefined : 'radiogroup'} aria-label={accepted ? undefined : 'Preview tier'} aria-describedby={accepted ? undefined : 'preview-hint'} className="grid gap-4 md:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
             {quote.tiers.map((t) => {
               const st = tierStyle(t.tier);
               const isAccepted = accepted === t.tier;
               return (
-                <div key={t.tier} className={cn('overflow-hidden rounded-xl border bg-white shadow-card', isAccepted ? 'border-emerald-400 ring-2 ring-emerald-200' : t.tier === 'smart' ? 'border-blue-300' : 'border-slate-200')}>
+                <div key={t.tier} className={cn('relative min-w-0 overflow-hidden rounded-xl border bg-white shadow-card', isAccepted ? 'border-emerald-400 ring-2 ring-emerald-200' : scheduleTier === t.tier ? 'border-blue-500 ring-2 ring-blue-200' : 'border-slate-200 hover:border-blue-300')}>
                   <div className={cn('min-h-[4.75rem] border-b border-slate-200 px-4 py-3', isAccepted ? 'bg-emerald-50' : st.head)}>
-                    <div className="flex items-center justify-between gap-2">
-                      <TierChip tier={t.tier} />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {accepted ? <TierChip tier={t.tier} /> : <TierChoice tier={t.tier} selected={scheduleTier} onChange={selectPreview} />}
                       {isAccepted && (
                         <span className="inline-flex items-center gap-1 text-label font-semibold text-emerald-700">
                           <Check className="size-3.5" aria-hidden="true" />
@@ -269,6 +283,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                 </div>
               );
             })}
+            </div>
           </section>
 
           <Card flush title="Specifications" description="What each tier includes, as quoted.">
@@ -293,8 +308,8 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                         {label}
                       </th>
                       {QUOTE_TIERS.map((t) => (
-                        <td key={t} className={cn('px-3 py-2.5 text-slate-700', accepted === t && 'bg-emerald-50/50')}>
-                          {quote.tiers.find((x) => x.tier === t)?.specs.find((s) => s.label === label)?.value ?? '—'}
+                        <td key={t} className={cn('px-3 py-2.5 whitespace-pre-line text-slate-700', accepted === t && 'bg-emerald-50/50')}>
+                          {specification(quote.tiers.find((x) => x.tier === t)?.specs ?? [], label)}
                         </td>
                       ))}
                     </tr>
@@ -380,15 +395,15 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
         </div>
       </div>
 
-      {accepting && <AcceptDialog quote={quote} onClose={() => setAccepting(false)} onDone={refresh} />}
+      {accepting && <AcceptDialog initialTier={scheduleTier} quote={quote} onClose={() => setAccepting(false)} onDone={refresh} />}
       {declining && <DeclineDialog quote={quote} onClose={() => setDeclining(false)} onDone={refresh} />}
       {converting && lead.data && <ConvertDrawer lead={lead.data} quote={quote} onClose={() => setConverting(false)} />}
     </div>
   );
 }
 
-function AcceptDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose: () => void; onDone: (q: QuoteDetail) => Promise<void> }) {
-  const [tier, setTier] = useState<QuoteTier>('smart');
+function AcceptDialog({ quote, initialTier, onClose, onDone }: { quote: QuoteDetail; initialTier: QuoteTier; onClose: () => void; onDone: (q: QuoteDetail) => Promise<void> }) {
+  const [tier, setTier] = useState<QuoteTier>(initialTier);
   const [note, setNote] = useState('');
   const accept = useMutation({
     mutationFn: () => api<QuoteDetail>(`/api/quotations/${quote.id}/accept`, { method: 'POST', body: { tier, note: note.trim() || null } }),
@@ -419,17 +434,10 @@ function AcceptDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose:
         <ErrorBanner error={accept.error} />
         <div role="radiogroup" aria-label="Tier" className="grid gap-2 sm:grid-cols-3">
           {quote.tiers.map((t) => (
-            <button
-              key={t.tier}
-              type="button"
-              role="radio"
-              aria-checked={tier === t.tier}
-              onClick={() => setTier(t.tier)}
-              className={cn('rounded-lg border p-3 text-left transition-colors', tier === t.tier ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-200 hover:bg-slate-50')}
-            >
-              <TierChip tier={t.tier} />
-              <p className="mt-1.5 font-semibold text-slate-900 tabular-nums">{formatINR(t.totalPaise).replace(/\.00$/, '')}</p>
-            </button>
+            <div key={t.tier} className={cn('relative flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 transition-colors sm:block', tier === t.tier ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-200 hover:bg-slate-50')}>
+              <TierChoice tier={t.tier} selected={tier} onChange={setTier} group="accept" />
+              <p className="font-semibold text-slate-900 tabular-nums sm:mt-1.5">{formatINR(t.totalPaise).replace(/\.00$/, '')}</p>
+            </div>
           ))}
         </div>
         <Field label="Note (optional)">
