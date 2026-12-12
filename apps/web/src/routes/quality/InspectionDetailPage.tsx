@@ -1,4 +1,4 @@
-import { can, QA_STAGE_LABEL, type QaItemResult } from '@aghora/shared';
+import { can, normalizeMilestone, QA_STAGE_LABEL, type QaItemResult } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Ban, CalendarDays, Check, CheckCheck, ClipboardList, FolderKanban, Flag, MapPin, RotateCcw, Save, Send, ShieldAlert, UserRound, X } from 'lucide-react';
@@ -69,12 +69,29 @@ function Checksheet({ r }: { r: InspectionDetail }) {
   const unexplained = fails.filter((i) => !marks[i.lineNo]!.remark.trim());
   const photos = r.attachments.length;
   const inputId = `qi-file-${r.id}`;
+  const original = useQuery({
+    queryKey: docKey('qa_inspection', r.reinspectionOf ?? ''),
+    queryFn: () => api<InspectionDetail>(`/api/qa-inspections/${r.reinspectionOf}`),
+    enabled: !!r.reinspectionOf,
+  });
+  const source = original.data;
+  const wrongMilestone = !!source && normalizeMilestone(source.milestone ?? '') !== normalizeMilestone(r.milestone ?? '');
+  const wrongIdentity = !!source && (source.projectId !== r.projectId || source.templateId !== r.templateId);
+  const sourcePending = !!r.reinspectionOf && !source;
+  const itemMarks = () => r.items.map((i) => ({ lineNo: i.lineNo, result: marks[i.lineNo]!.result, remark: marks[i.lineNo]!.remark.trim() || null }));
+  const restore = useMutation({
+    mutationFn: () => api<InspectionDetail>(`/api/qa-inspections/${r.id}`, {
+      method: 'PATCH', body: { milestone: source!.milestone, items: itemMarks() },
+    }),
+    onSuccess: (saved) => qc.setQueryData(docKey('qa_inspection', r.id), saved),
+  });
+  const identityBlocked = sourcePending || wrongMilestone || wrongIdentity || restore.isPending;
 
   const save = useMutation({
     mutationFn: async (submit: boolean) => {
       await api(`/api/qa-inspections/${r.id}`, {
         method: 'PATCH',
-        body: { items: r.items.map((i) => ({ lineNo: i.lineNo, result: marks[i.lineNo]!.result, remark: marks[i.lineNo]!.remark.trim() || null })) },
+        body: { items: itemMarks() },
       });
       return submit ? api<InspectionDetail>(`/api/qa-inspections/${r.id}/submit`, { method: 'POST', body: {} }) : api<InspectionDetail>(`/api/qa-inspections/${r.id}`);
     },
@@ -94,7 +111,7 @@ function Checksheet({ r }: { r: InspectionDetail }) {
   });
   const submit = () => {
     setTried(true);
-    if (done === r.items.length && unexplained.length === 0 && photos > 0) save.mutate(true);
+    if (!identityBlocked && done === r.items.length && unexplained.length === 0 && photos > 0) save.mutate(true);
   };
 
   return (
@@ -109,7 +126,25 @@ function Checksheet({ r }: { r: InspectionDetail }) {
       />
       {r.reinspectionOfNo && (
         <Callout tone="info" icon={RotateCcw} className="mb-5">
-          Re-inspection of {r.reinspectionOfNo}. If every check passes and it is signed off, {r.reinspectionOfNo} is cleared{r.milestone ? ` and milestone “${r.milestone}” can be billed` : ''}.
+          A signed pass clears inspection {r.reinspectionOfNo}. Any other failed checks on this milestone remain open.
+        </Callout>
+      )}
+      {sourcePending && !original.error && <p role="status" className="mb-4 text-sm text-slate-600">Checking the original inspection…</p>}
+      {r.reinspectionOf && original.error && (
+        <Callout tone="warning" className="mb-5" title="Original inspection could not be checked" action={<Button variant="secondary" size="sm" onClick={() => void original.refetch()}>Retry original inspection</Button>}>
+          Your checklist entries are kept here while you retry.
+        </Callout>
+      )}
+      {wrongIdentity && (
+        <Callout tone="warning" className="mb-5" title="This draft uses a different site or checklist">
+          Start a re-inspection from the original inspection to use the correct site and checklist.
+        </Callout>
+      )}
+      {wrongMilestone && !wrongIdentity && (
+        <Callout tone="warning" className="mb-5" title="Restore this draft’s original milestone" action={
+          <Button variant="secondary" size="sm" loading={restore.isPending} onClick={() => restore.mutate()}>Restore original milestone</Button>
+        }>
+          The original inspection uses {source!.milestone ? `“${source!.milestone}”` : 'no billing milestone'}. Restoring it also saves your current checklist entries.
         </Callout>
       )}
       <div className="mb-5 grid grid-cols-3 gap-3">
@@ -207,7 +242,7 @@ function Checksheet({ r }: { r: InspectionDetail }) {
         </div>
       </div>
       <div className="mt-4">
-        <ErrorBanner error={save.error ?? discard.error} />
+        <ErrorBanner error={restore.error ?? save.error ?? discard.error} />
         {tried && done < r.items.length && <p className="mt-2 text-sm font-medium text-amber-800">{r.items.length - done} checks are not marked yet.</p>}
         {tried && photos === 0 && <p className="mt-2 text-sm font-medium text-amber-800">Add a photo of the work before sending it for sign-off.</p>}
       </div>
@@ -218,10 +253,10 @@ function Checksheet({ r }: { r: InspectionDetail }) {
             {fails.length > 0 && <span className="ml-2 font-medium text-red-700">· {fails.length} failed</span>}
           </p>
           <span className="flex-1 sm:hidden" />
-          <Button variant="secondary" icon={Save} disabled={save.isPending} loading={save.isPending && save.variables === false} onClick={() => save.mutate(false)}>
+          <Button variant="secondary" icon={Save} disabled={save.isPending || identityBlocked} loading={save.isPending && save.variables === false} onClick={() => save.mutate(false)}>
             Save
           </Button>
-          <Button icon={Send} disabled={save.isPending} loading={save.isPending && save.variables === true} onClick={submit}>
+          <Button icon={Send} disabled={save.isPending || identityBlocked} loading={save.isPending && save.variables === true} onClick={submit}>
             Send for sign-off
           </Button>
         </div>
@@ -268,7 +303,7 @@ function InspectionView({ r }: { r: InspectionDetail }) {
     dialogs: {
       approve: {
         title: r.result === 'fail' ? `Sign off ${r.docNo} as failed?` : `Sign off ${r.docNo}?`,
-        description: r.result === 'fail' ? `The ${fails.length} failed checks need rework and a passing re-inspection${r.milestone ? `; milestone “${r.milestone}” stays on hold until then` : ''}.` : r.reinspectionOfNo ? `This clears ${r.reinspectionOfNo}.` : 'The stage is accepted.',
+        description: r.result === 'fail' ? `${fails.length === 1 ? 'One failed check needs' : `${fails.length} failed checks need`} rework and a passing re-inspection.${r.milestone ? ` Milestone “${r.milestone}” cannot be billed while any failed inspection remains open.` : ''}` : r.reinspectionOfNo ? `This clears ${r.reinspectionOfNo}.` : 'The stage is accepted.',
         label: 'Comment (optional)',
         confirm: 'Sign off',
         comment: true,
@@ -302,7 +337,7 @@ function InspectionView({ r }: { r: InspectionDetail }) {
       {feedback && <div className="-mt-2 mb-5">{feedback}</div>}
       {r.open && (
         <Callout tone="danger" icon={ShieldAlert} className="mb-5" title={`Failed: ${fails.length} ${fails.length === 1 ? 'check needs' : 'checks need'} rework`}>
-          {r.milestone ? `Milestone “${r.milestone}” cannot be billed to the client until a re-inspection passes and is signed off.` : 'Rework the failed checks, then re-inspect.'}
+          {r.milestone ? `Milestone “${r.milestone}” cannot be billed while any failed inspection remains open. Each needs a passing re-inspection and sign-off.` : 'Rework the failed checks, then re-inspect.'}
           {r.reinspections.length > 0 && (
             <span className="mt-1 block">
               Re-inspections:{' '}

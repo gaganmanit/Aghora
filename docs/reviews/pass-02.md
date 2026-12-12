@@ -9,7 +9,8 @@
 | `3d7228a` → `099f73c` | The earlier owner-authorised release added editable agreement revisions, negotiated pricing and signing PDFs after an encrypted backup. An isolated prior-version tab downloaded its first quotation PDF after the switch and kept Premium. Both GitHub runs for `099f73c` passed. |
 | `4ded37b` | Signed-copy workflow, migration 0024, Caddy upload rule and Project performance choice. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48985386538) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48985390297) checks passed. |
 | `1a6160f` | Attendance recovery and wage ledger correction. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48991136401) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48991140161) checks passed. |
-| Measurements, handover and retention | Verified locally. No additional migration. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `c8da160` | Measurements, handover and retention. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48997309380) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48997312752) checks passed. |
+| Named inspection holds | No additional migration. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -79,9 +80,23 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** 964 tests passed across shared (182), API (529) and web (253). All package typechecks, strict checks of the three new browser files, both production builds, ShellCheck and asset retention checks passed. All 26 Chromium scenarios and three targeted WebKit journeys passed. A separate Chromium check loaded the previous `1a6160f` shell against the new server. Submitting its ₹1,100 draft failed with no journal entry. After reload the new form retained the contractor, project and receipt. Correcting the amount to ₹300 left ₹700 after approval and both reversals brought the account to zero.
 
-**Scope.** These are isolated accounting examples. The existing defect period and contractor assignment rules remain in force. The retention limit is by project and party, without individual work order allocation. The field checks cover the running account print preview and handover print layout. Direct mapping of a failed stage inspection to a particular running account bill is a separate open item.
+**Scope.** These are isolated accounting examples. The existing defect period and contractor assignment rules remain in force. The retention limit is by project and party, without individual work order allocation. The field checks cover the running account print preview and handover print layout. The next checkpoint covers inspection holds at the work order level.
 
 [Posted running account bill](pass-02/measurement-bill-posted-desktop.png) · [Repair awaiting acceptance](pass-02/dlp-fix-awaiting-check-mobile.png) · [Handover print layout](pass-02/handover-certificate-desktop.png) · [Excess at 390 px](pass-02/retention-exceeded-mobile.png) · [Posting at 320 px](pass-02/retention-posting-phone.png) · [Recovered desktop draft](pass-02/retention-restored-desktop.png)
+
+## Inspection holds on contractor bills
+
+**Reproduction.** On `c8da160`, a failed brickwork inspection held the named wall in the quality register. The API still allowed staff to mark that milestone complete and post a verified running account bill. Both requests returned HTTP 200. Reversing the synthetic bill restored the ledger to zero.
+
+**Scope and recovery.** The [matching rule](../research/erp-crm/pass-02.md#failed-inspections-and-contractor-billing--12-december-2026) uses the project and declared milestone name. Work orders and unposted bills link to the failing inspections. Any open failure on a declared stage holds the whole bill because measurements are pooled. Orders with no milestone names remain outside this check. It does not change earlier postings or block reversals.
+
+**Independent review.** Review identified a race at approval and a way to re-inspect a different milestone. Inspection transitions and final approval now take the same transaction lock for the project. Reinspection checks the original project, template and milestone through sign-off. Staff can explicitly restore an older draft's original milestone while keeping entered results and notes. Clearing one failure leaves any other failure on the same stage in force. [Eight API regressions](../../apps/api/src/contracts/quality-gate.test.ts) cover these boundaries and office access.
+
+**Older tab.** An isolated `c8da160` browser running against the updated API received HTTP 409 on milestone completion and bill approval. Its bill stayed verified with no entries on any of the four accounts. Reloading showed the matching inspection link. A passing reinspection awaiting sign-off still held the bill. After independent sign-off the same bill posted, and its reversal reconciled. The test served the archived shell with service workers blocked to isolate client compatibility.
+
+**Verification.** All 978 tests passed across shared (182), API (537) and web (259). All package typechecks, strict checks of the three field scenarios, both production builds, ShellCheck and asset retention checks passed. The browser runs included 26 Chromium scenarios, three targeted WebKit journeys, the previous-shell check and a separate WebKit check at 320 px. The narrow view opened the exact failed inspection from the bill without horizontal overflow. The web tests still report missing mock handlers for some background requests.
+
+[Bill with inspection link](pass-02/measurement-quality-hold-page-desktop.png) · [Refused posting](pass-02/measurement-quality-hold-desktop.png) · [Bill at 320 px](pass-02/inspection-link-320.png) · [Linked inspection at 320 px](pass-02/inspection-detail-320.png)
 
 ## Module checklist
 
@@ -96,10 +111,10 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 5 · Procurement | Indent approval and delivery to stock | Check partial deliveries, matching and outstanding commitments |
 | 6 · Vendors and items | Item creation and purchase path | Test master changes and concurrent duplicate entries |
 | 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |
-| 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention and cancellation | Verify the quality hold for a specific work scope and browser recovery of linked site deductions |
+| 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |
 | 10 · Site reporting | Daily report, task and photograph | Check failed uploads, offline recovery and assignment changes |
-| 11 · Quality and handover | Photographed inspection, snag rejection, independent repair check, certificate, DLP and release gates | Verify work order links for failed inspections and concurrent changes at issue |
+| 11 · Quality and handover | Photographed inspection, snag rejection, independent repair check, certificate, DLP, release gates and failed inspection links to contractor billing | Check concurrent changes at certificate issue |
 | 12 · Documents and escalation | Document versions, reminders and signed agreement recovery | Check expiries, retry semantics and restricted visibility |
 | 13 · Analytics | Third retained design, reporting-date drilldown, financial reconciliation and role tests | Cross-check missing baselines, credits and wastage against new project fixtures |
 

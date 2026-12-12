@@ -38,6 +38,7 @@ import { qaInspectionItems, qaInspections, qaTemplateItems, qaTemplates } from '
 import { DomainError } from '../errors.js';
 import { activeProject, idParams, workflowActionRoute } from '../inventory/common.js';
 import { actorAndAudit, type AuditInfo } from '../procurement/common.js';
+import { lockQualityProject } from './gate.js';
 
 const DOC_TYPE = 'qa_inspection';
 const listQuery = z.object({
@@ -144,6 +145,9 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
     if (o.result !== 'fail' || o.status !== 'posted' || o.resolvedBy) throw new DomainError('BAD_REINSPECTION', 422, 'Only a signed-off failed inspection that is still open can be re-inspected');
     if (o.templateId !== input.templateId) throw new DomainError('BAD_REINSPECTION', 422, 'A re-inspection uses the same checklist');
     milestone = milestone ?? o.milestone;
+    if (normalizeMilestone(milestone ?? '') !== normalizeMilestone(o.milestone ?? '')) {
+      throw new DomainError('BAD_REINSPECTION', 422, 'A re-inspection must check the original milestone');
+    }
   }
   const checks = await tx.select().from(qaTemplateItems).where(eq(qaTemplateItems.templateId, t.id)).orderBy(asc(qaTemplateItems.lineNo));
   const [row] = await tx
@@ -168,6 +172,18 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
   return after;
 }
 
+/** Revalidate older saved inspections as well as new requests before clearing a hold. */
+async function assertReinspectionIdentity(db: DbOrTx, q: Pick<typeof qaInspections.$inferSelect, 'id' | 'projectId' | 'templateId' | 'milestone' | 'reinspectionOf'>) {
+  if (!q.reinspectionOf) return;
+  const [o] = await db.select().from(qaInspections).where(eq(qaInspections.id, q.reinspectionOf));
+  if (!o || o.projectId !== q.projectId || o.templateId !== q.templateId || normalizeMilestone(o.milestone ?? '') !== normalizeMilestone(q.milestone ?? '')) {
+    throw new DomainError('BAD_REINSPECTION', 422, 'A re-inspection must use the original project, checklist and milestone');
+  }
+  if (o.result !== 'fail' || o.status !== 'posted' || (o.resolvedBy && o.resolvedBy !== q.id)) {
+    throw new DomainError('BAD_REINSPECTION', 422, 'The original failed inspection must still be signed off and open');
+  }
+}
+
 /** Fills in a draft (its maker): results and remarks per check, date, place, milestone, note. */
 export async function updateInspection(tx: Tx, id: string, patch: QaInspectionPatch, user: AuthUser, audit: AuditInfo = {}) {
   const [q] = await tx.select().from(qaInspections).where(eq(qaInspections.id, id)).for('update');
@@ -175,6 +191,7 @@ export async function updateInspection(tx: Tx, id: string, patch: QaInspectionPa
   if (q.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${q.status} inspection cannot be changed`);
   if (q.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the inspector can fill in the checklist');
   if (patch.inspectionDate && patch.inspectionDate > todayIst()) throw new DomainError('BAD_DATE', 422, 'An inspection cannot be dated in the future');
+  await assertReinspectionIdentity(tx, { ...q, ...(patch.milestone !== undefined ? { milestone: patch.milestone } : {}) });
   const { items, ...head } = patch;
   const set: Record<string, unknown> = { ...head, updatedAt: new Date() };
   if (head.milestone !== undefined) set.milestoneKey = head.milestone ? normalizeMilestone(head.milestone) : null;
@@ -211,11 +228,18 @@ registerDocType<InspectionDoc>(DOC_TYPE, {
     return r ? { ...r, journalEntryId: null } : null;
   },
   async loadForUpdate(tx, id) {
+    const [scope] = await tx.select({ projectId: qaInspections.projectId }).from(qaInspections).where(eq(qaInspections.id, id));
+    if (!scope) return null;
+    // This precedes the inspection row lock, including the original row a passing
+    // re-inspection resolves, so cancellation and resolution cannot form a cycle.
+    await lockQualityProject(tx, scope.projectId);
     const [r] = await tx.select(docColumns).from(qaInspections).where(eq(qaInspections.id, id)).for('update');
     return r ? { ...r, journalEntryId: null } : null;
   },
   /** Every check judged (CHECKLIST_INCOMPLETE), each fail explained (REMARK_REQUIRED), a photo attached; numbered QI. */
   async beforeSubmit(tx, doc) {
+    const [q] = await tx.select().from(qaInspections).where(eq(qaInspections.id, doc.id));
+    await assertReinspectionIdentity(tx, q!);
     const items = await tx.select().from(qaInspectionItems).where(eq(qaInspectionItems.inspectionId, doc.id)).orderBy(asc(qaInspectionItems.lineNo));
     const unchecked = items.filter((i) => i.result === null).length;
     if (unchecked > 0) throw new DomainError('CHECKLIST_INCOMPLETE', 422, `${unchecked} ${unchecked === 1 ? 'check is' : 'checks are'} not marked pass, fail or not applicable`);
@@ -226,6 +250,10 @@ registerDocType<InspectionDoc>(DOC_TYPE, {
     const docNo = doc.docNo ?? (await nextNumber(tx, QA_INSPECTION_PREFIX, fyOf(doc.date)));
     await tx.update(qaInspections).set({ docNo, result }).where(eq(qaInspections.id, doc.id));
     doc.docNo = docNo;
+  },
+  async beforeApprove(tx, doc) {
+    const [q] = await tx.select().from(qaInspections).where(eq(qaInspections.id, doc.id));
+    await assertReinspectionIdentity(tx, q!);
   },
   /** Sign-off. A passing re-inspection resolves the failed inspection it re-checked (and so frees its milestone). */
   async post(tx, doc) {

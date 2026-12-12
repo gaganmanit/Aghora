@@ -35,6 +35,7 @@ test('verified phone measurements become retained RA bills with previous quantit
   expect(login.ok()).toBe(true);
   const api = await playwright.request.newContext({ baseURL: info.project.use.baseURL, extraHTTPHeaders: { authorization: 'Bearer ' + (await login.json()).accessToken } });
   const pages: Page[] = [];
+  const stage = 'Ground floor north wall';
   const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
   try {
     const project = await call(api, '/api/projects', { code: 'MB-' + run, name: 'Measurement site ' + run, type: 'turnkey', stateCode: '23', siteAddress: 'Fictional measurement test site, Bhopal' });
@@ -48,7 +49,7 @@ test('verified phone measurements become retained RA bills with previous quantit
       users.push(credentials);
     }
     const rate = await call(api, '/api/rate-cards', { contractorId: contractor.id, title: 'Masonry test rates ' + run, validFrom: today, items: [{ description: 'Brickwork labour', uom: 'cum', measureType: 'volume', ratePaise: 120000, gstBps: 0 }] });
-    let wo = await call(api, '/api/work-orders', { contractorId: contractor.id, projectId: project.id, rateCardId: rate.id, contractModel: 'labour_only', title: 'Fictional masonry package ' + run, woDate: today, retentionBps: 500, items: [{ rateItemId: rate.items[0].id, qty: '50' }] });
+    let wo = await call(api, '/api/work-orders', { contractorId: contractor.id, projectId: project.id, rateCardId: rate.id, contractModel: 'labour_only', title: 'Fictional masonry package ' + run, woDate: today, retentionBps: 500, items: [{ rateItemId: rate.items[0].id, qty: '50' }], milestones: [{ name: stage, dueDate: today, shareBps: 10000 }] });
     for (const action of ['submit', 'verify', 'approve']) wo = await call(api, '/api/work-orders/' + wo.id + '/' + action, {}, 200);
     const supervisor = await signIn(browser, users[0]!.phone, users[0]!.password, true);
     const manager = await signIn(browser, users[1]!.phone, users[1]!.password);
@@ -65,7 +66,7 @@ test('verified phone measurements become retained RA bills with previous quantit
     await expect(supervisor.locator('main')).not.toContainText('₹');
     await supervisor.goto('/measurements/new');
     await choose(supervisor, 'Work order', wo.id);
-    await supervisor.getByLabel('Location', { exact: true }).fill('Ground floor north wall');
+    await supervisor.getByLabel('Location', { exact: true }).fill(stage);
     await supervisor.getByLabel('Length (m)', { exact: true }).fill('10');
     await supervisor.getByLabel('Breadth (m)', { exact: true }).fill('0.2');
     await supervisor.getByLabel('Height (m)', { exact: true }).fill('3');
@@ -118,6 +119,83 @@ test('verified phone measurements become retained RA bills with previous quantit
     await manager.goto('/ra-bills/' + bill.id);
     await manager.getByRole('button', { name: 'Verify', exact: true }).click();
     expect((await call(api, retainedLedger)).rows).toHaveLength(0);
+    // A new quality failure can arrive after the office has verified the bill.
+    const template = (await call(api, '/api/qa-templates')).find((t: { code: string }) => t.code === 'BRICK');
+    const inspect = async (fail: boolean, reinspectionOf?: string) => {
+      const inspection = await call(api, '/api/qa-inspections', {
+        projectId: project.id, templateId: template.id, inspectionDate: today, location: stage, milestone: stage, reinspectionOf,
+      });
+      const updated = await api.patch('/api/qa-inspections/' + inspection.id, { data: {
+        items: inspection.items.map((item: { lineNo: number }) => ({
+          lineNo: item.lineNo, result: fail && item.lineNo === 1 ? 'fail' : 'pass',
+          remark: fail && item.lineNo === 1 ? 'Fictional brickwork needs rectification' : null,
+        })),
+      } });
+      expect(updated.status()).toBe(200);
+      const upload = await api.post('/api/files', { multipart: { docType: 'qa_inspection', docId: inspection.id, file: photo } });
+      expect(upload.status()).toBe(201);
+      await call(api, '/api/qa-inspections/' + inspection.id + '/submit', {}, 200);
+      return inspection;
+    };
+    const signOff = async (id: string, failed = false) => {
+      await manager.goto('/quality/' + id);
+      await manager.getByRole('button', { name: failed ? 'Sign off as failed' : 'Sign off', exact: true }).click();
+      await manager.getByRole('dialog').getByRole('button', { name: 'Sign off', exact: true }).click();
+      await expect(manager.getByText('Posted', { exact: true }).first()).toBeVisible();
+    };
+    const failed = await inspect(true);
+    await signOff(failed.id, true);
+    const gatePath = '/api/quality/gate?' + new URLSearchParams({ projectId: project.id, milestone: stage });
+    expect((await call(api, gatePath)).blocked).toBe(true);
+    await owner.goto('/work-orders/' + wo.id);
+    await owner.getByRole('button', { name: 'Mark done', exact: true }).click();
+    const achievementDialog = owner.getByRole('dialog', { name: 'Mark milestone achieved', exact: true });
+    const heldAchievement = owner.waitForResponse((r) => r.url().endsWith('/milestones/' + wo.milestones[0].id + '/achieve') && r.request().method() === 'POST');
+    await achievementDialog.getByRole('button', { name: 'Mark achieved', exact: true }).click();
+    const achievementResponse = await heldAchievement;
+    expect(achievementResponse.status()).toBe(409);
+    const achievementError = await achievementResponse.json();
+    expect(achievementError.code).toBe('QA_GATE_BLOCKED');
+    await expect(achievementDialog.getByRole('alert')).toHaveText(achievementError.message);
+    await expect(achievementDialog.getByRole('alert')).toContainText(stage);
+    await expect(achievementDialog.getByRole('alert')).toContainText(/quality|rework|inspection/i);
+    await achievementDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await owner.goto('/ra-bills/' + bill.id);
+    const qualityHold = owner.getByText('Quality hold on this work order', { exact: true }).locator('..');
+    await expect(qualityHold).toBeVisible();
+    await expect(qualityHold).toContainText(stage);
+    await expect(qualityHold.locator('a[href="/quality/' + failed.id + '"]')).toBeVisible();
+    await owner.screenshot({ path: info.outputPath('measurement-quality-hold-page-desktop.png') });
+    await owner.getByRole('button', { name: 'Approve and post', exact: true }).click();
+    const approvalDialog = owner.getByRole('dialog', { name: 'Approve and post this bill?', exact: true });
+    const assertPostingHeld = async () => {
+      const held = owner.waitForResponse((r) => r.url().endsWith('/ra-bills/' + bill.id + '/approve') && r.request().method() === 'POST');
+      await approvalDialog.getByRole('button', { name: 'Approve and post', exact: true }).click();
+      const response = await held;
+      expect(response.status()).toBe(409);
+      const postingError = await response.json();
+      expect(postingError.code).toBe('QA_GATE_BLOCKED');
+      await expect(approvalDialog.getByRole('alert')).toHaveText(postingError.message);
+      await expect(approvalDialog.getByRole('alert')).toContainText(stage);
+      await expect(approvalDialog.getByRole('alert')).toContainText(/rework|inspection/i);
+      expect((await call(api, '/api/ra-bills/' + bill.id)).status).toBe('verified');
+      for (const posting of postings) expect((await call(api, ledger(posting.code))).rows).toHaveLength(0);
+      expect((await call(api, retainedLedger)).closingPaise).toBe(0);
+    };
+    await assertPostingHeld();
+    await owner.screenshot({ path: info.outputPath('measurement-quality-hold-desktop.png') });
+    const reinspection = await inspect(false, failed.id);
+    expect((await call(api, gatePath)).blocked).toBe(true);
+    await assertPostingHeld();
+    // Passing observations stay on hold until a different person signs off the check.
+    await signOff(reinspection.id);
+    expect((await call(api, gatePath)).blocked).toBe(false);
+    expect((await call(api, '/api/qa-inspections/' + failed.id))).toMatchObject({ open: false, resolvedBy: reinspection.id });
+    await owner.goto('/work-orders/' + wo.id);
+    await owner.getByRole('button', { name: 'Mark done', exact: true }).click();
+    await owner.getByRole('dialog', { name: 'Mark milestone achieved', exact: true }).getByRole('button', { name: 'Mark achieved', exact: true }).click();
+    await expect(owner.getByRole('dialog', { name: 'Mark milestone achieved', exact: true })).toHaveCount(0);
+    expect((await call(api, '/api/work-orders/' + wo.id)).milestones[0].status).toBe('achieved');
     await owner.goto('/ra-bills/' + bill.id);
     await owner.getByRole('button', { name: 'Approve and post', exact: true }).click();
     await owner.getByRole('dialog').getByRole('button', { name: 'Approve and post', exact: true }).click();

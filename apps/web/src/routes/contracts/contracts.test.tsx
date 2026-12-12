@@ -25,6 +25,7 @@ function asUser(role: Parameters<typeof user>[0]) {
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
     http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key))),
     http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+    http.get('/api/work-orders/:id/quality-holds', () => HttpResponse.json({ failures: [] })),
     http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
     http.get('/api/wastage/recoverable', ({ request }) => HttpResponse.json({ contractorId: new URL(request.url).searchParams.get('contractorId'), totalPaise: 0, recoveries: [] })),
   );
@@ -77,6 +78,11 @@ describe('Measurement book', () => {
     server.use(
       http.get('/api/work-orders', () => HttpResponse.json([plasterWo])),
       http.get(`/api/work-orders/${plasterWo.id}`, () => HttpResponse.json(plasterWo)),
+      http.get('/api/measurements/:id', ({ params }) => HttpResponse.json({
+        id: params.id, status: 'draft', workOrderId: plasterWo.id, woNo: plasterWo.docNo,
+        woTitle: plasterWo.title, contractorName: plasterWo.contractorName, projectName: PROJECT.name,
+        mbDate: today, createdAt: `${today}T05:00:00Z`, lines: [], abstract: [], attachments: [], history: [],
+      })),
       http.post('/api/measurements', async ({ request }) => {
         posts.push(await request.json());
         return HttpResponse.json({ id: newId() }, { status: 201 });
@@ -436,5 +442,52 @@ describe('Work order approval', () => {
     await userEvent.type(within(dialog).getByLabelText('Why are these rates accepted?'), 'Rate agreed lower as we supply scaffolding');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Approve and issue' }));
     await waitFor(() => expect(approvals).toEqual([{ comment: 'Rate agreed lower as we supply scaffolding' }]));
+  });
+});
+
+describe('Work order quality holds', () => {
+  const inspectionId = newId();
+  const stage = 'North wing plaster';
+  const order = {
+    ...plasterWo,
+    milestones: [{ id: newId(), name: stage, status: 'pending', shareBps: null, dueDate: null, achievedOn: null, note: null }],
+  };
+  const path = `/api/work-orders/${order.id}`;
+  const held = { failures: [{ inspectionId, docNo: 'QA/26-27/00412', milestone: stage, location: 'Flat 201', inspectionDate: '2026-12-10' }] };
+  beforeEach(() => {
+    server.use(http.get(path, () => HttpResponse.json(order)));
+  });
+
+  it('takes the office to the failed inspection and refreshes after sign-off', async () => {
+    asUser('manager');
+    let cleared = false;
+    server.use(http.get(path + '/quality-holds', () => HttpResponse.json(cleared ? { failures: [] } : held)));
+    renderApp('/work-orders/' + order.id);
+    expect(await screen.findByText('Quality hold on this work order')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /QA\/26-27\/00412/ }).getAttribute('href')).toBe('/quality/' + inspectionId);
+    expect(screen.getByText(/Flat 201/)).toBeTruthy();
+    cleared = true;
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(screen.queryByText('Quality hold on this work order')).toBeNull());
+  });
+
+  it('allows a retry when the office cannot retrieve the inspection list', async () => {
+    asUser('owner');
+    server.use(http.get(path + '/quality-holds', () => new HttpResponse(null, { status: 503 })));
+    renderApp('/work-orders/' + order.id);
+    expect(await screen.findByText('Quality check unavailable')).toBeTruthy();
+    server.use(http.get(path + '/quality-holds', () => HttpResponse.json(held)));
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText('Quality hold on this work order')).toBeTruthy();
+  });
+
+  it('does not request office-only billing holds on a supervisor work order', async () => {
+    asUser('supervisor');
+    let reads = 0;
+    server.use(http.get(path + '/quality-holds', () => { reads++; return HttpResponse.json(held); }));
+    renderApp('/work-orders/' + order.id);
+    expect(await screen.findByText(stage)).toBeTruthy();
+    expect(reads).toBe(0);
+    expect(screen.queryByText('Quality hold on this work order')).toBeNull();
   });
 });

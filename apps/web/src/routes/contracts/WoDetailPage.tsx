@@ -48,6 +48,7 @@ import {
   toast,
   type Column,
 } from '../../components/ui';
+import { WorkOrderHolds } from './WorkOrderHolds';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { bpsLabel } from '../../masterData';
 import { todayIst } from '../../workflow';
@@ -257,6 +258,7 @@ function WoView({ wo }: { wo: WoDetail }) {
         }
       />
       {office && workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+      {office && open && wo.milestones.length > 0 && <WorkOrderHolds id={wo.id} />}
       <div className="-mt-1 mb-5 space-y-3 empty:hidden">
         {hasMoney && wo.hasRateOverride && !issued && wo.status !== 'cancelled' && (
           <Callout tone="warning" title="Rates differ from the rate card">

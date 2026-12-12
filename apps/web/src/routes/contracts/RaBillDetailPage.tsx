@@ -8,6 +8,7 @@ import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { BackLink, Badge, Button, buttonClass, Callout, Card, DetailList, DocPageSkeleton, formatDate, PageHeader, StatusBadge, TotalsPanel } from '../../components/ui';
+import { WorkOrderHolds } from './WorkOrderHolds';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { bpsLabel } from '../../masterData';
 import { RaBillForm, RaLinesTable, raTotalsRows } from './RaBillForm';
@@ -136,6 +137,7 @@ function RaView({ ra }: { ra: RaDetail }) {
         }
       />
       {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+      {(isDraft || ra.status === 'submitted' || ra.status === 'verified') && <WorkOrderHolds id={ra.workOrderId} />}
       {ra.status === 'cancelled' && (
         <div className="-mt-1 mb-5">
           <Callout tone="info" title="Cancelled">

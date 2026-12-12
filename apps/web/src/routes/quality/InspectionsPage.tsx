@@ -155,7 +155,7 @@ function ResultBadge({ r }: { r: Pick<InspectionRow, 'result' | 'open' | 'resolv
 export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => void; reinspect?: InspectionDetail }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const templates = useQuery({ queryKey: ['qa-templates'], queryFn: () => api<TemplateRow[]>('/api/qa-templates') });
+  const templates = useQuery({ queryKey: ['qa-templates'], queryFn: () => api<TemplateRow[]>('/api/qa-templates'), enabled: !reinspect });
   const [projectId, setProjectId] = useState(reinspect?.projectId ?? '');
   const [templateId, setTemplateId] = useState(reinspect?.templateId ?? '');
   const [date, setDate] = useState(todayIst());
@@ -167,7 +167,7 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
     mutationFn: () =>
       api<InspectionDetail>('/api/qa-inspections', {
         method: 'POST',
-        body: { projectId, templateId, inspectionDate: date, location: location.trim(), milestone: milestone.trim() || null, note: note.trim() || null, reinspectionOf: reinspect?.id ?? null },
+        body: { projectId: reinspect?.projectId ?? projectId, templateId: reinspect?.templateId ?? templateId, inspectionDate: date, location: location.trim(), milestone: reinspect ? reinspect.milestone : milestone.trim() || null, note: note.trim() || null, reinspectionOf: reinspect?.id ?? null },
       }),
     onSuccess: async (r) => {
       qc.setQueryData(docKey('qa_inspection', r.id), r);
@@ -178,7 +178,7 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
   return (
     <Dialog
       title={reinspect ? `Re-inspect ${reinspect.docNo}` : 'New inspection'}
-      description={reinspect ? 'After the rework, check the same checklist again. A pass clears the failed inspection and frees its milestone.' : 'Pick the checklist for the stage of work. Its checks are copied for you to mark at site.'}
+      description={reinspect ? 'Repeat the original checklist after repairs. A signed pass clears this inspection only.' : 'Pick the checklist for the stage of work. Its checks are copied for you to mark at site.'}
       icon={reinspect ? RotateCcw : ClipboardPen}
       onClose={onClose}
       footer={
@@ -210,6 +210,12 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
             </Field>
           </>
         )}
+        {reinspect && (
+          <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            <p>Same site, checklist and milestone as {reinspect.docNo}.</p>
+            <p className="mt-1 font-medium text-slate-900">{reinspect.projectCode} · {reinspect.templateName}</p>
+          </div>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Where" hint="Block, floor, villa or grid">
             <Input value={location} maxLength={120} placeholder="e.g. Block A, 2nd floor slab" onChange={(e) => setLocation(e.target.value)} />
@@ -218,8 +224,8 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
             <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
           </Field>
         </div>
-        <Field label="Billing milestone (optional)" hint="The client billing stage this check clears, e.g. Plinth or Slab 2">
-          <Input value={milestone} maxLength={100} onChange={(e) => setMilestone(e.target.value)} />
+        <Field label="Billing milestone (optional)" hint={reinspect ? 'Retained from the failed inspection' : 'The billing stage this check clears, e.g. Plinth or Slab 2'}>
+          <Input value={milestone} readOnly={!!reinspect} maxLength={100} onChange={(e) => setMilestone(e.target.value)} />
         </Field>
         <Field label="Note (optional)">
           <Textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />

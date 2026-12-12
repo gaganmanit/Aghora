@@ -34,6 +34,7 @@ import {
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requireRole, requirePermission, type AuthUser } from '../auth/guard.js';
+import { assertQualityGate, qualityGateForMilestones } from '../quality/gate.js';
 import { assertGstRates } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import {
@@ -453,6 +454,7 @@ export async function achieveMilestone(tx: Tx, woId: string, milestoneId: string
   if (!m) throw new DomainError('MILESTONE_NOT_FOUND', 404, 'Milestone not found');
   if (m.status === 'achieved') throw new DomainError('INVALID_TRANSITION', 409, 'This milestone is already achieved');
   if (input.achievedOn < wo.woDate || input.achievedOn > todayIst()) throw new DomainError('BAD_DATE', 422, 'The date must be between the order date and today');
+  await assertQualityGate(tx, wo.projectId, m.name);
   await tx
     .update(workOrderMilestones)
     .set({ status: 'achieved', achievedOn: input.achievedOn, achievedBy: actor.id, note: input.note ?? null })
@@ -564,6 +566,18 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
     const wo = await getWorkOrder(app.db, id);
     if (req.user.role === 'supervisor') return supervisorView(req.user, wo);
     return withPeople(app.db, wo);
+  });
+
+  app.get('/api/work-orders/:id/quality-holds', { preHandler: office }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const [wo] = await app.db.select({ projectId: workOrders.projectId }).from(workOrders).where(eq(workOrders.id, id));
+    if (!wo) throw docNotFound();
+    const stages = await app.db.select({ name: workOrderMilestones.name }).from(workOrderMilestones)
+      .where(eq(workOrderMilestones.workOrderId, id));
+    const gate = await qualityGateForMilestones(app.db, wo.projectId, stages.map((s) => s.name));
+    return { failures: gate.failures.map(({ inspectionId, docNo, milestone, location, inspectionDate }) => ({
+      inspectionId, docNo, milestone: milestone!, location, inspectionDate,
+    })) };
   });
 
   app.post('/api/work-orders', { preHandler: writers }, async (req, reply) => {

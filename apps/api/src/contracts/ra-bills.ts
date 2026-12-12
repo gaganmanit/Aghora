@@ -23,6 +23,7 @@ import {
   type RaBillPatch,
   type TdsSection,
 } from '@aghora/shared';
+import { assertQualityMilestones } from '../quality/gate.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, reverseEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import {
@@ -41,7 +42,7 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { measurementBooks, measurementLines, raBillDeductions, raBillLines, raBills, workOrderItems, workOrders } from '../db/schema/contracts.js';
+import { measurementBooks, measurementLines, raBillDeductions, raBillLines, raBills, workOrderItems, workOrderMilestones, workOrders } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -519,6 +520,13 @@ registerDocType<RaDoc>(DOC_TYPE, {
     if (p.header.gstRegistered && !b.contractorBillNo?.trim()) {
       throw new DomainError('CONTRACTOR_BILL_NO_REQUIRED', 422, "Enter the contractor's tax invoice number: the GSTR-2B match of the input credit needs it");
     }
+  },
+  // A failure can arrive after measurement verification or bill submission. The
+  // measurements are pooled across this order, including stages not marked achieved.
+  async beforeApprove(tx, doc) {
+    const stages = await tx.select({ name: workOrderMilestones.name }).from(workOrderMilestones)
+      .where(eq(workOrderMilestones.workOrderId, doc.workOrderId));
+    await assertQualityMilestones(tx, doc.projectId!, stages.map((s) => s.name));
   },
   /** Posts the bill and marks the site recoveries it deducts as recovered (same transaction). */
   async post(tx, doc, actor) {

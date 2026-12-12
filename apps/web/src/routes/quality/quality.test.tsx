@@ -26,6 +26,7 @@ beforeEach(() => {
     http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
     http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key) ?? { key: params.key, value: null })),
     http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
     http.get('/api/site/contractors', () => HttpResponse.json([{ id: newId(), name: 'Ram Civil Works', trade: 'civil' }])),
     http.get('/api/site/people', () => HttpResponse.json([])),
     http.get('/api/files/:id', () => new HttpResponse(new Uint8Array([0xff, 0xd8, 0xff]), { headers: { 'Content-Type': 'image/jpeg' } })),
@@ -83,6 +84,90 @@ describe('Inspection checksheet', () => {
       { lineNo: 1, result: 'fail', remark: 'Spacing 200 mm, drawing says 150' },
       { lineNo: 2, result: 'pass', remark: null },
     ]);
+  });
+
+  it('keeps the source site, checklist and milestone when starting a reinspection while allowing the location to change', async () => {
+    const supervisor = { ...user('supervisor'), projectIds: [PROJECT.id] };
+    const failed = inspection({ docNo: 'QI/26-27/0009', status: 'posted', result: 'fail', open: true, outcome: 'fail', createdBy: newId() });
+    let body: Record<string, unknown> | undefined;
+    const created = inspection({ templateId: failed.templateId, createdBy: supervisor.id, reinspectionOf: failed.id, reinspectionOfNo: failed.docNo });
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(supervisor)),
+      http.get(`/api/qa-inspections/${failed.id}`, () => HttpResponse.json(failed)),
+      http.get('/api/qa-templates', () => HttpResponse.json([])),
+      http.get(`/api/qa-inspections/${created.id}`, () => HttpResponse.json(created)),
+      http.post('/api/qa-inspections', async ({ request }) => {
+        body = await request.json() as Record<string, unknown>;
+        return HttpResponse.json(created, { status: 201 });
+      }),
+    );
+    renderApp(`/quality/${failed.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Re-inspect' }));
+    const milestone = screen.getByLabelText('Billing milestone (optional)');
+    expect(milestone).toHaveProperty('readOnly', true);
+    expect(milestone).toHaveProperty('value', 'Plinth');
+    expect(screen.queryByLabelText('Site')).toBeNull();
+    expect(screen.queryByLabelText('Checklist')).toBeNull();
+    expect(screen.getByText(/Same site, checklist and milestone as/)).toBeTruthy();
+    expect(screen.queryByText(/frees its milestone/)).toBeNull();
+    const location = screen.getByLabelText(/^Where/);
+    await userEvent.clear(location);
+    await userEvent.type(location, 'Grid A1, repaired footing');
+    await userEvent.click(screen.getByRole('button', { name: 'Start checklist' }));
+    await waitFor(() => expect(body).toMatchObject({ projectId: failed.projectId, templateId: failed.templateId,
+      milestone: failed.milestone, reinspectionOf: failed.id, location: 'Grid A1, repaired footing' }));
+  });
+
+  it('repairs an older draft milestone without losing the marks entered before recovery', async () => {
+    const supervisor = { ...user('supervisor', ME), projectIds: [PROJECT.id] };
+    const source = inspection({ status: 'posted', result: 'fail', docNo: 'QI/26-27/0010', milestone: 'Plinth', open: true });
+    let draft = inspection({ templateId: source.templateId, reinspectionOf: source.id, reinspectionOfNo: source.docNo, milestone: 'Slab 2' });
+    let patched: { milestone?: string; items?: Array<{ lineNo: number; result: 'pass' | 'fail' | 'na' | null; remark: string | null }> } | undefined;
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(supervisor)),
+      http.get(`/api/qa-inspections/${draft.id}`, () => HttpResponse.json(draft)),
+      http.get(`/api/qa-inspections/${source.id}`, () => HttpResponse.json(source)),
+      http.patch(`/api/qa-inspections/${draft.id}`, async ({ request }) => {
+        patched = await request.json() as typeof patched;
+        draft = { ...draft, milestone: patched!.milestone!, updatedAt: '2026-12-12T06:01:00Z', items: draft.items.map((i) => ({ ...i, ...patched!.items!.find((p) => p.lineNo === i.lineNo) })) };
+        return HttpResponse.json(draft);
+      }),
+    );
+    renderApp(`/quality/${draft.id}`);
+    const recover = await screen.findByRole('button', { name: 'Restore original milestone' });
+    expect(screen.queryByText(/can be billed/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send for sign-off' })).toHaveProperty('disabled', true);
+    await userEvent.click((await screen.findAllByRole('radio', { name: 'Fail' }))[0]!);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Check 1 remark' }), 'Spacing still needs adjustment');
+    await userEvent.click(screen.getByRole('button', { name: 'Pass the rest' }));
+    await userEvent.click(recover);
+    await waitFor(() => expect(patched).toMatchObject({ milestone: 'Plinth', items: [
+      { lineNo: 1, result: 'fail', remark: 'Spacing still needs adjustment' },
+      { lineNo: 2, result: 'pass', remark: null },
+    ] }));
+    expect(await screen.findByDisplayValue('Spacing still needs adjustment')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Restore original milestone' })).toBeNull());
+    expect(screen.getByRole('button', { name: 'Send for sign-off' })).toHaveProperty('disabled', false);
+  });
+
+  it('keeps typed marks while retrying the original inspection after a failed lookup', async () => {
+    const supervisor = { ...user('supervisor', ME), projectIds: [PROJECT.id] };
+    const source = inspection({ status: 'posted', result: 'fail', docNo: 'QI/26-27/0011', milestone: 'Plinth', open: true });
+    const draft = inspection({ templateId: source.templateId, reinspectionOf: source.id, reinspectionOfNo: source.docNo });
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(supervisor)),
+      http.get(`/api/qa-inspections/${draft.id}`, () => HttpResponse.json(draft)),
+      http.get(`/api/qa-inspections/${source.id}`, () => new HttpResponse(null, { status: 503 })),
+    );
+    renderApp(`/quality/${draft.id}`);
+    await userEvent.click((await screen.findAllByRole('radio', { name: 'Fail' }))[0]!);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Check 1 remark' }), 'Keep this field note');
+    const retry = await screen.findByRole('button', { name: 'Retry original inspection' });
+    expect(screen.getByRole('button', { name: 'Send for sign-off' })).toHaveProperty('disabled', true);
+    server.use(http.get(`/api/qa-inspections/${source.id}`, () => HttpResponse.json(source)));
+    await userEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send for sign-off' })).toHaveProperty('disabled', false));
+    expect(screen.getByRole('textbox', { name: 'Check 1 remark' })).toHaveProperty('value', 'Keep this field note');
   });
 
   it('shows a signed-off failure holding its milestone, with a re-inspection for the site', async () => {
