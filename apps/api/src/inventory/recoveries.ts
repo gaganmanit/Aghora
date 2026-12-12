@@ -96,6 +96,15 @@ export async function recoveryRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/wastage/recoveries', { preHandler: office }, async (req) => listRecoveries(app.db, listQuery.parse(req.query)));
 
+  /**
+   * Contract for RA bills (stream A). GET /api/wastage/recoverable?contractorId=<uuid>[&projectId=<uuid>]
+   * (owner/manager/accountant) → { contractorId, totalPaise, recoveries: [{ id, contractorId, contractorName,
+   * projectId, projectCode, sourceType, sourceId, sourceNo, description, amountPaise, status: 'open', createdAt }] },
+   * oldest first. The RA bill deducts what it chooses, then, once the bill is approved, calls
+   * POST /api/wastage/recoveries/:id/recover { raBillRef, raBillId?, recoveredOn } (owner or accountant,
+   * permission recoveries.settle) for each one. A recovery already settled or waived answers 409 RECOVERY_NOT_OPEN; nothing is posted
+   * here, the deduction is the RA bill's own entry. The owner can waive one with { reason } instead.
+   */
   app.get('/api/wastage/recoverable', { preHandler: office }, async (req) => {
     const q = recoverableQuery.parse(req.query);
     const rows = (await listRecoveries(app.db, { ...q, status: 'open' })).reverse();
