@@ -1,9 +1,9 @@
 import { amountInWords, formatINR, RA_DEDUCTION_LABEL } from '@aghora/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { BadgePercent, CalendarDays, FileSignature, FolderKanban, Handshake, Pencil, Printer, ReceiptText, Ruler, UserRound } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -62,18 +62,39 @@ export function RaBillDetailPage({ id }: { id: string }) {
     queryFn: () => api<RaDetail>(`/api/ra-bills/${id}`),
   });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={RA_BILLS_PATH} backLabel="All RA bills" />;
+  const denied = q.error instanceof ApiError && [401, 403, 404].includes(q.error.status);
+  if ((q.error && (!q.data || denied)) || (q.data && q.data.id !== id)) {
+    return <DocLoadError error={q.error ?? new Error('The requested bill could not be confirmed.')} backTo={RA_BILLS_PATH} backLabel="All RA bills" />;
+  }
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <RaView ra={q.data} />;
+  return (
+    <>
+      {q.error && (
+        <Callout title="Could not refresh this bill" tone="warning" role="alert" className="mb-4"
+          action={<Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch({ cancelRefetch: false })}>Retry bill check</Button>}>
+          Check the current bill before saving or sending it for approval.
+        </Callout>
+      )}
+      <RaView key={id} ra={q.data} readFailed={!!q.error} />
+    </>
+  );
 }
 
-function RaView({ ra }: { ra: RaDetail }) {
+function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
   const me = useMe().data!;
-  const [editing, setEditing] = useState(false);
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState<RaDetail | null>(null);
   const isDraft = ra.status === 'draft';
   const workflow = useWorkflowActions({
     docType: 'ra_bill',
     doc: { ...ra, amountPaise: ra.netPayablePaise },
+    only: readFailed ? [] : undefined,
+    submitRevision: ra.updatedAt,
+    onError: error => {
+      if (error instanceof ApiError && error.code === 'RA_BILL_CHANGED') {
+        void qc.invalidateQueries({ queryKey: raKey(ra.id), exact: true });
+      }
+    },
     labels: { approve: 'Approve and post', cancel: 'Cancel bill' },
     dialogs: {
       approve: {
@@ -98,9 +119,15 @@ function RaView({ ra }: { ra: RaDetail }) {
         <PageHeader
           eyebrow={<BackLink to={RA_BILLS_PATH}>All RA bills</BackLink>}
           title={`Edit RA bill ${ra.raSeq}`}
-          description="Lines come from the verified sheets; change the date, advance and deductions."
+          description="Review the verified sheets and update the date, advance or deductions."
         />
-        <RaBillForm ra={ra} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
+        <RaBillForm
+          ra={editing}
+          readFailed={readFailed}
+          changed={ra.updatedAt !== editing.updatedAt || !isDraft || ra.workOrderId !== editing.workOrderId}
+          onSaved={() => setEditing(null)}
+          onCancel={() => setEditing(null)}
+        />
       </div>
     );
   }
@@ -124,7 +151,7 @@ function RaView({ ra }: { ra: RaDetail }) {
         actions={
           <>
             {isDraft && ra.createdBy === me.id && (
-              <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
+              <Button variant="secondary" icon={Pencil} disabled={readFailed} onClick={() => setEditing(ra)}>
                 Edit draft
               </Button>
             )}

@@ -396,6 +396,7 @@ export interface RaAmounts {
 }
 
 export interface RaDetail extends RaSummary, RaAmounts {
+  updatedAt?: string;
   woDate: string;
   woValuePaise: number;
   contractModel: ContractModel;

@@ -30,6 +30,7 @@ import {
   historyOf,
   registerDocType,
   todayIst,
+  transition,
   withPeople,
   type DocSummary,
   type WorkflowDoc,
@@ -44,10 +45,20 @@ import { items, stockMovements } from '../db/schema/procurement.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from '../procurement/common.js';
 import { stockBalance } from '../procurement/stock.js';
-import { activeProject, idParams, reverseMovements, valueOut, withoutMoney, workflowActionRoute, writeMovement } from './common.js';
+import { actionBody, actionParams, activeProject, idParams, reverseMovements, valueOut, withoutMoney, writeMovement } from './common.js';
 import { openRecovery, voidRecovery } from './recoveries.js';
 
 const DOC_TYPE = 'wastage';
+const revisionHeader = z.string()
+  .regex(/^"[^"]+"$/, 'Use a double-quoted wastage revision.')
+  .transform(value => value.slice(1, -1))
+  .pipe(z.string().datetime());
+const nextWastageRevision = () => sql`greatest(clock_timestamp(), ${wastageLogs.updatedAt} + interval '1 millisecond')`;
+const assertRevision = (current: Date, expected?: string) => {
+  if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
+    throw new DomainError('WASTAGE_CHANGED', 409, 'This wastage log changed. Check the saved log before continuing.');
+  }
+};
 const listQuery = z.object({
   status: z.enum(DOC_STATUSES).optional(),
   projectId: z.string().uuid().optional(),
@@ -151,7 +162,7 @@ export async function createWastage(tx: Tx, input: WastageCreate, user: AuthUser
   return after;
 }
 
-export async function updateWastage(tx: Tx, id: string, patch: WastagePatch, user: AuthUser, audit: AuditInfo = {}) {
+export async function updateWastage(tx: Tx, id: string, patch: WastagePatch, user: AuthUser, audit: AuditInfo = {}, expectedRevision?: string) {
   const [locked] = await tx.select().from(wastageLogs).where(eq(wastageLogs.id, id)).for('update');
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} wastage log cannot be edited`);
@@ -168,9 +179,10 @@ export async function updateWastage(tx: Tx, id: string, patch: WastagePatch, use
     ...patch,
   });
   await checkWastage(tx, merged, user, locked.itemId);
+  assertRevision(locked.updatedAt, expectedRevision);
   await tx
     .update(wastageLogs)
-    .set({ projectId: merged.projectId, wastageDate: merged.wastageDate, itemId: merged.itemId, qty: merged.qty, reason: merged.reason, note: merged.note, contractorId: merged.contractorId ?? null, updatedAt: new Date() })
+    .set({ projectId: merged.projectId, wastageDate: merged.wastageDate, itemId: merged.itemId, qty: merged.qty, reason: merged.reason, note: merged.note, contractorId: merged.contractorId ?? null, updatedAt: nextWastageRevision() })
     .where(eq(wastageLogs.id, id));
   const after = await getWastage(tx, id);
   await writeAudit(tx, { actor: user, ...audit, action: 'update', entity: 'wastage_logs', entityId: id, before, after });
@@ -190,6 +202,7 @@ const docColumns = {
 
 registerDocType<WastageDoc>(DOC_TYPE, {
   table: wastageLogs as never,
+  nextRevision: nextWastageRevision,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(wastageLogs).where(eq(wastageLogs.id, id));
     return r ?? null;
@@ -321,29 +334,62 @@ export async function wastageRoutes(app: FastifyInstance): Promise<void> {
     return sup ? rows.map(withoutMoney) : rows;
   });
 
-  app.get('/api/wastage/:id', { preHandler: app.authenticate }, async (req) => {
+  app.get('/api/wastage/:id', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
-    const def = getDocType(DOC_TYPE);
-    const doc = await def.load(app.db, id);
-    if (!doc) throw docNotFound();
-    assertCanRead(def, req.user, doc);
-    return view(app.db, id, req.user);
+    return app.db.transaction(async tx => {
+      const def = getDocType(DOC_TYPE);
+      const doc = await def.load(tx, id);
+      if (!doc) throw docNotFound();
+      assertCanRead(def, req.user, doc);
+      return view(tx, id, req.user);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   app.post('/api/wastage', { preHandler: writers }, async (req, reply) => {
     const body = wastageCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    const created = await app.db.transaction((tx) => createWastage(tx, body, req.user, audit));
-    return reply.status(201).send(await view(app.db, created.id, req.user));
+    const created = await app.db.transaction(async tx => {
+      const saved = await createWastage(tx, body, req.user, audit);
+      return view(tx, saved.id, req.user);
+    });
+    return reply.status(201).send(created);
   });
 
   app.patch('/api/wastage/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = wastagePatchSchema.parse(req.body);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : revisionHeader.parse(req.headers['if-match']);
     const { audit } = actorAndAudit(req);
-    await app.db.transaction((tx) => updateWastage(tx, id, patch, req.user, audit));
-    return view(app.db, id, req.user);
+    return app.db.transaction(async tx => {
+      await updateWastage(tx, id, patch, req.user, audit, expectedRevision);
+      return view(tx, id, req.user);
+    });
   });
 
-  workflowActionRoute(app, '/api/wastage', DOC_TYPE, view);
+  app.post('/api/wastage/:id/:action', { preHandler: app.authenticate }, async req => {
+    const { id, action } = actionParams.parse(req.params);
+    const body = actionBody.parse(req.body ?? {});
+    const expectedRevision = action === 'submit' && req.headers['if-match'] !== undefined
+      ? revisionHeader.parse(req.headers['if-match']) : undefined;
+    const { actor, audit } = actorAndAudit(req);
+    const def = getDocType(DOC_TYPE);
+    const doc = await def.load(app.db, id);
+    if (!doc) throw docNotFound();
+    assertCanRead(def, req.user, doc);
+    return app.db.transaction(async tx => {
+      let openedRevision: Date | undefined;
+      if (expectedRevision !== undefined) {
+        const [locked] = await tx.select().from(wastageLogs).where(eq(wastageLogs.id, id)).for('update');
+        if (!locked) throw docNotFound();
+        assertCanRead(def, req.user, locked);
+        openedRevision = locked.updatedAt;
+      }
+      // Preserve workflow permission, state and ordinary submit validation precedence.
+      // A stale conditional request rolls back this entire transition, including numbering.
+      await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
+      if (openedRevision) assertRevision(openedRevision, expectedRevision);
+      return view(tx, id, req.user);
+    });
+  });
 }

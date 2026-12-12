@@ -44,6 +44,7 @@ import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { measurementBooks, measurementLines, raBillDeductions, raBillLines, raBills, workOrderItems, workOrderMilestones, workOrders } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
+import { contractorRecoveries } from '../db/schema/inventory.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
@@ -55,6 +56,16 @@ const OPEN_BILL_INDEX = 'ra_bills_one_open_per_wo';
 const idParams = z.object({ id: z.string().uuid() });
 const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
 const actionBody = z.object({ comment: z.string().max(500).optional() }).strict();
+const revisionHeader = z.string()
+  .regex(/^"[^"]+"$/, 'Use a double-quoted RA bill revision.')
+  .transform(value => value.slice(1, -1))
+  .pipe(z.string().datetime());
+const nextRaRevision = () => sql`greatest(clock_timestamp(), ${raBills.updatedAt} + interval '1 millisecond')`;
+const assertRevision = (current: Date, expected?: string) => {
+  if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
+    throw new DomainError('RA_BILL_CHANGED', 409, 'This RA bill changed. Check the saved bill before continuing.');
+  }
+};
 const listQuery = z.object({
   status: z.enum(DOC_STATUSES).optional(),
   workOrderId: z.string().uuid().optional(),
@@ -72,6 +83,15 @@ interface PreparedRa {
   mbIds: string[];
   /** What the advance recovery may not exceed, for the form. */
   advance: { agreedPaise: number; outstandingPaise: number; onLedgerPaise: number; defaultPaise: number };
+}
+
+/** Serialises claims across work orders before checking recovery status and existing live holds. */
+async function lockRecoveryReservations(tx: Tx, deductions: RaBillCreate['deductions']) {
+  const ids = [...new Set(deductions.flatMap((d) => d.recoveryId ? [d.recoveryId] : []))];
+  if (!ids.length) return;
+  // Keep the same order as settlement and reopening when a bill takes several recoveries.
+  await tx.select({ id: contractorRecoveries.id }).from(contractorRecoveries)
+    .where(inArray(contractorRecoveries.id, ids)).orderBy(asc(contractorRecoveries.id)).for('update');
 }
 
 /**
@@ -382,6 +402,7 @@ export async function createRaBill(tx: Tx, input: RaBillCreate, actor: Actor, au
     .where(and(eq(raBills.workOrderId, input.workOrderId), inArray(raBills.status, ['draft', 'submitted', 'verified'])))
     .limit(1);
   if (open) throw openBillExists();
+  await lockRecoveryReservations(tx, input.deductions);
   const p = await prepareRa(tx, input);
   const [seq] = await tx
     .select({ n: sql<number>`coalesce(max(${raBills.raSeq}), 0)::int` })
@@ -413,7 +434,7 @@ function asInput(b: RaBillDetail): RaBillCreate {
 }
 
 /** Edits a draft bill (creator only). Measurements are collected again for the (new) bill date. */
-export async function updateRaBill(tx: Tx, id: string, patch: RaBillPatch, actor: Actor, audit: AuditInfo = {}) {
+export async function updateRaBill(tx: Tx, id: string, patch: RaBillPatch, actor: Actor, audit: AuditInfo = {}, expectedRevision?: string) {
   const [locked] = await tx.select().from(raBills).where(eq(raBills.id, id)).for('update');
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} RA bill cannot be edited`);
@@ -421,8 +442,10 @@ export async function updateRaBill(tx: Tx, id: string, patch: RaBillPatch, actor
   const before = await getRaBill(tx, id);
   // A changed bill date or deductions re-default the advance unless one is given.
   const merged = raBillCreateSchema.parse({ ...asInput(before), advanceRecoveryPaise: undefined, ...patch });
+  await lockRecoveryReservations(tx, merged.deductions);
   const p = await prepareRa(tx, merged, { billId: id });
-  await tx.update(raBills).set({ ...p.header, updatedAt: new Date() }).where(eq(raBills.id, id));
+  assertRevision(locked.updatedAt, expectedRevision);
+  await tx.update(raBills).set({ ...p.header, updatedAt: nextRaRevision() }).where(eq(raBills.id, id));
   await writeChildren(tx, id, p);
   const after = await getRaBill(tx, id);
   await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'ra_bills', entityId: id, before: snapshot(before), after: snapshot(after) });
@@ -502,6 +525,7 @@ const docColumns = {
 
 registerDocType<RaDoc>(DOC_TYPE, {
   table: raBills,
+  nextRevision: nextRaRevision,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(raBills).where(eq(raBills.id, id));
     return r ?? null;
@@ -513,8 +537,9 @@ registerDocType<RaDoc>(DOC_TYPE, {
   /** Re-checks the bill on the sheets it holds (amounts, advance and TDS from today's settings). */
   async beforeSubmit(tx, doc) {
     const b = await getRaBill(tx, doc.id);
+    await lockRecoveryReservations(tx, b.deductions);
     const p = await prepareRa(tx, asInput(b), { billId: doc.id, held: true });
-    await tx.update(raBills).set({ ...p.header, updatedAt: new Date() }).where(eq(raBills.id, doc.id));
+    await tx.update(raBills).set({ ...p.header, updatedAt: nextRaRevision() }).where(eq(raBills.id, doc.id));
     await writeChildren(tx, doc.id, p);
     // A registered contractor's tax invoice number is how its GSTR-1 (and our GSTR-2B) report it.
     if (p.header.gstRegistered && !b.contractorBillNo?.trim()) {
@@ -618,36 +643,51 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/ra-bills', { preHandler: office }, async (req) => listRaBills(app.db, listQuery.parse(req.query)));
 
-  app.get('/api/ra-bills/:id', { preHandler: office }, async (req) => {
+  app.get('/api/ra-bills/:id', { preHandler: office }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
-    const def = getDocType(DOC_TYPE);
-    const doc = await def.load(app.db, id);
-    if (!doc) throw docNotFound();
-    assertCanRead(def, req.user, doc);
-    return withPeople(app.db, await getRaBill(app.db, id));
+    return app.db.transaction(async tx => {
+      const def = getDocType(DOC_TYPE);
+      const doc = await def.load(tx, id);
+      if (!doc) throw docNotFound();
+      assertCanRead(def, req.user, doc);
+      return withPeople(tx, await getRaBill(tx, id));
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   app.post('/api/ra-bills', { preHandler: writers }, async (req, reply) => {
     const body = raBillCreateSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
-    const created = await app.db.transaction((tx) => createRaBill(tx, body, actor, audit));
-    return reply.status(201).send(await withPeople(app.db, created));
+    const created = await app.db.transaction(async tx => withPeople(tx, await createRaBill(tx, body, actor, audit)));
+    return reply.status(201).send(created);
   });
 
   app.patch('/api/ra-bills/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = raBillPatchSchema.parse(req.body);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : revisionHeader.parse(req.headers['if-match']);
     const { actor, audit } = actorAndAudit(req);
-    return withPeople(app.db, await app.db.transaction((tx) => updateRaBill(tx, id, patch, actor, audit)));
+    return app.db.transaction(async tx => withPeople(tx, await updateRaBill(tx, id, patch, actor, audit, expectedRevision)));
   });
 
   app.post('/api/ra-bills/:id/:action', { preHandler: office }, async (req) => {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
+    const expectedRevision = action === 'submit' && req.headers['if-match'] !== undefined
+      ? revisionHeader.parse(req.headers['if-match']) : undefined;
     const { actor, audit } = actorAndAudit(req);
     if (!(await getDocType(DOC_TYPE).load(app.db, id))) throw docNotFound();
     return app.db.transaction(async (tx) => {
+      let openedRevision: Date | undefined;
+      if (expectedRevision !== undefined) {
+        const [locked] = await tx.select().from(raBills).where(eq(raBills.id, id)).for('update');
+        if (!locked) throw docNotFound();
+        openedRevision = locked.updatedAt;
+      }
+      // Retain workflow permissions, states and ordinary submit validation precedence.
+      // Any stale conditional submit rolls back its entire recalculation and holds.
       await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
+      if (openedRevision) assertRevision(openedRevision, expectedRevision);
       return withPeople(tx, await getRaBill(tx, id));
     });
   });

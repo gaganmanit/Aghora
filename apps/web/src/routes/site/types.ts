@@ -298,6 +298,7 @@ export interface WastageRow {
 }
 
 export interface WastageDetail extends WastageRow, DocCreator {
+  updatedAt?: string;
   onHandQty: string;
   recovery: Recovery | null;
   attachments: Attachment[];

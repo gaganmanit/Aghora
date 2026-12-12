@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, desc, eq, inArray, ne, notInArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, notInArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { CONTRACTOR_RECOVERIES_ACCOUNT, formatINR, RECOVERY_STATUSES, recoveryRecoverSchema, recoveryWaiveSchema, type RecoverySource } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
@@ -89,7 +89,7 @@ export async function recoveriesByIds(db: DbOrTx, ids: string[]) {
  */
 export async function settleRaBillRecoveries(tx: Tx, bill: { id: string; docNo: string; billDate: string; recoveryIds: string[] }, actor: { id: string; role: string }) {
   if (bill.recoveryIds.length === 0) return;
-  const rows = await tx.select().from(contractorRecoveries).where(inArray(contractorRecoveries.id, bill.recoveryIds)).for('update');
+  const rows = await tx.select().from(contractorRecoveries).where(inArray(contractorRecoveries.id, bill.recoveryIds)).orderBy(asc(contractorRecoveries.id)).for('update');
   for (const r of rows) {
     if (r.status !== 'open') throw new DomainError('RECOVERY_NOT_OPEN', 409, `${r.sourceNo} is already ${r.status}; take it off the bill`);
     const set = { status: 'recovered' as const, raBillRef: bill.docNo, raBillId: bill.id, recoveredOn: bill.billDate, settledBy: actor.id, settledAt: new Date() };
@@ -131,7 +131,7 @@ async function assertVoucherCredit(tx: Tx, v: typeof vouchers.$inferSelect, r: t
 /** Cancelling a voucher that settled recoveries reverses its 5310 credit: they are open again. */
 registerVoucherGuard({
   async beforeCancel(tx, doc, _lines, actor) {
-    const rows = await tx.select().from(contractorRecoveries).where(and(eq(contractorRecoveries.voucherId, doc.id), eq(contractorRecoveries.status, 'recovered'))).for('update');
+    const rows = await tx.select().from(contractorRecoveries).where(and(eq(contractorRecoveries.voucherId, doc.id), eq(contractorRecoveries.status, 'recovered'))).orderBy(asc(contractorRecoveries.id)).for('update');
     for (const r of rows) {
       const set = { status: 'open' as const, raBillRef: null, voucherId: null, recoveredOn: null, settledBy: null, settledAt: null };
       await tx.update(contractorRecoveries).set(set).where(eq(contractorRecoveries.id, r.id));
@@ -146,6 +146,7 @@ export async function reopenRaBillRecoveries(tx: Tx, raBillId: string, actor: { 
     .select()
     .from(contractorRecoveries)
     .where(and(eq(contractorRecoveries.raBillId, raBillId), eq(contractorRecoveries.status, 'recovered')))
+    .orderBy(asc(contractorRecoveries.id))
     .for('update');
   for (const r of rows) {
     const set = { status: 'open' as const, raBillRef: null, raBillId: null, recoveredOn: null, settledBy: null, settledAt: null };
@@ -214,15 +215,18 @@ export async function recoveryRoutes(app: FastifyInstance): Promise<void> {
    * for an external settlement. No new journal is posted here. The owner can waive an
    * open recovery with { reason }.
    */
-  app.get('/api/wastage/recoverable', { preHandler: office }, async (req) => {
+  app.get('/api/wastage/recoverable', { preHandler: office }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const q = recoverableQuery.parse(req.query);
-    const rows = (await listRecoveries(app.db, { ...q, status: 'open' })).reverse();
-    const held = new Map((await recoveriesOnLiveBills(app.db, rows.map((r) => r.id))).map((h) => [h.recoveryId!, { raBillId: h.raBillId, raSeq: h.raSeq, status: h.status }]));
-    return {
-      contractorId: q.contractorId,
-      totalPaise: rows.reduce((s, r) => s + r.amountPaise, 0),
-      recoveries: rows.map((r) => ({ ...r, heldBy: held.get(r.id) ?? null })),
-    };
+    return app.db.transaction(async tx => {
+      const rows = (await listRecoveries(tx, { ...q, status: 'open' })).reverse();
+      const held = new Map((await recoveriesOnLiveBills(tx, rows.map((r) => r.id))).map((h) => [h.recoveryId!, { raBillId: h.raBillId, raSeq: h.raSeq, status: h.status }]));
+      return {
+        contractorId: q.contractorId,
+        totalPaise: rows.reduce((s, r) => s + r.amountPaise, 0),
+        recoveries: rows.map((r) => ({ ...r, heldBy: held.get(r.id) ?? null })),
+      };
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   app.post('/api/wastage/recoveries/:id/recover', { preHandler: [app.authenticate, requirePermission('recoveries.settle')] }, async (req) => {

@@ -1,8 +1,8 @@
 import { formatINR, WASTAGE_REASON_LABEL } from '@aghora/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, FolderKanban, HandCoins, IndianRupee, Package, Pencil, TriangleAlert, UserRound } from 'lucide-react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -24,12 +24,19 @@ export function WastageDetailPage({ id }: { id: string }) {
 function WastageView({ w }: { w: WastageDetail }) {
   const me = useMe().data!;
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const inputId = `wst-file-${w.id}`;
   const mine = w.createdBy === me.id;
   const draft = w.status === 'draft';
   const { buttons, feedback } = useWorkflowActions({
     docType: 'wastage',
     doc: w,
+    submitRevision: w.updatedAt,
+    onError: error => {
+      if (error instanceof ApiError && error.code === 'WASTAGE_CHANGED') {
+        void qc.invalidateQueries({ queryKey: docKey('wastage', w.id), exact: true });
+      }
+    },
     attachmentInputId: inputId,
     attachmentHint: { title: 'Add a photo first.', body: 'A photo of the damaged or missing material is needed before the log goes for approval.' },
     labels: { submit: 'Send for approval', approve: 'Approve and post' },
