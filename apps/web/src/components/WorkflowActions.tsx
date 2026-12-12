@@ -1,4 +1,4 @@
-import type { Action, DocStatus, DocType, Role } from '@aghora/shared';
+import type { Action, DocStatus, DocType, Role, TransitionContext } from '@aghora/shared';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
 import { CircleCheck, CircleX, Paperclip, Send, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
@@ -78,7 +78,7 @@ const DONE: Record<Action, string> = {
 };
 const NEGATIVE = new Set<Action>(['reject', 'cancel', 'discard']);
 /** Documents that post no ledger entry, so cancelling one reverses nothing. */
-const NO_ENTRY_DOCS = new Set<DocType>(['indent', 'purchase_order', 'work_order', 'measurement', 'dpr', 'qa_inspection', 'handover', 'rectification']);
+const NO_ENTRY_DOCS = new Set<DocType>(['indent', 'purchase_order', 'work_order', 'measurement', 'dpr', 'qa_inspection', 'handover', 'rectification', 'quotation']);
 
 /** Words for a step's confirm dialog, to ask for a comment (e.g. approving a bill that does not match its order). */
 export interface StepDialog {
@@ -93,7 +93,7 @@ export interface StepDialog {
 
 interface WorkflowProps {
   docType: DocType;
-  doc: { id: string; status: DocStatus; createdBy: string; createdByRole?: Role | null; amountPaise?: number };
+  doc: { id: string; status: DocStatus; createdBy: string; createdByRole?: Role | null; amountPaise?: number; rules?: Partial<TransitionContext> };
   /** Replaces or adds a step's dialog (e.g. approve with a comment). */
   dialogs?: Partial<Record<Action, StepDialog>>;
   /** Labels per step, e.g. "Issue order" for approve. */
@@ -129,7 +129,12 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
       api(actionUrl(docType, doc.id, action), { method: 'POST', body: comment ? { comment } : {} }),
     onSuccess: async (_data, { action }) => {
       setDialog(null);
-      const done = action === 'cancel' && NO_ENTRY_DOCS.has(docType) ? 'cancelled' : DONE[action];
+      const done =
+        action === 'cancel' && NO_ENTRY_DOCS.has(docType)
+          ? 'cancelled'
+          : action === 'cancel' && docType === 'jv_approval'
+            ? 'sign-off revoked'
+            : DONE[action];
       toast.success(`${DOC_LABEL[docType]} ${done}`);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['docs'] }),
@@ -151,6 +156,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
     status: doc.status,
     createdBy: doc.createdBy,
     creatorRole: doc.createdByRole ?? undefined,
+    rules: doc.rules,
     ownerSelfApprove: ctx.ownerSelfApprove,
     awaitingMe: awaitingMe ?? false,
   }).filter((a) => !only || only.includes(a));

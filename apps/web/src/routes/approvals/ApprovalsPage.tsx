@@ -105,6 +105,9 @@ const TYPE_TAB: Record<DocType, string> = {
   handover: 'Handovers',
   dlp_ticket: 'Defect tickets',
   warranty: 'Warranties',
+  quotation: 'Quotations',
+  jv_approval: 'JV approvals',
+  channel_partner: 'Channel partners',
 };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */

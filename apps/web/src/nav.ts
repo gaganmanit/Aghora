@@ -2,34 +2,41 @@ import { can, type Role } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
 import {
   Boxes,
+  Building2,
   Calculator,
-  FileSignature,
-  Handshake,
-  NotebookPen,
-  Ruler,
   ChartColumn,
-  ClipboardPen,
   ClipboardCheck,
   ClipboardList,
+  ClipboardPen,
+  ClipboardSignature,
   Database,
   Drill,
+  FileSignature,
+  FileSpreadsheet,
   FileText,
+  Handshake,
   HardHat,
   KeyRound,
+  LandPlot,
   LayoutDashboard,
+  ListChecks,
+  NotebookPen,
   Package,
   PackageCheck,
   ReceiptIndianRupee,
   ReceiptText,
-  ListChecks,
+  Ruler,
   Settings,
   ShoppingCart,
   Store,
+  Tags,
+  Target,
   Users,
+  WalletCards,
   Warehouse,
 } from 'lucide-react';
 
-export type NavGroup = 'Overview' | 'Accounting' | 'Purchase' | 'Contracts' | 'Site' | 'Quality' | 'Setup';
+export type NavGroup = 'Overview' | 'Sales' | 'Accounting' | 'Purchase' | 'Contracts' | 'Site' | 'Quality' | 'Setup';
 
 const office = (r: Role) => r === 'owner' || r === 'manager' || r === 'accountant';
 
@@ -67,6 +74,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Masters', path: '/masters', group: 'Setup', icon: Database, allowed: (r) => can(r, 'masters.write') },
   { label: 'Users', path: '/users', group: 'Setup', icon: Users, allowed: (r) => can(r, 'users.manage') },
   { label: 'Settings', path: '/settings', group: 'Setup', icon: Settings, allowed: (r) => can(r, 'settings.write') },
+  // Sales: CRM, quotations, bookings and JV land (office roles; supervisors never see sales).
+  { label: 'Leads', path: '/leads', group: 'Sales', icon: Target, allowed: office },
+  { label: 'Quotations', path: '/quotations', group: 'Sales', icon: FileSpreadsheet, allowed: office },
+  { label: 'Bookings', path: '/bookings', group: 'Sales', icon: ClipboardSignature, allowed: office },
+  { label: 'Units', path: '/units', group: 'Sales', icon: Building2, allowed: office },
+  { label: 'Receivables', path: '/receivables', group: 'Sales', icon: WalletCards, allowed: office },
+  { label: 'Channel partners', path: '/channel-partners', group: 'Sales', icon: Handshake, allowed: office },
+  { label: 'JV land', path: '/jv', group: 'Sales', icon: LandPlot, allowed: office },
+  { label: 'Rate card', path: '/rate-card', group: 'Setup', icon: Tags, allowed: office },
 ];
 
 export const visibleNav = (role: Role): NavItem[] => NAV_ITEMS.filter((i) => i.allowed(role));
@@ -74,7 +90,7 @@ export const visibleNav = (role: Role): NavItem[] => NAV_ITEMS.filter((i) => i.a
 /** Home for everyone; not part of NAV_ITEMS (it has no role guard). */
 export const DASHBOARD_ITEM: NavItem = { label: 'Dashboard', path: '/', group: 'Overview', icon: LayoutDashboard, allowed: () => true };
 
-export const NAV_GROUPS: readonly NavGroup[] = ['Overview', 'Accounting', 'Purchase', 'Contracts', 'Site', 'Quality', 'Setup'];
+export const NAV_GROUPS: readonly NavGroup[] = ['Overview', 'Sales', 'Accounting', 'Purchase', 'Contracts', 'Site', 'Quality', 'Setup'];
 
 /** Dashboard plus the role's sections, grouped in sidebar order. */
 export function groupedNav(role: Role): { group: NavGroup; items: NavItem[] }[] {

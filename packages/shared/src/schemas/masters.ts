@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { tdsSectionsSchema } from "./bills";
+import { paymentStagesSchema } from "./stages";
 
 export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -147,4 +148,21 @@ export const SETTING_SCHEMAS = {
   "dlp.ticket_sla_days": z.number().int().min(1).max(365),
   /** Warranties ending within this many days are listed as expiring. */
   "warranty.alert_days": z.number().int().min(1).max(365),
+  /** GST on turnkey construction (bps; 1800 = 18%). CA to confirm. */
+  "sales.gst_bps": z.number().int().min(0).max(10000),
+  /** GST on residential unit sales in our developments (bps). CA to confirm. */
+  "sales.unit_gst_bps": z.number().int().min(0).max(10000),
+  "sales.quote_validity_days": z.number().int().min(1).max(365),
+  /** A manager may approve quotations discounted up to this far off the rate card (bps); null: only the owner approves discounts. */
+  "sales.manager_discount_limit_bps": z.number().int().min(0).max(10000).nullable(),
+  /** Default construction-linked payment schedule. */
+  "sales.payment_stages": paymentStagesSchema,
+  /** Channel partner commission on the agreement value (bps; 100 = 1%). */
+  "sales.commission_bps": z.number().int().min(0).max(10000),
+  /** TDS deducted on commission (section 194H, bps). CA to confirm the rate. */
+  "sales.commission_tds_bps": z.number().int().min(0).max(10000),
+  /** Days a pre-booking holds a unit before the hold expires. */
+  "sales.hold_days": z.number().int().min(1).max(365),
+  /** JV approvals expiring within this many days are flagged. */
+  "jv.expiry_alert_days": z.number().int().min(1).max(365),
 } as const satisfies Record<string, z.ZodTypeAny>;

@@ -1,0 +1,23 @@
+import type { FastifyInstance } from 'fastify';
+import { bookingRoutes } from './bookings.js';
+import { commissionRoutes } from './commissions.js';
+import { leadRoutes } from './leads.js';
+import { partnerRoutes } from './partners.js';
+import { quotationRoutes } from './quotations.js';
+import { receivableRoutes } from './receivables.js';
+import { salesSummaryRoutes } from './summary.js';
+import { tierRoutes } from './tiers.js';
+import { unitRoutes } from './units.js';
+
+/** Sales: rate card, leads and follow-ups, quotations, channel partners, units, bookings, commission, receivables, KPIs. */
+export async function salesRoutes(app: FastifyInstance): Promise<void> {
+  await app.register(tierRoutes);
+  await app.register(leadRoutes);
+  await app.register(partnerRoutes);
+  await app.register(quotationRoutes);
+  await app.register(unitRoutes);
+  await app.register(bookingRoutes);
+  await app.register(commissionRoutes);
+  await app.register(receivableRoutes);
+  await app.register(salesSummaryRoutes);
+}

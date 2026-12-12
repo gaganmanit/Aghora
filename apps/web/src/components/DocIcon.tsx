@@ -1,6 +1,6 @@
 import type { DocType } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
-import { ArchiveX, ArrowLeftRight, BadgeCheck, Calculator, CalendarCheck, ClipboardCheck, ClipboardList, FileSignature, FileText, HardHat, KeyRound, ListChecks, NotebookPen, PackageCheck, PackageX, ReceiptIndianRupee, ReceiptText, Ruler, ShieldCheck, ShoppingCart, Siren, Wrench } from 'lucide-react';
+import { ArchiveX, ArrowLeftRight, BadgeCheck, Calculator, CalendarCheck, ClipboardCheck, ClipboardList, FileSignature, FileSpreadsheet, FileText, Handshake, HardHat, KeyRound, LandPlot, ListChecks, NotebookPen, PackageCheck, PackageX, ReceiptIndianRupee, ReceiptText, Ruler, ShieldCheck, ShoppingCart, Siren, Wrench } from 'lucide-react';
 import { cn } from './ui/cn';
 
 export const DOC_ICON: Record<DocType, LucideIcon> = {
@@ -28,6 +28,9 @@ export const DOC_ICON: Record<DocType, LucideIcon> = {
   handover: KeyRound,
   dlp_ticket: Siren,
   warranty: BadgeCheck,
+  quotation: FileSpreadsheet,
+  jv_approval: LandPlot,
+  channel_partner: Handshake,
 };
 
 /** Soft tint per document type, so lists of mixed documents scan quickly. */
@@ -56,6 +59,9 @@ export const DOC_TONE: Record<DocType, string> = {
   handover: 'bg-emerald-50 text-emerald-600',
   dlp_ticket: 'bg-red-50 text-red-600',
   warranty: 'bg-slate-100 text-slate-600',
+  quotation: 'bg-orange-50 text-orange-600',
+  jv_approval: 'bg-lime-50 text-lime-700',
+  channel_partner: 'bg-fuchsia-50 text-fuchsia-600',
 };
 
 /** The document type's icon in a tinted square. */

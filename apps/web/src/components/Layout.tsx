@@ -112,6 +112,8 @@ const SEGMENT_LABEL: Record<string, string> = {
   certificate: 'Certificate',
   tasks: 'Tasks',
   norms: 'Material norms',
+  'follow-ups': 'Follow-ups',
+  approvals: 'Approvals',
 };
 
 /** Breadcrumb trail for the top bar: section, then any sub-page. */

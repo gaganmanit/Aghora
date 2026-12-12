@@ -55,6 +55,22 @@ export const PERMISSIONS = {
   "handover.manage": ["owner", "manager"],
   /** Keep the warranty register. */
   "warranty.manage": ["owner", "manager", "accountant"],
+  /** Leads, follow-ups and the activity log. */
+  "crm.manage": ["owner", "manager", "accountant"],
+  /** Draft three-tier quotations (approval is an owner's or a manager's who did not draft it). */
+  "quotes.create": ["owner", "manager", "accountant"],
+  /** The tier rate card and specification sheets. */
+  "rates.manage": ["owner"],
+  /** Unit inventory of development projects. */
+  "units.manage": ["owner", "manager"],
+  /** Pre-bookings, bookings, payment schedules and client receipts. */
+  "bookings.manage": ["owner", "manager", "accountant"],
+  /** Execute a booking agreement, cancel a booking, approve channel partner commission. */
+  "bookings.approve": ["owner", "manager"],
+  /** Channel partner register and KYC. */
+  "partners.manage": ["owner", "manager", "accountant"],
+  /** JV land agreements, tranche schedules and the approvals checklist. */
+  "jv.manage": ["owner", "manager"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -91,6 +107,9 @@ export const DOC_TYPES = [
   "handover",
   "dlp_ticket",
   "warranty",
+  "quotation",
+  "jv_approval",
+  "channel_partner",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -120,6 +139,9 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   handover: "handover.manage",
   dlp_ticket: "handover.manage",
   warranty: "warranty.manage",
+  quotation: "quotes.create",
+  jv_approval: "jv.manage",
+  channel_partner: "partners.manage",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
@@ -141,6 +163,9 @@ export interface TransitionContext {
   /** Purchase orders: the order total, and setting `po.owner_approval_threshold_paise` (above it only the owner approves). */
   amountPaise?: number;
   ownerApprovalThresholdPaise?: number | null;
+  /** Quotations: the deepest discount off the rate card, and setting `sales.manager_discount_limit_bps`. */
+  discountBps?: number;
+  discountLimitBps?: number | null;
 }
 
 type DenyCode = "INVALID_TRANSITION" | "FORBIDDEN" | "SELF_VERIFY" | "SELF_APPROVE" | "OWNER_APPROVAL_REQUIRED";
@@ -291,6 +316,46 @@ function checkPurchaseOrder(role: Role, action: Action, c: TransitionContext): T
   return { ok: true, to };
 }
 
+/**
+ * Quotation: submit by its maker; approve (= cleared to send) or reject by an owner or manager
+ * who did not draft it (the owner on their own with owner self-approval). A discount off the
+ * rate card deeper than setting `sales.manager_discount_limit_bps` needs the owner
+ * (OWNER_APPROVAL_REQUIRED; no limit set: every discounted quote goes to the owner). Withdraw
+ * (cancel, posted -> cancelled) by an owner or manager; discard by the maker or the owner.
+ */
+function checkQuotation(role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  if (action === "approve" || action === "reject") {
+    if (c.status !== "submitted") return deny("INVALID_TRANSITION");
+    if (role !== "owner" && role !== "manager") return deny("FORBIDDEN");
+    if (c.isCreator && !(role === "owner" && c.ownerSelfApprove)) return deny("SELF_APPROVE");
+    const to: DocStatus = action === "approve" ? "posted" : "draft";
+    if (role === "owner" || action === "reject") return { ok: true, to };
+    const discount = c.discountBps ?? 0;
+    const limit = c.discountLimitBps;
+    if (discount > 0 && (limit === null || limit === undefined || discount > limit)) {
+      return deny("OWNER_APPROVAL_REQUIRED", "The discount is above the managers' limit, so the owner must approve this quotation");
+    }
+    return { ok: true, to };
+  }
+  return checkIndent(role, action, c);
+}
+
+/**
+ * JV approval (due-diligence checklist item): the items are created with the agreement, so any
+ * owner or manager submits one for sign-off once its documents are attached; then the dual
+ * sign-off of the master prompt: verify (manager's sign-off; the owner when acting for one) and
+ * approve (the owner's sign-off). Reject sends it back; cancel (revoke a sign-off) is the
+ * owner's. Items are never discarded.
+ */
+function checkJvApproval(role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  if (action === "submit") {
+    if (c.status !== "draft") return deny("INVALID_TRANSITION");
+    return role === "owner" || role === "manager" ? { ok: true, to: "submitted" } : deny("FORBIDDEN");
+  }
+  if (action === "discard") return deny("INVALID_TRANSITION");
+  return checkTransition(role, action, { ...c, isCreator: false, creatorRole: "accountant" });
+}
+
 /** GRNs and vendor verifications are recorded by their own routes; the workflow only discards their drafts. */
 function checkDraftOnly(role: Role, action: Action, c: TransitionContext): TransitionCheck {
   if (action !== "discard" || c.status !== "draft") return deny("INVALID_TRANSITION");
@@ -348,9 +413,14 @@ export function checkDocTransition(docType: DocType, role: Role, action: Action,
       return deny("INVALID_TRANSITION");
     case "purchase_order":
       return checkPurchaseOrder(role, action, c);
+    case "quotation":
+      return checkQuotation(role, action, c);
+    case "jv_approval":
+      return checkJvApproval(role, action, c);
     case "grn":
     case "vendor_verification":
     case "asset_verification":
+    case "channel_partner":
       return checkDraftOnly(role, action, c);
     default:
       if ((SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return checkSiteApproval(docType, role, action, c);
@@ -365,7 +435,7 @@ export function canDocTransition(docType: DocType, role: Role, action: Action, c
 
 /** The step a document waiting in `status` needs next (for the approval inbox), if any. */
 export function pendingAction(docType: DocType, status: DocStatus): Action | undefined {
-  if (docType === "grn" || docType === "vendor_verification" || docType === "attendance_day" || docType === "asset_verification" || NO_WORKFLOW_DOCS.includes(docType)) return undefined;
-  if (docType === "indent" || docType === "measurement" || docType === "dpr" || (SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return status === "submitted" ? "approve" : undefined;
+  if (docType === "grn" || docType === "vendor_verification" || docType === "attendance_day" || docType === "asset_verification" || docType === "channel_partner" || NO_WORKFLOW_DOCS.includes(docType)) return undefined;
+  if (docType === "indent" || docType === "measurement" || docType === "dpr" || docType === "quotation" || (SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return status === "submitted" ? "approve" : undefined;
   return status === "submitted" ? "verify" : status === "verified" ? "approve" : undefined;
 }

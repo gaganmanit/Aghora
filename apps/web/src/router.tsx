@@ -79,6 +79,23 @@ import { WoPrintPage } from './routes/contracts/WoPrintPage';
 import { DprDetailPage } from './routes/site/DprDetailPage';
 import { DprListPage, NewDprPage } from './routes/site/DprListPage';
 import { TasksPage } from './routes/site/TasksPage';
+import { JvApprovalPage } from './routes/jv/JvApprovalPage';
+import { JvDetailPage } from './routes/jv/JvDetailPage';
+import { JvListPage } from './routes/jv/JvListPage';
+import { BookingDetailPage } from './routes/sales/BookingDetailPage';
+import { BookingPrintPage } from './routes/sales/BookingPrintPage';
+import { BookingsPage } from './routes/sales/BookingsPage';
+import { FollowUpsPage } from './routes/sales/FollowUpsPage';
+import { LeadDetailPage } from './routes/sales/LeadDetailPage';
+import { LeadsPage } from './routes/sales/LeadsPage';
+import { PartnerDetailPage } from './routes/sales/PartnerDetailPage';
+import { PartnersPage } from './routes/sales/PartnersPage';
+import { NewQuotationPage, QuotationDetailPage } from './routes/sales/QuotationDetailPage';
+import { QuotationPrintPage } from './routes/sales/QuotationPrintPage';
+import { QuotationsPage } from './routes/sales/QuotationsPage';
+import { RateCardPage } from './routes/sales/RateCardPage';
+import { ReceivablesPage } from './routes/sales/ReceivablesPage';
+import { UnitsPage } from './routes/sales/UnitsPage';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -140,6 +157,13 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/quality': InspectionsPage,
   '/snags': SnagsPage,
   '/handover': HandoversPage,
+  '/leads': LeadsPage,
+  '/quotations': QuotationsPage,
+  '/bookings': BookingsPage,
+  '/receivables': ReceivablesPage,
+  '/channel-partners': PartnersPage,
+  '/jv': JvListPage,
+  '/rate-card': RateCardPage,
 };
 
 /** Sends the user home when their role may not open the nav section at `sectionPath`. */
@@ -161,7 +185,7 @@ function guardCreate(sectionPath: string, permission: Permission, back: string =
   };
 }
 
-const sectionRoutes = NAV_ITEMS.filter((item) => item.path !== '/reports').map((item) =>
+const sectionRoutes = NAV_ITEMS.filter((item) => item.path !== '/reports' && item.path !== '/units').map((item) =>
   createRoute({
     getParentRoute: () => appRoute,
     path: item.path,
@@ -617,6 +641,53 @@ const ticketDetailRoute = createRoute({
   },
 });
 const warrantiesRoute = createRoute({ getParentRoute: () => appRoute, path: '/handover/warranties', beforeLoad: handover, component: WarrantiesPage });
+// --- sales and JV land --------------------------------------------------------------------------------
+
+/** A detail route `path` under the nav section `section`, rendering `Page` keyed by the id. */
+function detailRoute<TPath extends string>(path: TPath, section: string, Page: (p: { id: string }) => React.JSX.Element) {
+  const route = createRoute({
+    getParentRoute: () => appRoute,
+    path,
+    beforeLoad: guardSection(section),
+    component: function DetailRoute() {
+      const { id } = route.useParams() as { id: string };
+      return <Page key={id} id={id} />;
+    },
+  });
+  return route;
+}
+
+const followUpsRoute = createRoute({ getParentRoute: () => appRoute, path: '/leads/follow-ups', beforeLoad: guardSection('/leads'), component: FollowUpsPage });
+const leadDetailRoute = detailRoute('/leads/$id', '/leads', LeadDetailPage);
+
+const newQuotationRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/quotations/new',
+  beforeLoad: guardSection('/quotations'),
+  validateSearch: uuidSearch('leadId') as (s: Record<string, unknown>) => { leadId?: string },
+  component: function NewQuotationRoute() {
+    const { leadId } = newQuotationRoute.useSearch();
+    return <NewQuotationPage key={leadId ?? ''} leadId={leadId} />;
+  },
+});
+const quotationDetailRoute = detailRoute('/quotations/$id', '/quotations', QuotationDetailPage);
+const quotationPrintRoute = detailRoute('/quotations/$id/print', '/quotations', QuotationPrintPage);
+const bookingDetailRoute = detailRoute('/bookings/$id', '/bookings', BookingDetailPage);
+const bookingPrintRoute = detailRoute('/bookings/$id/print', '/bookings', BookingPrintPage);
+const partnerDetailRoute = detailRoute('/channel-partners/$id', '/channel-partners', PartnerDetailPage);
+const jvDetailRoute = detailRoute('/jv/$id', '/jv', JvDetailPage);
+const jvApprovalRoute = detailRoute('/jv/approvals/$id', '/jv', JvApprovalPage);
+
+const unitsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/units',
+  beforeLoad: guardSection('/units'),
+  validateSearch: (s: Record<string, unknown>): { projectId?: string; leadId?: string } => ({ ...uuidSearch('projectId')(s), ...uuidSearch('leadId')(s) }),
+  component: function UnitsRoute() {
+    const { projectId, leadId } = unitsRoute.useSearch();
+    return <UnitsPage projectId={projectId} leadId={leadId} />;
+  },
+});
 
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
@@ -687,6 +758,17 @@ const routeTree = rootRoute.addChildren([
     ticketsRoute,
     ticketDetailRoute,
     warrantiesRoute,
+    followUpsRoute,
+    leadDetailRoute,
+    newQuotationRoute,
+    quotationDetailRoute,
+    quotationPrintRoute,
+    bookingDetailRoute,
+    bookingPrintRoute,
+    unitsRoute,
+    partnerDetailRoute,
+    jvDetailRoute,
+    jvApprovalRoute,
     notFoundRoute,
   ]),
 ]);

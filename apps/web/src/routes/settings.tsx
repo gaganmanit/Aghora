@@ -1,7 +1,7 @@
 import { SETTING_SCHEMAS } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
-import { Boxes, Building2, CircleCheck, ClipboardCheck, HardHat, Percent, ShieldCheck, ShoppingCart } from 'lucide-react';
+import { Boxes, Building2, CircleCheck, ClipboardCheck, Handshake, HardHat, Percent, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -127,6 +127,58 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => String(v),
     toValue: (d) => Number(d),
   },
+  'sales.gst_bps': {
+    label: 'GST on construction quotations (%)',
+    hint: 'Applied to turnkey quotations and contracts. Confirm with the CA.',
+    toDraft: (v) => pct(v as number),
+    toValue: (d) => toBps(String(d)),
+  },
+  'sales.unit_gst_bps': {
+    label: 'GST on unit sales (%)',
+    hint: 'Default for flat and house bookings in our developments. Confirm with the CA.',
+    toDraft: (v) => pct(v as number),
+    toValue: (d) => toBps(String(d)),
+  },
+  'sales.quote_validity_days': {
+    label: 'Quotation valid for (days)',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
+  'sales.manager_discount_limit_bps': {
+    label: 'Managers approve discounts up to (%)',
+    hint: 'Below the rate card. Above this the owner approves; blank sends every discounted quotation to the owner.',
+    toDraft: (v) => (typeof v === 'number' ? pct(v) : ''),
+    toValue: (d) => (String(d).trim() === '' ? null : toBps(String(d))),
+  },
+  'sales.payment_stages': {
+    label: 'Default payment stages',
+    toDraft: (v) => JSON.stringify(v),
+    toValue: (d) => JSON.parse(String(d)) as unknown,
+  },
+  'sales.commission_bps': {
+    label: 'Channel partner commission (%)',
+    hint: 'Of the agreement value; a partner can have their own rate.',
+    toDraft: (v) => pct(v as number),
+    toValue: (d) => toBps(String(d)),
+  },
+  'sales.commission_tds_bps': {
+    label: 'TDS on commission (%)',
+    hint: 'Section 194H. Confirm with the CA.',
+    toDraft: (v) => pct(v as number),
+    toValue: (d) => toBps(String(d)),
+  },
+  'sales.hold_days': {
+    label: 'Unit hold on token (days)',
+    hint: 'How long a pre-booked unit is held for the buyer.',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
+  'jv.expiry_alert_days': {
+    label: 'Warn before approvals expire (days)',
+    hint: 'JV land approvals (RERA, building permission) expiring within this many days are flagged.',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
   'tds.sections': {
     label: 'TDS rates (%)',
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number>).map(([k, b]) => [k, pct(b)])),
@@ -173,6 +225,22 @@ const SECTIONS: Section[] = [
     keys: ['po.owner_approval_threshold_paise', 'grn.over_receipt_tolerance_pct', 'match.tolerance_pct'],
   },
   {
+    id: 'sales',
+    title: 'Sales and JV land',
+    description: 'Quotation GST and validity, discount approval, partner commission and unit holds. Tier rates and the default payment stages are on the Rate card.',
+    icon: Handshake,
+    keys: [
+      'sales.gst_bps',
+      'sales.unit_gst_bps',
+      'sales.manager_discount_limit_bps',
+      'sales.quote_validity_days',
+      'sales.commission_bps',
+      'sales.commission_tds_bps',
+      'sales.hold_days',
+      'jv.expiry_alert_days',
+    ],
+  },
+  {
     id: 'labour',
     title: 'Labour',
     description: 'Used to work out wages from attendance.',
@@ -208,6 +276,14 @@ const HALF = new Set<Key>([
   'dlp.default_months',
   'dlp.ticket_sla_days',
   'warranty.alert_days',
+  'sales.gst_bps',
+  'sales.unit_gst_bps',
+  'sales.quote_validity_days',
+  'sales.manager_discount_limit_bps',
+  'sales.commission_bps',
+  'sales.commission_tds_bps',
+  'sales.hold_days',
+  'jv.expiry_alert_days',
 ]);
 
 const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
@@ -331,7 +407,7 @@ export function SettingsPage() {
   const ready = Object.keys(stored).length > 0;
   return (
     <div>
-      <PageHeader title="Settings" description="Company details, tax rates, approval rules and labour wage settings." />
+      <PageHeader title="Settings" description="Company details, tax rates, approval rules, sales and labour wage settings." />
       <ErrorBanner error={list.error} />
       {list.isPending && <LoadingState />}
       {ready && (

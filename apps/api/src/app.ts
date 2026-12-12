@@ -28,6 +28,8 @@ import { contractRoutes } from './contracts/routes.js';
 import { siteRoutes } from './site/routes.js';
 import { inventoryRoutes } from './inventory/routes.js';
 import { qualityRoutes } from './quality/routes.js';
+import { salesRoutes } from './sales/routes.js';
+import { jvRoutes } from './jv/routes.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -67,6 +69,8 @@ export async function buildApp(opts: { db: Db; config: Config }): Promise<Fastif
   await app.register(siteRoutes);
   await app.register(inventoryRoutes);
   await app.register(qualityRoutes);
+  await app.register(salesRoutes);
+  await app.register(jvRoutes);
   await app.register(approvalRoutes);
   await app.register(fileRoutes, {});
 

@@ -1,4 +1,4 @@
-import { ACTIONS, canDocTransition, type Action, type DocStatus, type DocType, type Role } from '@aghora/shared';
+import { ACTIONS, canDocTransition, type Action, type DocStatus, type DocType, type Role, type TransitionContext } from '@aghora/shared';
 
 /** API collection of each workflow document type; actions are POST `{path}/{id}/{action}`. */
 export const DOC_API_PATH: Record<DocType, string> = {
@@ -26,6 +26,9 @@ export const DOC_API_PATH: Record<DocType, string> = {
   handover: '/api/handovers',
   dlp_ticket: '/api/dlp-tickets',
   warranty: '/api/warranties',
+  quotation: '/api/quotations',
+  jv_approval: '/api/jv/approvals',
+  channel_partner: '/api/channel-partners',
 };
 
 export const DOC_LABEL: Record<DocType, string> = {
@@ -53,6 +56,9 @@ export const DOC_LABEL: Record<DocType, string> = {
   handover: 'Handover',
   dlp_ticket: 'Defect ticket',
   warranty: 'Warranty',
+  quotation: 'Quotation',
+  jv_approval: 'JV approval',
+  channel_partner: 'Channel partner',
 };
 
 /** Screen that shows one document of each type (a route with an `$id` param). */
@@ -81,6 +87,9 @@ export const DOC_DETAIL_ROUTE: Record<DocType, string> = {
   handover: '/handover/$id',
   dlp_ticket: '/handover/tickets/$id',
   warranty: '/handover/warranties',
+  quotation: '/quotations/$id',
+  jv_approval: '/jv/approvals/$id',
+  channel_partner: '/channel-partners/$id',
 };
 
 export const ACTION_LABEL: Record<Action, string> = {
@@ -138,6 +147,8 @@ export interface ActionContext {
   /** Purchase orders: the total and setting `po.owner_approval_threshold_paise`. */
   amountPaise?: number;
   ownerApprovalThresholdPaise?: number | null;
+  /** Extra facts a type's rules judge by (a quotation's discount and the managers' limit). */
+  rules?: Partial<TransitionContext>;
 }
 
 const PENDING_STEPS: readonly Action[] = ['verify', 'approve', 'reject'];
@@ -161,6 +172,7 @@ export function allowedActions(c: ActionContext): Action[] {
       ownerSelfApprove: c.ownerSelfApprove,
       amountPaise: c.amountPaise,
       ownerApprovalThresholdPaise: c.ownerApprovalThresholdPaise,
+      ...c.rules,
     });
   });
 }

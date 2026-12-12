@@ -7,6 +7,7 @@ const OFFICE = [
   'Approvals', 'Vouchers', 'Bills', 'Invoices', 'Indents', 'Purchase orders', 'Deliveries', 'Site stock', 'Vendors', 'Items',
   'Contractors', 'Work orders', 'Measurements', 'RA bills', 'Labour', 'Daily reports', 'Stock control', 'Site assets',
   'Inspections', 'Snags', 'Handover & DLP', 'Reports', 'Masters',
+  'Leads', 'Quotations', 'Bookings', 'Units', 'Receivables', 'Channel partners', 'JV land', 'Rate card',
 ];
 
 describe('visibleNav', () => {
@@ -14,7 +15,7 @@ describe('visibleNav', () => {
     expect(labels('supervisor')).toEqual([
       'Indents', 'Deliveries', 'Site stock', 'Work orders', 'Measurements', 'Labour', 'Daily reports', 'Stock control', 'Site assets', 'Inspections', 'Snags', 'Handover & DLP',
     ]));
-  it('shows the owner everything', () => expect(labels('owner')).toHaveLength(25));
+  it('shows the owner everything', () => expect(labels('owner')).toHaveLength(33));
   it('hides Users and Settings from accountants', () => expect(labels('accountant')).toEqual(OFFICE));
   it('gives managers approvals, purchase, contracts, site, quality, reports and labour', () => expect(labels('manager')).toEqual(OFFICE));
 });
