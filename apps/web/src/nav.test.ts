@@ -1,21 +1,49 @@
 import { describe, expect, it } from 'vitest';
-import { visibleNav } from './nav';
+import { DASHBOARD_ITEM, NAV_GROUPS, NAV_ITEMS, groupItems, groupedNav, mobileNav, visibleNav } from './nav';
 
 const labels = (role: Parameters<typeof visibleNav>[0]) => visibleNav(role).map((i) => i.label);
 
 const OFFICE = [
-  'Approvals', 'Analytics', 'Documents', 'Escalations', 'Vouchers', 'Bills', 'Invoices', 'Indents', 'Purchase orders', 'Deliveries', 'Site stock', 'Vendors', 'Items',
-  'Contractors', 'Work orders', 'Measurements', 'RA bills', 'Labour', 'Daily reports', 'Stock control', 'Site assets',
-  'Inspections', 'Snags', 'Handover & DLP', 'GST', 'Bank reconciliation', 'Reports', 'Masters',
-  'Leads', 'Quotations', 'Bookings', 'Units', 'Receivables', 'Channel partners', 'JV land', 'Rate card',
+  'Approvals', 'Analytics', 'Documents',
+  'Leads', 'Quotations', 'Bookings', 'Units', 'Receivables', 'Channel partners', 'JV land',
+  'Vouchers', 'Bills', 'Invoices', 'Reports',
+  'GST', 'Bank reconciliation', 'Escalations',
+  'Indents', 'Purchase orders', 'Deliveries', 'Vendors', 'Items',
+  'Site stock', 'Stock control', 'Site assets',
+  'Contractors', 'Work orders', 'Measurements', 'RA bills',
+  'Daily reports', 'Labour',
+  'Inspections', 'Snags', 'Handover & DLP',
+  'Masters', 'Rate card',
 ];
 
 describe('visibleNav', () => {
   it('shows supervisors their site screens', () =>
     expect(labels('supervisor')).toEqual([
-      'Documents', 'Indents', 'Deliveries', 'Site stock', 'Work orders', 'Measurements', 'Labour', 'Daily reports', 'Stock control', 'Site assets', 'Inspections', 'Snags', 'Handover & DLP',
+      'Documents', 'Indents', 'Deliveries', 'Site stock', 'Stock control', 'Site assets', 'Work orders', 'Measurements', 'Daily reports', 'Labour', 'Inspections', 'Snags', 'Handover & DLP',
     ]));
   it('shows the owner everything', () => expect(labels('owner')).toHaveLength(OFFICE.length + 2));
   it('hides Users and Settings from accountants', () => expect(labels('accountant')).toEqual(OFFICE));
   it('gives managers the office sections', () => expect(labels('manager')).toEqual(OFFICE));
+});
+
+describe('navigation structure', () => {
+  it('lists every path, label and icon once', () => {
+    const items = [DASHBOARD_ITEM, ...NAV_ITEMS];
+    expect(new Set(items.map((i) => i.path)).size).toBe(items.length);
+    expect(new Set(items.map((i) => i.label)).size).toBe(items.length);
+    expect(new Set(items.map((i) => i.icon)).size).toBe(items.length);
+  });
+  it('keeps each section together in sidebar order', () => {
+    const order = NAV_ITEMS.map((i) => NAV_GROUPS.indexOf(i.group));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(groupedNav('owner').map((g) => g.group)).toEqual(NAV_GROUPS);
+  });
+  it('puts everything outside the phone tabs under More, grouped', () => {
+    for (const role of ['owner', 'manager', 'accountant', 'supervisor'] as const) {
+      const { tabs, more } = mobileNav(role);
+      expect(tabs).toHaveLength(4);
+      expect([...tabs, ...more].map((i) => i.path).sort()).toEqual([DASHBOARD_ITEM, ...visibleNav(role)].map((i) => i.path).sort());
+      expect(groupItems(more).flatMap((g) => g.items)).toHaveLength(more.length);
+    }
+  });
 });

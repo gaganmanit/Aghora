@@ -28,7 +28,7 @@ import {
 import { useEffect, useState } from 'react';
 import { logout } from '../api';
 import { useHasSession, useMe, type SessionUser } from '../auth';
-import { groupedNav, mobileNav, navItemFor, type NavItem } from '../nav';
+import { groupItems, groupedNav, mobileNav, navItemFor, type NavItem } from '../nav';
 import { NotificationBell } from '../routes/alerts/notifications';
 import { todayIst } from '../workflow';
 import { inboxQuery } from './WorkflowActions';
@@ -314,30 +314,37 @@ function MoreSheet({ items, me, onClose, onLogout }: { items: NavItem[]; me: Ses
         aria-modal="true"
         aria-label="More"
         tabIndex={-1}
-        className="absolute inset-x-0 bottom-0 animate-slide-in-up rounded-t-2xl bg-white px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-pop focus:outline-none"
+        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] animate-slide-in-up flex-col rounded-t-2xl bg-white px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-pop focus:outline-none"
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200" aria-hidden="true" />
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mx-auto mb-3 h-1 w-10 shrink-0 rounded-full bg-slate-200" aria-hidden="true" />
+        <div className="mb-3 flex shrink-0 items-center justify-between">
           <UserHeader me={me} />
           <button type="button" aria-label="Close" onClick={onClose} className="flex size-11 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100">
             <X className="size-5" aria-hidden="true" />
           </button>
         </div>
-        <nav aria-label="More sections" className="grid grid-cols-3 gap-2">
-          {items.map((i) => (
-            <Link
-              key={i.path}
-              to={i.path}
-              onClick={onClose}
-              className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/60 px-2 text-center text-sm font-medium text-slate-700 active:bg-slate-100"
-              activeProps={{ className: 'border-blue-200 bg-blue-50 text-blue-700' }}
-            >
-              <i.icon className="size-5" aria-hidden="true" strokeWidth={1.9} />
-              {i.label}
-            </Link>
+        <nav aria-label="More sections" className="-mx-4 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4">
+          {groupItems(items).map(({ group, items: section }) => (
+            <section key={group} aria-label={group}>
+              <p className="mb-1.5 text-micro font-semibold tracking-wider text-slate-500 uppercase">{group}</p>
+              <div className="grid grid-cols-3 gap-2">
+                {section.map((i) => (
+                  <Link
+                    key={i.path}
+                    to={i.path}
+                    onClick={onClose}
+                    className="flex min-h-[4.5rem] flex-col items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/60 px-2 text-center text-sm leading-tight font-medium text-slate-700 active:bg-slate-100"
+                    activeProps={{ className: 'border-blue-200 bg-blue-50 text-blue-700' }}
+                  >
+                    <i.icon className="size-5" aria-hidden="true" strokeWidth={1.9} />
+                    {i.label}
+                  </Link>
+                ))}
+              </div>
+            </section>
           ))}
         </nav>
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="mt-3 grid shrink-0 grid-cols-2 gap-2">
           <Link to="/account" onClick={onClose} className={buttonClass({ variant: 'secondary', fullWidth: true })}>
             <CircleUserRound className="size-4" aria-hidden="true" />
             My account

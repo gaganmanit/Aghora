@@ -222,7 +222,7 @@ describe('Analytics', () => {
     expect(await screen.findByText('Other modules')).toBeTruthy();
     expect(await screen.findByText('Daily progress')).toBeTruthy();
     expect(screen.getByText('2 of 3 sites')).toBeTruthy();
-    expect(screen.queryByText('Stores')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Stores: open' })).toBeNull();
   });
 
   it('reads the module summaries by their real field names, and leaves out one of another shape', () => {
