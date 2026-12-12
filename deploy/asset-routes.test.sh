@@ -6,7 +6,17 @@ case "$port" in ''|*[!0-9]*) exit 2;; esac
 base="http://127.0.0.1:$port"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-curl -fsS --retry 8 --retry-connrefused --retry-delay 1 -o "$work/index" "$base/index.html"
+# Docker can accept a TCP connection and reset it before Caddy has started.
+# Retry only the readiness read. Stale links and cache errors must fail immediately.
+attempt=0
+until curl -fsS --max-time 3 -o "$work/index" "$base/index.html" && test -s "$work/index"; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 9 ]; then
+        echo "Local ERP web server did not return the application page" >&2
+        exit 1
+    fi
+    sleep 1
+done
 id=8ae49cd4-d8e3-43ac-8558-5040b6080c76
 upper=$(printf '%s' "$id" | tr '[:lower:]' '[:upper:]')
 for path in /assets /assets/ /assets/new /assets/new/ "/assets/$id" "/assets/$upper/?tab=history" \

@@ -255,6 +255,8 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** All 1,293 tests passed across shared (192), API (689) and web (412). Chromium passed 39 scenarios, WebKit passed 16 and the previous-release transition passed. Both builds, typechecks, strict compilation of six browser specifications, ShellCheck, Caddy validation, retained asset and direct-link checks passed. All 660 non-document files matched the verification copy. Independent review covered the transaction, permission, caching and interrupted upload paths.
 
+**CI follow-up.** On `f530fd9`, Docker accepted the first connection before the web server was ready. The [first image check](https://github.com/gaganmanit/Aghora/actions/runs/49019284245) stopped with a connection reset. A local test reproduced that reset and then served the real application. A bounded retry now waits for a successful, nonempty index response before testing routes. Each equipment link, missing bundle and cache header still has to pass on its first attempt.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
