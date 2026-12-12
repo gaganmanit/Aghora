@@ -43,6 +43,7 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
+import { approvalActions } from '../db/schema/documents.js';
 import { jvAgreements, jvApprovals, jvLandowners, jvTranchePayments, jvTranches } from '../db/schema/jv.js';
 import { projects } from '../db/schema/masters.js';
 import { vouchers } from '../db/schema/vouchers.js';
@@ -224,10 +225,11 @@ async function createAgreement(tx: Tx, input: JvCreate, actor: Actor, audit: Aud
 
 // --- the approvals checklist as a workflow document ------------------------------------------------
 
-type ApprovalDoc = WorkflowDoc & { agreementId: string; label: string; authorityStatus: string };
+type ApprovalDoc = WorkflowDoc & { agreementId: string; label: string; authorityStatus: string; docNo: string | null };
 const approvalDocColumns = {
   id: jvApprovals.id,
   status: jvApprovals.status,
+  docNo: jvApprovals.docNo,
   date: sql<string>`${jvApprovals.updatedAt}::date::text`,
   createdBy: jvApprovals.createdBy,
   agreementId: jvApprovals.agreementId,
@@ -260,15 +262,30 @@ registerDocType<ApprovalDoc>(DOC_TYPE, {
       throw new DomainError('ATTACHMENT_REQUIRED', 422, `Attach the ${doc.label.toLowerCase()} papers before sending it for sign-off`);
     }
   },
-  /** The owner's sign-off: numbered JVC/FY/n, nothing posted to the ledger. */
+  /** Dual sign-off means two people: whoever verified this round cannot also approve it. */
+  async beforeApprove(tx, doc, _comment, actor) {
+    const [lastVerify] = await tx
+      .select({ actorId: approvalActions.actorId })
+      .from(approvalActions)
+      .where(and(eq(approvalActions.docType, DOC_TYPE), eq(approvalActions.docId, doc.id), eq(approvalActions.action, 'verify')))
+      .orderBy(desc(approvalActions.at), desc(approvalActions.id))
+      .limit(1);
+    if (lastVerify?.actorId === actor.id) {
+      throw new DomainError('SAME_SIGNATORY', 403, 'The two sign-offs need two people: you verified this approval, so someone else approves it');
+    }
+  },
+  /**
+   * The owner's sign-off: numbered JVC/FY/n, nothing posted to the ledger. A sign-off that was
+   * revoked and is given again keeps its number, so the series has no gaps.
+   */
   async post(tx, doc) {
-    return { entryNo: await nextNumber(tx, JV_SIGNOFF_PREFIX, fyOf(todayIst())), entryId: null };
+    return { entryNo: doc.docNo ?? (await nextNumber(tx, JV_SIGNOFF_PREFIX, fyOf(todayIst()))), entryId: null };
   },
   /** Revoking a sign-off posts nothing: payouts already made stand, later ones are gated again. */
   async cancel() {},
-  /** A revoked sign-off goes back to draft so it can be redone. */
+  /** A revoked sign-off goes back to draft so it can be redone; it keeps its JVC number (history shows the revocation). */
   async onCancelled(tx, doc) {
-    await tx.update(jvApprovals).set({ status: 'draft', docNo: null, updatedAt: new Date() }).where(eq(jvApprovals.id, doc.id));
+    await tx.update(jvApprovals).set({ status: 'draft', updatedAt: new Date() }).where(eq(jvApprovals.id, doc.id));
   },
   canRead: (user) => user.role !== 'supervisor',
   async listByStatus(db, statuses): Promise<DocSummary[]> {

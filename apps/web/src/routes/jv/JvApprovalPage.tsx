@@ -55,7 +55,10 @@ function ApprovalView({ a }: { a: JvApprovalDetail }) {
             {a.docNo && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">Sign-off {a.docNo}</span>
+                <span className="tabular-nums">
+                  Sign-off {a.docNo}
+                  {a.status !== 'posted' && ' (revoked; kept for the new sign-off)'}
+                </span>
               </>
             )}
           </>

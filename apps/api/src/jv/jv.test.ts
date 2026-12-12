@@ -147,13 +147,27 @@ describe('JV land agreements', () => {
     const title = jv.approvals.find((a) => a.kind === 'title_search')!;
     await fails(await go(w.owner, 'POST', `/api/jv/approvals/${title.id}/cancel`, {}), 422, 'REASON_REQUIRED');
     const revoked = await ok(await go(w.owner, 'POST', `/api/jv/approvals/${title.id}/cancel`, { comment: 'Fresh encumbrance found' }));
-    expect(revoked).toMatchObject({ status: 'draft', docNo: null });
+    // The number stays on the item (history shows the revocation), to be reused when it is signed off again.
+    expect(revoked).toMatchObject({ status: 'draft', docNo: `JVC/${FY}/00001` });
     const extra = await ok(await go(w.manager, 'POST', `/api/jv/${jv.id}/tranches`, { name: 'Top-up deposit', kind: 'deposit', amountPaise: 100_000_000, requires: ['title_search'] }), 201);
     const t = extra.tranches.at(-1);
     expect(t.blockedBy).toEqual(['title_search']);
     await fails(await go(w.accountant, 'POST', `/api/jv/tranches/${t.id}/pay`, { date: today, cashBankAccountId: w.A['1110'], amountPaise: 100_000_000 }), 422, 'TRANCHE_GATED');
     const removed = await ok(await go(w.manager, 'DELETE', `/api/jv/tranches/${t.id}`));
     expect(removed.tranches).toHaveLength(3);
+  });
+
+  it('the dual sign-off needs two people, and a revoked sign-off is given again under its own number', async () => {
+    const title = jv.approvals.find((a) => a.kind === 'title_search')!;
+    await ok(await go(w.manager, 'POST', `/api/jv/approvals/${title.id}/submit`, {}));
+    await ok(await go(w.owner, 'POST', `/api/jv/approvals/${title.id}/verify`, {}));
+    await fails(await go(w.owner, 'POST', `/api/jv/approvals/${title.id}/approve`, {}), 403, 'SAME_SIGNATORY');
+    await ok(await go(w.owner, 'POST', `/api/jv/approvals/${title.id}/reject`, { comment: 'A manager signs first' }));
+    await ok(await go(w.manager, 'POST', `/api/jv/approvals/${title.id}/submit`, {}));
+    await ok(await go(w.manager2, 'POST', `/api/jv/approvals/${title.id}/verify`, {}));
+    const signed = await ok(await go(w.owner, 'POST', `/api/jv/approvals/${title.id}/approve`, {}));
+    expect(signed).toMatchObject({ status: 'posted', docNo: `JVC/${FY}/00001` });
+    expect(signed.history.map((h: { action: string }) => h.action)).toEqual(['submit', 'verify', 'approve', 'cancel', 'submit', 'verify', 'reject', 'submit', 'verify', 'approve']);
   });
 
   it('flags approvals expiring within 60 days and expired ones', async () => {
@@ -175,7 +189,7 @@ describe('JV land agreements', () => {
     // Deposit 2 has a draft payment raised but nothing posted yet: still due.
     expect(s.tranchesDue30).toEqual({ count: 1, amountPaise: 1_000_000_000 });
     expect(s.approvals).toMatchObject({ expiring: 1, expired: 1, awaitingSignOff: 0 });
-    expect(s.approvals.pending).toBe(20);
+    expect(s.approvals.pending).toBe(19); // title search is signed off again above
     expect(s.money).toEqual({ scheduledPaise: 3_500_000_000, paidPaise: 1_000_000_000 });
     const list = await ok(await go(w.accountant, 'GET', '/api/jv'));
     expect(list[1]).toMatchObject({ code: `JVL/${FY}/00001`, overdueTranches: 1, dueTranches: 1, approvalsExpiring: 1, approvalsExpired: 1, landowners: ['Ramesh Meena', 'Suresh Meena'] });
