@@ -5,6 +5,7 @@
  *   docker compose exec api npm run -s reset-totp -- <phone>
  *   docker compose exec api npm run -s revoke-all-sessions
  *   docker compose exec api npm run -s link-sso-owner -- --sso <username> --name "<full name>"
+ *   docker compose exec api npm run -s seed-items
  * The password comes from AGHORA_PASSWORD if set, else a hidden prompt (asked twice), else
  * the first line of stdin when stdin is not a terminal.
  */
@@ -12,6 +13,7 @@ import { ZodError } from 'zod';
 import { createOwner, linkSsoOwner, resetPassword, resetTotp, revokeAllSessions } from './admin/commands.js';
 import { closeDb, createDb, type Db } from './db/client.js';
 import { DomainError } from './errors.js';
+import { seedStarterItems, STARTER_ITEMS } from './procurement/items.js';
 
 const USAGE = `Usage:
   create-owner <phone> <name>   add an owner (asks for the password)
@@ -21,6 +23,8 @@ const USAGE = `Usage:
   link-sso-owner --sso <username> --name <name>
                                 add an owner who signs in only through the urjaai SSO (no phone, no
                                 password); does nothing if that SSO user is already linked
+  seed-items                    add the starter item master (cement, steel, sand, bricks, tools...);
+                                items whose code already exists are left alone. Check the GST rates.
 
 The password is read from AGHORA_PASSWORD if set, otherwise asked for.`;
 
@@ -116,6 +120,11 @@ async function run(db: Db, command: string | undefined, args: string[]): Promise
       const u = await linkSsoOwner(db, { ssoUsername: sso, name });
       if (u.created) return `Owner ${u.name} created, id ${u.id}, linked to SSO user ${sso}. They sign in with "Owner: sign in with urjaai SSO" on the sign-in page.`;
       return `SSO user ${sso} is already linked to owner ${u.name}, id ${u.id}${u.active ? '' : ' (INACTIVE: activate them in Users)'}. Nothing changed.`;
+    }
+    case 'seed-items': {
+      if (args.length > 0) throw new UsageError();
+      const added = await seedStarterItems(db);
+      return `${added} starter item(s) added (${STARTER_ITEMS.length - added} already there). Check their GST rates with the CA in Purchase > Items.`;
     }
     default:
       throw new UsageError();

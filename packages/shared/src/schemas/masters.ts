@@ -34,6 +34,10 @@ const partyFields = {
   address: text(500).nullish(),
   bank: bankSchema.nullish(),
   trade: text(80).nullish(),
+  /** Vendors: name over the shop, when it differs from the legal name. */
+  tradeName: text(150).nullish(),
+  /** Vendors: days of credit allowed on bills. */
+  creditDays: z.number().int().min(0).max(365).nullish(),
   dailyRatePaise: z.number().int().nullish(),
   profitShareBps: z.number().int().min(0).max(10000).nullish(),
   active: z.boolean().optional(),
@@ -125,4 +129,10 @@ export const SETTING_SCHEMAS = {
   "labour.hours_per_day": z.number().positive().max(24),
   "labour.ot_multiplier": z.number().min(1).max(10),
   "tds.sections": tdsSectionsSchema,
+  /** Purchase orders above this total (paise) are approved by the owner only; null: always the owner. */
+  "po.owner_approval_threshold_paise": z.number().int().min(0).nullable(),
+  /** A GRN may take a line this far past its ordered quantity (percent). */
+  "grn.over_receipt_tolerance_pct": z.number().min(0).max(100),
+  /** 3-way match: quantity and rate differences within this percent count as matched. */
+  "match.tolerance_pct": z.number().min(0).max(100),
 } as const satisfies Record<string, z.ZodTypeAny>;

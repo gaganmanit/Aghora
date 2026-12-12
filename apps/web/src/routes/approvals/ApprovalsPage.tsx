@@ -77,7 +77,16 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
   );
 }
 
-const TYPE_TAB: Record<DocType, string> = { voucher: 'Vouchers', purchase_bill: 'Bills', sales_invoice: 'Invoices', wage_sheet: 'Wage sheets' };
+const TYPE_TAB: Record<DocType, string> = {
+  voucher: 'Vouchers',
+  purchase_bill: 'Bills',
+  sales_invoice: 'Invoices',
+  wage_sheet: 'Wage sheets',
+  indent: 'Indents',
+  purchase_order: 'Purchase orders',
+  grn: 'Deliveries',
+  vendor_verification: 'Vendor visits',
+};
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */
 export function ApprovalsPage() {

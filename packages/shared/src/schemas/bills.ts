@@ -63,6 +63,8 @@ export const purchaseBillLineSchema = z
     gstBps: bps,
     /** Input tax credit can be claimed; otherwise the tax is part of the line's cost. */
     itcEligible: z.boolean().default(true),
+    /** The purchase-order line this line bills (bills against a PO); its ledger is then 2170. */
+    poLineId: uuid.nullish(),
   })
   .strict()
   .superRefine((l, ctx) => {
@@ -83,6 +85,8 @@ const purchaseBillFields = {
   /** Reverse charge is not supported in Release 1 (the API refuses true with RCM_NOT_SUPPORTED). */
   reverseCharge: z.boolean().optional(),
   notes: text(500).nullish(),
+  /** The purchase order this bill is for (3-way match). */
+  purchaseOrderId: uuid.nullish(),
   lines: z.array(purchaseBillLineSchema).min(1, "A bill needs at least one line").max(200),
 };
 

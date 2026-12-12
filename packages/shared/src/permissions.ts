@@ -12,6 +12,15 @@ export const PERMISSIONS = {
   "reports.view": ["owner", "manager", "accountant"],
   "settings.write": ["owner"],
   "periods.lock": ["owner", "accountant"],
+  /** Vendors' purchase profile, the item master, vendor-item rates and purchase orders. */
+  "purchase.manage": ["owner", "manager", "accountant"],
+  /** Record a physical verification visit to a vendor's shop or yard. */
+  "vendors.verify": ["owner", "manager"],
+  /** Raise a site indent (material requisition). Approval is the workflow's (owner or manager). */
+  "indents.create": ["owner", "manager", "supervisor"],
+  /** Record a delivery at site (GRN) and material issued to work. */
+  "grn.create": ["owner", "manager", "supervisor"],
+  "stock.issue": ["owner", "manager", "supervisor"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -23,7 +32,16 @@ export function can(role: Role, permission: Permission): boolean {
 }
 
 /** Documents that go through the approval workflow (each registers with the API's workflow). */
-export const DOC_TYPES = ["voucher", "purchase_bill", "sales_invoice", "wage_sheet"] as const;
+export const DOC_TYPES = [
+  "voucher",
+  "purchase_bill",
+  "sales_invoice",
+  "wage_sheet",
+  "indent",
+  "purchase_order",
+  "grn",
+  "vendor_verification",
+] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
 /** The permission that lets a role create (and attach files to) documents of each type. */
@@ -32,6 +50,10 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   purchase_bill: "bills.create",
   sales_invoice: "bills.create",
   wage_sheet: "wages.create",
+  indent: "indents.create",
+  purchase_order: "purchase.manage",
+  grn: "grn.create",
+  vendor_verification: "vendors.verify",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
@@ -50,11 +72,16 @@ export interface TransitionContext {
   creatorRole: Role;
   /** Setting `approval.owner_self_approve`: the owner may verify and approve their own documents. */
   ownerSelfApprove: boolean;
+  /** Purchase orders: the order total, and setting `po.owner_approval_threshold_paise` (above it only the owner approves). */
+  amountPaise?: number;
+  ownerApprovalThresholdPaise?: number | null;
 }
+
+type DenyCode = "INVALID_TRANSITION" | "FORBIDDEN" | "SELF_VERIFY" | "SELF_APPROVE" | "OWNER_APPROVAL_REQUIRED";
 
 export type TransitionCheck =
   | { ok: true; to: DocStatus }
-  | { ok: false; code: "INVALID_TRANSITION" | "FORBIDDEN" | "SELF_VERIFY" | "SELF_APPROVE"; status: 403 | 409 };
+  | { ok: false; code: DenyCode; status: 403 | 409; message?: string };
 
 const FROM: Record<Action, readonly DocStatus[]> = {
   submit: ["draft"],
@@ -74,10 +101,11 @@ const TO: Record<Action, DocStatus> = {
   discard: "cancelled",
 };
 
-const deny = (code: "INVALID_TRANSITION" | "FORBIDDEN" | "SELF_VERIFY" | "SELF_APPROVE"): TransitionCheck => ({
+const deny = (code: DenyCode, message?: string): TransitionCheck => ({
   ok: false,
   code,
   status: code === "INVALID_TRANSITION" ? 409 : 403,
+  ...(message ? { message } : {}),
 });
 
 function verifyCheck(role: Role, c: TransitionContext): TransitionCheck | null {
@@ -132,4 +160,99 @@ export function checkTransition(role: Role, action: Action, c: TransitionContext
 /** Whether `role` may take `action` on a document in this context (e.g. to show its button). */
 export function canTransition(role: Role, action: Action, c: TransitionContext): boolean {
   return checkTransition(role, action, c).ok;
+}
+
+// --- Procurement documents -------------------------------------------------------------------
+
+/**
+ * Indent (site requisition): draft -submit-> submitted -approve-> posted ("approved");
+ * reject (submitted -> draft) and approve by an owner or manager who did not raise it (the
+ * owner may on their own with owner self-approval); cancel (approved -> cancelled, e.g. no
+ * longer needed) by an owner or manager; discard by the creator or the owner.
+ */
+function checkIndent(role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  const from: Partial<Record<Action, readonly DocStatus[]>> = {
+    submit: ["draft"],
+    approve: ["submitted"],
+    reject: ["submitted"],
+    cancel: ["posted"],
+    discard: ["draft"],
+  };
+  if (!from[action]?.includes(c.status)) return deny("INVALID_TRANSITION");
+  const approver = role === "owner" || role === "manager";
+  switch (action) {
+    case "submit":
+      return c.isCreator ? { ok: true, to: "submitted" } : deny("FORBIDDEN");
+    case "approve":
+    case "reject":
+      if (!approver) return deny("FORBIDDEN");
+      if (c.isCreator && !(role === "owner" && c.ownerSelfApprove)) return deny("SELF_APPROVE");
+      return { ok: true, to: action === "approve" ? "posted" : "draft" };
+    case "cancel":
+      return approver ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
+    case "discard":
+      return c.isCreator || role === "owner" ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
+    default:
+      return deny("INVALID_TRANSITION");
+  }
+}
+
+/**
+ * Purchase order: the usual maker-checker steps (submit by its maker; verify by a manager or
+ * the owner, never the maker, a manager's order by the owner), then approve (= issue) by the
+ * owner, or by a manager who did not make it when the total is within setting
+ * `po.owner_approval_threshold_paise` (OWNER_APPROVAL_REQUIRED above it, or when no limit is set). Cancel (posted ->
+ * cancelled, only while nothing is received: checked by the API) by an owner or manager.
+ */
+function checkPurchaseOrder(role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  if (action !== "approve" && action !== "cancel" && !(action === "reject" && c.status === "verified")) {
+    return checkTransition(role, action, c);
+  }
+  if (action === "cancel") {
+    if (c.status !== "posted") return deny("INVALID_TRANSITION");
+    return role === "owner" || role === "manager" ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
+  }
+  if (c.status !== "verified") return deny("INVALID_TRANSITION");
+  const to: DocStatus = action === "approve" ? "posted" : "draft";
+  if (role === "owner") return c.isCreator && !c.ownerSelfApprove ? deny("SELF_APPROVE") : { ok: true, to };
+  if (role !== "manager") return deny("FORBIDDEN");
+  if (c.isCreator) return deny("SELF_APPROVE");
+  // No limit set (null): every order goes to the owner.
+  const limit = c.ownerApprovalThresholdPaise;
+  if (limit === null || limit === undefined || c.amountPaise === undefined || c.amountPaise > limit) {
+    return deny("OWNER_APPROVAL_REQUIRED", "Purchase orders above the approval limit need the owner's approval");
+  }
+  return { ok: true, to };
+}
+
+/** GRNs and vendor verifications are recorded by their own routes; the workflow only discards their drafts. */
+function checkDraftOnly(role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  if (action !== "discard" || c.status !== "draft") return deny("INVALID_TRANSITION");
+  return c.isCreator || role === "owner" ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
+}
+
+/** The workflow rules of a document type (vouchers, bills, invoices and wage sheets share `checkTransition`). */
+export function checkDocTransition(docType: DocType, role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  switch (docType) {
+    case "indent":
+      return checkIndent(role, action, c);
+    case "purchase_order":
+      return checkPurchaseOrder(role, action, c);
+    case "grn":
+    case "vendor_verification":
+      return checkDraftOnly(role, action, c);
+    default:
+      return checkTransition(role, action, c);
+  }
+}
+
+export function canDocTransition(docType: DocType, role: Role, action: Action, c: TransitionContext): boolean {
+  return checkDocTransition(docType, role, action, c).ok;
+}
+
+/** The step a document waiting in `status` needs next (for the approval inbox), if any. */
+export function pendingAction(docType: DocType, status: DocStatus): Action | undefined {
+  if (docType === "grn" || docType === "vendor_verification") return undefined;
+  if (docType === "indent") return status === "submitted" ? "approve" : undefined;
+  return status === "submitted" ? "verify" : status === "verified" ? "approve" : undefined;
 }

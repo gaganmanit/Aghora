@@ -1,7 +1,7 @@
 import { SETTING_SCHEMAS } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
-import { Building2, CircleCheck, HardHat, Percent, ShieldCheck } from 'lucide-react';
+import { Building2, CircleCheck, HardHat, Percent, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -75,6 +75,24 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => String(v),
     toValue: (d) => Number(d),
   },
+  'po.owner_approval_threshold_paise': {
+    label: 'Owner approves purchase orders above (₹)',
+    hint: 'A manager approves orders up to this total. Leave blank to send every order to the owner.',
+    toDraft: (v) => (typeof v === 'number' ? String(v / 100) : ''),
+    toValue: (d) => (String(d).trim() === '' ? null : Math.round(Number(String(d).replace(/,/g, '')) * 100)),
+  },
+  'grn.over_receipt_tolerance_pct': {
+    label: 'Over-delivery allowed (%)',
+    hint: 'How far past the ordered quantity a delivery may be accepted',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
+  'match.tolerance_pct': {
+    label: '3-way match tolerance (%)',
+    hint: 'Bill quantity and rate differences within this count as matched',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
   'tds.sections': {
     label: 'TDS rates (%)',
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number>).map(([k, b]) => [k, pct(b)])),
@@ -114,6 +132,13 @@ const SECTIONS: Section[] = [
     keys: ['approval.owner_self_approve'],
   },
   {
+    id: 'purchase',
+    title: 'Purchase',
+    description: 'Purchase order approval and delivery checks.',
+    icon: ShoppingCart,
+    keys: ['po.owner_approval_threshold_paise', 'grn.over_receipt_tolerance_pct', 'match.tolerance_pct'],
+  },
+  {
     id: 'labour',
     title: 'Labour',
     description: 'Used to work out wages from attendance.',
@@ -122,7 +147,7 @@ const SECTIONS: Section[] = [
   },
 ];
 /** Fields that share a row on wide screens. */
-const HALF = new Set<Key>(['company.gstin', 'company.state_code', 'labour.hours_per_day', 'labour.ot_multiplier']);
+const HALF = new Set<Key>(['company.gstin', 'company.state_code', 'labour.hours_per_day', 'labour.ot_multiplier', 'grn.over_receipt_tolerance_pct', 'match.tolerance_pct']);
 
 const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 

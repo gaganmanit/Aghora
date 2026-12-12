@@ -64,6 +64,20 @@
       "when": 1797003634944,
       "tag": "0008_sso_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797036217388,
+      "tag": "0009_procurement",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797036223446,
+      "tag": "0010_stock_append_only",
+      "breakpoints": true
     }
   ]
 }

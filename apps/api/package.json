@@ -17,7 +17,8 @@
     "reset-password": "node dist/cli.js reset-password",
     "reset-totp": "node dist/cli.js reset-totp",
     "revoke-all-sessions": "node dist/cli.js revoke-all-sessions",
-    "link-sso-owner": "node dist/cli.js link-sso-owner"
+    "link-sso-owner": "node dist/cli.js link-sso-owner",
+    "seed-items": "node dist/cli.js seed-items"
   },
   "dependencies": {
     "@aghora/shared": "workspace:*",

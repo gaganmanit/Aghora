@@ -34,6 +34,8 @@ export const settings = pgTable('settings', {
   value: jsonValue('value').notNull(),
 });
 
+export const VERIFICATION_STATUSES = ['unverified', 'verified', 'rejected'] as const;
+
 export const parties = pgTable(
   'parties',
   {
@@ -49,12 +51,20 @@ export const parties = pgTable(
     trade: text('trade'),
     dailyRatePaise: bigint('daily_rate_paise', { mode: 'number' }),
     profitShareBps: integer('profit_share_bps'),
+    /** Vendors: name over the shop, credit allowed, and the last physical verification. */
+    tradeName: text('trade_name'),
+    creditDays: integer('credit_days'),
+    verificationStatus: text('verification_status', { enum: VERIFICATION_STATUSES }).notNull().default('unverified'),
+    /** The verification visit that set the status (null after a reset or before any visit). */
+    verificationId: uuid('verification_id'),
     active: boolean('active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check('parties_type_check', sql`${t.type} in ('client', 'vendor', 'contractor', 'labour', 'partner')`),
     check('parties_daily_rate_check', sql`${t.dailyRatePaise} is null or ${t.dailyRatePaise} >= 0`),
+    check('parties_credit_days_check', sql`${t.creditDays} is null or (${t.creditDays} >= 0 and ${t.creditDays} <= 365)`),
+    check('parties_verification_status_check', sql`${t.verificationStatus} in ('unverified', 'verified', 'rejected')`),
     check(
       'parties_profit_share_check',
       sql`${t.profitShareBps} is null or (${t.profitShareBps} >= 0 and ${t.profitShareBps} <= 10000)`,

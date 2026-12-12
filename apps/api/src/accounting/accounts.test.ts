@@ -141,7 +141,7 @@ describe('POST /api/accounts', () => {
   it('accepts a control party type list; rejects bad input with 400', async () => {
     const liabilities = await accountByCode(db, '2100');
     const ok = await as(ownerToken, 'POST', '/api/accounts', {
-      code: '2170',
+      code: '2180',
       name: 'Security Deposits from Contractors',
       parentId: liabilities.id,
       controlPartyType: 'contractor',

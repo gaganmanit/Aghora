@@ -1,6 +1,6 @@
 import type { DocType } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
-import { FileText, HardHat, ReceiptIndianRupee, ReceiptText } from 'lucide-react';
+import { BadgeCheck, ClipboardList, FileText, HardHat, PackageCheck, ReceiptIndianRupee, ReceiptText, ShoppingCart } from 'lucide-react';
 import { cn } from './ui/cn';
 
 export const DOC_ICON: Record<DocType, LucideIcon> = {
@@ -8,6 +8,10 @@ export const DOC_ICON: Record<DocType, LucideIcon> = {
   purchase_bill: ReceiptIndianRupee,
   sales_invoice: FileText,
   wage_sheet: HardHat,
+  indent: ClipboardList,
+  purchase_order: ShoppingCart,
+  grn: PackageCheck,
+  vendor_verification: BadgeCheck,
 };
 
 /** Soft tint per document type, so lists of mixed documents scan quickly. */
@@ -16,6 +20,10 @@ export const DOC_TONE: Record<DocType, string> = {
   purchase_bill: 'bg-amber-50 text-amber-600',
   sales_invoice: 'bg-emerald-50 text-emerald-600',
   wage_sheet: 'bg-violet-50 text-violet-600',
+  indent: 'bg-sky-50 text-sky-600',
+  purchase_order: 'bg-indigo-50 text-indigo-600',
+  grn: 'bg-teal-50 text-teal-600',
+  vendor_verification: 'bg-emerald-50 text-emerald-600',
 };
 
 /** The document type's icon in a tinted square. */

@@ -18,6 +18,12 @@ import { billRoutes } from './bills/routes.js';
 import { labourRoutes } from './labour/routes.js';
 import { reportRoutes } from './reports/routes.js';
 import { dashboardRoutes } from './dashboard/routes.js';
+import { itemRoutes } from './procurement/items.js';
+import { vendorRoutes } from './procurement/vendors.js';
+import { indentRoutes } from './procurement/indents.js';
+import { purchaseOrderRoutes } from './procurement/purchase-orders.js';
+import { grnRoutes } from './procurement/grns.js';
+import { stockRoutes } from './procurement/stock.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -47,6 +53,12 @@ export async function buildApp(opts: { db: Db; config: Config }): Promise<Fastif
   await app.register(labourRoutes);
   await app.register(reportRoutes);
   await app.register(dashboardRoutes);
+  await app.register(itemRoutes);
+  await app.register(vendorRoutes);
+  await app.register(indentRoutes);
+  await app.register(purchaseOrderRoutes);
+  await app.register(grnRoutes);
+  await app.register(stockRoutes);
   await app.register(approvalRoutes);
   await app.register(fileRoutes, {});
 

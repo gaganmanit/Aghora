@@ -11,6 +11,11 @@ const EXPECTED: Record<Permission, Role[]> = {
   "reports.view": ["owner", "manager", "accountant"],
   "settings.write": ["owner"],
   "periods.lock": ["owner", "accountant"],
+  "purchase.manage": ["owner", "manager", "accountant"],
+  "vendors.verify": ["owner", "manager"],
+  "indents.create": ["owner", "manager", "supervisor"],
+  "grn.create": ["owner", "manager", "supervisor"],
+  "stock.issue": ["owner", "manager", "supervisor"],
 };
 
 describe("can", () => {

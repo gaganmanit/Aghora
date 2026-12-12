@@ -1,14 +1,24 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, getTableName, inArray } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
-import { checkTransition, DOC_TYPES, type Action, type DocStatus, type DocType, type Role } from '@aghora/shared';
-import { reverseEntry, type Actor, type PostedEntry } from '../accounting/posting.js';
+import {
+  checkDocTransition,
+  DOC_TYPES,
+  pendingAction,
+  type Action,
+  type DocStatus,
+  type DocType,
+  type Role,
+  type TransitionContext,
+} from '@aghora/shared';
+import { reverseEntry, type Actor } from '../accounting/posting.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import { requireRole, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { approvalActions } from '../db/schema/documents.js';
 import { attachments } from '../db/schema/files.js';
 import { users } from '../db/schema/identity.js';
+import { settings } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 
@@ -17,9 +27,16 @@ export type WorkflowTable = PgTable & {
   id: PgColumn;
   status: PgColumn;
   docNo: PgColumn;
-  journalEntryId: PgColumn;
+  /** Absent on documents that never post to the ledger (indents, purchase orders). */
+  journalEntryId?: PgColumn;
   updatedAt: PgColumn;
 };
+
+/** What approval produced: the document number, and the journal entry if one was posted. */
+export interface ApprovedAs {
+  entryNo: string;
+  entryId: string | null;
+}
 
 /** What the workflow reads from a document; doc types may return more. */
 export interface WorkflowDoc {
@@ -29,6 +46,8 @@ export interface WorkflowDoc {
   projectId: string | null;
   createdBy: string;
   journalEntryId: string | null;
+  /** The document total, for rules that depend on it (purchase order approval limit). */
+  amountPaise?: number;
 }
 
 /** What a read-access rule may look at: a loaded document or an inbox summary. */
@@ -53,7 +72,14 @@ export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
   /** The document with its row locked FOR UPDATE until the transaction ends. */
   loadForUpdate(tx: Tx, id: string): Promise<D | null>;
   /** Posts the approved document to the ledger; the entry number becomes its doc_no. */
-  post(tx: Tx, doc: D, actor: Actor): Promise<PostedEntry>;
+  post(tx: Tx, doc: D, actor: Actor): Promise<ApprovedAs>;
+  /** Extra checks before approve, with the approver's comment (e.g. a 3-way mismatch needs one). */
+  beforeApprove?(tx: Tx, doc: D, comment: string | null, actor: Actor): Promise<void>;
+  /**
+   * Undoes an approved document on cancel, instead of reversing its journal entry (documents
+   * that never posted one, e.g. a purchase order). Throw a DomainError to refuse.
+   */
+  cancel?(tx: Tx, doc: D, actor: Actor, reason: string): Promise<void>;
   /** Extra checks before submit (shape, required attachments); throw a DomainError to refuse. */
   beforeSubmit?(tx: Tx, doc: D): Promise<void>;
   /**
@@ -219,11 +245,12 @@ export async function transition(
   const doc = await def.loadForUpdate(tx, id);
   if (!doc) throw docNotFound();
 
-  const check = checkTransition(actor.role, action, {
+  const check = checkDocTransition(type, actor.role, action, {
     status: doc.status,
     isCreator: doc.createdBy === actor.id,
     creatorRole: await roleOf(tx, doc.createdBy),
     ownerSelfApprove: (await getSetting<boolean>(tx, 'approval.owner_self_approve')) === true,
+    ...(await amountRules(tx, doc)),
   });
   if (!check.ok) {
     const messages = {
@@ -231,8 +258,9 @@ export async function transition(
       FORBIDDEN: 'You do not have permission to do this',
       SELF_VERIFY: 'You cannot verify a document you created',
       SELF_APPROVE: 'You cannot approve a document you created',
+      OWNER_APPROVAL_REQUIRED: "This needs the owner's approval",
     };
-    throw new DomainError(check.code, check.status, messages[check.code]);
+    throw new DomainError(check.code, check.status, check.message ?? messages[check.code]);
   }
 
   const note = comment?.trim() || null;
@@ -247,12 +275,18 @@ export async function transition(
       if (!note) throw new DomainError('COMMENT_REQUIRED', 422, 'Say why the document is rejected');
       break;
     case 'approve': {
+      await def.beforeApprove?.(tx, doc, note, actor);
       const posted = await def.post(tx, doc, actor);
-      Object.assign(set, { docNo: posted.entryNo, journalEntryId: posted.entryId });
+      Object.assign(set, { docNo: posted.entryNo }, posted.entryId ? { journalEntryId: posted.entryId } : {});
       Object.assign(result, { entryId: posted.entryId, docNo: posted.entryNo });
       break;
     }
     case 'cancel': {
+      if (def.cancel) {
+        if (!note) throw new DomainError('REASON_REQUIRED', 422, 'Give a reason for cancelling');
+        await def.cancel(tx, doc, actor, note);
+        break;
+      }
       if (!doc.journalEntryId) throw new Error(`Posted ${type} ${doc.id} has no journal entry`);
       const reversal = await reverseEntry(
         tx,
@@ -298,12 +332,27 @@ export interface InboxItem extends DocSummary {
   docType: DocType;
 }
 
-/** The step a document in `status` is waiting for, if any. */
-const PENDING: Partial<Record<DocStatus, Action>> = { submitted: 'verify', verified: 'approve' };
+/** Setting `po.owner_approval_threshold_paise`, with the document total, for the amount-based rules. */
+async function amountRules(
+  db: DbOrTx,
+  doc: { amountPaise?: number },
+): Promise<Pick<TransitionContext, 'amountPaise' | 'ownerApprovalThresholdPaise'>> {
+  if (doc.amountPaise === undefined) return {};
+  return { amountPaise: doc.amountPaise, ownerApprovalThresholdPaise: await approvalThreshold(db) };
+}
+
+async function approvalThreshold(db: DbOrTx): Promise<number | null> {
+  const [row] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, 'po.owner_approval_threshold_paise'));
+  return typeof row?.value === 'number' ? row.value : null;
+}
 
 /**
- * Documents of every registered type that wait for this user's action: for a manager,
- * submitted documents they did not create; for the owner, verified documents plus
+ * Documents of every registered type that wait for this user's action (the step each type
+ * needs next, `pendingAction`): for a manager, submitted documents they did not create and
+ * verified purchase orders within their approval limit; for the owner, verified documents plus
  * submitted documents created by a manager. While no active manager exists, nobody else
  * can verify, so the owner also gets every other submitted document they may verify.
  * Each is also checked against the
@@ -311,8 +360,8 @@ const PENDING: Partial<Record<DocStatus, Action>> = { submitted: 'verify', verif
  * type's read rule (`mayRead`), so the inbox never lists a document the user cannot open.
  */
 export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]> {
-  const statuses: DocStatus[] =
-    user.role === 'owner' ? ['submitted', 'verified'] : user.role === 'manager' ? ['submitted'] : [];
+  // Managers also approve some verified documents (purchase orders within the limit).
+  const statuses: DocStatus[] = user.role === 'owner' || user.role === 'manager' ? ['submitted', 'verified'] : [];
   if (statuses.length === 0) return [];
 
   const candidates: InboxItem[] = [];
@@ -331,6 +380,7 @@ export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]>
   );
   const ownerSelfApprove = (await getSetting<boolean>(db, 'approval.owner_self_approve')) === true;
   const ownerVerifiesAll = user.role === 'owner' && !(await hasActiveManager(db));
+  const threshold = await approvalThreshold(db);
 
   return candidates
     .filter((d) => {
@@ -340,8 +390,16 @@ export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]>
       if (user.role === 'owner' && d.status === 'submitted' && creatorRole !== 'manager' && !ownerVerifiesAll) {
         return false;
       }
-      const action = PENDING[d.status]!;
-      return checkTransition(user.role, action, { status: d.status, isCreator, creatorRole, ownerSelfApprove }).ok;
+      const action = pendingAction(d.docType, d.status);
+      if (!action) return false;
+      return checkDocTransition(d.docType, user.role, action, {
+        status: d.status,
+        isCreator,
+        creatorRole,
+        ownerSelfApprove,
+        amountPaise: d.amountPaise,
+        ownerApprovalThresholdPaise: threshold,
+      }).ok;
     })
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.getTime() - b.createdAt.getTime());
 }

@@ -6,6 +6,10 @@ export const DOC_API_PATH: Record<DocType, string> = {
   purchase_bill: '/api/purchase-bills',
   sales_invoice: '/api/sales-invoices',
   wage_sheet: '/api/wage-sheets',
+  indent: '/api/indents',
+  purchase_order: '/api/purchase-orders',
+  grn: '/api/grns',
+  vendor_verification: '/api/vendor-verifications',
 };
 
 export const DOC_LABEL: Record<DocType, string> = {
@@ -13,6 +17,10 @@ export const DOC_LABEL: Record<DocType, string> = {
   purchase_bill: 'Purchase bill',
   sales_invoice: 'Sales invoice',
   wage_sheet: 'Wage sheet',
+  indent: 'Indent',
+  purchase_order: 'Purchase order',
+  grn: 'Delivery (GRN)',
+  vendor_verification: 'Vendor visit',
 };
 
 /** Screen that shows one document of each type (a route with an `$id` param). */
@@ -21,6 +29,10 @@ export const DOC_DETAIL_ROUTE: Record<DocType, string> = {
   purchase_bill: '/bills/$id',
   sales_invoice: '/invoices/$id',
   wage_sheet: '/labour/wage-sheets/$id',
+  indent: '/indents/$id',
+  purchase_order: '/purchase-orders/$id',
+  grn: '/deliveries/$id',
+  vendor_verification: '/vendors',
 };
 
 export const ACTION_LABEL: Record<Action, string> = {

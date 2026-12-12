@@ -35,6 +35,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '1172', name: 'GST Input IGST', parent: '1100' },
   { code: '1180', name: 'TDS Receivable', parent: '1100' },
   { code: '1190', name: 'Retention Receivable', parent: '1100' },
+  /** Materials received at site and not yet consumed; per project (charged to 5100 on issue). */
+  { code: '1195', name: 'Site Stock (Materials)', parent: '1100', requiresProject: true },
   { code: '1200', name: 'Fixed Assets', parent: '1000', group: true },
   { code: '1210', name: 'Plant & Machinery', parent: '1200' },
   { code: '1220', name: 'Tools & Equipment', parent: '1200' },
@@ -49,6 +51,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '2140', name: 'TDS Payable', parent: '2100' },
   { code: '2150', name: 'Retention Payable', parent: '2100' },
   { code: '2160', name: 'Client Advances', parent: '2100', controlPartyType: 'client' },
+  /** GRN value at PO rates until the supplier's bill arrives (the bill debits it); per project. */
+  { code: '2170', name: 'Goods Received Not Billed', parent: '2100', requiresProject: true },
 
   { code: '3000', name: "Partners' Funds", parent: null, group: true },
   { code: '3100', name: "Partners' Capital", parent: '3000', group: true },
@@ -91,6 +95,10 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'labour.ot_multiplier': 1,
   /** TDS rate (bps) per section, applied to a purchase bill's taxable value. */
   'tds.sections': { '194C-IND': 100, '194C-OTH': 200 },
+  /** POs above ₹1,00,000 need the owner's approval; a manager approves the rest. */
+  'po.owner_approval_threshold_paise': 10_000_000,
+  'grn.over_receipt_tolerance_pct': 5,
+  'match.tolerance_pct': 1,
 };
 
 export interface SeedOptions {

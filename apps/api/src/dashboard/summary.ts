@@ -5,6 +5,8 @@ import type { AuthUser } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { projectCost } from '../reports/project-cost.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { grnLines, grns, indents, purchaseOrders, stockMovements } from '../db/schema/procurement.js';
 
 /** One posted journal entry for the dashboard's recent activity list. */
 export interface RecentEntry {
@@ -41,6 +43,38 @@ export interface OpenDoc {
   projectId: string | null;
 }
 
+/** Count and value of a set of purchase orders. */
+export interface PoFigure {
+  count: number;
+  valuePaise: number;
+}
+
+export interface ProcurementSummary {
+  /** Issued orders still awaiting delivery (open or partly received), at their order value. */
+  openPos: PoFigure;
+  /** Of those, expected within the next 7 days (as of `asOf`, inclusive). */
+  dueThisWeek: PoFigure;
+  /** Of those, expected before `asOf`. */
+  overduePos: PoFigure;
+  /** Active vendors not (or no longer) physically verified. */
+  unverifiedVendors: number;
+  /** Indents waiting for approval. */
+  pendingIndents: number;
+  /** Site stock at cost per project (non-zero), largest first, and the company total. */
+  stockByProject: Array<{ projectId: string; projectCode: string; projectName: string; valuePaise: number }>;
+  stockValuePaise: number;
+  /** The latest posted deliveries, at most 5. */
+  recentGrns: Array<{
+    id: string;
+    docNo: string | null;
+    grnDate: string;
+    vendorName: string;
+    projectCode: string;
+    acceptedValuePaise: number;
+    hasRejection: boolean;
+  }>;
+}
+
 export interface DashboardSummary {
   /** The date the balances are taken at. */
   asOf: string;
@@ -60,6 +94,76 @@ export interface DashboardSummary {
   open: OpenDoc[];
   /** Cost and revenue per project from the start of the FY to `asOf`, biggest cost first. */
   projects: ProjectCostSummary[];
+  procurement: ProcurementSummary;
+}
+
+/** Adds days to a YYYY-MM-DD date. */
+function plusDays(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Purchase and site-stock figures for the dashboard. */
+export async function procurementSummary(db: DbOrTx, asOf: string): Promise<ProcurementSummary> {
+  const weekEnd = plusDays(asOf, 6);
+  const figure = (where: ReturnType<typeof sql>) =>
+    sql<string>`json_build_object('count', count(*) filter (where ${where}), 'valuePaise', coalesce(sum(${purchaseOrders.totalPaise}) filter (where ${where}), 0))`;
+  const [po] = await db
+    .select({
+      open: figure(sql`true`),
+      due: figure(sql`${purchaseOrders.expectedDate} between ${asOf} and ${weekEnd}`),
+      overdue: figure(sql`${purchaseOrders.expectedDate} < ${asOf}`),
+    })
+    .from(purchaseOrders)
+    .where(and(eq(purchaseOrders.status, 'posted'), inArray(purchaseOrders.receiptStatus, ['open', 'partial'])));
+  const fig = (v: unknown): PoFigure => {
+    const o = (typeof v === 'string' ? JSON.parse(v) : v) as { count: number; valuePaise: number | string };
+    return { count: Number(o.count), valuePaise: Number(o.valuePaise) };
+  };
+  const [vendors] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(parties)
+    .where(and(eq(parties.type, 'vendor'), eq(parties.active, true), sql`${parties.verificationStatus} <> 'verified'`));
+  const [pending] = await db.select({ n: sql<number>`count(*)::int` }).from(indents).where(eq(indents.status, 'submitted'));
+  const stock = await db
+    .select({
+      projectId: stockMovements.projectId,
+      projectCode: projects.code,
+      projectName: projects.name,
+      valuePaise: sql<number>`sum(${stockMovements.valuePaise})::bigint`.mapWith(Number),
+    })
+    .from(stockMovements)
+    .innerJoin(projects, eq(projects.id, stockMovements.projectId))
+    .where(lte(stockMovements.date, asOf))
+    .groupBy(stockMovements.projectId, projects.code, projects.name);
+  const stockByProject = stock.filter((s) => s.valuePaise !== 0).sort((a, b) => b.valuePaise - a.valuePaise);
+  const recentGrns = await db
+    .select({
+      id: grns.id,
+      docNo: grns.docNo,
+      grnDate: grns.grnDate,
+      vendorName: parties.name,
+      projectCode: projects.code,
+      acceptedValuePaise: grns.acceptedValuePaise,
+      hasRejection: sql<boolean>`exists (select 1 from ${grnLines} l where l.grn_id = ${grns.id} and l.rejected_qty > 0)`,
+    })
+    .from(grns)
+    .innerJoin(parties, eq(parties.id, grns.vendorId))
+    .innerJoin(projects, eq(projects.id, grns.projectId))
+    .where(eq(grns.status, 'posted'))
+    .orderBy(desc(grns.grnDate), desc(grns.postedAt))
+    .limit(5);
+  return {
+    openPos: fig(po?.open),
+    dueThisWeek: fig(po?.due),
+    overduePos: fig(po?.overdue),
+    unverifiedVendors: vendors?.n ?? 0,
+    pendingIndents: pending?.n ?? 0,
+    stockByProject,
+    stockValuePaise: stockByProject.reduce((s, p) => s + p.valuePaise, 0),
+    recentGrns,
+  };
 }
 
 const RECENT_LIMIT = 8;
@@ -148,5 +252,6 @@ export async function dashboardSummary(db: DbOrTx, asOf: string, user: AuthUser)
     .slice(0, OPEN_LIMIT)
     .map(({ createdAt: _, ...d }) => d);
 
-  return { asOf, fy, fyFrom, cashBankPaise, receivablesPaise, payablesPaise, recent, openCounts, open, projects };
+  const procurement = await procurementSummary(db, asOf);
+  return { asOf, fy, fyFrom, cashBankPaise, receivablesPaise, payablesPaise, recent, openCounts, open, projects, procurement };
 }

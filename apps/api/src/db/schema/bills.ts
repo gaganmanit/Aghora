@@ -17,6 +17,7 @@ import {
 import { accounts, journalEntries } from './accounting.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
+import { purchaseOrderLines, purchaseOrders } from './procurement.js';
 import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
 
 const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
@@ -69,6 +70,8 @@ export const purchaseBills = pgTable(
     tdsSection: text('tds_section'),
     tdsBps: integer('tds_bps').notNull().default(0),
     notes: text('notes'),
+    /** The purchase order this bill is for (3-way match), if any. */
+    purchaseOrderId: uuid('purchase_order_id').references(() => purchaseOrders.id),
     ...totalColumns(),
     tdsPaise: money('tds_paise'),
     payablePaise: money('payable_paise'),
@@ -84,6 +87,7 @@ export const purchaseBills = pgTable(
       .where(sql`${t.status} <> 'cancelled'`),
     index('purchase_bills_status_idx').on(t.status),
     index('purchase_bills_date_idx').on(t.billDate),
+    index('purchase_bills_po_idx').on(t.purchaseOrderId),
   ],
 );
 
@@ -109,12 +113,15 @@ export const purchaseBillLines = pgTable(
     ratePaise: money('rate_paise'),
     gstBps: integer('gst_bps').notNull(),
     itcEligible: boolean('itc_eligible').notNull().default(true),
+    /** The PO line this bill line bills (the bill's PO). */
+    poLineId: uuid('po_line_id').references(() => purchaseOrderLines.id),
     taxablePaise: money('taxable_paise'),
     cgstPaise: money('cgst_paise'),
     sgstPaise: money('sgst_paise'),
     igstPaise: money('igst_paise'),
   },
   (t) => [
+    index('purchase_bill_lines_po_line_idx').on(t.poLineId),
     unique('purchase_bill_lines_bill_line_unique').on(t.billId, t.lineNo),
     check('purchase_bill_lines_amounts_check', sql`${t.ratePaise} >= 0 and ${t.taxablePaise} >= 0 and ${t.gstBps} >= 0`),
   ],

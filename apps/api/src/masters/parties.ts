@@ -100,12 +100,33 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
         address: before.address,
         bank: before.bank,
         trade: before.trade,
+        tradeName: before.tradeName,
+        creditDays: before.creditDays,
         dailyRatePaise: before.dailyRatePaise,
         profitShareBps: before.profitShareBps,
         active: before.active,
         ...patch,
       });
-      const [after] = await tx.update(parties).set(merged).where(eq(parties.id, id)).returning();
+      // A verified vendor whose GSTIN or bank details change must be verified again.
+      const reverify =
+        before.type === 'vendor' &&
+        before.verificationStatus === 'verified' &&
+        ((merged.gstin ?? null) !== before.gstin || JSON.stringify(merged.bank ?? null) !== JSON.stringify(before.bank ?? null));
+      const [after] = await tx
+        .update(parties)
+        .set(reverify ? { ...merged, verificationStatus: 'unverified', verificationId: null } : merged)
+        .where(eq(parties.id, id))
+        .returning();
+      if (reverify) {
+        await writeAudit(tx, {
+          ...auditContext(req),
+          action: 'verification_reset',
+          entity: 'parties',
+          entityId: id,
+          before: { verificationStatus: before.verificationStatus, gstin: before.gstin, bank: before.bank },
+          after: { verificationStatus: 'unverified', gstin: after!.gstin, bank: after!.bank },
+        });
+      }
       if (before.type === 'partner' && after!.name !== before.name) {
         for (const [groupCode, suffix] of [['3100', 'Capital'], ['3200', 'Current']] as const) {
           const [group] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.code, groupCode));

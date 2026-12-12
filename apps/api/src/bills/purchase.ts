@@ -4,6 +4,7 @@ import {
   normalizeBillNo,
   purchaseBillAmounts,
   purchaseBillCreateSchema,
+  GOODS_RECEIVED_NOT_BILLED_ACCOUNT,
   PURCHASE_BILL_PREFIX,
   type DocStatus,
   type PurchaseBillCreate,
@@ -29,6 +30,8 @@ import { parties } from '../db/schema/masters.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { assertGstRates, assertProjectsExist, companyStateCode, loadParty, pick, unknownRef } from './common.js';
+import { purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
+import { billMatch } from '../procurement/match.js';
 
 const DOC_TYPE = 'purchase_bill';
 const UNIQUE_BILL_NO = 'purchase_bills_party_fy_bill_no_unique';
@@ -67,9 +70,17 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
     (await db.select().from(accounts).where(inArray(accounts.id, accountIds))).map((a) => [a.id, a]),
   );
   const fixedAssets = await accountByCode(db, '1200');
+  await checkPoLink(db, input, party.id);
   input.lines.forEach((l, i) => {
     const account = accountById.get(l.accountId);
     if (!account) throw unknownRef(`Line ${i + 1}: unknown account`);
+    if (l.poLineId) {
+      // Goods on the order were taken into site stock at the GRN; the bill clears 2170.
+      if (account.code !== GOODS_RECEIVED_NOT_BILLED_ACCOUNT) {
+        throw new DomainError('BAD_LINE_ACCOUNT', 422, `Line ${i + 1}: a line billing a purchase-order item goes to ${GOODS_RECEIVED_NOT_BILLED_ACCOUNT} Goods Received Not Billed`);
+      }
+      return;
+    }
     const usable = !account.isGroup && account.active && (account.kind === 'expense' || account.parentId === fixedAssets.id);
     if (!usable) {
       throw new DomainError(
@@ -132,6 +143,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
       tdsSection: input.tdsSection ?? null,
       tdsBps,
       notes: input.notes ?? null,
+      purchaseOrderId: input.purchaseOrderId ?? null,
       interState,
       taxablePaise: totals.taxablePaise,
       cgstPaise: totals.cgstPaise,
@@ -153,9 +165,36 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
       ratePaise: l.ratePaise,
       gstBps: l.gstBps,
       itcEligible: l.itcEligible,
+      poLineId: l.poLineId ?? null,
       ...lineTax[i]!,
     })),
   };
+}
+
+/**
+ * A bill against a purchase order: the order is issued (or since closed) and not cancelled
+ * (PO_NOT_ISSUED), from the same vendor (PO_VENDOR_MISMATCH), for the bill's project
+ * (PO_PROJECT_MISMATCH); every PO line on the bill is that order's (BAD_PO_LINE). Without an
+ * order, no line may name a PO line.
+ */
+async function checkPoLink(db: DbOrTx, input: PurchaseBillCreate, partyId: string): Promise<void> {
+  const poLineIds = input.lines.map((l) => l.poLineId).filter((x): x is string => !!x);
+  if (!input.purchaseOrderId) {
+    if (poLineIds.length > 0) throw new DomainError('BAD_PO_LINE', 422, 'Choose the purchase order these lines are from');
+    return;
+  }
+  const [po] = await db.select().from(purchaseOrders).where(eq(purchaseOrders.id, input.purchaseOrderId));
+  if (!po) throw unknownRef('Unknown purchase order');
+  if (po.status !== 'posted') throw new DomainError('PO_NOT_ISSUED', 422, 'Bills can be linked only to an issued purchase order');
+  if (po.vendorId !== partyId) throw new DomainError('PO_VENDOR_MISMATCH', 422, 'The purchase order is with another vendor');
+  if (input.projectId !== po.projectId) throw new DomainError('PO_PROJECT_MISMATCH', 422, "The bill's project must be the purchase order's");
+  if (poLineIds.length > 0) {
+    const ok = await db
+      .select({ id: purchaseOrderLines.id })
+      .from(purchaseOrderLines)
+      .where(and(eq(purchaseOrderLines.poId, po.id), inArray(purchaseOrderLines.id, poLineIds)));
+    if (new Set(ok.map((r) => r.id)).size !== new Set(poLineIds).size) throw new DomainError('BAD_PO_LINE', 422, 'A line is not from this purchase order');
+  }
 }
 
 /** Stores prepared values on an existing bill (header updated, lines replaced). */
@@ -193,6 +232,7 @@ function lineDto(l: PurchaseBillLineRow) {
     ratePaise: l.ratePaise,
     gstBps: l.gstBps,
     itcEligible: l.itcEligible,
+    poLineId: l.poLineId,
     taxablePaise: l.taxablePaise,
     cgstPaise: l.cgstPaise,
     sgstPaise: l.sgstPaise,
@@ -214,6 +254,8 @@ const headerColumns = {
   tdsSection: purchaseBills.tdsSection,
   tdsBps: purchaseBills.tdsBps,
   notes: purchaseBills.notes,
+  purchaseOrderId: purchaseBills.purchaseOrderId,
+  poNo: purchaseOrders.docNo,
   taxablePaise: purchaseBills.taxablePaise,
   cgstPaise: purchaseBills.cgstPaise,
   sgstPaise: purchaseBills.sgstPaise,
@@ -236,11 +278,14 @@ export async function getPurchaseBill(db: DbOrTx, id: string) {
     .select(headerColumns)
     .from(purchaseBills)
     .innerJoin(parties, eq(parties.id, purchaseBills.partyId))
+    .leftJoin(purchaseOrders, eq(purchaseOrders.id, purchaseBills.purchaseOrderId))
     .where(eq(purchaseBills.id, id));
   if (!bill) throw docNotFound();
+  const lines = (await linesOf(db, id)).map(lineDto);
   return {
     ...bill,
-    lines: (await linesOf(db, id)).map(lineDto),
+    lines,
+    match: await billMatch(db, { id, purchaseOrderId: bill.purchaseOrderId, lines }),
     attachments: await attachmentsOf(db, DOC_TYPE, id),
     history: await historyOf(db, DOC_TYPE, id),
   };
@@ -259,6 +304,7 @@ export async function listPurchaseBills(db: DbOrTx, filter: { status?: DocStatus
     .select(headerColumns)
     .from(purchaseBills)
     .innerJoin(parties, eq(parties.id, purchaseBills.partyId))
+    .leftJoin(purchaseOrders, eq(purchaseOrders.id, purchaseBills.purchaseOrderId))
     .where(and(...conds))
     .orderBy(desc(purchaseBills.billDate), desc(purchaseBills.createdAt));
 }
@@ -275,13 +321,15 @@ const VIEW_HEADER = [
   'interState',
   'tdsSection',
   'notes',
+  'purchaseOrderId',
+  'poNo',
   'status',
   'docNo',
   'createdBy',
   'createdAt',
   'updatedAt',
 ] as const;
-const VIEW_LINE = ['lineNo', 'description', 'hsnSac', 'accountId', 'projectId', 'qty', 'unit', 'gstBps', 'itcEligible'] as const;
+const VIEW_LINE = ['lineNo', 'description', 'hsnSac', 'accountId', 'projectId', 'qty', 'unit', 'gstBps', 'itcEligible', 'poLineId'] as const;
 
 /** A bill as a supervisor sees it: no rates, amounts, taxes, totals, TDS or attachments. */
 export function billWithoutMoney(bill: PurchaseBillDetail) {
@@ -298,7 +346,7 @@ export function billSummaryWithoutMoney(bill: Awaited<ReturnType<typeof listPurc
 }
 
 function snapshot(bill: PurchaseBillDetail) {
-  const { attachments: _files, history: _history, ...rest } = bill;
+  const { attachments: _files, history: _history, match: _match, ...rest } = bill;
   return rest;
 }
 
@@ -337,6 +385,7 @@ function asInput(bill: PurchaseBillDetail): PurchaseBillCreate {
     placeOfSupply: bill.placeOfSupply,
     tdsSection: bill.tdsSection as TdsSection | null,
     notes: bill.notes,
+    purchaseOrderId: bill.purchaseOrderId,
     lines: bill.lines.map((l) => ({
       description: l.description,
       hsnSac: l.hsnSac,
@@ -347,6 +396,7 @@ function asInput(bill: PurchaseBillDetail): PurchaseBillCreate {
       ratePaise: l.ratePaise,
       gstBps: l.gstBps,
       itcEligible: l.itcEligible,
+      poLineId: l.poLineId,
     })),
   };
 }
@@ -443,6 +493,30 @@ registerDocType<BillDoc>(DOC_TYPE, {
     if (!(await hasAttachment(tx, DOC_TYPE, doc.id))) {
       throw new DomainError('ATTACHMENT_REQUIRED', 422, 'Attach a photo of the bill before submitting it');
     }
+  },
+
+  /**
+   * A bill whose 3-way match is off (beyond setting `match.tolerance_pct`) is approved only
+   * with a comment saying why (MATCH_COMMENT_REQUIRED); such an approval is audited with the
+   * match.
+   */
+  async beforeApprove(tx, doc, comment, actor) {
+    const bill = await getPurchaseBill(tx, doc.id);
+    if (!bill.match || bill.match.status === 'matched') return;
+    if (!comment) {
+      throw new DomainError(
+        'MATCH_COMMENT_REQUIRED',
+        422,
+        `This bill does not match its purchase order and deliveries (${bill.match.status === 'qty_mismatch' ? 'quantity' : 'rate'}); say why it should be approved`,
+      );
+    }
+    await writeAudit(tx, {
+      actor,
+      action: 'approve_with_mismatch',
+      entity: 'purchase_bills',
+      entityId: doc.id,
+      after: { comment, match: bill.match },
+    });
   },
 
   async post(tx, doc, actor) {
