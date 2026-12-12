@@ -1,0 +1,137 @@
+import type { GstReconStatus } from '@aghora/shared';
+
+export interface ReconSummary {
+  period: string;
+  import: { id: string; fileName: string | null; importedAt: string; invoiceCount: number; skipped: Array<{ section: string; count: number }>; gstin: string | null } | null;
+  counts: Record<GstReconStatus, number>;
+  total: number;
+  matchRateBps: number | null;
+  itcAtRiskPaise: number;
+  unclaimedItcPaise: number;
+  openIssues: number;
+  flagged: number;
+}
+
+export interface ReconItem {
+  id: string;
+  status: GstReconStatus;
+  recordId: string | null;
+  billId: string | null;
+  partyId: string | null;
+  partyName: string | null;
+  supplierName: string | null;
+  ctin: string | null;
+  invoiceNo: string;
+  portalDate: string | null;
+  booksDate: string | null;
+  portalTaxablePaise: number | null;
+  booksTaxablePaise: number | null;
+  portalTaxPaise: number | null;
+  booksTaxPaise: number | null;
+  itcAtRiskPaise: number;
+  detail: string | null;
+  resolution: 'open' | 'accepted' | 'flagged';
+  note: string | null;
+  resolvedAt: string | null;
+}
+
+export interface GstHold {
+  partyId: string;
+  partyName: string;
+  flaggedPaise: number;
+  openPaise: number;
+  invoices: number;
+}
+
+interface TaxSplit {
+  cgst: number;
+  sgst: number;
+  igst: number;
+}
+
+export interface GstMonth {
+  period: string;
+  outputTaxPaise: number;
+  inputTaxPaise: number;
+  netPayablePaise: number;
+  carryForwardPaise: number;
+  books: { output: { totals: TaxSplit }; input: { totals: TaxSplit }; netPayable: TaxSplit; carryForward: TaxSplit };
+  advances: { taxOnAdvancesPaise: number; setOffPaise: number; openBalancePaise: number };
+  reconciliation: ReconSummary;
+  heldFromSuppliersPaise: number;
+  holds: GstHold[];
+}
+
+export interface RateRow {
+  gstBps: number;
+  taxablePaise: number;
+  igstPaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+}
+
+export interface Gstr1 {
+  period: string;
+  b2b: Array<{ invoiceId: string; invoiceNo: string; date: string; recipientName: string | null; gstin: string; placeOfSupply: string; reverseCharge: 'N'; valuePaise: number; rates: RateRow[] }>;
+  b2cl: Array<{ invoiceId: string; invoiceNo: string; date: string; placeOfSupply: string; valuePaise: number; rates: RateRow[] }>;
+  b2cs: Array<{ placeOfSupply: string; type: 'intra' | 'inter' } & RateRow>;
+  hsn: Array<{ sac: string; count: number } & RateRow>;
+  documents: Array<{ nature: string; from: string; to: string; total: number; cancelled: number }>;
+  advancesReceived: Array<{ placeOfSupply: string } & RateRow>;
+  advancesAdjusted: Array<{ placeOfSupply: string } & RateRow>;
+  totals: { b2b: Omit<RateRow, 'gstBps'>; b2cl: Omit<RateRow, 'gstBps'>; b2cs: Omit<RateRow, 'gstBps'>; all: Omit<RateRow, 'gstBps'>; invoiceCount: number };
+}
+
+export interface Advance {
+  id: string;
+  receiptVoucherId: string;
+  receiptNo: string | null;
+  partyId: string;
+  partyName: string;
+  projectId: string | null;
+  projectCode: string | null;
+  receivedOn: string;
+  amountPaise: number;
+  gstBps: number;
+  placeOfSupply: string;
+  interState: boolean;
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  taxPaise: number;
+  taxVoucherId: string;
+  taxVoucherStatus: string;
+  taxVoucherNo: string | null;
+  note: string | null;
+  adjustedTaxablePaise: number;
+  balanceTaxablePaise: number;
+  adjustments: Array<{ id: string; salesInvoiceId: string; invoiceNo: string | null; date: string; taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; voucherId: string; voucherStatus: string; voucherNo: string | null }>;
+}
+
+export interface AdvanceCandidate {
+  voucherId: string;
+  docNo: string | null;
+  date: string;
+  narration: string;
+  projectId: string | null;
+  partyId: string;
+  partyName: string;
+  amountPaise: number;
+}
+
+/** Tax of a rate row (all heads). */
+export const taxOf = (r: Pick<RateRow, 'igstPaise' | 'cgstPaise' | 'sgstPaise'>) => r.igstPaise + r.cgstPaise + r.sgstPaise;
+
+export const GST_KEY = ['gst'] as const;
+
+/** GST state codes (first two digits of a GSTIN; place of supply). */
+export const GST_STATE: Record<string, string> = {
+  '01': 'Jammu & Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi',
+  '08': 'Rajasthan', '09': 'Uttar Pradesh', '10': 'Bihar', '11': 'Sikkim', '12': 'Arunachal Pradesh', '13': 'Nagaland', '14': 'Manipur',
+  '15': 'Mizoram', '16': 'Tripura', '17': 'Meghalaya', '18': 'Assam', '19': 'West Bengal', '20': 'Jharkhand', '21': 'Odisha',
+  '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat', '26': 'Dadra & Nagar Haveli and Daman & Diu', '27': 'Maharashtra',
+  '29': 'Karnataka', '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry', '35': 'Andaman & Nicobar',
+  '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh', '97': 'Other territory',
+};
+export const stateName = (code: string) => (GST_STATE[code] ? `${code} ${GST_STATE[code]}` : code);

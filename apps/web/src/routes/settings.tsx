@@ -1,10 +1,11 @@
 import { SETTING_SCHEMAS } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
-import { Building2, CircleCheck, HardHat, Percent, ShieldCheck, ShoppingCart } from 'lucide-react';
+import { Building2, CircleCheck, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBanner } from '../components/ErrorBanner';
+import { DesignPicker } from '../dashboards/DesignPicker';
 import { Button, Checkbox, Field, Input, LoadingState, PageHeader, StickyBar, Textarea } from '../components/ui';
 
 type Key = keyof typeof SETTING_SCHEMAS;
@@ -93,6 +94,17 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => String(v),
     toValue: (d) => Number(d),
   },
+  'dashboard.default_design': {
+    label: 'Company dashboard design',
+    hint: 'Chosen in the Dashboard design section below',
+    ...text,
+  },
+  'escalation.interval_minutes': {
+    label: 'Check escalations every (minutes)',
+    hint: 'How often overdue approvals, mismatches and expiring documents are checked; 0 turns the automatic check off.',
+    toDraft: (v) => String(v ?? ''),
+    toValue: (d) => Number(d),
+  },
   'tds.sections': {
     label: 'TDS rates (%)',
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number>).map(([k, b]) => [k, pct(b)])),
@@ -145,9 +157,16 @@ const SECTIONS: Section[] = [
     icon: HardHat,
     keys: ['labour.hours_per_day', 'labour.ot_multiplier'],
   },
+  {
+    id: 'alerts',
+    title: 'Alerts and escalations',
+    description: 'The escalation rules themselves are on the Escalations screen.',
+    icon: Siren,
+    keys: ['escalation.interval_minutes'],
+  },
 ];
 /** Fields that share a row on wide screens. */
-const HALF = new Set<Key>(['company.gstin', 'company.state_code', 'labour.hours_per_day', 'labour.ot_multiplier', 'grn.over_receipt_tolerance_pct', 'match.tolerance_pct']);
+const HALF = new Set<Key>(['company.gstin', 'company.state_code', 'labour.hours_per_day', 'labour.ot_multiplier', 'grn.over_receipt_tolerance_pct', 'match.tolerance_pct', 'escalation.interval_minutes']);
 
 const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -301,6 +320,25 @@ export function SettingsPage() {
               </section>
             );
           })}
+
+          <section id="dashboard-design" aria-labelledby="settings-dashboard-design" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white shadow-card">
+            <div className="grid gap-5 p-4 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)] md:gap-8 md:p-6">
+              <div className="flex items-start gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+                  <LayoutDashboard className="size-[18px]" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 id="settings-dashboard-design" className="text-base font-semibold text-slate-900">
+                    Dashboard design
+                  </h2>
+                  <p className="mt-0.5 text-label text-slate-500">
+                    Every design stays available. Preview one, use it yourself, or make it what everyone sees unless they choose their own. Saved at once.
+                  </p>
+                </div>
+              </div>
+              <DesignPicker company />
+            </div>
+          </section>
 
           {(changed.length > 0 || saved || !!save.error) && (
             <StickyBar>

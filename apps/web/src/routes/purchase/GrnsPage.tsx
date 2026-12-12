@@ -4,6 +4,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { PackageCheck, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
+import { useTabParam } from '../../components/charts';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -21,7 +22,7 @@ export const grnStatus = (s: string) => (s === 'posted' ? 'received' : s);
 export function GrnsPage() {
   const me = useMe().data;
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('');
+  const [tab, setTab] = useState<Tab>(useTabParam<Tab>(['draft', 'posted', 'rejection']));
   const [projectId, setProjectId] = useState('');
   const [q, setQ] = useState('');
   const list = useQuery({ queryKey: [...GRN_LISTS_KEY, {}], queryFn: () => api<GrnSummary[]>('/api/grns') });

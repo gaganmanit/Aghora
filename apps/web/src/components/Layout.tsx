@@ -23,6 +23,7 @@ import { useEffect, useState } from 'react';
 import { logout } from '../api';
 import { useHasSession, useMe, type SessionUser } from '../auth';
 import { groupedNav, mobileNav, navItemFor, type NavItem } from '../nav';
+import { NotificationBell } from '../routes/alerts/notifications';
 import { todayIst } from '../workflow';
 import { inboxQuery } from './WorkflowActions';
 import { Avatar } from './ui/Avatar';
@@ -81,6 +82,7 @@ function useCrumbs(): { label: string; to?: string }[] {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const item = navItemFor(pathname);
   if (pathname === '/account') return [{ label: 'My account' }];
+  if (pathname === '/notifications') return [{ label: 'Notifications' }];
   if (!item) return [];
   const crumbs: { label: string; to?: string }[] = [{ label: item.label, to: item.path }];
   const rest = pathname.slice(item.path.length).split('/').filter(Boolean);
@@ -222,6 +224,7 @@ function TopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void }) {
           )}
         />
       )}
+      <NotificationBell />
       <DropdownMenu
         label="Account"
         header={<UserHeader me={me} />}
@@ -245,6 +248,7 @@ function MobileTopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void 
         <LogoMark />
       </Link>
       <span className="min-w-0 flex-1 truncate text-base font-semibold text-slate-900">{title}</span>
+      <NotificationBell mobile />
       <DropdownMenu
         label="Account"
         header={<UserHeader me={me} />}
@@ -311,7 +315,7 @@ function TabBar({ me, pending, onLogout }: { me: SessionUser; pending: number; o
   const { tabs, more } = mobileNav(me.role);
   const [open, setOpen] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const inMore = more.some((i) => navItemFor(pathname) === i) || pathname === '/account';
+  const inMore = more.some((i) => navItemFor(pathname) === i) || pathname === '/account' || pathname === '/notifications';
   const cell = 'relative flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[11px] font-medium';
   return (
     <>

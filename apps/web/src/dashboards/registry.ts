@@ -1,0 +1,54 @@
+import type { ComponentType } from 'react';
+import { ClassicDashboard } from '../routes/dashboard';
+import { Pass01Dashboard } from './Pass01Dashboard';
+
+/**
+ * Every dashboard design the app can show. Each pass may add one; none is ever removed, so
+ * the owner can switch between them in Settings and judge them side by side. A design's id
+ * is what the API stores (per user, and as the company default), so ids never change.
+ */
+export interface DashboardDesign {
+  id: string;
+  name: string;
+  /** The build pass that added it (0 = the original dashboard). */
+  pass: number;
+  description: string;
+  /** What is on it, in a few short lines for the picker card. */
+  highlights: string[];
+  /** The research the design was built from, relative to the repository root. */
+  sources: string | null;
+  /** A screenshot of the design at desktop width (served from /public). */
+  thumbnail: string;
+  component: ComponentType;
+}
+
+export const DESIGNS: readonly DashboardDesign[] = [
+  {
+    id: 'classic',
+    name: 'Classic',
+    pass: 0,
+    description: 'The original dashboard: money position, work waiting for you, recent postings and project costs.',
+    highlights: ['Cash, receivables, payables', 'Approvals and recent activity', 'Project cost against billing'],
+    sources: null,
+    thumbnail: '/dashboard-designs/classic.jpg',
+    component: ClassicDashboard,
+  },
+  {
+    id: 'procurement-control',
+    name: 'Procurement control',
+    pass: 1,
+    description:
+      'Built from ten procurement dashboards (Zoho, Oracle, Infor, Dynamics 365, Odoo, Procore): what is late first, then the indent-to-delivery pipeline, vendors and site stock.',
+    highlights: ['Attention required, linked to filtered lists', 'Pipeline from indent to goods received', 'Vendor on-time and in-full, top 5 of N', 'Deliveries due and overdue, site stock, payables ageing'],
+    sources: 'docs/research/dashboards/pass-01.md',
+    thumbnail: '/dashboard-designs/procurement-control.jpg',
+    component: Pass01Dashboard,
+  },
+];
+
+export const DEFAULT_DESIGN = 'classic';
+
+/** The design with this id, or Classic when the id is unknown (e.g. a design from a newer build). */
+export function designById(id: string | null | undefined): DashboardDesign {
+  return DESIGNS.find((d) => d.id === id) ?? DESIGNS.find((d) => d.id === DEFAULT_DESIGN)!;
+}

@@ -1,0 +1,165 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { setTokens } from '../api';
+import { PROJECT, SETTINGS, user } from '../test-fixtures';
+import { renderApp } from '../test-utils';
+import { DESIGNS, designById } from './registry';
+import type { DashboardSummary, DesignState, ProcurementSummary } from './types';
+
+const owner = user('owner');
+const manager = user('manager');
+
+const fig = (count: number, valuePaise: number) => ({ count, valuePaise });
+const procurement: ProcurementSummary = {
+  openPos: fig(4, 52_00_000_00),
+  dueThisWeek: fig(1, 43_260_00),
+  overduePos: fig(2, 1_32_940_00),
+  unverifiedVendors: 1,
+  pendingIndents: 3,
+  stockByProject: [{ projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name, valuePaise: 5_60_000_00 }],
+  stockValuePaise: 5_60_000_00,
+  recentGrns: [{ id: 'g1', docNo: 'GRN/26-27/00002', grnDate: '2026-12-11', vendorName: 'Bhopal Steel & Hardware', projectCode: PROJECT.code, acceptedValuePaise: 1_27_800_00, hasRejection: false }],
+  dueNext15: fig(0, 0),
+  pipeline: { requested: 3, approvedNotOrdered: 1, awaitingApproval: fig(2, 1_82_760_00), issued: fig(1, 43_000_00), partReceived: fig(1, 90_000_00), receivedThisFy: fig(9, 13_00_000_00) },
+  poValueByMonth: [
+    { month: '2026-11', valuePaise: 2_40_000_00, count: 3 },
+    { month: '2026-12', valuePaise: 2_40_484_00, count: 2 },
+  ],
+  topVendors: { totalVendors: 4, totalValuePaise: 14_00_000_00, top: [{ vendorId: 'v1', name: 'Shree Cement Traders', valuePaise: 7_20_000_00, orders: 4, shareBps: 5000 }] },
+  delivery: { deliveries: 11, onTimeBps: 6400, closedOrders: 10, inFullBps: 9000, avgDaysToDeliver: 7.8 },
+  vendorExceptions: [],
+  lowStock: [{ projectId: PROJECT.id, projectCode: PROJECT.code, itemId: 'i1', itemName: 'Binding wire', uom: 'kg', qty: '25', reorderLevel: '25' }],
+  lowStockCount: 1,
+  payablesAging: [
+    { label: '0-15 days', paise: 1_98_084_00, count: 2 },
+    { label: '16-30 days', paise: 0, count: 0 },
+    { label: '31-45 days', paise: 0, count: 0 },
+    { label: 'Over 45 days', paise: 0, count: 0 },
+  ],
+  billsDueNext7: fig(0, 0),
+  billsOverdue: fig(3, 6_63_200_00),
+};
+const summary: DashboardSummary = {
+  asOf: '2026-12-12',
+  fy: '26-27',
+  fyFrom: '2026-04-01',
+  cashBankPaise: 26_78_150_00,
+  receivablesPaise: 5_16_000_00,
+  payablesPaise: 8_61_284_00,
+  recent: [],
+  openCounts: { draft: 0, submitted: 0, verified: 0 },
+  open: [],
+  projects: [],
+  procurement,
+};
+
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+let design: DesignState;
+let puts: Array<{ url: string; body: unknown }>;
+beforeEach(() => {
+  localStorage.clear();
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+  design = { userDesign: null, companyDefault: 'classic', effective: 'classic' };
+  puts = [];
+  server.use(
+    http.get('/api/me', () => HttpResponse.json(owner)),
+    http.get('/api/dashboard/summary', () => HttpResponse.json(summary)),
+    http.get('/api/dashboard/design', () => HttpResponse.json(design)),
+    http.put('/api/dashboard/design', async ({ request }) => {
+      const body = (await request.json()) as { designId: string | null };
+      puts.push({ url: '/api/dashboard/design', body });
+      design = { ...design, userDesign: body.designId, effective: body.designId ?? design.companyDefault };
+      return HttpResponse.json(design);
+    }),
+    http.put('/api/dashboard/design/default', async ({ request }) => {
+      const body = (await request.json()) as { designId: string };
+      puts.push({ url: '/api/dashboard/design/default', body });
+      design = { ...design, companyDefault: body.designId, effective: design.userDesign ?? body.designId };
+      return HttpResponse.json(design);
+    }),
+    http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+    http.get('/api/projects', () => HttpResponse.json([PROJECT])),
+    http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+    http.get('/api/gst/summary', () => HttpResponse.json({ reconciliation: { itcAtRiskPaise: 60_480_00, openIssues: 4 } })),
+    http.get('/api/escalations/tickets', () => HttpResponse.json([{ level: 3 }, { level: 1 }])),
+    http.get('/api/dms/tree', () => HttpResponse.json({ total: 5, expiringSoon: 2, expired: 1, tags: [], categories: [] })),
+  );
+});
+
+describe('Dashboard design registry', () => {
+  it('keeps Classic as design 0 and every id unique, with research for each new design', () => {
+    expect(DESIGNS[0]).toMatchObject({ id: 'classic', pass: 0 });
+    expect(new Set(DESIGNS.map((d) => d.id)).size).toBe(DESIGNS.length);
+    for (const d of DESIGNS.slice(1)) expect(d.sources).toMatch(/^docs\/research\/dashboards\/pass-\d\d\.md$/);
+    expect(designById('no-such-design').id).toBe('classic');
+  });
+});
+
+describe('Dashboard page', () => {
+  it('shows Classic when that is the effective design', async () => {
+    renderApp('/');
+    expect(await screen.findByText(/Cash & bank|Cash and bank/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Attention required' })).toBeNull();
+  });
+
+  it('shows Procurement control with the attention list, most urgent first, linking to filtered lists', async () => {
+    design = { userDesign: 'procurement-control', companyDefault: 'classic', effective: 'procurement-control' };
+    renderApp('/');
+    const attention = await screen.findByRole('region', { name: 'Attention required' });
+    const labels = (await within(attention).findAllByRole('link')).map((a) => a.textContent ?? '');
+    // Red lines (overdue, escalated to level 3) come before amber and blue ones.
+    expect(labels[0]).toMatch(/Deliveries overdue/);
+    expect(labels.findIndex((l) => /Escalated to level 3/.test(l))).toBeLessThan(labels.findIndex((l) => /Indents to approve/.test(l)));
+    expect(within(attention).getByRole('link', { name: /Deliveries overdue/ }).getAttribute('href')).toBe('/purchase-orders?tab=overdue');
+    expect(within(attention).getByRole('link', { name: /ITC at risk in GSTR-2B/ }).getAttribute('href')).toBe('/gst');
+    expect(within(attention).getByRole('link', { name: /ITC at risk in GSTR-2B/ }).textContent).toMatch(/₹60,480 of ITC.*4$/);
+    expect(within(attention).getByRole('link', { name: /Documents expired/ })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Vendor performance' }).textContent).toContain('Shree Cement Traders');
+  });
+
+  it('previews another design from ?design= and saves it only on "Use this design"', async () => {
+    renderApp('/?design=procurement-control');
+    const bar = await screen.findByRole('region', { name: 'Design preview' });
+    expect(bar.textContent).toContain('Previewing Procurement control');
+    expect(puts).toHaveLength(0);
+    await userEvent.click(within(bar).getByRole('button', { name: 'Use this design' }));
+    await waitFor(() => expect(puts).toEqual([{ url: '/api/dashboard/design', body: { designId: 'procurement-control' } }]));
+  });
+});
+
+describe('Dashboard design in Settings', () => {
+  it('lists every design with a preview image, and lets the owner use one and set the company default', async () => {
+    renderApp('/settings');
+    const classic = await screen.findByRole('listitem', { name: 'Classic design' });
+    const pc = screen.getByRole('listitem', { name: 'Procurement control design' });
+    expect(await within(classic).findByText('Company default')).toBeTruthy();
+    expect(within(pc).getByText('Pass 1')).toBeTruthy();
+    expect(within(pc).getByRole('img', { name: /Procurement control dashboard/ }).getAttribute('src')).toBe(designById('procurement-control').thumbnail);
+    expect(within(pc).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=procurement-control');
+
+    await userEvent.click(await within(pc).findByRole('button', { name: 'Use this design' }));
+    await waitFor(() => expect((within(pc).getByRole('button', { name: 'In use' }) as HTMLButtonElement).disabled).toBe(true));
+    await userEvent.click(within(pc).getByRole('button', { name: 'Make company default' }));
+    await waitFor(() => expect(within(pc).getByText('Company default')).toBeTruthy());
+    expect(puts).toEqual([
+      { url: '/api/dashboard/design', body: { designId: 'procurement-control' } },
+      { url: '/api/dashboard/design/default', body: { designId: 'procurement-control' } },
+    ]);
+  });
+
+  it('gives a manager the picker in My account without the company default', async () => {
+    server.use(http.get('/api/me', () => HttpResponse.json(manager)));
+    renderApp('/account');
+    const pc = await screen.findByRole('listitem', { name: 'Procurement control design' });
+    expect(await within(pc).findByRole('button', { name: 'Use this design' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Make company default' })).toBeNull();
+  });
+});

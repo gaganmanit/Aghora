@@ -4,6 +4,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { ClipboardList, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
+import { useTabParam } from '../../components/charts';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -26,7 +27,7 @@ const TAB_OF = (i: IndentSummary): Tab => {
 export function IndentsPage() {
   const me = useMe().data;
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('');
+  const [tab, setTab] = useState<Tab>(useTabParam<Tab>(['draft', 'submitted', 'approved', 'ordered', 'cancelled']));
   const [projectId, setProjectId] = useState('');
   const [q, setQ] = useState('');
   const list = useQuery({ queryKey: [...INDENT_LISTS_KEY, {}], queryFn: () => api<IndentSummary[]>('/api/indents') });

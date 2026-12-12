@@ -5,6 +5,12 @@ import { isAuthError, meQuery } from './auth';
 import { Layout } from './components/Layout';
 import { NAV_ITEMS } from './nav';
 import { AccountPage } from './routes/account/AccountPage';
+import { NotificationsPage } from './routes/alerts/notifications';
+import { AnalyticsPage } from './routes/analytics/AnalyticsPage';
+import { BankRecoPage } from './routes/bank/BankRecoPage';
+import { DocumentsPage } from './routes/documents/DocumentsPage';
+import { EscalationsPage } from './routes/escalations/EscalationsPage';
+import { GstPage } from './routes/gst/GstPage';
 import { ApprovalsPage } from './routes/approvals/ApprovalsPage';
 import { BillDetailPage } from './routes/bills/BillDetailPage';
 import { BillsPage } from './routes/bills/BillsPage';
@@ -13,7 +19,7 @@ import { InvoiceDetailPage } from './routes/invoices/InvoiceDetailPage';
 import { InvoicePrintPage } from './routes/invoices/InvoicePrintPage';
 import { InvoicesPage } from './routes/invoices/InvoicesPage';
 import { NewInvoicePage } from './routes/invoices/NewInvoicePage';
-import { DashboardPage } from './routes/dashboard';
+import { DashboardPage } from './dashboards/DashboardPage';
 import { AttendancePage } from './routes/labour/AttendancePage';
 import { LABOUR_PATH } from './routes/labour/types';
 import { BalancesPage } from './routes/labour/BalancesPage';
@@ -103,7 +109,10 @@ function guardSection(sectionPath: string) {
   };
 }
 
-const sectionRoutes = NAV_ITEMS.filter((item) => item.path !== '/reports').map((item) =>
+/** Sections with their own route below, so links to them type-check. */
+const OWN_ROUTES = new Set(['/reports', '/gst', '/bank-reco', '/documents', '/escalations', '/analytics']);
+
+const sectionRoutes = NAV_ITEMS.filter((item) => !OWN_ROUTES.has(item.path)).map((item) =>
   createRoute({
     getParentRoute: () => appRoute,
     path: item.path,
@@ -119,6 +128,14 @@ const reportsRoute = createRoute({
   validateSearch: validateReportSearch,
   component: ReportsPage,
 });
+
+const gstRoute = createRoute({ getParentRoute: () => appRoute, path: '/gst', beforeLoad: guardSection('/gst'), component: GstPage });
+const bankRecoRoute = createRoute({ getParentRoute: () => appRoute, path: '/bank-reco', beforeLoad: guardSection('/bank-reco'), component: BankRecoPage });
+const documentsRoute = createRoute({ getParentRoute: () => appRoute, path: '/documents', beforeLoad: guardSection('/documents'), component: DocumentsPage });
+const escalationsRoute = createRoute({ getParentRoute: () => appRoute, path: '/escalations', beforeLoad: guardSection('/escalations'), component: EscalationsPage });
+const analyticsRoute = createRoute({ getParentRoute: () => appRoute, path: '/analytics', beforeLoad: guardSection('/analytics'), component: AnalyticsPage });
+/** Every signed-in user has notifications; opened from the bell. */
+const notificationsRoute = createRoute({ getParentRoute: () => appRoute, path: '/notifications', component: NotificationsPage });
 
 const voucherDetailRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -299,6 +316,12 @@ const routeTree = rootRoute.addChildren([
     accountRoute,
     ...sectionRoutes,
     reportsRoute,
+    gstRoute,
+    bankRecoRoute,
+    documentsRoute,
+    escalationsRoute,
+    analyticsRoute,
+    notificationsRoute,
     voucherDetailRoute,
     newBillRoute,
     billDetailRoute,

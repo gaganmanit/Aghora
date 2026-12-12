@@ -3,6 +3,11 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Boxes,
   ChartColumn,
+  ChartNoAxesCombined,
+  FolderOpen,
+  Landmark,
+  BadgePercent,
+  Siren,
   ClipboardCheck,
   ClipboardList,
   Database,
@@ -33,6 +38,9 @@ export interface NavItem {
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Approvals', path: '/approvals', group: 'Overview', icon: ClipboardCheck, allowed: (r) => r === 'owner' || r === 'manager' || r === 'accountant' },
+  { label: 'Analytics', path: '/analytics', group: 'Overview', icon: ChartNoAxesCombined, allowed: (r) => can(r, 'reports.view') },
+  { label: 'Documents', path: '/documents', group: 'Overview', icon: FolderOpen, allowed: () => true },
+  { label: 'Escalations', path: '/escalations', group: 'Overview', icon: Siren, allowed: office },
   { label: 'Vouchers', path: '/vouchers', group: 'Accounting', icon: ReceiptText, allowed: (r) => can(r, 'vouchers.create') || can(r, 'reports.view') },
   { label: 'Bills', path: '/bills', group: 'Accounting', icon: ReceiptIndianRupee, allowed: (r) => can(r, 'bills.create') || can(r, 'reports.view') },
   { label: 'Invoices', path: '/invoices', group: 'Accounting', icon: FileText, allowed: (r) => can(r, 'bills.create') || can(r, 'reports.view') },
@@ -43,6 +51,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Vendors', path: '/vendors', group: 'Purchase', icon: Store, allowed: office },
   { label: 'Items', path: '/items', group: 'Purchase', icon: Package, allowed: office },
   { label: 'Labour', path: '/labour', group: 'Site', icon: HardHat, allowed: (r) => can(r, 'attendance.mark') || can(r, 'wages.create') },
+  { label: 'GST', path: '/gst', group: 'Accounting', icon: BadgePercent, allowed: (r) => can(r, 'reports.view') },
+  { label: 'Bank reconciliation', path: '/bank-reco', group: 'Accounting', icon: Landmark, allowed: (r) => can(r, 'reports.view') },
   { label: 'Reports', path: '/reports', group: 'Accounting', icon: ChartColumn, allowed: (r) => can(r, 'reports.view') },
   { label: 'Masters', path: '/masters', group: 'Setup', icon: Database, allowed: (r) => can(r, 'masters.write') },
   { label: 'Users', path: '/users', group: 'Setup', icon: Users, allowed: (r) => can(r, 'users.manage') },
