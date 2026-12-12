@@ -1,6 +1,7 @@
 import { can, formatINR } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, FolderKanban, Hash, MapPin, Pencil, Percent, Truck, UserRound } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { CalendarDays, FolderKanban, Hash, MapPin, Pencil, Percent, ShoppingCart, Truck, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -26,6 +27,7 @@ import { accountLabel, bpsLabel, byId, projectLabel, useAccounts, useParties, us
 import { stateLabel } from '../../states';
 import { BillForm } from './BillForm';
 import { BillTotals } from './BillTotals';
+import { MatchPanel } from './MatchPanel';
 import { billKey, formatQty, type BillDetail, type BillLineRow } from './types';
 
 // The section routes are built from NAV_ITEMS, so their paths are plain strings to the router's types.
@@ -61,7 +63,24 @@ function BillView({ b }: { b: BillDetail }) {
   const isCreator = b.createdBy === me.id;
   const mayAttach = office && isDraft && (isCreator || can(me.role, 'bills.create'));
   const fileInputId = `bill-file-${b.id}`;
-  const workflow = useWorkflowActions({ docType: 'purchase_bill', doc: b, attachmentInputId: mayAttach ? fileInputId : undefined });
+  const mismatch = !!b.match && b.match.status !== 'matched';
+  const workflow = useWorkflowActions({
+    docType: 'purchase_bill',
+    doc: b,
+    attachmentInputId: mayAttach ? fileInputId : undefined,
+    dialogs: mismatch
+      ? {
+          approve: {
+            title: 'Approve a bill that does not match?',
+            description: `It differs from ${b.match!.poNo ?? 'its order'} and the deliveries (${b.match!.status === 'qty_mismatch' ? 'quantity' : 'rate'}). Your reason is kept in the audit log.`,
+            label: 'Why should it be approved anyway?',
+            confirm: 'Approve',
+            comment: true,
+            required: true,
+          },
+        }
+      : undefined,
+  });
   const party = parties.get(b.partyId);
   const projectName = (pid: string | null) => (pid && projects.get(pid) ? projectLabel(projects.get(pid)!) : '');
 
@@ -156,6 +175,15 @@ function BillView({ b }: { b: BillDetail }) {
                   sub: party ? `${party.gstin ? `GSTIN ${party.gstin}` : 'No GSTIN'} · ${party.stateCode ? stateLabel(party.stateCode) : 'State not set'}` : undefined,
                 },
                 { label: 'Bill date', icon: CalendarDays, value: formatDate(b.billDate) },
+                b.purchaseOrderId && {
+                  label: 'Purchase order',
+                  icon: ShoppingCart,
+                  value: (
+                    <Link to="/purchase-orders/$id" params={{ id: b.purchaseOrderId }} className="tabular-nums hover:text-blue-700 hover:underline">
+                      {b.poNo ?? 'Order'}
+                    </Link>
+                  ),
+                },
                 b.docNo && { label: 'Entry', icon: Hash, value: b.docNo },
                 { label: 'Project', icon: FolderKanban, value: projectName(b.projectId) || <span className="text-slate-400">None</span> },
                 {
@@ -183,6 +211,8 @@ function BillView({ b }: { b: BillDetail }) {
               ]}
             />
           </Card>
+
+          {b.match && <MatchPanel match={b.match} />}
 
           <Card flush title={<span id="lines-h">Items</span>} description={`${b.lines.length} ${b.lines.length === 1 ? 'line' : 'lines'}`} aria-labelledby="lines-h">
             <DataTable

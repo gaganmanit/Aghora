@@ -75,6 +75,7 @@ describe('Bill entry', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(posted).toEqual({
+      purchaseOrderId: null,
       partyId: PARTIES.contractor.id,
       billNo: 'INV-12',
       billDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
@@ -83,7 +84,7 @@ describe('Bill entry', () => {
       tdsSection: '194C-OTH',
       notes: null,
       lines: [
-        { description: 'Cement OPC 53', hsnSac: '2523', accountId: ACCOUNTS.materials.id, projectId: null, qty: '10', unit: 'bag', ratePaise: 35_000, gstBps: 1800, itcEligible: true },
+        { description: 'Cement OPC 53', hsnSac: '2523', accountId: ACCOUNTS.materials.id, projectId: null, qty: '10', unit: 'bag', ratePaise: 35_000, gstBps: 1800, itcEligible: true, poLineId: null },
       ],
     });
   });

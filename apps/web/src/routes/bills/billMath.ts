@@ -13,9 +13,12 @@ export interface BillLineValues {
   /** Select value: basis points as a string. */
   gstBps: string;
   itcEligible: boolean;
+  /** Set on lines filled from a purchase order (they post to Goods Received Not Billed). */
+  poLineId?: string | null;
 }
 
 export interface BillFormValues {
+  purchaseOrderId: string;
   partyId: string;
   billNo: string;
   billDate: string;

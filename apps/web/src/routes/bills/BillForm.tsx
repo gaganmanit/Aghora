@@ -1,6 +1,6 @@
 import { formatINR, normalizeBillNo, TDS_SECTIONS, type TdsSection } from '@aghora/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { api, ApiError } from '../../api';
 import { Plus, Trash2 } from 'lucide-react';
@@ -17,6 +17,10 @@ import { amountError, fieldError, resolverFrom } from '../vouchers/useSaveVouche
 import { billFormAmounts, billInterState, billLineAccounts, validQty, type BillFormValues, type BillLineValues } from './billMath';
 import { BillTotals } from './BillTotals';
 import { BILL_LISTS_KEY, billKey, formatQty, type BillDetail } from './types';
+import type { PoBillable, PoSummary } from '../purchase/types';
+
+/** The ledger a purchase-order line posts to: goods received at site, not yet billed (the API's rule). */
+const GRNI_CODE = '2170';
 
 /** API error codes shown on a field instead of the banner. */
 const FIELD_OF_CODE: Record<string, keyof BillFormValues> = {
@@ -37,11 +41,13 @@ const blankLine = (rates: number[]): BillLineValues => ({
   ratePaise: null,
   gstBps: defaultGst(rates),
   itcEligible: true,
+  poLineId: null,
 });
 
 function initialValues(bill: BillDetail | undefined, s: DocSettings): BillFormValues {
   if (!bill) {
     return {
+      purchaseOrderId: '',
       partyId: '',
       billNo: '',
       billDate: todayIst(),
@@ -53,6 +59,7 @@ function initialValues(bill: BillDetail | undefined, s: DocSettings): BillFormVa
     };
   }
   return {
+    purchaseOrderId: bill.purchaseOrderId ?? '',
     partyId: bill.partyId,
     billNo: bill.billNo,
     billDate: bill.billDate,
@@ -70,6 +77,7 @@ function initialValues(bill: BillDetail | undefined, s: DocSettings): BillFormVa
       ratePaise: l.ratePaise ?? null,
       gstBps: String(l.gstBps),
       itcEligible: l.itcEligible,
+      poLineId: l.poLineId ?? null,
     })),
   };
 }
@@ -77,6 +85,7 @@ function initialValues(bill: BillDetail | undefined, s: DocSettings): BillFormVa
 /** The API body (create, or the full replacement of a draft). */
 function billPayload(v: BillFormValues) {
   return {
+    purchaseOrderId: v.purchaseOrderId || null,
     partyId: v.partyId,
     billNo: v.billNo.trim(),
     billDate: v.billDate,
@@ -94,6 +103,7 @@ function billPayload(v: BillFormValues) {
       ratePaise: l.ratePaise!,
       gstBps: Number(l.gstBps),
       itcEligible: l.itcEligible,
+      poLineId: l.poLineId || null,
     })),
   };
 }
@@ -195,10 +205,65 @@ function BillFormInner({
     control,
     handleSubmit,
     setError,
+    setValue,
+    getValues,
     formState: { errors },
   } = useForm<BillFormValues>({ resolver, defaultValues: initialValues(bill, settings) });
-  const { fields, append, remove } = useFieldArray({ control, name: 'lines' });
+  const { fields, append, remove, replace } = useFieldArray({ control, name: 'lines' });
   const values = useWatch({ control }) as BillFormValues;
+  const grni = accounts.find((a) => a.code === GRNI_CODE);
+
+  // Against a purchase order: the vendor's issued orders, and what each line has received but not billed.
+  const isVendor = parties.find((p) => p.id === values.partyId)?.type === 'vendor';
+  const orders = useQuery({
+    queryKey: ['docs', 'purchase_order', { vendorId: values.partyId }],
+    queryFn: () => api<PoSummary[]>(`/api/purchase-orders?vendorId=${values.partyId}&status=posted`),
+    enabled: !!values.partyId && isVendor,
+  });
+  const billable = useQuery({
+    queryKey: ['po-billable', values.purchaseOrderId, bill?.id ?? ''],
+    queryFn: () => api<PoBillable>(`/api/purchase-orders/${values.purchaseOrderId}/billable${bill ? `?excludeBillId=${bill.id}` : ''}`),
+    enabled: !!values.purchaseOrderId,
+  });
+  const billableLine = (id: string | null | undefined) => (id ? billable.data?.lines.find((l) => l.poLineId === id) : undefined);
+  const [poNotice, setPoNotice] = useState<string | null>(null);
+  const pickOrder = async (poId: string) => {
+    setValue('purchaseOrderId', poId);
+    setPoNotice(null);
+    const others = getValues('lines').filter((l) => !l.poLineId && l.description.trim());
+    if (!poId) {
+      replace(others.length ? others : [blankLine(settings.gstRates)]);
+      return;
+    }
+    const b = await qc.fetchQuery({
+      queryKey: ['po-billable', poId, bill?.id ?? ''],
+      queryFn: () => api<PoBillable>(`/api/purchase-orders/${poId}/billable${bill ? `?excludeBillId=${bill.id}` : ''}`),
+    });
+    const open = b.lines.filter((l) => Number(l.billableQty) > 0);
+    const po = orders.data?.find((o) => o.id === poId);
+    setValue('projectId', b.projectId);
+    if (po) setValue('placeOfSupply', po.placeOfSupply);
+    replace([
+      ...open.map((l) => ({
+        description: l.description,
+        hsnSac: l.hsnSac ?? '',
+        accountId: grni?.id ?? '',
+        projectId: '',
+        qty: formatQty(l.billableQty),
+        unit: l.unit,
+        ratePaise: l.ratePaise,
+        gstBps: String(l.gstBps),
+        itcEligible: true,
+        poLineId: l.poLineId,
+      })),
+      ...others,
+    ]);
+    setPoNotice(
+      open.length
+        ? `${open.length} ${open.length === 1 ? 'line' : 'lines'} filled with what was received and not yet billed, at the order rates. Change quantity or rate to match the supplier's bill.`
+        : 'Nothing received on this order is left to bill.',
+    );
+  };
   const lines = values.lines ?? [];
   const party = parties.find((p) => p.id === values.partyId);
   const interState = billInterState(party, settings.companyState);
@@ -226,6 +291,7 @@ function BillFormInner({
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-5">
       <ErrorBanner error={fieldCode ? null : save.error} setError={setError} />
+      <input type="hidden" {...register('purchaseOrderId')} />
 
       <Card title="Bill details" description="As printed on the supplier's bill.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -235,7 +301,14 @@ function BillFormInner({
             error={errors.partyId?.message}
             hint={party ? `${party.gstin ? `GSTIN ${party.gstin}` : 'No GSTIN'} · ${party.stateCode ? `State ${stateLabel(party.stateCode)}` : 'State not set'}` : undefined}
           >
-            <Select aria-invalid={!!errors.partyId} {...register('partyId')}>
+            <Select
+              aria-invalid={!!errors.partyId}
+              {...register('partyId', {
+                onChange: () => {
+                  if (getValues('purchaseOrderId')) void pickOrder('');
+                },
+              })}
+            >
               <option value="">Choose a vendor or contractor</option>
               {(['vendor', 'contractor'] as const).map((type) => (
                 <optgroup key={type} label={type === 'vendor' ? 'Vendors' : 'Contractors'}>
@@ -250,6 +323,22 @@ function BillFormInner({
               ))}
             </Select>
           </FormField>
+          {isVendor && (
+            <FormField
+              label="Against purchase order"
+              className="sm:col-span-2 lg:col-span-1"
+              hint={values.purchaseOrderId ? 'Matched with the order and the deliveries' : (orders.data?.length ?? 0) > 0 ? 'Fills the lines from what was received' : 'No issued orders for this vendor'}
+            >
+              <Select value={values.purchaseOrderId} disabled={!orders.data?.length && !values.purchaseOrderId} onChange={(e) => void pickOrder(e.target.value)}>
+                <option value="">Not against an order</option>
+                {(orders.data ?? []).map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.docNo} · {o.projectCode} · {formatINR(o.totalPaise ?? 0)}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          )}
           <FormField label="Bill number" error={errors.billNo?.message}>
             <Input placeholder="e.g. SCT/2611/0458" aria-invalid={!!errors.billNo} {...register('billNo')} />
           </FormField>
@@ -278,6 +367,12 @@ function BillFormInner({
           </FormField>
         </div>
       </Card>
+
+      {poNotice && (
+        <Callout tone="info" role="status">
+          {poNotice}
+        </Callout>
+      )}
 
       {stateMissing && (
         <Callout tone="warning" role="alert">
@@ -309,13 +404,27 @@ function BillFormInner({
                     </div>
                     <div className="grid min-w-0 gap-3">
                       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2.2fr)_7.5rem_minmax(0,1.5fr)_minmax(0,1.5fr)_2.25rem]">
-                        <FormField compact label="Description" error={e?.description?.message} className="sm:col-span-2 lg:col-span-1">
+                        <FormField
+                          compact
+                          label="Description"
+                          error={e?.description?.message}
+                          className="sm:col-span-2 lg:col-span-1"
+                          hint={(() => {
+                            const bl = billableLine(lines[i]?.poLineId);
+                            return bl ? `PO: ordered ${formatQty(bl.orderedQty)}, received ${formatQty(bl.receivedQty)}, billed ${formatQty(bl.billedQty)} ${bl.unit} · rate ${formatINR(bl.ratePaise)}` : undefined;
+                          })()}
+                        >
                           <Input placeholder="e.g. Cement OPC 53 grade" aria-label={`Line ${n} description`} aria-invalid={!!e?.description} {...register(`lines.${i}.description`)} />
                         </FormField>
                         <FormField compact label="HSN/SAC" error={e?.hsnSac?.message}>
                           <Input inputMode="numeric" aria-label={`Line ${n} HSN/SAC`} aria-invalid={!!e?.hsnSac} {...register(`lines.${i}.hsnSac`)} />
                         </FormField>
                         <FormField compact label="Account" error={e?.accountId?.message}>
+                          {lines[i]?.poLineId ? (
+                            <div className="flex min-h-11 items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-600 md:min-h-9" title="Goods received at site, cleared by this bill">
+                              {grni ? accountLabel(grni) : GRNI_CODE}
+                            </div>
+                          ) : (
                           <Select aria-label={`Line ${n} account`} aria-invalid={!!e?.accountId} {...register(`lines.${i}.accountId`)}>
                             <option value="">Choose an account</option>
                             {lineAccounts.map((a) => (
@@ -324,6 +433,7 @@ function BillFormInner({
                               </option>
                             ))}
                           </Select>
+                          )}
                         </FormField>
                         <FormField compact label="Project" error={e?.projectId?.message} className="sm:col-span-2 lg:col-span-1">
                           <Select aria-label={`Line ${n} project`} aria-invalid={!!e?.projectId} {...register(`lines.${i}.projectId`)}>
@@ -337,7 +447,9 @@ function BillFormInner({
                               ))}
                           </Select>
                         </FormField>
-                        <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="mt-6 hidden lg:inline-flex" disabled={fields.length <= 1} onClick={() => remove(i)} />
+                        <div className="hidden lg:block">
+                          <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="mt-6" disabled={fields.length <= 1} onClick={() => remove(i)} />
+                        </div>
                       </div>
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-[7rem_6rem_9rem_7rem_auto_minmax(0,1fr)] lg:items-start">
                         <FormField compact label="Quantity" error={e?.qty?.message}>

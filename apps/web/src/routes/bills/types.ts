@@ -1,4 +1,4 @@
-import type { DocStatus, TdsSection } from '@aghora/shared';
+import type { DocStatus, MatchStatus, TdsSection } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 /**
@@ -16,6 +16,8 @@ export interface BillLineRow {
   unit: string;
   gstBps: number;
   itcEligible: boolean;
+  /** The purchase order line this bill line is for (3-way match). */
+  poLineId?: string | null;
   ratePaise?: number;
   taxablePaise?: number;
   cgstPaise?: number;
@@ -37,6 +39,9 @@ export interface BillSummary {
   notes: string | null;
   status: DocStatus;
   docNo: string | null;
+  /** The purchase order the bill is against, if any. */
+  purchaseOrderId?: string | null;
+  poNo?: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -52,9 +57,39 @@ export interface BillSummary {
   journalEntryId?: string | null;
 }
 
+/** One line of the 3-way match: ordered, received at site and billed, PO rate against bill rate. */
+export interface MatchLine {
+  lineNo: number;
+  poLineId: string;
+  description: string;
+  unit: string;
+  orderedQty: string;
+  receivedQty: string;
+  billQty: string;
+  billedTotalQty: string;
+  poRatePaise: number;
+  billRatePaise: number;
+  poGstBps: number;
+  billGstBps: number;
+  status: MatchStatus;
+  qtyOk: boolean;
+  rateOk: boolean;
+}
+
+export interface BillMatch {
+  purchaseOrderId: string;
+  poNo: string | null;
+  tolerancePct: number;
+  status: MatchStatus;
+  lines: MatchLine[];
+  unlinkedLines: number;
+}
+
 /** GET /api/purchase-bills/:id */
 export interface BillDetail extends BillSummary, DocCreator {
   lines: BillLineRow[];
+  /** Office view of a bill against a purchase order. */
+  match?: BillMatch | null;
   attachments?: Attachment[];
   history: HistoryStep[];
 }
