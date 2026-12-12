@@ -61,6 +61,11 @@ export const channelPartners = pgTable(
     address: text('address'),
     bank: jsonb('bank'),
     commissionBps: integer('commission_bps'),
+    /**
+     * The partner as a party (a vendor of brokerage services), made when the first commission is
+     * approved: the deductee on the 194H TDS line and the payee on 2400.
+     */
+    partyId: uuid('party_id').references(() => parties.id),
     active: boolean('active').notNull().default(true),
     status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
     /** Unused (workflow tables carry one); partners are not numbered. */

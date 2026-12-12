@@ -155,6 +155,13 @@
       "when": 1797060549029,
       "tag": "0021_recovery_voucher",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797060976495,
+      "tag": "0022_partner_party",
+      "breakpoints": true
     }
   ]
 }

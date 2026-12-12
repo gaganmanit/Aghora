@@ -415,14 +415,40 @@ describe('unit sales, channel partners and commission', () => {
     await fails(await go(w.accountant, 'POST', `/api/commissions/${c.id}/approve`, {}), 403, 'FORBIDDEN');
     const approved = await ok(await go(w.owner, 'POST', `/api/commissions/${c.id}/approve`, { date: today }));
     expect(approved).toMatchObject({ status: 'approved', entryNo: `CM/${FY}/00001` });
+    // The partner becomes a party (vendor of brokerage) from its KYC: the 194H deductee and the payee on 2400.
+    const { partyId } = await ok(await go(w.accountant, 'GET', `/api/channel-partners/${partnerId}`));
+    expect(partyId).toBeTruthy();
+    const deductee = await ok(await go(w.accountant, 'GET', `/api/parties/${partyId}`));
+    expect(deductee).toMatchObject({ type: 'vendor', name: 'Sharma Realty', pan: 'ABCPS1234K' });
     expect(await entryLines(w.db, approved.journalEntryId)).toEqual([
-      { code: '2140', debit: 0, credit: 80_000, partyId: null, projectId: null },
-      { code: '2400', debit: 0, credit: 3_920_000, partyId: null, projectId: null },
+      { code: '2140', debit: 0, credit: 80_000, partyId, projectId: null },
+      { code: '2400', debit: 0, credit: 3_920_000, partyId, projectId: null },
       { code: '5710', debit: 4_000_000, credit: 0, partyId: null, projectId: devProjectId },
     ]);
     const paid = await ok(await go(w.accountant, 'POST', `/api/commissions/${c.id}/pay`, { date: today, cashBankAccountId: w.A['1110'] }), 201);
     await fails(await go(w.accountant, 'POST', `/api/commissions/${c.id}/pay`, { date: today, cashBankAccountId: w.A['1110'] }), 409, 'PAYMENT_IN_PROGRESS');
-    await postVoucher(paid.voucherId);
+    // The draft voucher cannot be edited to pay a different amount.
+    const draft = await ok(await go(w.accountant, 'GET', `/api/vouchers/${paid.voucherId}`));
+    await ok(
+      await go(w.accountant, 'PATCH', `/api/vouchers/${paid.voucherId}`, {
+        lines: [
+          { accountId: draft.lines[0].accountId, partyId, debitPaise: 4_000_000 },
+          { accountId: w.A['1110'], creditPaise: 4_000_000 },
+        ],
+      }),
+    );
+    const up = await upload(w.app, w.accountant, { docType: 'voucher', docId: paid.voucherId }, { filename: 'slip.jpg', content: SAMPLE.jpeg, contentType: 'image/jpeg' });
+    expect(up.statusCode, up.body).toBe(201);
+    await fails(await go(w.accountant, 'POST', `/api/vouchers/${paid.voucherId}/submit`, {}), 422, 'COMMISSION_VOUCHER_CHANGED');
+    await ok(
+      await go(w.accountant, 'PATCH', `/api/vouchers/${paid.voucherId}`, {
+        lines: [
+          { accountId: draft.lines[0].accountId, partyId, debitPaise: 3_920_000 },
+          { accountId: w.A['1110'], creditPaise: 3_920_000 },
+        ],
+      }),
+    );
+    await postVoucher(paid.voucherId, false);
     const [after] = await ok(await go(w.accountant, 'GET', `/api/commissions?channelPartnerId=${partnerId}`));
     expect(after.status).toBe('paid');
     const partner = await ok(await go(w.accountant, 'GET', `/api/channel-partners/${partnerId}`));

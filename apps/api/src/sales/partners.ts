@@ -13,7 +13,7 @@ import { parties, projects } from '../db/schema/masters.js';
 import { bookings, channelPartners, commissions, leads, units } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
-import { syncCommissionPayments } from './commissions.js';
+import { partnerParty, syncCommissionPayments } from './commissions.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 
 const DOC_TYPE = 'channel_partner';
@@ -207,6 +207,8 @@ export async function partnerRoutes(app: FastifyInstance): Promise<void> {
         .update(channelPartners)
         .set({ ...patch, ...(reopen ? { status: 'draft' as const, kycVerifiedAt: null, kycVerifiedBy: null } : {}), updatedAt: new Date() })
         .where(eq(channelPartners.id, id));
+      // Keep the partner's ledger party (deductee and payee) in step with the KYC details.
+      if (before.partyId) await partnerParty(tx, id);
       if (reopen) {
         await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'reopen', fromStatus: 'posted', toStatus: 'draft', actorId: actor.id, comment: 'PAN, GSTIN, bank details or commission rate changed' });
       }

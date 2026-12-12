@@ -7,6 +7,7 @@ import {
   COMMISSION_PREFIX,
   COMMISSION_STATUSES,
   commissionPaySchema,
+  formatINR,
   roundDiv,
   TDS_PAYABLE_ACCOUNT,
 } from '@aghora/shared';
@@ -22,7 +23,8 @@ import { bookings, channelPartners, commissions, units } from '../db/schema/sale
 import { vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
-import { createVoucher } from '../vouchers/service.js';
+import type { VoucherLineRow } from '../db/schema/vouchers.js';
+import { createVoucher, registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
 import { assertChecker, partnerMakers } from './partners.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 
@@ -59,6 +61,58 @@ export async function accrueCommission(tx: Tx, b: { id: string; channelPartnerId
     status: b.eligible ? 'eligible' : 'accrued',
   });
 }
+
+/**
+ * The partner's party (vendor type), made from the KYC details on first use and kept in step
+ * with them: the deductee of the TDS and the payee of the commission in the ledger.
+ */
+export async function partnerParty(tx: Tx, partnerId: string): Promise<string> {
+  const [p] = await tx.select().from(channelPartners).where(eq(channelPartners.id, partnerId)).for('update');
+  if (!p) throw notFound('Channel partner');
+  const details = {
+    name: p.firmName ?? p.name,
+    pan: p.pan,
+    gstin: p.gstin,
+    stateCode: p.gstin ? p.gstin.slice(0, 2) : null,
+    phone: p.phone,
+    address: p.address,
+    bank: p.bank,
+    tradeName: p.firmName ? p.name : null,
+  };
+  if (p.partyId) {
+    await tx.update(parties).set(details).where(eq(parties.id, p.partyId));
+    return p.partyId;
+  }
+  const [row] = await tx.insert(parties).values({ type: 'vendor', ...details }).returning({ id: parties.id });
+  await tx.update(channelPartners).set({ partyId: row!.id }).where(eq(channelPartners.id, partnerId));
+  return row!.id;
+}
+
+/**
+ * The payment voucher raised for a commission must pay exactly its net amount: Dr 2400 (the
+ * partner) and Cr cash or bank. Checked at submit and approval, as the draft can be edited.
+ */
+async function assertCommissionVoucher(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void> {
+  const [c] = await tx.select().from(commissions).where(eq(commissions.voucherId, doc.id));
+  if (!c) return;
+  const [partner] = await tx.select({ name: channelPartners.name, partyId: channelPartners.partyId }).from(channelPartners).where(eq(channelPartners.id, c.channelPartnerId));
+  const payable = (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id;
+  const debits = lines.filter((l) => l.debitPaise > 0);
+  const credits = lines.filter((l) => l.creditPaise > 0);
+  const cashBank = credits.length > 0 ? await tx.select({ id: accounts.id }).from(accounts).where(and(inArray(accounts.id, credits.map((l) => l.accountId)), eq(accounts.isCashBank, true))) : [];
+  const ok =
+    debits.length === 1 &&
+    debits[0]!.accountId === payable &&
+    debits[0]!.debitPaise === c.netPaise &&
+    (debits[0]!.partyId ?? null) === (partner!.partyId ?? null) &&
+    credits.every((l) => cashBank.some((a) => a.id === l.accountId)) &&
+    credits.reduce((s, l) => s + l.creditPaise, 0) === c.netPaise;
+  if (!ok) {
+    throw new DomainError('COMMISSION_VOUCHER_CHANGED', 422, `This voucher pays ${partner!.name}'s commission: it must debit 2400 with exactly ${formatINR(c.netPaise)} and credit cash or bank. Discard it and pay from the commission ledger again.`);
+  }
+}
+
+registerVoucherGuard({ beforeSubmit: assertCommissionVoucher, beforeApprove: assertCommissionVoucher });
 
 /** The agreement is executed: an accrued commission becomes eligible for approval. */
 export async function makeEligible(tx: Tx, bookingId: string): Promise<void> {
@@ -166,10 +220,12 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
       const makers = await partnerMakers(tx, c.channelPartnerId);
       makers.add(b!.createdBy);
       await assertChecker(tx, makers, actor, 'Someone other than the person who entered this partner or booking approves the commission');
+      // The partner is the deductee of the TDS (194H) and the payee on 2400.
+      const partyId = await partnerParty(tx, c.channelPartnerId);
       const lines = [
         { accountId: (await systemAccount(tx, COMMISSION_EXPENSE_ACCOUNT)).id, projectId: b!.projectId, debitPaise: c.amountPaise },
-        { accountId: (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id, creditPaise: c.netPaise },
-        ...(c.tdsPaise > 0 ? [{ accountId: (await systemAccount(tx, TDS_PAYABLE_ACCOUNT)).id, creditPaise: c.tdsPaise }] : []),
+        { accountId: (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id, partyId, creditPaise: c.netPaise },
+        ...(c.tdsPaise > 0 ? [{ accountId: (await systemAccount(tx, TDS_PAYABLE_ACCOUNT)).id, partyId, creditPaise: c.tdsPaise }] : []),
       ];
       const posted = await postEntry(
         tx,
@@ -196,7 +252,7 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
       if (c.status !== 'approved') throw new DomainError('NOT_APPROVED', 409, c.status === 'paid' ? 'This commission is paid' : 'Approve the commission before paying it');
       if (c.voucherId) throw new DomainError('PAYMENT_IN_PROGRESS', 409, 'A payment voucher for this commission already exists');
       await assertCashBank(tx, body.cashBankAccountId);
-      const [partner] = await tx.select({ name: channelPartners.name }).from(channelPartners).where(eq(channelPartners.id, c.channelPartnerId));
+      const [partner] = await tx.select({ name: channelPartners.name, partyId: channelPartners.partyId }).from(channelPartners).where(eq(channelPartners.id, c.channelPartnerId));
       const [b] = await tx.select({ bookingNo: bookings.bookingNo, projectId: bookings.projectId }).from(bookings).where(eq(bookings.id, c.bookingId));
       const v = await createVoucher(
         tx,
@@ -206,7 +262,7 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
           narration: `Commission to ${partner!.name} on booking ${b!.bookingNo} (net of TDS)`,
           projectId: b!.projectId,
           lines: [
-            { accountId: (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id, debitPaise: c.netPaise },
+            { accountId: (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id, partyId: partner!.partyId, debitPaise: c.netPaise },
             { accountId: body.cashBankAccountId, creditPaise: c.netPaise },
           ],
         },
