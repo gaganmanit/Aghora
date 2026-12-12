@@ -148,8 +148,8 @@ test('owner, accountant and manager take a purchase bill from entry to a balance
   // --- owner: trial balance -----------------------------------------------------------------------
   await owner.goto('/reports?tab=trial');
   await expect(owner.getByRole('status').filter({ hasText: 'Balanced' })).toBeVisible();
-  await expect(owner.getByRole('cell', { name: 'Materials' })).toBeVisible();
-  await expect(owner.getByRole('cell', { name: 'Sundry Creditors' })).toBeVisible();
+  await expect(owner.getByRole('cell', { name: 'Materials', exact: true })).toBeVisible();
+  await expect(owner.getByRole('cell', { name: 'Sundry Creditors', exact: true })).toBeVisible();
 
   // The PWA's service worker registered under the same CSP.
   expect(await owner.evaluate(async () => Boolean(await navigator.serviceWorker.getRegistration()))).toBe(true);
