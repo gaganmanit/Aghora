@@ -12,6 +12,8 @@ import {
   CLIENT_DEBTORS_ACCOUNT,
   DEFAULT_SAC,
   demandCreateSchema,
+  can,
+  formatINR,
   fyOf,
   gstOn,
   holdExtendSchema,
@@ -268,6 +270,42 @@ export async function getBooking(db: DbOrTx, id: string) {
 }
 export type BookingDetail = Awaited<ReturnType<typeof getBooking>>;
 
+/**
+ * Who may execute the agreement of a booking at its value (the step that fixes the contract
+ * and makes the partner's commission eligible): an owner or manager (bookings.approve,
+ * AGREEMENT_NEEDS_APPROVER otherwise). A turnkey contract at a value other than the accepted
+ * quotation tier's needs the owner (that discount was never approved); a unit sold below its
+ * list price needs the owner beyond setting `sales.manager_discount_limit_bps`, and a GST rate
+ * other than `sales.unit_gst_bps` needs the owner (OWNER_APPROVAL_REQUIRED).
+ */
+async function assertAgreementApproval(
+  tx: Tx,
+  b: { kind: string; quotationId: string | null; tier: string | null; unitId: string | null; agreementValuePaise: number; gstBps: number },
+  actor: Actor,
+): Promise<void> {
+  if (!can(actor.role, 'bookings.approve')) {
+    throw new DomainError('AGREEMENT_NEEDS_APPROVER', 403, 'An owner or manager executes the agreement; save it as a pre-booking for them');
+  }
+  if (actor.role === 'owner') return;
+  const ownerNeeded = (why: string) => new DomainError('OWNER_APPROVAL_REQUIRED', 403, `${why}: the owner executes this agreement`);
+  if (b.kind === 'turnkey' && b.quotationId && b.tier) {
+    const [t] = await tx.select({ taxablePaise: quotationTiers.taxablePaise }).from(quotationTiers).where(and(eq(quotationTiers.quotationId, b.quotationId), eq(quotationTiers.tier, b.tier as QuoteTier)));
+    if (t && t.taxablePaise !== b.agreementValuePaise) {
+      throw ownerNeeded(`The contract value ${formatINR(b.agreementValuePaise)} differs from the accepted quotation (${formatINR(t.taxablePaise)})`);
+    }
+  }
+  if (b.unitId) {
+    const [unit] = await tx.select().from(units).where(eq(units.id, b.unitId));
+    const list = unitPrice(unit!);
+    const limitBps = await getSetting<number>(tx, 'sales.manager_discount_limit_bps');
+    if (b.agreementValuePaise < list && (list - b.agreementValuePaise) * 10_000 > list * limitBps) {
+      throw ownerNeeded(`${formatINR(list - b.agreementValuePaise)} below the list price of ${formatINR(list)} is more than a manager's ${limitBps / 100}% limit`);
+    }
+    const unitGst = await getSetting<number>(tx, 'sales.unit_gst_bps');
+    if (b.gstBps !== unitGst) throw ownerNeeded(`GST at ${b.gstBps / 100}% instead of ${unitGst / 100}%`);
+  }
+}
+
 async function lockBooking(tx: Tx, id: string) {
   const [b] = await tx.select().from(bookings).where(eq(bookings.id, id)).for('update');
   if (!b) throw notFound('Booking');
@@ -336,6 +374,11 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       await assertPartner(tx, partnerId);
       const [tier] = await tx.select().from(quotationTiers).where(and(eq(quotationTiers.quotationId, q.id), eq(quotationTiers.tier, body.tier)));
       const stages = await tx.select({ name: quotationStages.name, bps: quotationStages.bps }).from(quotationStages).where(eq(quotationStages.quotationId, q.id)).orderBy(asc(quotationStages.lineNo));
+      const agreementValuePaise = body.agreementValuePaise ?? tier!.taxablePaise;
+      // Signing the contract now is the approvers' step, at the accepted tier's value unless the owner agrees otherwise.
+      if (body.agreementDate) {
+        await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier, unitId: null, agreementValuePaise, gstBps: q.gstBps }, actor);
+      }
       const clientPartyId = await resolveClient(tx, body.client, actor, audit);
       let projectId: string;
       try {
@@ -361,7 +404,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
           channelPartnerId: partnerId ?? null,
           bookingDate: body.bookingDate,
           agreementDate: body.agreementDate ?? null,
-          agreementValuePaise: body.agreementValuePaise ?? tier!.taxablePaise,
+          agreementValuePaise,
           gstBps: q.gstBps,
           tokenAmountPaise: body.tokenAmountPaise ?? null,
           stages,
@@ -382,6 +425,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       const b = await lockBooking(tx, id);
       if (b.stage !== 'pre_booking') throw new DomainError('INVALID_TRANSITION', 409, b.stage === 'booked' ? 'The agreement is already executed' : 'The booking is cancelled');
       if (agreementDate < b.bookingDate) throw new DomainError('BAD_DATE', 422, 'The agreement cannot be dated before the booking');
+      await assertAgreementApproval(tx, b, actor);
       await tx.update(bookings).set({ stage: 'booked', agreementDate, holdUntil: null, updatedAt: new Date() }).where(eq(bookings.id, id));
       if (b.unitId) await tx.update(units).set({ status: 'booked', updatedAt: new Date() }).where(eq(units.id, b.unitId));
       await makeEligible(tx, id);

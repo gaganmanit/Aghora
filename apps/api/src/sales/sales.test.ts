@@ -246,17 +246,20 @@ describe('three-tier quotations', () => {
     expect((await ok(await go(w.accountant, 'GET', `/api/leads/${leadId}`))).stage).toBe('negotiation');
 
     const smart = accepted.tiers.find((t: { tier: string }) => t.tier === 'smart');
-    const booking = await ok(
-      await go(w.accountant, 'POST', `/api/leads/${leadId}/convert`, {
-        quotationId: v1.id,
-        tier: 'smart',
-        client: { name: 'Dinesh Gupta', phone: '9893044444', stateCode: '23', address: 'Bawadiya Kalan, Bhopal' },
-        project: { code: 'TK-01', name: 'Gupta Residence', siteAddress: 'Plot 14, Bawadiya Kalan', stateCode: '23' },
-        bookingDate: today,
-        agreementDate: today,
-      }),
-      201,
-    );
+    const convert = {
+      quotationId: v1.id,
+      tier: 'smart',
+      client: { name: 'Dinesh Gupta', phone: '9893044444', stateCode: '23', address: 'Bawadiya Kalan, Bhopal' },
+      project: { code: 'TK-01', name: 'Gupta Residence', siteAddress: 'Plot 14, Bawadiya Kalan', stateCode: '23' },
+      bookingDate: today,
+    };
+    // Signing the contract is the approvers' step, and only at the approved quotation's value.
+    await fails(await go(w.accountant, 'POST', `/api/leads/${leadId}/convert`, { ...convert, agreementDate: today }), 403, 'AGREEMENT_NEEDS_APPROVER');
+    const cut = Math.round(smart.taxablePaise * 0.8);
+    await fails(await go(w.manager, 'POST', `/api/leads/${leadId}/convert`, { ...convert, agreementValuePaise: cut, agreementDate: today }), 403, 'OWNER_APPROVAL_REQUIRED');
+    const pre = await ok(await go(w.accountant, 'POST', `/api/leads/${leadId}/convert`, convert), 201);
+    expect(pre).toMatchObject({ bookingNo: `BK/${FY}/00001`, kind: 'turnkey', stage: 'pre_booking', agreementDate: null });
+    const booking = await ok(await go(w.manager, 'POST', `/api/bookings/${pre.id}/agreement`, { agreementDate: today }));
     expect(booking).toMatchObject({ bookingNo: `BK/${FY}/00001`, kind: 'turnkey', stage: 'booked', tier: 'smart', agreementValuePaise: smart.taxablePaise, gstBps: 1800 });
     expect(booking.project).toMatchObject({ code: 'TK-01', type: 'turnkey' });
     expect(booking.stages).toHaveLength(9);
@@ -452,6 +455,23 @@ describe('unit sales, channel partners and commission', () => {
     expect(s.receivables.d0_30).toBe(10_000_000);
     expect(s.commission).toMatchObject({ payablePaise: 0, paidPaise: 3_920_000 });
     expect(s.units).toMatchObject({ available: 2, sold: 1 });
+  });
+
+  it("a unit sold below list price beyond the managers' limit, or at another GST rate, needs the owner to execute the agreement", async () => {
+    // A-201: 1,100 sq ft at ₹3,600 = ₹39,60,000 list. 4% off is beyond the managers' 3%.
+    const body = { unitId: unitIds[2], client: { name: 'Anil Jain' }, bookingDate: today, agreementValuePaise: 380_160_000, gstBps: 500, stages: [{ name: 'All', bps: 10000 }] };
+    const b = await ok(await go(w.accountant, 'POST', '/api/bookings', body), 201);
+    expect(b.stage).toBe('pre_booking');
+    await fails(await go(w.manager, 'POST', `/api/bookings/${b.id}/agreement`, { agreementDate: today }), 403, 'OWNER_APPROVAL_REQUIRED');
+    expect((await ok(await go(w.owner, 'POST', `/api/bookings/${b.id}/agreement`, { agreementDate: today }))).stage).toBe('booked');
+    await ok(await go(w.owner, 'POST', `/api/bookings/${b.id}/cancel`, { reason: 'Test over' }));
+
+    // Within 3% a manager executes it; at 12% GST instead of 5% only the owner.
+    const within = await ok(await go(w.accountant, 'POST', '/api/bookings', { ...body, agreementValuePaise: 384_120_000 }), 201);
+    expect((await ok(await go(w.manager, 'POST', `/api/bookings/${within.id}/agreement`, { agreementDate: today }))).stage).toBe('booked');
+    await ok(await go(w.owner, 'POST', `/api/bookings/${within.id}/cancel`, { reason: 'Test over' }));
+    const gst = await ok(await go(w.accountant, 'POST', '/api/bookings', { ...body, agreementValuePaise: 396_000_000, gstBps: 1200 }), 201);
+    await fails(await go(w.manager, 'POST', `/api/bookings/${gst.id}/agreement`, { agreementDate: today }), 403, 'OWNER_APPROVAL_REQUIRED');
   });
 });
 

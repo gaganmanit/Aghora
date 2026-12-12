@@ -1,9 +1,10 @@
-import { bpsPct, formatINR, leadConvertSchema, splitByStages, TIER_LABEL } from '@aghora/shared';
+import { bpsPct, can, formatINR, leadConvertSchema, splitByStages, TIER_LABEL } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { CalendarDays, FolderKanban, Handshake, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
+import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { Button, Callout, Checkbox, Drawer, Field, FormSection, Input, Select } from '../../components/ui';
@@ -32,7 +33,11 @@ export function ConvertDrawer({ lead, quote, onClose }: { lead: LeadDetail; quot
   const [siteAddress, setSite] = useState(quote.siteLocation ?? lead.location ?? '');
   const [stateCode, setState] = useState('23');
   const [bookingDate, setBookingDate] = useState(todayIst());
-  const [signed, setSigned] = useState(true);
+  const me = useMe().data;
+  // Executing the agreement is an approval: an owner or manager signs it off (the API refuses others).
+  const canApprove = !!me && can(me.role, 'bookings.approve');
+  const [signedChoice, setSigned] = useState(true);
+  const signed = canApprove && signedChoice;
   const [agreementDate, setAgreementDate] = useState(todayIst());
   const [value, setValue] = useState<number | null>(tier.taxablePaise);
   const [token, setToken] = useState<number | null>(null);
@@ -147,14 +152,21 @@ export function ConvertDrawer({ lead, quote, onClose }: { lead: LeadDetail; quot
           <Field label="Booking date" error={errors.bookingDate}>
             <Input type="date" value={bookingDate} onChange={(e) => setBookingDate(e.target.value)} />
           </Field>
-          <div className="space-y-2">
-            <Checkbox label="Construction agreement signed" checked={signed} onChange={(e) => setSigned(e.target.checked)} />
-            {signed && (
-              <Field label="Agreement date" error={errors.agreementDate}>
-                <Input type="date" value={agreementDate} onChange={(e) => setAgreementDate(e.target.value)} />
-              </Field>
-            )}
-          </div>
+          {canApprove ? (
+            <div className="space-y-2">
+              <Checkbox label="Construction agreement signed" checked={signed} onChange={(e) => setSigned(e.target.checked)} />
+              {signed && (
+                <Field label="Agreement date" error={errors.agreementDate}>
+                  <Input type="date" value={agreementDate} onChange={(e) => setAgreementDate(e.target.value)} />
+                </Field>
+              )}
+              {signed && me?.role !== 'owner' && value !== tier.taxablePaise && (
+                <p className="text-xs text-amber-700">A contract value other than the quoted tier needs the owner to execute the agreement.</p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-600">This saves a pre-booking. An owner or manager executes the agreement from the booking page.</p>
+          )}
         </FormSection>
 
         <div className="rounded-xl border border-slate-200 bg-slate-50/70">

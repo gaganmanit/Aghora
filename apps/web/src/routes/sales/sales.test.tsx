@@ -403,3 +403,61 @@ describe('Client proposal', () => {
     expect(doc.textContent).not.toMatch(/theka/i);
   });
 });
+
+describe('Converting a won lead', () => {
+  function wonQuote() {
+    const id = newId();
+    const leadId = newId();
+    const constructionPaise = 155_000 * 2000;
+    const tax = Math.round(constructionPaise * 0.09);
+    const smart: QuoteTierLine = {
+      tier: 'smart', label: 'Smart', tagline: null, listRatePaise: 155_000, ratePaise: 155_000, specs: [], constructionPaise, extrasPaise: 0,
+      taxablePaise: constructionPaise, cgstPaise: tax, sgstPaise: tax, roundOffPaise: 0, totalPaise: constructionPaise + 2 * tax,
+    };
+    const quote: QuoteDetail = {
+      id, docNo: 'QT/26-27/00008', version: 1, parentId: null, leadId, quoteDate: '2026-12-12', validUntil: '2027-01-11', plotAreaSqft: '1500.000',
+      plotDimensions: '30 x 50', facing: 'East', siteLocation: 'Kolar Road, Bhopal', builtUpSqft: '2000.000', gstBps: 1800, discountBps: 0, terms: null, notes: null,
+      status: 'posted', sentAt: NOW, outcome: 'accepted', acceptedTier: 'smart', outcomeAt: NOW, outcomeNote: null, createdAt: NOW, createdBy: newId(),
+      lead: { id: leadId, leadNo: 'LD/26-27/00001', name: 'Ravi Sharma', phone: '9826012345', email: null, location: 'Kolar Road', stage: 'won', channelPartnerId: null },
+      floors: [{ name: 'Ground floor', areaSqft: '2000.000' }], tiers: [smart], extras: [], stages: [...DEFAULT_PAYMENT_STAGES], versions: [], superseded: false,
+      newerVersionId: null, booking: null, attachments: [], history: [],
+    };
+    const leadDetail = { ...lead({ id: leadId, stage: 'won' }), followUps: [], activities: [], quotations: [] };
+    return { quote, leadDetail };
+  }
+
+  it('an accountant can only save a pre-booking; the agreement is executed by an approver', async () => {
+    const { quote, leadDetail } = wonQuote();
+    let sent: Record<string, unknown> | null = null;
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('accountant'))),
+      http.get(`/api/quotations/${quote.id}`, () => HttpResponse.json(quote)),
+      http.get(`/api/leads/${leadDetail.id}`, () => HttpResponse.json(leadDetail)),
+      http.post(`/api/leads/${leadDetail.id}/convert`, async ({ request }) => {
+        sent = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ message: 'stop here' }, { status: 400 });
+      }),
+    );
+    renderApp(`/quotations/${quote.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Convert to booking' }));
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).queryByLabelText('Construction agreement signed')).toBeNull();
+    expect(drawer.textContent).toContain('An owner or manager executes the agreement');
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Create booking' }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent!.agreementDate).toBeNull();
+  });
+
+  it('a manager may record the signed agreement', async () => {
+    const { quote, leadDetail } = wonQuote();
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('manager'))),
+      http.get(`/api/quotations/${quote.id}`, () => HttpResponse.json(quote)),
+      http.get(`/api/leads/${leadDetail.id}`, () => HttpResponse.json(leadDetail)),
+    );
+    renderApp(`/quotations/${quote.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Convert to booking' }));
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByLabelText('Construction agreement signed')).toBeTruthy();
+  });
+});
