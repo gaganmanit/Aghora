@@ -40,7 +40,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
               </p>
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1.5">
-              {!NO_AMOUNT_DOCS.has(item.docType) && <p className="text-base font-semibold text-slate-900 tabular-nums">{formatINR(item.amountPaise)}</p>}
+              {!NO_AMOUNT_DOCS.has(item.docType) && item.amountPaise !== 0 && <p className="text-base font-semibold text-slate-900 tabular-nums">{formatINR(item.amountPaise)}</p>}
               <StatusBadge status={item.status} size="sm" />
             </div>
           </div>
@@ -77,8 +77,11 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
   );
 }
 
-/** Sign-offs that carry no money (quality checks, fixes, handovers): no amount is shown. */
-const NO_AMOUNT_DOCS = new Set<DocType>(['qa_inspection', 'rectification', 'handover']);
+/**
+ * Sign-offs that carry no money (quality checks, fixes, handovers, daily reports, JV land
+ * approvals, indents): no amount is shown; nor is a zero (a transfer is valued on approval).
+ */
+const NO_AMOUNT_DOCS = new Set<DocType>(['qa_inspection', 'rectification', 'handover', 'dpr', 'jv_approval', 'indent']);
 
 const TYPE_TAB: Record<DocType, string> = {
   voucher: 'Vouchers',

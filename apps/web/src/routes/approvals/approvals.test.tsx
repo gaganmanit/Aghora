@@ -113,4 +113,29 @@ describe('Approvals inbox', () => {
     await userEvent.click(b.getByRole('button', { name: 'Show files' }));
     expect(await b.findByText('bill.pdf')).toBeTruthy();
   });
+
+  it("gives every module's waiting documents one tab per type, with no amount on sign-offs that carry none", async () => {
+    const doc = (docType: InboxItem['docType'], narration: string, amountPaise: number): InboxItem => ({ ...voucher, id: newId(), docType, narration, amountPaise });
+    const items = [
+      voucher,
+      bill,
+      doc('ra_bill', 'Ramesh Civil Works RA bill 2', 2_94_500),
+      doc('dpr', 'RV daily report', 0),
+      doc('measurement', 'MB brickwork', 52_920_00),
+      doc('qa_inspection', 'RCC footing', 0),
+      doc('stock_audit', 'Cement count', 7_820_00),
+      doc('stock_transfer', 'Cement to P-103', 0),
+      doc('wastage', 'Cement bags burst', 4_600_00),
+      doc('quotation', 'Smart tier for Mr Verma', 39_83_09_000),
+      doc('jv_approval', 'TNCP layout', 0),
+    ];
+    server.use(http.get('/api/approvals/inbox', () => HttpResponse.json(items)));
+    renderApp('/approvals');
+    const tabs = (await screen.findAllByRole('tab')).map((t) => t.textContent!.replace(/\d+$/, ''));
+    expect(tabs).toEqual(['All', 'Vouchers', 'Bills', 'Measurements', 'RA bills', 'Daily reports', 'Stock audits', 'Transfers', 'Wastage', 'Inspections', 'Quotations', 'JV approvals']);
+    expect(new Set(tabs).size).toBe(tabs.length);
+    expect((await card(/RA bill.*Ramesh Civil Works/)).getByText('₹2,945.00')).toBeTruthy();
+    expect((await card(/Daily report.*RV daily report/)).queryByText('₹0.00')).toBeNull();
+    expect((await card(/Stock transfer.*Cement to P-103/)).queryByText('₹0.00')).toBeNull();
+  });
 });
