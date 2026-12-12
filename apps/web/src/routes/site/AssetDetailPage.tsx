@@ -126,7 +126,7 @@ function AssetView({ a }: { a: AssetDetail }) {
                   label: 'Book cost',
                   icon: IndianRupee,
                   value: formatINR(a.costPaise ?? 0),
-                  sub: a.capitalised ? `Capitalised (${a.category === 'machinery' ? '1210 Plant & Machinery' : '1220 Tools & Equipment'})` : 'Expensed to the site (5630 Small Tools)',
+                  sub: a.capitalised ? (a.costInBooks ? `Capitalised (${a.category === 'machinery' ? '1210 Plant & Machinery' : '1220 Tools & Equipment'})` : 'Capitalised in the register; cost expensed in the books') : 'Expensed to the site (5630 Small Tools)',
                 },
                 (a.makeModel || a.serialNo) && { label: 'Make / serial', icon: Wrench, value: [a.makeModel, a.serialNo].filter(Boolean).join(' · ') },
                 a.purchaseRef && { label: 'Purchase ref', icon: FileText, value: a.purchaseRef },
@@ -596,7 +596,7 @@ function WriteoffDialog({ a, onClose }: { a: AssetDetail; onClose: () => void })
   });
   return (
     <ActionDialog title={`Write off ${a.tag}`} icon={ArchiveX} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={ok} confirm="Send for approval">
-      <Callout tone="warning">An owner or manager approves it. {a.capitalised ? 'Its book cost is then charged to 5640 Loss on Assets Written Off.' : 'It was expensed when put into use, so nothing more is posted.'}</Callout>
+      <Callout tone="warning">An owner or manager approves it. {a.capitalised && a.costInBooks ? 'Its book cost is then charged to 5640 Loss on Assets Written Off.' : 'Its cost was expensed, so nothing more is posted.'}</Callout>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Reason">
           <Select value={reason} onChange={(e) => setReason(e.target.value as WriteoffReason)}>

@@ -465,6 +465,8 @@ export interface AssetRow {
   costPaise?: number;
   originalCostPaise?: number;
   capitalised: boolean;
+  /** The cost sits in 1210 / 1220, so a write-off credits that ledger. */
+  costInBooks: boolean;
   source: 'site_stock' | 'direct';
   acquiredOn: string;
   purchaseRef: string | null;
@@ -542,6 +544,7 @@ export interface WriteoffDetail extends WriteoffRow, DocCreator {
   assetQty: number;
   assetCostPaise?: number;
   capitalised: boolean;
+  costInBooks: boolean;
   projectName: string;
   note: string;
   contractorId: string | null;

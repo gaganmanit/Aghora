@@ -121,7 +121,7 @@ function WriteoffView({ w }: { w: WriteoffDetail }) {
     doc: w,
     labels: { submit: 'Send for approval', approve: 'Approve write-off' },
     dialogs: {
-      approve: { title: `Write off ${w.qty} × ${w.assetName}?`, description: w.capitalised ? 'The book cost is charged to 5640 Loss on Assets Written Off and the pieces leave the register.' : 'The pieces leave the register. Nothing more is posted: the cost was expensed when it went into use.', label: 'Comment (optional)', confirm: 'Approve', comment: true },
+      approve: { title: `Write off ${w.qty} × ${w.assetName}?`, description: w.capitalised && w.costInBooks ? 'The book cost is charged to 5640 Loss on Assets Written Off and the pieces leave the register.' : 'The pieces leave the register. Nothing more is posted: the cost was expensed, not carried in the asset ledger.', label: 'Comment (optional)', confirm: 'Approve', comment: true },
       cancel: { title: 'Cancel this write-off?', description: 'The pieces go back on the register and any entry is reversed.', label: 'Reason', confirm: 'Cancel write-off', comment: true },
     },
     onDone: (a) => {
@@ -173,7 +173,7 @@ function WriteoffView({ w }: { w: WriteoffDetail }) {
                   label: w.status === 'posted' ? 'Written off at' : 'Book value',
                   icon: IndianRupee,
                   value: formatINR(w.valuePaise ?? 0),
-                  sub: w.capitalised ? 'Dr 5640 Loss on Assets Written Off' : 'Already expensed: nothing to post',
+                  sub: w.capitalised && w.costInBooks ? 'Dr 5640 Loss on Assets Written Off' : 'Already expensed: nothing to post',
                 },
                 w.contractorName && { label: 'Recover from', icon: HandCoins, value: w.contractorName, sub: money ? 'Charged as a recovery on approval' : undefined },
                 w.createdByName && { label: 'Raised by', icon: UserRound, value: `${w.createdByName}${w.createdByRole ? ` (${w.createdByRole})` : ''}` },

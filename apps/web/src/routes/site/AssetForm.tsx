@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { BackLink, Button, Callout, Card, cn, Field, Input, PageHeader, Select, SegmentedTabs, StickyBar, Textarea, toast } from '../../components/ui';
+import { BackLink, Button, Callout, Card, Checkbox, cn, Field, Input, PageHeader, Select, SegmentedTabs, StickyBar, Textarea, toast } from '../../components/ui';
 import { useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
 import type { StockBalance } from '../purchase/types';
@@ -41,6 +41,7 @@ export function AssetForm({ onDone }: { onDone: (a: AssetDetail) => void }) {
   const [makeModel, setMakeModel] = useState('');
   const [serialNo, setSerialNo] = useState('');
   const [purchaseRef, setPurchaseRef] = useState('');
+  const [costInBooks, setCostInBooks] = useState(false);
   const [custodianType, setCustodianType] = useState<CustodianType>('user');
   const [custodianUserId, setUser] = useState('');
   const [custodianContractorId, setContractor] = useState('');
@@ -85,6 +86,7 @@ export function AssetForm({ onDone }: { onDone: (a: AssetDetail) => void }) {
           costPaise: source === 'direct' ? costPaise : null,
           acquiredOn,
           purchaseRef: purchaseRef.trim() || null,
+          costInBooks: source === 'direct' && willCapitalise ? costInBooks : null,
           projectId,
           custodianType,
           custodianUserId: custodianType === 'user' ? custodianUserId : null,
@@ -213,6 +215,15 @@ export function AssetForm({ onDone }: { onDone: (a: AssetDetail) => void }) {
             )}
             {source === 'direct' && ' when written off; nothing is posted now.'}
           </Callout>
+        )}
+        {source === 'direct' && willCapitalise && (
+          <Checkbox
+            className="mt-4"
+            label={<>Its cost is already in {category === 'machinery' ? '1210 Plant & Machinery' : '1220 Tools & Equipment'}</>}
+            description="Bought before the ERP (opening balance) or on a bill booked to that ledger. Left unticked, the cost is taken as already expensed and a write-off posts nothing."
+            checked={costInBooks}
+            onChange={(e) => setCostInBooks(e.target.checked)}
+          />
         )}
       </Card>
 

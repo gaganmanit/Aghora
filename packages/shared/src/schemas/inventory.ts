@@ -200,6 +200,12 @@ export const assetCreateSchema = z
     purchaseBillId: uuid.nullish(),
     /** Bill or invoice number of the purchase, as printed (for assets bought before the ERP). */
     purchaseRef: text(60).nullish(),
+    /**
+     * Direct entries with no purchase bill linked: the cost is already in 1210 / 1220 (opening
+     * balance, or a bill or journal booked to that ledger). Left off, the cost is taken as
+     * expensed and a write-off posts nothing.
+     */
+    costInBooks: z.boolean().nullish(),
     projectId: uuid,
     ...custodianFields,
     notes: text(500).nullish(),

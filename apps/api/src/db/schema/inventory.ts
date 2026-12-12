@@ -255,6 +255,13 @@ export const siteAssets = pgTable(
     costPaise: money('cost_paise'),
     originalCostPaise: money('original_cost_paise'),
     capitalised: boolean('capitalised').notNull(),
+    /**
+     * The cost is carried in 1210 / 1220: posted there from site stock, billed to that ledger on
+     * the linked purchase bill, or (bought before the ERP) in its opening balance. Only then does
+     * a write-off credit the asset ledger; otherwise the cost was expensed and the write-off only
+     * takes the pieces off the register.
+     */
+    costInBooks: boolean('cost_in_books').notNull().default(false),
     source: text('source', { enum: ASSET_SOURCES }).notNull(),
     acquiredOn: date('acquired_on').notNull(),
     purchaseOrderId: uuid('purchase_order_id').references(() => purchaseOrders.id),

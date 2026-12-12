@@ -158,7 +158,7 @@ describe('Stock count sheet', () => {
 function asset(over: Partial<AssetDetail> = {}): AssetDetail {
   return {
     id: newId(), tag: 'AB-MIX-01', name: 'Concrete mixer 10/7', category: 'machinery', itemId: null, makeModel: 'Kirloskar', serialNo: 'KM-7781', qty: 1, originalQty: 1,
-    capitalised: true, source: 'direct', acquiredOn: '2026-10-01', purchaseRef: null, projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name,
+    capitalised: true, costInBooks: true, source: 'direct', acquiredOn: '2026-10-01', purchaseRef: null, projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name,
     custodianType: 'contractor', custodianUserId: null, custodianContractorId: newId(), custodianName: 'Ram Civil Works', condition: 'active', lastVerifiedOn: '2026-11-01',
     verificationDueOn: '2026-12-01', verificationDue: true, notes: null, createdBy: newId(), createdAt: NOW,
     events: [{ id: newId(), event: 'register', date: '2026-10-01', fromProjectCode: null, toProjectCode: PROJECT.code, fromCustodian: null, toCustodian: 'Ram Civil Works', fromCondition: null, toCondition: 'active', qty: 1, note: null, byName: 'owner user', createdAt: NOW }],
@@ -197,5 +197,13 @@ describe('Site asset', () => {
     expect(screen.getByText('Capitalised (1210 Plant & Machinery)')).toBeTruthy();
     // An accountant manages the register but does not check assets in at site.
     expect(screen.queryByRole('button', { name: 'Check in' })).toBeNull();
+  });
+
+  it('says when a capitalised asset was expensed in the books, so a write-off posts nothing', async () => {
+    const a = asset({ costPaise: 40_000_00, costInBooks: false, name: 'Needle vibrator' });
+    server.use(http.get('/api/me', () => HttpResponse.json(user('manager'))), http.get(`/api/assets/${a.id}`, () => HttpResponse.json(a)));
+    renderApp(`/assets/${a.id}`);
+    expect(await screen.findByText('Capitalised in the register; cost expensed in the books')).toBeTruthy();
+    expect(screen.queryByText('Capitalised (1210 Plant & Machinery)')).toBeNull();
   });
 });

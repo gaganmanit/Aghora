@@ -398,6 +398,50 @@ describe('site assets', () => {
     const r = ok(await call(w.app, w.accountant, 'GET', `/api/wastage/recoverable?contractorId=${w.contractorId}`));
     expect(r.recoveries.find((x: { sourceType: string }) => x.sourceType === 'asset_writeoff')).toMatchObject({ amountPaise: 900_00, status: 'open' });
   });
+
+  it('a directly entered asset is written off against 1210 only when its cost is in that ledger', async () => {
+    const postedBill = async (billNo: string, accountId: string) => {
+      const res = await call(w.app, w.accountant, 'POST', '/api/purchase-bills', {
+        partyId: w.mhVendorId, billNo, billDate: '2026-12-03', projectId: w.projectId, placeOfSupply: '23',
+        lines: [{ description: 'Needle vibrator', hsnSac: '8430', accountId, qty: '1', unit: 'nos', ratePaise: 40_000_00, gstBps: 1800 }],
+      });
+      const bill = ok(res, 201);
+      ok(await upload(w.app, w.accountant, { docType: 'purchase_bill', docId: bill.id }, { filename: 'bill.jpg', content: SAMPLE.jpeg }), 201);
+      for (const [u, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) ok(await call(w.app, u, 'POST', `/api/purchase-bills/${bill.id}/${action}`, {}));
+      return bill.id as string;
+    };
+    const writeOff = async (assetId: string) => {
+      const wo = ok(await call(w.app, w.manager, 'POST', '/api/asset-writeoffs', { assetId, writeoffDate: '2026-12-11', qty: 1, reason: 'stolen', note: 'Gone from the store' }), 201);
+      ok(await photo(w.manager, 'asset_writeoff', wo.id), 201);
+      ok(await call(w.app, w.manager, 'POST', `/api/asset-writeoffs/${wo.id}/submit`, {}));
+      return ok(await call(w.app, w.owner, 'POST', `/api/asset-writeoffs/${wo.id}/approve`, {}));
+    };
+    const direct = (over: Record<string, unknown>) => ({
+      source: 'direct', name: 'Needle vibrator', category: 'machinery', qty: 1, costPaise: 40_000_00, acquiredOn: '2026-12-03', projectId: w.projectId,
+      custodianType: 'user', custodianUserId: w.supervisor.id, ...over,
+    });
+    const machineryHire = (await call(w.app, w.accountant, 'GET', '/api/accounts')).json().find((a: { systemKey: string | null }) => a.systemKey === '5400').id as string;
+
+    // Bought on a bill charged to 5400 Machinery Hire: the cost is already expensed.
+    const expensedBill = await postedBill('VB-1', machineryHire);
+    const expensed = ok(await call(w.app, w.manager, 'POST', '/api/assets', direct({ purchaseBillId: expensedBill })), 201);
+    expect(expensed).toMatchObject({ capitalised: true, costInBooks: false });
+    const p1 = await writeOff(expensed.id);
+    expect(p1.journalEntryId).toBeNull();
+
+    // Claiming the cost is in 1210 needs the ledger to hold it (the mixer's ₹85,000 left on write-off above).
+    expect(code(await call(w.app, w.manager, 'POST', '/api/assets', direct({ costInBooks: true })))).toBe('NOT_IN_BOOKS');
+
+    // Bought on a bill to 1210 Plant & Machinery: the write-off credits 1210.
+    const capitalBill = await postedBill('VB-2', w.A['1210']!);
+    const capital = ok(await call(w.app, w.manager, 'POST', '/api/assets', direct({ purchaseBillId: capitalBill, costInBooks: false })), 201);
+    expect(capital.costInBooks).toBe(true);
+    const p2 = await writeOff(capital.id);
+    expect(await entryLines(w.db, p2.journalEntryId)).toEqual([
+      { code: '1210', debit: 0, credit: 40_000_00, partyId: null, projectId: w.projectId },
+      { code: '5640', debit: 40_000_00, credit: 0, partyId: null, projectId: w.projectId },
+    ]);
+  });
 });
 
 describe('site pick lists', () => {
@@ -421,7 +465,7 @@ describe('inventory summary', () => {
     expect(p1.valuePaise).toBe(Number(row!.v));
     expect(s.wastageMtd.count).toBe(2); // the cancelled one is left out
     expect(s.wastageMtd.valuePaise).toBe(2000_00 + 800_00);
-    expect(s.assets.byCondition.written_off).toBe(1);
+    expect(s.assets.byCondition.written_off).toBe(3); // the mixer and the two vibrators
     expect(s.assets.byCondition.active).toBe(1);
     expect(s.recoveries).toEqual({ count: 1, totalPaise: 900_00 });
     expect((await call(w.app, w.supervisor, 'GET', '/api/inventory/summary')).statusCode).toBe(403);

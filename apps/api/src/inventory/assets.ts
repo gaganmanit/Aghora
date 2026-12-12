@@ -19,6 +19,7 @@ import {
   can,
   capitalises,
   DOC_STATUSES,
+  formatINR,
   fyOf,
   partCost,
   PLANT_MACHINERY_ACCOUNT,
@@ -57,6 +58,8 @@ import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/g
 import { loadParty } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
+import { journalLines } from '../db/schema/accounting.js';
+import { purchaseBillLines, purchaseBills } from '../db/schema/bills.js';
 import { assetVerifications, assetWriteoffs, siteAssetEvents, siteAssets } from '../db/schema/inventory.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { items } from '../db/schema/procurement.js';
@@ -107,6 +110,7 @@ const columns = {
   costPaise: siteAssets.costPaise,
   originalCostPaise: siteAssets.originalCostPaise,
   capitalised: siteAssets.capitalised,
+  costInBooks: siteAssets.costInBooks,
   source: siteAssets.source,
   acquiredOn: siteAssets.acquiredOn,
   purchaseOrderId: siteAssets.purchaseOrderId,
@@ -220,6 +224,34 @@ async function addEvent(tx: Tx, e: typeof siteAssetEvents.$inferInsert) {
 }
 
 /**
+ * Whether a directly entered asset's cost is in 1210 / 1220. A linked purchase bill must be posted
+ * with a line on that ledger; otherwise the user says so (opening balance or an earlier entry),
+ * and the ledger must hold at least that much.
+ */
+async function directCostInBooks(tx: Tx, input: AssetCreate, cost: number): Promise<boolean> {
+  const ledger = await systemAccount(tx, assetAccount(input.category));
+  if (input.purchaseBillId) {
+    const [bill] = await tx.select({ status: purchaseBills.status }).from(purchaseBills).where(eq(purchaseBills.id, input.purchaseBillId));
+    if (!bill) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown purchase bill');
+    if (bill.status !== 'posted') return false;
+    const [l] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(purchaseBillLines)
+      .where(and(eq(purchaseBillLines.billId, input.purchaseBillId), eq(purchaseBillLines.accountId, ledger.id)));
+    return (l?.n ?? 0) > 0;
+  }
+  if (!input.costInBooks) return false;
+  const [b] = await tx
+    .select({ balance: sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)`.mapWith(Number) })
+    .from(journalLines)
+    .where(eq(journalLines.accountId, ledger.id));
+  if ((b?.balance ?? 0) < cost) {
+    throw new DomainError('NOT_IN_BOOKS', 422, `${ledger.code} ${ledger.name} holds less than ${formatINR(cost)}; enter its opening balance first, or leave "cost already in the books" off`);
+  }
+  return true;
+}
+
+/**
  * Registers an asset. From site stock: the pieces leave the site's stock at its average cost
  * (an ISSUE movement, source site_asset) and an ST entry moves the value from 1195 Site Stock
  * to 1210 Plant & Machinery / 1220 Tools & Equipment when capitalised, else to 5630 Small
@@ -244,6 +276,7 @@ export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, au
     itemId = input.itemId ?? null;
   }
   const capitalised = capitalises(input.category, cost, input.qty, threshold);
+  const costInBooks = capitalised && cost > 0 && (input.source === 'site_stock' || (await directCostInBooks(tx, input, cost)));
   const tag = input.tag ?? (await nextNumber(tx, ASSET_TAG_PREFIX, fyOf(input.acquiredOn)));
   let row: typeof siteAssets.$inferSelect;
   try {
@@ -261,6 +294,7 @@ export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, au
         costPaise: cost,
         originalCostPaise: cost,
         capitalised,
+        costInBooks,
         source: input.source,
         acquiredOn: input.acquiredOn,
         purchaseOrderId: input.purchaseOrderId ?? null,
@@ -359,6 +393,7 @@ export async function getWriteoff(db: DbOrTx, id: string) {
       assetQty: siteAssets.qty,
       assetCostPaise: siteAssets.costPaise,
       capitalised: siteAssets.capitalised,
+      costInBooks: siteAssets.costInBooks,
       projectId: assetWriteoffs.projectId,
       projectCode: projects.code,
       projectName: projects.name,
@@ -457,7 +492,7 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
   },
   /**
    * Approval takes the pieces off the register at their share of the book cost; for a
-   * capitalised asset an ST entry posts that value Dr 5640 Loss on Assets Written Off (the
+   * capitalised asset whose cost is in the asset ledger (costInBooks) an ST entry posts that value Dr 5640 Loss on Assets Written Off (the
    * project), Cr 1210 / 1220. A named contractor is charged the value as a recovery.
    */
   async post(tx, doc, actor) {
@@ -467,7 +502,7 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
     if (w!.qty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `Only ${a.qty} left on ${a.tag}`);
     const value = partCost(a.costPaise, a.qty, w!.qty);
     let entryId: string | null = null;
-    if (a.capitalised && value > 0) {
+    if (a.capitalised && a.costInBooks && value > 0) {
       entryId = (
         await postEntry(
           tx,
