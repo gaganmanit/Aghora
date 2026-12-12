@@ -75,7 +75,8 @@ describe('Inspection checksheet', () => {
     r = { ...r, attachments: [{ id: newId(), filename: 'footing.jpg', mime: 'image/jpeg', size: 4, uploadedBy: ME, at: NOW }] };
     // A photo uploaded from the card refreshes the inspection; simulate it with a save.
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.getByText('1', { selector: 'p' })).toBeTruthy());
+    // Failed 1 and, once the refreshed inspection is in, Photos 1 (the save can land before this runs).
+    await waitFor(() => expect(screen.getAllByText('1', { selector: 'p' })).toHaveLength(2));
     await userEvent.click(screen.getByRole('button', { name: 'Send for sign-off' }));
     await waitFor(() => expect(submitted).toHaveBeenCalled());
     expect(patched!.items).toEqual([
