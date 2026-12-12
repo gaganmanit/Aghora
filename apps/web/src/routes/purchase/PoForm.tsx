@@ -24,11 +24,14 @@ interface LineValues {
   ratePaise: number | null;
   gstBps: string;
   indentLineId: string | null;
+  // Price and GST can be negotiated separately. Clear only the old supplier's prefills.
+  usesAgreedRate: boolean;
+  usesAgreedGst: boolean;
 }
 
 const QTY_RE = /^\d{1,11}(\.\d{1,3})?$/;
 let nextKey = 1;
-const blank = (): LineValues => ({ key: nextKey++, itemId: '', description: '', qty: '', ratePaise: null, gstBps: '', indentLineId: null });
+const blank = (): LineValues => ({ key: nextKey++, itemId: '', description: '', qty: '', ratePaise: null, gstBps: '', indentLineId: null, usesAgreedRate: false, usesAgreedGst: false });
 const validQty = (q: string) => QTY_RE.test(q.trim()) && Number(q) > 0;
 
 const DEFAULT_TERMS = 'Delivery at site, unloaded. Rates are firm till delivery. Payment as per credit terms after the bill and a signed delivery challan.';
@@ -122,10 +125,10 @@ export function PoForm({ po, indentId, onSaved, onCancel }: { po?: PoDetail; ind
 }
 
 /** The vendor preferred (lowest rank) for the most of these items; ties go to more items mapped. */
-export function preferredVendor(itemIds: string[], rates: VendorItem[]): string | null {
+export function preferredVendor(itemIds: string[], rates: VendorItem[], orderDate = todayIst()): string | null {
   const score = new Map<string, { preferred: number; mapped: number }>();
   for (const id of itemIds) {
-    const offers = rates.filter((r) => r.itemId === id && r.active);
+    const offers = rates.filter((r) => r.itemId === id && r.active && r.validFrom <= orderDate);
     const best = Math.min(...offers.map((r) => r.preferredRank));
     for (const r of offers) {
       const s = score.get(r.vendorId) ?? { preferred: 0, mapped: 0 };
@@ -170,7 +173,10 @@ function Inner({
 }) {
   const qc = useQueryClient();
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
-  const rateOf = (vendorId: string, itemId: string) => rates.find((r) => r.vendorId === vendorId && r.itemId === itemId && r.active);
+  const openingDate = po?.poDate ?? todayIst();
+  const rateOn = (vendorId: string, itemId: string, date: string) => vendors.some(v => v.id === vendorId && v.active)
+    ? rates.find(r => r.vendorId === vendorId && r.itemId === itemId && r.active && r.validFrom <= date)
+    : undefined;
 
   // Starting values: an existing draft, else what is left to order on the indent, else blank.
   const [init] = useState(() => {
@@ -178,21 +184,22 @@ function Inner({
       return {
         vendorId: po.vendorId,
         projectId: po.projectId,
-        lines: po.lines.map((l) => ({ key: nextKey++, itemId: l.itemId, description: l.description, qty: fmtQty(l.qty), ratePaise: l.ratePaise ?? null, gstBps: String(l.gstBps), indentLineId: l.indentLineId })),
+        lines: po.lines.map((l) => ({ key: nextKey++, itemId: l.itemId, description: l.description, qty: fmtQty(l.qty), ratePaise: l.ratePaise ?? null, gstBps: String(l.gstBps), indentLineId: l.indentLineId, usesAgreedRate: false, usesAgreedGst: false })),
       };
     }
     if (indent) {
       const left = indent.lines
         .map((l) => ({ l, qty: remainingQuantity(l.qty, l.orderedQty) }))
         .filter((x) => x.qty !== '0');
-      const vendorId = preferredVendor(left.map((x) => x.l.itemId), rates) ?? '';
+      const activeVendors = new Set(vendors.filter(v => v.active).map(v => v.id));
+      const vendorId = preferredVendor(left.map(x => x.l.itemId), rates.filter(r => activeVendors.has(r.vendorId)), openingDate) ?? '';
       return {
         vendorId,
         projectId: indent.projectId,
         lines: left.map(({ l, qty }) => {
-          const r = vendorId ? rateOf(vendorId, l.itemId) : undefined;
+          const r = vendorId ? rateOn(vendorId, l.itemId, openingDate) : undefined;
           const it = itemById.get(l.itemId);
-          return { key: nextKey++, itemId: l.itemId, description: l.itemName, qty, ratePaise: r?.ratePaise ?? null, gstBps: String(r?.gstBps ?? it?.gstBps ?? ''), indentLineId: l.id };
+          return { key: nextKey++, itemId: l.itemId, description: l.itemName, qty, ratePaise: r?.ratePaise ?? null, gstBps: String(r?.gstBps ?? it?.gstBps ?? ''), indentLineId: l.id, usesAgreedRate: !!r, usesAgreedGst: !!r };
         }),
       };
     }
@@ -200,7 +207,8 @@ function Inner({
   });
   const [vendorId, setVendorId] = useState(init.vendorId);
   const [projectId, setProjectId] = useState(init.projectId);
-  const [poDate, setPoDate] = useState(po?.poDate ?? todayIst());
+  const [poDate, setPoDate] = useState(openingDate);
+  const rateOf = (vendorId: string, itemId: string) => rateOn(vendorId, itemId, poDate);
   const [expectedDate, setExpectedDate] = useState(po?.expectedDate ?? shiftDays(todayIst(), 7));
   const [terms, setTerms] = useState(po?.terms ?? DEFAULT_TERMS);
   const [notes, setNotes] = useState(po?.notes ?? '');
@@ -245,9 +253,11 @@ function Inner({
     setLine(l.key, {
       itemId,
       description: it?.name ?? '',
-      ratePaise: r?.ratePaise ?? l.ratePaise,
+      ratePaise: r?.ratePaise ?? (itemId === l.itemId ? l.ratePaise : null),
       gstBps: String(r?.gstBps ?? it?.gstBps ?? ''),
       indentLineId: itemId === l.itemId ? l.indentLineId : null,
+      usesAgreedRate: !!r || (itemId === l.itemId && l.usesAgreedRate),
+      usesAgreedGst: !!r,
     });
   };
   /** A new vendor brings its agreed rates to lines that have one. */
@@ -256,7 +266,14 @@ function Inner({
     setLines((ls) =>
       ls.map((l) => {
         const r = l.itemId ? rateOf(id, l.itemId) : undefined;
-        return r ? { ...l, ratePaise: r.ratePaise, gstBps: String(r.gstBps) } : l;
+        if (r) return { ...l, ratePaise: r.ratePaise, gstBps: String(r.gstBps), usesAgreedRate: true, usesAgreedGst: true };
+        return {
+          ...l,
+          ratePaise: l.usesAgreedRate ? null : l.ratePaise,
+          gstBps: l.usesAgreedGst ? String(itemById.get(l.itemId)?.gstBps ?? '') : l.gstBps,
+          usesAgreedRate: false,
+          usesAgreedGst: false,
+        };
       }),
     );
   };
@@ -349,7 +366,7 @@ function Inner({
         <Callout tone="info" title={`From indent ${indent.docNo ?? ''}`}>
           <p>
             {lines.length} {lines.length === 1 ? 'item' : 'items'} still to order for {indent.projectCode}, needed by {formatDate(indent.requiredBy)}.
-            {init.vendorId ? ' The vendor preferred for most of them is picked; change it if needed.' : ' No vendor has agreed rates for these items yet.'}
+            {!vendorId && ' Select a vendor to check rates for the order date.'}
           </p>
         </Callout>
       )}
@@ -414,7 +431,13 @@ function Inner({
             const agreed = vendorId && l.itemId ? rateOf(vendorId, l.itemId) : undefined;
             const tax = amounts.lines[i];
             const gst = (tax?.cgstPaise ?? 0) + (tax?.sgstPaise ?? 0) + (tax?.igstPaise ?? 0);
-            const rateHint = !l.itemId || !vendorId ? undefined : agreed ? (agreed.ratePaise === l.ratePaise ? 'Agreed rate' : `Agreed ${formatINR(agreed.ratePaise)}`) : 'No agreed rate: add one before approval';
+            const future = !agreed && poDate && rates.find(r => r.vendorId === vendorId && r.itemId === l.itemId && r.active && r.validFrom > poDate);
+            const differs = agreed && (agreed.ratePaise !== l.ratePaise || String(agreed.gstBps) !== l.gstBps);
+            const rateHint = !l.itemId || !vendorId || !poDate ? undefined
+              : !vendor?.active ? 'Vendor is inactive'
+              : agreed ? (differs ? `Agreed ${formatINR(agreed.ratePaise)} + ${bpsLabel(agreed.gstBps)} GST` : 'Agreed rate')
+              : future ? `Rate starts ${formatDate(future.validFrom)}`
+              : 'No agreed rate effective on this order date';
             return (
               <li key={l.key} className="px-4 py-4 md:px-5">
                 <fieldset className="grid gap-3 md:grid-cols-[1.75rem_minmax(0,1fr)]">
@@ -446,11 +469,18 @@ function Inner({
                       <Field compact label={`Quantity${it ? ` (${it.uom})` : ''}`} error={e.qty}>
                         <Input inputMode="decimal" className="text-right tabular-nums" aria-label={`Line ${n} quantity`} aria-invalid={!!e.qty} value={l.qty} onChange={(ev) => setLine(l.key, { qty: ev.target.value })} />
                       </Field>
-                      <Field compact label={`Rate${it ? ` per ${it.uom}` : ''}`} error={e.ratePaise} hint={e.ratePaise ? undefined : rateHint}>
-                        <MoneyInput align="right" aria-label={`Line ${n} rate`} invalid={!!e.ratePaise} value={l.ratePaise} onChange={(v) => setLine(l.key, { ratePaise: v })} />
-                      </Field>
+                      <div>
+                        <Field compact label={`Rate${it ? ` per ${it.uom}` : ''}`} error={e.ratePaise} hint={e.ratePaise ? undefined : rateHint}>
+                          <MoneyInput align="right" aria-label={`Line ${n} rate`} invalid={!!e.ratePaise} value={l.ratePaise} onChange={(v) => setLine(l.key, { ratePaise: v, usesAgreedRate: false })} />
+                        </Field>
+                        {agreed && differs && (
+                          <Button size="sm" variant="secondary" className="mt-2" onClick={() => setLine(l.key, {
+                            ratePaise: agreed.ratePaise, gstBps: String(agreed.gstBps), usesAgreedRate: true, usesAgreedGst: true,
+                          })}>Use agreed rate</Button>
+                        )}
+                      </div>
                       <Field compact label="GST rate" error={e.gstBps}>
-                        <Select aria-label={`Line ${n} GST rate`} value={l.gstBps} aria-invalid={!!e.gstBps} onChange={(ev) => setLine(l.key, { gstBps: ev.target.value })}>
+                        <Select aria-label={`Line ${n} GST rate`} value={l.gstBps} aria-invalid={!!e.gstBps} onChange={(ev) => setLine(l.key, { gstBps: ev.target.value, usesAgreedGst: false })}>
                           {l.gstBps === '' && <option value="">Choose</option>}
                           {gstRates.map((r) => (
                             <option key={r} value={String(r)}>
@@ -488,8 +518,8 @@ function Inner({
       </Card>
 
       {unmapped.length > 0 && (
-        <Callout tone="warning" title="Some items have no agreed rate with this vendor">
-          <p>Add the rate on the vendor&rsquo;s page before the order is approved: {unmapped.map((l) => itemById.get(l.itemId)?.name).join(', ')}.</p>
+        <Callout tone="warning" title="Some items have no rate for the order date">
+          <p>Before approval, check the vendor’s rates for {unmapped.map((l) => itemById.get(l.itemId)?.name).join(', ')}.</p>
         </Callout>
       )}
 

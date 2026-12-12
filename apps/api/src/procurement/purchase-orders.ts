@@ -491,7 +491,7 @@ registerDocType<PoDoc>(DOC_TYPE, {
   },
   /**
    * Issue: the vendor must be physically verified (VENDOR_NOT_VERIFIED) and hold an active
-   * rate for every item on the order (VENDOR_ITEM_NOT_MAPPED). The order takes the next PO
+   * rate effective on the order date for every item (VENDOR_ITEM_NOT_MAPPED / VENDOR_RATE_NOT_EFFECTIVE). The order takes the next PO
    * number of its date's FY; no journal entry (an order is not a financial event).
    */
   async post(tx, doc) {
@@ -510,20 +510,23 @@ registerDocType<PoDoc>(DOC_TYPE, {
       .for('share', { of: items });
     const inactive = lines.find(line => !line.active);
     if (inactive) throw new DomainError('ITEM_INACTIVE', 422, `${inactive.name} is inactive`);
-    const mapped = new Set(
+    const mapped = new Map(
       (
         await tx
-          .select({ itemId: vendorItems.itemId })
+          .select({ itemId: vendorItems.itemId, validFrom: vendorItems.validFrom })
           .from(vendorItems)
           .where(and(eq(vendorItems.vendorId, doc.vendorId), eq(vendorItems.active, true), inArray(vendorItems.itemId, lines.map(line => line.itemId))))
           .orderBy(asc(vendorItems.itemId))
           .for('share')
-      ).map((r) => r.itemId),
+      ).map((r) => [r.itemId, r.validFrom]),
     );
     const missing = lines.filter((l) => !mapped.has(l.itemId));
     if (missing.length > 0) {
       throw new DomainError('VENDOR_ITEM_NOT_MAPPED', 422, `${vendor.name} has no agreed rate for ${missing.map((m) => m.name).join(', ')}; map the items to the vendor first`);
     }
+    const future = lines.find(line => mapped.get(line.itemId)! > doc.poDate);
+    if (future) throw new DomainError('VENDOR_RATE_NOT_EFFECTIVE', 422,
+      `${future.name}: the supplier rate starts on ${mapped.get(future.itemId)}. Review the supplier rate start or correct the purchase order date before issuing.`);
     const entryNo = await nextNumber(tx, PURCHASE_ORDER_PREFIX, fyOf(doc.poDate));
     await tx.update(purchaseOrders).set({ issuedAt: new Date(), receiptStatus: 'open' }).where(eq(purchaseOrders.id, doc.id));
     return { entryNo, entryId: null };

@@ -17,7 +17,8 @@
 | `7eed8e6` | Unit reservations, JV payments and migration 0026. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49007650814) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49007656305) checks passed. |
 | `0491c21` | Short deliveries and open purchase orders. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49009777979) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49009782120) checks passed. |
 | `130144c` | Supplier visits, purchasing permissions and migration 0027. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49011589686) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49011594444) checks passed. |
-| Competing purchases from an open indent | Migrations 0025 to 0027 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `b18a5fb` | Competing purchases from an open indent. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49013506858) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49013512441) checks passed. |
+| Supplier rates on the purchase order date | Migrations 0025 to 0027 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -199,7 +200,17 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** All 1,192 tests passed across shared (186), API (650) and web (356). Production builds, all typechecks, strict compilation of both changed browser tests, ShellCheck and asset retention checks passed. The first Chromium run encountered a supplier beyond the first 25 records on the reused test database. Searching by name fixed the fixture. All 33 Chromium scenarios then passed, as did ten WebKit scenarios and one previous-release transition. All 646 non-document files matched the isolated verification copy.
 
-**Next finding.** With a supplier rate starting tomorrow, the form selected that supplier and prefilled ₹400 today. Approval issued the order. Check rate validity on the order date and preserve negotiated values when dates or rate records change.
+## Supplier rates on the purchase order date
+
+**Reproduction.** A supplier rate of ₹400 starting tomorrow was picked automatically for an order dated today. It also passed approval and received a number. The form and approval checked the active flag but ignored the start date. [Workflow research and decision](../research/erp-crm/pass-02.md#supplier-rates-on-the-purchase-order-date).
+
+**Order entry.** The [form tests](../../apps/web/src/routes/purchase/purchase.test.tsx) check start dates, preferred supplier ranking and inactive suppliers. Changing the order date, reopening a draft or refreshing a rate keeps the entered amounts. When a mapping applies, the buyer can review the price and GST and choose **Use agreed rate**. During review we reproduced two cases where editing only one field made the other automatic value follow a supplier switch. The form now tracks the price and tax separately. For a supplier with no applicable rate it preserves each manually changed field, clears any previous automatic price and defaults automatic GST to the item. The [phone view](pass-02/supplier-rate-phone.png) shows the future start.
+
+**Approval.** The [server tests](../../apps/api/src/procurement/rateValidity.test.ts) check the previous day, exact start, following day, mixed orders, inactive and missing mappings, and an edit in progress. The server reads the start under the existing rate lock. A refusal leaves the order verified with no issue date, number or approval entry. Existing issued orders retain their saved values. Independent review checked the comparisons and field behaviour.
+
+**Across releases.** The [browser regression](../../e2e/supplier-rate-dates.spec.ts) applies an eligible rate, negotiates ₹389.25 per bag and returns to the earlier date. The [desktop refusal](pass-02/supplier-rate-desktop.png) identifies the item and start date. Correcting the supplier record to start on the order date with a rate of ₹475 allows the same order to issue at its negotiated ₹38,925 for 100 bags. A tab running `b18a5fb` still suggested the future price. The updated server stopped issue and a refresh retained the negotiated price and terms. The active catalog holds one start per supplier and item. Earlier price periods cannot be reconstructed from the current record.
+
+**Verification.** All 1,209 tests passed across shared (186), API (658) and web (365). All 34 Chromium scenarios, 11 WebKit scenarios and the previous-release transition passed. Reviewed phone and desktop screenshots, confirmed both builds, all typechecks, strict browser test compilation, ShellCheck, asset retention and equality of the 648 non-document source files in the verification copy.
 
 ## Module checklist
 
@@ -212,7 +223,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 3 · JV land | Parcel and scheduler, payment recovery, checklist and closure races, separate approvals, reversals and linked ledgers | Recheck legacy drafts and open tabs on release |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, billable amounts and outstanding commitments | Check draft edits, detailed bill matching and cumulative billed quantities |
-| 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent normalized item codes and duplicate rate mappings | Check effective dates for supplier rate selection and changes in previously opened orders |
+| 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent item codes, duplicate mappings, date-aware rate selection and issue checks | Verify prior-period pricing requirements before adding rate history |
 | 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |

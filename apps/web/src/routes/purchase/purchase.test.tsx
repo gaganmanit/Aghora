@@ -1,6 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { makeRouter } from '../../router';
+import { shiftDays, todayIst } from '../../workflow';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -605,5 +606,123 @@ describe('Competing indent allocation review', () => {
     const firstLine = (sent[0]!.lines as Record<string, unknown>[])[0]!;
     expect((sent[1]!.lines as Record<string, unknown>[])[0]).toEqual({ ...firstLine, expectedOrderedQty: updated.lines[0]!.orderedQty });
     expect(sent[1]).toMatchObject({ vendorId: BHOPAL.id, terms: sent[0]!.terms, notes: sent[0]!.notes });
+  });
+});
+
+
+describe('Effective vendor rates on purchase orders', () => {
+  it('ranks only active agreements effective on the order date, including the exact start day', () => {
+    const future = { ...rate(SHREE, CEMENT, 40000, 1), validFrom: '2026-12-14' };
+    const current = { ...rate(BHOPAL, CEMENT, 39000, 2), validFrom: '2026-12-13' };
+    expect(preferredVendor([CEMENT.id], [future, current], '2026-12-13')).toBe(BHOPAL.id);
+    expect(preferredVendor([CEMENT.id], [future, current], '2026-12-14')).toBe(SHREE.id);
+    expect(preferredVendor([CEMENT.id], [{ ...current, active: false }], '2026-12-14')).toBeNull();
+  });
+
+  it.each(['future agreement', 'inactive vendor'] as const)('does not prefill from a %s when opening an indent', async reason => {
+    const id = newId();
+    const indent: IndentDetail = { id, docNo: 'IND/26-27/00009', projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name, requiredBy: shiftDays(todayIst(), 7), note: null, status: 'posted', createdBy: newId(), createdAt: NOW, updatedAt: NOW, orderStatus: 'none', orders: [], history: [], lines: [{ id: newId(), lineNo: 1, itemId: CEMENT.id, itemCode: CEMENT.code, itemName: CEMENT.name, uom: 'bag', qty: '100', orderedQty: '0', note: null }] };
+    server.use(
+      http.get('/api/indents/' + id, () => HttpResponse.json(indent)),
+      http.get('/api/vendors', () => HttpResponse.json([{ ...SHREE, active: reason !== 'inactive vendor' }, BHOPAL])),
+      http.get('/api/vendor-items', () => HttpResponse.json(reason === 'future agreement' ? [{ ...rate(SHREE, CEMENT, 40000), validFrom: shiftDays(todayIst(), 1) }] : [rate(SHREE, CEMENT, 38000), rate(BHOPAL, CEMENT, 39000, 2)])),
+    );
+    renderWithQuery(<PoForm indentId={id} onSaved={vi.fn()} />);
+    const qty = await screen.findByLabelText('Line 1 quantity');
+    expect(qty).toHaveProperty('value', '100');
+    expect(screen.getByLabelText('Vendor')).toHaveProperty('value', reason === 'future agreement' ? '' : BHOPAL.id);
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', reason === 'future agreement' ? '' : '390.00');
+  });
+
+  it('keeps negotiated entries across date changes and applies an eligible agreement only on request', async () => {
+    const today = todayIst(), tomorrow = shiftDays(today, 1);
+    server.use(http.get('/api/vendor-items', () => HttpResponse.json([{ ...rate(SHREE, CEMENT, 40000), validFrom: tomorrow }])));
+    renderWithQuery(<PoForm onSaved={vi.fn()} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Vendor'), SHREE.id);
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 item'), CEMENT.id);
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '');
+    expect(screen.getByText(/^Rate starts /)).toBeTruthy();
+    await userEvent.type(screen.getByLabelText('Line 1 rate'), '381.25');
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 GST rate'), '1200');
+    await userEvent.clear(screen.getByLabelText('Terms'));
+    await userEvent.type(screen.getByLabelText('Terms'), 'Negotiated unloading remains included');
+    await userEvent.type(screen.getByLabelText('Note for the approver (optional)'), 'Keep the agreed scope');
+    await userEvent.clear(screen.getByLabelText('Order date'));
+    await userEvent.type(screen.getByLabelText('Order date'), tomorrow);
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '381.25');
+    expect(screen.getByLabelText('Line 1 GST rate')).toHaveProperty('value', '1200');
+    expect(screen.getByText('Agreed ₹400.00 + 18% GST')).toBeTruthy();
+    await userEvent.click(await screen.findByRole('button', { name: 'Use agreed rate' }));
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '400.00');
+    expect(screen.getByLabelText('Line 1 GST rate')).toHaveProperty('value', '1800');
+    await userEvent.clear(screen.getByLabelText('Order date'));
+    await userEvent.type(screen.getByLabelText('Order date'), today);
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '400.00');
+    expect(screen.getByLabelText('Terms')).toHaveProperty('value', 'Negotiated unloading remains included');
+    expect(screen.getByLabelText('Note for the approver (optional)')).toHaveProperty('value', 'Keep the agreed scope');
+    expect(screen.queryByRole('button', { name: 'Use agreed rate' })).toBeNull();
+    expect(screen.getByText(/^Rate starts /)).toBeTruthy();
+  });
+
+  it.each([false, true])('keeps a manual supplier price %s but never carries a prior item price onto an item without an effective rate', async manual => {
+    server.use(http.get('/api/vendor-items', () => HttpResponse.json([rate(SHREE, CEMENT, 38000), { ...rate(BHOPAL, TMT, 6000), validFrom: shiftDays(todayIst(), 1) }])));
+    renderWithQuery(<PoForm onSaved={vi.fn()} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Vendor'), SHREE.id);
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 item'), CEMENT.id);
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '380.00');
+    if (manual) {
+      await userEvent.clear(screen.getByLabelText('Line 1 rate'));
+      await userEvent.type(screen.getByLabelText('Line 1 rate'), '379.50');
+    }
+    await userEvent.selectOptions(screen.getByLabelText('Vendor'), BHOPAL.id);
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', manual ? '379.50' : '');
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 item'), TMT.id);
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '');
+    expect(screen.getByText(/^Rate starts /)).toBeTruthy();
+  });
+
+  it.each(['price', 'tax'])('keeps only the negotiated %s when switching to a supplier without a current rate', async choice => {
+    server.use(http.get('/api/vendor-items', () => HttpResponse.json([
+      { ...rate(SHREE, CEMENT, 38500), gstBps: 500 },
+      { ...rate(BHOPAL, CEMENT, 42000), validFrom: shiftDays(todayIst(), 1) },
+    ])));
+    renderWithQuery(<PoForm onSaved={vi.fn()} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Vendor'), SHREE.id);
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 item'), CEMENT.id);
+    const price = screen.getByLabelText('Line 1 rate');
+    const tax = screen.getByLabelText('Line 1 GST rate');
+    expect(price).toHaveProperty('value', '385.00');
+    expect(tax).toHaveProperty('value', '500');
+    if (choice === 'tax') await userEvent.selectOptions(tax, '1200');
+    else {
+      await userEvent.clear(price);
+      await userEvent.type(price, '389.25');
+    }
+    await userEvent.selectOptions(screen.getByLabelText('Vendor'), BHOPAL.id);
+    expect(price).toHaveProperty('value', choice === 'price' ? '389.25' : '');
+    expect(tax).toHaveProperty('value', choice === 'tax' ? '1200' : String(CEMENT.gstBps));
+    expect(screen.getByText('Some items have no rate for the order date')).toBeTruthy();
+  });
+
+  it('reopens a backdated draft at its saved prices and preserves them after a mapping refresh', async () => {
+    const po = poDetail({ status: 'draft', poDate: shiftDays(todayIst(), -2), terms: 'Saved negotiated terms', notes: 'Saved internal note' });
+    po.lines = [{ ...po.lines[0]!, ratePaise: 37000, gstBps: 1200 }];
+    let mappings = [{ ...rate(SHREE, CEMENT, 40000), validFrom: todayIst() }];
+    server.use(http.get('/api/vendor-items', () => HttpResponse.json(mappings)));
+    const qc = testQueryClient();
+    render(<QueryClientProvider client={qc}><PoForm po={po} onSaved={vi.fn()} /></QueryClientProvider>);
+    expect(await screen.findByLabelText('Line 1 rate')).toHaveProperty('value', '370.00');
+    expect(screen.getByLabelText('Line 1 GST rate')).toHaveProperty('value', '1200');
+    expect(screen.getByText(/^Rate starts /)).toBeTruthy();
+    mappings = [{ ...mappings[0]!, ratePaise: 50000 }];
+    await act(async () => { await qc.refetchQueries({ queryKey: ['vendor-items'] }); });
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '370.00');
+    await userEvent.clear(screen.getByLabelText('Order date'));
+    await userEvent.type(screen.getByLabelText('Order date'), todayIst());
+    expect(await screen.findByRole('button', { name: 'Use agreed rate' })).toBeTruthy();
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '370.00');
+    expect(screen.getByLabelText('Line 1 GST rate')).toHaveProperty('value', '1200');
+    expect(screen.getByLabelText('Terms')).toHaveProperty('value', 'Saved negotiated terms');
+    expect(screen.getByLabelText('Note for the approver (optional)')).toHaveProperty('value', 'Saved internal note');
   });
 });
