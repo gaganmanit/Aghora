@@ -10,6 +10,8 @@ import {
   QUOTATION_PREFIX,
   quotationCreateSchema,
   quotationPatchSchema,
+  quotationPricing,
+  sameQuotationPricing,
   quoteAcceptSchema,
   quoteDeclineSchema,
   QUOTE_TIERS,
@@ -41,6 +43,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { bookings, leads, quotationExtras, quotationFloors, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
+import { settings } from '../db/schema/masters.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
 import { advanceLead, logActivity } from './leads.js';
 
@@ -66,13 +69,16 @@ type Input = Omit<QuotationCreate, 'leadId'>;
  * input; extras are the same for every tier; GST at setting `sales.gst_bps`. The discount is
  * the deepest cut of a quoted rate below its list rate.
  */
-async function prepare(db: DbOrTx, leadId: string, input: Input): Promise<Prepared> {
+async function prepare(db: Tx, leadId: string, input: Input): Promise<Prepared> {
   const [lead] = await db.select({ path: leads.path, stage: leads.stage }).from(leads).where(eq(leads.id, leadId));
   if (!lead) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown lead');
   if (lead.path !== 'turnkey') throw new DomainError('LEAD_NOT_TURNKEY', 422, 'Three-tier quotations are for turnkey construction leads');
   if (lead.stage === 'lost') throw new DomainError('LEAD_CLOSED', 409, 'The lead is lost; reopen it first');
-  const card = new Map((await db.select().from(quoteTiers)).map((t) => [t.tier, t]));
-  const gstBps = await getSetting<number>(db, 'sales.gst_bps');
+  // Keep one commercial basis stable until this save or workflow transition commits.
+  const card = new Map((await db.select().from(quoteTiers).orderBy(asc(quoteTiers.tier)).for('share')).map((t) => [t.tier, t]));
+  const [tax] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, 'sales.gst_bps')).for('share');
+  if (!tax) throw new Error('Setting not found: sales.gst_bps');
+  const gstBps = tax.value as number;
   const builtUpSqft = sumAreas(input.floors.map((f) => f.areaSqft));
   const extras = input.extras ?? [];
   const tiers = QUOTE_TIERS.map((tier) => {
@@ -115,6 +121,13 @@ async function prepare(db: DbOrTx, leadId: string, input: Input): Promise<Prepar
     extras: extras.map((e, i) => ({ lineNo: i + 1, description: e.description, qty: e.qty, unit: e.unit, ratePaise: e.ratePaise, amountPaise: extraLinePaise(e) })),
     stages: input.stages.map((s, i) => ({ lineNo: i + 1, name: s.name, bps: s.bps })),
   };
+}
+
+/** Check what the operator reviewed against the authoritative, locked master data. */
+function assertReviewedPricing(p: Prepared, reviewed: ReturnType<typeof quotationPricing>): void {
+  if (!sameQuotationPricing(quotationPricing(p.header.gstBps, p.tiers), reviewed)) {
+    throw new DomainError('QUOTE_PRICING_CHANGED', 409, 'Rates, specifications or GST changed. Edit the draft to review current prices before sending it for approval.');
+  }
 }
 
 async function saveChildren(tx: Tx, id: string, p: Prepared): Promise<void> {
@@ -240,6 +253,7 @@ export async function listQuotations(db: DbOrTx, f: { status?: DocStatus; leadId
 export async function createQuotation(tx: Tx, input: QuotationCreate, actor: Actor, audit: AuditInfo = {}, from?: { docNo: string; version: number; parentId: string }) {
   const { leadId, ...rest } = input;
   const p = await prepare(tx, leadId, rest);
+  if (input.pricingBasis) assertReviewedPricing(p, input.pricingBasis);
   const [row] = await tx
     .insert(quotations)
     .values({ ...p.header, leadId, createdBy: actor.id, docNo: from?.docNo ?? null, version: from?.version ?? 1, parentId: from?.parentId ?? null })
@@ -256,11 +270,18 @@ export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch,
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} quotation cannot be edited`);
   if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft quotation');
+  if (patch.expectedUpdatedAt && new Date(patch.expectedUpdatedAt).getTime() !== locked.updatedAt.getTime()) {
+    throw new DomainError('QUOTE_DRAFT_CHANGED', 409, 'This draft was changed in another tab. Review the saved draft before applying your changes.');
+  }
   const before = await getQuotation(tx, id);
-  const merged = quotationCreateSchema.parse({ leadId: locked.leadId, ...asInput(before), ...patch });
+  const { expectedUpdatedAt: _expected, ...values } = patch;
+  const merged = quotationCreateSchema.parse({ leadId: locked.leadId, ...asInput(before), ...values });
   const { leadId, ...rest } = merged;
   const p = await prepare(tx, leadId, rest);
-  await tx.update(quotations).set({ ...p.header, updatedAt: new Date() }).where(eq(quotations.id, id));
+  // Older tabs have no explicit review token and can save only while the snapshot still matches.
+  assertReviewedPricing(p, patch.pricingBasis ?? quotationPricing(before.gstBps, before.tiers));
+  const updatedAt = new Date(Math.max(Date.now(), locked.updatedAt.getTime() + 1));
+  await tx.update(quotations).set({ ...p.header, updatedAt }).where(eq(quotations.id, id));
   await saveChildren(tx, id, p);
   const after = await getQuotation(tx, id);
   await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'quotations', entityId: id, before: snapshot(before), after: snapshot(after) });
@@ -307,11 +328,12 @@ registerDocType<QuoteDoc>(DOC_TYPE, {
   table: quotations as never,
   load: (db, id) => loadDoc(db, id, false),
   loadForUpdate: (tx, id) => loadDoc(tx, id, true),
-  /** Re-prices against today's rate card and GST; an expired validity is refused. */
+  /** The saved pricing basis must still match before this draft enters approval. */
   async beforeSubmit(tx, doc) {
     const q = await getQuotation(tx, doc.id);
     if (q.validUntil < todayIst()) throw new DomainError('QUOTE_EXPIRED', 422, 'The validity date has passed; set a new one before submitting');
     const p = await prepare(tx, q.leadId, asInput(q));
+    assertReviewedPricing(p, quotationPricing(q.gstBps, q.tiers));
     await tx.update(quotations).set({ ...p.header, updatedAt: new Date() }).where(eq(quotations.id, doc.id));
     await saveChildren(tx, doc.id, p);
     doc.rules = { ...doc.rules, discountBps: p.header.discountBps };

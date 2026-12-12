@@ -196,6 +196,7 @@ export interface QuoteExtra {
 }
 
 export interface QuoteDetail extends DocCreator {
+  updatedAt?: string;
   id: string;
   docNo: string | null;
   version: number;

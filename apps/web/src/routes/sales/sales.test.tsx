@@ -106,6 +106,92 @@ describe('Quotation form', () => {
     expect(screen.getAllByText('At list rate')).toHaveLength(3);
   });
 
+  it('shows changed GST, list rate and specifications before saving, without changing the negotiated price', async () => {
+    const l = lead({ tierInterest: 'premium' });
+    const q = sampleQuotation({ status: 'draft', docNo: null, outcome: null, acceptedTier: null, leadId: l.id, updatedAt: NOW, notes: 'Keep the tiles' });
+    const saved = vi.fn();
+    const edits: unknown[] = [];
+    server.use(
+      http.get('/api/leads', () => HttpResponse.json([l])),
+      http.get('/api/settings', () => HttpResponse.json([...SALES_SETTINGS, { key: 'sales.gst_bps', value: 1200 }])),
+      http.get('/api/quote-tiers', () => HttpResponse.json(TIERS.map((t) => ({ ...t, specs: [{ label: 'Flooring', value: 'Tile allowance ₹135' }] })))),
+      http.patch('/api/quotations/:id', async ({ request }) => {
+        edits.push(await request.json());
+        return HttpResponse.json(q);
+      }),
+    );
+    renderWithQuery(<QuotationForm quote={q} onSaved={saved} />);
+    await screen.findByText('Review pricing changes');
+    const review = screen.getByRole('region', { name: 'Review pricing changes' });
+    expect(review.textContent).toContain('₹1,750');
+    expect(review.textContent).toContain('₹1,700');
+    expect(review.textContent).toContain('18%');
+    expect(review.textContent).toContain('12%');
+    expect(review.textContent).toContain('Tile allowance ₹135');
+    expect(screen.getByLabelText('Selected tier total').textContent).toContain('₹40,17,900.00');
+    await userEvent.type(screen.getByLabelText('Note for the approver'), ' and fittings');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply to preview' }));
+    expect(screen.getByLabelText('Selected tier total').textContent).toContain('₹38,13,600.00');
+    expect(screen.getByLabelText('Premium rate per sq ft')).toHaveProperty('value', '1700.00');
+    expect(edits).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    expect(edits).toMatchObject([{ notes: 'Keep the tiles and fittings', expectedUpdatedAt: NOW, pricingBasis: { gstBps: 1200 },
+      extras: [{ description: 'Rainwater harvesting provision', qty: '1', unit: 'job', ratePaise: 500_000 }] }]);
+  });
+
+  it('keeps an open new quotation through a failed pricing refresh and retries without a second save', async () => {
+    const l = lead();
+    let changed = false, unavailable = true;
+    const bodies: unknown[] = [];
+    server.use(
+      http.get('/api/leads', () => HttpResponse.json([l])),
+      http.get('/api/settings', () => {
+        if (changed && unavailable) return new HttpResponse(null, { status: 503 });
+        return HttpResponse.json([...SALES_SETTINGS, { key: 'sales.gst_bps', value: changed ? 1200 : 1800 }]);
+      }),
+      http.post('/api/quotations', async ({ request }) => {
+        bodies.push(await request.json());
+        changed = true;
+        return HttpResponse.json({ code: 'QUOTE_PRICING_CHANGED', message: 'Review new GST' }, { status: 409 });
+      }),
+    );
+    renderWithQuery(<QuotationForm leadId={l.id} onSaved={vi.fn()} />);
+    await userEvent.type(await screen.findByLabelText('Floor 1 area'), '1200');
+    await userEvent.type(screen.getByLabelText('Floor 2 area'), '1000');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    const retry = await screen.findByRole('button', { name: 'Retry pricing check' });
+    expect(bodies).toMatchObject([{ pricingBasis: { gstBps: 1800 } }]);
+    expect(screen.getByLabelText('Floor 1 area')).toHaveProperty('value', '1200');
+    unavailable = false;
+    await userEvent.click(retry);
+    await userEvent.click(await screen.findByRole('button', { name: 'Apply to preview' }));
+    expect(screen.getByLabelText('Selected tier total').textContent).toContain('₹38,19,200.00');
+    expect(bodies).toHaveLength(1);
+  });
+
+  it('keeps a competing draft edit open with a link to inspect the saved copy', async () => {
+    const l = lead();
+    const q = sampleQuotation({ status: 'draft', leadId: l.id, updatedAt: NOW, notes: '', outcome: null, acceptedTier: null });
+    const writes: unknown[] = [];
+    server.use(
+      http.get('/api/leads', () => HttpResponse.json([l])),
+      http.get('/api/quote-tiers', () => HttpResponse.json(q.tiers.map((t) => ({ ...t, ratePaise: t.listRatePaise })))),
+      http.patch('/api/quotations/:id', async ({ request }) => {
+        writes.push(await request.json());
+        return HttpResponse.json({ code: 'QUOTE_DRAFT_CHANGED', message: 'Another tab saved the draft.' }, { status: 409 });
+      }),
+    );
+    renderWithQuery(<QuotationForm quote={q} onSaved={vi.fn()} />);
+    await userEvent.type(await screen.findByLabelText('Note for the approver'), 'Compare both changes');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    const link = await screen.findByRole('link', { name: 'Open saved draft' });
+    expect(link.getAttribute('href')).toBe('/quotations/' + q.id);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(screen.getByLabelText('Note for the approver')).toHaveProperty('value', 'Compare both changes');
+    expect(writes).toMatchObject([{ expectedUpdatedAt: NOW }]);
+  });
+
   it('points out a missing floor name instead of leaving the draft silently unsaved', async () => {
     const l = lead();
     server.use(http.get('/api/leads', () => HttpResponse.json([l])));

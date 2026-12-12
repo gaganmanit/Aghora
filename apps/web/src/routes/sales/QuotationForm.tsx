@@ -9,6 +9,8 @@ import {
   OPEN_LEAD_STAGES,
   QUOTE_TIERS,
   quotationCreateSchema,
+  quotationPricing,
+  sameQuotationPricing,
   sumAreas,
   tierAmounts,
   TIER_LABEL,
@@ -17,8 +19,9 @@ import {
 } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, MapPin, Plus, ScrollText, Trash2 } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError } from '../../api';
+import { QuotationPricingReview } from './QuotationPricingReview';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { Button, Callout, Card, cn, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea } from '../../components/ui';
@@ -65,12 +68,17 @@ export function QuotationForm({ quote, leadId, onSaved, onCancel }: { quote?: Qu
   const settings = useSettings();
   const leads = useQuery({ queryKey: LEADS_KEY, queryFn: () => api<LeadRow[]>('/api/leads') });
   const error = tiers.error ?? settings.error ?? leads.error;
-  if (error) return <ErrorBanner error={error} />;
-  if (!tiers.data || !settings.data || !leads.data) return <LoadingState />;
-  return <Inner quote={quote} leadId={leadId} rateCard={tiers.data} settings={settings.data} leads={leads.data} onSaved={onSaved} onCancel={onCancel} />;
+  // A failed background refresh must not unmount the form or erase the user's work.
+  if (!tiers.data || !settings.data || !leads.data) return error ? <ErrorBanner error={error} /> : <LoadingState />;
+  const refreshPricing = async () => {
+    const [card, tax] = await Promise.all([tiers.refetch(), settings.refetch()]);
+    if (card.error || tax.error) throw card.error ?? tax.error;
+  };
+  return <Inner refreshPricing={refreshPricing} quote={quote} leadId={leadId} rateCard={tiers.data} settings={settings.data} leads={leads.data} onSaved={onSaved} onCancel={onCancel} />;
 }
 
 function Inner({
+  refreshPricing,
   quote,
   leadId: initialLead,
   rateCard,
@@ -79,6 +87,7 @@ function Inner({
   onSaved,
   onCancel,
 }: {
+  refreshPricing: () => Promise<void>;
   quote?: QuoteDetail;
   leadId?: string;
   rateCard: RateTier[];
@@ -88,11 +97,22 @@ function Inner({
   onCancel?: () => void;
 }) {
   const qc = useQueryClient();
-  const gstBps = quote?.gstBps ?? ((settings.get('sales.gst_bps') as number | undefined) ?? 1800);
+  const current = quotationPricing((settings.get('sales.gst_bps') as number | undefined) ?? 1800, rateCard);
+  // Keep the first observation with the edited fields even when another tab refreshes the cache.
+  const [expectedUpdatedAt] = useState(quote?.updatedAt);
+  const [pricingBasis, setPricingBasis] = useState(() => quote ? quotationPricing(quote.gstBps, quote.tiers) : current);
+  const { gstBps } = pricingBasis;
+  const check = useMutation({ mutationFn: refreshPricing });
+  const review = !sameQuotationPricing(pricingBasis, current);
+  const notice = useRef<HTMLDivElement>(null);
+  const showNotice = () => {
+    notice.current?.focus({ preventScroll: true });
+    notice.current?.scrollIntoView?.({ block: 'start' });
+  };
   const validityDays = (settings.get('sales.quote_validity_days') as number | undefined) ?? 30;
   const limit = settings.get('sales.manager_discount_limit_bps') as number | null | undefined;
   const defaultStages = (settings.get('sales.payment_stages') as PaymentStage[] | undefined) ?? DEFAULT_PAYMENT_STAGES;
-  const listRate = (t: QuoteTier) => quote?.tiers.find((x) => x.tier === t)?.listRatePaise ?? rateCard.find((x) => x.tier === t)!.ratePaise;
+  const listRate = (t: QuoteTier) => pricingBasis.tiers.find((x) => x.tier === t)!.listRatePaise;
 
   const candidates = leads.filter((l) => l.path === 'turnkey' && (OPEN_LEAD_STAGES.includes(l.stage) || l.id === (quote?.leadId ?? initialLead)));
   const [leadId, setLeadId] = useState(quote?.leadId ?? initialLead ?? '');
@@ -140,6 +160,7 @@ function Inner({
   const maxDiscount = Math.max(...Object.values(discounts));
 
   const body = {
+    pricingBasis,
     leadId,
     quoteDate,
     validUntil,
@@ -161,7 +182,10 @@ function Inner({
   const save = useMutation({
     mutationFn: () => {
       const { leadId: _l, ...patch } = body;
-      return quote ? api<QuoteDetail>(`/api/quotations/${quote.id}`, { method: 'PATCH', body: patch }) : api<QuoteDetail>('/api/quotations', { method: 'POST', body });
+      return quote ? api<QuoteDetail>(`/api/quotations/${quote.id}`, { method: 'PATCH', body: { ...patch, expectedUpdatedAt } }) : api<QuoteDetail>('/api/quotations', { method: 'POST', body });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'QUOTE_PRICING_CHANGED') check.mutate();
     },
     onSuccess: async (saved) => {
       rememberPreview(saved.id, preview);
@@ -170,6 +194,12 @@ function Inner({
       onSaved(saved);
     },
   });
+
+  const conflict = save.error instanceof ApiError && save.error.code === 'QUOTE_DRAFT_CHANGED';
+  const needsReview = check.isPending || check.isError || review;
+  useEffect(() => {
+    if (save.isError || check.isError) showNotice();
+  }, [save.isError, check.isError, check.isPending]);
 
   const setFloor = (key: number, patch: Partial<FloorDraft>) => setFloors((fs) => fs.map((f) => (f.key === key ? { ...f, ...patch } : f)));
   const setExtra = (key: number, patch: Partial<ExtraDraft>) => setExtras((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
@@ -180,11 +210,34 @@ function Inner({
       className="space-y-5"
       onSubmit={(e) => {
         e.preventDefault();
+        if (needsReview || conflict) return showNotice();
         setTried(true);
         if (parsed.success && !stageProblem) save.mutate();
       }}
     >
-      <ErrorBanner error={save.error} />
+      {(needsReview || save.isError) && (
+        <div ref={notice} tabIndex={-1} className="scroll-mt-20 space-y-3 outline-none">
+          {conflict && quote ? (
+            <Callout role="alert" tone="warning" title="This draft changed in another tab">
+              Your entries are still here. Compare them with the saved draft before continuing in the new tab.{' '}
+              <a className="font-medium underline" href={'/quotations/' + quote.id} target="_blank" rel="noopener noreferrer">Open saved draft</a>
+            </Callout>
+          ) : check.isPending ? (
+            <Callout role="status">Checking current prices and GST…</Callout>
+          ) : check.isError ? (
+            <Callout role="alert" tone="warning" title="Could not check current pricing"
+              action={<Button variant="secondary" onClick={() => check.mutate()}>Retry pricing check</Button>}>
+              Your entries are still here. Try again when connected.
+            </Callout>
+          ) : review ? (
+            <QuotationPricingReview
+              previous={pricingBasis} current={current} preview={preview} oldTotal={priced[preview].totalPaise}
+              newTotal={tierAmounts({ builtUpSqft: builtUp, ratePaise: goodRate(preview), extras: goodExtras, gstBps: current.gstBps }).totalPaise}
+              onApply={() => { setPricingBasis(current); save.reset(); check.reset(); }}
+            />
+          ) : <ErrorBanner error={save.error} />}
+        </div>
+      )}
 
       <Card title="Client and plot" description="Whose house, where it stands and how long the prices hold.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -382,8 +435,8 @@ function Inner({
               Cancel
             </Button>
           )}
-          <Button type="submit" loading={save.isPending}>
-            {save.isPending ? 'Saving…' : 'Save draft'}
+          <Button type="submit" loading={save.isPending || check.isPending}>
+            {save.isPending ? 'Saving…' : conflict ? 'Compare draft' : needsReview ? 'Review changes' : 'Save draft'}
           </Button>
         </div>
       </StickyBar>

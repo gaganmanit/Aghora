@@ -118,7 +118,50 @@ export const quoteExtraSchema = z
   .strict();
 export type QuoteExtra = z.infer<typeof quoteExtraSchema>;
 
+/** What staff reviewed. The server still prices from its own rate card. */
+const pricingBasisSchema = z.object({
+  gstBps: bps,
+  tiers: z.array(z.object({
+    tier: z.enum(QUOTE_TIERS),
+    label: z.string().min(1).max(100),
+    tagline: z.string().max(160).nullable(),
+    listRatePaise: z.number().int().min(100).max(100_000_000),
+    specs: z.array(specRowSchema).max(25),
+  }).strict()).length(3).refine((tiers) => new Set(tiers.map((t) => t.tier)).size === 3, "Each tier once"),
+}).strict();
+export type QuotationPricing = z.infer<typeof pricingBasisSchema>;
+
+type PriceSource = {
+  tier: (typeof QUOTE_TIERS)[number];
+  label: string;
+  tagline?: string | null;
+  listRatePaise?: number;
+  ratePaise?: number;
+  specs: readonly { label: string; value: string }[];
+};
+
+/** Copy the printed fields in stable order. Negotiated prices do not change the list rate. */
+export function quotationPricing(gstBps: number, tiers: readonly PriceSource[]): QuotationPricing {
+  return {
+    gstBps,
+    tiers: QUOTE_TIERS.map((tier) => {
+      const row = tiers.find((t) => t.tier === tier);
+      const listRatePaise = row?.listRatePaise ?? row?.ratePaise;
+      if (!row || listRatePaise == null) throw new Error("Missing rate for " + tier);
+      return {
+        tier, label: row.label, tagline: row.tagline ?? null, listRatePaise,
+        specs: row.specs.map(({ label, value }) => ({ label, value })),
+      };
+    }),
+  };
+}
+
+export function sameQuotationPricing(a: QuotationPricing, b: QuotationPricing): boolean {
+  return JSON.stringify(quotationPricing(a.gstBps, a.tiers)) === JSON.stringify(quotationPricing(b.gstBps, b.tiers));
+}
+
 const quotationFields = {
+  pricingBasis: pricingBasisSchema.optional(),
   quoteDate: dateSchema,
   validUntil: dateSchema,
   plotAreaSqft: areaSchema.nullish(),
@@ -150,10 +193,10 @@ export const quotationCreateSchema = z
 export type QuotationCreate = z.infer<typeof quotationCreateSchema>;
 
 export const quotationPatchSchema = z
-  .object(quotationFields)
+  .object({ ...quotationFields, expectedUpdatedAt: z.string().datetime() })
   .partial()
   .strict()
-  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+  .refine((p) => Object.keys(p).some((k) => k !== "expectedUpdatedAt" && k !== "pricingBasis"), "Nothing to update");
 export type QuotationPatch = z.infer<typeof quotationPatchSchema>;
 
 export const quoteAcceptSchema = z.object({ tier: z.enum(QUOTE_TIERS), note: text(500).nullish() }).strict();

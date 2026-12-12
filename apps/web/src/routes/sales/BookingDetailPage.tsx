@@ -200,22 +200,21 @@ function BookingView({ b }: { b: BookingDetail }) {
                       {s.dueDate ? ` · due ${formatDate(s.dueDate)}` : ''}
                     </p>
                   </div>
-                  <div className="ml-11 flex items-center gap-3 sm:ml-0">
+                  <div className="ml-11 flex flex-wrap items-center gap-3 sm:ml-0">
                     {s.invoiceId ? (
                       <Link to="/invoices/$id" params={{ id: s.invoiceId }} className="flex items-center gap-2 text-sm font-medium text-blue-700 hover:underline">
                         <FileText className="size-4" aria-hidden="true" />
                         {s.invoiceNo ?? 'Draft invoice'}
                       </Link>
                     ) : null}
-                    {s.invoiceStatus ? (
-                      <StatusBadge status={s.invoiceStatus} size="sm" />
-                    ) : live && canDemand ? (
+                    {s.invoiceStatus && <StatusBadge status={s.invoiceStatus} size="sm" />}
+                    {s.state === 'pending' && live && canDemand ? (
                       <Button size="sm" variant={s === nextStage ? 'primary' : 'secondary'} icon={Receipt} onClick={() => setModal({ demand: s })}>
                         Raise demand
                       </Button>
-                    ) : (
+                    ) : !s.invoiceStatus ? (
                       <span className="text-label text-slate-400">Not demanded</span>
-                    )}
+                    ) : null}
                   </div>
                 </li>
               ))}

@@ -10,7 +10,8 @@
 | `4ded37b` | Signed-copy workflow, migration 0024, Caddy upload rule and Project performance choice. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48985386538) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48985390297) checks passed. |
 | `1a6160f` | Attendance recovery and wage ledger correction. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48991136401) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48991140161) checks passed. |
 | `c8da160` | Measurements, handover and retention. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48997309380) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48997312752) checks passed. |
-| Named inspection holds | No additional migration. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `e52dbe0` | Named inspection holds. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48999253742) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48999257480) checks passed. |
+| Quotation pricing and replacement demands | No additional migration. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -98,14 +99,28 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 [Bill with inspection link](pass-02/measurement-quality-hold-page-desktop.png) · [Refused posting](pass-02/measurement-quality-hold-desktop.png) · [Bill at 320 px](pass-02/inspection-link-320.png) · [Linked inspection at 320 px](pass-02/inspection-detail-320.png)
 
+## Quotation pricing and replacement demands
+
+**Reproduction.** On an isolated database the prior API changed a 2,200 sq ft draft's 18% GST to 12% during a note-only save. It also submitted a changed list rate or specification without a review. In a separate browser example, the old form created a draft after the displayed and actual catalogues diverged. [Research and test links](../research/erp-crm/pass-02.md#draft-pricing-concurrent-edits-and-replacement-demands--12-december-2026) explain the comparisons.
+
+**Verified fix.** The [phone and desktop scenario](../../e2e/quotation-pricing.spec.ts) held the entered rate at ₹1,753.25 per sq ft across 2,000 sq ft. A simulated old card showed ₹39,27,280 at 12% GST. The first save returned HTTP 409. A side-by-side review showed the new specification, list rate and the ₹41,37,670 total at 18%. Applying it kept the floors, rate and note. Explicitly saving then created exactly one draft. The database tests also covered concurrent master updates and changes at submission.
+
+**Previous release.** A tab using the archived `e52dbe0` web build saved a Premium draft. After reload, two current editors opened the same record. The first saved. The second kept its unsaved note and received a link to the saved copy without overwriting it. A separate old tab hid the replacement action for a discarded stage invoice. Reloading the same booking restored the action. One new invoice remained in draft with zero demanded. Both checks used loopback data with service workers blocked.
+
+**Independent review.** Older forms omit the pricing comparison on creation and the edit timestamp on updates. The server still checks stored draft pricing against current data at update and submission. Staff compare competing edits manually. The stage replacement action respects the existing booking and invoice permissions. The prior invoice remains cancelled.
+
+**Verification.** 1,003 tests passed across shared (185), API (549) and web (269). Browser verification included 27 Chromium scenarios, five WebKit quotation and PDF scenarios and two archived-release transitions. Typechecks, the strict browser test typecheck, both production builds, ShellCheck and retained asset checks passed. The web test suite still logs some unhandled background requests in its mock server.
+
+[Phone pricing comparison](pass-02/pricing-review-phone.png) · [Desktop comparison](pass-02/pricing-review-desktop.png) · [Competing edits](pass-02/pricing-competing-tab.png) · [Replacement demand](pass-02/demand-replacement-phone.png)
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
 
 | Module | Evidence so far | Remaining work |
 | --- | --- | --- |
-| 1 · Quotation | Premium, Smart, saved draft, stale export, revised terms and signing version | Reprint after contact updates and test open tabs across rate and GST changes |
-| 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy and unit booking | Cover cancellations, re-booking and recovery after interrupted submission end to end |
+| 1 · Quotation | Premium, Smart, saved draft, stale export, revised terms, signing version, pricing review and competing saves | Check reprints after editing customer and company contact details |
+| 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking and replacement stage demands | Cover cancellations, re-booking and recovery after interrupted submission end to end |
 | 3 · JV land | Parcel and scheduler smoke path | Verify tranche approval, duplicate posting and reversal boundaries |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances payment reversals and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Indent approval and delivery to stock | Check partial deliveries, matching and outstanding commitments |
