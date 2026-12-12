@@ -207,6 +207,11 @@ function BillView({ b }: { b: BillDetail }) {
                     </>
                   ),
                 },
+                b.openGrnNote && {
+                  label: 'Billed without the order because',
+                  value: <span className="font-normal whitespace-pre-wrap text-slate-700">{b.openGrnNote}</span>,
+                  wide: true,
+                },
                 b.notes && { label: 'Notes', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{b.notes}</span>, wide: true },
               ]}
             />

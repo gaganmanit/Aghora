@@ -23,6 +23,7 @@ import {
   createPurchaseBill,
   getPurchaseBill,
   listPurchaseBills,
+  openGrns,
   updatePurchaseBill,
 } from './purchase.js';
 import {
@@ -44,6 +45,7 @@ const actionBody = z
   })
   .strict();
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional() });
+const openGrnsQuery = z.object({ partyId: z.string().uuid(), projectId: z.string().uuid(), excludeBillId: z.string().uuid().optional() });
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 
@@ -130,6 +132,11 @@ function docRoutes<C, P, D extends DocWithHistory, R>(app: FastifyInstance, api:
 
 /** Purchase bills (/api/purchase-bills) and sales invoices (/api/sales-invoices). */
 export async function billRoutes(app: FastifyInstance): Promise<void> {
+  /** A vendor's goods received and not billed on a project, per order (the bill form warns with these). */
+  app.get('/api/purchase-bills/open-grns', { preHandler: [app.authenticate, requirePermission('bills.create')] }, async (req) => {
+    const q = openGrnsQuery.parse(req.query);
+    return openGrns(app.db, q.partyId, [q.projectId], q.excludeBillId);
+  });
   docRoutes(app, {
     path: '/api/purchase-bills',
     docType: 'purchase_bill',

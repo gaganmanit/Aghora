@@ -72,6 +72,8 @@ export const purchaseBills = pgTable(
     notes: text('notes'),
     /** The purchase order this bill is for (3-way match), if any. */
     purchaseOrderId: uuid('purchase_order_id').references(() => purchaseOrders.id),
+    /** Why cost lines are billed without the PO while the vendor has unbilled GRNs on the project. */
+    openGrnNote: text('open_grn_note'),
     ...totalColumns(),
     tdsPaise: money('tds_paise'),
     payablePaise: money('payable_paise'),

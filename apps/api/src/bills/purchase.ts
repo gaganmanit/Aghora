@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import {
+  formatINR,
   fyOf,
   normalizeBillNo,
   purchaseBillAmounts,
@@ -14,7 +15,7 @@ import {
   type PurchaseBillPatch,
   type TdsSection,
 } from '@aghora/shared';
-import { systemAccount, requiresProject } from '../accounting/accounts.js';
+import { isProjectCostCode, systemAccount, requiresProject } from '../accounting/accounts.js';
 import { postEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import {
   attachmentsOf,
@@ -35,6 +36,7 @@ import { getSetting } from '../masters/settings.js';
 import { assertGstRates, assertProjectsExist, companyStateCode, loadParty, pick, unknownRef } from './common.js';
 import { purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
 import { billMatch } from '../procurement/match.js';
+import { billedByLine } from '../procurement/purchase-orders.js';
 
 const DOC_TYPE = 'purchase_bill';
 const UNIQUE_BILL_NO = 'purchase_bills_party_fy_bill_no_unique';
@@ -74,6 +76,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
   );
   const fixedAssets = await systemAccount(db, '1200');
   await checkPoLink(db, input, party.id);
+  await checkOpenGrns(db, input, party, accountById, selfId);
   input.lines.forEach((l, i) => {
     const account = accountById.get(l.accountId);
     if (!account) throw unknownRef(`Line ${i + 1}: unknown account`);
@@ -147,6 +150,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
       tdsBps,
       notes: input.notes ?? null,
       purchaseOrderId: input.purchaseOrderId ?? null,
+      openGrnNote: input.openGrnNote?.trim() || null,
       interState,
       taxablePaise: totals.taxablePaise,
       cgstPaise: totals.cgstPaise,
@@ -198,6 +202,68 @@ async function checkPoLink(db: DbOrTx, input: PurchaseBillCreate, partyId: strin
       .where(and(eq(purchaseOrderLines.poId, po.id), inArray(purchaseOrderLines.id, poLineIds)));
     if (new Set(ok.map((r) => r.id)).size !== new Set(poLineIds).size) throw new DomainError('BAD_PO_LINE', 422, 'A line is not from this purchase order');
   }
+}
+
+/**
+ * Goods a vendor delivered against issued orders on these projects and that no live bill
+ * (other than `excludeBillId`) has billed yet, valued at the PO rate, per order.
+ */
+export async function openGrns(db: DbOrTx, vendorId: string, projectIds: string[], excludeBillId?: string) {
+  if (projectIds.length === 0) return [];
+  const lines = await db
+    .select({
+      id: purchaseOrderLines.id,
+      poId: purchaseOrders.id,
+      poNo: purchaseOrders.docNo,
+      projectId: purchaseOrders.projectId,
+      receivedQty: purchaseOrderLines.receivedQty,
+      ratePaise: purchaseOrderLines.ratePaise,
+    })
+    .from(purchaseOrderLines)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderLines.poId))
+    .where(and(eq(purchaseOrders.vendorId, vendorId), inArray(purchaseOrders.projectId, projectIds), eq(purchaseOrders.status, 'posted'), sql`${purchaseOrderLines.receivedQty} > 0`));
+  const billed = await billedByLine(db, lines.map((l) => l.id), excludeBillId);
+  const byPo = new Map<string, { purchaseOrderId: string; poNo: string | null; projectId: string; valuePaise: number }>();
+  for (const l of lines) {
+    const left = qtyToMilli(l.receivedQty) - qtyToMilli(billed.get(l.id) ?? '0');
+    if (left <= 0n) continue;
+    const row = byPo.get(l.poId) ?? { purchaseOrderId: l.poId, poNo: l.poNo, projectId: l.projectId, valuePaise: 0 };
+    row.valuePaise += qtyValuePaise(left, l.ratePaise);
+    byPo.set(l.poId, row);
+  }
+  return [...byPo.values()].filter((r) => r.valuePaise > 0).sort((a, b) => (a.poNo ?? '').localeCompare(b.poNo ?? ''));
+}
+
+/**
+ * A vendor's bill that puts lines on a project-cost ledger (5100-5699) without a PO line,
+ * while the vendor has goods received and not billed on that project, would charge the
+ * material twice (once on issue from site stock, once on the bill) and leave 2170 open. Such a
+ * bill needs `openGrnNote` saying why the lines are a separate charge (OPEN_GRNS_UNBILLED).
+ */
+async function checkOpenGrns(
+  db: DbOrTx,
+  input: PurchaseBillCreate,
+  party: { id: string; name: string; type: string },
+  accountById: Map<string, { code: string }>,
+  selfId?: string,
+): Promise<void> {
+  if (party.type !== 'vendor' || input.openGrnNote?.trim()) return;
+  const projectIds = [
+    ...new Set(
+      input.lines
+        .filter((l) => !l.poLineId && isProjectCostCode(accountById.get(l.accountId)?.code ?? ''))
+        .map((l) => l.projectId ?? input.projectId)
+        .filter((p): p is string => !!p),
+    ),
+  ];
+  const open = await openGrns(db, party.id, projectIds, selfId);
+  if (open.length === 0) return;
+  const list = open.map((o) => `${o.poNo ?? 'an order'} (${formatINR(o.valuePaise)})`).join(', ');
+  throw new DomainError(
+    'OPEN_GRNS_UNBILLED',
+    422,
+    `${party.name} has goods received and not billed on this project: ${list}. Bill them against the purchase order, or say why these lines are a separate charge.`,
+  );
 }
 
 /** Stores prepared values on an existing bill (header updated, lines replaced). */
@@ -259,6 +325,7 @@ const headerColumns = {
   notes: purchaseBills.notes,
   purchaseOrderId: purchaseBills.purchaseOrderId,
   poNo: purchaseOrders.docNo,
+  openGrnNote: purchaseBills.openGrnNote,
   taxablePaise: purchaseBills.taxablePaise,
   cgstPaise: purchaseBills.cgstPaise,
   sgstPaise: purchaseBills.sgstPaise,
@@ -389,6 +456,7 @@ function asInput(bill: PurchaseBillDetail): PurchaseBillCreate {
     tdsSection: bill.tdsSection as TdsSection | null,
     notes: bill.notes,
     purchaseOrderId: bill.purchaseOrderId,
+    openGrnNote: bill.openGrnNote,
     lines: bill.lines.map((l) => ({
       description: l.description,
       hsnSac: l.hsnSac,

@@ -26,6 +26,8 @@ export interface BillFormValues {
   placeOfSupply: string;
   tdsSection: TdsSection | '';
   notes: string;
+  /** Why cost lines skip the purchase order while the vendor has goods received and not billed. */
+  openGrnNote: string;
   lines: BillLineValues[];
 }
 

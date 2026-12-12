@@ -42,6 +42,8 @@ export interface BillSummary {
   /** The purchase order the bill is against, if any. */
   purchaseOrderId?: string | null;
   poNo?: string | null;
+  /** Why cost lines were billed without the order while the vendor had unbilled deliveries. */
+  openGrnNote?: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;

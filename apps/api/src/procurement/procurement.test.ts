@@ -533,6 +533,40 @@ describe('goods received not billed clears at the PO rate', () => {
   });
 });
 
+describe('bills that skip the purchase order', () => {
+  it('refuses cost lines without the PO while the vendor has goods received and not billed, unless the bill says why', async () => {
+    const [v] = await w.db.insert(parties).values({ type: 'vendor', name: 'Bhopal Steel', gstin: '23ABCDE9876F1Z5', stateCode: '23' }).returning();
+    await map(v!.id, steel, 6500, 1800);
+    await verify(v!.id);
+    const po = await issuedPo([{ itemId: steel, qty: '500', ratePaise: 6500, gstBps: 1800 }], { vendor: v!.id });
+    ok(await receive(po, [['500']], w.supervisor, '2026-12-06'));
+
+    const open = ok(await call(w.app, w.accountant, 'GET', `/api/purchase-bills/open-grns?partyId=${v!.id}&projectId=${w.projectId}`));
+    expect(open).toEqual([{ purchaseOrderId: po.id, poNo: po.docNo, projectId: w.projectId, valuePaise: 500 * 6500 }]);
+
+    const bill = {
+      partyId: v!.id,
+      billNo: 'BS/501',
+      billDate: '2026-12-08',
+      projectId: w.projectId,
+      placeOfSupply: '23',
+      lines: [{ description: 'TMT 12 mm', accountId: w.A['5100'], qty: '500', unit: 'kg', ratePaise: 6500, gstBps: 1800 }],
+    };
+    const refused = await call(w.app, w.accountant, 'POST', '/api/purchase-bills', bill);
+    expect(code(refused)).toBe('OPEN_GRNS_UNBILLED');
+    expect(JSON.parse(refused.body).message).toContain(po.docNo);
+    // An office expense of the same vendor is not material and goes through.
+    ok(await call(w.app, w.accountant, 'POST', '/api/purchase-bills', { ...bill, billNo: 'BS/502', projectId: null, lines: [{ ...bill.lines[0], accountId: w.A['5800'] }] }), 201);
+    // With a reason the bill can be drafted; the reason stays on the bill for the approver.
+    const withNote = ok(await call(w.app, w.accountant, 'POST', '/api/purchase-bills', { ...bill, billNo: 'BS/503', openGrnNote: 'Cutting and bending charged separately' }), 201);
+    expect(withNote.openGrnNote).toBe('Cutting and bending charged separately');
+    // Billed against the order, nothing is open any more and the check stops.
+    const a2170 = (await w.db.select({ id: accounts.id }).from(accounts).where(eq(accounts.systemKey, '2170')))[0]!.id;
+    ok(await call(w.app, w.accountant, 'POST', '/api/purchase-bills', { ...bill, billNo: 'BS/504', purchaseOrderId: po.id, lines: [{ ...bill.lines[0], accountId: a2170, poLineId: po.lines[0]!.id }] }), 201);
+    ok(await call(w.app, w.accountant, 'POST', '/api/purchase-bills', { ...bill, billNo: 'BS/505' }), 201);
+  });
+});
+
 describe('dashboard procurement figures', () => {
   it('counts open, due and overdue orders, unverified vendors, pending indents, stock and recent GRNs', async () => {
     const open = await issuedPo([{ itemId: cement, qty: '10', ratePaise: 38000, gstBps: 1800 }], { expectedDate: '2026-12-09' });

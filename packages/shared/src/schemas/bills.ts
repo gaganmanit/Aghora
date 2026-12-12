@@ -87,6 +87,12 @@ const purchaseBillFields = {
   notes: text(500).nullish(),
   /** The purchase order this bill is for (3-way match). */
   purchaseOrderId: uuid.nullish(),
+  /**
+   * Why lines go to a project-cost ledger without the purchase order although the vendor has
+   * goods received and not billed on the project (the API refuses such a bill without it:
+   * OPEN_GRNS_UNBILLED), e.g. "Freight charged separately".
+   */
+  openGrnNote: text(500).nullish(),
   lines: z.array(purchaseBillLineSchema).min(1, "A bill needs at least one line").max(200),
 };
 

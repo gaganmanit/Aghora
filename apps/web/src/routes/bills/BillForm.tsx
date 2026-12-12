@@ -27,7 +27,16 @@ const FIELD_OF_CODE: Record<string, keyof BillFormValues> = {
   DUPLICATE_BILL_NO: 'billNo',
   PARTY_STATE_REQUIRED: 'partyId',
   TDS_EXCEEDS_PAYABLE: 'tdsSection',
+  OPEN_GRNS_UNBILLED: 'openGrnNote',
 };
+
+/** A vendor's goods received on a project and not yet billed, per order (GET /api/purchase-bills/open-grns). */
+interface OpenGrn {
+  purchaseOrderId: string;
+  poNo: string | null;
+  projectId: string;
+  valuePaise: number;
+}
 
 const defaultGst = (rates: number[]) => String(rates.includes(1800) ? 1800 : (rates[0] ?? 0));
 
@@ -55,6 +64,7 @@ function initialValues(bill: BillDetail | undefined, s: DocSettings): BillFormVa
       placeOfSupply: s.companyState,
       tdsSection: '',
       notes: '',
+      openGrnNote: '',
       lines: [blankLine(s.gstRates)],
     };
   }
@@ -67,6 +77,7 @@ function initialValues(bill: BillDetail | undefined, s: DocSettings): BillFormVa
     placeOfSupply: bill.placeOfSupply,
     tdsSection: bill.tdsSection ?? '',
     notes: bill.notes ?? '',
+    openGrnNote: bill.openGrnNote ?? '',
     lines: bill.lines.map((l) => ({
       description: l.description,
       hsnSac: l.hsnSac ?? '',
@@ -93,6 +104,7 @@ function billPayload(v: BillFormValues) {
     placeOfSupply: v.placeOfSupply,
     tdsSection: v.tdsSection || null,
     notes: v.notes.trim() || null,
+    openGrnNote: v.openGrnNote.trim() || null,
     lines: v.lines.map((l) => ({
       description: l.description.trim(),
       hsnSac: l.hsnSac.trim() || null,
@@ -264,6 +276,14 @@ function BillFormInner({
         : 'Nothing received on this order is left to bill.',
     );
   };
+  // Deliveries of this vendor on the bill's project that no bill has cleared yet: billing the
+  // same material to an expense ledger instead would charge it twice.
+  const openGrns = useQuery({
+    queryKey: ['open-grns', values.partyId, values.projectId, bill?.id ?? ''],
+    queryFn: () => api<OpenGrn[]>(`/api/purchase-bills/open-grns?partyId=${values.partyId}&projectId=${values.projectId}${bill ? `&excludeBillId=${bill.id}` : ''}`),
+    enabled: !!values.partyId && !!values.projectId && isVendor && !values.purchaseOrderId,
+  });
+  const unbilled = values.purchaseOrderId ? [] : (openGrns.data ?? []);
   const lines = values.lines ?? [];
   const party = parties.find((p) => p.id === values.partyId);
   const interState = billInterState(party, settings.companyState);
@@ -367,6 +387,29 @@ function BillFormInner({
           </FormField>
         </div>
       </Card>
+
+      {unbilled.length > 0 && (
+        <Callout tone="warning" role="status" title={`${party?.name ?? 'This vendor'} has deliveries on this project that are not billed yet`}>
+          <ul className="mt-1 space-y-1">
+            {unbilled.map((o) => (
+              <li key={o.purchaseOrderId} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="tabular-nums">
+                  {o.poNo ?? 'Order'} · {formatINR(o.valuePaise)} received, not billed
+                </span>
+                <Button variant="secondary" size="sm" onClick={() => void pickOrder(o.purchaseOrderId)}>
+                  Bill against {o.poNo ?? 'this order'}
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2">
+            If this bill is for those goods, bill it against the order so they are not charged to the project twice. If it is a separate charge, say why below.
+          </p>
+          <FormField label="Why these lines are not billed against the order" className="mt-2" error={errors.openGrnNote?.message}>
+            <Textarea rows={2} placeholder="e.g. Cutting and bending charged separately" aria-invalid={!!errors.openGrnNote} {...register('openGrnNote')} />
+          </FormField>
+        </Callout>
+      )}
 
       {poNotice && (
         <Callout tone="info" role="status">

@@ -286,6 +286,50 @@ describe('Bill against a purchase order', () => {
     });
   });
 
+  it('warns of deliveries not billed yet when a vendor bill skips the order, and sends the reason given', async () => {
+    const poId = newId();
+    const order = { id: poId, docNo: 'PO/26-27/00007', vendorId: PARTIES.vendor.id, projectId: PROJECT.id, projectCode: PROJECT.code, placeOfSupply: '23', totalPaise: 3800000, status: 'posted', receiptStatus: 'received' } as unknown as PoSummary;
+    const bodies: Array<Record<string, unknown>> = [];
+    server.use(
+      http.get('/api/accounts', () => HttpResponse.json(Object.values(ACCOUNTS))),
+      http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
+      http.get('/api/purchase-orders', () => HttpResponse.json([order])),
+      http.get('/api/purchase-bills/open-grns', ({ request }) => {
+        const q = new URL(request.url).searchParams;
+        return HttpResponse.json(q.get('partyId') === PARTIES.vendor.id && q.get('projectId') === PROJECT.id ? [{ purchaseOrderId: poId, poNo: order.docNo, projectId: PROJECT.id, valuePaise: 3800000 }] : []);
+      }),
+      http.post('/api/purchase-bills', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        if (!body.openGrnNote) {
+          return HttpResponse.json({ code: 'OPEN_GRNS_UNBILLED', message: 'Shree Cement has goods received and not billed on this project' }, { status: 422 });
+        }
+        return HttpResponse.json({ id: newId(), lines: [] }, { status: 201 });
+      }),
+    );
+    const onSaved = vi.fn();
+    renderWithQuery(<BillForm onSaved={onSaved} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Supplier'), PARTIES.vendor.id);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), PROJECT.id);
+    expect(await screen.findByText(/has deliveries on this project that are not billed yet/)).toBeTruthy();
+    expect(screen.getByText(/PO\/26-27\/00007 · ₹38,000.00 received, not billed/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bill against PO/26-27/00007' })).toBeTruthy();
+
+    await userEvent.type(screen.getByLabelText('Bill number'), 'SC/88');
+    await userEvent.type(screen.getByLabelText('Line 1 description'), 'Unloading');
+    await userEvent.selectOptions(screen.getByLabelText('Line 1 account'), ACCOUNTS.materials.id);
+    await userEvent.type(screen.getByLabelText('Line 1 quantity'), '1');
+    await userEvent.type(screen.getByLabelText('Line 1 unit'), 'job');
+    await userEvent.type(screen.getByLabelText('Line 1 rate'), '1500');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Shree Cement has goods received and not billed on this project')).toBeTruthy();
+
+    await userEvent.type(screen.getByLabelText('Why these lines are not billed against the order'), 'Unloading charged separately');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(bodies.at(-1)).toMatchObject({ openGrnNote: 'Unloading charged separately', purchaseOrderId: null });
+  });
+
   it('shows a rate mismatch line by line', () => {
     const match: BillMatch = {
       purchaseOrderId: newId(), poNo: 'PO/26-27/00001', tolerancePct: 1, status: 'rate_mismatch', unlinkedLines: 0,
