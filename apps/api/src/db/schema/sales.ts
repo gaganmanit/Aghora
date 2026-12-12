@@ -165,6 +165,12 @@ export const leadFollowUps = pgTable(
   ],
 );
 
+/** Identity printed on this approved quotation version, independent of later contact edits. */
+export interface QuotationDocumentContacts {
+  client: { name: string; phone: string; email: string | null; location: string | null };
+  company: { companyName: string; companyAddress: string; companyGstin: string | null };
+}
+
 /**
  * A three-tier quotation for a lead. Approval (status posted) clears it to send and gives it
  * its QT number; a revision is a new row (version + 1) with the same number, and approving it
@@ -192,6 +198,7 @@ export const quotations = pgTable(
     discountBps: integer('discount_bps').notNull().default(0),
     terms: text('terms'),
     notes: text('notes'),
+    documentContacts: jsonb('document_contacts').$type<QuotationDocumentContacts>(),
     status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
     sentAt: timestamp('sent_at', { withTimezone: true }),
     sentBy: uuid('sent_by').references(() => users.id),

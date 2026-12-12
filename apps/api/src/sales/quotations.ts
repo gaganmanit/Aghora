@@ -28,7 +28,6 @@ import type { Actor } from '../accounting/posting.js';
 import {
   attachmentsOf,
   docNotFound,
-  getDocType,
   historyOf,
   registerDocType,
   todayIst,
@@ -250,8 +249,18 @@ export async function listQuotations(db: DbOrTx, f: { status?: DocStatus; leadId
   }));
 }
 
+/** Acquire the lead before its quotation, matching conversion and stage changes.
+ * No-key-update still lets retained agreement/activity foreign keys take key-share locks.
+ * Quotation lead ids are immutable through the API. Call only within a transaction.
+ */
+async function lockQuotationLead(tx: DbOrTx, id: string) {
+  const [q] = await tx.select({ leadId: quotations.leadId }).from(quotations).where(eq(quotations.id, id));
+  if (q) await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, q.leadId)).for('no key update');
+}
+
 export async function createQuotation(tx: Tx, input: QuotationCreate, actor: Actor, audit: AuditInfo = {}, from?: { docNo: string; version: number; parentId: string }) {
   const { leadId, ...rest } = input;
+  await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, leadId)).for('no key update');
   const p = await prepare(tx, leadId, rest);
   if (input.pricingBasis) assertReviewedPricing(p, input.pricingBasis);
   const [row] = await tx
@@ -266,6 +275,7 @@ export async function createQuotation(tx: Tx, input: QuotationCreate, actor: Act
 }
 
 export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch, actor: Actor, audit: AuditInfo = {}) {
+  await lockQuotationLead(tx, id);
   const [locked] = await tx.select().from(quotations).where(eq(quotations.id, id)).for('update');
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} quotation cannot be edited`);
@@ -317,6 +327,7 @@ async function loadDoc(db: DbOrTx, id: string, lock: boolean): Promise<QuoteDoc 
     })
     .from(quotations)
     .where(eq(quotations.id, id));
+  if (lock) await lockQuotationLead(db, id);
   const [r] = lock ? await base().for('update') : await base();
   if (!r) return null;
   const limit = await getSetting<number | null>(db, 'sales.manager_discount_limit_bps');
@@ -347,6 +358,20 @@ registerDocType<QuoteDoc>(DOC_TYPE, {
         .set({ outcome: 'superseded', outcomeAt: new Date(), outcomeBy: actor.id, updatedAt: new Date() })
         .where(and(eq(quotations.docNo, doc.docNo), sql`${quotations.version} < ${doc.version}`, eq(quotations.status, 'posted'), sql`${quotations.outcome} is null`));
     }
+    const [client] = await tx.select({ name: leads.name, phone: leads.phone, email: leads.email, location: leads.location })
+      .from(leads).where(eq(leads.id, doc.leadId)).for('share');
+    if (!client) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown lead');
+    const company = new Map((await tx.select({ key: settings.key, value: settings.value }).from(settings)
+      .where(inArray(settings.key, ['company.name', 'company.address', 'company.gstin']))
+      .orderBy(asc(settings.key)).for('share')).map(row => [row.key, row.value]));
+    await tx.update(quotations).set({ documentContacts: {
+      client,
+      company: {
+        companyName: (company.get('company.name') as string | undefined) ?? 'Aghora Buildcon',
+        companyAddress: (company.get('company.address') as string | undefined) ?? '',
+        companyGstin: (company.get('company.gstin') as string | null | undefined) ?? null,
+      },
+    } }).where(eq(quotations.id, doc.id));
     await logActivity(tx, doc.leadId, 'quote', `Quotation ${entryNo}${doc.version > 1 ? ` v${doc.version}` : ''} approved`, actor.id, { type: 'quotation', id: doc.id });
     return { entryNo, entryId: null };
   },
@@ -412,6 +437,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const { actor, audit } = actorAndAudit(req);
     const created = await app.db.transaction(async (tx) => {
+      await lockQuotationLead(tx, id);
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
       const q = await getQuotation(tx, id);
       if (q.status !== 'posted') throw new DomainError('NOT_APPROVED', 409, 'Only an approved quotation can be revised');
@@ -430,6 +456,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
+      await lockQuotationLead(tx, id);
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
       const q = await getQuotation(tx, id);
       assertOpen(q, 'sent');
@@ -446,6 +473,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     const { tier, note } = quoteAcceptSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
+      await lockQuotationLead(tx, id);
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
       const q = await getQuotation(tx, id);
       assertOpen(q, 'accepted');
@@ -466,6 +494,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     const { reason } = quoteDeclineSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
+      await lockQuotationLead(tx, id);
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
       const q = await getQuotation(tx, id);
       assertOpen(q, 'declined');
@@ -480,7 +509,8 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
     const { actor, audit } = actorAndAudit(req);
-    if (!(await getDocType(DOC_TYPE).load(app.db, id))) throw docNotFound();
+    const current = await loadDoc(app.db, id, false);
+    if (!current) throw docNotFound();
     return app.db.transaction(async (tx) => {
       await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
       return withPeople(tx, await getQuotation(tx, id));

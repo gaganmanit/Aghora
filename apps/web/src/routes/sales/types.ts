@@ -195,7 +195,14 @@ export interface QuoteExtra {
   amountPaise: number;
 }
 
+export interface QuotationDocumentContacts {
+  client: { name: string; phone: string; email: string | null; location: string | null };
+  company: { companyName: string; companyAddress: string; companyGstin: string | null };
+}
+
 export interface QuoteDetail extends DocCreator {
+  /** Approved version contacts. Earlier quotations and drafts have no saved contacts. */
+  documentContacts?: QuotationDocumentContacts | null;
   updatedAt?: string;
   id: string;
   docNo: string | null;

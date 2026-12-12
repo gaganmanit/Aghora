@@ -2,7 +2,7 @@ import { tierAmounts } from '@aghora/shared';
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { buildQuotationPdf } from './quotationPdf';
-import { sampleQuotation, sampleSettings } from './quotationPdf.fixture';
+import { sampleDocumentContacts, sampleQuotation, sampleSettings } from './quotationPdf.fixture';
 
 async function readPdf(quote = sampleQuotation(), settings = sampleSettings) {
   const pdf = buildQuotationPdf(quote, settings, '2026-12-12');
@@ -15,11 +15,42 @@ async function readPdf(quote = sampleQuotation(), settings = sampleSettings) {
     const text = await page.getTextContent();
     pages.push(text.items.map((item) => 'str' in item ? item.str : '').join(' '));
   }
+  const metadata = await parsed.getMetadata();
   await task.destroy();
-  return { bytes, pages, text: pages.join(' ') };
+  return { bytes, pages, text: pages.join(' '), metadata };
 }
 
 describe('Customer quotation PDF', () => {
+  it('keeps approved client and company details when current contacts change', async () => {
+    const quote = sampleQuotation({ documentContacts: sampleDocumentContacts, siteLocation: null });
+    const { text, metadata } = await readPdf(quote, { ...sampleSettings, companyName: 'Changed builder', companyAddress: 'Changed office' });
+    for (const value of ['Original buyer', '9811122233', 'original@example.com', 'Original site, Bhopal', 'Original builder', 'Original office, Bhopal', '23ORIGX1234X1Z0', '₹40,17,900.00']) expect(text).toContain(value);
+    for (const value of ['Ravi Sharma', 'ravi@example.com', 'Changed builder', 'Changed office']) expect(text).not.toContain(value);
+    expect(metadata.info).toMatchObject({ Author: 'Original builder', Subject: 'Prepared for Original buyer' });
+  });
+
+  it('preserves intentionally blank approved email, address and GSTIN without importing current values', async () => {
+    const documentContacts = { client: { ...sampleDocumentContacts.client, email: null }, company: { ...sampleDocumentContacts.company, companyAddress: '', companyGstin: null } };
+    const { text } = await readPdf(sampleQuotation({ documentContacts }), { ...sampleSettings, companyAddress: 'New office', companyGstin: '23NEWXX1234X1Z0' });
+    expect(text).toContain('Original buyer');
+    for (const value of ['ravi@example.com', 'New office', '23NEWXX1234X1Z0', 'GSTIN']) expect(text).not.toContain(value);
+  });
+
+  it('checks glyphs in saved contacts and ignores unsupported glyphs in contacts that will not print', () => {
+    const quote = sampleQuotation({ documentContacts: sampleDocumentContacts });
+    quote.lead.name = 'रवि शर्मा';
+    expect(() => buildQuotationPdf(quote, { ...sampleSettings, companyName: 'बिल्डर' }, '2026-12-12')).not.toThrow();
+    quote.documentContacts = { ...sampleDocumentContacts, client: { ...sampleDocumentContacts.client, name: 'रवि शर्मा' } };
+    expect(() => buildQuotationPdf(quote, sampleSettings, '2026-12-12')).toThrow(/cannot render/);
+  });
+
+  it('keeps current withdrawal status and selected package while printing saved contacts', async () => {
+    const { pages, text } = await readPdf(sampleQuotation({ documentContacts: sampleDocumentContacts, status: 'cancelled', acceptedTier: 'premium' }));
+    expect(pages.every(page => page.includes('WITHDRAWN'))).toBe(true);
+    expect(text).toContain('Original buyer');
+    expect(text).toMatch(/Premium Selected by client/);
+  });
+
   it('exports the saved version, client, all tier totals, GST, extras, stage amounts and terms with a real rupee glyph', async () => {
     const { bytes, pages, text } = await readPdf();
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe('%PDF-');

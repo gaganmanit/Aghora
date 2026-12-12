@@ -16,25 +16,26 @@ function failExport(error: unknown, code: string, message: string): never {
 
 /** Load the PDF renderer and embedded fonts only when a proposal is downloaded. */
 export function QuotationPdfButton({ quote }: { quote: QuoteDetail }) {
-  const settings = useSettings();
+  const settings = useSettings(!quote.documentContacts);
   const qc = useQueryClient();
   const download = useMutation({
     mutationFn: async () => {
       // Another session may have withdrawn or superseded this version while it was open.
-      const [current, company, renderer] = await Promise.all([
-        api<QuoteDetail>(`/api/quotations/${quote.id}`).catch(error =>
-          failExport(error, 'PDF_QUOTE', 'Could not refresh the quotation. Check your connection and try again.')),
-        settings.refetch({ throwOnError: true }).catch(error =>
-          failExport(error, 'PDF_COMPANY', 'Could not refresh company details. Check your connection and try again.')),
+      const current = await api<QuoteDetail>(`/api/quotations/${quote.id}`).catch(error =>
+        failExport(error, 'PDF_QUOTE', 'Could not refresh the quotation. Check your connection and try again.'));
+      const [company, renderer] = await Promise.all([
+        current.documentContacts ? Promise.resolve(undefined) : settings.refetch({ throwOnError: true }).then(result => {
+          if (!result.data) throw new ApiError(0, 'PDF_COMPANY', 'Could not refresh company details. Try again.');
+          return result.data;
+        }).catch(error => failExport(error, 'PDF_COMPANY', 'Could not refresh company details. Check your connection and try again.')),
         // A tab can outlive the files for the version it opened. Retrying the
         // same failed import may stay cached until the user reloads the page.
         import('./quotationPdf').catch(error =>
           failExport(error, 'PDF_MODULE', 'PDF tools could not load. Reload this quotation, then choose Download PDF again.')),
       ]);
-      if (!company.data) throw new ApiError(0, 'PDF_COMPANY', 'Could not refresh company details. Try again.');
       qc.setQueryData(quoteKey(current.id), current);
       try {
-        const pdf = renderer.buildQuotationPdf(current, docSettings(company.data), todayIst());
+        const pdf = renderer.buildQuotationPdf(current, docSettings(company), todayIst());
         await pdf.save(renderer.quotationPdfFilename(current), { returnPromise: true });
       } catch (error) {
         failExport(error, 'PDF_EXPORT', 'Could not create or save the PDF. Check the quotation preview and try again.');

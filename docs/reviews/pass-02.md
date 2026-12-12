@@ -12,7 +12,8 @@
 | `c8da160` | Measurements, handover and retention. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48997309380) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48997312752) checks passed. |
 | `e52dbe0` | Named inspection holds. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48999253742) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48999257480) checks passed. |
 | `7dc8554` | Quotation pricing and replacement demands. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49001474778) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49001479941) checks passed. |
-| Turnkey booking recovery | No additional migration. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `9434557` | Turnkey booking recovery. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49003275177) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49003279882) checks passed. |
+| Approved quotation contacts | Migration 0025 has been applied to an isolated database only. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -126,13 +127,27 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 [Cancelled booking on phone](pass-02/cancelled-booking-phone.png) · [Recovered booking on phone](pass-02/booking-response-recovered-phone.png)
 
+## Approved quotation reprints
+
+**Finding.** Downloading an approved proposal after editing its lead changed the customer on both the first and last pages, even though the quotation number, version and price were unchanged. A simulated replacement office also appeared in the footer. See [research and constraints](../research/erp-crm/pass-02.md#approved-quotation-reprints--12-december-2026).
+
+**Decision.** Save the contacts that apply at approval on each quotation version. Keep current lead details in CRM. The [PDF and preview](../../apps/web/src/routes/sales/quotationDocument.ts) use the saved client, fallback location and issuer. Blank fields stay blank. Drafts and older versions lacking an approval record for these contacts retain their prior behaviour. Agreement revisions and signed files remain separate.
+
+**Browser evidence.** The [phone test](../../e2e/quotation-pdf.spec.ts) downloaded a 2,000 sq ft proposal, edited its fictional lead and changed the office in a browser response. All four pages retained the original text. The [desktop preview](pass-02/issued-contacts-desktop.png) still showed the original client. A separate approval of version 2 picked up the revised name and email. Downloading from the open version 1 preview then put SUPERSEDED on every page and kept its original contacts. The figure for Premium remained ₹40,12,000. The [pricing tests](../../apps/api/src/sales/quotationPricing.test.ts) also verify that a rate card change leaves the approved tier prices intact.
+
+**Upgrade boundary.** A quotation approved before migration 0025 retained a null contact record. The local API restart rotated the signing secret used by the test harness, so testing resumed after signing back in. Both builds could download the older quotation. For a newly approved quotation the archived `9434557` browser still used edited contacts. Refreshing the tab restored the approved fields on every page. A second check kept the test secret stable and kept the archived tab open during an API restart. Its first PDF download succeeded, as did the download after switching to the new build. Refresh open tabs on release.
+
+**Concurrency review.** Forcing a duplicate approval to overlap a send or acceptance reproduced a database deadlock and HTTP 500. Quotation writes now lock the lead before the quotation. The lead lock also allows an agreement reader to finish recording related activity. [Controlled database tests](../../apps/api/src/sales/quotationContacts.test.ts) verified that send, acceptance and revision each succeed while a duplicate approval gets HTTP 409. They also verified that concurrent lead and company changes are read after commit. Independent review found no remaining blocker.
+
+**Verification.** 1,050 tests passed across shared (185), API (561) and web (304). The built ERP passed 29 Chromium scenarios, eight WebKit scenarios and two previous-browser checks. The original and reprinted PDFs had identical extracted text across all four pages in both browsers. Visual checks included the contact and signature sections, page numbering, the superseded header, pricing tables and desktop preview. Typechecks, including strict checks for the three browser specifications, production builds, ShellCheck and retained asset tests passed. A second schema generation found no further changes.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
 
 | Module | Evidence so far | Remaining work |
 | --- | --- | --- |
-| 1 · Quotation | Premium, Smart, saved draft, stale export, revised terms, signing version, pricing review and competing saves | Check reprints after editing customer and company contact details |
+| 1 · Quotation | Premium, Smart, saved draft, stale export, revised terms, signing version, pricing review, competing saves and version-specific reprints | Include the retained-browser refresh requirement in release checks |
 | 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and turnkey re-booking after a lost response | Check interruption, cancellation and concurrent reservation in the unit sales flow |
 | 3 · JV land | Parcel and scheduler smoke path | Verify tranche approval, duplicate posting and reversal boundaries |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances payment reversals and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |

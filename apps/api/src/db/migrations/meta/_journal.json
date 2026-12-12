@@ -176,6 +176,13 @@
       "when": 1797085200000,
       "tag": "0024_signed_construction_agreements",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797096452996,
+      "tag": "0025_quotation_document_contacts",
+      "breakpoints": true
     }
   ]
 }

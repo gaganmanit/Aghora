@@ -44,3 +44,9 @@ export function sampleQuotation(patch: Partial<QuoteDetail> = {}): QuoteDetail {
     attachments: [], history: [], ...patch,
   };
 }
+
+/** Contacts captured when this fictional quotation version was approved. */
+export const sampleDocumentContacts = {
+  client: { name: 'Original buyer', phone: '9811122233', email: 'original@example.com', location: 'Original site, Bhopal' },
+  company: { companyName: 'Original builder', companyAddress: 'Original office, Bhopal', companyGstin: '23ORIGX1234X1Z0' },
+};

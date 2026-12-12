@@ -1,4 +1,5 @@
 import { proposalTerms, specification } from '../proposal';
+import { quotationDocumentContacts } from '../quotationDocument';
 import { ApiError } from '../../../api';
 import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
 import { jsPDF } from 'jspdf';
@@ -22,6 +23,7 @@ const clean = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e
 
 /** Draws from the saved quotation amounts and snapshots; never re-prices a customer document. */
 export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, today: string): jsPDF {
+  const { client, company } = quotationDocumentContacts(quote, settings);
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true, putOnlyUsedFonts: true });
   pdf.addFileToVFS('NotoSans-Regular.ttf', regular);
   pdf.addFont('NotoSans-Regular.ttf', 'NotoSans', 'normal');
@@ -32,8 +34,8 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   // Check only customer-facing strings. Internal notes must never block or enter the PDF.
   const font = pdf.getFont().metadata;
   const printed = [
-    settings.companyName, settings.companyAddress, settings.companyGstin, quote.docNo,
-    quote.lead.name, quote.lead.phone, quote.lead.email, quote.siteLocation ?? quote.lead.location,
+    company.companyName, company.companyAddress, company.companyGstin, quote.docNo,
+    client.name, client.phone, client.email, quote.siteLocation ?? client.location,
     quote.plotDimensions, quote.facing, quote.terms, ...quote.floors.map(f => f.name),
     ...quote.stages.map(s => s.name), ...quote.extras.flatMap(e => [e.description, e.unit]),
     ...quote.tiers.flatMap(t => t.specs.flatMap(s => [s.label, s.value])),
@@ -45,7 +47,7 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
       }
     }
   }
-  pdf.setProperties({ title: `Construction proposal - ${quote.docNo ?? 'Draft'} - Version ${quote.version}`, subject: `Prepared for ${quote.lead.name}`, author: settings.companyName, creator: 'Aghora Buildcon' });
+  pdf.setProperties({ title: `Construction proposal - ${quote.docNo ?? 'Draft'} - Version ${quote.version}`, subject: `Prepared for ${client.name}`, author: company.companyName, creator: 'Aghora Buildcon' });
   const ref = quote.docNo ?? 'Draft quotation';
   const tiers = QUOTE_TIERS.flatMap((tier) => quote.tiers.filter((t) => t.tier === tier));
   const selected = tiers.find((t) => t.tier === quote.acceptedTier);
@@ -93,8 +95,8 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   text('CONSTRUCTION PROPOSAL', LEFT, y + 8, 10, BLUE, 'bold');
   y += 26;
   y = paragraph('Your home,\nbuilt with care.', LEFT, y, WIDTH, 32, INK, 'bold') + 7;
-  y = paragraph(`Prepared for ${quote.lead.name}`, LEFT, y, WIDTH, 13, INK, 'bold') + 2;
-  y = paragraph(`Compare construction packages for ${sqft(quote.builtUpSqft)} at ${quote.siteLocation ?? quote.lead.location ?? 'your proposed site'}.`, LEFT, y, WIDTH, 10, MUTED) + 8;
+  y = paragraph(`Prepared for ${client.name}`, LEFT, y, WIDTH, 13, INK, 'bold') + 2;
+  y = paragraph(`Compare construction packages for ${sqft(quote.builtUpSqft)} at ${quote.siteLocation ?? client.location ?? 'your proposed site'}.`, LEFT, y, WIDTH, 10, MUTED) + 8;
   table({
     head: [['Package', 'Rate / sq ft, excl. GST', 'Total, incl. GST']],
     body: tiers.map((t) => [
@@ -107,8 +109,8 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   });
   table({
     body: [
-      ['Client', `${quote.lead.name}\n${[quote.lead.phone, quote.lead.email].filter(Boolean).join(' | ')}`],
-      ['Site', [quote.siteLocation ?? quote.lead.location, quote.plotDimensions, quote.facing ? `${quote.facing} facing` : null].filter(Boolean).join(' | ') || 'Not specified'],
+      ['Client', `${client.name}\n${[client.phone, client.email].filter(Boolean).join(' | ')}`],
+      ['Site', [quote.siteLocation ?? client.location, quote.plotDimensions, quote.facing ? `${quote.facing} facing` : null].filter(Boolean).join(' | ') || 'Not specified'],
       ['Built-up area', `${sqft(quote.builtUpSqft)}\n${quote.floors.map((f) => `${f.name} - ${sqft(f.areaSqft)}`).join('\n')}`],
       ...(quote.plotAreaSqft ? [['Plot area', sqft(quote.plotAreaSqft)]] : []),
       ['Quotation date', date(quote.quoteDate)],
@@ -184,8 +186,8 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   });
   // The footer has room for three lines. Flow a long address with the terms so the
   // registration number stays visible on every page, including on printed copies.
-  const gstin = settings.companyGstin ? `GSTIN ${settings.companyGstin}` : '';
-  const address = settings.companyAddress.replace(/\s+/g, ' ').trim();
+  const gstin = company.companyGstin ? `GSTIN ${company.companyGstin}` : '';
+  const address = company.companyAddress.replace(/\s+/g, ' ').trim();
   let footer = [address, gstin].filter(Boolean).join(' | ');
   pdf.setFont('NotoSans', 'normal').setFontSize(7);
   if (pdf.splitTextToSize(clean(footer), 137).length > 3) {
@@ -196,11 +198,11 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
     footer = gstin;
   }
   if (y > BOTTOM - 43) newPage();
-  text(`For ${settings.companyName}`, LEFT, y + 3, 9, INK, 'bold');
+  text(`For ${company.companyName}`, LEFT, y + 3, 9, INK, 'bold');
   text('Accepted by the client', 112, y + 3, 9, INK, 'bold');
   pdf.setDrawColor(RULE).setLineWidth(0.3).line(LEFT, y + 23, 96, y + 23).line(112, y + 23, RIGHT, y + 23);
   text('Authorised signatory', LEFT, y + 28, 8, MUTED);
-  const signatureY = paragraph(quote.lead.name, 112, y + 28, 82, 8, MUTED);
+  const signatureY = paragraph(client.name, 112, y + 28, 82, 8, MUTED);
   paragraph(`Package - ${selected ? TIER_LABEL[selected.tier] : '________________'}   Date - __________`, 112, signatureY + 2, 82, 8, MUTED);
 
   // Add the actual page count once the content has finished flowing.
@@ -208,7 +210,7 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   for (let i = 1; i <= pageCount; i++) {
     pdf.setPage(i);
     pdf.setFillColor(AMBER).rect(0, 0, 210, 2, 'F');
-    text(settings.companyName, LEFT, 15, 13, INK, 'bold');
+    text(company.companyName, LEFT, 15, 13, INK, 'bold');
     text('Design and build | Turnkey construction', LEFT, 21, 8, MUTED);
     text(ref, RIGHT, 14, 8, INK, 'bold', { align: 'right' });
     text(`Version ${quote.version}`, RIGHT, 20, 8, MUTED, 'normal', { align: 'right' });

@@ -1,4 +1,5 @@
 import { proposalTerms, specification } from './proposal';
+import { quotationDocumentContacts } from './quotationDocument';
 import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
@@ -19,12 +20,12 @@ const rupees = (p: number) => formatINR(p).replace(/\.00$/, '');
 /** Screen preview with a dedicated, paginated PDF download for sharing with the client. */
 export function QuotationPrintPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: quoteKey(id), queryFn: () => api<QuoteDetail>(`/api/quotations/${id}`) });
-  const settingsQ = useSettings();
-  const error = q.error ?? settingsQ.error;
+  const settingsQ = useSettings(!!q.data && !q.data.documentContacts);
+  const error = q.error ?? (!q.data?.documentContacts && settingsQ.error);
   if (error) return <ErrorBanner error={error} />;
-  if (!q.data || !settingsQ.data) return <LoadingState />;
+  if (!q.data || (!q.data.documentContacts && !settingsQ.data)) return <LoadingState />;
   const quote = q.data;
-  const s = docSettings(settingsQ.data);
+  const { client, company: s } = quotationDocumentContacts(quote, docSettings(settingsQ.data));
   const display = quoteDisplayStatus(quote, todayIst());
   const watermark =
     quote.status !== 'posted'
@@ -85,7 +86,7 @@ export function QuotationPrintPage({ id }: { id: string }) {
             <p className="text-[12px] font-semibold tracking-[0.2em] text-blue-700 uppercase">Construction proposal</p>
             <h1 className="mt-3 text-[34px] leading-[1.1] font-bold tracking-tight text-slate-900">Your home, built three ways</h1>
             <p className="mt-4 max-w-[130mm] text-[14px] leading-relaxed text-slate-600">
-              Prepared for <span className="font-semibold text-slate-900">{quote.lead.name}</span>
+              Prepared for <span className="font-semibold text-slate-900">{client.name}</span>
               {quote.siteLocation ? ` for the plot at ${quote.siteLocation}` : ''}. Each tier is priced on the same {sqft(quote.builtUpSqft)} built-up area, so you can
               compare what changes and what it costs.
             </p>
@@ -104,8 +105,8 @@ export function QuotationPrintPage({ id }: { id: string }) {
           </div>
 
           <dl className="mt-10 grid grid-cols-2 gap-x-8 gap-y-3 border-t border-slate-300 pt-5">
-            <Item label="Client" value={quote.lead.name} sub={quote.lead.phone} />
-            <Item label="Site" value={quote.siteLocation ?? quote.lead.location ?? '—'} sub={[quote.plotAreaSqft && `Plot ${sqft(quote.plotAreaSqft)}`, quote.plotDimensions, quote.facing && `${quote.facing} facing`].filter(Boolean).join(' · ')} />
+            <Item label="Client" value={client.name} sub={client.phone} />
+            <Item label="Site" value={quote.siteLocation ?? client.location ?? '—'} sub={[quote.plotAreaSqft && `Plot ${sqft(quote.plotAreaSqft)}`, quote.plotDimensions, quote.facing && `${quote.facing} facing`].filter(Boolean).join(' · ')} />
             <Item label="Built-up area" value={sqft(quote.builtUpSqft)} sub={quote.floors.map((f) => `${f.name} ${Number(f.areaSqft).toLocaleString('en-IN')}`).join(' · ')} />
             <Item label="GST" value={`${bpsPct(quote.gstBps)} on the contract value`} sub="Shown separately on every bill" />
           </dl>
@@ -277,7 +278,7 @@ export function QuotationPrintPage({ id }: { id: string }) {
             <div>
               <p className="font-medium">Accepted by the client</p>
               <p className="mt-14 border-t border-slate-900 pt-1 text-slate-700">
-                {quote.lead.name} · tier chosen: {chosen ? TIER_LABEL[chosen] : '________'} · date: ________
+                {client.name} · tier chosen: {chosen ? TIER_LABEL[chosen] : '________'} · date: ________
               </p>
             </div>
           </div>
