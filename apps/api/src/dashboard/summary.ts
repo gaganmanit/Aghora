@@ -6,7 +6,9 @@ import type { DbOrTx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { projectCost } from '../reports/project-cost.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { grnLines, grns, indents, purchaseOrders, stockMovements } from '../db/schema/procurement.js';
+import { grnLines, grns, indentLines, indents, purchaseOrderLines, purchaseOrders, stockMovements } from '../db/schema/procurement.js';
+import { agingBuckets, openBills } from '../analytics/outstanding.js';
+import { stockBalances } from '../procurement/stock.js';
 
 /** One posted journal entry for the dashboard's recent activity list. */
 export interface RecentEntry {
@@ -73,6 +75,32 @@ export interface ProcurementSummary {
     acceptedValuePaise: number;
     hasRejection: boolean;
   }>;
+  /** Of the open orders, expected within the next 15 days. */
+  dueNext15: PoFigure;
+  /** Request-to-receipt pipeline (counts and values per stage). */
+  pipeline: {
+    requested: number;
+    approvedNotOrdered: number;
+    awaitingApproval: PoFigure;
+    issued: PoFigure;
+    partReceived: PoFigure;
+    receivedThisFy: PoFigure;
+  };
+  /** Value of orders issued per month (by order date), the last 6 months up to `asOf`. */
+  poValueByMonth: Array<{ month: string; valuePaise: number; count: number }>;
+  /** Vendors by value of orders issued this FY: the top 5 of `totalVendors`. */
+  topVendors: { totalVendors: number; totalValuePaise: number; top: Array<{ vendorId: string; name: string; valuePaise: number; orders: number; shareBps: number }> };
+  /** Deliveries in the last 180 days: on time against the order's expected date, in full, days to deliver. */
+  delivery: { deliveries: number; onTimeBps: number | null; closedOrders: number; inFullBps: number | null; avgDaysToDeliver: number | null };
+  /** Vendors with late, short or rejected deliveries (the not-on-time-in-full list). */
+  vendorExceptions: Array<{ vendorId: string; name: string; orders: number; lateDeliveries: number; overdueOrders: number; rejectedLines: number; orderedValuePaise: number; receivedValuePaise: number }>;
+  /** Items at or below their reorder level at a site. */
+  lowStock: Array<{ projectId: string; projectCode: string; itemId: string; itemName: string; uom: string; qty: string; reorderLevel: string | null }>;
+  lowStockCount: number;
+  /** Unpaid purchase bills by age since the bill date, and what falls due soon. */
+  payablesAging: Array<{ label: string; paise: number; count: number }>;
+  billsDueNext7: PoFigure;
+  billsOverdue: PoFigure;
 }
 
 export interface DashboardSummary {
@@ -95,6 +123,13 @@ export interface DashboardSummary {
   /** Cost and revenue per project from the start of the FY to `asOf`, biggest cost first. */
   projects: ProjectCostSummary[];
   procurement: ProcurementSummary;
+}
+
+/** "2026-12" shifted by n months. */
+function shiftMonth(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
 }
 
 /** Adds days to a YYYY-MM-DD date. */
@@ -154,7 +189,128 @@ export async function procurementSummary(db: DbOrTx, asOf: string): Promise<Proc
     .where(eq(grns.status, 'posted'))
     .orderBy(desc(grns.grnDate), desc(grns.postedAt))
     .limit(5);
+  const fifteen = plusDays(asOf, 14);
+  const [due15] = await db
+    .select({ due: figure(sql`${purchaseOrders.expectedDate} between ${asOf} and ${fifteen}`) })
+    .from(purchaseOrders)
+    .where(and(eq(purchaseOrders.status, 'posted'), inArray(purchaseOrders.receiptStatus, ['open', 'partial'])));
+  const fyFrom = fyRange(fyOf(asOf)).from;
+  const [pipe] = await db
+    .select({
+      awaiting: figure(sql`${purchaseOrders.status} in ('submitted', 'verified')`),
+      issued: figure(sql`${purchaseOrders.status} = 'posted' and ${purchaseOrders.receiptStatus} = 'open'`),
+      partial: figure(sql`${purchaseOrders.status} = 'posted' and ${purchaseOrders.receiptStatus} = 'partial'`),
+      received: figure(sql`${purchaseOrders.status} = 'posted' and ${purchaseOrders.receiptStatus} = 'received' and ${purchaseOrders.poDate} >= ${fyFrom}`),
+    })
+    .from(purchaseOrders);
+  const [notOrdered] = await db
+    .select({ n: sql<number>`count(distinct ${indents.id})::int` })
+    .from(indents)
+    .innerJoin(indentLines, eq(indentLines.indentId, indents.id))
+    .where(
+      and(
+        eq(indents.status, 'posted'),
+        sql`not exists (select 1 from ${purchaseOrderLines} pl join ${purchaseOrders} po on po.id = pl.po_id where pl.indent_line_id = ${indentLines.id} and po.status <> 'cancelled')`,
+      ),
+    );
+
+  const sixFrom = `${shiftMonth(asOf.slice(0, 7), -5)}-01`;
+  const monthly = await db
+    .select({ month: sql<string>`to_char(${purchaseOrders.poDate}, 'YYYY-MM')`, value: sql<number>`coalesce(sum(${purchaseOrders.totalPaise}), 0)::bigint`.mapWith(Number), count: sql<number>`count(*)::int` })
+    .from(purchaseOrders)
+    .where(and(inArray(purchaseOrders.status, ['posted']), sql`${purchaseOrders.poDate} between ${sixFrom} and ${asOf}`))
+    .groupBy(sql`1`);
+  const poValueByMonth = Array.from({ length: 6 }, (_, i) => {
+    const month = shiftMonth(asOf.slice(0, 7), i - 5);
+    const r = monthly.find((m) => m.month === month);
+    return { month, valuePaise: r?.value ?? 0, count: r?.count ?? 0 };
+  });
+
+  const vendorSpend = await db
+    .select({ vendorId: purchaseOrders.vendorId, name: parties.name, value: sql<number>`sum(${purchaseOrders.totalPaise})::bigint`.mapWith(Number), orders: sql<number>`count(*)::int` })
+    .from(purchaseOrders)
+    .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))
+    .where(and(eq(purchaseOrders.status, 'posted'), sql`${purchaseOrders.poDate} between ${fyFrom} and ${asOf}`))
+    .groupBy(purchaseOrders.vendorId, parties.name)
+    .orderBy(desc(sql`3`));
+  const spendTotal = vendorSpend.reduce((t, v) => t + v.value, 0);
+
+  const since = plusDays(asOf, -180);
+  const [dl] = await db
+    .select({
+      deliveries: sql<number>`count(*)::int`,
+      onTime: sql<number>`(count(*) filter (where ${grns.grnDate} <= ${purchaseOrders.expectedDate}))::int`,
+      dated: sql<number>`(count(*) filter (where ${purchaseOrders.expectedDate} is not null))::int`,
+    })
+    .from(grns)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, grns.purchaseOrderId))
+    .where(and(eq(grns.status, 'posted'), sql`${grns.grnDate} between ${since} and ${asOf}`));
+  const [closed] = await db
+    .select({
+      closed: sql<number>`count(*)::int`,
+      inFull: sql<number>`(count(*) filter (where ${purchaseOrders.receiptStatus} = 'received' and not exists (select 1 from ${purchaseOrderLines} l where l.po_id = ${purchaseOrders.id} and l.rejected_qty > 0)))::int`,
+      avgDays: sql<string | null>`avg((select min(g.grn_date) from ${grns} g where g.purchase_order_id = ${purchaseOrders.id} and g.status = 'posted') - ${purchaseOrders.poDate})::text`,
+    })
+    .from(purchaseOrders)
+    .where(and(eq(purchaseOrders.status, 'posted'), inArray(purchaseOrders.receiptStatus, ['received', 'short_closed']), sql`${purchaseOrders.poDate} >= ${since}`));
+
+  const exceptions = await db
+    .select({
+      vendorId: purchaseOrders.vendorId,
+      name: parties.name,
+      orders: sql<number>`count(*)::int`,
+      lateDeliveries: sql<number>`coalesce(sum((select count(*) from ${grns} g where g.purchase_order_id = ${purchaseOrders.id} and g.status = 'posted' and g.grn_date > ${purchaseOrders.expectedDate})), 0)::int`,
+      overdueOrders: sql<number>`(count(*) filter (where ${purchaseOrders.receiptStatus} in ('open', 'partial') and ${purchaseOrders.expectedDate} < ${asOf}))::int`,
+      rejectedLines: sql<number>`coalesce(sum((select count(*) from ${purchaseOrderLines} l where l.po_id = ${purchaseOrders.id} and l.rejected_qty > 0)), 0)::int`,
+      ordered: sql<number>`coalesce(sum((select sum(round(l.qty * l.rate_paise)) from ${purchaseOrderLines} l where l.po_id = ${purchaseOrders.id})), 0)::bigint`.mapWith(Number),
+      received: sql<number>`coalesce(sum((select sum(round(l.received_qty * l.rate_paise)) from ${purchaseOrderLines} l where l.po_id = ${purchaseOrders.id})), 0)::bigint`.mapWith(Number),
+    })
+    .from(purchaseOrders)
+    .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))
+    .where(and(eq(purchaseOrders.status, 'posted'), sql`${purchaseOrders.poDate} >= ${since}`))
+    .groupBy(purchaseOrders.vendorId, parties.name);
+  const vendorExceptions = exceptions
+    .filter((e) => e.lateDeliveries + e.overdueOrders + e.rejectedLines > 0)
+    .map(({ ordered, received, ...e }) => ({ ...e, orderedValuePaise: ordered, receivedValuePaise: received }))
+    .sort((a, b) => b.lateDeliveries + b.overdueOrders + b.rejectedLines - (a.lateDeliveries + a.overdueOrders + a.rejectedLines))
+    .slice(0, 5);
+
+  const low = (await stockBalances(db, {})).filter((b) => b.low);
+  const bills = await openBills(db);
+  const weekOut = plusDays(asOf, 7);
+  const dueSoon = bills.filter((b) => b.dueDate >= asOf && b.dueDate <= weekOut);
+  const overdueBills = bills.filter((b) => b.dueDate < asOf);
+  const sumFig = (rows: Array<{ outstandingPaise: number }>): PoFigure => ({ count: rows.length, valuePaise: rows.reduce((t, r) => t + r.outstandingPaise, 0) });
+
   return {
+    dueNext15: fig(due15?.due),
+    pipeline: {
+      requested: pending?.n ?? 0,
+      approvedNotOrdered: notOrdered?.n ?? 0,
+      awaitingApproval: fig(pipe?.awaiting),
+      issued: fig(pipe?.issued),
+      partReceived: fig(pipe?.partial),
+      receivedThisFy: fig(pipe?.received),
+    },
+    poValueByMonth,
+    topVendors: {
+      totalVendors: vendorSpend.length,
+      totalValuePaise: spendTotal,
+      top: vendorSpend.slice(0, 5).map((v) => ({ vendorId: v.vendorId, name: v.name, valuePaise: v.value, orders: v.orders, shareBps: spendTotal ? Math.round((v.value * 10000) / spendTotal) : 0 })),
+    },
+    delivery: {
+      deliveries: dl?.dated ?? 0,
+      onTimeBps: dl && dl.dated > 0 ? Math.round((dl.onTime * 10000) / dl.dated) : null,
+      closedOrders: closed?.closed ?? 0,
+      inFullBps: closed && closed.closed > 0 ? Math.round((closed.inFull * 10000) / closed.closed) : null,
+      avgDaysToDeliver: closed?.avgDays == null ? null : Math.round(Number(closed.avgDays) * 10) / 10,
+    },
+    vendorExceptions,
+    lowStock: low.slice(0, 8).map((b) => ({ projectId: b.projectId, projectCode: b.projectCode, itemId: b.itemId, itemName: b.itemName, uom: b.uom, qty: b.qty, reorderLevel: b.reorderLevel })),
+    lowStockCount: low.length,
+    payablesAging: agingBuckets(bills, asOf),
+    billsDueNext7: sumFig(dueSoon),
+    billsOverdue: sumFig(overdueBills),
     openPos: fig(po?.open),
     dueThisWeek: fig(po?.due),
     overduePos: fig(po?.overdue),

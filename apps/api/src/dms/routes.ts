@@ -1,0 +1,401 @@
+import { Readable } from 'node:stream';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import multipart, { type MultipartFile, type MultipartValue } from '@fastify/multipart';
+import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  can,
+  DMS_CATEGORIES,
+  DMS_CATEGORY_LABEL,
+  DMS_EXPIRY_ALERT_DAYS,
+  DMS_PARTY_CATEGORY,
+  dmsDocumentCreateSchema,
+  dmsDocumentPatchSchema,
+  type DmsCategory,
+  type Role,
+} from '@aghora/shared';
+import { auditContext, writeAudit } from '../audit/audit.js';
+import { requirePermission, type AuthUser } from '../auth/guard.js';
+import { todayIst } from '../approvals/workflow.js';
+import type { Db, DbOrTx } from '../db/client.js';
+import { dmsDocuments, dmsVersions } from '../db/schema/dms.js';
+import { users } from '../db/schema/identity.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { DomainError } from '../errors.js';
+import { DiskStorage, detectFileType, newStorageKey, type Storage } from '../files/storage.js';
+import { activeUsersWithRoles, notify } from '../alerts/notifications.js';
+import { registerEscalationSource, registerEvaluatorStep } from '../alerts/escalations.js';
+
+export const MAX_DMS_BYTES = 25 * 1024 * 1024;
+const OFFICE: Role[] = ['owner', 'manager', 'accountant'];
+
+type Doc = typeof dmsDocuments.$inferSelect;
+
+const notFound = () => new DomainError('DOCUMENT_NOT_FOUND', 404, 'Document not found');
+const forbidden = () => new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+
+/** The roles that may open a document: its list (owner always), or the office roles when the list is empty. */
+export function viewerRoles(doc: Pick<Doc, 'allowedRoles'>): Role[] {
+  const listed = doc.allowedRoles as Role[];
+  return listed.length === 0 ? OFFICE : [...new Set<Role>(['owner', ...listed])];
+}
+
+/** Whether the user may open the document (supervisors also only on their projects). */
+export function canView(user: AuthUser, doc: Pick<Doc, 'allowedRoles' | 'projectId'>): boolean {
+  if (user.role === 'owner') return true;
+  if (!viewerRoles(doc).includes(user.role)) return false;
+  if (user.role === 'supervisor') return !doc.projectId || user.projectIds.includes(doc.projectId);
+  return true;
+}
+
+/** Whether the user may change the document's details or add a version. */
+function canEdit(user: AuthUser, doc: Doc): boolean {
+  return canView(user, doc) && (can(user.role, 'dms.manage') || doc.createdBy === user.id);
+}
+
+function fieldValue(fields: MultipartFile['fields'], name: string): string | undefined {
+  const f = fields[name];
+  const first = Array.isArray(f) ? f[0] : f;
+  return first && first.type === 'field' ? String((first as MultipartValue).value) : undefined;
+}
+
+function cleanFilename(name: string | undefined): string {
+  const base = (name ?? '').split(/[\\/]/).pop() ?? '';
+  // eslint-disable-next-line no-control-regex
+  return base.replace(/[\u0000-\u001f\u007f"]/g, '').trim().slice(0, 200) || 'file';
+}
+
+async function readFile(app: FastifyInstance, part: MultipartFile) {
+  let bytes: Buffer;
+  try {
+    bytes = await part.toBuffer();
+  } catch (err) {
+    if (err instanceof app.multipartErrors.RequestFileTooLargeError) throw new DomainError('FILE_TOO_LARGE', 413, 'Files can be at most 25 MB');
+    throw err;
+  }
+  const mime = detectFileType(bytes);
+  if (!mime) throw new DomainError('UNSUPPORTED_FILE', 415, 'Only PDF, JPEG, PNG and WebP files can be stored');
+  return { bytes, mime };
+}
+
+const listQuery = z.object({
+  category: z.enum(DMS_CATEGORIES).optional(),
+  projectId: z.string().uuid().optional(),
+  partyId: z.string().uuid().optional(),
+  folder: z.string().max(80).optional(),
+  q: z.string().trim().max(100).optional(),
+  tag: z.string().trim().max(40).optional(),
+  /** Only documents expiring within this many days (or already expired). */
+  expiringDays: z.coerce.number().int().min(0).max(3650).optional(),
+  archived: z.enum(['0', '1']).default('0'),
+});
+const idParams = z.object({ id: z.string().uuid() });
+
+const docColumns = {
+  id: dmsDocuments.id,
+  title: dmsDocuments.title,
+  category: dmsDocuments.category,
+  projectId: dmsDocuments.projectId,
+  projectCode: projects.code,
+  projectName: projects.name,
+  partyId: dmsDocuments.partyId,
+  partyName: parties.name,
+  folder: dmsDocuments.folder,
+  description: dmsDocuments.description,
+  tags: dmsDocuments.tags,
+  expiryDate: dmsDocuments.expiryDate,
+  allowedRoles: dmsDocuments.allowedRoles,
+  currentVersion: dmsDocuments.currentVersion,
+  archivedAt: dmsDocuments.archivedAt,
+  createdBy: dmsDocuments.createdBy,
+  createdByName: users.name,
+  createdAt: dmsDocuments.createdAt,
+  updatedAt: dmsDocuments.updatedAt,
+  fileId: sql<string | null>`(select v.id from dms_versions v where v.document_id = ${dmsDocuments.id} order by v.version desc limit 1)`,
+  mime: sql<string | null>`(select v.mime from dms_versions v where v.document_id = ${dmsDocuments.id} order by v.version desc limit 1)`,
+  size: sql<number | null>`(select v.size from dms_versions v where v.document_id = ${dmsDocuments.id} order by v.version desc limit 1)`.mapWith(Number),
+  filename: sql<string | null>`(select v.filename from dms_versions v where v.document_id = ${dmsDocuments.id} order by v.version desc limit 1)`,
+};
+
+function baseQuery(db: DbOrTx) {
+  return db
+    .select(docColumns)
+    .from(dmsDocuments)
+    .leftJoin(projects, eq(projects.id, dmsDocuments.projectId))
+    .leftJoin(parties, eq(parties.id, dmsDocuments.partyId))
+    .innerJoin(users, eq(users.id, dmsDocuments.createdBy));
+}
+
+/** Days from today (IST) to the expiry date; negative once expired. */
+export const daysToExpiry = (expiry: string, today = todayIst()) => Math.round((Date.parse(`${expiry}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+
+async function loadDoc(db: DbOrTx, id: string): Promise<Doc> {
+  const [doc] = await db.select().from(dmsDocuments).where(eq(dmsDocuments.id, id));
+  if (!doc) throw notFound();
+  return doc;
+}
+
+async function checkLinks(db: DbOrTx, d: { category: DmsCategory; projectId?: string | null; partyId?: string | null }) {
+  if (d.projectId) {
+    const [p] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, d.projectId));
+    if (!p) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
+  }
+  if (d.partyId) {
+    const [p] = await db.select({ type: parties.type }).from(parties).where(eq(parties.id, d.partyId));
+    if (!p) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown party');
+    const want = DMS_PARTY_CATEGORY[d.category];
+    if (want && p.type !== want) throw new DomainError('PARTY_TYPE_MISMATCH', 422, `Choose a ${want} for ${DMS_CATEGORY_LABEL[d.category]}`);
+  }
+}
+
+/** Visible documents counted by category, then project/party, then sub-folder (the folder tree). */
+function tree(docs: Array<{ category: string; projectId: string | null; projectCode: string | null; projectName: string | null; partyId: string | null; partyName: string | null; folder: string | null }>) {
+  return DMS_CATEGORIES.map((category) => {
+    const inCat = docs.filter((d) => d.category === category);
+    const entities = new Map<string, { id: string; name: string; code: string | null; count: number; folders: Map<string, number> }>();
+    const loose = new Map<string, number>();
+    for (const d of inCat) {
+      const entityId = d.projectId ?? d.partyId;
+      const folder = d.folder ?? '';
+      if (entityId) {
+        const e = entities.get(entityId) ?? { id: entityId, name: d.projectName ?? d.partyName ?? '', code: d.projectCode, count: 0, folders: new Map() };
+        e.count++;
+        if (folder) e.folders.set(folder, (e.folders.get(folder) ?? 0) + 1);
+        entities.set(entityId, e);
+      } else if (folder) loose.set(folder, (loose.get(folder) ?? 0) + 1);
+    }
+    return {
+      category,
+      label: DMS_CATEGORY_LABEL[category],
+      count: inCat.length,
+      entities: [...entities.values()]
+        .sort((a, b) => (a.code ?? a.name).localeCompare(b.code ?? b.name))
+        .map((e) => ({ ...e, folders: [...e.folders.entries()].sort().map(([name, count]) => ({ name, count })) })),
+      folders: [...loose.entries()].sort().map(([name, count]) => ({ name, count })),
+    };
+  });
+}
+
+/** Document management (M12): folders by category, versions, tags, expiry, role-based access, preview. */
+export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage }): Promise<void> {
+  const storage = opts.storage ?? new DiskStorage(app.config.FILES_DIR);
+  await app.register(multipart, { limits: { fileSize: MAX_DMS_BYTES, files: 1, fields: 5, fieldSize: 20_000 } });
+  const signedIn = { preHandler: app.authenticate };
+  const uploaders = { preHandler: [app.authenticate, requirePermission('dms.upload')] };
+
+  const visible = async (req: FastifyRequest, archived: boolean) => {
+    const rows = await baseQuery(app.db).where(archived ? isNotNull(dmsDocuments.archivedAt) : isNull(dmsDocuments.archivedAt)).orderBy(asc(dmsDocuments.title));
+    return rows.filter((d) => canView(req.user, d));
+  };
+
+  app.get('/api/dms/tree', signedIn, async (req) => {
+    const docs = await visible(req, false);
+    const today = todayIst();
+    return {
+      total: docs.length,
+      expiringSoon: docs.filter((d) => d.expiryDate && daysToExpiry(d.expiryDate, today) >= 0 && daysToExpiry(d.expiryDate, today) <= 30).length,
+      expired: docs.filter((d) => d.expiryDate && daysToExpiry(d.expiryDate, today) < 0).length,
+      categories: tree(docs),
+      tags: [...new Set(docs.flatMap((d) => d.tags))].sort(),
+    };
+  });
+
+  app.get('/api/dms/documents', signedIn, async (req) => {
+    const q = listQuery.parse(req.query);
+    const today = todayIst();
+    const docs = (await visible(req, q.archived === '1')).filter(
+      (d) =>
+        (!q.category || d.category === q.category) &&
+        (!q.projectId || d.projectId === q.projectId) &&
+        (!q.partyId || d.partyId === q.partyId) &&
+        (q.folder === undefined || (d.folder ?? '') === q.folder) &&
+        (!q.tag || d.tags.includes(q.tag)) &&
+        (q.expiringDays === undefined || (d.expiryDate !== null && daysToExpiry(d.expiryDate, today) <= q.expiringDays)) &&
+        (!q.q || `${d.title} ${d.description ?? ''} ${d.tags.join(' ')} ${d.filename ?? ''} ${d.partyName ?? ''} ${d.projectCode ?? ''}`.toLowerCase().includes(q.q.toLowerCase())),
+    );
+    return docs.map((d) => ({ ...d, daysToExpiry: d.expiryDate ? daysToExpiry(d.expiryDate, today) : null, canEdit: canEdit(req.user, d as unknown as Doc) }));
+  });
+
+  app.get('/api/dms/documents/:id', signedIn, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const [doc] = await baseQuery(app.db).where(eq(dmsDocuments.id, id));
+    if (!doc || !canView(req.user, doc)) throw notFound();
+    const versions = await app.db
+      .select({ id: dmsVersions.id, version: dmsVersions.version, filename: dmsVersions.filename, mime: dmsVersions.mime, size: dmsVersions.size, note: dmsVersions.note, uploadedBy: dmsVersions.uploadedBy, uploadedByName: users.name, at: dmsVersions.at })
+      .from(dmsVersions)
+      .innerJoin(users, eq(users.id, dmsVersions.uploadedBy))
+      .where(eq(dmsVersions.documentId, id))
+      .orderBy(desc(dmsVersions.version));
+    return { ...doc, daysToExpiry: doc.expiryDate ? daysToExpiry(doc.expiryDate) : null, canEdit: canEdit(req.user, doc as unknown as Doc), versions };
+  });
+
+  /** multipart: field `meta` (JSON of the document's details) before the file. */
+  app.post('/api/dms/documents', uploaders, async (req, reply) => {
+    const part = await req.file();
+    if (!part) throw new DomainError('FILE_REQUIRED', 400, 'Attach a file');
+    let raw: unknown;
+    try {
+      raw = JSON.parse(fieldValue(part.fields, 'meta') ?? '{}');
+    } catch {
+      throw new DomainError('BAD_REQUEST', 400, 'meta must be JSON');
+    }
+    const meta = dmsDocumentCreateSchema.parse(raw);
+    if (req.user.role === 'supervisor') {
+      if (meta.category !== 'project' || !meta.projectId || !req.user.projectIds.includes(meta.projectId)) {
+        throw new DomainError('PROJECT_FORBIDDEN', 403, 'Site supervisors add documents to their own projects only');
+      }
+      if (meta.allowedRoles.length === 0) meta.allowedRoles = ['manager', 'accountant', 'supervisor'];
+      else if (!meta.allowedRoles.includes('supervisor')) meta.allowedRoles.push('supervisor');
+    }
+    await checkLinks(app.db, meta);
+    const { bytes, mime } = await readFile(app, part);
+    const storageKey = newStorageKey();
+    await storage.put(storageKey, Readable.from([bytes]));
+    const created = await app.db.transaction(async (tx) => {
+      const [doc] = await tx
+        .insert(dmsDocuments)
+        .values({
+          title: meta.title,
+          category: meta.category,
+          projectId: meta.projectId ?? null,
+          partyId: meta.partyId ?? null,
+          folder: meta.folder ?? null,
+          description: meta.description ?? null,
+          tags: [...new Set(meta.tags)],
+          expiryDate: meta.expiryDate ?? null,
+          allowedRoles: [...new Set(meta.allowedRoles)],
+          createdBy: req.user.id,
+        })
+        .returning();
+      const [v] = await tx
+        .insert(dmsVersions)
+        .values({ documentId: doc!.id, version: 1, filename: cleanFilename(part.filename), mime, size: bytes.length, storageKey, uploadedBy: req.user.id })
+        .returning();
+      await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'dms_documents', entityId: doc!.id, after: { ...doc, version: v } });
+      return doc!;
+    });
+    return reply.status(201).send(created);
+  });
+
+  /** multipart: optional field `note` before the file. */
+  app.post('/api/dms/documents/:id/versions', uploaders, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const doc = await loadDoc(app.db, id);
+    if (!canView(req.user, doc)) throw notFound();
+    if (!canEdit(req.user, doc)) throw forbidden();
+    if (doc.archivedAt) throw new DomainError('ARCHIVED', 409, 'Restore the document before adding a version');
+    const part = await req.file();
+    if (!part) throw new DomainError('FILE_REQUIRED', 400, 'Attach a file');
+    const note = fieldValue(part.fields, 'note')?.trim().slice(0, 300) || null;
+    const { bytes, mime } = await readFile(app, part);
+    const storageKey = newStorageKey();
+    await storage.put(storageKey, Readable.from([bytes]));
+    const v = await app.db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(dmsDocuments).where(eq(dmsDocuments.id, id)).for('update');
+      const version = locked!.currentVersion + 1;
+      const [row] = await tx
+        .insert(dmsVersions)
+        .values({ documentId: id, version, filename: cleanFilename(part.filename), mime, size: bytes.length, storageKey, note, uploadedBy: req.user.id })
+        .returning();
+      await tx.update(dmsDocuments).set({ currentVersion: version, updatedAt: new Date() }).where(eq(dmsDocuments.id, id));
+      await writeAudit(tx, { ...auditContext(req), action: 'new_version', entity: 'dms_documents', entityId: id, after: row });
+      return row!;
+    });
+    return reply.status(201).send(v);
+  });
+
+  app.patch('/api/dms/documents/:id', signedIn, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const patch = dmsDocumentPatchSchema.parse(req.body);
+    const doc = await loadDoc(app.db, id);
+    if (!canView(req.user, doc)) throw notFound();
+    if (!canEdit(req.user, doc)) throw forbidden();
+    if (patch.allowedRoles && !can(req.user.role, 'dms.manage')) throw forbidden();
+    return app.db.transaction(async (tx) => {
+      const { archived, ...rest } = patch;
+      const [after] = await tx
+        .update(dmsDocuments)
+        .set({
+          ...rest,
+          ...(rest.tags ? { tags: [...new Set(rest.tags)] } : {}),
+          ...(archived === undefined ? {} : { archivedAt: archived ? new Date() : null }),
+          updatedAt: new Date(),
+        })
+        .where(eq(dmsDocuments.id, id))
+        .returning();
+      await writeAudit(tx, { ...auditContext(req), action: archived === true ? 'archive' : archived === false ? 'restore' : 'update', entity: 'dms_documents', entityId: id, before: doc, after });
+      return after;
+    });
+  });
+
+  app.get('/api/dms/versions/:id/file', signedIn, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const [v] = await app.db.select().from(dmsVersions).where(eq(dmsVersions.id, id));
+    if (!v) throw notFound();
+    const doc = await loadDoc(app.db, v.documentId);
+    if (!canView(req.user, doc)) throw notFound();
+    const fallback = v.filename.replace(/[^\x20-\x7e]/g, '_').replace(/[\\"]/g, '_');
+    return reply
+      .header('content-type', v.mime)
+      .header('content-length', v.size)
+      .header('content-disposition', `inline; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(v.filename)}`)
+      .header('x-content-type-options', 'nosniff')
+      .send(await storage.get(v.storageKey));
+  });
+}
+
+// --- expiry reminders and escalation ------------------------------------------------------------
+
+/**
+ * Reminds each viewer of a document 30 and 7 days before it expires and on the day it expires
+ * (once per threshold and expiry date, so a renewed document starts again).
+ */
+export async function sendExpiryAlerts(db: Db, now = new Date()): Promise<number> {
+  const today = todayIst(now);
+  const horizon = new Date(Date.parse(`${today}T00:00:00Z`) + DMS_EXPIRY_ALERT_DAYS[0] * 86_400_000).toISOString().slice(0, 10);
+  const docs = await db
+    .select()
+    .from(dmsDocuments)
+    .where(and(isNull(dmsDocuments.archivedAt), isNotNull(dmsDocuments.expiryDate), lte(dmsDocuments.expiryDate, horizon)));
+  let sent = 0;
+  for (const d of docs) {
+    const days = daysToExpiry(d.expiryDate!, today);
+    const threshold = [...DMS_EXPIRY_ALERT_DAYS].reverse().find((t) => days <= t);
+    if (threshold === undefined) continue;
+    const viewers = new Set(await activeUsersWithRoles(db, viewerRoles(d), d.projectId));
+    viewers.add(d.createdBy);
+    sent += await notify(db, [...viewers], {
+      kind: 'document_expiry',
+      severity: days < 0 ? 'critical' : days <= 7 ? 'warning' : 'info',
+      title: days < 0 ? `${d.title} expired ${-days} day${days === -1 ? '' : 's'} ago` : days === 0 ? `${d.title} expires today` : `${d.title} expires in ${days} days`,
+      body: `Expiry ${d.expiryDate}. Upload the renewed document as a new version.`,
+      link: `/documents?doc=${d.id}`,
+      entityType: 'dms_document',
+      entityId: d.id,
+      dedupeKey: `dms-exp:${d.id}:${d.expiryDate}:${threshold}`,
+    });
+  }
+  return sent;
+}
+
+registerEvaluatorStep('dms-expiry', sendExpiryAlerts);
+
+registerEscalationSource('document_expiry', {
+  label: 'Document expiring or expired',
+  async list(db, rule, now) {
+    const today = todayIst(now);
+    const rows = await db
+      .select({ id: dmsDocuments.id, title: dmsDocuments.title, expiryDate: dmsDocuments.expiryDate, projectId: dmsDocuments.projectId, category: dmsDocuments.category })
+      .from(dmsDocuments)
+      .where(and(isNull(dmsDocuments.archivedAt), isNotNull(dmsDocuments.expiryDate), lte(dmsDocuments.expiryDate, today), rule.condition ? eq(dmsDocuments.category, rule.condition) : undefined));
+    return rows.map((r) => ({
+      entityType: 'dms_document',
+      entityId: r.id,
+      title: `${r.title} expired on ${r.expiryDate}`,
+      link: `/documents?doc=${r.id}`,
+      projectId: r.projectId,
+      since: new Date(`${r.expiryDate}T00:00:00+05:30`),
+    }));
+  },
+});
+

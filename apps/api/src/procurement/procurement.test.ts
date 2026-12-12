@@ -508,4 +508,33 @@ describe('dashboard procurement figures', () => {
     expect(s.recentGrns.length).toBeGreaterThan(0);
     expect(s.recentGrns[0]).toMatchObject({ projectCode: 'P-1' });
   });
+
+  it('adds the pipeline, monthly order value, vendor ranking, delivery performance, low stock and payables ageing', async () => {
+    const s = ok(await call(w.app, w.owner, 'GET', '/api/dashboard/summary?date=2026-12-08')).procurement;
+    expect(s.pipeline.requested).toBe(s.pendingIndents);
+    expect(s.pipeline.issued.count + s.pipeline.partReceived.count).toBe(s.openPos.count);
+    expect(s.pipeline.issued.valuePaise + s.pipeline.partReceived.valuePaise).toBe(s.openPos.valuePaise);
+    expect(s.pipeline.receivedThisFy.count).toBeGreaterThanOrEqual(0);
+    expect(s.dueNext15.count).toBeGreaterThanOrEqual(s.dueThisWeek.count);
+    // Six calendar months ending with the as-of month; December holds every order dated 1 Dec.
+    expect(s.poValueByMonth.map((m: { month: string }) => m.month)).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
+    expect(s.poValueByMonth[5].count).toBeGreaterThan(0);
+    expect(s.topVendors.top.length).toBeGreaterThan(0);
+    expect(s.topVendors.top.length).toBeLessThanOrEqual(5);
+    const shares = s.topVendors.top.map((v: { shareBps: number }) => v.shareBps);
+    expect(shares).toEqual([...shares].sort((a: number, b: number) => b - a));
+    expect(s.topVendors.top.reduce((t: number, v: { valuePaise: number }) => t + v.valuePaise, 0)).toBeLessThanOrEqual(s.topVendors.totalValuePaise);
+    expect(s.delivery.deliveries).toBeGreaterThan(0);
+    expect(s.delivery.onTimeBps).toBeGreaterThanOrEqual(0);
+    expect(s.delivery.onTimeBps).toBeLessThanOrEqual(10_000);
+    expect(s.vendorExceptions.length).toBeGreaterThan(0); // the overdue order above
+    expect(s.vendorExceptions[0].overdueOrders + s.vendorExceptions[0].lateDeliveries + s.vendorExceptions[0].rejectedLines).toBeGreaterThan(0);
+    expect(s.payablesAging.map((b: { label: string }) => b.label)).toEqual(['0-15 days', '16-30 days', '31-45 days', 'Over 45 days']);
+    expect(s.lowStockCount).toBe(s.lowStock.length);
+
+    // An item with a reorder level above the site's stock shows up as low.
+    ok(await call(w.app, w.owner, 'PATCH', `/api/items/${cement}`, { reorderLevel: '100000' }));
+    const after = ok(await call(w.app, w.owner, 'GET', '/api/dashboard/summary?date=2026-12-08')).procurement;
+    expect(after.lowStock).toEqual(expect.arrayContaining([expect.objectContaining({ itemId: cement, projectCode: 'P-1', reorderLevel: '100000.000' })]));
+  });
 });

@@ -325,7 +325,34 @@ export async function transition(
     before: { status: doc.status },
     after: { status: check.to, comment: note, entryId: result.entryId ?? null, docNo: result.docNo ?? null },
   });
+  for (const listener of transitionListeners) {
+    await listener(tx, { type, doc, action, from: doc.status, to: check.to, actor, comment: note, docNo: result.docNo ?? null });
+  }
   return result;
+}
+
+/** What a transition listener hears once a workflow step is written (inside the transaction). */
+export interface TransitionEvent {
+  type: DocType;
+  doc: WorkflowDoc;
+  action: Action;
+  from: DocStatus;
+  to: DocStatus;
+  actor: Actor;
+  comment: string | null;
+  docNo: string | null;
+}
+
+export type TransitionListener = (tx: Tx, event: TransitionEvent) => Promise<void>;
+
+const transitionListeners: TransitionListener[] = [];
+
+/**
+ * Runs `listener` after every workflow step, in the step's transaction (so a failing listener
+ * rolls the step back). Used by notifications; other modules may listen too.
+ */
+export function onTransition(listener: TransitionListener): void {
+  if (!transitionListeners.includes(listener)) transitionListeners.push(listener);
 }
 
 export interface InboxItem extends DocSummary {

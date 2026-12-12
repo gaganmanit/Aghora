@@ -37,6 +37,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '1190', name: 'Retention Receivable', parent: '1100' },
   /** Materials received at site and not yet consumed; per project (charged to 5100 on issue). */
   { code: '1195', name: 'Site Stock (Materials)', parent: '1100', requiresProject: true },
+  /** Output GST paid on client advances (CGST Act s.13); set off when the tax invoice is raised. */
+  { code: '1450', name: 'GST on Advances (Pending Set-off)', parent: '1100' },
   { code: '1200', name: 'Fixed Assets', parent: '1000', group: true },
   { code: '1210', name: 'Plant & Machinery', parent: '1200' },
   { code: '1220', name: 'Tools & Equipment', parent: '1200' },
@@ -99,6 +101,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'po.owner_approval_threshold_paise': 10_000_000,
   'grn.over_receipt_tolerance_pct': 5,
   'match.tolerance_pct': 1,
+  'dashboard.default_design': 'classic',
+  'escalation.interval_minutes': 15,
 };
 
 export interface SeedOptions {
