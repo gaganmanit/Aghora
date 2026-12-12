@@ -1,4 +1,4 @@
-import { ACTIONS, canTransition, type Action, type DocStatus, type DocType, type Role } from '@aghora/shared';
+import { ACTIONS, canDocTransition, type Action, type DocStatus, type DocType, type Role } from '@aghora/shared';
 
 /** API collection of each workflow document type; actions are POST `{path}/{id}/{action}`. */
 export const DOC_API_PATH: Record<DocType, string> = {
@@ -76,6 +76,8 @@ export interface DocCreator {
 }
 
 export interface ActionContext {
+  /** Rules differ by type (indents skip verify; purchase orders have an approval limit). */
+  docType?: DocType;
   role: Role;
   userId: string;
   status: DocStatus;
@@ -85,6 +87,9 @@ export interface ActionContext {
   ownerSelfApprove: boolean;
   /** The server's approval inbox lists this document for the user. */
   awaitingMe: boolean;
+  /** Purchase orders: the total and setting `po.owner_approval_threshold_paise`. */
+  amountPaise?: number;
+  ownerApprovalThresholdPaise?: number | null;
 }
 
 const PENDING_STEPS: readonly Action[] = ['verify', 'approve', 'reject'];
@@ -101,11 +106,13 @@ export function allowedActions(c: ActionContext): Action[] {
   const creatorRole = isCreator ? c.role : c.creatorRole;
   return ACTIONS.filter((action) => {
     if (creatorRole === undefined && PENDING_STEPS.includes(action) && !c.awaitingMe) return false;
-    return canTransition(c.role, action, {
+    return canDocTransition(c.docType ?? 'voucher', c.role, action, {
       status: c.status,
       isCreator,
       creatorRole: creatorRole ?? 'accountant',
       ownerSelfApprove: c.ownerSelfApprove,
+      amountPaise: c.amountPaise,
+      ownerApprovalThresholdPaise: c.ownerApprovalThresholdPaise,
     });
   });
 }

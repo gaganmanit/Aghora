@@ -14,6 +14,7 @@ import type { Party } from './types';
 interface PartyValues {
   type: PartyType;
   name: string;
+  tradeName: string | null;
   gstin: string | null;
   pan: string | null;
   stateCode: string | null;
@@ -22,8 +23,12 @@ interface PartyValues {
   trade: string | null;
   dailyRatePaise: number | null;
   profitShareBps: number | null;
+  /** Typed text; sent as whole days. */
+  creditDays: string;
   bank: { accountName: string; accountNo: string; ifsc: string; bankName: string };
 }
+
+const isSupplier = (t: PartyType) => t === 'vendor' || t === 'contractor';
 
 const blank = (v: string | null | undefined) => (v == null || v.trim() === '' ? null : v.trim());
 
@@ -34,6 +39,7 @@ export function toPartyPayload(v: PartyValues) {
   return {
     type: v.type,
     name: v.name,
+    tradeName: v.type === 'labour' ? null : blank(v.tradeName),
     gstin: blank(v.gstin),
     pan: blank(v.pan),
     stateCode: blank(v.stateCode),
@@ -42,6 +48,7 @@ export function toPartyPayload(v: PartyValues) {
     trade: blank(v.trade),
     dailyRatePaise: v.type === 'labour' ? v.dailyRatePaise : null,
     profitShareBps: v.type === 'partner' ? v.profitShareBps : null,
+    creditDays: isSupplier(v.type) && v.creditDays.trim() !== '' ? Number(v.creditDays.trim()) : null,
     bank: bankUsed
       ? {
           ...(blank(b.accountName) ? { accountName: b.accountName.trim() } : {}),
@@ -61,6 +68,8 @@ const resolver: Resolver<PartyValues> = async (values, ctx, opts) => {
   const bad: Record<string, { type: string; message: string }> = {};
   if (values.type === 'labour' && Number.isNaN(values.dailyRatePaise)) bad.dailyRatePaise = { type: 'validate', message: 'Enter a valid amount' };
   if (values.type === 'partner' && Number.isNaN(values.profitShareBps)) bad.profitShareBps = { type: 'validate', message: 'Enter a valid percentage' };
+  if (isSupplier(values.type) && values.creditDays.trim() !== '' && !/^\d{1,3}$/.test(values.creditDays.trim()))
+    bad.creditDays = { type: 'validate', message: 'Enter whole days, 0 to 365' };
   if (Object.keys(bad).length === 0) return result as never;
   return { values: {}, errors: { ...(('errors' in result ? result.errors : {}) as object), ...bad } } as never;
 };
@@ -78,6 +87,7 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
     defaultValues: {
       type,
       name: party?.name ?? '',
+      tradeName: party?.tradeName ?? '',
       gstin: party?.gstin ?? '',
       pan: party?.pan ?? '',
       stateCode: party?.stateCode ?? '',
@@ -86,6 +96,7 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
       trade: party?.trade ?? '',
       dailyRatePaise: party?.dailyRatePaise ?? null,
       profitShareBps: party?.profitShareBps ?? null,
+      creditDays: party?.creditDays != null ? String(party.creditDays) : '',
       bank: {
         accountName: party?.bank?.accountName ?? '',
         accountNo: party?.bank?.accountNo ?? '',
@@ -102,7 +113,7 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
       return api<Party>(`/api/parties/${party.id}`, { method: 'PATCH', body: patch });
     },
     onSuccess: async (saved) => {
-      await qc.invalidateQueries({ queryKey: ['parties'] });
+      await Promise.all([qc.invalidateQueries({ queryKey: ['parties'] }), qc.invalidateQueries({ queryKey: ['vendors'] })]);
       toast.success(party ? 'Changes saved' : 'Party added', saved.name);
       if (type === 'partner') await qc.invalidateQueries({ queryKey: ['accounts'] });
       onDone();
@@ -124,6 +135,9 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
         </FormField>
         {type !== 'labour' && (
           <>
+            <FormField label="Trade name" hint="Shop or brand name, if different (optional)" error={err('tradeName')} className="sm:col-span-2">
+              <Input aria-invalid={!!err('tradeName')} {...register('tradeName')} />
+            </FormField>
             <FormField label="GSTIN" hint="15 characters; leave blank if unregistered" error={errors.gstin?.message} className="sm:col-span-2">
               <Input className="uppercase" aria-invalid={!!errors.gstin} {...register('gstin')} />
             </FormField>
@@ -133,6 +147,11 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
             <FormField label="State code" hint="2 digits, filled from the GSTIN if left blank" error={errors.stateCode?.message}>
               <Input inputMode="numeric" aria-invalid={!!errors.stateCode} {...register('stateCode')} />
             </FormField>
+            {isSupplier(type) && (
+              <FormField label="Credit days" hint="Days allowed to pay a bill (optional)" error={err('creditDays')}>
+                <Input inputMode="numeric" className="tabular-nums" aria-invalid={!!err('creditDays')} {...register('creditDays')} />
+              </FormField>
+            )}
           </>
         )}
         {type === 'labour' && (
@@ -169,7 +188,15 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
         </FormField>
       </FormSection>
 
-      <FormSection title="Bank details (optional)" description="Used when paying by bank transfer." icon={Landmark}>
+      <FormSection
+        title="Bank details (optional)"
+        description={
+          party?.verificationStatus === 'verified'
+            ? 'Used when paying by bank transfer. Changing the account or the GSTIN marks the vendor not verified until the next visit.'
+            : 'Used when paying by bank transfer.'
+        }
+        icon={Landmark}
+      >
         <FormField label="Account holder name" className="sm:col-span-2">
           <Input {...register('bank.accountName')} />
         </FormField>

@@ -8,11 +8,14 @@ import {
   ChevronsUpDown,
   CircleUserRound,
   Ellipsis,
+  ClipboardList,
   FileText,
   HardHat,
   LogOut,
+  PackageCheck,
   Plus,
   ReceiptIndianRupee,
+  ShoppingCart,
   ReceiptText,
   X,
 } from 'lucide-react';
@@ -56,6 +59,14 @@ export function createItems(role: Role): MenuItem[] {
       { label: 'Purchase bill', description: 'From a supplier or contractor', icon: ReceiptIndianRupee, to: '/bills/new' },
       { label: 'Sales invoice', description: 'To a client', icon: FileText, to: '/invoices/new' },
     );
+  const purchase: MenuItem[] = [];
+  if (can(role, 'indents.create')) purchase.push({ label: 'Indent', description: 'Material needed at site', icon: ClipboardList, to: '/indents/new' });
+  if (can(role, 'purchase.manage')) purchase.push({ label: 'Purchase order', description: 'Order from a vendor', icon: ShoppingCart, to: '/purchase-orders/new' });
+  if (can(role, 'grn.create')) purchase.push({ label: 'Delivery (GRN)', description: 'Material received at site', icon: PackageCheck, to: '/deliveries/new' });
+  if (purchase.length > 0) {
+    if (items.length > 0) items.push({ type: 'separator' });
+    items.push(...purchase);
+  }
   if (can(role, 'attendance.mark')) {
     if (items.length > 0) items.push({ type: 'separator' });
     items.push({ label: 'Mark attendance', description: "Today's labour at site", icon: HardHat, to: '/labour' });

@@ -24,6 +24,18 @@ import { MastersPage } from './routes/masters';
 import { validateSearch as validateReportSearch } from './routes/reports/params';
 import { ReportsPage } from './routes/reports/ReportsPage';
 import { NotFoundPage, PlaceholderPage, RouteErrorPage } from './routes/placeholder';
+import { GrnDetailPage } from './routes/purchase/GrnDetailPage';
+import { GrnsPage, NewGrnPage } from './routes/purchase/GrnsPage';
+import { IndentDetailPage } from './routes/purchase/IndentDetailPage';
+import { IndentsPage, NewIndentPage } from './routes/purchase/IndentsPage';
+import { ItemDetailPage } from './routes/purchase/ItemDetailPage';
+import { ItemsPage } from './routes/purchase/ItemsPage';
+import { PoDetailPage } from './routes/purchase/PoDetailPage';
+import { PoPrintPage } from './routes/purchase/PoPrintPage';
+import { NewPoPage, PurchaseOrdersPage } from './routes/purchase/PurchaseOrdersPage';
+import { StockPage } from './routes/purchase/StockPage';
+import { VendorDetailPage } from './routes/purchase/VendorDetailPage';
+import { VendorsPage } from './routes/purchase/VendorsPage';
 import { SettingsPage } from './routes/settings';
 import { SsoPage } from './routes/sso';
 import { UsersPage } from './routes/users';
@@ -71,6 +83,12 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/bills': BillsPage,
   '/invoices': InvoicesPage,
   '/labour': AttendancePage,
+  '/indents': IndentsPage,
+  '/purchase-orders': PurchaseOrdersPage,
+  '/deliveries': GrnsPage,
+  '/stock': StockPage,
+  '/vendors': VendorsPage,
+  '/items': ItemsPage,
   '/masters': MastersPage,
   '/users': UsersPage,
   '/settings': SettingsPage,
@@ -151,6 +169,104 @@ const invoicePrintRoute = createRoute({
   },
 });
 
+// --- purchase --------------------------------------------------------------------------------------
+
+/** An optional uuid search param (e.g. ?indentId=), dropped when malformed. */
+const uuidSearch = (key: string) => (search: Record<string, unknown>) => {
+  const v = search[key];
+  return typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v) ? { [key]: v } : {};
+};
+
+const newIndentRoute = createRoute({ getParentRoute: () => appRoute, path: '/indents/new', beforeLoad: guardSection('/indents'), component: NewIndentPage });
+
+const indentDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/indents/$id',
+  beforeLoad: guardSection('/indents'),
+  component: function IndentDetailRoute() {
+    const { id } = indentDetailRoute.useParams();
+    return <IndentDetailPage key={id} id={id} />;
+  },
+});
+
+const newPoRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/purchase-orders/new',
+  beforeLoad: guardSection('/purchase-orders'),
+  validateSearch: uuidSearch('indentId') as (s: Record<string, unknown>) => { indentId?: string },
+  component: function NewPoRoute() {
+    const { indentId } = newPoRoute.useSearch();
+    return <NewPoPage key={indentId ?? ''} indentId={indentId} />;
+  },
+});
+
+/** Supervisors open an issued order from a delivery or a stock movement; the list itself is office-only. */
+const guardOrderDetail = ({ context }: { context: { queryClient: QueryClient } }) => {
+  const me = context.queryClient.getQueryData(meQuery.queryKey);
+  if (me?.role === 'supervisor') return;
+  guardSection('/purchase-orders')({ context });
+};
+const poDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/purchase-orders/$id',
+  beforeLoad: guardOrderDetail,
+  component: function PoDetailRoute() {
+    const { id } = poDetailRoute.useParams();
+    return <PoDetailPage key={id} id={id} />;
+  },
+});
+
+const poPrintRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/purchase-orders/$id/print',
+  beforeLoad: guardSection('/purchase-orders'),
+  component: function PoPrintRoute() {
+    const { id } = poPrintRoute.useParams();
+    return <PoPrintPage key={id} id={id} />;
+  },
+});
+
+const newGrnRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/deliveries/new',
+  beforeLoad: guardSection('/deliveries'),
+  validateSearch: uuidSearch('poId') as (s: Record<string, unknown>) => { poId?: string },
+  component: function NewGrnRoute() {
+    const { poId } = newGrnRoute.useSearch();
+    return <NewGrnPage key={poId ?? ''} poId={poId} />;
+  },
+});
+
+const grnDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/deliveries/$id',
+  beforeLoad: guardSection('/deliveries'),
+  component: function GrnDetailRoute() {
+    const { id } = grnDetailRoute.useParams();
+    return <GrnDetailPage key={id} id={id} />;
+  },
+});
+
+const vendorDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/vendors/$id',
+  beforeLoad: guardSection('/vendors'),
+  component: function VendorDetailRoute() {
+    const { id } = vendorDetailRoute.useParams();
+    return <VendorDetailPage key={id} id={id} />;
+  },
+});
+
+const itemDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/items/$id',
+  beforeLoad: guardSection('/items'),
+  component: function ItemDetailRoute() {
+    const { id } = itemDetailRoute.useParams();
+    return <ItemDetailPage key={id} id={id} />;
+  },
+});
+
 /** Wage sheets and balances are for the office; a supervisor is sent back to attendance. */
 const guardOffice = ({ context }: { context: { queryClient: QueryClient } }) => {
   guardSection('/labour')({ context });
@@ -192,6 +308,15 @@ const routeTree = rootRoute.addChildren([
     wageSheetsRoute,
     wageSheetDetailRoute,
     balancesRoute,
+    newIndentRoute,
+    indentDetailRoute,
+    newPoRoute,
+    poDetailRoute,
+    poPrintRoute,
+    newGrnRoute,
+    grnDetailRoute,
+    vendorDetailRoute,
+    itemDetailRoute,
     notFoundRoute,
   ]),
 ]);

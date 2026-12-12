@@ -13,6 +13,14 @@ const STATUS: Record<string, { tone: BadgeTone; label: string }> = {
   active: { tone: 'green', label: 'Active' },
   closed: { tone: 'slate', label: 'Closed' },
   inactive: { tone: 'slate', label: 'Inactive' },
+  // Purchase orders once issued, by receiving state.
+  issued: { tone: 'violet', label: 'Issued' },
+  partial: { tone: 'amber', label: 'Partly received' },
+  received: { tone: 'green', label: 'Received' },
+  short_closed: { tone: 'slate', label: 'Short-closed' },
+  // Indents once approved, by ordering state.
+  partly_ordered: { tone: 'amber', label: 'Partly ordered' },
+  ordered: { tone: 'green', label: 'Ordered' },
 };
 
 /** Soft status pill with a dot; the word is always shown (colour is never the only cue). */

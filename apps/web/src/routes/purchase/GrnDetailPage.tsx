@@ -1,0 +1,205 @@
+import { can, formatINR } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { CalendarDays, FileText, FolderKanban, IndianRupee, PackageCheck, ShoppingCart, Trash2, Truck, UserRound } from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useMe } from '../../auth';
+import { AttachmentList, FileCapture } from '../../components/Attachments';
+import { DocHistory } from '../../components/DocHistory';
+import { DocLoadError } from '../../components/DocLoadError';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { BackLink, Button, Card, ConfirmDialog, DataTable, DetailList, DocPageSkeleton, FootCell, formatDate, PageHeader, StatusBadge, toast, type Column } from '../../components/ui';
+import { grnStatus } from './GrnsPage';
+import { DELIVERIES_PATH, GRN_LISTS_KEY, grnKey, PO_LISTS_KEY, poKey, qtyUnit, type GrnDetail, type GrnLine } from './types';
+
+const GRN_STEPS = { submit: 'Received and posted', discard: 'Discarded' };
+
+/** One delivery at site: what came against which order, what was refused and why, photos, history. */
+export function GrnDetailPage({ id }: { id: string }) {
+  const q = useQuery({ queryKey: grnKey(id), queryFn: () => api<GrnDetail>(`/api/grns/${id}`) });
+  const me = useMe().data;
+  if (q.error) return <DocLoadError error={q.error} backTo={DELIVERIES_PATH} backLabel="All deliveries" />;
+  if (!q.data || !me) return <DocPageSkeleton />;
+  return <GrnView g={q.data} />;
+}
+
+function GrnView({ g }: { g: GrnDetail }) {
+  const me = useMe().data!;
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [discarding, setDiscarding] = useState(false);
+  const isDraft = g.status === 'draft';
+  const mayAct = isDraft && (g.createdBy === me.id || can(me.role, 'grn.create'));
+  const hasMoney = g.acceptedValuePaise !== undefined;
+  const fileInputId = `grn-file-${g.id}`;
+
+  const refresh = () =>
+    Promise.all([qc.invalidateQueries({ queryKey: GRN_LISTS_KEY }), qc.invalidateQueries({ queryKey: PO_LISTS_KEY }), qc.invalidateQueries({ queryKey: poKey(g.purchaseOrderId) }), qc.invalidateQueries({ queryKey: ['stock'] })]);
+  const post = useMutation({
+    mutationFn: () => api<GrnDetail>(`/api/grns/${g.id}/submit`, { method: 'POST', body: {} }),
+    onSuccess: async (saved) => {
+      qc.setQueryData(grnKey(g.id), saved);
+      await refresh();
+      toast.success(`Delivery ${saved.docNo ?? ''} recorded`);
+    },
+  });
+  const discard = useMutation({
+    mutationFn: () => api<GrnDetail>(`/api/grns/${g.id}/discard`, { method: 'POST', body: {} }),
+    onSuccess: async () => {
+      await refresh();
+      toast.success('Draft discarded');
+      void navigate({ to: DELIVERIES_PATH });
+    },
+  });
+
+  const columns: Column<GrnLine>[] = [
+    {
+      header: 'Item',
+      cell: (l) => (
+        <div className="min-w-40">
+          <p className="font-medium text-slate-900">{l.description}</p>
+          <p className="mt-0.5 text-label text-slate-500">
+            Ordered {qtyUnit(l.orderedQty, l.unit)} · earlier {qtyUnit(l.previouslyAcceptedQty, l.unit)}
+          </p>
+        </div>
+      ),
+    },
+    { header: 'Came', numeric: true, cell: (l) => qtyUnit(l.receivedQty, l.unit) },
+    {
+      header: 'Rejected',
+      cell: (l) =>
+        Number(l.rejectedQty) > 0 ? (
+          <span className="block min-w-32">
+            <span className="font-medium text-amber-800 tabular-nums">{qtyUnit(l.rejectedQty, l.unit)}</span>
+            <span className="block text-label text-slate-500">{l.rejectReason}</span>
+          </span>
+        ) : (
+          <span className="text-slate-300">—</span>
+        ),
+    },
+    { header: 'Accepted', numeric: true, cell: (l) => <span className="font-semibold text-slate-900">{qtyUnit(l.acceptedQty, l.unit)}</span> },
+    ...(hasMoney
+      ? [
+          { header: 'PO rate', numeric: true, cell: (l: GrnLine) => formatINR(l.ratePaise ?? 0) },
+          { header: 'Value', numeric: true, cell: (l: GrnLine) => <span className="font-medium text-slate-900">{formatINR(l.valuePaise ?? 0)}</span> },
+        ]
+      : []),
+  ];
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to={DELIVERIES_PATH}>All deliveries</BackLink>}
+        title={g.docNo ? `Delivery ${g.docNo}` : 'Draft delivery'}
+        badge={<StatusBadge status={grnStatus(g.status)} />}
+        meta={
+          <>
+            <span className="font-medium text-slate-700">{g.vendorName}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{formatDate(g.grnDate)}</span>
+            <span aria-hidden="true">·</span>
+            <span>{g.projectCode}</span>
+          </>
+        }
+        actions={
+          mayAct ? (
+            <>
+              <Button variant="danger-soft" icon={Trash2} disabled={post.isPending} onClick={() => setDiscarding(true)}>
+                Discard
+              </Button>
+              <Button icon={PackageCheck} loading={post.isPending} onClick={() => post.mutate()}>
+                Record delivery
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
+      {post.error && (
+        <div className="-mt-2 mb-5">
+          <ErrorBanner error={post.error} />
+        </div>
+      )}
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <div className="min-w-0 space-y-5">
+          <Card flush>
+            <DetailList
+              items={[
+                {
+                  label: 'Purchase order',
+                  icon: ShoppingCart,
+                  value: (
+                    <Link to="/purchase-orders/$id" params={{ id: g.purchaseOrderId }} className="tabular-nums hover:text-blue-700 hover:underline">
+                      {g.poNo}
+                    </Link>
+                  ),
+                },
+                { label: 'Vendor', icon: Truck, value: g.vendorName },
+                { label: 'Site', icon: FolderKanban, value: `${g.projectCode} ${g.projectName}` },
+                { label: 'Date received', icon: CalendarDays, value: formatDate(g.grnDate) },
+                { label: 'Challan / vehicle', icon: FileText, value: [g.challanNo, g.vehicleNo].filter(Boolean).join(' · ') || <span className="text-slate-400">Not given</span> },
+                hasMoney && g.status === 'posted' && { label: 'Accepted value', icon: IndianRupee, value: formatINR(g.acceptedValuePaise!), sub: 'At the order rates, before GST' },
+                g.createdByName && { label: 'Recorded by', icon: UserRound, value: `${g.createdByName}${g.createdByRole ? ` (${g.createdByRole})` : ''}` },
+                g.notes && { label: 'Note', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{g.notes}</span>, wide: true },
+              ]}
+            />
+          </Card>
+          <Card flush title={<span id="gl-h">Items</span>} description={`${g.lines.length} ${g.lines.length === 1 ? 'item' : 'items'}`} aria-labelledby="gl-h">
+            <DataTable
+              bare
+              label="Delivery items"
+              columns={columns}
+              rows={g.lines}
+              rowKey={(l) => String(l.lineNo)}
+              foot={
+                hasMoney ? (
+                  <tr>
+                    <FootCell colSpan={5}>Accepted value</FootCell>
+                    <FootCell numeric>{formatINR(g.lines.reduce((s, l) => s + (l.valuePaise ?? 0), 0))}</FootCell>
+                  </tr>
+                ) : undefined
+              }
+              mobileCard={(l) => (
+                <div className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="min-w-0 text-[15px] font-medium text-slate-900">{l.description}</p>
+                    <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{qtyUnit(l.acceptedQty, l.unit)}</span>
+                  </div>
+                  <p className="text-label text-slate-500">
+                    Came {qtyUnit(l.receivedQty, l.unit)} · ordered {qtyUnit(l.orderedQty, l.unit)}
+                  </p>
+                  {Number(l.rejectedQty) > 0 && (
+                    <p className="text-label font-medium text-amber-800">
+                      {qtyUnit(l.rejectedQty, l.unit)} rejected: {l.rejectReason}
+                    </p>
+                  )}
+                </div>
+              )}
+            />
+          </Card>
+        </div>
+        <div className="min-w-0 space-y-5">
+          {g.attachments && (
+            <Card title={<span id="gp-h">Photos</span>} aria-labelledby="gp-h" bodyClassName="space-y-4 p-4 md:p-5">
+              <AttachmentList files={g.attachments} empty="No photos of this delivery." />
+              {mayAct && <FileCapture docType="grn" docId={g.id} inputId={fileInputId} onUploaded={() => void qc.invalidateQueries({ queryKey: grnKey(g.id) })} />}
+            </Card>
+          )}
+          <DocHistory title="History" history={g.history} created={{ at: g.createdAt, by: g.createdByName }} stepLabels={GRN_STEPS} statusOf={grnStatus} />
+        </div>
+      </div>
+      {discarding && (
+        <ConfirmDialog
+          title="Discard this draft?"
+          description="The draft delivery and its photos are removed. Nothing is posted."
+          confirmLabel="Discard draft"
+          danger
+          pending={discard.isPending}
+          onConfirm={() => discard.mutate()}
+          onClose={() => setDiscarding(false)}
+        />
+      )}
+    </div>
+  );
+}

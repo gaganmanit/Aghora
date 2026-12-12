@@ -36,10 +36,19 @@ export function useWorkflowContext() {
     queryFn: () => api<{ key: string; value: unknown }>('/api/settings/approval.owner_self_approve'),
     enabled: office,
   });
-  return { me, ownerSelfApprove: setting.data?.value === true };
+  const limit = useQuery({
+    queryKey: ['settings', 'po.owner_approval_threshold_paise'],
+    queryFn: () => api<{ key: string; value: unknown }>('/api/settings/po.owner_approval_threshold_paise'),
+    enabled: office,
+  });
+  return {
+    me,
+    ownerSelfApprove: setting.data?.value === true,
+    ownerApprovalThresholdPaise: typeof limit.data?.value === 'number' ? limit.data.value : null,
+  };
 }
 
-const DIALOG: Partial<Record<Action, { title: string; label?: string; description?: string; confirm: string; comment: boolean }>> = {
+const DIALOG: Partial<Record<Action, StepDialog>> = {
   reject: { title: 'Reject document', description: 'It goes back to its maker with your reason.', label: 'Why is it rejected?', confirm: 'Reject', comment: true },
   cancel: {
     title: 'Cancel posted document',
@@ -69,9 +78,24 @@ const DONE: Record<Action, string> = {
 };
 const NEGATIVE = new Set<Action>(['reject', 'cancel', 'discard']);
 
+/** Words for a step's confirm dialog, to ask for a comment (e.g. approving a bill that does not match its order). */
+export interface StepDialog {
+  title: string;
+  label?: string;
+  description?: string;
+  confirm: string;
+  comment: boolean;
+  /** The comment must be given. */
+  required?: boolean;
+}
+
 interface WorkflowProps {
   docType: DocType;
-  doc: { id: string; status: DocStatus; createdBy: string; createdByRole?: Role | null };
+  doc: { id: string; status: DocStatus; createdBy: string; createdByRole?: Role | null; amountPaise?: number };
+  /** Replaces or adds a step's dialog (e.g. approve with a comment). */
+  dialogs?: Partial<Record<Action, StepDialog>>;
+  /** Labels per step, e.g. "Issue order" for approve. */
+  labels?: Partial<Record<Action, string>>;
   only?: readonly Action[];
   /** The server's inbox lists this document for the user (the inbox page, whose items carry no creator role). */
   awaitingMe?: boolean;
@@ -88,7 +112,7 @@ interface WorkflowProps {
  * and cancel for a reason, discard for a confirmation). `buttons` is null when the user has
  * nothing to do.
  */
-export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentInputId, onDone, size = 'md' }: WorkflowProps): {
+export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentInputId, onDone, size = 'md', dialogs, labels }: WorkflowProps): {
   buttons: ReactNode;
   feedback: ReactNode;
 } {
@@ -101,8 +125,11 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
       api(actionUrl(docType, doc.id, action), { method: 'POST', body: comment ? { comment } : {} }),
     onSuccess: async (_data, { action }) => {
       setDialog(null);
-      toast.success(`${DOC_LABEL[docType]} ${DONE[action]}`);
+      // Indents and purchase orders post no entry, so cancelling reverses nothing.
+      const done = action === 'cancel' && (docType === 'indent' || docType === 'purchase_order') ? 'cancelled' : DONE[action];
+      toast.success(`${DOC_LABEL[docType]} ${done}`);
       await Promise.all([
+        qc.invalidateQueries({ queryKey: ['docs'] }),
         qc.invalidateQueries({ queryKey: ['approvals'] }),
         qc.invalidateQueries({ queryKey: ['docs', docType] }),
         qc.invalidateQueries({ queryKey: ['doc', docType, doc.id] }),
@@ -113,6 +140,9 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
 
   if (!ctx.me) return { buttons: null, feedback: null };
   const actions = allowedActions({
+    docType,
+    amountPaise: doc.amountPaise,
+    ownerApprovalThresholdPaise: ctx.ownerApprovalThresholdPaise,
     role: ctx.me.role,
     userId: ctx.me.id,
     status: doc.status,
@@ -123,14 +153,15 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
   }).filter((a) => !only || only.includes(a));
   if (actions.length === 0) return { buttons: null, feedback: null };
 
+  const dialogOf = (a: Action) => dialogs?.[a] ?? DIALOG[a];
   const start = (action: Action) => {
     run.reset();
-    if (DIALOG[action]) setDialog(action);
+    if (dialogOf(action)) setDialog(action);
     else run.mutate({ action });
   };
   const err = run.error;
   const needsFile = err instanceof ApiError && err.code === 'ATTACHMENT_REQUIRED';
-  const open = dialog ? DIALOG[dialog] : undefined;
+  const open = dialog ? dialogOf(dialog) : undefined;
   // Quiet actions first, the next step last (rightmost, where the eye ends).
   const ordered = [...actions.filter((a) => NEGATIVE.has(a)), ...actions.filter((a) => !NEGATIVE.has(a))];
 
@@ -146,7 +177,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
           loading={run.isPending && run.variables?.action === a && !open}
           onClick={() => start(a)}
         >
-          {ACTION_LABEL[a]}
+          {labels?.[a] ?? ACTION_LABEL[a]}
         </Button>
       ))}
       {open && dialog && (
@@ -156,7 +187,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
           description={open.description}
           confirmLabel={open.confirm}
           askComment={open.comment}
-          required={open.comment}
+          required={open.required ?? open.comment}
           pending={run.isPending}
           onClose={() => setDialog(null)}
           onConfirm={(comment) => run.mutate({ action: dialog, comment: comment || undefined })}

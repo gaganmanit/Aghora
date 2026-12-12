@@ -1,6 +1,6 @@
 import type { Action } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
-import { CircleCheck, CircleX, Clock, FilePlus2, History, Send, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
+import { CircleCheck, CircleSlash, CircleX, Clock, FilePlus2, History, Send, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
 import { useMe } from '../auth';
 import { ACTION_LABEL, formatIstDateTime, type HistoryStep } from '../workflow';
 import { Card } from './ui/Card';
@@ -35,14 +35,33 @@ function Step({ icon: Icon, tone, last, children }: { icon: LucideIcon; tone: st
   );
 }
 
+/** Steps outside the shared workflow (e.g. a purchase order's short-close). */
+const EXTRA_STEP: Record<string, { icon: LucideIcon; tone: string; label: string }> = {
+  short_close: { icon: CircleSlash, tone: 'bg-slate-100 text-slate-600 ring-slate-200', label: 'Short-closed' },
+};
+
 /**
  * A document's approval history as a vertical timeline, oldest first: who did what, when,
  * the status it moved to and any comment. `created` adds the draft's creation at the top.
  */
-export function DocHistory({ history, created }: { history: HistoryStep[]; created?: { at: string; by?: string | null } }) {
+export function DocHistory({
+  history,
+  created,
+  title = 'Approval history',
+  stepLabels,
+  statusOf,
+}: {
+  history: HistoryStep[];
+  created?: { at: string; by?: string | null };
+  title?: string;
+  /** Words per step for this document type (e.g. approve → "Issued"). */
+  stepLabels?: Partial<Record<string, string>>;
+  /** The status pill to show for a step's new status (e.g. posted → approved). */
+  statusOf?: (status: string) => string;
+}) {
   const me = useMe().data;
   return (
-    <Card title="Approval history" titleId="history-h" actions={<History className="size-4 text-slate-400" aria-hidden="true" />} className="print:hidden" aria-labelledby="history-h">
+    <Card title={title} titleId="history-h" actions={<History className="size-4 text-slate-400" aria-hidden="true" />} className="print:hidden" aria-labelledby="history-h">
       {history.length === 0 && !created ? (
         <p className="text-sm text-slate-500">Not submitted yet.</p>
       ) : (
@@ -58,12 +77,14 @@ export function DocHistory({ history, created }: { history: HistoryStep[]; creat
           )}
           {history.map((h, i) => {
             const who = actorLabel(h, me?.id);
-            const s = STEP[h.action];
+            const extra = EXTRA_STEP[h.action];
+            const s = STEP[h.action] ?? extra ?? { icon: Clock, tone: 'bg-slate-100 text-slate-500 ring-slate-200' };
+            const label = stepLabels?.[h.action] ?? ACTION_LABEL[h.action] ?? extra?.label ?? h.action;
             return (
               <Step key={i} icon={s.icon} tone={s.tone} last={i === history.length - 1}>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium text-slate-900">{ACTION_LABEL[h.action]}</span>
-                  <StatusBadge status={h.toStatus} size="sm" />
+                  <span className="text-sm font-medium text-slate-900">{label}</span>
+                  {!extra && <StatusBadge status={statusOf ? statusOf(h.toStatus) : h.toStatus} size="sm" />}
                 </div>
                 <p className="mt-0.5 text-label text-slate-500">
                   {formatIstDateTime(h.at)}

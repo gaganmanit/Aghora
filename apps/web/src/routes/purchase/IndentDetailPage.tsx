@@ -1,0 +1,182 @@
+import { can } from '@aghora/shared';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { CalendarClock, FolderKanban, Pencil, ShoppingCart, StickyNote, UserRound } from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useMe } from '../../auth';
+import { DocHistory } from '../../components/DocHistory';
+import { DocLoadError } from '../../components/DocLoadError';
+import { BackLink, Button, buttonClass, Card, DataTable, DetailList, DocPageSkeleton, formatDate, PageHeader, type Column } from '../../components/ui';
+import { useWorkflowActions } from '../../components/WorkflowActions';
+import { todayIst } from '../../workflow';
+import { IndentForm } from './IndentForm';
+import { IndentStatusBadge, pctOf, PoStatusBadge, ProgressBar, QtyOf } from './parts';
+import { indentKey, INDENTS_PATH, qtyUnit, type IndentDetail, type IndentLine } from './types';
+
+/** Words for an indent's workflow (no verify step; approval is the whole decision). */
+const INDENT_STEPS = { approve: 'Approved', cancel: 'Cancelled' };
+const indentStatusOf = (s: string) => (s === 'posted' ? 'approved' : s);
+
+/** One indent: the items asked for and how much of each is on order, linked orders, history. */
+export function IndentDetailPage({ id }: { id: string }) {
+  const q = useQuery({ queryKey: indentKey(id), queryFn: () => api<IndentDetail>(`/api/indents/${id}`) });
+  const me = useMe().data;
+  if (q.error) return <DocLoadError error={q.error} backTo={INDENTS_PATH} backLabel="All indents" />;
+  if (!q.data || !me) return <DocPageSkeleton />;
+  return <IndentView i={q.data} />;
+}
+
+function IndentView({ i }: { i: IndentDetail }) {
+  const me = useMe().data!;
+  const [editing, setEditing] = useState(false);
+  const isDraft = i.status === 'draft';
+  const isCreator = i.createdBy === me.id;
+  const workflow = useWorkflowActions({
+    docType: 'indent',
+    doc: i,
+    labels: { approve: 'Approve', cancel: 'Cancel indent' },
+    // An indent with orders against it cannot be cancelled (the server refuses).
+    only: i.orders.some((o) => o.status !== 'cancelled') ? ['submit', 'approve', 'reject', 'discard'] : undefined,
+    dialogs: {
+      cancel: { title: 'Cancel this indent?', label: 'Reason', description: 'Nothing is ordered against it yet. The site will need a new indent.', confirm: 'Cancel indent', comment: true },
+    },
+  });
+  const mayOrder = can(me.role, 'purchase.manage') && i.status === 'posted' && i.orderStatus !== 'ordered';
+  const late = i.requiredBy < todayIst() && i.orderStatus !== 'ordered' && (i.status === 'submitted' || i.status === 'posted');
+
+  if (editing) {
+    return (
+      <div>
+        <PageHeader eyebrow={<BackLink to={INDENTS_PATH}>All indents</BackLink>} title="Edit indent" />
+        <IndentForm indent={i} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
+      </div>
+    );
+  }
+
+  const columns: Column<IndentLine>[] = [
+    {
+      header: 'Item',
+      cell: (l) => (
+        <div className="min-w-44">
+          <p className="font-medium text-slate-900">{l.itemName}</p>
+          <p className="mt-0.5 text-label text-slate-500">{[l.itemCode, l.note].filter(Boolean).join(' · ')}</p>
+        </div>
+      ),
+    },
+    { header: 'Asked for', numeric: true, cell: (l) => <span className="font-medium text-slate-900">{qtyUnit(l.qty, l.uom)}</span> },
+    ...(i.status === 'posted'
+      ? [
+          {
+            header: 'On order',
+            cell: (l: IndentLine) => (
+              <div className="w-40 space-y-1.5">
+                <QtyOf part={l.orderedQty} whole={l.qty} unit={l.uom} />
+                <ProgressBar pct={pctOf(l.orderedQty, l.qty)} label={`${l.itemName} ordered`} />
+              </div>
+            ),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to={INDENTS_PATH}>All indents</BackLink>}
+        title={i.docNo ? `Indent ${i.docNo}` : 'Draft indent'}
+        badge={<IndentStatusBadge indent={i} />}
+        meta={
+          <>
+            <span className="font-medium text-slate-700">
+              {i.projectCode} {i.projectName}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className={late ? 'font-medium text-red-700' : 'tabular-nums'}>Needed by {formatDate(i.requiredBy)}</span>
+          </>
+        }
+        actions={
+          (isDraft && isCreator) || workflow.buttons || mayOrder ? (
+            <>
+              {isDraft && isCreator && (
+                <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
+                  Edit draft
+                </Button>
+              )}
+              {workflow.buttons}
+              {mayOrder && (
+                <Link to="/purchase-orders/new" search={{ indentId: i.id }} className={buttonClass()}>
+                  <ShoppingCart className="size-4" aria-hidden="true" />
+                  Create purchase order
+                </Link>
+              )}
+            </>
+          ) : undefined
+        }
+      />
+      {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <div className="min-w-0 space-y-5">
+          <Card flush>
+            <DetailList
+              items={[
+                { label: 'Site', icon: FolderKanban, value: `${i.projectCode} ${i.projectName}` },
+                { label: 'Needed by', icon: CalendarClock, value: formatDate(i.requiredBy), sub: late ? 'Past the date' : undefined },
+                {
+                  label: 'Raised by',
+                  icon: UserRound,
+                  value: i.createdByName ?? (isCreator ? me.name : '—'),
+                  sub: `${formatDate(i.createdAt.slice(0, 10))}${i.createdByRole ? ` · ${i.createdByRole}` : ''}`,
+                },
+                i.note && { label: 'Note', icon: StickyNote, value: <span className="font-normal whitespace-pre-wrap text-slate-700">{i.note}</span>, wide: true },
+              ]}
+            />
+          </Card>
+          <Card flush title={<span id="il-h">Items</span>} description={`${i.lines.length} ${i.lines.length === 1 ? 'item' : 'items'}`} aria-labelledby="il-h">
+            <DataTable
+              bare
+              label="Indent items"
+              columns={columns}
+              rows={i.lines}
+              rowKey={(l) => l.id}
+              mobileCard={(l) => (
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="min-w-0 text-[15px] font-medium text-slate-900">{l.itemName}</p>
+                    <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{qtyUnit(l.qty, l.uom)}</span>
+                  </div>
+                  {l.note && <p className="text-label text-slate-500">{l.note}</p>}
+                  {i.status === 'posted' && (
+                    <div className="space-y-1">
+                      <p className="text-label text-slate-500">
+                        On order: <QtyOf part={l.orderedQty} whole={l.qty} unit={l.uom} />
+                      </p>
+                      <ProgressBar pct={pctOf(l.orderedQty, l.qty)} label={`${l.itemName} ordered`} />
+                    </div>
+                  )}
+                </div>
+              )}
+            />
+          </Card>
+        </div>
+        <div className="min-w-0 space-y-5">
+          {i.orders.length > 0 && (
+            <Card title="Purchase orders" bodyClassName="divide-y divide-slate-100 p-0">
+              {i.orders.map((o) => (
+                <Link key={o.id} to="/purchase-orders/$id" params={{ id: o.id }} className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-slate-50 md:px-5">
+                  <span className="min-w-0">
+                    <span className="block font-medium text-slate-900 tabular-nums">{o.docNo ?? 'Order, not issued yet'}</span>
+                    <span className="block text-label text-slate-500 tabular-nums">{formatDate(o.poDate)}</span>
+                  </span>
+                  <PoStatusBadge po={o} size="sm" />
+                </Link>
+              ))}
+            </Card>
+          )}
+          <DocHistory history={i.history} created={{ at: i.createdAt, by: i.createdByName }} stepLabels={INDENT_STEPS} statusOf={indentStatusOf} />
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -13,6 +13,10 @@ export interface Party {
   trade: string | null;
   dailyRatePaise: number | null;
   profitShareBps: number | null;
+  /** Shop or brand name (vendors, contractors). */
+  tradeName?: string | null;
+  creditDays?: number | null;
+  verificationStatus?: 'unverified' | 'verified' | 'rejected';
   active: boolean;
 }
 
