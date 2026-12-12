@@ -374,7 +374,7 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
                 </Card>
               )}
             </fieldset>
-            <aside className="min-w-0 space-y-4 max-xl:row-start-1 xl:sticky xl:top-20">
+            <aside className="min-w-0 space-y-4 max-xl:row-start-1 xl:sticky xl:top-[calc(5rem+var(--erp-update-height,0px))]">
               <Card title={TIER_LABEL[view.tier] + ' · Agreement total'} bodyClassName="space-y-3">
                 <p aria-label="Agreement total" aria-live="polite" className="text-2xl font-semibold text-slate-900 tabular-nums">
                   {total}

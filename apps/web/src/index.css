@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* Keep focused fields and recovery prompts clear of the optional update notice. */
+html {
+  scroll-padding-top: var(--erp-update-height, 0px);
+}
+
 /*
  * Aghora design tokens. Primary = blue (actions, links, focus), brand accent = amber
  * (logo mark and tiny highlights only), neutrals = slate.

@@ -746,7 +746,7 @@ function Terms({
               <Textarea rows={2} aria-label="Note" maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} />
             </Card>
           </div>
-          <div className="min-w-0 space-y-3 lg:sticky lg:top-20">
+          <div className="min-w-0 space-y-3 lg:sticky lg:top-[calc(5rem+var(--erp-update-height,0px))]">
             <TotalsPanel label="Bill totals" live className="md:max-w-none" rows={raTotalsRows(amounts, basis)} />
             {!basis.gstRegistered && <p className="px-1 text-label text-slate-500">The contractor is not GST-registered: no GST on this bill.</p>}
             {basis.gstRegistered && !basis.itcEligible && (

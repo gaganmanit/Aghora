@@ -39,6 +39,7 @@ import { cn } from './ui/cn';
 import { DropdownMenu, type MenuItem } from './ui/DropdownMenu';
 import { Spinner } from './ui/Spinner';
 import { Toaster } from './ui/Toast';
+import { UpdateNotice } from './UpdateNotice';
 import { useOverlay } from './ui/useOverlay';
 import { LogoMark } from './ui/LogoMark';
 
@@ -225,7 +226,7 @@ function TopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void }) {
   const fy = fyOf(todayIst());
   const fyLabel = `FY 20${fy.slice(0, 2)}-${fy.slice(3)}`;
   return (
-    <header className="sticky top-0 z-20 hidden h-14 items-center gap-4 border-b border-slate-200 bg-white/90 px-6 backdrop-blur-md md:flex print:hidden">
+    <div className="hidden h-14 items-center gap-4 border-b border-slate-200 bg-white/90 px-6 backdrop-blur-md md:flex print:hidden">
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
         <ol className="flex items-center gap-1.5 text-sm">
           {crumbs.map((c, i) => (
@@ -271,7 +272,7 @@ function TopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void }) {
           </button>
         )}
       />
-    </header>
+    </div>
   );
 }
 
@@ -279,7 +280,7 @@ function MobileTopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void 
   const crumbs = useCrumbs();
   const title = crumbs[0]?.label ?? 'Aghora Buildcon';
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden print:hidden">
+    <div className="flex h-14 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden print:hidden">
       <Link to="/" aria-label="Home">
         <LogoMark />
       </Link>
@@ -295,7 +296,7 @@ function MobileTopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void 
           </button>
         )}
       />
-    </header>
+    </div>
   );
 }
 
@@ -437,8 +438,11 @@ function Shell({ me }: { me: SessionUser }) {
     <div className="min-h-dvh">
       <Sidebar me={me} pending={pending} onLogout={onLogout} />
       <div className="flex min-h-dvh min-w-0 flex-col md:pl-[248px] print:pl-0">
-        <TopBar me={me} onLogout={onLogout} />
-        <MobileTopBar me={me} onLogout={onLogout} />
+        <header className="sticky top-0 z-20 print:hidden">
+          <TopBar me={me} onLogout={onLogout} />
+          <MobileTopBar me={me} onLogout={onLogout} />
+          <UpdateNotice />
+        </header>
         <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-6 md:pt-7 md:pb-12 print:max-w-none print:p-0">
           <Outlet />
         </main>
