@@ -90,6 +90,8 @@ export const vendorVerifications = pgTable(
       .notNull()
       .references(() => parties.id),
     outcome: text('outcome', { enum: ['verified', 'rejected'] }).notNull(),
+    /** Vendor identity revision reviewed when this visit started. Null on legacy visits. */
+    verificationRevision: uuid('verification_revision'),
     note: text('note'),
     lat: doublePrecision('lat'),
     lng: doublePrecision('lng'),

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -17,6 +18,13 @@ const listQuery = z.object({
 
 const notFound = () => new DomainError('PARTY_NOT_FOUND', 404, 'Party not found');
 const forbidden = () => new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+
+/** Bank JSON is stored without key order. Compare its meaningful fields in a fixed order. */
+function bankIdentity(value: unknown) {
+  if (value === null || typeof value !== 'object') return null;
+  const bank = value as Record<string, unknown>;
+  return JSON.stringify([bank.accountNo ?? null, bank.ifsc ?? null, bank.accountName ?? null, bank.bankName ?? null]);
+}
 
 /** Next free ledger code under a group account (3100 -> 3101, 3102, ...). */
 async function nextLedgerCode(tx: DbOrTx, groupCode: string): Promise<string> {
@@ -107,14 +115,13 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
         active: before.active,
         ...patch,
       });
-      // A verified vendor whose GSTIN or bank details change must be verified again.
-      const reverify =
-        before.type === 'vendor' &&
-        before.verificationStatus === 'verified' &&
-        ((merged.gstin ?? null) !== before.gstin || JSON.stringify(merged.bank ?? null) !== JSON.stringify(before.bank ?? null));
+      // Every identity edit invalidates pending visits, including a vendor not yet verified.
+      const identityChanged = before.type === 'vendor' &&
+        ((merged.gstin ?? null) !== (before.gstin?.trim().toUpperCase() ?? null) || bankIdentity(merged.bank ?? null) !== bankIdentity(before.bank ?? null));
+      const reverify = identityChanged && before.verificationStatus === 'verified';
       const [after] = await tx
         .update(parties)
-        .set(reverify ? { ...merged, verificationStatus: 'unverified', verificationId: null } : merged)
+        .set({ ...merged, ...(identityChanged ? { verificationRevision: randomUUID() } : {}), ...(reverify ? { verificationStatus: 'unverified' as const, verificationId: null } : {}) })
         .where(eq(parties.id, id))
         .returning();
       if (reverify) {

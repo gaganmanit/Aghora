@@ -94,6 +94,7 @@ export interface VendorVisit {
 /** GET /api/vendors/:id */
 export interface VendorProfile {
   id: string;
+  verificationRevision?: string;
   name: string;
   tradeName: string | null;
   gstin: string | null;

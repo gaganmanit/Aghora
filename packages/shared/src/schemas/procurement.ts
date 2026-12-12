@@ -147,6 +147,7 @@ export type VendorItemPatch = z.infer<typeof vendorItemPatchSchema>;
 /** A verification visit: the outcome, a note, and where the phone was (photos are attached to it). */
 export const vendorVerificationCreateSchema = z
   .object({
+    expectedVerificationRevision: z.string().uuid().optional(),
     outcome: z.enum(VERIFICATION_OUTCOMES),
     note: text(500).nullish(),
     lat: z.number().min(-90).max(90).nullish(),

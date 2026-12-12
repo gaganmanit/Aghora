@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -19,6 +20,8 @@ const idParams = z.object({ id: z.string().uuid() });
 const vendorItemQuery = z.object({ vendorId: z.string().uuid().optional(), itemId: z.string().uuid().optional() });
 
 const vendorNotFound = () => new DomainError('VENDOR_NOT_FOUND', 404, 'Vendor not found');
+const staleVerification = () => new DomainError('VENDOR_VERIFICATION_STALE', 409, 'The vendor details or verification decision have changed. Refresh the vendor, review the current details and start a new visit.');
+const verificationRevision = (vendor: typeof parties.$inferSelect) => vendor.verificationRevision ?? vendor.id;
 
 /** The vendor party (type vendor); 404 VENDOR_NOT_FOUND otherwise. */
 async function loadVendor(db: DbOrTx, id: string, lock = false) {
@@ -32,6 +35,7 @@ const verificationColumns = {
   id: vendorVerifications.id,
   vendorId: vendorVerifications.vendorId,
   outcome: vendorVerifications.outcome,
+  verificationRevision: vendorVerifications.verificationRevision,
   note: vendorVerifications.note,
   lat: vendorVerifications.lat,
   lng: vendorVerifications.lng,
@@ -88,9 +92,14 @@ export async function vendorItemRows(db: DbOrTx, where: { vendorId?: string; ite
  * location (PHOTO_REQUIRED, LOCATION_REQUIRED). Owner or manager only.
  */
 export async function recordVerification(tx: Tx, id: string, actor: Actor, audit: AuditInfo = {}) {
+  const [reference] = await tx.select({ vendorId: vendorVerifications.vendorId }).from(vendorVerifications).where(eq(vendorVerifications.id, id));
+  if (!reference) throw docNotFound();
+  // Identity edits and other recorded visits take this same vendor lock first.
+  const before = await loadVendor(tx, reference.vendorId, true);
   const [v] = await tx.select().from(vendorVerifications).where(eq(vendorVerifications.id, id)).for('update');
   if (!v) throw docNotFound();
   if (v.status !== 'draft') throw new DomainError('INVALID_TRANSITION', 409, `This visit is already ${v.status === 'posted' ? 'recorded' : 'discarded'}`);
+  if (v.verificationRevision === null || v.verificationRevision !== verificationRevision(before)) throw staleVerification();
   if (v.outcome === 'verified') {
     if (!(await hasAttachment(tx, DOC_TYPE, id))) {
       throw new DomainError('PHOTO_REQUIRED', 422, 'Add a photo of the shop or yard before marking the vendor verified');
@@ -99,12 +108,11 @@ export async function recordVerification(tx: Tx, id: string, actor: Actor, audit
       throw new DomainError('LOCATION_REQUIRED', 422, "The phone's location is needed to mark the vendor verified");
     }
   }
-  const before = await loadVendor(tx, v.vendorId, true);
   const now = new Date();
   await tx.update(vendorVerifications).set({ status: 'posted', recordedAt: now, updatedAt: now }).where(eq(vendorVerifications.id, id));
   const [after] = await tx
     .update(parties)
-    .set({ verificationStatus: v.outcome, verificationId: id })
+    .set({ verificationStatus: v.outcome, verificationId: id, verificationRevision: randomUUID() })
     .where(eq(parties.id, v.vendorId))
     .returning();
   await writeAudit(tx, {
@@ -133,6 +141,7 @@ export async function vendorProfile(db: DbOrTx, id: string) {
     .where(and(eq(purchaseOrders.vendorId, id), eq(purchaseOrders.status, 'posted')));
   return {
     ...vendor,
+    verificationRevision: verificationRevision(vendor),
     verification: current,
     verifications,
     items: await vendorItemRows(db, { vendorId: id }),
@@ -226,11 +235,14 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const body = vendorVerificationCreateSchema.parse(req.body);
     const row = await app.db.transaction(async (tx) => {
-      await loadVendor(tx, id);
+      const vendor = await loadVendor(tx, id, true);
+      const revision = verificationRevision(vendor);
+      if (body.expectedVerificationRevision && body.expectedVerificationRevision.toLowerCase() !== revision) throw staleVerification();
       const [created] = await tx
         .insert(vendorVerifications)
         .values({
           vendorId: id,
+          verificationRevision: revision,
           outcome: body.outcome,
           note: body.note ?? null,
           lat: body.lat ?? null,

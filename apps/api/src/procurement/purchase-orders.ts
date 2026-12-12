@@ -487,20 +487,28 @@ registerDocType<PoDoc>(DOC_TYPE, {
    */
   async post(tx, doc) {
     const [vendor] = await tx.select().from(parties).where(eq(parties.id, doc.vendorId)).for('share');
+    if (vendor && !vendor.active) throw new DomainError('BAD_PARTY', 422, `${vendor.name} is inactive`);
     if (!vendor || vendor.verificationStatus !== 'verified') {
       throw new DomainError('VENDOR_NOT_VERIFIED', 422, `${vendor?.name ?? 'The vendor'} has not been physically verified; verify the vendor before approving this order`);
     }
+    // Hold the master and mapping decisions through issue, even if an edit is in flight.
     const lines = await tx
-      .select({ itemId: purchaseOrderLines.itemId, name: items.name })
+      .select({ itemId: purchaseOrderLines.itemId, name: items.name, active: items.active })
       .from(purchaseOrderLines)
       .innerJoin(items, eq(items.id, purchaseOrderLines.itemId))
-      .where(eq(purchaseOrderLines.poId, doc.id));
+      .where(eq(purchaseOrderLines.poId, doc.id))
+      .orderBy(asc(items.id))
+      .for('share', { of: items });
+    const inactive = lines.find(line => !line.active);
+    if (inactive) throw new DomainError('ITEM_INACTIVE', 422, `${inactive.name} is inactive`);
     const mapped = new Set(
       (
         await tx
           .select({ itemId: vendorItems.itemId })
           .from(vendorItems)
-          .where(and(eq(vendorItems.vendorId, doc.vendorId), eq(vendorItems.active, true)))
+          .where(and(eq(vendorItems.vendorId, doc.vendorId), eq(vendorItems.active, true), inArray(vendorItems.itemId, lines.map(line => line.itemId))))
+          .orderBy(asc(vendorItems.itemId))
+          .for('share')
       ).map((r) => r.itemId),
     );
     const missing = lines.filter((l) => !mapped.has(l.itemId));

@@ -57,6 +57,8 @@ export const parties = pgTable(
     verificationStatus: text('verification_status', { enum: VERIFICATION_STATUSES }).notNull().default('unverified'),
     /** The verification visit that set the status (null after a reset or before any visit). */
     verificationId: uuid('verification_id'),
+    /** Opaque token invalidating visits after identity changes or a recorded decision. */
+    verificationRevision: uuid('verification_revision'),
     active: boolean('active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -1,4 +1,4 @@
-# Pass 2 · Progress on 12 December 2026
+# Pass 2 · Progress on 12–13 December 2026
 
 **In progress.** The release branch includes work beyond the deployed agreement editor. [Research and acceptance criteria](../research/erp-crm/pass-02.md) and [ten dashboard references](../research/dashboards/pass-02.md) accompany this checkpoint. [The 100-pass plan](../superpowers/plans/2026-12-12-100-passes.md) remains open.
 
@@ -15,7 +15,8 @@
 | `9434557` | Turnkey booking recovery. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49003275177) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49003279882) checks passed. |
 | `2575292` | Approved quotation contacts and migration 0025. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49005055796) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49005059940) checks passed. |
 | `7eed8e6` | Unit reservations, JV payments and migration 0026. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49007650814) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49007656305) checks passed. |
-| Short deliveries and open purchase orders | Migrations 0025 and 0026 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `0491c21` | Short deliveries and open purchase orders. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49009777979) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49009782120) checks passed. |
+| Supplier visits and purchasing permissions | Migrations 0025 to 0027 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -169,6 +170,22 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** Independent review found no blocking issue after the initialization fixes. Local cloud storage temporarily made dependencies and the test database unavailable. Git integrity passed after the files were restored. A separate local build matched all 676 source and support files byte for byte. A new isolated database and frozen dependencies from the local package cache were used for the full rerun. All 1,132 tests passed across shared (185), API (609) and web (338), with 32 Chromium scenarios, nine WebKit scenarios and one archived-browser transition. The final run passed typechecks, strict browser specification compilation, production builds, ShellCheck and retained asset checks. Screenshots were reviewed at 390 and 1,440 pixels.
 
+## Supplier visits and purchasing permissions
+
+**Reproduction.** After uploading a visit photograph, another editor changed the supplier’s bank details. The original visit still verified the changed profile. A second test also issued a numbered order after the verified vendor or the ordered item became inactive. [Research and examples](../research/erp-crm/pass-02.md#supplier-visits-and-purchasing-permissions--13-december-2026) informed the corrections.
+
+**Supplier identity.** The [visit tests](../../apps/api/src/procurement/vendorVerification.test.ts) check a revision at creation and again when recording a decision. A meaningful GSTIN or bank change advances the revision even for an unverified supplier. Reordered bank fields and unrelated edits preserve it. Overlapping decisions produce one saved result and one conflict. The original evidence remains attached to its own visit.
+
+**Recovery.** The [phone](pass-02/vendor-change-phone.png) offers review after the conflict. The [desktop](pass-02/vendor-review-desktop.png) shows the supplier, registration, account holder when available, masked account and bank routing details. [The browser test](../../e2e/vendor-verification.spec.ts) checks that the stale photograph remains on the pending visit, only the new photograph is attached to the recorded visit, and no automatic discard or duplicate decision occurs. Earlier unsaved entries stay in the open drawer. A failed upload leaves the saved draft available. A lost recording response can be checked by reading the profile. Independent review led to the added bank details and account name. [UI tests](../../apps/web/src/routes/purchase/VendorVerification.test.tsx) also cover short identifiers and a delayed location result arriving after a fresh visit starts.
+
+**Issue and access.** The [procurement tests](../../apps/api/src/procurement/masterConcurrency.test.ts) verify competing item creates and renames, duplicate rate mappings, staff permissions and deactivation between verification and issue. An inactive vendor, item or mapping leaves the PO verified without an issue date or number. Reactivation permits a clean retry. Order issue holds the applicable master records through the decision.
+
+**Migration.** The test database held one posted visit with evidence and an unfinished rejection before migration 0027. An archived `0491c21` tab could still read the recorded visit. The updated API refused the legacy draft decision and kept the draft. After refresh both entries remained available and the attachment ID was unchanged. The two nullable revision columns require no reconstruction of historical details. Old callers omit the expected revision at creation. Only refreshed forms can detect changes since the drawer first opened. All callers receive the check at recording. A fresh visit is required for older drafts with no recorded revision.
+
+**Verification.** All 1,167 tests passed across shared (185), API (634) and web (348). Chromium passed 33 scenarios, WebKit passed ten and the legacy transition passed. Reviewed 390-pixel and 1,440-pixel screenshots. Full typechecks, strict browser specification compilation, both production builds, ShellCheck and retained asset checks passed. Drizzle found no additional schema changes. All 643 non-document files matched the isolated verification copy.
+
+**Separate open finding.** In a two-tab reproduction both users saved a 60-bag replacement against the same 60-bag remainder. The API accepted both requests, recording 160 against the 100 requested. These were synthetic drafts. Add a check for a changed allocation before a second form can save.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -180,7 +197,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 3 · JV land | Parcel and scheduler, payment recovery, checklist and closure races, separate approvals, reversals and linked ledgers | Recheck legacy drafts and open tabs on release |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, stock, billable amounts and outstanding commitments | Check competing saves of the same remaining quantity and detailed bill matching |
-| 6 · Vendors and items | Item creation and purchase path | Test master changes and concurrent duplicate entries |
+| 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent normalized item codes and duplicate rate mappings | Check effective dates for supplier rate selection and changes in previously opened orders |
 | 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |

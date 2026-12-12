@@ -20,7 +20,7 @@ import {
   ShoppingCart,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, uploadAttachment } from '../../components/Attachments';
@@ -62,20 +62,21 @@ export const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps
 export function VendorDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: vendorKey(id), queryFn: () => api<VendorProfile>(`/api/vendors/${id}`) });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={VENDORS_PATH} backLabel="All vendors" />;
+  if (q.error && !q.data) return <DocLoadError error={q.error} backTo={VENDORS_PATH} backLabel="All vendors" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <VendorView v={q.data} />;
+  return <VendorView key={q.data.id} v={q.data} />;
 }
 
 function VendorView({ v }: { v: VendorProfile }) {
   const me = useMe().data!;
   const [editing, setEditing] = useState(false);
-  const [visiting, setVisiting] = useState(false);
+  const [visiting, setVisiting] = useState<VendorProfile | null>(null);
   const [rate, setRate] = useState<VendorItem | 'new' | null>(null);
   const mayVerify = can(me.role, 'vendors.verify');
   const mayEdit = can(me.role, 'masters.write');
   const mayRates = can(me.role, 'purchase.manage');
   const visit = v.verification;
+  const drafts = v.verifications.filter(x => x.status === 'draft');
   const past = v.verifications.filter((x) => x.status === 'posted' && x.id !== visit?.id);
 
   const columns: Column<VendorItem>[] = [
@@ -145,7 +146,7 @@ function VendorView({ v }: { v: VendorProfile }) {
               </Button>
             )}
             {mayVerify && (
-              <Button icon={ShieldCheck} onClick={() => setVisiting(true)}>
+              <Button icon={ShieldCheck} onClick={() => setVisiting(v)}>
                 Record visit
               </Button>
             )}
@@ -173,7 +174,7 @@ function VendorView({ v }: { v: VendorProfile }) {
                 {
                   label: 'Bank',
                   icon: Landmark,
-                  value: v.bank ? `A/c ••••${v.bank.accountNo.slice(-4)}` : <span className="text-slate-400">Not given</span>,
+                  value: v.bank ? maskedBankAccount(v.bank.accountNo) : <span className="text-slate-400">Not given</span>,
                   sub: v.bank ? [v.bank.ifsc, v.bank.bankName].filter(Boolean).join(' · ') : undefined,
                 },
                 { label: 'Credit', icon: Clock3, value: v.creditDays != null ? `${v.creditDays} days` : <span className="text-slate-400">Not set</span> },
@@ -215,6 +216,10 @@ function VendorView({ v }: { v: VendorProfile }) {
         <div className="min-w-0 space-y-5">
           <Card title={<span id="visit-h">Site verification</span>} aria-labelledby="visit-h" bodyClassName="space-y-4 p-4 md:p-5">
             {visit ? <VisitSummary visit={visit} /> : <p className="text-sm text-slate-500">No one has visited this vendor yet.</p>}
+            {drafts.length > 0 && <details>
+              <summary className="cursor-pointer text-sm font-medium">Visits awaiting review ({drafts.length})</summary>
+              <div className="mt-3 space-y-4">{drafts.map(draft => <div key={draft.id} className="space-y-2 rounded-lg border border-slate-200 p-3"><VisitSummary visit={draft} /></div>)}</div>
+            </details>}
           </Card>
           {past.length > 0 && (
             <Card title="Earlier visits" bodyClassName="divide-y divide-slate-100 p-0">
@@ -240,7 +245,7 @@ function VendorView({ v }: { v: VendorProfile }) {
           <PartyForm type="vendor" party={{ ...v, type: 'vendor', trade: null, dailyRatePaise: null, profitShareBps: null } as Party} onDone={() => setEditing(false)} />
         </Drawer>
       )}
-      {visiting && <VisitDrawer vendor={v} onClose={() => setVisiting(false)} />}
+      {visiting && <VisitDrawer vendor={visiting} onClose={() => setVisiting(null)} />}
       {rate && <RateDrawer vendor={v} row={rate === 'new' ? undefined : rate} onClose={() => setRate(null)} />}
     </div>
   );
@@ -256,7 +261,7 @@ function VisitSummary({ visit }: { visit: VendorVisit }) {
         </span>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-slate-900">
-            {ok ? 'Verified' : 'Rejected'} by {visit.createdByName}
+            {visit.status === 'draft' ? 'Draft visit' : ok ? 'Verified' : 'Rejected'} by {visit.createdByName}
           </p>
           <p className="text-label text-slate-500 tabular-nums">
             {formatDate((visit.recordedAt ?? visit.createdAt).slice(0, 10))}
@@ -297,6 +302,12 @@ type Fix = { lat: number; lng: number; accuracyM: number };
  */
 function VisitDrawer({ vendor, onClose }: { vendor: VendorProfile; onClose: () => void }) {
   const qc = useQueryClient();
+  const [basis, setBasis] = useState(vendor);
+  const [attempt, setAttempt] = useState<{ id?: string; stage: 'create' | 'upload' | 'record' } | null>(null);
+  const [earlier, setEarlier] = useState<{ photos: File[]; note: string; fix: Fix | null; outcome: 'verified' | 'rejected'; name: string }[]>([]);
+  const alive = useRef(true);
+  const locationRequest = useRef(0);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [outcome, setOutcome] = useState<'verified' | 'rejected'>('verified');
   const [photos, setPhotos] = useState<File[]>([]);
   const [fix, setFix] = useState<Fix | null>(null);
@@ -306,17 +317,22 @@ function VisitDrawer({ vendor, onClose }: { vendor: VendorProfile; onClose: () =
   const [tried, setTried] = useState(false);
   const inputId = useId();
   const previews = usePreviews(photos);
+  const earlierPhotos = useMemo(() => earlier.flatMap(entry => entry.photos), [earlier]);
+  const earlierPreviews = usePreviews(earlierPhotos);
 
   const locate = () => {
     if (!('geolocation' in navigator)) return setGeoError('This browser cannot share its location.');
     setLocating(true);
     setGeoError(null);
+    const request = ++locationRequest.current;
     navigator.geolocation.getCurrentPosition(
       (p) => {
+        if (!alive.current || request !== locationRequest.current) return;
         setLocating(false);
         setFix({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: p.coords.accuracy });
       },
       (e) => {
+        if (!alive.current || request !== locationRequest.current) return;
         setLocating(false);
         setGeoError(e.code === e.PERMISSION_DENIED ? 'Location is blocked. Allow it for this site in the browser settings.' : 'Could not get the location. Try again in the open.');
       },
@@ -324,55 +340,108 @@ function VisitDrawer({ vendor, onClose }: { vendor: VendorProfile; onClose: () =
     );
   };
 
+  const review = useMutation({
+    networkMode: 'always',
+    mutationFn: () => api<VendorProfile>(`/api/vendors/${vendor.id}`),
+    onSuccess: profile => qc.setQueryData(vendorKey(vendor.id), profile),
+  });
   const save = useMutation({
+    networkMode: 'always',
     mutationFn: async () => {
+      setAttempt({ stage: 'create' });
       const created = await api<{ id: string }>(`/api/vendors/${vendor.id}/verifications`, {
         method: 'POST',
-        body: { outcome, note: note.trim() || null, ...(fix ?? {}) },
+        body: { outcome, note: note.trim() || null, ...(fix ?? {}), expectedVerificationRevision: basis.verificationRevision },
       });
-      try {
-        for (const f of photos) await uploadAttachment('vendor_verification', created.id, f);
-        return await api<VendorProfile>(`/api/vendor-verifications/${created.id}/record`, { method: 'POST', body: {} });
-      } catch (e) {
-        await api(`/api/vendor-verifications/${created.id}/discard`, { method: 'POST', body: {} }).catch(() => undefined);
-        throw e;
-      }
+      setAttempt({ id: created.id, stage: 'upload' });
+      for (const f of photos) await uploadAttachment('vendor_verification', created.id, f);
+      setAttempt({ id: created.id, stage: 'record' });
+      return api<VendorProfile>(`/api/vendor-verifications/${created.id}/record`, { method: 'POST', body: {} });
     },
-    onSuccess: async (profile) => {
+    onSuccess: async profile => {
       qc.setQueryData(vendorKey(vendor.id), profile);
       await Promise.all([qc.invalidateQueries({ queryKey: VENDORS_KEY }), qc.invalidateQueries({ queryKey: VENDOR_ITEMS_KEY }), qc.invalidateQueries({ queryKey: ['parties'] })]);
-      toast.success(outcome === 'verified' ? `${vendor.name} verified` : `${vendor.name} rejected`);
+      if (!alive.current) return;
+      toast.success(outcome === 'verified' ? `${basis.name} verified` : `${basis.name} rejected`);
       onClose();
     },
   });
+  const stale = save.error instanceof ApiError && save.error.code === 'VENDOR_VERIFICATION_STALE';
+  const uncertain = !!save.error && (stale || attempt?.stage !== 'create' || !(save.error instanceof ApiError) || save.error.status >= 500 || save.error.status === 408);
+  const recorded = !!attempt?.id && review.data?.verifications.some(visit => visit.id === attempt.id && visit.status === 'posted');
+  const startFresh = () => {
+    if (!review.data || review.isPending || save.isPending || recorded) return;
+    setEarlier(entries => [...entries, { photos, note, fix, outcome, name: basis.name }]);
+    setBasis(review.data);
+    setOutcome('verified');
+    setPhotos([]);
+    setFix(null);
+    locationRequest.current++;
+    setLocating(false);
+    setGeoError(null);
+    setNote('');
+    setTried(false);
+    setAttempt(null);
+    save.reset();
+    review.reset();
+  };
 
   const photoMissing = outcome === 'verified' && photos.length === 0;
   const fixMissing = outcome === 'verified' && !fix;
   const noteMissing = outcome === 'rejected' && !note.trim();
   const submit = () => {
     setTried(true);
-    if (photoMissing || fixMissing || noteMissing) return;
+    if (save.isPending || uncertain || photoMissing || fixMissing || noteMissing) return;
     save.mutate();
   };
 
   return (
     <Drawer
       title="Record a visit"
-      description={`${vendor.name}${vendor.address ? ` · ${vendor.address.split('\n')[0]}` : ''}`}
+      description={`${basis.name}${basis.address ? ` · ${basis.address.split('\n')[0]}` : ''}`}
       onClose={onClose}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant={outcome === 'rejected' ? 'danger' : 'primary'} loading={save.isPending} onClick={submit}>
+          {!uncertain && <Button variant={outcome === 'rejected' ? 'danger' : 'primary'} loading={save.isPending} onClick={submit}>
             {save.isPending ? 'Saving…' : outcome === 'verified' ? 'Mark verified' : 'Mark rejected'}
-          </Button>
+          </Button>}
         </>
       }
     >
       <div className="space-y-6">
-        <ErrorBanner error={save.error instanceof ApiError || save.error ? save.error : null} />
+        <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+          <p className="text-sm font-semibold">Details at visit start</p>
+          <p className="text-sm">{basis.gstin ?? 'Unregistered'}</p>
+          <VisitBank bank={basis.bank} />
+        </div>
+        {!uncertain && <ErrorBanner error={save.error} />}
+        {uncertain && <Callout role="alert" tone="warning" title={recorded ? 'Visit recorded' : stale ? 'Vendor details changed' : 'Visit needs review'}
+          action={!recorded && <Button variant="secondary" loading={review.isPending} onClick={() => review.mutate()}>{attempt?.stage === 'record' && !stale ? 'Check visit result' : 'Review updated vendor'}</Button>}>
+          {recorded ? 'The visit is on file. Review the current vendor details before continuing.' : stale ? 'This visit was started against earlier details. Your entries and any saved draft remain available. Review the updated vendor and record a fresh visit.' : 'Your entries and any saved draft remain available. Check the vendor before starting another visit.'}
+        </Callout>}
+        <ErrorBanner error={review.error} />
+        {review.data && <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+          <p className="text-sm font-semibold">{review.data.name}</p>
+          <p className="text-sm">{review.data.gstin ?? 'Unregistered'}</p>
+          {review.data.address && <p className="text-sm">{review.data.address}</p>}
+          <VerificationBadge status={review.data.verificationStatus} />
+          <VisitBank bank={review.data.bank} />
+          {!recorded && <Button variant="secondary" onClick={startFresh}>Start a fresh visit</Button>}
+        </div>}
+        {earlier.length > 0 && <details>
+          <summary className="cursor-pointer text-sm font-medium">Earlier visit entries</summary>
+          <p className="mt-2 text-sm text-slate-600">These entries belong to an earlier visit. They are kept for reference.</p>
+          {earlier.map((entry, index) => <div key={index} className="mt-2 space-y-1 text-sm">
+            <p className="font-medium">{entry.name} · {entry.outcome === 'verified' ? 'Genuine business' : 'Reject vendor'}</p>
+            <p>{entry.note || 'No note entered.'}</p>
+            {entry.fix && <a href={mapUrl(entry.fix.lat, entry.fix.lng)} target="_blank" rel="noreferrer" className="font-medium underline">Earlier visit location</a>}
+          </div>)}
+          <ul className="mt-2 flex flex-wrap gap-2">{earlierPreviews.map((entry, index) => <li key={entry.url}><img src={entry.url} alt={`Earlier visit photo ${index + 1}`} className="size-24 rounded-lg object-cover" /></li>)}</ul>
+        </details>}
+        <fieldset disabled={uncertain || save.isPending} className="space-y-6">
         <div>
           <p className="mb-1.5 text-sm font-medium text-slate-700">What did you find?</p>
           <SegmentedTabs
@@ -474,9 +543,25 @@ function VisitDrawer({ vendor, onClose }: { vendor: VendorProfile; onClose: () =
         <Field label={outcome === 'rejected' ? 'Why is the vendor rejected?' : 'Note (optional)'} error={tried && noteMissing ? 'Say why the vendor is rejected' : undefined}>
           <Textarea rows={3} maxLength={500} value={note} aria-invalid={tried && noteMissing} onChange={(e) => setNote(e.target.value)} placeholder={outcome === 'rejected' ? 'e.g. No shop at the address' : 'e.g. Owner met, stock seen'} />
         </Field>
+        </fieldset>
       </div>
     </Drawer>
   );
+}
+
+function maskedBankAccount(accountNo: string) {
+  const account = accountNo.trim();
+  return 'A/c ••••' + (account.length > 4 ? account.slice(-4) : '');
+}
+
+/** Match the masked bank details shown on the vendor profile. */
+function VisitBank({ bank }: { bank: VendorProfile['bank'] }) {
+  return <div className="space-y-0.5 text-sm">
+    <p className="text-slate-500">Bank</p>
+    <p>{bank ? maskedBankAccount(bank.accountNo) : 'Not given'}</p>
+    {bank?.accountName && <p className="break-words">{bank.accountName}</p>}
+    {bank && <p className="break-words text-slate-600">{[bank.ifsc, bank.bankName].filter(Boolean).join(' · ')}</p>}
+  </div>;
 }
 
 function usePreviews(files: File[]) {
