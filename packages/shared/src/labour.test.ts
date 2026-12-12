@@ -105,6 +105,21 @@ describe("attendanceMarkSchema", () => {
     expect(attendanceMarkSchema.parse({ entries: [{ partyId: PARTY, status: "A" }] }).entries[0]!.otHours).toBe("0.0");
   });
 
+  it("accepts the editing operator identifier and rejects malformed identifiers", () => {
+    const body = {entries:[{partyId:PARTY,status:"P"}],expectedOperatorId:PARTY2};
+    expect(attendanceMarkSchema.parse(body).expectedOperatorId).toBe(PARTY2);
+    expect(attendanceMarkSchema.safeParse({...body,expectedOperatorId:"someone"}).success).toBe(false);
+  });
+
+  it("accepts explicit attendance observations and rejects incomplete observations", () => {
+    const entry = { partyId: PARTY, status: "P", expected: { status: "H", otHours: "2", taskId: null } };
+    expect(attendanceMarkSchema.parse({ entries: [entry] }).entries[0]!.expected).toEqual({status:"H", otHours:"2.0", taskId:null});
+    expect(attendanceMarkSchema.parse({ entries: [{...entry,expected:null}] }).entries[0]!.expected).toBe(null);
+    for (const expected of [{status:"P"}, {status:"P",otHours:"0.0"}, {status:"P",otHours:"25",taskId:null}, {status:"X",otHours:"0.0",taskId:null}, {status:"P",otHours:"0.0",taskId:null, wage:100}]) {
+      expect(attendanceMarkSchema.safeParse({entries:[{...entry, expected}]}).success).toBe(false);
+    }
+  });
+
   it("refuses OT on an absent day, duplicate labourers, lat without lng and bad OT hours", () => {
     const bad = [
       { entries: [{ partyId: PARTY, status: "A", otHours: 1 }] },

@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, lt, lte, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { DbOrTx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { DomainError } from '../errors.js';
@@ -53,6 +54,11 @@ export async function ledger(
     .where(and(...filters, lt(journalEntries.date, q.from)));
   const openingPaise = opening?.net ?? 0;
 
+  // Entry numbers belong to different series. Sorting PV, REV and WS alphabetically
+  // can put both payment and reversal before the wage posting in the running balance.
+  // PostgreSQL now() records transaction start, so a reversing transaction might have
+  // an earlier timestamp than the entry it later read. Keep the source first on a tie.
+  const original = alias(journalEntries, 'original_entry');
   const lines = await db
     .select({
       date: journalEntries.date,
@@ -63,8 +69,15 @@ export async function ledger(
     })
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+    .leftJoin(original, eq(journalEntries.reversalOf, original.id))
     .where(and(...filters, gte(journalEntries.date, q.from), lte(journalEntries.date, q.to)))
-    .orderBy(asc(journalEntries.date), asc(journalEntries.entryNo), asc(journalLines.id));
+    .orderBy(
+      asc(journalEntries.date),
+      asc(sql`greatest(${journalEntries.createdAt}, ${original.createdAt})`),
+      asc(sql`${journalEntries.reversalOf} is not null`),
+      asc(journalEntries.entryNo),
+      asc(journalLines.id),
+    );
 
   let balance = openingPaise;
   const rows = lines.map((l) => {

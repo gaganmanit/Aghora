@@ -25,9 +25,17 @@ export const otHoursSchema = z.union([z.number(), z.string()]).transform((value,
   return `${Number(m[1])}.${m[2] ?? 0}`;
 });
 
+/** Values shown when the operator first edited a row. Null means it was unmarked. */
+const attendanceObservationSchema = z.object({
+  status: z.enum(ATTENDANCE_STATUSES),
+  otHours: otHoursSchema,
+  taskId: z.string().uuid().nullable(),
+}).strict();
+
 export const attendanceEntrySchema = z
   .object({
     partyId: z.string().uuid(),
+    expected: attendanceObservationSchema.nullable().optional(),
     status: z.enum(ATTENDANCE_STATUSES),
     otHours: otHoursSchema.default("0.0"),
     /** The project task / BOQ activity the labourer worked on (labour cost by task). */
@@ -39,6 +47,7 @@ export const attendanceEntrySchema = z
 export const attendanceMarkSchema = z
   .object({
     entries: z.array(attendanceEntrySchema).min(1).max(500),
+    expectedOperatorId: z.string().uuid().optional(),
     lat: z.number().min(-90).max(90).optional(),
     lng: z.number().min(-180).max(180).optional(),
   })

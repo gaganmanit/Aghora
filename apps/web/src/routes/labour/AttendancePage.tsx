@@ -3,7 +3,9 @@ import { can } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
-import { api } from '../../api';
+import { AttendanceReview } from './AttendanceReview';
+import { asEntry, fromCell, matchesMark, useAttendanceDraft, type RowState } from './attendanceDraft';
+import { api, ApiError, fetchMe, getTokens } from '../../api';
 import { useMe } from '../../auth';
 import { CalendarDays, CheckCheck, ChevronLeft, ChevronRight, HardHat, ListChecks, Lock, MapPinOff, Minus, Plus, Users } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -21,13 +23,6 @@ const LAST_PROJECT_KEY = 'aghora.attendance.project';
 const MAX_OT = 12;
 const OT_STEP = 0.5;
 const GPS_TIMEOUT_MS = 5000;
-
-interface RowState {
-  status: AttendanceStatus;
-  ot: number;
-  /** The site task the day is booked to. */
-  taskId: string | null;
-}
 
 const STATUS_BUTTONS: { status: AttendanceStatus; word: string; label: string; on: string }[] = [
   { status: 'P', word: 'present', label: 'Present', on: 'bg-emerald-600 text-white shadow-sm ring-emerald-700' },
@@ -62,7 +57,6 @@ function currentPosition(): Promise<{ lat: number; lng: number } | undefined> {
 
 /** Daily attendance for a project: one big row per labourer, saved in one go. Never shows money. */
 export function AttendancePage() {
-  const qc = useQueryClient();
   const me = useMe().data;
   // Office roles without attendance.mark (the accountant) see the grid but cannot change it.
   const canMark = !!me && can(me.role, 'attendance.mark');
@@ -71,11 +65,42 @@ export function AttendancePage() {
   const projectRows = projects.data ?? [];
   const [chosen, setChosen] = useState(() => localStorage.getItem(LAST_PROJECT_KEY) ?? '');
   const [date, setDate] = useState(today);
-  const [edits, setEdits] = useState<Record<string, RowState>>({});
-  const [result, setResult] = useState<{ date: string; res: MarkResult } | null>(null);
-
   const projectId = projectRows.some((p) => p.id === chosen) ? chosen : (projectRows[0]?.id ?? '');
-  const dirty = Object.keys(edits).length > 0;
+  const draftKey = me && canMark && projectId ? `aghora.attendance.v1.${me.id}.${projectId}.${date}` : null;
+  const operatorId = me?.id;
+  return (
+    <AttendanceDay
+      key={draftKey ?? `view.${projectId}.${date}`}
+      {...{ projects, projectId, date, today, setChosen, setDate, draftKey, operatorId, canMark }}
+    />
+  );
+}
+
+function AttendanceDay({
+  projects,
+  projectId,
+  date,
+  today,
+  setChosen,
+  setDate,
+  draftKey,
+  operatorId,
+  canMark,
+}: {
+  projects: ReturnType<typeof useProjects>;
+  projectId: string;
+  date: string;
+  today: string;
+  setChosen: (projectId: string) => void;
+  setDate: (day: string) => void;
+  draftKey: string | null;
+  operatorId?: string;
+  canMark: boolean;
+}) {
+  const qc = useQueryClient();
+  const projectRows = projects.data ?? [];
+  const { edits, setEdits, dirty, leaveIfSure, restored, canRecover } = useAttendanceDraft(draftKey);
+  const [result, setResult] = useState<{ date: string; res: MarkResult } | null>(null);
 
   const labourers = useQuery({
     queryKey: ['parties', 'labour'],
@@ -86,6 +111,8 @@ export function AttendancePage() {
     queryKey: gridKey,
     queryFn: () => api<AttendanceGrid>(`/api/projects/${projectId}/attendance?from=${date}&to=${date}`),
     enabled: !!projectId,
+    networkMode: 'always',
+    retry: false,
   });
 
   const tasks = useQuery({
@@ -101,76 +128,111 @@ export function AttendancePage() {
   // A labourer who is already marked here stays listed even if made inactive since.
   const rows = [
     ...active,
-    ...(grid.data?.labourers ?? []).filter((l) => !active.some((p) => p.id === l.partyId)).map((l) => ({ id: l.partyId, name: l.name, trade: null as string | null })),
+    ...(grid.data?.labourers ?? [])
+      .filter((l) => !active.some((p) => p.id === l.partyId))
+      .map((l) => ({ id: l.partyId, name: l.name, trade: null as string | null })),
   ];
 
-  useBlocker({
-    shouldBlockFn: () => dirty && !window.confirm('You have unsaved attendance. Discard it?'),
-    enableBeforeUnload: dirty,
-  });
-
-  const stateOf = (id: string): RowState | undefined => {
-    if (edits[id]) return edits[id];
-    const s = saved.get(id);
-    return s ? { status: s.status, ot: Number(s.otHours), taskId: s.taskId ?? null } : undefined;
-  };
+  // Compare with the first mark the operator actually saw, even after a query refetch.
+  const currentMark = (id: string) => fromCell(saved.get(id));
   const isLocked = (id: string) => saved.get(id)?.locked === true;
-  const unlocked = rows.filter((r) => !isLocked(r.id));
+  const activeIds = new Set(active.map((r) => r.id));
+  const unavailable = !grid.isSuccess || !labourers.isSuccess;
+  const review = new Set(
+    Object.keys(edits).filter((id) => {
+      return isLocked(id) || !activeIds.has(id) || !matchesMark(edits[id]!.expected, currentMark(id));
+    }),
+  );
+  const stateOf = (id: string) => (review.has(id) ? currentMark(id) : (edits[id]?.mark ?? currentMark(id)));
+  const unlocked = rows.filter((r) => activeIds.has(r.id) && !isLocked(r.id) && !review.has(r.id));
+  const pending = unlocked.filter((r) => edits[r.id]);
+  const changes = pending.length;
+  const names = new Map(rows.map((r) => [r.id, r.name]));
+  const markedCount = rows.filter((r) => stateOf(r.id)).length;
+  const count = (st: AttendanceStatus) => rows.filter((r) => stateOf(r.id)?.status === st).length;
 
-  const edit = (id: string, next: RowState) => {
+  function stage(updates: [string, RowState][]) {
     setResult(null);
-    setEdits((e) => ({ ...e, [id]: next.status === 'A' ? { status: 'A', ot: 0, taskId: null } : next }));
-  };
-  const markAll = () => {
-    setResult(null);
-    setEdits((e) => ({ ...e, ...Object.fromEntries(unlocked.map((r) => [r.id, { status: 'P' as const, ot: stateOf(r.id)?.ot ?? 0, taskId: stateOf(r.id)?.taskId ?? null }])) }));
-  };
-  /** Books every present or half-day labourer (not locked) to one task. */
-  const bookAll = (taskId: string | null) => {
-    setResult(null);
-    const marked = unlocked.filter((r) => {
-      const s = stateOf(r.id);
-      return s && s.status !== 'A';
+    setEdits((previous) => {
+      const next = { ...previous };
+      for (const [id, mark] of updates) {
+        next[id] = { mark, expected: previous[id] ? previous[id].expected : currentMark(id) };
+      }
+      return next;
     });
-    setEdits((e) => ({ ...e, ...Object.fromEntries(marked.map((r) => [r.id, { ...stateOf(r.id)!, taskId }])) }));
-  };
-
-  /** Asks before throwing away unsaved marks. */
-  const leaveIfSure = () => !dirty || window.confirm('You have unsaved attendance. Discard it?');
+  }
+  const edit = (id: string, next: RowState) => stage([[id, next.status === 'A' ? { status: 'A', ot: 0, taskId: null } : next]]);
+  const markAll = () => stage(unlocked.map(({ id }) => [id, { status: 'P', ot: stateOf(id)?.ot ?? 0, taskId: stateOf(id)?.taskId ?? null }]));
+  const marked = unlocked.filter((r) => {
+    const s = stateOf(r.id);
+    return s && s.status !== 'A';
+  });
+  const bookAll = (taskId: string | null) => stage(marked.map(({ id }) => [id, { ...stateOf(id)!, taskId }]));
   const changeDate = (next: string) => {
-    if (next === date || !next || next > today || !leaveIfSure()) return;
-    setEdits({});
-    setResult(null);
-    setDate(next);
+    if (next && next !== date && next <= today && leaveIfSure()) setDate(next);
   };
   const changeProject = (id: string) => {
     if (id === projectId || !leaveIfSure()) return;
     localStorage.setItem(LAST_PROJECT_KEY, id);
-    setEdits({});
-    setResult(null);
     setChosen(id);
   };
 
   const save = useMutation({
-    mutationFn: async () => {
-      const entries = unlocked
-        .filter((r) => edits[r.id])
-        .map((r) => ({ partyId: r.id, status: edits[r.id]!.status, otHours: edits[r.id]!.ot.toFixed(1), taskId: edits[r.id]!.taskId }));
+    // A disconnected device must never queue a payroll change for silent submission.
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async (ids: string[]) => {
+      const entries = ids.map((partyId) => {
+        const { mark, expected } = edits[partyId]!;
+        return { partyId, ...asEntry(mark), expected: expected ? asEntry(expected) : null };
+      });
+      // GPS can outlast a sign-in change in another tab. A token refresh for this
+      // operator is fine, but never send these marks on behalf of another user.
+      const session = getTokens()?.accessToken;
       const pos = await currentPosition();
-      return api<MarkResult>(`/api/projects/${projectId}/attendance/${date}`, { method: 'PUT', body: { entries, ...pos } });
+      if (!operatorId || !session || (getTokens()?.accessToken !== session && (await fetchMe()).id !== operatorId)) {
+        throw new ApiError(409, 'SESSION_CHANGED', 'Your session changed. Reload attendance before saving.');
+      }
+      return api<MarkResult>(`/api/projects/${projectId}/attendance/${date}`, {
+        method: 'PUT',
+        body: { entries, expectedOperatorId: operatorId, ...pos },
+      });
     },
-    onSuccess: async (res) => {
-      setEdits({});
+    onSuccess: async (res, ids) => {
+      setEdits((previous) => {
+        const next = { ...previous };
+        for (const id of ids) delete next[id];
+        return next;
+      });
       setResult({ date, res });
       await qc.invalidateQueries({ queryKey: ['attendance', projectId] });
     },
-    // A rejected save may mean rows were locked meanwhile: refresh so they show as locked.
-    onError: () => qc.invalidateQueries({ queryKey: ['attendance', projectId] }),
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'SESSION_CHANGED') return;
+      return qc.invalidateQueries({ queryKey: ['attendance', projectId] });
+    },
   });
-  const names = new Map(rows.map((r) => [r.id, r.name]));
-  const markedCount = rows.filter((r) => stateOf(r.id)).length;
-  const count = (st: AttendanceStatus) => rows.filter((r) => stateOf(r.id)?.status === st).length;
-  const changes = Object.keys(edits).length;
+  useBlocker({
+    shouldBlockFn: () => save.isPending || !leaveIfSure(),
+    enableBeforeUnload: dirty,
+  });
+
+  const sessionChanged = save.error instanceof ApiError && save.error.code === 'SESSION_CHANGED';
+  function resolve(id: string, reapply: boolean) {
+    setEdits((previous) => {
+      const next = { ...previous };
+      if (reapply) next[id] = { mark: previous[id]!.mark, expected: currentMark(id) };
+      else delete next[id];
+      return next;
+    });
+    save.reset();
+    setResult(null);
+  }
+  const retry = () => {
+    if (projectId) void grid.refetch();
+    if (labourers.isError) void labourers.refetch();
+    if (projects.isError) void projects.refetch();
+  };
   const loadingRows = labourers.isPending || (!!projectId && grid.isPending);
 
   return (
@@ -181,7 +243,12 @@ export function AttendancePage() {
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-4">
           <label className="block">
             <span className="mb-1.5 block text-sm font-medium text-slate-700">Project</span>
-            <Select className="min-h-12 text-base font-medium md:min-h-10 md:text-[15px]" value={projectId} disabled={save.isPending} onChange={(e) => changeProject(e.target.value)}>
+            <Select
+              className="min-h-12 text-base font-medium md:min-h-10 md:text-[15px]"
+              value={projectId}
+              disabled={save.isPending}
+              onChange={(e) => changeProject(e.target.value)}
+            >
               {projectRows.map((p) => (
                 <option key={p.id} value={p.id}>
                   {projectLabel(p)}
@@ -191,12 +258,33 @@ export function AttendancePage() {
           </label>
           <div>
             <div className="flex items-end gap-2">
-              <IconButton icon={ChevronLeft} label="Previous day" variant="secondary" className="size-12 md:size-10" disabled={save.isPending} onClick={() => changeDate(shiftDays(date, -1))} />
+              <IconButton
+                icon={ChevronLeft}
+                label="Previous day"
+                variant="secondary"
+                className="size-12 md:size-10"
+                disabled={save.isPending}
+                onClick={() => changeDate(shiftDays(date, -1))}
+              />
               <label className="block min-w-0 flex-1 md:w-48 md:flex-none">
                 <span className="mb-1.5 block text-sm font-medium text-slate-700">Date</span>
-                <Input type="date" className="min-h-12 text-base tabular-nums md:min-h-10" value={date} max={today} disabled={save.isPending} onChange={(e) => changeDate(e.target.value)} />
+                <Input
+                  type="date"
+                  className="min-h-12 text-base tabular-nums md:min-h-10"
+                  value={date}
+                  max={today}
+                  disabled={save.isPending}
+                  onChange={(e) => changeDate(e.target.value)}
+                />
               </label>
-              <IconButton icon={ChevronRight} label="Next day" variant="secondary" className="size-12 md:size-10" disabled={save.isPending || date >= today} onClick={() => changeDate(shiftDays(date, 1))} />
+              <IconButton
+                icon={ChevronRight}
+                label="Next day"
+                variant="secondary"
+                className="size-12 md:size-10"
+                disabled={save.isPending || date >= today}
+                onClick={() => changeDate(shiftDays(date, 1))}
+              />
             </div>
           </div>
         </div>
@@ -206,7 +294,12 @@ export function AttendancePage() {
           {date === today ? (
             <span className="ml-1 rounded-full bg-blue-50 px-2 py-px text-micro font-semibold text-blue-700">Today</span>
           ) : (
-            <button type="button" className="ml-1 font-medium text-blue-700 hover:underline" disabled={save.isPending} onClick={() => changeDate(today)}>
+            <button
+              type="button"
+              className="ml-1 font-medium text-blue-700 hover:underline"
+              disabled={save.isPending}
+              onClick={() => changeDate(today)}
+            >
               Go to today
             </button>
           )}
@@ -214,14 +307,24 @@ export function AttendancePage() {
       </Card>
 
       <ErrorBanner error={projects.error ?? labourers.error ?? grid.error} />
-      {!projects.isPending && projectRows.length === 0 && (
-        <EmptyState bordered icon={HardHat} title="No project is assigned to you yet." description="Ask the office to add you to a project to mark its attendance." />
+      {(grid.isError || labourers.isError || projects.isError) && (
+        <Button variant="secondary" onClick={retry} disabled={grid.isFetching || labourers.isFetching || projects.isFetching}>
+          Retry attendance
+        </Button>
+      )}
+      {projects.isSuccess && projectRows.length === 0 && (
+        <EmptyState
+          bordered
+          icon={HardHat}
+          title="No project is assigned to you yet."
+          description="Ask the office to add you to a project to mark its attendance."
+        />
       )}
 
       {projectId && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="grid flex-1 grid-cols-4 gap-2 sm:flex sm:flex-none sm:gap-2" aria-label="Summary">
+            <div className="grid min-w-0 flex-1 grid-cols-4 gap-1 sm:flex sm:flex-none sm:gap-2" aria-label="Summary">
               <SummaryChip tone="green" label="Present" value={count('P')} />
               <SummaryChip tone="amber" label="Half day" value={count('H')} />
               <SummaryChip tone="red" label="Absent" value={count('A')} />
@@ -238,7 +341,7 @@ export function AttendancePage() {
                     wrapperClassName="sm:w-60"
                     className="min-h-11 md:min-h-10"
                     value=""
-                    disabled={save.isPending || grid.isPending || count('P') + count('H') === 0}
+                    disabled={sessionChanged || save.isPending || unavailable || marked.length === 0}
                     onChange={(e) => e.target.value && bookAll(e.target.value === '-' ? null : e.target.value)}
                   >
                     <option value="">Book everyone marked to…</option>
@@ -250,13 +353,81 @@ export function AttendancePage() {
                     <option value="-">No task</option>
                   </Select>
                 )}
-                <Button variant="secondary" icon={CheckCheck} className="w-full sm:w-auto" disabled={save.isPending || unlocked.length === 0 || grid.isPending} onClick={markAll}>
+                <Button
+                  variant="secondary"
+                  icon={CheckCheck}
+                  className="w-full sm:w-auto"
+                  disabled={sessionChanged || save.isPending || unlocked.length === 0 || unavailable}
+                  onClick={markAll}
+                >
                   Mark all present
                 </Button>
               </div>
             )}
           </div>
 
+          <ErrorBanner error={save.error} />
+          {restored && (
+            <Callout role="status" title="Unsaved attendance restored">
+              <p>Review these edits before saving.</p>
+              {pending.length > 0 && !unavailable && (
+                <ul className="mt-2 max-h-36 space-y-1 overflow-y-auto">
+                  {pending.map(({ id, name }) => {
+                    const mark = edits[id]!.mark;
+                    const text = STATUS_BUTTONS.find((item) => item.status === mark.status)!.label;
+                    return (
+                      <li key={id}>
+                        <button
+                          type="button"
+                          aria-label={`Review ${name}’s edit`}
+                          className="py-1 text-left font-medium underline [overflow-wrap:anywhere]"
+                          onClick={() => document.getElementById(`attendance-row-${id}`)?.scrollIntoView({ block: 'center' })}
+                        >
+                          {name} · {text} · OT {mark.ot.toFixed(1)} h{mark.taskId && ` · ${taskName.get(mark.taskId) ?? 'Task unavailable'}`}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <button
+                type="button"
+                className="mt-2 py-1 font-medium text-blue-800 underline"
+                disabled={save.isPending}
+                onClick={() => {
+                  if (leaveIfSure()) {
+                    setEdits({});
+                    setResult(null);
+                    save.reset();
+                  }
+                }}
+              >
+                Discard draft
+              </button>
+            </Callout>
+          )}
+          {dirty && !canRecover && (
+            <Callout tone="warning" role="alert">
+              Keep this page open until you save. This tab could not store your edits for recovery.
+            </Callout>
+          )}
+          <div id="attendance-reviews" className="space-y-3 empty:hidden">
+            {!unavailable &&
+              [...review].map((id) => (
+                <AttendanceReview
+                  key={id}
+                  name={names.get(id) ?? 'Unavailable worker'}
+                  saved={currentMark(id)}
+                  attempted={edits[id]!.mark}
+                  taskNames={taskName}
+                  locked={isLocked(id)}
+                  unavailable={!activeIds.has(id)}
+                  busy={save.isPending || sessionChanged}
+                  keep={() => resolve(id, false)}
+                  useEdit={() => resolve(id, true)}
+                />
+              ))}
+          </div>
           {labourers.data && rows.length === 0 && (
             <EmptyState bordered icon={Users} title="No active labourers." description="Add them under Masters → Parties → Labour." />
           )}
@@ -282,10 +453,12 @@ export function AttendancePage() {
                     const s = stateOf(r.id);
                     const locked = isLocked(r.id);
                     const outside = saved.get(r.id)?.outsideGeofence;
-                    const changed = !!edits[r.id];
+                    const changed = !!edits[r.id] && !review.has(r.id);
+                    const disabled = sessionChanged || save.isPending || unavailable || locked || review.has(r.id) || !activeIds.has(r.id);
                     return (
                       <li
                         key={r.id}
+                        id={`attendance-row-${r.id}`}
                         className={cn(
                           'relative flex flex-col gap-3 px-4 py-3.5 md:flex-row md:items-center md:gap-5 md:px-5',
                           locked && 'bg-slate-50/80',
@@ -317,11 +490,13 @@ export function AttendancePage() {
                         {!canMark ? (
                           <p className="pl-[3.25rem] text-sm text-slate-700 md:pl-0">
                             <span aria-label={`${r.name} attendance`} className={cn('font-medium', !s && 'text-slate-400')}>
-                              {s ? `${STATUS_BUTTONS.find((b) => b.status === s.status)!.word}${s.ot > 0 ? `, OT ${s.ot.toFixed(1)} h` : ''}${s.taskId ? ` · ${taskName.get(s.taskId) ?? 'task'}` : ''}` : 'Not marked'}
+                              {s
+                                ? `${STATUS_BUTTONS.find((b) => b.status === s.status)!.word}${s.ot > 0 ? `, OT ${s.ot.toFixed(1)} h` : ''}${s.taskId ? ` · ${taskName.get(s.taskId) ?? 'task'}` : ''}`
+                                : 'Not marked'}
                             </span>
                           </p>
                         ) : (
-                          <div className="flex items-center gap-3">
+                          <div className="flex flex-col gap-2 min-[420px]:flex-row min-[420px]:items-center md:gap-3">
                             <div role="group" aria-label={`${r.name} attendance`} className="grid flex-1 grid-cols-3 gap-1.5 md:flex-none">
                               {STATUS_BUTTONS.map((b) => (
                                 <button
@@ -329,7 +504,7 @@ export function AttendancePage() {
                                   type="button"
                                   aria-label={`${r.name} ${b.word}`}
                                   aria-pressed={s?.status === b.status}
-                                  disabled={save.isPending || locked || grid.isPending}
+                                  disabled={disabled}
                                   onClick={() => edit(r.id, { status: b.status, ot: s?.ot ?? 0, taskId: s?.taskId ?? null })}
                                   className={cn(
                                     'flex h-12 min-w-14 flex-col items-center justify-center rounded-lg ring-1 ring-inset transition-colors disabled:opacity-50 md:h-11 md:w-16',
@@ -344,19 +519,22 @@ export function AttendancePage() {
                             <div
                               role="group"
                               aria-label={`${r.name} overtime`}
-                              className="flex shrink-0 items-center rounded-lg bg-white ring-1 ring-slate-300 ring-inset"
+                              className="flex shrink-0 items-center justify-between rounded-lg bg-white ring-1 ring-slate-300 ring-inset"
                             >
                               <button
                                 type="button"
                                 aria-label={`${r.name} less overtime`}
-                                disabled={save.isPending || locked || grid.isPending || !s || s.status === 'A' || s.ot <= 0}
+                                disabled={disabled || !s || s.status === 'A' || s.ot <= 0}
                                 onClick={() => edit(r.id, { ...s!, ot: Math.max(0, s!.ot - OT_STEP) })}
                                 className="flex size-12 items-center justify-center rounded-l-lg text-slate-600 hover:bg-slate-50 disabled:text-slate-300 md:size-11"
                               >
                                 <Minus className="size-4" aria-hidden="true" />
                               </button>
                               <span
-                                className={cn('min-w-14 text-center text-sm font-medium tabular-nums', (s?.ot ?? 0) > 0 ? 'text-blue-700' : 'text-slate-500')}
+                                className={cn(
+                                  'min-w-14 text-center text-sm font-medium tabular-nums',
+                                  (s?.ot ?? 0) > 0 ? 'text-blue-700' : 'text-slate-500',
+                                )}
                                 aria-label={`${r.name} overtime hours`}
                               >
                                 OT {(s?.ot ?? 0).toFixed(1)} h
@@ -364,7 +542,7 @@ export function AttendancePage() {
                               <button
                                 type="button"
                                 aria-label={`${r.name} more overtime`}
-                                disabled={save.isPending || locked || grid.isPending || !s || s.status === 'A' || s.ot >= MAX_OT}
+                                disabled={disabled || !s || s.status === 'A' || s.ot >= MAX_OT}
                                 onClick={() => edit(r.id, { ...s!, ot: Math.min(MAX_OT, s!.ot + OT_STEP) })}
                                 className="flex size-12 items-center justify-center rounded-r-lg text-slate-600 hover:bg-slate-50 disabled:text-slate-300 md:size-11"
                               >
@@ -373,21 +551,26 @@ export function AttendancePage() {
                             </div>
                           </div>
                         )}
-                        {canMark && activeTasks.length > 0 && s && s.status !== 'A' && (
+                        {canMark && s && s.status !== 'A' && (activeTasks.length > 0 || !!s.taskId) && (
                           <Select
                             aria-label={`${r.name} task`}
                             wrapperClassName="md:w-52 md:shrink-0"
                             className={cn('min-h-11 md:min-h-10', !s.taskId && 'text-slate-500')}
-                            disabled={save.isPending || locked || grid.isPending}
+                            disabled={disabled}
                             value={s.taskId ?? ''}
                             onChange={(e) => edit(r.id, { ...s, taskId: e.target.value || null })}
                           >
                             <option value="">No task</option>
+                            {s.taskId && !taskName.has(s.taskId) && (
+                              <option value={s.taskId} disabled>
+                                {tasks.isPending ? 'Loading task…' : 'Task unavailable'}
+                              </option>
+                            )}
                             {(tasks.data ?? [])
                               .filter((t) => t.active || t.id === s.taskId)
                               .map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.name}
+                                <option key={t.id} value={t.id} disabled={!t.active}>
+                                  {t.active ? t.name : t.name + ' (closed)'}
                                 </option>
                               ))}
                           </Select>
@@ -411,7 +594,9 @@ export function AttendancePage() {
             <Callout tone="success" role="status" title={`Attendance saved for ${formatDate(result.date)}.`}>
               {result.res.outsideGeofence.length > 0 && (
                 <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-amber-950">
-                  <p className="font-medium">Marked from outside the site{result.res.distanceM !== null ? ` (${result.res.distanceM} m away)` : ''}:</p>
+                  <p className="font-medium">
+                    Marked from outside the site{result.res.distanceM !== null ? ` (${result.res.distanceM} m away)` : ''}:
+                  </p>
                   <ul className="mt-1 list-disc pl-5">
                     {result.res.outsideGeofence.map((id) => (
                       <li key={id}>{names.get(id) ?? 'Labourer'}</li>
@@ -421,10 +606,18 @@ export function AttendancePage() {
               )}
             </Callout>
           )}
-          <ErrorBanner error={save.error} />
 
           {canMark && (
-            <StickyBar>
+            <StickyBar className="max-[360px]:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]">
+              {!unavailable && review.size > 0 && (
+                <button
+                  type="button"
+                  className="mb-2 text-sm font-medium text-amber-900 underline"
+                  onClick={() => document.getElementById('attendance-reviews')?.scrollIntoView({ block: 'center' })}
+                >
+                  Review {review.size} unsaved {review.size === 1 ? 'mark' : 'marks'}
+                </button>
+              )}
               <div className="flex items-center gap-3">
                 <p className="hidden min-w-0 flex-1 text-sm text-slate-500 sm:block">
                   {changes > 0 ? (
@@ -435,8 +628,14 @@ export function AttendancePage() {
                     `${markedCount} of ${rows.length} marked`
                   )}
                 </p>
-                <Button size="lg" className="w-full sm:w-auto" disabled={!dirty || save.isPending} loading={save.isPending} onClick={() => save.mutate()}>
-                  {save.isPending ? 'Saving…' : dirty ? `Save attendance (${changes})` : 'Save attendance'}
+                <Button
+                  size="lg"
+                  className="w-full sm:w-auto"
+                  disabled={!changes || unavailable || save.isPending || sessionChanged}
+                  loading={save.isPending}
+                  onClick={() => save.mutate(pending.map((r) => r.id))}
+                >
+                  {save.isPending ? 'Saving…' : changes ? `Save attendance (${changes})` : 'Save attendance'}
                 </Button>
               </div>
             </StickyBar>

@@ -1,4 +1,4 @@
-import { and, asc, between, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, between, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { ATTENDANCE_BACKDATE_DAYS, distanceMetres, type AttendanceMark, type AttendanceStatus } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
@@ -91,6 +91,9 @@ export async function markAttendance(
   user: AuthUser,
   audit: AuditInfo = {},
 ): Promise<MarkResult> {
+  if (input.expectedOperatorId !== undefined && input.expectedOperatorId !== user.id) {
+    throw new DomainError('SESSION_CHANGED', 409, 'Your session changed. Reload attendance before saving.');
+  }
   const [project] = await tx
     .select({ lat: projects.geofenceLat, lng: projects.geofenceLng, radiusM: projects.geofenceRadiusM })
     .from(projects)
@@ -115,6 +118,27 @@ export async function markAttendance(
     }
     if (row.wageSheetId) throw attendanceLocked(name);
   }
+
+  const changed = () => new DomainError('ATTENDANCE_CHANGED', 409, 'Attendance changed while you were editing. Review the saved marks before retrying');
+  const byParty = new Map(existing.map(row => [row.partyId, row]));
+  for (const entry of input.entries) {
+    if (entry.expected === undefined) continue;
+    const row = byParty.get(entry.partyId);
+    if (entry.expected === null) {
+      if (row) throw changed();
+    } else if (!row || row.status !== entry.expected.status || Number(row.otHours) !== Number(entry.expected.otHours)
+      || row.taskId !== entry.expected.taskId) throw changed();
+  }
+
+  // A concurrently inserted row is invisible to the SELECT above. Keep the same observed
+  // values in the upsert condition so that an insert conflict cannot overwrite that row.
+  const observedMatch = or(...input.entries.map(entry => {
+    if (entry.expected === null) return sql`false`;
+    if (entry.expected === undefined) return eq(attendance.partyId, entry.partyId);
+    return and(eq(attendance.partyId, entry.partyId), eq(attendance.status, entry.expected.status),
+      eq(attendance.otHours, entry.expected.otHours),
+      entry.expected.taskId === null ? isNull(attendance.taskId) : eq(attendance.taskId, entry.expected.taskId));
+  }));
 
   const hasFence = project.lat !== null && project.lng !== null && project.radiusM !== null;
   const hasPosition = input.lat !== undefined && input.lng !== undefined;
@@ -154,10 +178,20 @@ export async function markAttendance(
         markedBy: sql`excluded.marked_by`,
         markedAt: sql`excluded.marked_at`,
       },
-      setWhere: sql`${attendance.projectId} = excluded.project_id and ${attendance.wageSheetId} is null`,
+      setWhere: and(sql`${attendance.projectId} = excluded.project_id and ${attendance.wageSheetId} is null`, observedMatch),
     })
     .returning({ id: attendance.id });
   if (saved.length !== values.length) {
+    // Report a competing project's mark or payroll lock before a stale observation.
+    const raced = await tx.select().from(attendance)
+      .where(and(eq(attendance.date, date), inArray(attendance.partyId, partyIds)))
+      .orderBy(asc(attendance.partyId)).for('update');
+    for (const row of raced) {
+      if (row.projectId !== projectId) throw new DomainError('ATTENDANCE_CONFLICT', 409,
+        `${names.get(row.partyId)!} is already marked on another project for ${date}`);
+      if (row.wageSheetId) throw attendanceLocked(names.get(row.partyId)!);
+    }
+    if (input.entries.some(entry => entry.expected !== undefined)) throw changed();
     throw new DomainError('ATTENDANCE_CONFLICT', 409, 'Attendance for this day was changed meanwhile; reload and try again');
   }
 
