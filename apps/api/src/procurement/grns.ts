@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  dateSchema,
   fyOf,
   GOODS_RECEIVED_NOT_BILLED_ACCOUNT,
   GRN_PREFIX,
@@ -19,7 +20,7 @@ import {
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
-import { postEntry, type Actor } from '../accounting/posting.js';
+import { postEntry, reverseEntry, type Actor } from '../accounting/posting.js';
 import {
   assertCanRead,
   attachmentsOf,
@@ -41,7 +42,8 @@ import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, qtyOut, type AuditInfo } from './common.js';
 import { lockStock } from './stock.js';
-import { receiptStatusOf } from './purchase-orders.js';
+import { billedByLine, receiptStatusOf } from './purchase-orders.js';
+import { reverseMovements } from '../inventory/common.js';
 
 const DOC_TYPE = 'grn';
 const idParams = z.object({ id: z.string().uuid() });
@@ -50,6 +52,8 @@ const listQuery = z.object({
   projectId: z.string().uuid().optional(),
   purchaseOrderId: z.string().uuid().optional(),
 });
+
+const cancelBody = z.object({ reason: z.string().trim().min(1, 'Give a reason').max(500), date: dateSchema.optional() }).strict();
 
 const notOpen = () => new DomainError('PO_NOT_OPEN', 409, 'Goods can be received only against an issued order that is still open');
 
@@ -358,6 +362,48 @@ export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: Audit
   });
 }
 
+/**
+ * Undoes a posted GRN (the owner, through the workflow's cancel, with a reason): refused while
+ * live bills on the order have billed more of a line than would remain received
+ * (GRN_BILLED: cancel or correct the bill first) or once the goods have been issued or moved
+ * (STOCK_ALREADY_USED); otherwise the ST entry is reversed, the stock-in is written back
+ * negated, and the order's received and rejected quantities and receiving state are rolled
+ * back (a short-closed order stays closed). The GRN keeps its number.
+ */
+async function cancelGrn(tx: Tx, id: string, actor: Actor, reason: string, date: string) {
+  const [g] = await tx.select().from(grns).where(eq(grns.id, id));
+  if (!g) throw docNotFound();
+  const [po] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, g.purchaseOrderId)).for('update');
+  const poLines = await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po!.id)).for('update');
+  const lines = await tx.select().from(grnLines).where(eq(grnLines.grnId, id));
+  const billed = await billedByLine(tx, lines.map((l) => l.poLineId));
+  const back = new Map<string, { received: bigint; rejected: bigint }>();
+  for (const l of lines) {
+    const pl = poLines.find((p) => p.id === l.poLineId)!;
+    const received = qtyToMilli(pl.receivedQty) - (qtyToMilli(l.receivedQty) - qtyToMilli(l.rejectedQty));
+    const rejected = qtyToMilli(pl.rejectedQty) - qtyToMilli(l.rejectedQty);
+    const billedQty = qtyToMilli(billed.get(pl.id) ?? '0');
+    if (billedQty > received) {
+      throw new DomainError(
+        'GRN_BILLED',
+        409,
+        `${pl.description}: ${trimQty(milliToQty(billedQty))} ${pl.unit} is already billed on this order, more than would remain received (${trimQty(milliToQty(received))}). Cancel or correct the bill first.`,
+      );
+    }
+    back.set(pl.id, { received, rejected });
+  }
+  let reversalId: string | null = null;
+  if (g.journalEntryId) reversalId = (await reverseEntry(tx, g.journalEntryId, { date, reason: `${g.docNo} cancelled: ${reason}` }, actor)).entryId;
+  await reverseMovements(tx, 'grn', id, date, actor, reversalId);
+  for (const [lineId, q] of back) {
+    await tx.update(purchaseOrderLines).set({ receivedQty: milliToQty(q.received), rejectedQty: milliToQty(q.rejected) }).where(eq(purchaseOrderLines.id, lineId));
+  }
+  if (po!.receiptStatus !== 'short_closed') {
+    const receiptStatus = receiptStatusOf(poLines.map((l) => ({ qty: l.qty, receivedQty: back.has(l.id) ? milliToQty(back.get(l.id)!.received) : l.receivedQty })));
+    await tx.update(purchaseOrders).set({ receiptStatus, updatedAt: new Date() }).where(eq(purchaseOrders.id, po!.id));
+  }
+}
+
 type GrnDoc = WorkflowDoc;
 const docColumns = { id: grns.id, status: grns.status, date: grns.grnDate, projectId: grns.projectId, createdBy: grns.createdBy, journalEntryId: grns.journalEntryId };
 
@@ -373,6 +419,9 @@ registerDocType<GrnDoc>(DOC_TYPE, {
   },
   async post() {
     throw new Error('GRNs are posted by submitGrn');
+  },
+  async cancel(tx, doc, actor, reason, date) {
+    await cancelGrn(tx, doc.id, actor, reason, date);
   },
   canRead: () => true,
   async listByStatus() {
@@ -425,6 +474,15 @@ export async function grnRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const { audit } = actorAndAudit(req);
     await app.db.transaction((tx) => submitGrn(tx, id, req.user, audit));
+    return view(req.user, await getGrn(app.db, id));
+  });
+
+  /** The owner undoes a posted delivery entered wrongly; body { reason, date? } (date of the reversal, default today). */
+  app.post('/api/grns/:id/cancel', { preHandler: [app.authenticate, requirePermission('grn.create')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = cancelBody.parse(req.body ?? {});
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => transition(tx, DOC_TYPE, id, 'cancel', actor, body.reason, { date: body.date, audit }));
     return view(req.user, await getGrn(app.db, id));
   });
 

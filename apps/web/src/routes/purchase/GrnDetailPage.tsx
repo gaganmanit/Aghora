@@ -1,11 +1,12 @@
 import { can, formatINR } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarDays, FileText, FolderKanban, IndianRupee, PackageCheck, ShoppingCart, Trash2, Truck, UserRound } from 'lucide-react';
+import { CalendarDays, CircleSlash, FileText, FolderKanban, IndianRupee, PackageCheck, ShoppingCart, Trash2, Truck, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, FileCapture } from '../../components/Attachments';
+import { CommentDialog } from '../../components/CommentDialog';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -13,7 +14,7 @@ import { BackLink, Button, Card, ConfirmDialog, DataTable, DetailList, DocPageSk
 import { grnStatus } from './GrnsPage';
 import { DELIVERIES_PATH, GRN_LISTS_KEY, grnKey, PO_LISTS_KEY, poKey, qtyUnit, type GrnDetail, type GrnLine } from './types';
 
-const GRN_STEPS = { submit: 'Received and posted', discard: 'Discarded' };
+const GRN_STEPS = { submit: 'Received and posted', discard: 'Discarded', cancel: 'Cancelled' };
 
 /** One delivery at site: what came against which order, what was refused and why, photos, history. */
 export function GrnDetailPage({ id }: { id: string }) {
@@ -29,7 +30,10 @@ function GrnView({ g }: { g: GrnDetail }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [discarding, setDiscarding] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const isDraft = g.status === 'draft';
+  // The owner undoes a posted delivery entered wrongly (the API refuses once it is billed or used).
+  const mayCancel = g.status === 'posted' && me.role === 'owner';
   const mayAct = isDraft && (g.createdBy === me.id || can(me.role, 'grn.create'));
   const hasMoney = g.acceptedValuePaise !== undefined;
   const fileInputId = `grn-file-${g.id}`;
@@ -50,6 +54,16 @@ function GrnView({ g }: { g: GrnDetail }) {
       await refresh();
       toast.success('Draft discarded');
       void navigate({ to: DELIVERIES_PATH });
+    },
+  });
+
+  const cancel = useMutation({
+    mutationFn: (reason: string) => api<GrnDetail>(`/api/grns/${g.id}/cancel`, { method: 'POST', body: { reason } }),
+    onSuccess: async (saved) => {
+      qc.setQueryData(grnKey(g.id), saved);
+      await refresh();
+      setCancelling(false);
+      toast.success(`Delivery ${saved.docNo ?? ''} cancelled`);
     },
   });
 
@@ -112,6 +126,10 @@ function GrnView({ g }: { g: GrnDetail }) {
                 Record delivery
               </Button>
             </>
+          ) : mayCancel ? (
+            <Button variant="danger-soft" icon={CircleSlash} onClick={() => setCancelling(true)}>
+              Cancel delivery
+            </Button>
           ) : undefined
         }
       />
@@ -189,6 +207,20 @@ function GrnView({ g }: { g: GrnDetail }) {
           <DocHistory title="History" history={g.history} created={{ at: g.createdAt, by: g.createdByName }} stepLabels={GRN_STEPS} statusOf={grnStatus} />
         </div>
       </div>
+      {cancelling && (
+        <CommentDialog
+          title="Cancel this delivery?"
+          description="The goods leave site stock, the order shows them as not received, and the stock entry is reversed. Not possible once the goods are billed or used."
+          label="Reason"
+          confirmLabel="Cancel delivery"
+          required
+          pending={cancel.isPending}
+          onClose={() => setCancelling(false)}
+          onConfirm={(reason) => cancel.mutate(reason)}
+        >
+          <ErrorBanner error={cancel.error} />
+        </CommentDialog>
+      )}
       {discarding && (
         <ConfirmDialog
           title="Discard this draft?"

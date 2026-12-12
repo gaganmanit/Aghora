@@ -368,7 +368,17 @@ function checkJvApproval(role: Role, action: Action, c: TransitionContext): Tran
   return checkTransition(role, action, { ...c, isCreator: false, creatorRole: "accountant" });
 }
 
-/** GRNs and vendor verifications are recorded by their own routes; the workflow only discards their drafts. */
+/**
+ * GRNs are recorded by their own route; the workflow discards a draft (its creator or the owner)
+ * and the owner cancels a posted one (the delivery is undone: stock, PO progress and the entry).
+ */
+function checkGrnTransition(role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  if (action !== "cancel") return checkDraftOnly(role, action, c);
+  if (c.status !== "posted") return deny("INVALID_TRANSITION");
+  return role === "owner" ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
+}
+
+/** Vendor verifications and the like are recorded by their own routes; the workflow only discards their drafts. */
 function checkDraftOnly(role: Role, action: Action, c: TransitionContext): TransitionCheck {
   if (action !== "discard" || c.status !== "draft") return deny("INVALID_TRANSITION");
   return c.isCreator || role === "owner" ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
@@ -430,6 +440,7 @@ export function checkDocTransition(docType: DocType, role: Role, action: Action,
     case "jv_approval":
       return checkJvApproval(role, action, c);
     case "grn":
+      return checkGrnTransition(role, action, c);
     case "vendor_verification":
     case "asset_verification":
     case "channel_partner":

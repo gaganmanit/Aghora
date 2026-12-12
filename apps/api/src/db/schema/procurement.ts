@@ -274,7 +274,8 @@ export const grns = pgTable(
   },
   (t) => [
     check('grns_status_check', sql`${t.status} in ('draft', 'posted', 'cancelled')`),
-    check('grns_posted_check', sql`(${t.status} = 'posted') = (${t.docNo} is not null)`),
+    // A posted GRN keeps its number when the owner cancels it; a discarded draft never had one.
+    check('grns_posted_check', sql`(${t.status} <> 'posted' or ${t.docNo} is not null) and (${t.status} <> 'draft' or ${t.docNo} is null)`),
     index('grns_po_idx').on(t.purchaseOrderId),
     index('grns_project_idx').on(t.projectId),
   ],

@@ -628,3 +628,65 @@ describe('dashboard procurement figures', () => {
     expect(after.lowStock).toEqual(expect.arrayContaining([expect.objectContaining({ itemId: cement, projectCode: 'P-1', reorderLevel: '100000.000' })]));
   });
 });
+
+describe('cancelling a posted GRN', () => {
+  it('the owner undoes a wrong delivery: stock, PO progress and the ST entry; refused while billed or used', async () => {
+    const bricks = await newItem(w.owner, { code: 'BRK-GRN', name: 'Fly-ash brick', category: 'material', uom: 'nos', gstBps: 500 });
+    await map(vendorId, bricks, 800, 500);
+    const po = await issuedPo([{ itemId: bricks, qty: '10000', ratePaise: 800, gstBps: 500 }], { projectId: w.otherProjectId });
+    // 9,000 keyed in for a load of 900.
+    ok(await receive(po, [['9000']], w.manager, '2026-12-06'));
+    const [grn] = (await w.db.execute<{ id: string; doc_no: string; journal_entry_id: string }>(sql`select id, doc_no, journal_entry_id from grns where purchase_order_id = ${po.id}`)).rows;
+
+    expect(code(await call(w.app, w.manager, 'POST', `/api/grns/${grn!.id}/cancel`, { reason: 'Typo' }))).toBe('FORBIDDEN');
+
+    // A draft bill for 9,000 depends on the quantity.
+    const a2170 = (await w.db.select({ id: accounts.id }).from(accounts).where(eq(accounts.systemKey, '2170')))[0]!.id;
+    const bill = ok(
+      await call(w.app, w.accountant, 'POST', '/api/purchase-bills', {
+        partyId: vendorId, billNo: 'SCT/BRK-1', billDate: '2026-12-07', projectId: w.otherProjectId, placeOfSupply: '23', purchaseOrderId: po.id,
+        lines: [{ description: 'Fly-ash brick', accountId: a2170, qty: '9000', unit: 'nos', ratePaise: 800, gstBps: 500, poLineId: po.lines[0]!.id }],
+      }),
+      201,
+    );
+    expect(code(await call(w.app, w.owner, 'POST', `/api/grns/${grn!.id}/cancel`, { reason: 'Typo' }))).toBe('GRN_BILLED');
+    ok(await call(w.app, w.accountant, 'POST', `/api/purchase-bills/${bill.id}/discard`, {}));
+
+    // Bricks issued since cannot be taken back.
+    ok(await call(w.app, w.manager, 'POST', '/api/stock/issues', { projectId: w.otherProjectId, itemId: bricks, date: '2026-12-07', qty: '8500' }), 201);
+    expect(code(await call(w.app, w.owner, 'POST', `/api/grns/${grn!.id}/cancel`, { reason: 'Typo' }))).toBe('STOCK_ALREADY_USED');
+    // Nothing changed on the refused attempts.
+    expect(ok(await call(w.app, w.accountant, 'GET', `/api/grns/${grn!.id}`)).status).toBe('posted');
+  });
+
+  it('reverses stock, the order and the entry once nothing depends on the delivery', async () => {
+    const tiles = await newItem(w.owner, { code: 'TIL-GRN', name: 'Vitrified tile', category: 'material', uom: 'box', gstBps: 1800 });
+    await map(vendorId, tiles, 90000, 1800);
+    const po = await issuedPo([{ itemId: tiles, qty: '50', ratePaise: 90000, gstBps: 1800 }], { projectId: w.otherProjectId });
+    ok(await receive(po, [['5']], w.manager, '2026-12-06'));
+    ok(await receive(po, [['50', '5', 'Broken']], w.manager, '2026-12-06')); // 45 accepted: should have been 4.5 boxes
+    const grns = (await w.db.execute<{ id: string; doc_no: string; journal_entry_id: string }>(sql`select id, doc_no, journal_entry_id from grns where purchase_order_id = ${po.id} order by doc_no`)).rows;
+    const wrong = grns[1]!;
+    expect(ok(await call(w.app, w.accountant, 'GET', `/api/purchase-orders/${po.id}`)).receiptStatus).toBe('received');
+
+    expect(code(await call(w.app, w.owner, 'POST', `/api/grns/${wrong.id}/cancel`, {}))).toBe('VALIDATION');
+    const cancelled = ok(await call(w.app, w.owner, 'POST', `/api/grns/${wrong.id}/cancel`, { reason: 'Quantity keyed wrongly', date: '2026-12-08' }));
+    expect(cancelled).toMatchObject({ status: 'cancelled', docNo: wrong.doc_no });
+    expect(code(await call(w.app, w.owner, 'POST', `/api/grns/${wrong.id}/cancel`, { reason: 'Again' }))).toBe('INVALID_TRANSITION');
+
+    const after = ok(await call(w.app, w.accountant, 'GET', `/api/purchase-orders/${po.id}`));
+    expect(after.receiptStatus).toBe('partial');
+    expect(after.lines[0]).toMatchObject({ receivedQty: '5.000', rejectedQty: '0.000' });
+    const stock = ok(await call(w.app, w.accountant, 'GET', `/api/stock/balances?projectId=${w.otherProjectId}`)).find((r: { itemId: string }) => r.itemId === tiles);
+    expect(stock).toMatchObject({ qty: '5.000', valuePaise: 5 * 90000 });
+
+    const [rev] = await w.db.select().from(journalEntries).where(eq(journalEntries.reversalOf, wrong.journal_entry_id));
+    expect(rev!.date).toBe('2026-12-08');
+    expect(await entryLines(w.db, rev!.id)).toEqual([
+      { code: '1195', debit: 0, credit: 45 * 90000, partyId: null, projectId: w.otherProjectId },
+      { code: '2170', debit: 45 * 90000, credit: 0, partyId: vendorId, projectId: w.otherProjectId },
+    ]);
+    // The right quantity can now be received again.
+    ok(await receive(po, [['4.5']], w.manager, '2026-12-08'));
+  });
+});

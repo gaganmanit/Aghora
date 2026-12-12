@@ -13,7 +13,7 @@ import type { BillMatch } from '../bills/types';
 import { GrnForm } from './GrnForm';
 import { IndentForm } from './IndentForm';
 import { PoForm, preferredVendor } from './PoForm';
-import type { IndentDetail, Item, PoDetail, PoSummary, VendorItem, VendorRow } from './types';
+import type { GrnDetail, IndentDetail, Item, PoDetail, PoSummary, VendorItem, VendorRow } from './types';
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -242,6 +242,44 @@ describe('Purchase order form', () => {
     renderApp(`/purchase-orders/new?indentId=${indent.id}`);
     expect(await screen.findByText('Indent IND/26-27/00004 is not approved yet')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull();
+  });
+});
+
+describe('Delivery detail', () => {
+  function postedGrn(): GrnDetail {
+    return {
+      id: newId(), docNo: 'GRN/26-27/00009', purchaseOrderId: newId(), poNo: 'PO/26-27/00003', projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name,
+      vendorId: PARTIES.vendor.id, vendorName: 'Shree Cement', grnDate: '2026-12-06', challanNo: 'CH-9', vehicleNo: null, acceptedValuePaise: 3420000, status: 'posted',
+      createdBy: newId(), createdAt: NOW, notes: null, journalEntryId: newId(), postedAt: NOW, updatedAt: NOW, attachments: [], history: [],
+      lines: [{ lineNo: 1, poLineId: newId(), itemId: CEMENT.id, itemCode: CEMENT.code, description: 'Cement OPC 53', unit: 'bag', orderedQty: '100', previouslyAcceptedQty: '0', receivedQty: '90', rejectedQty: '0', rejectReason: null, acceptedQty: '90', ratePaise: 38000, valuePaise: 3420000 }],
+    };
+  }
+
+  it('lets the owner cancel a posted delivery with a reason', async () => {
+    const g = postedGrn();
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('owner'))),
+      http.get(`/api/grns/${g.id}`, () => HttpResponse.json(g)),
+      http.post(`/api/grns/${g.id}/cancel`, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...g, status: 'cancelled' });
+      }),
+    );
+    renderApp(`/deliveries/${g.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel delivery' }));
+    await userEvent.type(screen.getByLabelText('Reason'), '90 keyed for 9');
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel delivery' }));
+    await waitFor(() => expect(body).toEqual({ reason: '90 keyed for 9' }));
+  });
+
+  it('offers no cancel to a manager', async () => {
+    const g = postedGrn();
+    server.use(http.get('/api/me', () => HttpResponse.json(user('manager'))), http.get(`/api/grns/${g.id}`, () => HttpResponse.json(g)));
+    renderApp(`/deliveries/${g.id}`);
+    expect(await screen.findByText('Delivery GRN/26-27/00009')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel delivery' })).toBeNull();
   });
 });
 

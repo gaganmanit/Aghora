@@ -83,9 +83,10 @@ export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
   beforeApprove?(tx: Tx, doc: D, comment: string | null, actor: Actor): Promise<void>;
   /**
    * Undoes an approved document on cancel, instead of reversing its journal entry (documents
-   * that never posted one, e.g. a purchase order). Throw a DomainError to refuse.
+   * that never posted one, e.g. a purchase order). Throw a DomainError to refuse. `date` is
+   * the cancel date asked for (default today, IST).
    */
-  cancel?(tx: Tx, doc: D, actor: Actor, reason: string): Promise<void>;
+  cancel?(tx: Tx, doc: D, actor: Actor, reason: string, date: string): Promise<void>;
   /** Extra checks before submit (shape, required attachments); throw a DomainError to refuse. */
   beforeSubmit?(tx: Tx, doc: D): Promise<void>;
   /**
@@ -291,7 +292,7 @@ export async function transition(
     case 'cancel': {
       if (def.cancel) {
         if (!note) throw new DomainError('REASON_REQUIRED', 422, 'Give a reason for cancelling');
-        await def.cancel(tx, doc, actor, note);
+        await def.cancel(tx, doc, actor, note, options.date ?? todayIst());
         break;
       }
       if (!doc.journalEntryId) throw new Error(`Posted ${type} ${doc.id} has no journal entry`);
