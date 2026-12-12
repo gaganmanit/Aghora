@@ -2,17 +2,18 @@ import { amountInWords, formatINR, poAmounts, type DocTotals } from '@aghora/sha
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Plus, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { Button, Callout, Card, Field, formatDate, IconButton, Input, LoadingState, Select, StickyBar, Textarea, TotalsPanel, type TotalsRow } from '../../components/ui';
 import { bpsLabel, docSettings, projectLabel, useProjects, useSettings } from '../../masterData';
+import { refreshProcurement } from './refresh';
 import { stateLabel } from '../../states';
 import { shiftDays, todayIst } from '../../workflow';
 import type { Project } from '../masters/types';
-import { cleanQty, useItems, useVendorItems, useVendors, VerificationBadge } from './parts';
-import { indentKey, PO_LISTS_KEY, poKey, type IndentDetail, type Item, type PoDetail, type VendorItem, type VendorRow } from './types';
+import { remainingQuantity, useItems, useVendorItems, useVendors, VerificationBadge } from './parts';
+import { fmtQty, indentKey, poKey, type IndentDetail, type Item, type PoDetail, type VendorItem, type VendorRow } from './types';
 
 interface LineValues {
   key: number;
@@ -67,34 +68,56 @@ export function PoForm({ po, indentId, onSaved, onCancel }: { po?: PoDetail; ind
   const rates = useVendorItems();
   const projects = useProjects();
   const settings = useSettings();
-  const indent = useQuery({ queryKey: indentKey(indentId ?? ''), queryFn: () => api<IndentDetail>(`/api/indents/${indentId}`), enabled: !!indentId });
-  const error = vendors.error ?? items.error ?? rates.error ?? projects.error ?? settings.error ?? indent.error;
+  const indent = useQuery({ queryKey: indentKey(indentId ?? ''), queryFn: () => api<IndentDetail>(`/api/indents/${indentId}`), enabled: !!indentId, refetchOnMount: 'always' });
+  const [openedIndent, setOpenedIndent] = useState<IndentDetail>();
+  const initialIndent = openedIndent?.id === indentId ? openedIndent : undefined;
+  const initializedForm = !!initialIndent && (!!po || (initialIndent.status === 'posted' && initialIndent.lines.some(line => remainingQuantity(line.qty, line.orderedQty) !== '0')));
+  useEffect(() => {
+    if (indentId && !initializedForm && indent.isFetchedAfterMount && indent.isSuccess && indent.data) setOpenedIndent(indent.data);
+  }, [indentId, initializedForm, indent.isFetchedAfterMount, indent.isSuccess, indent.data]);
+  const error = vendors.error ?? items.error ?? rates.error ?? projects.error ?? settings.error ?? (!initialIndent && indent.error);
   if (error) return <ErrorBanner error={error} />;
-  if (!vendors.data || !items.data || !rates.data || !projects.data || !settings.data || (indentId && !indent.data)) return <LoadingState />;
-  if (indent.data && indent.data.status !== 'posted' && !po) {
+  if (!vendors.data || !items.data || !rates.data || !projects.data || !settings.data || (indentId && !initialIndent)) return <LoadingState />;
+  if (initialIndent && initialIndent.status !== 'posted' && !po) {
     return (
-      <Callout tone="warning" title={indent.data.docNo ? `Indent ${indent.data.docNo} is not approved yet` : 'This indent is not approved yet'}>
+      <Callout tone="warning" title={initialIndent.docNo ? `Indent ${initialIndent.docNo} is not approved yet` : 'This indent is not approved yet'}>
         <p>An order can be raised against an indent once an owner or manager approves it.</p>
-        <p className="mt-2">
-          <Link to="/indents/$id" params={{ id: indent.data.id }} className="font-medium underline underline-offset-2">
-            Open the indent
-          </Link>
-        </p>
+        <p className="mt-2"><Link to="/indents/$id" params={{ id: initialIndent.id }} className="font-medium underline underline-offset-2">Open the indent</Link></p>
       </Callout>
     );
   }
+  if (initialIndent && !po && !initializedForm) {
+    return <Callout title="Nothing remains to order on this indent">
+      All requested quantities are already committed. Review the linked orders before raising another order.
+      <Link to="/indents/$id" params={{ id: initialIndent.id }} className="ml-1 font-medium underline">Open the indent</Link>
+    </Callout>;
+  }
+  const changed = !!initialIndent && !!indent.data && (initialIndent.status !== indent.data.status || initialIndent.lines.length !== indent.data.lines.length || initialIndent.lines.some(line => {
+    const current = indent.data.lines.find(row => row.id === line.id);
+    return !current || current.qty !== line.qty || current.orderedQty !== line.orderedQty;
+  }));
   return (
-    <Inner
-      po={po}
-      indent={indent.data}
-      vendors={vendors.data}
-      items={items.data}
-      rates={rates.data}
-      projects={projects.data}
-      gstRates={docSettings(settings.data).gstRates}
-      onSaved={onSaved}
-      onCancel={onCancel}
-    />
+    <>
+      {initialIndent && indent.error && <Callout tone="warning" title="Could not refresh the linked indent"
+        action={<Button variant="secondary" onClick={() => void indent.refetch()}>Check indent again</Button>}>
+        Your entries are kept. Check the indent before saving the order.
+      </Callout>}
+      {changed && <Callout tone="warning" title="The linked indent has changed">
+        Your entries are kept. Review the quantities and approval before saving.
+        <Link to="/indents/$id" params={{ id: initialIndent!.id }} target="_blank" rel="noopener noreferrer" className="ml-1 font-medium underline">Open the indent</Link>
+      </Callout>}
+      <Inner
+        po={po}
+        indent={initialIndent}
+        vendors={vendors.data}
+        items={items.data}
+        rates={rates.data}
+        projects={projects.data}
+        gstRates={docSettings(settings.data).gstRates}
+        onSaved={onSaved}
+        onCancel={onCancel}
+      />
+    </>
   );
 }
 
@@ -153,13 +176,13 @@ function Inner({
       return {
         vendorId: po.vendorId,
         projectId: po.projectId,
-        lines: po.lines.map((l) => ({ key: nextKey++, itemId: l.itemId, description: l.description, qty: cleanQty(Number(l.qty)), ratePaise: l.ratePaise ?? null, gstBps: String(l.gstBps), indentLineId: l.indentLineId })),
+        lines: po.lines.map((l) => ({ key: nextKey++, itemId: l.itemId, description: l.description, qty: fmtQty(l.qty), ratePaise: l.ratePaise ?? null, gstBps: String(l.gstBps), indentLineId: l.indentLineId })),
       };
     }
     if (indent) {
       const left = indent.lines
-        .map((l) => ({ l, qty: Number(l.qty) - Number(l.orderedQty) }))
-        .filter((x) => x.qty > 0);
+        .map((l) => ({ l, qty: remainingQuantity(l.qty, l.orderedQty) }))
+        .filter((x) => x.qty !== '0');
       const vendorId = preferredVendor(left.map((x) => x.l.itemId), rates) ?? '';
       return {
         vendorId,
@@ -167,7 +190,7 @@ function Inner({
         lines: left.map(({ l, qty }) => {
           const r = vendorId ? rateOf(vendorId, l.itemId) : undefined;
           const it = itemById.get(l.itemId);
-          return { key: nextKey++, itemId: l.itemId, description: l.itemName, qty: cleanQty(qty), ratePaise: r?.ratePaise ?? null, gstBps: String(r?.gstBps ?? it?.gstBps ?? ''), indentLineId: l.id };
+          return { key: nextKey++, itemId: l.itemId, description: l.itemName, qty, ratePaise: r?.ratePaise ?? null, gstBps: String(r?.gstBps ?? it?.gstBps ?? ''), indentLineId: l.id };
         }),
       };
     }
@@ -256,7 +279,7 @@ function Inner({
     },
     onSuccess: async (saved) => {
       qc.setQueryData(poKey(saved.id), saved);
-      await Promise.all([qc.invalidateQueries({ queryKey: PO_LISTS_KEY }), qc.invalidateQueries({ queryKey: ['vendors'] }), indent ? qc.invalidateQueries({ queryKey: ['doc', 'indent'] }) : null]);
+      await refreshProcurement(qc);
       onSaved(saved);
     },
   });

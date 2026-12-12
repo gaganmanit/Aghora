@@ -1,3 +1,6 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
+import { makeRouter } from '../../router';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -5,7 +8,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { ACCOUNTS, newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { renderApp, renderWithQuery } from '../../test-utils';
+import { renderApp, renderWithQuery, testQueryClient } from '../../test-utils';
 import type { Account } from '../masters/types';
 import { BillForm } from '../bills/BillForm';
 import { MatchPanel } from '../bills/MatchPanel';
@@ -13,6 +16,7 @@ import type { BillMatch } from '../bills/types';
 import { GrnForm } from './GrnForm';
 import { IndentForm } from './IndentForm';
 import { PoForm, preferredVendor } from './PoForm';
+import { indentKey } from './types';
 import type { GrnDetail, IndentDetail, Item, PoDetail, PoSummary, VendorItem, VendorRow } from './types';
 
 const server = setupServer();
@@ -257,6 +261,9 @@ describe('Delivery detail', () => {
 
   it('lets the owner cancel a posted delivery with a reason', async () => {
     const g = postedGrn();
+    const queryClient = testQueryClient();
+    const retainedKeys = [indentKey('retained-grn'), ['dashboard', 'summary'], ['analytics', 'forecast']];
+    for (const key of retainedKeys) queryClient.setQueryData(key, { previouslyOpened: true });
     let body: Record<string, unknown> | undefined;
     server.use(
       http.get('/api/me', () => HttpResponse.json(user('owner'))),
@@ -266,12 +273,14 @@ describe('Delivery detail', () => {
         return HttpResponse.json({ ...g, status: 'cancelled' });
       }),
     );
-    renderApp(`/deliveries/${g.id}`);
+    const router = makeRouter(queryClient, createMemoryHistory({ initialEntries: [`/deliveries/${g.id}`] }));
+    render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel delivery' }));
     await userEvent.type(screen.getByLabelText('Reason'), '90 keyed for 9');
     const dialog = screen.getByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel delivery' }));
     await waitFor(() => expect(body).toEqual({ reason: '90 keyed for 9' }));
+    await waitFor(() => { for (const key of retainedKeys) expect(queryClient.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true); });
   });
 
   it('offers no cancel to a manager', async () => {
@@ -379,5 +388,80 @@ describe('Bill against a purchase order', () => {
     expect(within(table).getByText('₹395.00')).toBeTruthy();
     expect(screen.getAllByText('Rate mismatch')).toHaveLength(2);
     expect(screen.getByText(/Approving needs a reason/)).toBeTruthy();
+  });
+});
+
+
+describe('Procurement recovery and cached commitments', () => {
+  function cached(queryClient = testQueryClient()) {
+    const keys = [indentKey('retained'), ['docs', 'indent'], ['dashboard', 'summary'], ['analytics', 'forecast'], ['vendors']];
+    for (const key of keys) queryClient.setQueryData(key, { previouslyOpened: true });
+    return { queryClient, keys };
+  }
+  it('refreshes previously opened indents and commitments after short-closing an order', async () => {
+    const { queryClient, keys } = cached();
+    let po = poDetail({ receiptStatus: 'partial' });
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('owner'))),
+      http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+      http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+      http.get('/api/purchase-orders/' + po.id, () => HttpResponse.json(po)),
+      http.post('/api/purchase-orders/' + po.id + '/short-close', () => {
+        po = { ...po, receiptStatus: 'short_closed', shortCloseReason: 'Finish with another vendor' };
+        return HttpResponse.json(po);
+      }),
+    );
+    const router = makeRouter(queryClient, createMemoryHistory({ initialEntries: ['/purchase-orders/' + po.id] }));
+    render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Short-close' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Short-close this order?' });
+    await userEvent.type(within(dialog).getByLabelText('Reason'), 'Finish with another vendor');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Short-close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    for (const key of keys) expect(queryClient.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);
+  });
+
+  it.each(['posted', 'submitted', 'allocated'] as const)('waits for the current %s indent before prefilling exact quantities and keeps later edits', async initialStatus => {
+    const qc = testQueryClient();
+    const id = newId();
+    const line = { id: newId(), lineNo: 1, itemId: CEMENT.id, itemCode: CEMENT.code, itemName: CEMENT.name, uom: 'bag', qty: '99999999999.999', note: null, orderedQty: '99999999999.998' };
+    let current: IndentDetail = { id, docNo: 'IND/26-27/00003', projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name, requiredBy: '2026-12-18', note: null, status: initialStatus === 'submitted' ? 'submitted' : 'posted', createdBy: newId(), createdAt: NOW, updatedAt: NOW, orderStatus: initialStatus === 'allocated' ? 'ordered' : 'partial', orders: [], history: [], lines: [{ ...line, orderedQty: initialStatus === 'allocated' ? line.qty : line.orderedQty }] };
+    qc.setQueryDefaults(['doc', 'indent'], { staleTime: Infinity });
+    qc.setQueryData(indentKey(id), { ...current, lines: [{ ...line, orderedQty: '99999999999.999' }], orderStatus: 'ordered' });
+    let reads = 0;
+    server.use(
+      http.get('/api/vendor-items', () => HttpResponse.json([rate(SHREE, CEMENT, 38000)])),
+      http.get('/api/indents/' + id, () => { reads++; return HttpResponse.json(current); }),
+      http.get('/api/me', () => HttpResponse.json(user('owner'))),
+      http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+      http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+    );
+    const router = makeRouter(qc, createMemoryHistory({ initialEntries: ['/purchase-orders/new?indentId=' + id] }));
+    render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+    if (initialStatus === 'submitted') {
+      await screen.findByText('Indent IND/26-27/00003 is not approved yet');
+      current = { ...current, status: 'posted' };
+      await qc.refetchQueries({ queryKey: indentKey(id) });
+    } else if (initialStatus === 'allocated') {
+      await screen.findByText('Nothing remains to order on this indent');
+      expect(screen.queryByLabelText('Line 1 quantity')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull();
+      current = { ...current, orderStatus: 'partial', lines: [line] };
+      await qc.refetchQueries({ queryKey: indentKey(id) });
+    }
+    const qty = await screen.findByLabelText('Line 1 quantity');
+    expect(qty).toHaveProperty('value', '0.001');
+    expect(reads).toBe(initialStatus === 'posted' ? 1 : 2);
+    await userEvent.clear(qty);
+    await userEvent.type(qty, '0.002');
+    current = { ...current, lines: [{ ...line, orderedQty: '99999999999.997' }] };
+    await qc.invalidateQueries({ queryKey: indentKey(id) });
+    expect(screen.getByLabelText('Line 1 quantity')).toHaveProperty('value', '0.002');
+    server.use(http.get('/api/indents/' + id, () => new HttpResponse(null, { status: 503 })));
+    await qc.refetchQueries({ queryKey: indentKey(id) });
+    expect(screen.getByLabelText('Line 1 quantity')).toHaveProperty('value', '0.002');
+    server.use(http.get('/api/indents/' + id, () => HttpResponse.json({ ...current, status: 'cancelled', orderStatus: 'ordered' })));
+    await qc.refetchQueries({ queryKey: indentKey(id) });
+    expect(screen.getByLabelText('Line 1 quantity')).toHaveProperty('value', '0.002');
   });
 });

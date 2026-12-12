@@ -8,6 +8,8 @@ import { projectCost } from '../reports/project-cost.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { grnLines, grns, indentLines, indents, purchaseOrderLines, purchaseOrders, stockMovements } from '../db/schema/procurement.js';
 import { agingBuckets, openBills } from '../analytics/outstanding.js';
+import { deliveryValuePaise } from '../procurement/deliveryValue.js';
+import { indentAllocationQuantity } from '../procurement/indentAllocation.js';
 import { stockBalances } from '../procurement/stock.js';
 
 /** One posted journal entry for the dashboard's recent activity list. */
@@ -51,13 +53,18 @@ export interface PoFigure {
   valuePaise: number;
 }
 
+export interface DeliveryFigure extends PoFigure {
+  /** GST-inclusive estimate of goods still to arrive, using the forecast's line rounding. */
+  remainingPaise: number;
+}
+
 export interface ProcurementSummary {
   /** Issued orders still awaiting delivery (open or partly received), at their order value. */
-  openPos: PoFigure;
+  openPos: DeliveryFigure;
   /** Of those, expected within the next 7 days (as of `asOf`, inclusive). */
-  dueThisWeek: PoFigure;
+  dueThisWeek: DeliveryFigure;
   /** Of those, expected before `asOf`. */
-  overduePos: PoFigure;
+  overduePos: DeliveryFigure;
   /** Active vendors not (or no longer) physically verified. */
   unverifiedVendors: number;
   /** Indents waiting for approval. */
@@ -76,7 +83,7 @@ export interface ProcurementSummary {
     hasRejection: boolean;
   }>;
   /** Of the open orders, expected within the next 15 days. */
-  dueNext15: PoFigure;
+  dueNext15: DeliveryFigure;
   /** Request-to-receipt pipeline (counts and values per stage). */
   pipeline: {
     requested: number;
@@ -144,14 +151,26 @@ export async function procurementSummary(db: DbOrTx, asOf: string): Promise<Proc
   const weekEnd = plusDays(asOf, 6);
   const figure = (where: ReturnType<typeof sql>) =>
     sql<string>`json_build_object('count', count(*) filter (where ${where}), 'valuePaise', coalesce(sum(${purchaseOrders.totalPaise}) filter (where ${where}), 0))`;
-  const [po] = await db
-    .select({
-      open: figure(sql`true`),
-      due: figure(sql`${purchaseOrders.expectedDate} between ${asOf} and ${weekEnd}`),
-      overdue: figure(sql`${purchaseOrders.expectedDate} < ${asOf}`),
-    })
-    .from(purchaseOrders)
-    .where(and(eq(purchaseOrders.status, 'posted'), inArray(purchaseOrders.receiptStatus, ['open', 'partial'])));
+  const fifteen = plusDays(asOf, 14);
+  // Group once per expected date. Undated orders belong only in the open figure.
+  const deliveries = await db.select({
+    date: purchaseOrders.expectedDate,
+    count: sql<number>`count(*)::int`,
+    valuePaise: sql<number>`sum(${purchaseOrders.totalPaise})::bigint`.mapWith(Number),
+    remainingPaise: sql<number>`sum(${deliveryValuePaise})::bigint`.mapWith(Number),
+  }).from(purchaseOrders)
+    .where(and(eq(purchaseOrders.status, 'posted'), inArray(purchaseOrders.receiptStatus, ['open', 'partial'])))
+    .groupBy(purchaseOrders.expectedDate);
+  const deliveryFigure = (include?: (day: string) => boolean): DeliveryFigure => {
+    const total = { count: 0, valuePaise: 0, remainingPaise: 0 };
+    for (const row of deliveries) {
+      if (include && (!row.date || !include(row.date))) continue;
+      total.count += row.count;
+      total.valuePaise += row.valuePaise;
+      total.remainingPaise += row.remainingPaise;
+    }
+    return total;
+  };
   const fig = (v: unknown): PoFigure => {
     const o = (typeof v === 'string' ? JSON.parse(v) : v) as { count: number; valuePaise: number | string };
     return { count: Number(o.count), valuePaise: Number(o.valuePaise) };
@@ -189,11 +208,6 @@ export async function procurementSummary(db: DbOrTx, asOf: string): Promise<Proc
     .where(eq(grns.status, 'posted'))
     .orderBy(desc(grns.grnDate), desc(grns.postedAt))
     .limit(5);
-  const fifteen = plusDays(asOf, 14);
-  const [due15] = await db
-    .select({ due: figure(sql`${purchaseOrders.expectedDate} between ${asOf} and ${fifteen}`) })
-    .from(purchaseOrders)
-    .where(and(eq(purchaseOrders.status, 'posted'), inArray(purchaseOrders.receiptStatus, ['open', 'partial'])));
   const fyFrom = fyRange(fyOf(asOf)).from;
   const [pipe] = await db
     .select({
@@ -210,7 +224,11 @@ export async function procurementSummary(db: DbOrTx, asOf: string): Promise<Proc
     .where(
       and(
         eq(indents.status, 'posted'),
-        sql`not exists (select 1 from ${purchaseOrderLines} pl join ${purchaseOrders} po on po.id = pl.po_id where pl.indent_line_id = ${indentLines.id} and po.status <> 'cancelled')`,
+        sql`${indentLines.qty} > coalesce((
+          select sum(${indentAllocationQuantity}) from ${purchaseOrderLines}
+          join ${purchaseOrders} on ${purchaseOrders.id} = ${purchaseOrderLines.poId}
+          where ${purchaseOrderLines.indentLineId} = ${indentLines.id}
+        ), 0)`,
       ),
     );
 
@@ -285,7 +303,7 @@ export async function procurementSummary(db: DbOrTx, asOf: string): Promise<Proc
   const sumFig = (rows: Array<{ outstandingPaise: number }>): PoFigure => ({ count: rows.length, valuePaise: rows.reduce((t, r) => t + r.outstandingPaise, 0) });
 
   return {
-    dueNext15: fig(due15?.due),
+    dueNext15: deliveryFigure(day => day >= asOf && day <= fifteen),
     pipeline: {
       requested: pending?.n ?? 0,
       approvedNotOrdered: notOrdered?.n ?? 0,
@@ -313,9 +331,9 @@ export async function procurementSummary(db: DbOrTx, asOf: string): Promise<Proc
     payablesAging: agingBuckets(bills, asOf),
     billsDueNext7: sumFig(dueSoon),
     billsOverdue: sumFig(overdueBills),
-    openPos: fig(po?.open),
-    dueThisWeek: fig(po?.due),
-    overduePos: fig(po?.overdue),
+    openPos: deliveryFigure(),
+    dueThisWeek: deliveryFigure(day => day >= asOf && day <= weekEnd),
+    overduePos: deliveryFigure(day => day < asOf),
     unverifiedVendors: vendors?.n ?? 0,
     pendingIndents: pending?.n ?? 0,
     stockByProject,

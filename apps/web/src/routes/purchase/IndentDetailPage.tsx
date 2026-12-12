@@ -1,5 +1,5 @@
 import { can } from '@aghora/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClock, FolderKanban, Pencil, ShoppingCart, StickyNote, UserRound } from 'lucide-react';
 import { useState } from 'react';
@@ -12,6 +12,7 @@ import { useWorkflowActions } from '../../components/WorkflowActions';
 import { todayIst } from '../../workflow';
 import { IndentForm } from './IndentForm';
 import { IndentStatusBadge, pctOf, PoStatusBadge, ProgressBar, QtyOf } from './parts';
+import { refreshProcurement } from './refresh';
 import { indentKey, INDENTS_PATH, qtyUnit, type IndentDetail, type IndentLine } from './types';
 
 /** Words for an indent's workflow (no verify step; approval is the whole decision). */
@@ -29,11 +30,13 @@ export function IndentDetailPage({ id }: { id: string }) {
 
 function IndentView({ i }: { i: IndentDetail }) {
   const me = useMe().data!;
+  const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const isDraft = i.status === 'draft';
   const isCreator = i.createdBy === me.id;
   const workflow = useWorkflowActions({
     docType: 'indent',
+    onDone: () => { void refreshProcurement(qc); },
     doc: i,
     labels: { approve: 'Approve', cancel: 'Cancel indent' },
     // An indent with orders against it cannot be cancelled (the server refuses).

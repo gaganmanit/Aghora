@@ -4,6 +4,8 @@ import type { DocStatus, DocType } from '@aghora/shared';
 export interface Figure {
   count: number;
   valuePaise: number;
+  /** Outstanding delivery value, available on open PO figures in newer responses. */
+  remainingPaise?: number;
 }
 
 /** GET /api/dashboard/summary → procurement. */

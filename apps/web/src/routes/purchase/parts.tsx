@@ -1,4 +1,4 @@
-import type { VerificationStatus } from '@aghora/shared';
+import { milliToQty, qtyToMilli, type VerificationStatus } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
 import { api } from '../../api';
@@ -90,3 +90,9 @@ export function QtyOf({ part, whole, unit }: { part: string; whole: string; unit
 
 /** Keeps a decimal string to 3 places, without trailing zeros. */
 export const cleanQty = (n: number) => fmtQty(n.toFixed(3));
+
+/** Subtract the database quantities exactly before trimming display zeros. */
+export function remainingQuantity(requested: string, committed: string): string {
+  const difference = qtyToMilli(requested) - qtyToMilli(committed);
+  return difference <= 0n ? '0' : fmtQty(milliToQty(difference));
+}

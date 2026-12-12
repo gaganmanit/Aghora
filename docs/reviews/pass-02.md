@@ -14,7 +14,8 @@
 | `7dc8554` | Quotation pricing and replacement demands. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49001474778) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49001479941) checks passed. |
 | `9434557` | Turnkey booking recovery. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49003275177) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49003279882) checks passed. |
 | `2575292` | Approved quotation contacts and migration 0025. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49005055796) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49005059940) checks passed. |
-| Unit reservations and JV payments | Migration 0026 has been applied to an isolated database only. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `7eed8e6` | Unit reservations, JV payments and migration 0026. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49007650814) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49007656305) checks passed. |
+| Short deliveries and open purchase orders | Migrations 0025 and 0026 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -156,6 +157,18 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** All 1,119 tests passed across shared (185), API (602) and web (332). The built application passed 31 Chromium and eight WebKit scenarios in addition to the two release transitions. Reviewed both recovery screens at 390 and 1,440 pixels. Full typechecks, strict checks on both browser specifications, builds, ShellCheck and retained asset tests passed.
 
+## Short deliveries and open purchase orders
+
+**Finding.** A supplier delivered 45 of 100 bags. The site refused five. With 40 accepted and the order short-closed, the original indent showed all 100 ordered and offered no way to order the outstanding 60. The dashboard omitted that indent. It also labelled the original order value as still due from the supplier after a partial delivery. See [research and examples](../research/erp-crm/pass-02.md#short-deliveries-and-open-purchase-orders--12-december-2026).
+
+**Result.** The [phone indent](pass-02/reorder-indent-phone.png) offers a replacement order. The [desktop form](pass-02/reorder-quantity-desktop.png) starts at 60 bags, ₹400 each, worth ₹24,000. [The browser test](../../e2e/procurement-recovery.spec.ts) saves a linked draft, checks the indent is covered, discards the draft and sees the 60 bags available again. Stock stays at 40 bags worth ₹16,000. [Allocation tests](../../apps/api/src/procurement/indentAllocation.test.ts) verify that open and draft orders reserve their full quantity, cancelled orders release it, and short-closed orders retain accepted goods only. The ledger, billing eligibility and original order history remain intact.
+
+**Amounts.** [Dashboard checks](../../apps/api/src/procurement/procurement.test.ts) cover overdue, undated, seven-day and fifteen-day boundaries, plus multiple lines and a 0.001 remainder. One outstanding bag and 5.5 kg of another item amounted to ₹1,249.59 including GST in both the dashboard and Cash forecast. Estimated amounts use the same line rounding to paise. Issued order totals retain their original document rounding. Monthly order values stay unchanged.
+
+**Open forms and previous release.** The [form tests](../../apps/web/src/routes/purchase/purchase.test.tsx) check fresh quantities before opening and preserve entries on later changes or a failed indent read. An initially unapproved or covered indent can become eligible without losing the page. An archived `7eed8e6` browser short-closed the order and showed 60 on the updated API. Refreshing into the new build preserved the 60 and the linked draft and discard worked. The older dashboard still needs a refresh to show the new estimate. Two already-open order forms can still propose the same quantity. Resolving a conflicting save remains open.
+
+**Verification.** Independent review found no blocking issue after the initialization fixes. Local cloud storage temporarily made dependencies and the test database unavailable. Git integrity passed after the files were restored. A separate local build matched all 676 source and support files byte for byte. A new isolated database and frozen dependencies from the local package cache were used for the full rerun. All 1,132 tests passed across shared (185), API (609) and web (338), with 32 Chromium scenarios, nine WebKit scenarios and one archived-browser transition. The final run passed typechecks, strict browser specification compilation, production builds, ShellCheck and retained asset checks. Screenshots were reviewed at 390 and 1,440 pixels.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -166,7 +179,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and recovery of both turnkey and unit bookings, concurrent holds and cancellation history | Include refresh and active booking review in release checks |
 | 3 · JV land | Parcel and scheduler, payment recovery, checklist and closure races, separate approvals, reversals and linked ledgers | Recheck legacy drafts and open tabs on release |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
-| 5 · Procurement | Indent approval and delivery to stock | Check partial deliveries, matching and outstanding commitments |
+| 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, stock, billable amounts and outstanding commitments | Check competing saves of the same remaining quantity and detailed bill matching |
 | 6 · Vendors and items | Item creation and purchase path | Test master changes and concurrent duplicate entries |
 | 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
@@ -174,7 +187,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 10 · Site reporting | Daily report, task and photograph | Check failed uploads, offline recovery and assignment changes |
 | 11 · Quality and handover | Photographed inspection, snag rejection, independent repair check, certificate, DLP, release gates and failed inspection links to contractor billing | Check concurrent changes at certificate issue |
 | 12 · Documents and escalation | Document versions, reminders and signed agreement recovery | Check expiries, retry semantics and restricted visibility |
-| 13 · Analytics | Third retained design, reporting-date drilldown, financial reconciliation and role tests | Cross-check missing baselines, credits and wastage against new project fixtures |
+| 13 · Analytics | Third retained design, reporting-date drilldown, financial reconciliation, role tests and outstanding purchase estimates reconciled to the forecast | Cross-check missing baselines, credits and wastage against new project fixtures |
 
 ## Limits
 

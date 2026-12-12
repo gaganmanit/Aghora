@@ -9,7 +9,8 @@ import { projectBudgets } from '../db/schema/analytics.js';
 import { bankStatementLines } from '../db/schema/bank.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { projects } from '../db/schema/masters.js';
-import { purchaseOrderLines, purchaseOrders, stockMovements } from '../db/schema/procurement.js';
+import { deliveryValuePaise } from '../procurement/deliveryValue.js';
+import { purchaseOrders, stockMovements } from '../db/schema/procurement.js';
 import { parties } from '../db/schema/masters.js';
 import { docLabel } from '../alerts/notifications.js';
 import { gstMonthSummary } from '../gst/routes.js';
@@ -149,7 +150,7 @@ export async function cashForecast(db: DbOrTx, f: { today: string; projectId?: s
       creditDays: parties.creditDays,
       poDate: purchaseOrders.poDate,
       expectedDate: purchaseOrders.expectedDate,
-      remaining: sql<number>`coalesce((select sum(round(greatest(l.qty - l.received_qty, 0) * l.rate_paise * (10000 + l.gst_bps) / 10000.0)) from ${purchaseOrderLines} l where l.po_id = ${purchaseOrders.id}), 0)::bigint`.mapWith(Number),
+      remaining: deliveryValuePaise,
     })
     .from(purchaseOrders)
     .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))

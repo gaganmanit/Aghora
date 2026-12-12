@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
@@ -34,6 +34,7 @@ import { projects } from '../db/schema/masters.js';
 import { indentLines, indents, items, purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, sumQty, type AuditInfo } from './common.js';
+import { orderedByIndentLine } from './indentAllocation.js';
 
 const DOC_TYPE = 'indent';
 const idParams = z.object({ id: z.string().uuid() });
@@ -60,18 +61,6 @@ async function checkIndent(db: DbOrTx, input: IndentCreate, user: AuthUser, keep
 async function writeLines(tx: Tx, indentId: string, input: IndentCreate): Promise<void> {
   await tx.delete(indentLines).where(eq(indentLines.indentId, indentId));
   await tx.insert(indentLines).values(input.lines.map((l, i) => ({ indentId, lineNo: i + 1, itemId: l.itemId, qty: l.qty, note: l.note ?? null })));
-}
-
-/** Ordered quantity per indent line on live (not cancelled) purchase orders. */
-async function orderedByLine(db: DbOrTx, lineIds: string[]): Promise<Map<string, string>> {
-  if (lineIds.length === 0) return new Map();
-  const rows = await db
-    .select({ lineId: purchaseOrderLines.indentLineId, qty: sql<string>`sum(${purchaseOrderLines.qty})::text` })
-    .from(purchaseOrderLines)
-    .innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderLines.poId))
-    .where(and(inArray(purchaseOrderLines.indentLineId, lineIds), ne(purchaseOrders.status, 'cancelled')))
-    .groupBy(purchaseOrderLines.indentLineId);
-  return new Map(rows.map((r) => [r.lineId!, qtyOut(r.qty)!]));
 }
 
 function orderStatus(lines: Array<{ qty: string; orderedQty: string }>): IndentOrderStatus {
@@ -113,7 +102,7 @@ export async function getIndent(db: DbOrTx, id: string) {
     .innerJoin(items, eq(items.id, indentLines.itemId))
     .where(eq(indentLines.indentId, id))
     .orderBy(asc(indentLines.lineNo));
-  const ordered = await orderedByLine(db, lines.map((l) => l.id));
+  const ordered = await orderedByIndentLine(db, lines.map((l) => l.id));
   const shaped = lines.map((l) => ({ ...l, qty: qtyOut(l.qty)!, orderedQty: ordered.get(l.id) ?? '0.000' }));
   const orders = lines.length
     ? await db
@@ -150,7 +139,7 @@ export async function listIndents(db: DbOrTx, f: { status?: DocStatus; projectId
     .select({ id: indentLines.id, indentId: indentLines.indentId, qty: indentLines.qty })
     .from(indentLines)
     .where(inArray(indentLines.indentId, rows.filter((r) => r.status === 'posted').map((r) => r.id).concat('00000000-0000-0000-0000-000000000000')));
-  const ordered = await orderedByLine(db, lines.map((l) => l.id));
+  const ordered = await orderedByIndentLine(db, lines.map((l) => l.id));
   return rows.map((r) => {
     const own = lines.filter((l) => l.indentId === r.id).map((l) => ({ qty: qtyOut(l.qty)!, orderedQty: ordered.get(l.id) ?? '0.000' }));
     return { ...r, orderStatus: r.status === 'posted' ? orderStatus(own) : ('none' as IndentOrderStatus) };
@@ -227,7 +216,7 @@ registerDocType<IndentDoc>(DOC_TYPE, {
   },
   async cancel(tx, doc) {
     const lineIds = (await tx.select({ id: indentLines.id }).from(indentLines).where(eq(indentLines.indentId, doc.id))).map((l) => l.id);
-    const ordered = await orderedByLine(tx, lineIds);
+    const ordered = await orderedByIndentLine(tx, lineIds);
     if (ordered.size > 0) throw new DomainError('INDENT_HAS_ORDERS', 409, 'Purchase orders were raised from this indent; cancel them first');
   },
   canRead: () => true,

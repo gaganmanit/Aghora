@@ -7,7 +7,8 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, Card, cn, EmptyState, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { cleanQty, pctOf, ProgressBar } from './parts';
-import { GRN_LISTS_KEY, grnKey, PO_LISTS_KEY, poKey, qtyUnit, type GrnDetail, type PoDetail, type PoLine, type PoSummary } from './types';
+import { refreshProcurement } from './refresh';
+import { grnKey, PO_LISTS_KEY, poKey, qtyUnit, type GrnDetail, type PoDetail, type PoLine, type PoSummary } from './types';
 
 const QTY_RE = /^\d{1,11}(\.\d{1,3})?$/;
 const REASONS = ['Damaged', 'Short in count or weight', 'Below spec / wrong grade', 'Wet or spoilt'];
@@ -125,7 +126,7 @@ function Lines({ po, onDone }: { po: PoDetail; onDone: (g: GrnDetail) => void })
     },
     onSuccess: async ({ saved, post }) => {
       qc.setQueryData(grnKey(saved.id), saved);
-      await Promise.all([qc.invalidateQueries({ queryKey: GRN_LISTS_KEY }), qc.invalidateQueries({ queryKey: PO_LISTS_KEY }), qc.invalidateQueries({ queryKey: poKey(po.id) }), qc.invalidateQueries({ queryKey: ['stock'] })]);
+      await refreshProcurement(qc);
       toast.success(post ? `Delivery ${saved.docNo ?? ''} recorded` : 'Draft saved');
       onDone(saved);
     },

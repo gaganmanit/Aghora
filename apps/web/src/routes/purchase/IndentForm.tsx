@@ -7,7 +7,8 @@ import { Button, Card, Field, IconButton, Input, LoadingState, Select, StickyBar
 import { projectLabel, useProjects } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
 import { useItems } from './parts';
-import { CATEGORY_LABEL, fmtQty, INDENT_LISTS_KEY, indentKey, type IndentDetail, type Item } from './types';
+import { refreshProcurement } from './refresh';
+import { CATEGORY_LABEL, fmtQty, indentKey, type IndentDetail, type Item } from './types';
 
 interface LineValues {
   key: number;
@@ -87,7 +88,7 @@ function Inner({
     },
     onSuccess: async ({ saved, submit }) => {
       qc.setQueryData(indentKey(saved.id), saved);
-      await Promise.all([qc.invalidateQueries({ queryKey: INDENT_LISTS_KEY }), qc.invalidateQueries({ queryKey: ['approvals'] })]);
+      await Promise.all([refreshProcurement(qc), qc.invalidateQueries({ queryKey: ['approvals'] })]);
       toast.success(submit ? `Indent ${saved.docNo ?? ''} sent for approval` : 'Draft saved');
       onSaved(saved);
     },

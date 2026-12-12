@@ -31,7 +31,8 @@ import { stateLabel } from '../../states';
 import { PoForm, PoTotals } from './PoForm';
 import { pctOf, PoStatusBadge, ProgressBar, QtyOf, VerificationBadge } from './parts';
 import { isOverdue } from './PurchaseOrdersPage';
-import { PO_LISTS_KEY, poKey, PURCHASE_ORDERS_PATH, qtyUnit, type PoDetail, type PoLine } from './types';
+import { refreshProcurement } from './refresh';
+import { poKey, PURCHASE_ORDERS_PATH, qtyUnit, type PoDetail, type PoLine } from './types';
 
 const PO_STEPS = { approve: 'Approved and issued', cancel: 'Cancelled' };
 const poStatusOf = (s: string) => (s === 'posted' ? 'issued' : s);
@@ -67,6 +68,7 @@ function PoView({ po }: { po: PoDetail }) {
   const needsOwner = hasMoney && (po.status === 'submitted' || po.status === 'verified') && (limit == null || po.totalPaise! > limit);
   const workflow = useWorkflowActions({
     docType: 'purchase_order',
+    onDone: () => { void refreshProcurement(qc); },
     doc: { ...po, amountPaise: po.totalPaise },
     // Cancelling is refused once anything is received or billed; short-close is the way then.
     only: po.receipts.length > 0 || (po.bills?.length ?? 0) > 0 ? ['submit', 'verify', 'approve', 'reject', 'discard'] : undefined,
@@ -80,7 +82,7 @@ function PoView({ po }: { po: PoDetail }) {
     mutationFn: (reason: string) => api<PoDetail>(`/api/purchase-orders/${po.id}/short-close`, { method: 'POST', body: { reason } }),
     onSuccess: async (saved) => {
       qc.setQueryData(poKey(po.id), saved);
-      await qc.invalidateQueries({ queryKey: PO_LISTS_KEY });
+      await refreshProcurement(qc);
       setClosing(false);
       toast.success(`Order ${po.docNo} short-closed`);
     },

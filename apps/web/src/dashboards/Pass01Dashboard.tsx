@@ -88,6 +88,8 @@ const TONE_ORDER: Record<Tone, number> = { red: 0, amber: 1, violet: 2, blue: 3 
 const STOCK_PATH: string = '/stock';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const deliveryValue = (f: Figure) => f.remainingPaise ?? f.valuePaise;
+const deliveryAmount = (f: Figure) => `${formatRupees(deliveryValue(f))} ${f.remainingPaise === undefined ? 'original order value' : 'remaining to receive'}`;
 const money = (f: Figure) => (f.valuePaise > 0 ? formatRupees(f.valuePaise) : '');
 
 /** The month before today's, as YYYY-MM: the GST return month being worked on. */
@@ -106,16 +108,16 @@ function attentionItems(
   const add = (i: AttentionItem) => i.count > 0 && out.push(i);
   if (extra.approvals !== undefined)
     add({ key: 'approvals', icon: ClipboardCheck, label: 'Waiting for your approval', detail: extra.approvalsPaise ? formatRupees(extra.approvalsPaise) : 'Across every kind of document', count: extra.approvals, tone: 'violet', to: '/approvals' });
-  add({ key: 'overdue', icon: AlarmClock, label: 'Deliveries overdue', detail: `${money(p.overduePos)} on order past the expected date`, count: p.overduePos.count, tone: 'red', to: '/purchase-orders', tab: 'overdue' });
+  add({ key: 'overdue', icon: AlarmClock, label: 'Deliveries overdue', detail: `${deliveryAmount(p.overduePos)} past the expected date`, count: p.overduePos.count, tone: 'red', to: '/purchase-orders', tab: 'overdue' });
   add({ key: 'bills-overdue', icon: ReceiptIndianRupee, label: 'Supplier bills overdue', detail: `${formatRupees(p.billsOverdue.valuePaise)} past the due date`, count: p.billsOverdue.count, tone: 'red', to: '/bills' });
   if (extra.topLevel)
     add({ key: 'l3', icon: Siren, label: 'Escalated to level 3', detail: 'Needs the owner', count: extra.topLevel, tone: 'red', to: '/escalations' });
   add({ key: 'awaiting', icon: ShoppingCart, label: 'Purchase orders awaiting approval', detail: money(p.pipeline.awaitingApproval), count: p.pipeline.awaitingApproval.count, tone: 'amber', to: '/purchase-orders', tab: 'awaiting' });
-  add({ key: 'due7', icon: Truck, label: 'Deliveries due this week', detail: money(p.dueThisWeek), count: p.dueThisWeek.count, tone: 'blue', to: '/purchase-orders', tab: 'issued' });
+  add({ key: 'due7', icon: Truck, label: 'Deliveries due this week', detail: deliveryAmount(p.dueThisWeek), count: p.dueThisWeek.count, tone: 'blue', to: '/purchase-orders', tab: 'issued' });
   add({ key: 'bills-due', icon: CalendarClock, label: 'Bills due in 7 days', detail: formatRupees(p.billsDueNext7.valuePaise), count: p.billsDueNext7.count, tone: 'amber', to: '/bills' });
   add({ key: 'low', icon: PackageOpen, label: 'Items below reorder level', detail: 'At site stores', count: p.lowStockCount, tone: 'amber', to: '/stock', tab: 'low' });
   add({ key: 'indents', icon: ClipboardList, label: 'Indents to approve', detail: 'Site requests for material', count: p.pendingIndents, tone: 'blue', to: '/indents', tab: 'submitted' });
-  add({ key: 'not-ordered', icon: ShoppingCart, label: 'Approved indents not ordered', detail: 'Raise a purchase order', count: p.pipeline.approvedNotOrdered, tone: 'blue', to: '/indents', tab: 'approved' });
+  add({ key: 'not-ordered', icon: ShoppingCart, label: 'Approved indents with quantity to order', detail: 'Raise a purchase order', count: p.pipeline.approvedNotOrdered, tone: 'blue', to: '/indents', tab: 'approved' });
   if (extra.itcAtRiskPaise && extra.itcAtRiskPaise > 0)
     add({ key: 'itc', icon: BadgePercent, label: 'ITC at risk in GSTR-2B', detail: `${formatRupees(extra.itcAtRiskPaise)} of ITC, ${monthLabel(extra.gstPeriod)} return`, count: Math.max(extra.itcIssues ?? 1, 1), tone: 'amber', to: '/gst' });
   if (can(role, 'vendors.verify'))
@@ -232,7 +234,7 @@ function PipelineStrip({ p, loading }: { p?: ProcurementSummary; loading: boolea
   const stages: Array<{ label: string; count: number; value?: number; to: string; tab: string; tone?: 'amber' | 'emerald' }> = p
     ? [
         { label: 'Indents to approve', count: p.pipeline.requested, to: '/indents', tab: 'submitted' },
-        { label: 'Approved, not ordered', count: p.pipeline.approvedNotOrdered, to: '/indents', tab: 'approved' },
+        { label: 'Approved, quantity to order', count: p.pipeline.approvedNotOrdered, to: '/indents', tab: 'approved' },
         { label: 'Orders awaiting approval', count: p.pipeline.awaitingApproval.count, value: p.pipeline.awaitingApproval.valuePaise, to: '/purchase-orders', tab: 'awaiting', tone: 'amber' },
         { label: 'Issued, not received', count: p.pipeline.issued.count, value: p.pipeline.issued.valuePaise, to: '/purchase-orders', tab: 'issued' },
         { label: 'Partly received', count: p.pipeline.partReceived.count, value: p.pipeline.partReceived.valuePaise, to: '/purchase-orders', tab: 'partial' },
@@ -350,7 +352,7 @@ function Tile({ label, figure, tone, to, tab }: { label: string; figure: Figure;
     >
       <p className="text-label font-medium text-slate-600">{label}</p>
       <p className={cn('mt-1 text-2xl leading-8 font-semibold tabular-nums', tone === 'red' && figure.count > 0 ? 'text-red-700' : 'text-slate-900')}>{figure.count}</p>
-      <p className="truncate text-label text-slate-500 tabular-nums">{figure.valuePaise ? compactRupees(figure.valuePaise) : 'Nothing'}</p>
+      <p className="truncate text-label text-slate-500 tabular-nums">{compactRupees(deliveryValue(figure))}<span className="mt-0.5 block text-micro">{figure.remainingPaise === undefined ? 'Original order value' : 'Still to receive'}</span></p>
     </Link>
   );
 }
@@ -686,7 +688,7 @@ function OfficeView({ me }: { me: SessionUser }) {
       <StatCard
         label="Open purchase orders"
         value={p ? p.openPos.count : 0}
-        sub={p ? `${compactRupees(p.openPos.valuePaise)} still to receive` : ''}
+        sub={p ? `${compactRupees(deliveryValue(p.openPos))} ${p.openPos.remainingPaise === undefined ? 'original order value' : 'still to receive'}` : ''}
         icon={ShoppingCart}
         tone="violet"
         loading={loading}

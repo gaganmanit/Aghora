@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { compactRupees } from '../components/charts';
 import { setTokens } from '../api';
 import { PROJECT, SETTINGS, user } from '../test-fixtures';
 import { renderApp } from '../test-utils';
@@ -198,4 +199,17 @@ describe('Dashboard design in Settings', () => {
     expect(await within(pc).findByRole('button', { name: 'Use this design' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Make company default' })).toBeNull();
   });
+});
+
+
+it.each([true, false])('labels outstanding procurement value honestly when remaining amounts are available %s', async available => {
+  design = { userDesign: 'procurement-control', companyDefault: 'classic', effective: 'procurement-control' };
+  const p = { ...procurement, openPos: { ...procurement.openPos, ...(available ? { remainingPaise: 1000000 } : {}) }, overduePos: { ...procurement.overduePos, ...(available ? { remainingPaise: 123400 } : {}) } };
+  server.use(http.get('/api/dashboard/summary', () => HttpResponse.json({ ...summary, procurement: p })));
+  renderApp('/');
+  const attention = await screen.findByRole('region', { name: 'Attention required' });
+  expect(await within(attention).findByRole('link', { name: /Approved indents with quantity to order/ })).toBeTruthy();
+  expect(within(attention).getByRole('link', { name: /Deliveries overdue/ }).textContent).toContain(available ? '₹1,234 remaining' : 'original order value');
+  expect(screen.getByText(available ? `${compactRupees(1000000)} still to receive` : `${compactRupees(procurement.openPos.valuePaise)} original order value`)).toBeTruthy();
+  expect(screen.getByRole('link', { name: /Approved, quantity to order/ })).toBeTruthy();
 });

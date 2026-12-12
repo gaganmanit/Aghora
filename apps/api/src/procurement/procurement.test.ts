@@ -704,3 +704,96 @@ describe('purchase order attachments', () => {
     expect((await call(w.app, w.accountant, 'GET', `/api/files/${quote.id}`)).statusCode).toBe(200);
   });
 });
+
+describe('remaining procurement', () => {
+  const dashboard = async (date: string) => ok(await call(w.app, w.owner, 'GET', '/api/dashboard/summary?date=' + date)).procurement;
+  const close = async (id: string) => ok(await call(w.app, w.manager, 'POST', '/api/purchase-orders/' + id + '/short-close', { reason: 'Fictional supplier unable to fulfil the balance' }));
+  let supplier: string;
+  let aggregate: string;
+  beforeAll(async () => {
+    const [v] = await w.db.insert(parties).values({ type: 'vendor', name: 'Fictional local aggregate', stateCode: '23', verificationStatus: 'verified', creditDays: 0 }).returning();
+    supplier = v!.id;
+    aggregate = await newItem(w.accountant, { code: 'GRIT-PAISE', name: 'Fictional grit', category: 'material', uom: 'kg', gstBps: 1800 });
+    await map(supplier, aggregate, 12345, 1800);
+    await map(supplier, cement, 38000, 1800);
+  });
+
+  it('counts a partially ordered indent once and reopens only the unmet requirement after short-close', async () => {
+    const n = async () => (await dashboard('2026-12-05')).pipeline.approvedNotOrdered;
+    const before = await n();
+    const draft = ok(await call(w.app, w.supervisor, 'POST', '/api/indents', {
+      projectId: w.projectId, requiredBy: '2026-12-10', lines: [{ itemId: aggregate, qty: '100.501' }, { itemId: cement, qty: '1' }],
+    }), 201);
+    ok(await call(w.app, w.supervisor, 'POST', '/api/indents/' + draft.id + '/submit', {}));
+    expect(await n()).toBe(before);
+    const approved = ok(await call(w.app, w.manager, 'POST', '/api/indents/' + draft.id + '/approve', {}));
+    expect(await n()).toBe(before + 1);
+    const line = { itemId: aggregate, ratePaise: 12345, gstBps: 1800, indentLineId: approved.lines[0].id };
+    const po = await issuedPo([{ ...line, qty: '100.5' }, { itemId: cement, qty: '1', ratePaise: 38000, gstBps: 1800, indentLineId: approved.lines[1].id }], { vendor: supplier });
+    expect(await n()).toBe(before + 1);
+    await draftPo([{ ...line, qty: '0.001' }], { vendor: supplier });
+    expect(await n()).toBe(before);
+    ok(await receive(po, [['41', '1', 'Damaged'], ['1']]));
+    expect(await n()).toBe(before);
+    await close(po.id);
+    expect(await n()).toBe(before + 1);
+    const replacement = await draftPo([{ ...line, qty: '60.5' }], { vendor: supplier });
+    expect(await n()).toBe(before);
+    ok(await call(w.app, w.accountant, 'POST', '/api/purchase-orders/' + replacement.id + '/discard', {}));
+    expect(await n()).toBe(before + 1);
+  });
+
+  it('keeps 7 and 15 day boundaries inclusive and omits undated orders from due amounts', async () => {
+    const date = '2026-12-05';
+    const before = await dashboard(date);
+    const line = { itemId: aggregate, qty: '1', ratePaise: 12345, gstBps: 1800 };
+    const orders = [];
+    for (const expectedDate of ['2026-12-11', '2026-12-12', '2026-12-19', '2026-12-20']) {
+      orders.push(await issuedPo([line], { vendor: supplier, expectedDate }));
+    }
+    const draft = await draftPo([line], { vendor: supplier });
+    ok(await call(w.app, w.accountant, 'PATCH', '/api/purchase-orders/' + draft.id, { expectedDate: null }));
+    for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) {
+      ok(await call(w.app, user, 'POST', '/api/purchase-orders/' + draft.id + '/' + action, {}));
+    }
+    const after = await dashboard(date);
+    // The original PO rounds to rupees. 12345 paise plus GST estimates to 14567 paise.
+    for (const [key, count] of [['openPos', 5], ['overduePos', 0], ['dueThisWeek', 1], ['dueNext15', 3]] as const) {
+      expect(after[key].count).toBe(before[key].count + count);
+      expect(after[key].remainingPaise - before[key].remainingPaise).toBe(14567 * count);
+    }
+    for (const po of [...orders, draft]) await close(po.id);
+  });
+
+  it('reconciles partial order estimates to the cash forecast without changing original values', async () => {
+    const date = '2026-12-05';
+    const before = await dashboard(date);
+    const later = await dashboard('2026-12-06');
+    const po = await issuedPo([
+      { itemId: aggregate, qty: '10.501', ratePaise: 12345, gstBps: 1800 },
+      { itemId: cement, qty: '2', ratePaise: 38000, gstBps: 1800 },
+    ], { vendor: supplier, expectedDate: date, projectId: w.otherProjectId });
+    ok(await receive(po, [['5.123', '0.122', 'Crushed'], ['1']], w.manager));
+    const partial = await dashboard(date);
+    // One bag and 5.5 kg remain. Estimate inclusive of GST, rounded per line to paise.
+    const expected = 44840 + 80119;
+    const { cashForecast } = await import('../analytics/analytics.js');
+    const forecast = () => cashForecast(w.db, { today: date, projectId: w.otherProjectId });
+    const link = '/purchase-orders/' + po.id;
+    expect((await forecast()).upcoming.find(flow => flow.link === link)?.paise).toBe(expected);
+    for (const key of ['openPos', 'dueNext15', 'dueThisWeek']) {
+      expect(partial[key].count).toBe(before[key].count + 1);
+      expect(partial[key].valuePaise).toBe(before[key].valuePaise + po.totalPaise);
+      expect(partial[key].remainingPaise).toBe(before[key].remainingPaise + expected);
+    }
+    const overdue = (await dashboard('2026-12-06')).overduePos;
+    expect(overdue.remainingPaise).toBe(later.overduePos.remainingPaise + expected);
+    expect(partial.overduePos).toEqual(before.overduePos);
+    await close(po.id);
+    const closed = await dashboard(date);
+    expect(closed.openPos).toEqual(before.openPos);
+    expect(closed.dueThisWeek).toEqual(before.dueThisWeek);
+    expect(closed.poValueByMonth).toEqual(partial.poValueByMonth);
+    expect((await forecast()).upcoming.some(flow => flow.link === link)).toBe(false);
+  });
+});

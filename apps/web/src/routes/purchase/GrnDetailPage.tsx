@@ -12,7 +12,8 @@ import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, Card, ConfirmDialog, DataTable, DetailList, DocPageSkeleton, FootCell, formatDate, PageHeader, StatusBadge, toast, type Column } from '../../components/ui';
 import { grnStatus } from './GrnsPage';
-import { DELIVERIES_PATH, GRN_LISTS_KEY, grnKey, PO_LISTS_KEY, poKey, qtyUnit, type GrnDetail, type GrnLine } from './types';
+import { refreshProcurement } from './refresh';
+import { DELIVERIES_PATH, grnKey, qtyUnit, type GrnDetail, type GrnLine } from './types';
 
 const GRN_STEPS = { submit: 'Received and posted', discard: 'Discarded', cancel: 'Cancelled' };
 
@@ -38,8 +39,7 @@ function GrnView({ g }: { g: GrnDetail }) {
   const hasMoney = g.acceptedValuePaise !== undefined;
   const fileInputId = `grn-file-${g.id}`;
 
-  const refresh = () =>
-    Promise.all([qc.invalidateQueries({ queryKey: GRN_LISTS_KEY }), qc.invalidateQueries({ queryKey: PO_LISTS_KEY }), qc.invalidateQueries({ queryKey: poKey(g.purchaseOrderId) }), qc.invalidateQueries({ queryKey: ['stock'] })]);
+  const refresh = () => refreshProcurement(qc);
   const post = useMutation({
     mutationFn: () => api<GrnDetail>(`/api/grns/${g.id}/submit`, { method: 'POST', body: {} }),
     onSuccess: async (saved) => {
