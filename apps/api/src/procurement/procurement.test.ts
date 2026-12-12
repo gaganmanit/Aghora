@@ -461,7 +461,7 @@ describe('3-way match on purchase bills', () => {
       { code: '1170', debit: 2_05_200, credit: 0, partyId: null, projectId: null },
       { code: '1171', debit: 2_05_200, credit: 0, partyId: null, projectId: null },
       { code: '2110', debit: 0, credit: 26_90_400, partyId: vendorId, projectId: null },
-      { code: '2170', debit: 22_80_000, credit: 0, partyId: null, projectId: w.projectId },
+      { code: '2170', debit: 22_80_000, credit: 0, partyId: vendorId, projectId: w.projectId },
     ]);
     // This PO's receipt (60 × ₹380, credited at the GRN) is now cleared by the bill.
     const grnb = await w.db.select().from(journalLines).where(and(eq(journalLines.accountId, A2170), eq(journalLines.projectId, w.projectId)));
@@ -487,6 +487,49 @@ describe('3-way match on purchase bills', () => {
     // Within 1% tolerance a fraction is fine.
     const small = ok(await call(w.app, w.accountant, 'PATCH', `/api/purchase-bills/${qty.id}`, { lines: [{ description: 'Cement', accountId: A2170, qty: '0.8', unit: 'bag', ratePaise: 38000, gstBps: 1800, poLineId: po.lines[0]!.id }] }));
     expect(small.match.status).toBe('matched');
+  });
+});
+
+describe('goods received not billed clears at the PO rate', () => {
+  /** Net 2170 (debit − credit) over the GRN and bill entries of one order. */
+  async function grniNet(entryIds: string[]) {
+    const rows = await w.db
+      .select({ net: sql<string>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::text` })
+      .from(journalLines)
+      .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
+      .where(and(eq(accounts.systemKey, '2170'), sql`${journalLines.entryId} in ${entryIds}`));
+    return Number(rows[0]!.net);
+  }
+
+  it('a rate difference within tolerance and GST without input credit go to 5100, so 2170 nets to zero', async () => {
+    const po = await issuedPo([{ itemId: cement, qty: '100', ratePaise: 38000, gstBps: 1800 }]);
+    ok(await receive(po, [['100']], w.supervisor, '2026-12-06'));
+    const [grn] = await w.db.execute<{ journal_entry_id: string }>(sql`select journal_entry_id from grns where purchase_order_id = ${po.id}`).then((r) => r.rows);
+    const [a2170] = await w.db.select({ id: accounts.id }).from(accounts).where(eq(accounts.systemKey, '2170'));
+    const bill = ok(
+      await call(w.app, w.accountant, 'POST', '/api/purchase-bills', {
+        partyId: vendorId,
+        billNo: 'SCT/GRNI-1',
+        billDate: '2026-12-08',
+        projectId: w.projectId,
+        placeOfSupply: '23',
+        purchaseOrderId: po.id,
+        lines: [{ description: 'Cement OPC 53', hsnSac: '2523', accountId: a2170!.id, qty: '100', unit: 'bag', ratePaise: 38300, gstBps: 1800, itcEligible: false, poLineId: po.lines[0]!.id }],
+      }),
+      201,
+    );
+    expect(bill.match.status).toBe('matched'); // ₹383 against ₹380 is within 1%
+    ok(await upload(w.app, w.accountant, { docType: 'purchase_bill', docId: bill.id }, { filename: 'b.jpg', content: SAMPLE.jpeg }), 201);
+    ok(await call(w.app, w.accountant, 'POST', `/api/purchase-bills/${bill.id}/submit`, {}));
+    ok(await call(w.app, w.manager, 'POST', `/api/purchase-bills/${bill.id}/verify`, {}));
+    const posted = ok(await call(w.app, w.owner, 'POST', `/api/purchase-bills/${bill.id}/approve`, {}));
+    expect(await entryLines(w.db, posted.journalEntryId)).toEqual([
+      { code: '2110', debit: 0, credit: 45_19_400, partyId: vendorId, projectId: null },
+      { code: '2170', debit: 38_00_000, credit: 0, partyId: vendorId, projectId: w.projectId },
+      // ₹300 rate difference + ₹6,894 GST without input credit, charged to the project's material cost.
+      { code: '5100', debit: 7_19_400, credit: 0, partyId: null, projectId: w.projectId },
+    ]);
+    expect(await grniNet([grn!.journal_entry_id, posted.journalEntryId])).toBe(0);
   });
 });
 

@@ -5,7 +5,10 @@ import {
   purchaseBillAmounts,
   purchaseBillCreateSchema,
   GOODS_RECEIVED_NOT_BILLED_ACCOUNT,
+  MATERIALS_ACCOUNT,
   PURCHASE_BILL_PREFIX,
+  qtyToMilli,
+  qtyValuePaise,
   type DocStatus,
   type PurchaseBillCreate,
   type PurchaseBillPatch,
@@ -76,7 +79,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
     if (!account) throw unknownRef(`Line ${i + 1}: unknown account`);
     if (l.poLineId) {
       // Goods on the order were taken into site stock at the GRN; the bill clears 2170.
-      if (account.code !== GOODS_RECEIVED_NOT_BILLED_ACCOUNT) {
+      if (account.systemKey !== GOODS_RECEIVED_NOT_BILLED_ACCOUNT) {
         throw new DomainError('BAD_LINE_ACCOUNT', 422, `Line ${i + 1}: a line billing a purchase-order item goes to ${GOODS_RECEIVED_NOT_BILLED_ACCOUNT} Goods Received Not Billed`);
       }
       return;
@@ -434,11 +437,24 @@ export async function updatePurchaseBill(
  * credit; the line's project, else the bill's), Dr 1170/1171/1172 input credit, Cr 2110
  * payable and Cr 2140 TDS (both tagged with the supplier), and 5900 round off on
  * whichever side balances the entry. Zero amounts are left out.
+ *
+ * A line billing a purchase-order item clears 2170 Goods Received Not Billed with what the
+ * GRNs credited for that quantity: bill qty × PO rate, tagged with the vendor. The rest of the
+ * line's cost (bill rate above or below the PO rate, and GST that is not input credit) is
+ * charged to 5100 Materials of the project, as the material has been or will be consumed
+ * there at the PO rate. A quantity billed ahead of receipt leaves 2170 in debit for the
+ * vendor until the GRN credits it.
  */
 export async function billJournalLines(db: DbOrTx, bill: PurchaseBillDetail): Promise<PostLine[]> {
   const id = async (code: string) => (await systemAccount(db, code)).id;
   const out: PostLine[] = [];
   const itc = { cgst: 0, sgst: 0, igst: 0 };
+  const poLineIds = bill.lines.map((l) => l.poLineId).filter((x): x is string => !!x);
+  const poRate = new Map(
+    poLineIds.length
+      ? (await db.select({ id: purchaseOrderLines.id, ratePaise: purchaseOrderLines.ratePaise }).from(purchaseOrderLines).where(inArray(purchaseOrderLines.id, poLineIds))).map((r) => [r.id, r.ratePaise])
+      : [],
+  );
   for (const l of bill.lines) {
     const tax = l.cgstPaise + l.sgstPaise + l.igstPaise;
     if (l.itcEligible) {
@@ -448,7 +464,16 @@ export async function billJournalLines(db: DbOrTx, bill: PurchaseBillDetail): Pr
     }
     const amount = l.taxablePaise + (l.itcEligible ? 0 : tax);
     const projectId = l.projectId ?? bill.projectId;
-    if (amount > 0) out.push({ accountId: l.accountId, ...(projectId ? { projectId } : {}), debitPaise: amount });
+    const project = projectId ? { projectId } : {};
+    if (l.poLineId) {
+      const grni = qtyValuePaise(qtyToMilli(l.qty), poRate.get(l.poLineId)!);
+      if (grni > 0) out.push({ accountId: l.accountId, ...project, partyId: bill.partyId, debitPaise: grni });
+      const variance = amount - grni;
+      if (variance > 0) out.push({ accountId: await id(MATERIALS_ACCOUNT), ...project, debitPaise: variance });
+      if (variance < 0) out.push({ accountId: await id(MATERIALS_ACCOUNT), ...project, creditPaise: -variance });
+      continue;
+    }
+    if (amount > 0) out.push({ accountId: l.accountId, ...project, debitPaise: amount });
   }
   for (const [code, amount] of [['1170', itc.cgst], ['1171', itc.sgst], ['1172', itc.igst]] as const) {
     if (amount > 0) out.push({ accountId: await id(code), debitPaise: amount });
