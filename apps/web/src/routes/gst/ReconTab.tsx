@@ -179,6 +179,10 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
             <Link to="/bills/$id" params={{ id: i.billId }} className="font-medium text-slate-900 tabular-nums hover:text-blue-700 hover:underline">
               {i.invoiceNo}
             </Link>
+          ) : i.raBillId ? (
+            <Link to="/ra-bills/$id" params={{ id: i.raBillId }} className="font-medium text-slate-900 tabular-nums hover:text-blue-700 hover:underline">
+              {i.invoiceNo}
+            </Link>
           ) : (
             <span className="font-medium text-slate-900 tabular-nums">{i.invoiceNo}</span>
           )}

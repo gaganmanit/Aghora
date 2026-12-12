@@ -425,7 +425,10 @@ function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail
           <Card title="Deductions" description="Advance recovered and any other recovery from the contractor, each with its reason.">
             <div className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Contractor's bill no. (optional)">
+                <Field
+                  label={basis.gstRegistered ? "Contractor's tax invoice no." : "Contractor's bill no. (optional)"}
+                  hint={basis.gstRegistered ? 'Needed before submitting: GSTR-2B matches the input credit by it' : undefined}
+                >
                   <Input value={billNo} maxLength={50} placeholder="As on their bill or invoice" onChange={(e) => setBillNo(e.target.value)} />
                 </Field>
                 {basis.advanceMaxPaise !== null || advancePaise > 0 ? (

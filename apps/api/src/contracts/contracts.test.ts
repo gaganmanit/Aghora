@@ -372,10 +372,44 @@ describe('RA bills', () => {
     expect(c).toMatchObject({ payablePaise: ra1.netPayablePaise, retentionHeldPaise: 383_246, advanceOutstandingPaise: 5_000_000 - 766_491 });
   });
 
+  it("counts the bill's input credit in the month's GST and matches it to the contractor's invoice in GSTR-2B", async () => {
+    const summary = ok(await call(w.app, w.accountant, 'GET', '/api/reports/gst-summary?month=2026-12'));
+    expect(summary.input.totals).toEqual({ cgst: 689_842, sgst: 689_842, igst: 0 });
+    expect(summary.input.rows).toEqual([
+      { gstBps: 1800, head: 'cgst', taxablePaise: 7_664_910, taxPaise: 689_842 },
+      { gstBps: 1800, head: 'sgst', taxablePaise: 7_664_910, taxPaise: 689_842 },
+    ]);
+
+    // Before the 2B arrives the bill is listed as not reported yet; then it matches by GSTIN + their bill number.
+    ok(await call(w.app, w.accountant, 'POST', '/api/gst/reconcile', { period: '2026-12' }));
+    let items = ok(await call(w.app, w.accountant, 'GET', '/api/gst/reconciliation?period=2026-12')).items;
+    expect(items).toEqual([expect.objectContaining({ status: 'missing_in_2b', raBillId: ra1.id, billId: null, invoiceNo: 'RCW/26/112', itcAtRiskPaise: 1_379_684 })]);
+    const file = JSON.stringify({
+      data: {
+        gstin: '23AAAFA1234B1Z9',
+        rtnprd: '122026',
+        docdata: {
+          b2b: [
+            {
+              ctin: '23ABCDE1234F1Z5',
+              trdnm: 'Ram Civil Works',
+              inv: [{ inum: 'RCW/26/112', typ: 'R', dt: '08-12-2026', val: 90_444.94, pos: '23', rev: 'N', itcavl: 'Y', items: [{ num: 1, rt: 18, txval: 76_649.1, igst: 0, cgst: 6_898.42, sgst: 6_898.42, cess: 0 }] }],
+            },
+          ],
+        },
+      },
+    });
+    ok(await call(w.app, w.accountant, 'POST', '/api/gst/gstr2b/import', { content: file, fileName: 'GSTR2B_122026.json' }), 201);
+    items = ok(await call(w.app, w.accountant, 'GET', '/api/gst/reconciliation?period=2026-12')).items;
+    expect(items).toEqual([expect.objectContaining({ status: 'matched', raBillId: ra1.id, partyId: ram, itcAtRiskPaise: 0 })]);
+  });
+
   it('carries previous quantities into the next bill; cancels only the latest', async () => {
     await verifiedMb(wo.id, '2026-12-09', [{ woItemId: wo.items[0]!.id, location: 'Block A, first floor', length: '10', breadth: '0.23', height: '3' }]);
     const ra2 = ok(await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: wo.id, billDate: '2026-12-10' }), 201);
     expect(ra2).toMatchObject({ raSeq: 2, previousGrossPaise: 7_664_910 });
+    // A GST-registered contractor's own invoice number is needed before it goes for approval.
+    expect(code(await act(w.accountant, 'ra-bills', ra2.id, 'submit'))).toBe('CONTRACTOR_BILL_NO_REQUIRED');
     expect(ra2.lines).toHaveLength(1);
     expect(ra2.lines[0]).toMatchObject({ prevQty: '13.317', thisQty: '6.900' });
 
@@ -433,7 +467,7 @@ describe('RA bills', () => {
     ok(await act(w.manager, 'work-orders', lwo.id, 'verify'));
     const lissued = ok(await act(w.owner, 'work-orders', lwo.id, 'approve'));
     await verifiedMb(lwo.id, '2026-12-06', [{ woItemId: lissued.items[0].id, length: '10', breadth: '0.23', height: '3' }]);
-    const b = ok(await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: lwo.id, billDate: '2026-12-07' }), 201);
+    const b = ok(await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: lwo.id, billDate: '2026-12-07', contractorBillNo: 'RCW/26/140' }), 201);
     expect(b).toMatchObject({ gstRegistered: false, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, grossPaise: 828_000, tdsBps: 100, tdsPaise: 8_280, retentionPaise: 0 });
     expect(b.netPayablePaise).toBe(828_000 - 8_280);
   });
@@ -441,7 +475,7 @@ describe('RA bills', () => {
   it('puts GST into cost where the project cannot take credit', async () => {
     await w.db.update(projects).set({ type: 'development' }).where(eq(projects.id, w.projectId));
     try {
-      const r = ok(await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: wo.id, billDate: '2026-12-10' }), 201);
+      const r = ok(await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: wo.id, billDate: '2026-12-10', contractorBillNo: 'RCW/26/141' }), 201);
       expect(r.itcEligible).toBe(false);
       ok(await act(w.accountant, 'ra-bills', r.id, 'submit'));
       ok(await act(w.manager, 'ra-bills', r.id, 'verify'));

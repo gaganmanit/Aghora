@@ -112,6 +112,7 @@ describe('RA bill deductions from site recoveries', () => {
       await call(w.app, w.accountant, 'POST', '/api/ra-bills', {
         workOrderId: woId,
         billDate: '2026-12-07',
+        contractorBillNo: 'SCW/77',
         deductions: [
           { kind: 'other', reason: `${recs.here!.sourceNo}: cement bags burst`, amountPaise: 1, recoveryId: recs.here!.id },
           { kind: 'wastage', reason: `${recs.there!.sourceNo}: cement at Sharma Villa`, amountPaise: 1, recoveryId: recs.there!.id },

@@ -11,6 +11,7 @@ import type { Actor } from '../accounting/posting.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { purchaseBillLines, purchaseBills } from '../db/schema/bills.js';
+import { raBills } from '../db/schema/contracts.js';
 import { gstr2bImports, gstr2bRecords, gstReconItems } from '../db/schema/gst.js';
 import { parties } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
@@ -117,6 +118,8 @@ function gstinWarning(fileGstin: string | null, ours: string | null): string[] {
 }
 
 interface BookBill {
+  /** A purchase bill, or a contractor's RA bill (its contractor bill number is the invoice). */
+  kind: 'purchase' | 'ra';
   id: string;
   partyId: string;
   partyName: string;
@@ -129,7 +132,11 @@ interface BookBill {
   itcPaise: number;
 }
 
-/** Posted purchase bills from GST-registered suppliers (optionally only those dated in a month). */
+/**
+ * Inward supplies in the books: posted purchase bills from GST-registered suppliers, and posted
+ * RA bills of GST-registered contractors (keyed by the contractor's own bill number), optionally
+ * only those dated in a month.
+ */
 async function bookBills(db: DbOrTx, where?: { from: string; to: string }): Promise<BookBill[]> {
   const rows = await db
     .select({
@@ -154,8 +161,43 @@ async function bookBills(db: DbOrTx, where?: { from: string; to: string }): Prom
       ),
     )
     .orderBy(asc(purchaseBills.billDate));
-  return rows.map((r) => ({ ...r, gstin: r.gstin!.toUpperCase() }));
+  const ra = await db
+    .select({
+      id: raBills.id,
+      partyId: raBills.contractorId,
+      partyName: parties.name,
+      gstin: parties.gstin,
+      billNo: sql<string>`coalesce(${raBills.contractorBillNo}, ${raBills.docNo})`,
+      billDate: raBills.billDate,
+      taxablePaise: raBills.grossPaise,
+      taxPaise: sql<number>`(${raBills.cgstPaise} + ${raBills.sgstPaise} + ${raBills.igstPaise})::bigint`.mapWith(Number),
+      itcEligible: raBills.itcEligible,
+    })
+    .from(raBills)
+    .innerJoin(parties, eq(parties.id, raBills.contractorId))
+    .where(
+      and(
+        eq(raBills.status, 'posted'),
+        eq(raBills.gstRegistered, true),
+        isNotNull(parties.gstin),
+        where ? sql`${raBills.billDate} between ${where.from} and ${where.to}` : undefined,
+      ),
+    )
+    .orderBy(asc(raBills.billDate));
+  return [
+    ...rows.map((r) => ({ ...r, kind: 'purchase' as const, gstin: r.gstin!.toUpperCase() })),
+    ...ra.map(({ itcEligible, ...r }) => ({
+      ...r,
+      kind: 'ra' as const,
+      gstin: r.gstin!.toUpperCase(),
+      billNoNorm: normalizeBillNo(r.billNo),
+      itcPaise: itcEligible ? r.taxPaise : 0,
+    })),
+  ].sort((a, b) => a.billDate.localeCompare(b.billDate));
 }
+
+/** The books-side reference of a reconciliation row. */
+const bookRef = (b: BookBill) => (b.kind === 'ra' ? { raBillId: b.id } : { billId: b.id });
 
 const near = (a: number, b: number) => Math.abs(a - b) <= GST_RECON_TOLERANCE_PAISE;
 
@@ -163,7 +205,7 @@ type NewItem = typeof gstReconItems.$inferInsert;
 
 /**
  * Rebuilds the reconciliation of a period: each GSTR-2B invoice of the current import is
- * matched to a posted purchase bill by supplier GSTIN + bill number (any date: suppliers
+ * matched to a posted purchase bill or contractor RA bill by supplier GSTIN + bill number (any date: suppliers
  * often report late); then by bill number and amounts under another GSTIN; else it is
  * missing in the books. Bills dated in the period that no current 2B record (of any period)
  * matches are missing in 2B. Values within ₹1 count as equal. The accountant's resolution
@@ -205,7 +247,7 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
       used.add(exact.id);
       const withBill = {
         ...base,
-        billId: exact.id,
+        ...bookRef(exact),
         partyId: exact.partyId,
         booksDate: exact.billDate,
         booksTaxablePaise: exact.taxablePaise,
@@ -231,7 +273,7 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
       items.push({
         ...base,
         status: 'gstin_mismatch',
-        billId: other.id,
+        ...bookRef(other),
         partyId: other.partyId,
         booksDate: other.billDate,
         booksTaxablePaise: other.taxablePaise,
@@ -265,7 +307,7 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
       items.push({
         period,
         status: 'missing_in_2b',
-        billId: b.id,
+        ...bookRef(b),
         partyId: b.partyId,
         ctin: b.gstin,
         invoiceNo: b.billNo,
@@ -280,12 +322,13 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
 
   // Keep the accountant's decisions (and when the row first appeared) across re-runs.
   const previous = await tx.select().from(gstReconItems).where(eq(gstReconItems.period, period));
-  const prevByKey = new Map(previous.map((p) => [`${p.recordKey ?? ''}|${p.billId ?? ''}|${p.status}`, p]));
+  const key = (p: { recordKey?: string | null; billId?: string | null; raBillId?: string | null; status: string }) => `${p.recordKey ?? ''}|${p.billId ?? p.raBillId ?? ''}|${p.status}`;
+  const prevByKey = new Map(previous.map((p) => [key(p), p]));
   await tx.delete(gstReconItems).where(eq(gstReconItems.period, period));
   if (items.length > 0) {
     await tx.insert(gstReconItems).values(
       items.map((i) => {
-        const p = prevByKey.get(`${i.recordKey ?? ''}|${i.billId ?? ''}|${i.status}`);
+        const p = prevByKey.get(key(i));
         return p
           ? { ...i, id: p.id, resolution: p.resolution, note: p.note, resolvedBy: p.resolvedBy, resolvedAt: p.resolvedAt, createdAt: p.createdAt }
           : i;
@@ -344,6 +387,7 @@ export async function reconItems(db: DbOrTx, period: string, status?: GstReconSt
       status: gstReconItems.status,
       recordId: gstReconItems.recordId,
       billId: gstReconItems.billId,
+      raBillId: gstReconItems.raBillId,
       partyId: gstReconItems.partyId,
       partyName: parties.name,
       supplierName: gstr2bRecords.supplierName,

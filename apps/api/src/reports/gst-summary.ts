@@ -1,6 +1,7 @@
 import { and, asc, between, eq, sql, type SQLWrapper } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
 import { purchaseBillLines, purchaseBills, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
+import { raBillLines, raBills } from '../db/schema/contracts.js';
 
 export const GST_HEADS = ['cgst', 'sgst', 'igst'] as const;
 export type GstHead = (typeof GST_HEADS)[number];
@@ -111,7 +112,8 @@ export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
 
 /**
  * GST for a month: output tax from posted sales invoices (by invoice date) and input tax
- * from posted purchase bills (by bill date), ITC-eligible lines only. Cancelled documents
+ * from posted purchase bills (by bill date), ITC-eligible lines only, and from posted RA
+ * bills of GST-registered contractors on projects that allow ITC. Cancelled documents
  * are excluded (only status 'posted' counts).
  */
 export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary> {
@@ -151,7 +153,30 @@ export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary>
     .groupBy(purchaseBillLines.gstBps, purchaseBills.interState)
     .orderBy(asc(purchaseBillLines.gstBps));
 
+  // Contractors' RA bills carry input credit too (Dr 1170-1172 on approval) when the contractor
+  // is GST-registered and the project allows ITC.
+  const ra = await db
+    .select({
+      gstBps: raBillLines.gstBps,
+      interState: raBills.interState,
+      taxable: sum(raBillLines.taxablePaise),
+      cgst: sum(raBillLines.cgstPaise),
+      sgst: sum(raBillLines.sgstPaise),
+      igst: sum(raBillLines.igstPaise),
+    })
+    .from(raBillLines)
+    .innerJoin(raBills, eq(raBills.id, raBillLines.raBillId))
+    .where(
+      and(
+        eq(raBills.status, 'posted'),
+        eq(raBills.itcEligible, true),
+        eq(raBills.gstRegistered, true),
+        between(raBills.billDate, from, to),
+      ),
+    )
+    .groupBy(raBillLines.gstBps, raBills.interState);
+
   const output = side(out);
-  const input = side(inn);
+  const input = side([...inn, ...ra]);
   return { month, output, input, ...utilise(output.totals, input.totals) };
 }

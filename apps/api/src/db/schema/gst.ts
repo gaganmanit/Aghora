@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { purchaseBills, salesInvoices } from './bills.js';
+import { raBills } from './contracts.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { vouchers } from './vouchers.js';
@@ -77,6 +78,8 @@ export const gstReconItems = pgTable(
     /** ctin|invoiceNoNorm of the 2B record: survives a re-import (record ids do not). */
     recordKey: text('record_key'),
     billId: uuid('bill_id').references(() => purchaseBills.id),
+    /** The contractor's RA bill on the books side (its contractor bill number is the invoice). */
+    raBillId: uuid('ra_bill_id').references(() => raBills.id),
     partyId: uuid('party_id').references(() => parties.id),
     ctin: text('ctin'),
     invoiceNo: text('invoice_no').notNull(),
@@ -102,9 +105,10 @@ export const gstReconItems = pgTable(
       sql`${t.status} in ('matched', 'amount_mismatch', 'date_mismatch', 'gstin_mismatch', 'missing_in_books', 'missing_in_2b')`,
     ),
     check('gst_recon_items_resolution_check', sql`${t.resolution} in ('open', 'accepted', 'flagged')`),
-    check('gst_recon_items_side_check', sql`${t.recordId} is not null or ${t.billId} is not null`),
+    check('gst_recon_items_side_check', sql`${t.recordId} is not null or ${t.billId} is not null or ${t.raBillId} is not null`),
     index('gst_recon_items_period_idx').on(t.period, t.status),
     index('gst_recon_items_bill_idx').on(t.billId),
+    index('gst_recon_items_ra_bill_idx').on(t.raBillId),
   ],
 );
 

@@ -17,6 +17,8 @@ export interface ReconItem {
   status: GstReconStatus;
   recordId: string | null;
   billId: string | null;
+  /** The contractor's RA bill when the books side is one. */
+  raBillId?: string | null;
   partyId: string | null;
   partyName: string | null;
   supplierName: string | null;

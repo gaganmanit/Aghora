@@ -495,6 +495,10 @@ registerDocType<RaDoc>(DOC_TYPE, {
     const p = await prepareRa(tx, asInput(b), { billId: doc.id, held: true });
     await tx.update(raBills).set({ ...p.header, updatedAt: new Date() }).where(eq(raBills.id, doc.id));
     await writeChildren(tx, doc.id, p);
+    // A registered contractor's tax invoice number is how its GSTR-1 (and our GSTR-2B) report it.
+    if (p.header.gstRegistered && !b.contractorBillNo?.trim()) {
+      throw new DomainError('CONTRACTOR_BILL_NO_REQUIRED', 422, "Enter the contractor's tax invoice number: the GSTR-2B match of the input credit needs it");
+    }
   },
   /** Posts the bill and marks the site recoveries it deducts as recovered (same transaction). */
   async post(tx, doc, actor) {
