@@ -36,7 +36,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check deploy scripts
-        run: shellcheck deploy/backup.sh deploy/restore.sh
+        run: shellcheck deploy/backup.sh deploy/restore.sh deploy/asset-retain.sh deploy/asset-retain.test.sh
+      - name: Check retained assets across two releases
+        run: sh deploy/asset-retain.test.sh
       - name: Check compose file
         env:
           DOMAIN: ci.example.com
@@ -49,3 +51,20 @@ jobs:
         run: docker build -f deploy/web.Dockerfile -t aghora-web:ci .
       - name: Validate Caddyfile
         run: docker run --rm -e DOMAIN=ci.example.com aghora-web:ci caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Check unprivileged web asset installation
+        run: |
+          asset_volume=$(docker volume create)
+          trap 'docker volume rm "$asset_volume"' EXIT
+          for run in 1 2; do
+            docker run --rm --network none \
+              --mount "type=volume,source=$asset_volume,target=/var/lib/aghora-web" \
+              --entrypoint sh aghora-web:ci -ec '
+                test "$(id -u)" -ne 0
+                asset-retain
+                test -s /var/lib/aghora-web/.active-assets
+                test -L /srv/assets
+                test -s /srv/index.html
+                test ! -e /var/lib/aghora-web/assets/index.html
+                test ! -e /var/lib/aghora-web/assets/sw.js
+              '
+          done

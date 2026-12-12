@@ -22,7 +22,13 @@ RUN pnpm --filter @aghora/web build
 FROM caddy:2-alpine
 # Run as an unprivileged user; the caddy binary already has cap_net_bind_service for 80/443.
 RUN addgroup -S caddy && adduser -S -G caddy -H -s /sbin/nologin caddy \
-    && mkdir -p /data /config && chown -R caddy:caddy /data /config
+    && mkdir -p /data /config /var/lib/aghora-web/assets \
+    && chown -R caddy:caddy /data /config /var/lib/aghora-web
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/apps/web/dist /srv
+COPY deploy/asset-retain.sh /usr/local/bin/asset-retain
+RUN mv /srv/assets /opt/aghora-public-assets \
+    && ln -s /var/lib/aghora-web/assets /srv/assets \
+    && chmod 755 /usr/local/bin/asset-retain
 USER caddy
+CMD ["sh", "-ec", "asset-retain && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]

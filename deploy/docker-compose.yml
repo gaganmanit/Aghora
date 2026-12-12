@@ -91,6 +91,8 @@ services:
       # Certificates and keys: keep this volume, or Caddy re-issues on every rebuild.
       - caddy_data:/data
       - caddy_config:/config
+      # Hashed public files remain available to tabs opened before a web release.
+      - web_assets:/var/lib/aghora-web
     healthcheck:
       # Caddy's admin API answers only from inside the container (localhost:2019).
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
@@ -105,3 +107,4 @@ volumes:
   files:
   caddy_data:
   caddy_config:
+  web_assets:

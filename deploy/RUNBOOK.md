@@ -253,6 +253,36 @@ dc ps
 Database migrations run by themselves when the api starts. Check `dc logs api` for "Database migrations applied" and "API listening".
 Users may need to reload the app once to get the new version.
 
+## Keeping open tabs usable during web updates
+
+The web container keeps its content-hashed JS, CSS and fonts in the dedicated `web_assets` volume. The unprivileged startup helper installs the new build and retains files from the previous build for seven days after their retirement. Restarting the current build keeps that retirement date. The web image contains `index.html`, the service worker and other application pages. Those files always come from the current image.
+
+Retaining the old files lets a tab opened before a deployment download its original PDF renderer and dependencies. A missing content hash still returns HTTP 404. Never replace an old hashed filename with the new file's contents. Never remove `web_assets` during a routine deployment.
+
+For the first deployment of asset retention, seed the volume with the exact public assets from the running image and any required rollback images before replacing the web container. Pin their image IDs first. The example below uses the Compose project name `aghora`, so its volume is `aghora_web_assets`. Confirm the actual project name and volume name on the target deployment before running it. Use only trusted Aghora web images.
+
+```sh
+previous_web_image=$(docker inspect --format '{{.Image}}' aghora-caddy-1)
+# Run the normal build and verification steps before this first-time seed.
+# Use the oldest required rollback image first, then the running image last.
+set -o pipefail
+docker run --rm --network none --entrypoint sh "$previous_web_image" -ec \
+  'cd /srv/assets && tar -cf - .' | \
+  docker run --rm -i --network none \
+    --mount type=volume,source=aghora_web_assets,target=/var/lib/aghora-web \
+    --entrypoint sh aghora-web:latest -ec '
+      seed_dir=$(mktemp -d)
+      trap "rm -rf \"$seed_dir\"" EXIT
+      tar -xf - -C "$seed_dir"
+      asset-retain "$seed_dir" /var/lib/aghora-web
+    '
+# Then start the verified web container through the normal Compose command.
+```
+
+The source archive must contain only the public `/srv/assets` directory. The helper accepts regular files with hashed public asset names and excludes symlinks, pages, service workers and environment files. The seed container mounts only the dedicated web asset volume. It needs no network, database, uploads, certificate or configuration volumes. Docker initializes the new volume with the image's unprivileged ownership.
+
+After deployment, verify the previously failed asset URL returns JavaScript with the exact old contents, the new index references the new bundle, and a fabricated missing hash still returns 404. Also verify the PDF download from an already open tab and from a fresh tab. Check the volume size during regular maintenance. Each later web startup prunes retired hashed regular files after seven complete days. No scheduled task is needed.
+
 ## Users
 
 - Add users in the app: **Users → Add user**. Only an owner can do this.
