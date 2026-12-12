@@ -1,9 +1,9 @@
 import { bpsPct, DEFAULT_PAYMENT_STAGES, formatINR, unitBookingCreateSchema, type PaymentStage } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { Building2, CalendarDays, ListOrdered, UserRound } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { PercentInput } from '../../components/PercentInput';
@@ -14,17 +14,30 @@ import { clientBody, clientDraft, ClientFields, type ClientDraft } from './Clien
 import { fieldErrors, orNull } from './form';
 import { usePartners } from './parts';
 import { fromDrafts, StagesEditor, stagesProblem, toDrafts } from './StagesEditor';
-import { leadKey, SALES_ROOT, sqft, type BookingDetail, type LeadDetail, type UnitRow } from './types';
+import { leadKey, SALES_ROOT, sqft, UNITS_KEY, type BookingDetail, type LeadDetail, type UnitRow } from './types';
 
 /**
  * Pre-book an available unit: the buyer, token amount and hold period, the agreement value
  * (list price by default) with GST, and the construction-linked payment plan.
  */
 export function BookUnitDrawer({ unit, leadId, onClose }: { unit: UnitRow; leadId?: string; onClose: () => void }) {
-  const settings = useSettings().data;
+  const settings = useSettings();
   const lead = useQuery({ queryKey: leadKey(leadId ?? ''), queryFn: () => api<LeadDetail>(`/api/leads/${leadId}`), enabled: !!leadId });
-  if (!settings || (leadId && !lead.data && !lead.error)) return null;
-  return <Inner unit={unit} lead={lead.data} settings={settings} onClose={onClose} />;
+  // A failed lookup must never detach a booking from its chosen lead.
+  if (!settings.data || (leadId && !lead.data)) {
+    const query = !settings.data ? settings : lead;
+    return (
+      <Drawer width="lg" title={`Book unit ${unit.unitNo}`} onClose={onClose}>
+        {query.error ? (
+          <div className="space-y-3">
+            <ErrorBanner error={query.error} />
+            <Button variant="secondary" loading={query.isFetching} onClick={() => void query.refetch()}>Retry</Button>
+          </div>
+        ) : <p role="status">Loading booking details…</p>}
+      </Drawer>
+    );
+  }
+  return <Inner key={unit.id} unit={unit} lead={lead.data} settings={settings.data} onClose={onClose} />;
 }
 
 function Inner({ unit, lead, settings, onClose }: { unit: UnitRow; lead?: LeadDetail; settings: Map<string, unknown>; onClose: () => void }) {
@@ -65,8 +78,47 @@ function Inner({ unit, lead, settings, onClose }: { unit: UnitRow; lead?: LeadDe
   const ok = parsed.success && !errors.holdUntil && !stageProblem && !errors['client.name'] && !errors['client.partyId'];
   const below = value != null && value < unit.listPricePaise;
 
+  // A hold on this unit may belong to someone else. Read the server's allocation
+  // without guessing from a buyer name or the unit number shared by other projects.
+  const result = useRef<HTMLDivElement>(null);
+  const lookup = useMutation({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async () => {
+      const rows = await api<UnitRow[]>('/api/units?projectId=' + unit.projectId, { cache: 'no-store' });
+      const current = rows.find(row => row.id === unit.id && row.projectId === unit.projectId);
+      const consistent = current && (current.status === 'available'
+        ? current.bookingId === null && current.bookingNo === null
+        : !!current.bookingId && !!current.bookingNo);
+      if (!current || !consistent) throw new Error('Unit information is incomplete');
+      return { rows, current };
+    },
+    onSuccess: ({ rows }) => {
+      qc.setQueryData([...UNITS_KEY, unit.projectId], rows);
+      for (const queryKey of [SALES_ROOT, ['parties']]) void qc.invalidateQueries({ queryKey, refetchType: 'none' });
+    },
+  });
+  const current = lookup.data?.current;
+  const linked = current?.bookingId;
+  const changed = current && (['unitNo', 'unitType', 'block', 'floor', 'areaSqft', 'carpetAreaSqft', 'facing',
+    'ratePaise', 'otherChargesPaise', 'listPricePaise'] as const).some(field => current[field] !== unit[field]);
+  const blocked = lookup.isPending || lookup.isError || !!linked || changed;
+  useEffect(() => {
+    if (!lookup.isIdle) {
+      result.current?.focus({ preventScroll: true });
+      result.current?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [lookup.status]);
+
   const book = useMutation({
+    networkMode: 'always',
+    retry: false,
     mutationFn: () => api<BookingDetail>('/api/bookings', { method: 'POST', body }),
+    onError: error => {
+      if (!(error instanceof ApiError) || error.status === 408 || error.status >= 500 || error.code === 'UNIT_NOT_AVAILABLE') {
+        lookup.mutate();
+      }
+    },
     onSuccess: async (b) => {
       await qc.invalidateQueries({ queryKey: SALES_ROOT });
       await qc.invalidateQueries({ queryKey: ['parties'] });
@@ -83,25 +135,54 @@ function Inner({ unit, lead, settings, onClose }: { unit: UnitRow; lead?: LeadDe
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            Cancel
+            {linked ? 'Done' : 'Cancel'}
           </Button>
-          <Button type="submit" form="book-unit-form" icon={Building2} loading={book.isPending}>
-            Pre-book unit
-          </Button>
+          {!blocked && (
+            <Button type="submit" form="book-unit-form" icon={Building2} loading={book.isPending}>
+              Pre-book unit
+            </Button>
+          )}
         </>
       }
     >
+      {!lookup.isIdle && (
+        <div ref={result} tabIndex={-1} className="mb-5 outline-none">
+          {lookup.isPending ? (
+            <Callout role="status">Checking the booking for unit {unit.unitNo}…</Callout>
+          ) : lookup.isError ? (
+            <Callout role="alert" tone="warning" title="Could not confirm the unit status"
+              action={<Button variant="secondary" onClick={() => lookup.mutate()}>Check unit again</Button>}>
+              Your entries are still here. Check availability before submitting again.
+            </Callout>
+          ) : linked ? (
+            <Callout role="status" title="This unit has a booking"
+              action={<Link className="font-semibold underline" to="/bookings/$id" params={{ id: linked }}>Open booking {current.bookingNo}</Link>}>
+              Confirm the buyer and amount before continuing. Another operator may have booked this unit.
+            </Callout>
+          ) : changed ? (
+            <Callout role="alert" tone="warning" title="Unit details changed">
+              Check the updated unit and price in the inventory. Reopen the unit to start with its current details.
+            </Callout>
+          ) : (
+            <Callout role="status" title="Unit is available">Review your entries and submit again when ready.</Callout>
+          )}
+        </div>
+      )}
       <form
+        hidden={!!linked}
         id="book-unit-form"
         noValidate
         className="space-y-6"
         onSubmit={(e) => {
           e.preventDefault();
           setTried(true);
-          if (ok) book.mutate();
+          if (ok && !blocked && !book.isPending) {
+            lookup.reset();
+            book.mutate();
+          }
         }}
       >
-        <ErrorBanner error={book.error} />
+        {lookup.isIdle && <ErrorBanner error={book.error} />}
         <FormSection title="Buyer" icon={UserRound} description="Becomes a client in Masters; stage demands are invoiced to them.">
           <ClientFields value={client} onChange={setClient} errors={errors} />
         </FormSection>

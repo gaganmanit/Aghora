@@ -183,6 +183,13 @@
       "when": 1797096452996,
       "tag": "0025_quotation_document_contacts",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797097951231,
+      "tag": "0026_jv_payment_requests",
+      "breakpoints": true
     }
   ]
 }

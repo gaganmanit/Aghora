@@ -13,7 +13,8 @@
 | `e52dbe0` | Named inspection holds. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48999253742) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48999257480) checks passed. |
 | `7dc8554` | Quotation pricing and replacement demands. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49001474778) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49001479941) checks passed. |
 | `9434557` | Turnkey booking recovery. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49003275177) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49003279882) checks passed. |
-| Approved quotation contacts | Migration 0025 has been applied to an isolated database only. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `2575292` | Approved quotation contacts and migration 0025. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49005055796) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49005059940) checks passed. |
+| Unit reservations and JV payments | Migration 0026 has been applied to an isolated database only. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -141,6 +142,20 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** 1,050 tests passed across shared (185), API (561) and web (304). The built ERP passed 29 Chromium scenarios, eight WebKit scenarios and two previous-browser checks. The original and reprinted PDFs had identical extracted text across all four pages in both browsers. Visual checks included the contact and signature sections, page numbering, the superseded header, pricing tables and desktop preview. Typechecks, including strict checks for the three browser specifications, production builds, ShellCheck and retained asset tests passed. A second schema generation found no further changes.
 
+## Unit reservations and JV payments
+
+**Lost responses.** The previous app offered to submit again after the database had saved a booking or a partial payment. A second booking conflicts with the occupied unit. A second payment can still fit within the unpaid balance. [Product research](../research/erp-crm/pass-02.md#unit-reservations-and-jv-payments--12-december-2026) informed two different checks.
+
+**Reservations.** The [phone](pass-02/unit-response-recovered-phone.png) and [desktop](pass-02/unit-response-recovered-desktop.png) views identify the current booking and ask staff to confirm its buyer and amount. An unavailable lookup keeps the entries and offers another read. A changed price requires fresh review. A failed lead lookup must succeed before booking can continue. The [browser test](../../e2e/unit-recovery.spec.ts) verifies that competing reservations return one success and one conflict, that cancellation releases the unit and that losing a separate success response creates one hold and no receivable or advance. [Database tests](../../apps/api/src/sales/unitRecovery.test.ts) protect registration, pending receipts, linked invoices, access limits and cancellation history. A posted token remains on the original buyer’s advance ledger.
+
+**JV land.** The [phone](pass-02/jv-recovery-phone.png) and [desktop](pass-02/jv-recovery-desktop.png) views link to the voucher after a read-only check. In the [browser test](../../e2e/jv-payment-recovery.spec.ts), one ₹2,500 request against ₹10,000 produced one draft, ₹2,500 pending, ₹0 paid and no journal entry. [Repeat requests](../../apps/api/src/jv/paymentRequest.test.ts) with the same creator, tranche, reference and details return the original voucher, even after cancellation or reversal. Different details on a used reference return a conflict. [Submission and approval](../../apps/api/src/jv/paymentGuard.test.ts) both recheck the agreement, required approvals, linked amount, project, party, payment direction, deposit or advance ledger and active cash or bank account.
+
+**Review and limits.** The [dialog tests](../../apps/web/src/routes/jv/PaymentRecovery.test.tsx) address all three independent review findings. A late response leaves a newer reference intact, a definite refusal restores editable fields and an ineligible tranche allows inspection only. The reviewer rechecked the fixes. Same-tab storage holds only the reference. When storage fails, keep the dialog open. Separate references, different operators and legacy requests without a key can represent separate payments. Inspect existing drafts before starting another one.
+
+**Release transition.** In two local tests the archived `2575292` app lost a real success response. After refresh the new app opened the original booking and the original unkeyed draft through their respective records. Both remained single writes. Old tabs still run the previous submission logic and need a refresh before recovery. Migration 0026 preserves existing payment rows with empty request fields. A second schema generation reported no additional changes.
+
+**Verification.** All 1,119 tests passed across shared (185), API (602) and web (332). The built application passed 31 Chromium and eight WebKit scenarios in addition to the two release transitions. Reviewed both recovery screens at 390 and 1,440 pixels. Full typechecks, strict checks on both browser specifications, builds, ShellCheck and retained asset tests passed.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -148,9 +163,9 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | Module | Evidence so far | Remaining work |
 | --- | --- | --- |
 | 1 · Quotation | Premium, Smart, saved draft, stale export, revised terms, signing version, pricing review, competing saves and version-specific reprints | Include the retained-browser refresh requirement in release checks |
-| 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and turnkey re-booking after a lost response | Check interruption, cancellation and concurrent reservation in the unit sales flow |
-| 3 · JV land | Parcel and scheduler smoke path | Verify tranche approval, duplicate posting and reversal boundaries |
-| 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances payment reversals and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
+| 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and recovery of both turnkey and unit bookings, concurrent holds and cancellation history | Include refresh and active booking review in release checks |
+| 3 · JV land | Parcel and scheduler, payment recovery, checklist and closure races, separate approvals, reversals and linked ledgers | Recheck legacy drafts and open tabs on release |
+| 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Indent approval and delivery to stock | Check partial deliveries, matching and outstanding commitments |
 | 6 · Vendors and items | Item creation and purchase path | Test master changes and concurrent duplicate entries |
 | 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |

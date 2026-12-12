@@ -2,8 +2,8 @@ import { bpsPct, can, formatINR, JV_APPROVAL_KINDS, JV_APPROVAL_LABEL, trancheIn
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Banknote, CalendarDays, ChevronRight, FileText, FolderKanban, Lock, MapPin, Paperclip, Pencil, Plus, Ruler, Scale, Trash2, UserRound } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -16,6 +16,7 @@ import { Meter } from '../sales/parts';
 import { JvForm } from './JvForm';
 import { AuthorityBadge, JvStatusBadge, SignOffBadge, TrancheBadge } from './parts';
 import { trancheBody, trancheDraft, TrancheFields, type TrancheDraft } from './TrancheFields';
+import { paymentRequestKey, readPaymentRequest } from './paymentRequest';
 import { acres, JV_PATH, JV_ROOT, jvKey, type JvDetail, type Tranche } from './types';
 
 const inr = (p: number) => formatINR(p).replace(/\.00$/, '');
@@ -133,6 +134,8 @@ function JvView({ jv }: { jv: JvDetail }) {
               <ol className="divide-y divide-slate-100">
                 {jv.tranches.map((t) => {
                   const left = t.amountPaise - t.paidPaise - t.pendingPaise;
+                  const recovery = readPaymentRequest(me.id, t.id);
+                  const unavailable = closed || t.blockedBy.length > 0 || left <= 0;
                   return (
                     <li key={t.id} className="px-4 py-3.5 md:px-5">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -149,9 +152,9 @@ function JvView({ jv }: { jv: JvDetail }) {
                         </div>
                         <div className="flex items-center gap-2">
                           <TrancheBadge state={t.state} size="sm" />
-                          {canPay && !closed && left > 0 && (
-                            <Button size="sm" icon={t.blockedBy.length ? Lock : Banknote} variant={t.state === 'overdue' || t.state === 'due' ? 'primary' : 'secondary'} disabled={t.blockedBy.length > 0} onClick={() => setPaying(t)}>
-                              Pay
+                          {canPay && (recovery || (!closed && left > 0)) && (
+                            <Button size="sm" icon={t.blockedBy.length ? Lock : Banknote} variant={t.state === 'overdue' || t.state === 'due' ? 'primary' : 'secondary'} disabled={!recovery && t.blockedBy.length > 0} onClick={() => setPaying(t)}>
+                              {recovery && unavailable ? 'Check payment' : 'Pay'}
                             </Button>
                           )}
                           {canManage && !closed && (
@@ -299,7 +302,7 @@ function JvView({ jv }: { jv: JvDetail }) {
 
       {editing && <JvForm jv={jv} onClose={() => setEditing(false)} onSaved={() => (toast.success('Parcel saved'), setEditing(false))} />}
       {tranche && <TrancheDrawer jv={jv} tranche={tranche === 'new' ? undefined : tranche} onClose={() => setTranche(null)} />}
-      {paying && <PayTrancheDialog t={paying} jvId={jv.id} onClose={() => setPaying(null)} />}
+      {paying && <PayTrancheDialog t={jv.tranches.find(t => t.id === paying.id) ?? paying} closed={closed} jvId={jv.id} onClose={() => setPaying(null)} />}
       {addingApproval && <AddApprovalDialog jv={jv} onClose={() => setAddingApproval(false)} />}
     </div>
   );
@@ -364,56 +367,131 @@ function TrancheDrawer({ jv, tranche, onClose }: { jv: JvDetail; tranche?: Tranc
   );
 }
 
-function PayTrancheDialog({ t, jvId, onClose }: { t: Tranche; jvId: string; onClose: () => void }) {
+function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: boolean; jvId: string; onClose: () => void }) {
   const qc = useQueryClient();
+  const me = useMe().data!;
   const left = t.amountPaise - t.paidPaise - t.pendingPaise;
   const [amount, setAmount] = useState<number | null>(left);
   const [date, setDate] = useState(todayIst());
   const [account, setAccount] = useState('');
   const [narration, setNarration] = useState('');
+  const [restored] = useState(() => readPaymentRequest(me.id, t.id));
+  const [requestId, setRequestId] = useState(restored);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const [resolved, setResolved] = useState<string | null>(null);
+  type Payment = { date: string; cashBankAccountId: string; amountPaise: number; narration: string | null };
+  const [original, setOriginal] = useState<Payment | null>(null);
+  const busy = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const bad = !amount || amount <= 0 ? 'Enter the amount' : amount > left ? `At most ${formatINR(left)} is left` : null;
-  const pay = useMutation({
-    mutationFn: () => api(`/api/jv/tranches/${t.id}/pay`, { method: 'POST', body: { date, cashBankAccountId: account, amountPaise: amount, narration: narration.trim() || null } }),
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: jvKey(jvId) });
-      await qc.invalidateQueries({ queryKey: JV_ROOT });
-      toast.success('Payment voucher created for the accountant');
-      onClose();
-    },
+  const forget = (key: string) => {
+    try {
+      const storageKey = paymentRequestKey(me.id, t.id);
+      if (sessionStorage.getItem(storageKey) === key) sessionStorage.removeItem(storageKey);
+    } catch { /* The request remains recoverable in this dialog. */ }
+  };
+  const refresh = () => {
+    for (const queryKey of [jvKey(jvId), JV_ROOT, ['docs', 'voucher'], ['vouchers']]) {
+      void qc.invalidateQueries({ queryKey, refetchType: 'none' });
+    }
+  };
+  const close = () => {
+    onClose();
+    void qc.invalidateQueries({ queryKey: JV_ROOT });
+  };
+  const found = (voucherId: string, key: string) => {
+    if (mounted.current) setResolved(voucherId);
+    void qc.invalidateQueries({ queryKey: ['doc', 'voucher', voucherId], refetchType: 'none' });
+    forget(key);
+    refresh();
+  };
+  const check = useMutation({
+    networkMode: 'always',
+    mutationFn: (key: string) => api<{ voucherId: string | null }>(`/api/jv/tranches/${t.id}/payment-requests/${key}`),
+    onSuccess: (result, key) => { if (result.voucherId) found(result.voucherId, key); },
   });
+  useEffect(() => { if (restored) check.mutate(restored); }, []);
+  const pay = useMutation({
+    networkMode: 'always',
+    mutationFn: ({ body, key }: { body: Payment; key: string; recovery: boolean }) => api<{ voucherId: string; replayed?: boolean }>(`/api/jv/tranches/${t.id}/pay`, { method: 'POST', body: { ...body, requestId: key } }),
+    onSuccess: (result, variables) => {
+      forget(variables.key);
+      refresh();
+      if (!mounted.current) return;
+      if (variables.recovery || result.replayed) found(result.voucherId, variables.key);
+      else {
+        void qc.invalidateQueries({ queryKey: JV_ROOT });
+        toast.success('Payment voucher created for the accountant');
+        onClose();
+      }
+    },
+    onError: (error, variables) => {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status) && error.code !== 'JV_PAYMENT_REQUEST_CHANGED') {
+        forget(variables.key);
+        if (!mounted.current) return;
+        setRequestId(null);
+        setOriginal(null);
+        check.reset();
+      } else if (mounted.current) check.mutate(variables.key);
+    },
+    onSettled: () => { busy.current = false; },
+  });
+  const confirmedAbsent = check.isSuccess && !check.data.voucherId;
+  const waiting = check.isPending || pay.isPending;
+  const paymentBlocked = closed || t.blockedBy.length > 0 || left <= 0;
+  const canSend = !paymentBlocked && !resolved && !waiting && (!requestId || confirmedAbsent);
+  const businessError = pay.error instanceof ApiError && pay.error.status >= 400 && pay.error.status < 500 && ![401, 408, 429].includes(pay.error.status);
+  const showFields = !paymentBlocked && (!requestId || original || confirmedAbsent);
+  const frozen = !!original || waiting;
+  const submit = () => {
+    if (busy.current || !canSend || (!original && (bad || !account))) return;
+    busy.current = true;
+    const key = requestId ?? crypto.randomUUID();
+    const body = original ?? { date, cashBankAccountId: account, amountPaise: amount!, narration: narration.trim() || null };
+    setRequestId(key);
+    setOriginal(body);
+    try { sessionStorage.setItem(paymentRequestKey(me.id, t.id), key); }
+    catch { setStorageFailed(true); }
+    pay.mutate({ body, key, recovery: !!requestId });
+  };
   return (
     <Dialog
       title={`Pay ${t.name}`}
       description={`A draft payment voucher debits the JV ${t.kind === 'deposit' ? 'refundable deposit' : 'land advance'} ledger; attach the landowners’ receipt before submitting it.`}
       size="md"
-      onClose={onClose}
+      onClose={close}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button icon={Banknote} disabled={!!bad || !account} loading={pay.isPending} onClick={() => pay.mutate()}>
-            Create payment
-          </Button>
+          <Button variant="secondary" onClick={close}>Close</Button>
+          {!resolved && requestId && (!confirmedAbsent || paymentBlocked) && !waiting && <Button variant="secondary" onClick={() => check.mutate(requestId)}>Check payment request</Button>}
+          {canSend && <Button icon={Banknote} disabled={!original && (!!bad || !account)} loading={pay.isPending} onClick={submit}>
+            {requestId ? 'Retry payment request' : 'Create payment'}
+          </Button>}
         </>
       }
     >
       <div className="space-y-3">
-        <ErrorBanner error={pay.error} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Amount" error={amount ? (bad ?? undefined) : undefined}>
-            <MoneyInput value={amount} onChange={setAmount} />
-          </Field>
-          <Field label="Date">
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </Field>
-          <Field label="Pay from" className="sm:col-span-2">
-            <CashBankSelect value={account} onChange={setAccount} />
-          </Field>
-          <Field label="Narration (optional)" className="sm:col-span-2">
-            <Input value={narration} maxLength={300} onChange={(e) => setNarration(e.target.value)} />
-          </Field>
-        </div>
+        {!resolved && !waiting && <ErrorBanner error={!requestId || businessError ? pay.error : null} />}
+        {resolved ? (
+          <Callout tone="success" title="Payment request found" action={<Link to="/vouchers/$id" params={{ id: resolved }} className="font-semibold underline">Open voucher</Link>}>
+            Review the voucher and its current status before continuing.
+          </Callout>
+        ) : <>
+          {waiting && <Callout role="status">{pay.isPending ? 'Saving the payment request…' : 'Checking the payment request…'}</Callout>}
+          {requestId && !waiting && <Callout tone="warning" title={confirmedAbsent ? 'No voucher found for this request' : 'Payment result unconfirmed'}>
+            {confirmedAbsent ? (paymentBlocked ? 'This tranche cannot take another payment. Close this dialog to inspect its payments and approval conditions.' : 'Retrying may create a draft voucher if the earlier request did not reach the server. Check the tranche payments before continuing.') : 'Check this request before creating another payment. You can close this dialog to inspect the tranche payments.'}
+          </Callout>}
+          {storageFailed && <Callout tone="warning">Keep this dialog open until the request is resolved. This browser could not keep its recovery reference.</Callout>}
+          {showFields && <fieldset disabled={frozen} className="grid gap-3 sm:grid-cols-2">
+            <Field label="Amount" error={amount ? (bad ?? undefined) : undefined}>
+              <MoneyInput aria-label="Amount" value={amount} onChange={setAmount} />
+            </Field>
+            <Field label="Date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+            <Field label="Pay from" className="sm:col-span-2"><CashBankSelect value={account} onChange={setAccount} /></Field>
+            <Field label="Narration (optional)" className="sm:col-span-2"><Input value={narration} maxLength={300} onChange={(e) => setNarration(e.target.value)} /></Field>
+          </fieldset>}
+        </>}
       </div>
     </Dialog>
   );

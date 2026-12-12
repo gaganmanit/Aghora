@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from './identity.js';
 import { projects } from './masters.js';
 import { DOC_STATUSES, vouchers } from './vouchers.js';
@@ -98,12 +98,19 @@ export const jvTranchePayments = pgTable(
       .unique()
       .references(() => vouchers.id),
     amountPaise: money('amount_paise'),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check('jv_tranche_payments_amount_check', sql`${t.amountPaise} > 0`), index('jv_tranche_payments_tranche_idx').on(t.trancheId)],
+  (t) => [
+    check('jv_tranche_payments_amount_check', sql`${t.amountPaise} > 0`),
+    check('jv_tranche_payments_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null)`),
+    index('jv_tranche_payments_tranche_idx').on(t.trancheId),
+    uniqueIndex('jv_tranche_payments_request_unique').on(t.trancheId, t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
+  ],
 );
 
 /**

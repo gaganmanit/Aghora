@@ -46,12 +46,14 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { approvalActions } from '../db/schema/documents.js';
 import { jvAgreements, jvApprovals, jvLandowners, jvTranchePayments, jvTranches } from '../db/schema/jv.js';
 import { projects } from '../db/schema/masters.js';
-import { vouchers } from '../db/schema/vouchers.js';
+import { accounts } from '../db/schema/accounting.js';
+import { vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { assertCashBank } from '../sales/commissions.js';
 import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from '../sales/common.js';
-import { createVoucher } from '../vouchers/service.js';
+import { createVoucher, registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
+import { findPaymentRequest, paymentRequestFields, registerPaymentRequestLookup } from './paymentRequest.js';
 
 const DOC_TYPE = 'jv_approval';
 const idParams = z.object({ id: z.string().uuid() });
@@ -223,6 +225,51 @@ async function createAgreement(tx: Tx, input: JvCreate, actor: Actor, audit: Aud
   return id;
 }
 
+/** Serialize JV decisions before tranche or checklist rows. Foreign-key readers may finish. */
+async function lockAgreement(db: DbOrTx, id: string) {
+  const [agreement] = await db.select().from(jvAgreements).where(eq(jvAgreements.id, id)).for('no key update');
+  if (!agreement) throw notFound('JV agreement');
+  return agreement;
+}
+
+async function lockTranche(tx: Tx, id: string) {
+  const [reference] = await tx.select({ agreementId: jvTranches.agreementId }).from(jvTranches).where(eq(jvTranches.id, id));
+  if (!reference) throw notFound('Tranche');
+  const agreement = await lockAgreement(tx, reference.agreementId);
+  const [tranche] = await tx.select().from(jvTranches).where(eq(jvTranches.id, id)).for('update');
+  if (!tranche) throw notFound('Tranche');
+  return { agreement, tranche };
+}
+
+async function assertTrancheGate(tx: Tx, agreement: typeof jvAgreements.$inferSelect, tranche: typeof jvTranches.$inferSelect) {
+  if (agreement.status === 'terminated' || agreement.status === 'closed')
+    throw new DomainError('JV_CLOSED', 409, 'The agreement is ' + agreement.status);
+  const signed = await tx.select({ kind: jvApprovals.kind, status: jvApprovals.status }).from(jvApprovals)
+    .where(eq(jvApprovals.agreementId, agreement.id)).orderBy(asc(jvApprovals.id)).for('share');
+  const blocked = (tranche.requires as JvApprovalKind[]).filter(kind => !signed.some(a => a.kind === kind && a.status === 'posted'));
+  if (blocked.length) throw new DomainError('TRANCHE_GATED', 422, 'Sign off ' + blocked.map(kind => JV_APPROVAL_LABEL[kind]).join(', ') + ' before paying this tranche');
+}
+
+/** A tranche allocation must still match the approved payment when its voucher moves forward. */
+async function assertTrancheVoucher(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]) {
+  const [payment] = await tx.select().from(jvTranchePayments).where(eq(jvTranchePayments.voucherId, doc.id));
+  if (!payment) return;
+  const { agreement, tranche } = await lockTranche(tx, payment.trancheId);
+  await assertTrancheGate(tx, agreement, tranche);
+  const ledger = await systemAccount(tx, tranche.kind === 'deposit' ? JV_DEPOSIT_ACCOUNT : JV_ADVANCE_ACCOUNT);
+  const debit = lines.filter(line => line.debitPaise > 0);
+  const credit = lines.filter(line => line.creditPaise > 0);
+  const [cash] = credit.length === 1 ? await tx.select({ id: accounts.id }).from(accounts)
+    .where(and(eq(accounts.id, credit[0]!.accountId), eq(accounts.isCashBank, true), eq(accounts.active, true))) : [];
+  const valid = doc.type === 'payment' && (doc.projectId ?? null) === agreement.projectId && lines.length === 2 &&
+    debit.length === 1 && credit.length === 1 && debit[0]!.accountId === ledger.id &&
+    debit[0]!.debitPaise === payment.amountPaise && credit[0]!.creditPaise === payment.amountPaise && !!cash &&
+    lines.every(line => !line.partyId && (line.projectId ?? doc.projectId ?? null) === agreement.projectId);
+  if (!valid) throw new DomainError('JV_VOUCHER_CHANGED', 422, 'This voucher must pay the recorded JV tranche amount from cash or bank to its deposit or advance account and project. Correct the draft or discard it and raise the payment again.');
+}
+
+registerVoucherGuard({ beforeSubmit: assertTrancheVoucher, beforeApprove: assertTrancheVoucher });
+
 // --- the approvals checklist as a workflow document ------------------------------------------------
 
 type ApprovalDoc = WorkflowDoc & { agreementId: string; label: string; authorityStatus: string; docNo: string | null };
@@ -245,6 +292,9 @@ registerDocType<ApprovalDoc>(DOC_TYPE, {
     return r ? { ...r, journalEntryId: null } : null;
   },
   async loadForUpdate(tx, id) {
+    const [reference] = await tx.select({ agreementId: jvApprovals.agreementId }).from(jvApprovals).where(eq(jvApprovals.id, id));
+    if (!reference) return null;
+    await lockAgreement(tx, reference.agreementId);
     const [r] = await tx
       .select(approvalDocColumns)
       .from(jvApprovals)
@@ -349,6 +399,7 @@ export async function jvSummary(db: DbOrTx, today = todayIst()) {
  * accountant), allowed only once the tranche's required approvals are signed off. Office reads.
  */
 export async function jvRoutes(app: FastifyInstance): Promise<void> {
+  registerPaymentRequestLookup(app);
   const readers = officeOnly(app);
   const writers = [app.authenticate, requirePermission('jv.manage')];
 
@@ -398,8 +449,7 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
     const body = trancheInputSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const agreementId = await app.db.transaction(async (tx) => {
-      const [t] = await tx.select().from(jvTranches).where(eq(jvTranches.id, id)).for('update');
-      if (!t) throw notFound('Tranche');
+      const { tranche: t } = await lockTranche(tx, id);
       const [paid] = await tx
         .select({ sum: sql<number>`coalesce(sum(${jvTranchePayments.amountPaise}), 0)::bigint`.mapWith(Number) })
         .from(jvTranchePayments)
@@ -417,8 +467,7 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const { actor, audit } = actorAndAudit(req);
     const agreementId = await app.db.transaction(async (tx) => {
-      const [t] = await tx.select().from(jvTranches).where(eq(jvTranches.id, id)).for('update');
-      if (!t) throw notFound('Tranche');
+      const { tranche: t } = await lockTranche(tx, id);
       const [any] = await tx.select({ id: jvTranchePayments.id }).from(jvTranchePayments).where(eq(jvTranchePayments.trancheId, id)).limit(1);
       if (any) throw new DomainError('TRANCHE_HAS_PAYMENTS', 409, 'Payments were raised against this tranche; it cannot be removed');
       await tx.delete(jvTranches).where(eq(jvTranches.id, id));
@@ -434,14 +483,11 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
     const body = tranchePaySchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const out = await app.db.transaction(async (tx) => {
-      const [t] = await tx.select().from(jvTranches).where(eq(jvTranches.id, id)).for('update');
-      if (!t) throw notFound('Tranche');
-      const [agreement] = await tx.select().from(jvAgreements).where(eq(jvAgreements.id, t.agreementId));
-      if (agreement!.status === 'terminated' || agreement!.status === 'closed') throw new DomainError('JV_CLOSED', 409, `The agreement is ${agreement!.status}`);
+      const { agreement, tranche: t } = await lockTranche(tx, id);
+      const previous = await findPaymentRequest(tx, id, actor.id, body);
+      if (previous) return previous;
+      await assertTrancheGate(tx, agreement, t);
       const [state] = (await tranchesOf(tx, [t.agreementId], todayIst())).filter((x) => x.id === id);
-      if (state!.blockedBy.length) {
-        throw new DomainError('TRANCHE_GATED', 422, `Sign off ${state!.blockedBy.map((k) => JV_APPROVAL_LABEL[k]).join(', ')} before paying this tranche`);
-      }
       const left = t.amountPaise - state!.paidPaise - state!.pendingPaise;
       if (body.amountPaise > left) throw new DomainError('TRANCHE_EXCEEDED', 422, `Only ${left / 100} rupees of this tranche is left to pay`);
       await assertCashBank(tx, body.cashBankAccountId);
@@ -462,10 +508,10 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
         actor,
         audit,
       );
-      await tx.insert(jvTranchePayments).values({ trancheId: id, voucherId: v.id, amountPaise: body.amountPaise, createdBy: actor.id });
+      await tx.insert(jvTranchePayments).values({ trancheId: id, voucherId: v.id, amountPaise: body.amountPaise, createdBy: actor.id, ...paymentRequestFields(id, actor.id, body) });
       return { voucherId: v.id };
     });
-    return reply.status(201).send(out);
+    return reply.status('replayed' in out ? 200 : 201).send(out);
   });
 
   app.post('/api/jv/:id/approvals', { preHandler: writers }, async (req, reply) => {
@@ -490,6 +536,9 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
     const patch = jvApprovalPatchSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
+      const [reference] = await tx.select({ agreementId: jvApprovals.agreementId }).from(jvApprovals).where(eq(jvApprovals.id, id));
+      if (!reference) throw docNotFound();
+      await lockAgreement(tx, reference.agreementId);
       const [before] = await tx.select().from(jvApprovals).where(eq(jvApprovals.id, id)).for('update');
       if (!before) throw docNotFound();
       if (before.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, 'This approval is in sign-off or signed; reject or revoke the sign-off to change it');

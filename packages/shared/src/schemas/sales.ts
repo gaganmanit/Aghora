@@ -411,6 +411,7 @@ export const jvApprovalCreateSchema = z.object({ kind: z.enum(JV_APPROVAL_KINDS)
 
 export const tranchePaySchema = z
   .object({
+    requestId: uuid.optional(),
     date: dateSchema,
     cashBankAccountId: uuid,
     amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
