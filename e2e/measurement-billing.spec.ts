@@ -1,0 +1,184 @@
+import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+
+// Isolated fictional site records only. This journey posts and reverses accounting entries.
+test.beforeEach(({ baseURL }) => {
+  if (!baseURL || !['127.0.0.1', 'localhost'].includes(new URL(baseURL).hostname))
+    throw new Error('Use an isolated local ERP for measurement billing.');
+});
+test.use({ actionTimeout: 15000 });
+
+async function signIn(browser: Browser, phone: string, password: string, mobile = false) {
+  const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 950 } });
+  const page = await context.newPage();
+  await page.goto('/login');
+  await page.getByLabel('Phone number').fill(phone);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).not.toHaveURL(/\/login/);
+  return page;
+}
+async function choose(page: Page, label: string, value: string) {
+  await page.getByRole('combobox', { name: label, exact: true }).selectOption(value);
+}
+async function call(api: APIRequestContext, path: string, data?: unknown, expected = data === undefined ? 200 : 201) {
+  const response = data === undefined ? await api.get(path) : await api.post(path, { data });
+  expect(response.status(), await response.text()).toBe(expected);
+  return response.json();
+}
+const photo = { name: 'fictional-brickwork.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') };
+
+test('verified phone measurements become retained RA bills with previous quantities and reversible ledgers', async ({ browser, playwright, request }, info) => {
+  const run = Date.now().toString(36).toUpperCase();
+  const ownerPhone = process.env.E2E_OWNER_PHONE ?? '9800000001';
+  const ownerPassword = process.env.E2E_OWNER_PASSWORD ?? 'owner-pass-123';
+  const login = await request.post('/api/auth/login', { data: { phone: ownerPhone, password: ownerPassword, device: 'Local measurement fixture' } });
+  expect(login.ok()).toBe(true);
+  const api = await playwright.request.newContext({ baseURL: info.project.use.baseURL, extraHTTPHeaders: { authorization: 'Bearer ' + (await login.json()).accessToken } });
+  const pages: Page[] = [];
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  try {
+    const project = await call(api, '/api/projects', { code: 'MB-' + run, name: 'Measurement site ' + run, type: 'turnkey', stateCode: '23', siteAddress: 'Fictional measurement test site, Bhopal' });
+    const contractor = await call(api, '/api/contractors', { name: 'Measurement Civil Works ' + run, pan: 'ABCPS1234K', profile: { model: 'labour_only', defaultRetentionBps: 500 } });
+    const phone = () => '95' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0');
+    const users = [];
+    for (const role of ['supervisor', 'manager', 'accountant'] as const) {
+      const credentials = { name: 'Measurement ' + role + ' ' + run, role, phone: phone(), password: 'measurement-local-123' };
+      const user = await call(api, '/api/users', credentials);
+      expect((await api.put('/api/users/' + user.id + '/projects', { data: { projectIds: [project.id] } })).ok()).toBe(true);
+      users.push(credentials);
+    }
+    const rate = await call(api, '/api/rate-cards', { contractorId: contractor.id, title: 'Masonry test rates ' + run, validFrom: today, items: [{ description: 'Brickwork labour', uom: 'cum', measureType: 'volume', ratePaise: 120000, gstBps: 0 }] });
+    let wo = await call(api, '/api/work-orders', { contractorId: contractor.id, projectId: project.id, rateCardId: rate.id, contractModel: 'labour_only', title: 'Fictional masonry package ' + run, woDate: today, retentionBps: 500, items: [{ rateItemId: rate.items[0].id, qty: '50' }] });
+    for (const action of ['submit', 'verify', 'approve']) wo = await call(api, '/api/work-orders/' + wo.id + '/' + action, {}, 200);
+    const supervisor = await signIn(browser, users[0]!.phone, users[0]!.password, true);
+    const manager = await signIn(browser, users[1]!.phone, users[1]!.password);
+    const accountant = await signIn(browser, users[2]!.phone, users[2]!.password);
+    const owner = await signIn(browser, ownerPhone, ownerPassword);
+    pages.push(supervisor, manager, accountant, owner);
+    const fieldOrderResponse = supervisor.waitForResponse((r) => new URL(r.url()).pathname === '/api/work-orders/' + wo.id);
+    await supervisor.goto('/work-orders/' + wo.id);
+    const fieldOrder = await (await fieldOrderResponse).json();
+    expect(fieldOrder.valuePaise).toBeUndefined();
+    expect(fieldOrder.retentionBps).toBeUndefined();
+    expect(fieldOrder.items[0].ratePaise).toBeUndefined();
+    await expect(supervisor.getByRole('heading', { name: new RegExp(wo.docNo) })).toBeVisible();
+    await expect(supervisor.locator('main')).not.toContainText('₹');
+    await supervisor.goto('/measurements/new');
+    await choose(supervisor, 'Work order', wo.id);
+    await supervisor.getByLabel('Location', { exact: true }).fill('Ground floor north wall');
+    await supervisor.getByLabel('Length (m)', { exact: true }).fill('10');
+    await supervisor.getByLabel('Breadth (m)', { exact: true }).fill('0.2');
+    await supervisor.getByLabel('Height (m)', { exact: true }).fill('3');
+    await supervisor.getByRole('button', { name: 'Add a deduction', exact: true }).click();
+    await supervisor.getByLabel('Length (m)', { exact: true }).nth(1).fill('1');
+    await supervisor.getByLabel('Breadth (m)', { exact: true }).nth(1).fill('0.2');
+    await supervisor.getByLabel('Height (m)', { exact: true }).nth(1).fill('2');
+    await supervisor.getByRole('button', { name: 'Submit', exact: true }).click();
+    await expect(supervisor.getByRole('alert').filter({ hasText: 'Take a photo of the work' })).toBeVisible();
+    expect((await call(api, '/api/measurements?workOrderId=' + wo.id))).toHaveLength(0);
+    await supervisor.locator('input[type="file"]').first().setInputFiles(photo);
+    await supervisor.screenshot({ path: info.outputPath('measurement-phone.png'), fullPage: true });
+    const created = supervisor.waitForResponse((r) => r.url().endsWith('/api/measurements') && r.request().method() === 'POST');
+    await supervisor.getByRole('button', { name: 'Submit', exact: true }).click();
+    const mb = await (await created).json();
+    await expect(supervisor).toHaveURL(new RegExp('/measurements/' + mb.id));
+    await expect(supervisor.getByText('Submitted', { exact: true }).first()).toBeVisible();
+    await expect(supervisor.locator('main')).not.toContainText('₹');
+    const prematureBill = await api.get('/api/work-orders/' + wo.id + '/ra-preview?billDate=' + today);
+    expect(prematureBill.status()).toBe(422);
+    expect((await prematureBill.json()).code).toBe('NOTHING_TO_BILL');
+    await expect(supervisor.getByRole('button', { name: 'Verify and lock', exact: true })).toHaveCount(0);
+    await manager.goto('/measurements/' + mb.id);
+    await manager.getByRole('button', { name: 'Verify and lock', exact: true }).click();
+    await manager.getByRole('dialog').getByRole('button', { name: 'Verify and lock', exact: true }).click();
+    await expect(manager.getByText('Verified and locked', { exact: true }).first()).toBeVisible();
+    const verified = await call(api, '/api/measurements/' + mb.id);
+    expect(verified.abstract[0].thisQty).toBe('5.600');
+    expect((await api.patch('/api/measurements/' + mb.id, { data: { notes: 'Attempt to change verified sheet' } })).status()).toBe(409);
+    await accountant.goto('/ra-bills/new');
+    await choose(accountant, 'Work order', wo.id);
+    const createdBill = accountant.waitForResponse((r) => r.url().endsWith('/api/ra-bills') && r.request().method() === 'POST');
+    await accountant.getByRole('button', { name: 'Save draft', exact: true }).click();
+    const bill = await (await createdBill).json();
+    await expect(accountant).toHaveURL(new RegExp('/ra-bills/' + bill.id));
+    expect(bill).toMatchObject({ grossPaise: 672000, retentionPaise: 33600, tdsPaise: 6720, netPayablePaise: 631680, previousGrossPaise: 0 });
+    const accounts = await call(api, '/api/accounts');
+    const account = (code: string) => accounts.find((a: { code: string }) => a.code === code);
+    const retainedAccount = account('2150');
+    const postings = [
+      { code: '5300', debitPaise: 672000, creditPaise: 0 },
+      { code: '2110', debitPaise: 0, creditPaise: 631680 },
+      { code: '2150', debitPaise: 0, creditPaise: 33600 },
+      { code: '2140', debitPaise: 0, creditPaise: 6720 },
+    ];
+    const ledger = (code: string) => '/api/reports/ledger?' + new URLSearchParams({ accountId: account(code).id, ...(code === '2140' ? { partyId: contractor.id } : { projectId: project.id }), from: today, to: today });
+    const retainedLedger = '/api/reports/ledger?' + new URLSearchParams({ accountId: retainedAccount.id, projectId: project.id, partyId: contractor.id, from: today, to: today });
+    expect((await call(api, retainedLedger)).rows).toHaveLength(0);
+    await accountant.getByRole('button', { name: 'Submit', exact: true }).click();
+    await manager.goto('/ra-bills/' + bill.id);
+    await manager.getByRole('button', { name: 'Verify', exact: true }).click();
+    expect((await call(api, retainedLedger)).rows).toHaveLength(0);
+    await owner.goto('/ra-bills/' + bill.id);
+    await owner.getByRole('button', { name: 'Approve and post', exact: true }).click();
+    await owner.getByRole('dialog').getByRole('button', { name: 'Approve and post', exact: true }).click();
+    await expect(owner.getByText('Posted', { exact: true }).first()).toBeVisible();
+    await owner.screenshot({ path: info.outputPath('measurement-bill-posted-desktop.png'), fullPage: true });
+    let debits = 0;
+    let credits = 0;
+    for (const posting of postings) {
+      const journal = await call(api, ledger(posting.code));
+      expect(journal.rows, 'Posted account ' + posting.code).toHaveLength(1);
+      expect(journal.rows[0]).toMatchObject({ debitPaise: posting.debitPaise, creditPaise: posting.creditPaise });
+      debits += journal.rows[0].debitPaise;
+      credits += journal.rows[0].creditPaise;
+    }
+    expect(debits).toBe(672000);
+    expect(credits).toBe(debits);
+    const retained = await call(api, retainedLedger);
+    expect(retained.rows).toHaveLength(1);
+    expect(retained.closingPaise).toBe(-33600);
+    expect((await call(api, '/api/contractors/' + contractor.id)).retentionHeldPaise).toBe(33600);
+    expect((await api.post('/api/ra-bills/' + bill.id + '/approve', { data: {} })).status()).toBe(409);
+    await owner.getByRole('link', { name: 'Print', exact: true }).click();
+    await expect(owner).toHaveURL(new RegExp('/ra-bills/' + bill.id + '/print'));
+    await expect(owner.locator('main')).toContainText('Brickwork labour');
+    await expect(owner.locator('main')).toContainText('6,720');
+    await owner.screenshot({ path: info.outputPath('measurement-bill-print.png'), fullPage: true });
+    const mb2 = await call(api, '/api/measurements', { workOrderId: wo.id, mbDate: today, lines: [{ woItemId: wo.items[0].id, location: 'First floor', length: '4', breadth: '0.2', height: '3' }] });
+    const uploaded = await api.post('/api/files', { multipart: { docType: 'measurement', docId: mb2.id, file: { name: photo.name, mimeType: photo.mimeType, buffer: photo.buffer } } });
+    expect(uploaded.ok(), await uploaded.text()).toBe(true);
+    await call(api, '/api/measurements/' + mb2.id + '/submit', {}, 200);
+    await manager.goto('/measurements/' + mb2.id);
+    await manager.getByRole('button', { name: 'Verify and lock', exact: true }).click();
+    await manager.getByRole('dialog').getByRole('button', { name: 'Verify and lock', exact: true }).click();
+    await expect(manager.getByText('Verified and locked', { exact: true }).first()).toBeVisible();
+    const next = await call(api, '/api/ra-bills', { workOrderId: wo.id, billDate: today });
+    expect(next).toMatchObject({ raSeq: 2, previousGrossPaise: 672000 });
+    expect(next.lines[0]).toMatchObject({ prevQty: '5.600', thisQty: '2.400', cumulativeQty: '8.000' });
+    expect((await api.post('/api/ra-bills/' + bill.id + '/cancel', { data: { comment: 'Blocked while a subsequent bill exists' } })).status()).toBe(409);
+    await call(api, '/api/ra-bills/' + next.id + '/discard', {}, 200);
+    await owner.goto('/ra-bills/' + bill.id);
+    await owner.getByRole('button', { name: 'Cancel bill', exact: true }).click();
+    const cancel = owner.getByRole('dialog', { name: 'Cancel this RA bill?' });
+    await cancel.getByLabel('Reason', { exact: true }).fill('Fictional measurement bill reversal');
+    await cancel.getByRole('button', { name: 'Cancel bill', exact: true }).click();
+    await expect(owner.getByText('Cancelled', { exact: true }).first()).toBeVisible();
+    const cleared = await call(api, retainedLedger);
+    expect(cleared.rows).toHaveLength(2);
+    expect(cleared.closingPaise).toBe(0);
+    for (const posting of postings) {
+      const reversed = await call(api, ledger(posting.code));
+      expect(reversed.rows).toHaveLength(2);
+      expect(reversed.closingPaise).toBe(0);
+    }
+    expect((await call(api, '/api/contractors/' + contractor.id))).toMatchObject({ retentionHeldPaise: 0, payablePaise: 0 });
+    expect((await api.post('/api/ra-bills/' + bill.id + '/cancel', { data: { comment: 'Repeated test reversal' } })).status()).toBe(409);
+    const available = await call(api, '/api/work-orders/' + wo.id + '/ra-preview?billDate=' + today);
+    expect(available.measurements).toHaveLength(2);
+    expect(available.lines[0].thisQty).toBe('8.000');
+    await owner.screenshot({ path: info.outputPath('measurement-bill-reversed-desktop.png'), fullPage: true });
+  } finally {
+    await Promise.all(pages.map((p) => p.context().close()));
+    await api.dispose();
+  }
+});

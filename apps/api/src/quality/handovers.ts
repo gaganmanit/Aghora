@@ -15,6 +15,7 @@ import {
   type HandoverCreate,
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
+import { assertRetentionCovered, retentionBalance } from '../accounting/retention.js';
 import { nextNumber } from '../accounting/numbering.js';
 import {
   assertCanRead,
@@ -267,7 +268,7 @@ export async function retentionGate(db: DbOrTx, projectId: string, contractorId?
  * refused at submit and again at approval while the project's gate is shut for that
  * contractor (no handover yet, DLP still running on the voucher date, or open defect tickets).
  */
-async function assertRetentionReleasable(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void> {
+async function assertRetentionReleasable(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[], preview = false): Promise<void> {
   const retention = await systemAccount(tx, RETENTION_PAYABLE_ACCOUNT);
   const releases = lines.filter((l) => l.accountId === retention.id && l.debitPaise > 0);
   if (releases.length === 0) return;
@@ -284,9 +285,17 @@ async function assertRetentionReleasable(tx: Tx, doc: VoucherDoc, lines: Voucher
       throw new DomainError('RETENTION_HELD', 422, `Retention on ${p?.code ?? 'this project'} cannot be released yet: ${gate.reasons.join('; ')}`);
     }
   }
+  // Approval rechecks the balance under lock in the posting engine.
+  if (preview) {
+    const effective = lines.map((l) => ({ ...l, projectId: l.projectId ?? doc.projectId }));
+    await assertRetentionCovered(tx, retention.id, effective, doc.date, 'submit');
+  }
 }
 
-registerVoucherGuard({ beforeSubmit: assertRetentionReleasable, beforeApprove: assertRetentionReleasable });
+registerVoucherGuard({
+  beforeSubmit: (tx, doc, lines) => assertRetentionReleasable(tx, doc, lines, true),
+  beforeApprove: assertRetentionReleasable,
+});
 
 /** Handovers (handover.manage prepares, an owner or manager issues) and the retention release gate. */
 export async function handoverRoutes(app: FastifyInstance): Promise<void> {
@@ -348,6 +357,15 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
     const q = gateQuery.parse(req.query);
     const [p] = await app.db.select({ id: projects.id }).from(projects).where(eq(projects.id, q.projectId));
     if (!p) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
-    return retentionGate(app.db, q.projectId, q.contractorId, q.asOf ?? todayIst());
+    const gate = await retentionGate(app.db, q.projectId, q.contractorId, q.asOf ?? todayIst());
+    if (!q.contractorId) return gate;
+    const account = await systemAccount(app.db, RETENTION_PAYABLE_ACCOUNT);
+    const { held, available } = await retentionBalance(app.db, account.id, { projectId: q.projectId, partyId: q.contractorId }, gate.asOf);
+    const heldPaise = Number(held);
+    const availablePaise = gate.blocked ? 0 : Number(available);
+    if (!Number.isSafeInteger(heldPaise) || !Number.isSafeInteger(availablePaise)) {
+      throw new DomainError('AMOUNT_TOO_LARGE', 422, 'This retention balance exceeds the supported range');
+    }
+    return { ...gate, heldPaise, availablePaise };
   });
 }

@@ -17,6 +17,7 @@ beforeEach(() => {
   localStorage.clear();
   setTokens({ accessToken: 't', refreshToken: 'r' });
   server.use(
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
     http.get('/api/accounts', () => HttpResponse.json(Object.values(ACCOUNTS))),
     http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
@@ -182,6 +183,37 @@ describe('Voucher detail', () => {
     );
   });
 
+  it('keeps both projects, line notes and cash party on a custom retention draft', async () => {
+    const retention = { ...ACCOUNTS.creditors, id: newId(), code: '2150', systemKey: '2150', name: 'Retention Payable', controlPartyType: null };
+    const closed = { ...PROJECT, id: newId(), code: 'FIN', status: 'closed' };
+    const custom = {
+      ...draft,
+      lines: [
+        { ...draft.lines[0]!, accountId: retention.id, partyId: PARTIES.contractor.id, projectId: closed.id, narration: 'Final release' },
+        { ...draft.lines[1]!, projectId: PROJECT.id, partyId: PARTIES.vendor.id, narration: 'Paid from site' },
+      ],
+    };
+    let patch: unknown;
+    server.use(
+      http.get('/api/accounts', () => HttpResponse.json([...Object.values(ACCOUNTS), retention])),
+      http.get('/api/projects', () => HttpResponse.json([PROJECT, closed])),
+      http.get('/api/parties', () => HttpResponse.json([{ ...PARTIES.vendor, active: false }, PARTIES.contractor])),
+      http.patch(`/api/vouchers/${draft.id}`, async ({ request }) => {
+        patch = await request.json();
+        return HttpResponse.json(custom);
+      }),
+    );
+    renderWithQuery(<VoucherForm type="payment" voucher={custom} onSaved={() => {}} />);
+    expect(await screen.findByLabelText('Line 1 project')).toHaveProperty('value', closed.id);
+    expect(screen.getByLabelText('Line 2 project')).toHaveProperty('value', PROJECT.id);
+    expect(screen.getByLabelText('Line 2 party')).toHaveProperty('value', PARTIES.vendor.id);
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(patch).toMatchObject({ projectId: null, lines: [
+      { accountId: retention.id, partyId: PARTIES.contractor.id, projectId: closed.id, debitPaise: 100000, narration: 'Final release' },
+      { accountId: ACCOUNTS.cash.id, partyId: PARTIES.vendor.id, projectId: PROJECT.id, creditPaise: 100000, narration: 'Paid from site' },
+    ] }));
+  });
+
   it('explains ATTACHMENT_REQUIRED when submit is refused', async () => {
     server.use(
       http.post(`/api/vouchers/${draft.id}/submit`, () =>
@@ -249,5 +281,107 @@ describe('Voucher detail', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('Contractor retention release', () => {
+  // The system ledger can move if a different account already owns the usual display code.
+  const retention = { ...ACCOUNTS.creditors, id: newId(), systemKey: '2150', code: '2198', name: 'Retention Payable', controlPartyType: null };
+  const other = { ...PARTIES.contractor, id: newId(), name: 'Second contractor' };
+  const gate = { heldPaise: 100_000, availablePaise: 60_000, blocked: false, reasons: [] };
+  beforeEach(() => {
+    server.use(
+      http.get('/api/accounts', () => HttpResponse.json([...Object.values(ACCOUNTS), retention])),
+      http.get('/api/parties', () => HttpResponse.json([...Object.values(PARTIES), other])),
+      http.get('/api/dlp/retention-gate', () => HttpResponse.json(gate)),
+    );
+  });
+
+  async function start() {
+    renderWithQuery(<VoucherForm type="payment" onSaved={() => {}} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Paid from'), ACCOUNTS.cash.id);
+    await userEvent.selectOptions(screen.getByLabelText('Party'), PARTIES.contractor.id);
+    await userEvent.click(screen.getByLabelText('Release retention'));
+  }
+
+  it('distinguishes unassigned direct ledger entries from a contractor release', async () => {
+    renderWithQuery(<VoucherForm type="payment" onSaved={() => {}} />);
+    await userEvent.click(await screen.findByLabelText(/An expense or other account/));
+    await userEvent.selectOptions(screen.getByLabelText('Account'), retention.id);
+    expect(screen.getByText(/uses only unassigned retention/)).toBeTruthy();
+    expect(screen.queryByLabelText('Retention check')).toBeNull();
+  });
+
+  it('can release against a completed project after the defect period', async () => {
+    const posted = capturePost();
+    server.use(http.get('/api/projects', () => HttpResponse.json([{ ...PROJECT, status: 'closed' }])));
+    await start();
+    await userEvent.selectOptions(screen.getByLabelText(/^Project/), PROJECT.id);
+    expect(await screen.findByText('₹600.00')).toBeTruthy();
+    expect(screen.getByRole('option', { name: /closed/i })).toHaveProperty('selected', true);
+    await userEvent.type(screen.getByLabelText(/^Amount/), '450');
+    await userEvent.type(screen.getByLabelText('Narration'), 'After handover');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(posted.body?.lines[0]).toMatchObject({
+      accountId: retention.id, partyId: PARTIES.contractor.id, projectId: PROJECT.id, debitPaise: 45000,
+    }));
+  });
+
+  it('checks the project, displays what is available and saves the exact tagged ledger line', async () => {
+    const posted = capturePost();
+    await start();
+    await userEvent.type(screen.getByLabelText(/^Amount/), '700');
+    await userEvent.type(screen.getByLabelText('Narration'), 'Part release');
+    const save = screen.getByRole('button', { name: 'Save draft' });
+    await userEvent.click(save);
+    expect(await screen.findByText('Retention Payable needs a project')).toBeTruthy();
+    expect(posted.body).toBeUndefined();
+    await userEvent.selectOptions(screen.getByLabelText(/^Project/), PROJECT.id);
+    expect(await screen.findByText('Exceeds available retention')).toBeTruthy();
+    expect(screen.getByText('₹1,000.00')).toBeTruthy();
+    expect(screen.getByText('₹600.00')).toBeTruthy();
+    await userEvent.clear(screen.getByLabelText(/^Amount/));
+    await userEvent.type(screen.getByLabelText(/^Amount/), '300');
+    expect(screen.queryByText('Exceeds available retention')).toBeNull();
+    await userEvent.click(save);
+    await waitFor(() => expect(posted.body).toBeDefined());
+    expect(posted.body!.lines[0]).toEqual({ accountId: retention.id, partyId: PARTIES.contractor.id, projectId: PROJECT.id, debitPaise: 30000 });
+  });
+
+  it('refreshes the gate on date change and drops the release choice when the party changes', async () => {
+    const queries: string[] = [];
+    server.use(http.get('/api/dlp/retention-gate', ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      queries.push([q.get('projectId'), q.get('contractorId'), q.get('asOf')].join('/'));
+      return HttpResponse.json(q.get('asOf') === '2025-11-30'
+        ? { ...gate, blocked: true, availablePaise: 0, reasons: ['One defect still needs review'] }
+        : gate);
+    }));
+    await start();
+    await userEvent.selectOptions(screen.getByLabelText(/^Project/), PROJECT.id);
+    await screen.findByText('₹600.00');
+    await userEvent.clear(screen.getByLabelText('Date'));
+    await userEvent.type(screen.getByLabelText('Date'), '2025-11-30');
+    expect(await screen.findByText('One defect still needs review')).toBeTruthy();
+    expect(queries).toContain([PROJECT.id, PARTIES.contractor.id, '2025-11-30'].join('/'));
+    expect(screen.queryByText('₹600.00')).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Party'), other.id);
+    expect(screen.getByLabelText('Release retention')).toHaveProperty('checked', false);
+    expect(screen.queryByText('One defect still needs review')).toBeNull();
+    expect(screen.getByText(/Posts to 2110/)).toBeTruthy();
+  });
+
+  it('lets a failed preview be retried without losing the typed amount or saving anything', async () => {
+    const posted = capturePost();
+    server.use(http.get('/api/dlp/retention-gate', () => new HttpResponse(null, { status: 503 })));
+    await start();
+    await userEvent.type(screen.getByLabelText(/^Amount/), '250');
+    await userEvent.selectOptions(screen.getByLabelText(/^Project/), PROJECT.id);
+    const retry = await screen.findByRole('button', { name: 'Retry check' });
+    server.use(http.get('/api/dlp/retention-gate', () => HttpResponse.json(gate)));
+    await userEvent.click(retry);
+    expect(await screen.findByText('₹600.00')).toBeTruthy();
+    expect(screen.getByLabelText(/^Amount/)).toHaveProperty('value', '250.00');
+    expect(posted.body).toBeUndefined();
   });
 });

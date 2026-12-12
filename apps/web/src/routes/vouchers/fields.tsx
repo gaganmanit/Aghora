@@ -10,15 +10,16 @@ export interface Refs {
 
 export const cashBankAccounts = (accounts: Account[]) => accounts.filter((a) => a.isCashBank && !a.isGroup && a.active);
 
-export function ProjectOptions({ projects }: { projects: Project[] }) {
+// Retention is often released after completion. Keep an existing draft's site visible too.
+export function ProjectOptions({ projects, includeClosed, selected }: { projects: Project[]; includeClosed?: boolean; selected?: string }) {
   return (
     <>
       <option value="">No project</option>
       {projects
-        .filter((p) => p.status === 'active')
+        .filter((p) => p.status === 'active' || includeClosed || p.id === selected)
         .map((p) => (
           <option key={p.id} value={p.id}>
-            {projectLabel(p)}
+            {projectLabel(p)}{p.status === 'closed' ? ' (closed)' : ''}
           </option>
         ))}
     </>

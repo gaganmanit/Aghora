@@ -407,6 +407,15 @@ describe('Work order approval', () => {
     ],
   };
 
+  it('identifies work order retention as deductions on bills, since releases are recorded against the project and party', async () => {
+    asUser('accountant');
+    const posted = { ...pending, status: 'posted', docNo: 'WO/26-27/00009', issuedAt: '2026-12-10T12:00:00Z', retentionHeldPaise: 18000 };
+    server.use(http.get(`/api/work-orders/${pending.id}`, () => HttpResponse.json(posted)));
+    renderApp(`/work-orders/${pending.id}`);
+    expect(await screen.findByText('Retention deducted')).toBeTruthy();
+    expect(screen.queryByText('Retention held')).toBeNull();
+  });
+
   it('asks the owner why changed rates are accepted before issuing the order', async () => {
     asUser('owner');
     const approvals: unknown[] = [];

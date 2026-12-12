@@ -8,7 +8,8 @@
 | --- | --- |
 | `3d7228a` → `099f73c` | The earlier owner-authorised release added editable agreement revisions, negotiated pricing and signing PDFs after an encrypted backup. An isolated prior-version tab downloaded its first quotation PDF after the switch and kept Premium. Both GitHub runs for `099f73c` passed. |
 | `4ded37b` | Signed-copy workflow, migration 0024, Caddy upload rule and Project performance choice. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48985386538) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48985390297) checks passed. |
-| Attendance and accounts checkpoint | Verified on the isolated stack. No further migration. Production remains at `099f73c`. Both checkpoints need separate release authorisation before deployment. No merge to main. |
+| `1a6160f` | Attendance recovery and wage ledger correction. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48991136401) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48991140161) checks passed. |
+| Measurements, handover and retention | Verified locally. No additional migration. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -58,6 +59,30 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 [Locked mark at 320 px](pass-02/attendance-locked-review-mobile.png) · [Restored phone draft](pass-02/attendance-restored-mobile.png) · [Concurrent edit on desktop](pass-02/attendance-changed-review-desktop.png) · [Posted wage sheet](pass-02/wages-posted-desktop.png) · [Reconciled ledger](pass-02/wages-reversed-ledger.png)
 
+## Measurements, handover and retention
+
+[Workflow research](../research/erp-crm/pass-02.md#contractor-retention-measurement-and-handover--12-december-2026) led to a payment amount check, a contractor release option and three new browser journeys.
+
+**Reproduced on the prior code.** The defect liability check only determined whether release was permitted. A voucher for ₹100.01 passed submission against ₹100 held. Two simultaneous ₹80 approvals both succeeded against ₹120. Reversing the original withholding after release also succeeded. All six initial regressions failed on the isolated database.
+
+**Protection.** New payments can select a contractor, tick **Release retention**, choose a project even after closure, and see the balance and any defect hold for the payment date. Staff can refresh the preview, retry a failed lookup and save drafts without reserving money. The server checks submission and locks competing reductions before posting or reversal. Account 2150 is resolved by system key. Every project and party has a separate balance, including unassigned entries. The calculation protects subsequent daily balances against backdated entries.
+
+| Isolated check | Result |
+| --- | --- |
+| [Phone measurement through running account bill](../../e2e/measurement-billing.spec.ts) | The supervisor saw no rates. A photo and independent verification were required. The first bill measured 6.000 m³ less 0.400 m³. The next combined 5.600 m³ with 2.400 m³. A later bill prevented cancellation of the first until the later draft was discarded. |
+| Journal and reversal | ₹6,720 debited to subcontract charges equalled contractor payable ₹6,316.80, retention ₹336 and TDS ₹67.20. All four balances returned to zero after reversal. Both measurement sheets became billable again. |
+| [Handover and defect checks](../../e2e/handover-dlp.spec.ts) | An open snag held the certificate across differences in unit name spacing and case. A failed repair went back for new evidence. Only separate acceptance permitted issue. The defect period's expiry still left an unchecked repair on hold. |
+| [Release on a closed site](../../e2e/retention-release.spec.ts) | The phone preview flagged ₹1,100 against ₹1,000. A ₹400 draft retained the chosen account, contractor and project after reload and editing. Three roles posted the payment. ₹600 remained. The source reversal was refused until the payment was reversed. Four journal lines reconciled to zero. |
+| [Amount guard](../../apps/api/src/quality/retention.test.ts) and [RA cancellation](../../apps/api/src/contracts/contracts.test.ts) | The competing approvals now return one success and one refusal. The losing document stays verified with no journal entry. Coverage includes repeated lines, a later balance dip, future credits, relocated system code, inactive-account reversals and cancellation after a release. The bill and measurements stay in place after a refused reversal. |
+
+**Independent review and screenshot fixes.** Review found the picker omitted closed sites and the simple form could drop tags from a custom draft. The form now keeps complex vouchers in the lines grid, including both project tags, the cash party, inactive party selections and line notes. The work order reports deductions to date because releases belong to the project and party. Phone screenshots exposed clipped ledger and contractor names. A 320 px assertion now checks the individual rows for overflow and keeps their amounts above the save button after scrolling.
+
+**Verification.** 964 tests passed across shared (182), API (529) and web (253). All package typechecks, strict checks of the three new browser files, both production builds, ShellCheck and asset retention checks passed. All 26 Chromium scenarios and three targeted WebKit journeys passed. A separate Chromium check loaded the previous `1a6160f` shell against the new server. Submitting its ₹1,100 draft failed with no journal entry. After reload the new form retained the contractor, project and receipt. Correcting the amount to ₹300 left ₹700 after approval and both reversals brought the account to zero.
+
+**Scope.** These are isolated accounting examples. The existing defect period and contractor assignment rules remain in force. The retention limit is by project and party, without individual work order allocation. The field checks cover the running account print preview and handover print layout. Direct mapping of a failed stage inspection to a particular running account bill is a separate open item.
+
+[Posted running account bill](pass-02/measurement-bill-posted-desktop.png) · [Repair awaiting acceptance](pass-02/dlp-fix-awaiting-check-mobile.png) · [Handover print layout](pass-02/handover-certificate-desktop.png) · [Excess at 390 px](pass-02/retention-exceeded-mobile.png) · [Posting at 320 px](pass-02/retention-posting-phone.png) · [Recovered desktop draft](pass-02/retention-restored-desktop.png)
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -67,14 +92,14 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 1 · Quotation | Premium, Smart, saved draft, stale export, revised terms and signing version | Reprint after contact updates and test open tabs across rate and GST changes |
 | 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy and unit booking | Cover cancellations, re-booking and recovery after interrupted submission end to end |
 | 3 · JV land | Parcel and scheduler smoke path | Verify tranche approval, duplicate posting and reversal boundaries |
-| 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances and reversing both sides of a payment | Check rounding, locked periods and detailed sales and tax reversals |
+| 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances payment reversals and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Indent approval and delivery to stock | Check partial deliveries, matching and outstanding commitments |
 | 6 · Vendors and items | Item creation and purchase path | Test master changes and concurrent duplicate entries |
 | 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |
-| 8 · Civil labour contracts | Approved work order | Exercise measurements through running account billing, recovery and retention |
+| 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention and cancellation | Verify the quality hold for a specific work scope and browser recovery of linked site deductions |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |
 | 10 · Site reporting | Daily report, task and photograph | Check failed uploads, offline recovery and assignment changes |
-| 11 · Quality and handover | Photographed inspection and sign-off | Verify snag gates, handover and defect liability |
+| 11 · Quality and handover | Photographed inspection, snag rejection, independent repair check, certificate, DLP and release gates | Verify work order links for failed inspections and concurrent changes at issue |
 | 12 · Documents and escalation | Document versions, reminders and signed agreement recovery | Check expiries, retry semantics and restricted visibility |
 | 13 · Analytics | Third retained design, reporting-date drilldown, financial reconciliation and role tests | Cross-check missing baselines, credits and wastage against new project fixtures |
 

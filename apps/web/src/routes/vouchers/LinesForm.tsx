@@ -1,4 +1,4 @@
-import { formatINR, type VoucherType } from '@aghora/shared';
+import { formatINR, RETENTION_PAYABLE_ACCOUNT, type VoucherType } from '@aghora/shared';
 import { useMemo } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { CircleAlert, CircleCheck, Plus, Trash2 } from 'lucide-react';
@@ -133,7 +133,7 @@ export function LinesForm({
               const row = rows[i] ?? blankLine();
               const account = accounts.find((a) => a.id === row.accountId);
               const allowed = account?.controlPartyType?.split(',');
-              const partyChoices = parties.filter((p) => p.active && (!allowed || allowed.includes(p.type)));
+              const partyChoices = parties.filter((p) => p.id === row.partyId || (p.active && (!allowed || allowed.includes(p.type))));
               const rowError = orphanAmountError(row) ?? errors.lines?.[i]?.accountId?.message;
               const n = i + 1;
               return (
@@ -171,7 +171,7 @@ export function LinesForm({
                         <option value="">No party</option>
                         {partyChoices.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name}
+                            {p.name}{!p.active && ' (inactive)'}
                           </option>
                         ))}
                       </Select>
@@ -179,7 +179,7 @@ export function LinesForm({
                     <label className="block">
                       <span className="mb-1 block text-label font-medium text-slate-600 md:sr-only">Project</span>
                       <Select aria-label={`Line ${n} project`} {...register(`lines.${i}.projectId`)}>
-                        <ProjectOptions projects={projects} />
+                        <ProjectOptions projects={projects} includeClosed={account?.systemKey === RETENTION_PAYABLE_ACCOUNT} selected={row.projectId} />
                       </Select>
                     </label>
                     <label className="block">
@@ -213,6 +213,7 @@ export function LinesForm({
                       </p>
                     )}
                   </fieldset>
+                  {row.narration && <p className="mt-1 break-words text-label text-slate-600">{row.narration}</p>}
                 </li>
               );
             })}

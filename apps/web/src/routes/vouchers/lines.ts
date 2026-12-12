@@ -1,3 +1,4 @@
+import { RETENTION_PAYABLE_ACCOUNT } from '@aghora/shared';
 import type { PartyType, VoucherLine, VoucherType } from '@aghora/shared';
 import type { Account, Party } from '../masters/types';
 import type { VoucherDetail } from './types';
@@ -44,6 +45,7 @@ export interface SimpleValues {
   counter: 'party' | 'account';
   partyId: string;
   advance: boolean;
+  releaseRetention?: boolean;
   accountId: string;
   projectId: string;
   amountPaise: number | null;
@@ -59,6 +61,7 @@ export interface ContraValues {
 
 /** One row of the free lines grid. */
 export interface GridLine {
+  narration?: string | null;
   accountId: string;
   partyId: string;
   projectId: string;
@@ -79,6 +82,9 @@ export function counterAccount(kind: SimpleKind, v: SimpleValues, accounts: Acco
   if (v.counter === 'account') return accounts.find((a) => a.id === v.accountId);
   const party = parties.find((p) => p.id === v.partyId);
   if (!party) return undefined;
+  if (kind === 'payment' && party.type === 'contractor' && v.releaseRetention) {
+    return accounts.find((a) => a.systemKey === RETENTION_PAYABLE_ACCOUNT);
+  }
   const code = partyAccountCode(kind, party.type, v.advance && advanceApplies(kind, party.type));
   return code ? accounts.find((a) => a.systemKey === code) : undefined;
 }
@@ -114,6 +120,7 @@ export function buildGridLines(rows: GridLine[]): VoucherLine[] {
     .filter((r) => r.accountId)
     .map((r) => ({
       accountId: r.accountId,
+      ...(r.narration ? { narration: r.narration } : {}),
       ...(r.partyId ? { partyId: r.partyId } : {}),
       ...(r.projectId ? { projectId: r.projectId } : {}),
       ...((r.debitPaise ?? 0) > 0 ? { debitPaise: r.debitPaise! } : { creditPaise: r.creditPaise ?? 0 }),
@@ -156,6 +163,7 @@ export function gridRowError(r: GridLine, accounts: Account[], parties: Party[])
 export function gridFromVoucher(v: VoucherDetail): GridLine[] {
   return v.lines.map((l) => ({
     accountId: l.accountId,
+    narration: l.narration,
     partyId: l.partyId ?? '',
     projectId: l.projectId ?? '',
     debitPaise: l.debitPaise > 0 ? l.debitPaise : null,
@@ -174,13 +182,17 @@ export function simpleFromVoucher(kind: SimpleKind, v: VoucherDetail, accounts: 
   const other = v.lines.find((l) => l !== cash);
   if (!cash || !other || isCash(other.accountId)) return null;
   if (kind === 'payment' ? cash.creditPaise === 0 : cash.debitPaise === 0) return null;
-  const code = accounts.find((a) => a.id === other.accountId)?.code;
+  // The simple form sets a single header and counterparty project and leaves the
+  // cash line untagged. A different shape or line notes must stay in the grid.
+  if (cash.projectId || cash.partyId || cash.narration || other.narration || other.projectId !== v.projectId) return null;
+  const code = accounts.find((a) => a.id === other.accountId)?.systemKey;
   const values: SimpleValues = {
     date: v.date,
     narration: v.narration,
     cashAccountId: cash.accountId,
     counter: other.partyId ? 'party' : 'account',
     partyId: other.partyId ?? '',
+    releaseRetention: !!other.partyId && kind === 'payment' && code === RETENTION_PAYABLE_ACCOUNT,
     advance: other.partyId !== null && code === (kind === 'payment' ? '1150' : '2160'),
     accountId: other.partyId ? '' : other.accountId,
     projectId: other.projectId ?? v.projectId ?? '',
@@ -194,5 +206,6 @@ export function contraFromVoucher(v: VoucherDetail): ContraValues | null {
   const to = v.lines.find((l) => l.debitPaise > 0);
   const from = v.lines.find((l) => l.creditPaise > 0);
   if (v.lines.length !== 2 || !to || !from) return null;
+  if (v.projectId || v.lines.some((l) => l.projectId || l.partyId || l.narration)) return null;
   return { date: v.date, narration: v.narration, fromAccountId: from.accountId, toAccountId: to.accountId, amountPaise: v.amountPaise };
 }

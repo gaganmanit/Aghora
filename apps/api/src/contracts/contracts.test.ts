@@ -7,7 +7,7 @@ import { postEntry } from '../accounting/posting.js';
 import { measurementBooks } from '../db/schema/contracts.js';
 import { auditLog } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
+import { attachReceipt, billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 
 let w: BillWorld;
 let ram: string; // GST-registered contractor in MP (billWorld's contractor)
@@ -402,6 +402,31 @@ describe('RA bills', () => {
     ok(await call(w.app, w.accountant, 'POST', '/api/gst/gstr2b/import', { content: file, fileName: 'GSTR2B_122026.json' }), 201);
     items = ok(await call(w.app, w.accountant, 'GET', '/api/gst/reconciliation?period=2026-12')).items;
     expect(items).toEqual([expect.objectContaining({ status: 'matched', raBillId: ra1.id, partyId: ram, itcAtRiskPaise: 0 })]);
+  });
+
+  it('keeps the RA bill and measurements intact until a release using its retention is reversed', async () => {
+    const handover = ok(await call(w.app, w.manager, 'POST', '/api/handovers', {
+      projectId: w.projectId, unit: 'Completed wing', handoverDate: '2025-11-01', receivedBy: 'Test recipient',
+      dlpMonths: 12, checklist: [{ label: 'Keys', handed: true }],
+    }), 201);
+    ok(await act(w.manager, 'handovers', handover.id, 'submit'));
+    ok(await act(w.owner, 'handovers', handover.id, 'approve'));
+    const payment = ok(await call(w.app, w.accountant, 'POST', '/api/vouchers', {
+      type: 'payment', date: '2026-12-08', projectId: w.projectId, narration: 'Release part of retention',
+      lines: [
+        { accountId: (await systemAccount(w.db, '2150')).id, partyId: ram, debitPaise: 10_000 },
+        { accountId: w.A['1110'], creditPaise: 10_000 },
+      ],
+    }), 201);
+    await attachReceipt(w, payment.id);
+    ok(await act(w.accountant, 'vouchers', payment.id, 'submit'));
+    ok(await act(w.manager, 'vouchers', payment.id, 'verify'));
+    ok(await act(w.owner, 'vouchers', payment.id, 'approve'));
+    expect(code(await act(w.owner, 'ra-bills', ra1.id, 'cancel', 'Disputed measurement'))).toBe('RETENTION_EXCEEDED');
+    expect(ok(await call(w.app, w.accountant, 'GET', `/api/ra-bills/${ra1.id}`)).status).toBe('posted');
+    expect((await w.db.select().from(measurementBooks).where(eq(measurementBooks.raBillId, ra1.id))).length).toBeGreaterThan(0);
+    expect(ok(await call(w.app, w.accountant, 'GET', `/api/contractors/${ram}`)).retentionHeldPaise).toBe(373_246);
+    ok(await call(w.app, w.owner, 'POST', `/api/vouchers/${payment.id}/cancel`, { date: '2026-12-08', comment: 'Release withdrawn' }));
   });
 
   it('carries previous quantities into the next bill; cancels only the latest', async () => {

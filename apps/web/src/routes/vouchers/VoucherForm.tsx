@@ -1,7 +1,7 @@
 import type { PartyType, VoucherType } from '@aghora/shared';
 import { useMemo } from 'react';
 import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
-import { formatINR } from '@aghora/shared';
+import { formatINR, RETENTION_PAYABLE_ACCOUNT } from '@aghora/shared';
 import { ArrowRight, BookOpen, Users } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
@@ -9,6 +9,7 @@ import { Button, cn, Field as FormField, FormActions, FormSection, Input, Loadin
 import { accountLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { cashBankAccounts, ProjectOptions, type Refs } from './fields';
+import { RetentionPreview } from './RetentionPreview';
 import { LinesForm } from './LinesForm';
 import {
   advanceApplies,
@@ -81,7 +82,7 @@ function SimpleVoucherForm({
   // Ledgers picked directly: not cash/bank, and not control accounts (those go through a party).
   const ledgers = accounts.filter((a) => !a.isGroup && a.active && !a.isCashBank && !a.controlPartyType);
   const partyTypes = COUNTERPARTY_TYPES[kind];
-  const counterparties = parties.filter((p) => p.active && partyTypes.includes(p.type));
+  const counterparties = parties.filter((p) => (p.active || p.id === initial?.partyId) && partyTypes.includes(p.type));
 
   const resolver = useMemo(
     () =>
@@ -92,7 +93,7 @@ function SimpleVoucherForm({
         if (v.counter === 'account' && !v.accountId) e.accountId = fieldError('Choose an account');
         const target = counterAccount(kind, v, accounts, parties);
         if (!e.partyId && !e.accountId && !target) e[v.counter === 'party' ? 'partyId' : 'accountId'] = fieldError('No ledger in the chart of accounts for this choice');
-        if (target && needsProject(target) && !v.projectId) e.projectId = fieldError(`${target.name} needs a project`);
+        if (target && (needsProject(target) || (kind === 'payment' && target.systemKey === RETENTION_PAYABLE_ACCOUNT)) && !v.projectId) e.projectId = fieldError(`${target.name} needs a project`);
         const amount = amountError(v.amountPaise);
         if (amount) e.amountPaise = fieldError(amount);
         return e as FieldErrors<SimpleValues>;
@@ -102,6 +103,7 @@ function SimpleVoucherForm({
 
   const {
     register,
+    setValue,
     control,
     handleSubmit,
     formState: { errors },
@@ -114,6 +116,7 @@ function SimpleVoucherForm({
       counter: 'party',
       partyId: '',
       advance: false,
+      releaseRetention: false,
       accountId: '',
       projectId: '',
       amountPaise: null,
@@ -130,6 +133,11 @@ function SimpleVoucherForm({
   });
 
   const isPayment = kind === 'payment';
+  const retention = isPayment && target?.systemKey === RETENTION_PAYABLE_ACCOUNT;
+  const closedSite = retention && projects.find((p) => p.id === values.projectId && p.status === 'closed');
+  const projectHint = closedSite ? `Closed project · ${closedSite.name}`
+    : retention ? 'Required for retention' : target && needsProject(target) ? 'Required for project costs' : 'Optional';
+  const resetRelease = () => setValue('releaseRetention', false);
   const amountOk = typeof values.amountPaise === 'number' && values.amountPaise > 0;
   const cash = accounts.find((a) => a.id === values.cashAccountId);
   const preview =
@@ -162,19 +170,19 @@ function SimpleVoucherForm({
 
       <FormSection title={isPayment ? 'Paid to' : 'Received from'} description="A party, or a ledger such as an expense or income account." columns={1}>
         <div className="grid gap-2 sm:grid-cols-2">
-          <ChoiceCard icon={Users} label="A party" hint={isPayment ? 'Supplier, contractor or labourer' : 'Client or partner'} {...register('counter')} value="party" />
+          <ChoiceCard icon={Users} label="A party" hint={isPayment ? 'Supplier, contractor or labourer' : 'Client or partner'} {...register('counter', { onChange: resetRelease })} value="party" />
           <ChoiceCard
             icon={BookOpen}
             label={isPayment ? 'An expense or other account' : 'An income or other account'}
             hint="Pick a ledger directly"
-            {...register('counter')}
+            {...register('counter', { onChange: resetRelease })}
             value="account"
           />
         </div>
         {values.counter === 'party' ? (
           <div className="space-y-3">
             <FormField label="Party" error={errors.partyId?.message}>
-              <Select aria-invalid={!!errors.partyId} {...register('partyId')}>
+              <Select aria-invalid={!!errors.partyId} {...register('partyId', { onChange: resetRelease })}>
                 <option value="">Choose a party</option>
                 {partyTypes.map((t) => {
                   const group = counterparties.filter((p) => p.type === t);
@@ -182,7 +190,7 @@ function SimpleVoucherForm({
                     <optgroup key={t} label={PARTY_GROUP[t]}>
                       {group.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name}
+                          {p.name}{!p.active && ' (inactive)'}
                         </option>
                       ))}
                     </optgroup>
@@ -190,6 +198,11 @@ function SimpleVoucherForm({
                 })}
               </Select>
             </FormField>
+            {isPayment && party?.type === 'contractor' && accounts.some((a) => a.systemKey === RETENTION_PAYABLE_ACCOUNT && (a.active || values.releaseRetention)) && (
+              <label className="flex min-h-11 items-center gap-2.5 text-sm font-medium text-slate-700 md:min-h-9">
+                <input type="checkbox" className="size-4 rounded" {...register('releaseRetention')} /> Release retention
+              </label>
+            )}
             {party && advanceApplies(kind, party.type) && (
               <label className="flex min-h-11 items-center gap-2.5 text-sm text-slate-700 md:min-h-9">
                 <input type="checkbox" className="size-4 rounded" {...register('advance')} /> {isPayment ? 'Advance (not against wages due)' : 'Advance (not against a bill)'}
@@ -208,6 +221,9 @@ function SimpleVoucherForm({
             </Select>
           </FormField>
         )}
+        {retention && values.counter === 'account' && (
+          <p className="text-sm text-slate-600">This entry uses only unassigned retention. To release a contractor’s balance, choose A party, select the contractor and tick Release retention.</p>
+        )}
         {target && (
           <p className="flex items-center gap-1.5 text-label text-slate-500">
             <ArrowRight className="size-3.5" aria-hidden="true" />
@@ -224,11 +240,14 @@ function SimpleVoucherForm({
             render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} className="font-medium" />}
           />
         </FormField>
-        <FormField label="Project" hint={target && needsProject(target) ? 'Required for project costs' : 'Optional'} error={errors.projectId?.message}>
+        <FormField label="Project" hint={projectHint} error={errors.projectId?.message}>
           <Select aria-invalid={!!errors.projectId} {...register('projectId')}>
-            <ProjectOptions projects={projects} />
+            <ProjectOptions projects={projects} includeClosed={retention} selected={values.projectId} />
           </Select>
         </FormField>
+        {retention && values.counter === 'party' && party?.type === 'contractor' && (
+          <RetentionPreview contractorId={party.id} projectId={values.projectId} date={values.date} amountPaise={values.amountPaise} />
+        )}
         <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
           <Textarea rows={2} placeholder="What was it for?" aria-invalid={!!errors.narration} {...register('narration')} />
         </FormField>
@@ -270,21 +289,25 @@ function PostingPreview({ lines }: { lines: { account: string; party?: string; d
     <section aria-label="Posting preview" className="overflow-hidden rounded-lg border border-slate-200">
       <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium tracking-wide text-slate-500 uppercase">
         <span>Posting preview</span>
-        <span className="flex gap-8">
+        <span className="hidden gap-8 sm:flex">
           <span className="w-24 text-right">Debit</span>
           <span className="w-24 text-right">Credit</span>
         </span>
       </div>
       <ul className="divide-y divide-slate-100 text-sm">
         {lines.map((l, i) => (
-          <li key={i} className="flex items-center justify-between gap-4 px-4 py-2.5">
-            <span className={cn('min-w-0 truncate text-slate-700', l.credit > 0 && 'pl-5')}>
+          <li key={i} className="flex flex-col gap-1 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <span className={cn('min-w-0 text-slate-700 [overflow-wrap:anywhere]', l.credit > 0 && 'sm:pl-5')}>
               {l.account}
               {l.party && <span className="text-slate-500"> · {l.party}</span>}
             </span>
-            <span className="flex shrink-0 gap-8 tabular-nums">
-              <span className="w-24 text-right text-slate-900">{l.debit > 0 ? formatINR(l.debit) : ''}</span>
-              <span className="w-24 text-right text-slate-900">{l.credit > 0 ? formatINR(l.credit) : ''}</span>
+            <span className="flex items-baseline justify-between gap-2 font-medium tabular-nums sm:hidden">
+              <span className="text-label text-slate-500">{l.debit > 0 ? 'Debit' : 'Credit'}</span>
+              <span className="text-right text-slate-900 [overflow-wrap:anywhere]">{formatINR(l.debit || l.credit)}</span>
+            </span>
+            <span className="hidden shrink-0 gap-8 text-right text-slate-900 tabular-nums [overflow-wrap:anywhere] sm:flex">
+              <span className="w-24">{l.debit > 0 ? formatINR(l.debit) : ''}</span>
+              <span className="w-24">{l.credit > 0 ? formatINR(l.credit) : ''}</span>
             </span>
           </li>
         ))}

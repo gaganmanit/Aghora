@@ -299,7 +299,7 @@ function WoView({ wo }: { wo: WoDetail }) {
             sub={`${wo.raBills?.filter((b) => b.status === 'posted').length ?? 0} RA bills posted`}
           />
           <StatCard
-            label="Retention held"
+            label="Retention deducted"
             icon={ShieldCheck}
             tone="violet"
             value={formatINR(wo.retentionHeldPaise ?? 0)}

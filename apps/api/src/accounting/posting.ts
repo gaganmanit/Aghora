@@ -1,5 +1,5 @@
 import { eq, inArray } from 'drizzle-orm';
-import { fyOf, REVERSAL_PREFIX, type Role } from '@aghora/shared';
+import { fyOf, RETENTION_PAYABLE_ACCOUNT, REVERSAL_PREFIX, type Role } from '@aghora/shared';
 import { writeAudit } from '../audit/audit.js';
 import type { Tx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
@@ -8,6 +8,7 @@ import { DomainError, isUniqueViolation } from '../errors.js';
 import { requiresProject } from './accounts.js';
 import { nextNumber } from './numbering.js';
 import { assertDate, assertPeriodOpen } from './periods.js';
+import { assertRetentionCovered } from './retention.js';
 
 /** One journal line. Amounts are integer paise; exactly one side is above zero. */
 export type PostLine = {
@@ -95,7 +96,7 @@ function assertBalanced(lines: readonly Line[]): void {
 const uniq = (values: Array<string | null>): string[] => [...new Set(values.filter((v): v is string => v !== null))];
 
 /** Every account, party and project exists, and each line obeys its account's rules. */
-async function checkLines(tx: Tx, lines: readonly Line[]): Promise<void> {
+async function checkLines(tx: Tx, lines: readonly Line[]) {
   const accountIds = uniq(lines.map((l) => l.accountId));
   const partyIds = uniq(lines.map((l) => l.partyId));
   const projectIds = uniq(lines.map((l) => l.projectId));
@@ -141,6 +142,7 @@ async function checkLines(tx: Tx, lines: readonly Line[]): Promise<void> {
       throw invalid('PROJECT_REQUIRED', `Line ${n}: ${name} needs a project`);
     }
   });
+  return [...accountById.values()].find((a) => a.systemKey === RETENTION_PAYABLE_ACCOUNT);
 }
 
 /** Numbers and writes an already validated entry, its lines and an audit row. */
@@ -200,8 +202,9 @@ export async function postEntry(tx: Tx, input: PostEntryInput, actor: Actor): Pr
   assertDate(input.date);
   const lines = normaliseLines(input.lines);
   assertBalanced(lines);
-  await checkLines(tx, lines);
+  const retention = await checkLines(tx, lines);
   await assertPeriodOpen(tx, input.date);
+  if (retention) await assertRetentionCovered(tx, retention.id, lines, input.date, 'post');
   return insertEntry(tx, { ...input, lines, reversalOf: null }, actor, 'post');
 }
 
@@ -245,13 +248,20 @@ export async function reverseEntry(
   if (existing) throw alreadyReversed();
   await assertPeriodOpen(tx, opts.date);
 
-  const lines: Line[] = (await tx.select().from(journalLines).where(eq(journalLines.entryId, entryId))).map((l) => ({
-    accountId: l.accountId,
-    partyId: l.partyId,
-    projectId: l.projectId,
-    debitPaise: l.creditPaise,
-    creditPaise: l.debitPaise,
+  const originals = await tx
+    .select({ line: journalLines, systemKey: accounts.systemKey })
+    .from(journalLines)
+    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
+    .where(eq(journalLines.entryId, entryId));
+  const lines: Line[] = originals.map(({ line }) => ({
+    accountId: line.accountId,
+    partyId: line.partyId,
+    projectId: line.projectId,
+    debitPaise: line.creditPaise,
+    creditPaise: line.debitPaise,
   }));
+  const retention = originals.find((l) => l.systemKey === RETENTION_PAYABLE_ACCOUNT);
+  if (retention) await assertRetentionCovered(tx, retention.line.accountId, lines, opts.date, 'reverse');
 
   try {
     return await insertEntry(
