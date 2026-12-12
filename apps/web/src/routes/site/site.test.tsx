@@ -1,14 +1,16 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { todayIst } from '../../workflow';
 import { setTokens } from '../../api';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
 import { renderApp, renderWithQuery, testQueryClient } from '../../test-utils';
 import { makeRouter } from '../../router';
+import { AssetForm } from './AssetForm';
 import { WastageForm } from './WastageForm';
 import type { AssetDetail, AssetVerification, AuditDetail } from './types';
 
@@ -29,6 +31,7 @@ beforeEach(() => {
   globalThis.URL.revokeObjectURL ??= () => undefined;
   server.use(
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
     http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
     http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key) ?? { key: params.key, value: null })),
     http.get('/api/stock/balances', () => HttpResponse.json([CEMENT])),
@@ -503,4 +506,59 @@ describe('Asset check-in site assignment recovery', () => {
     expect(creates).toHaveLength(1); expect(records).toBe(0);
   });
 
+});
+
+describe('Equipment dates', () => {
+  it.each([
+    ['Move to another site', '2020-04-21'], ['Change holder', '2020-04-18'],
+    ['Report condition', '2020-04-21'], ['Write off', '2020-04-15'],
+  ])('shows the date limit for %s using the latest relevant history', async (action, min) => {
+    const a = asset({ acquiredOn: '2020-04-01' });
+    const base = a.events[0]!;
+    a.events = [
+      { ...base, id: newId(), event: 'custody', date: '2020-04-18' },
+      { ...base, id: newId(), event: 'verify', date: '2020-04-21' },
+      { ...base, id: newId(), event: 'transfer', date: '2020-04-15' },
+    ];
+    server.use(http.get('/api/me', () => HttpResponse.json(user('owner'))), http.get('/api/site/people', () => HttpResponse.json([])),
+      http.get('/api/assets/' + a.id, () => HttpResponse.json(a)));
+    renderApp('/assets/' + a.id);
+    const main = within(await screen.findByRole('main'));
+    await main.findByRole('heading', { name: /Concrete mixer/ });
+    await userEvent.click(main.getByRole('button', { name: 'More' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: action }));
+    const dialog = within(screen.getByRole('dialog'));
+    const date = dialog.getByLabelText('Date');
+    expect(date.getAttribute('min')).toBe(min);
+    fireEvent.change(date, { target: { value: '2020-04-05' } });
+    expect(date.getAttribute('aria-invalid')).toBe('true');
+    expect(dialog.getByText(/Choose.*Apr 2020 or later/)).toBeTruthy();
+    fireEvent.change(date, { target: { value: min } });
+    expect(date.getAttribute('aria-invalid')).not.toBe('true');
+  });
+
+  it('rejects a future purchase and never sends a hidden purchase date when taking stock into use', async () => {
+    const person = user('owner');
+    const tool = { ...CEMENT, category: 'tool', itemName: 'Fictional hammer', avgCostPaise: 5000 };
+    let sent: unknown;
+    const done = vi.fn();
+    server.use(
+      http.get('/api/stock/balances', () => HttpResponse.json([tool])),
+      http.get('/api/site/people', () => HttpResponse.json([person])),
+      http.post('/api/assets', async ({ request }) => { sent = await request.json(); return HttpResponse.json(asset(), { status: 201 }); }),
+    );
+    renderWithQuery(<AssetForm onDone={done} />);
+    await userEvent.click(screen.getByText('Bought earlier / outside'));
+    const date = screen.getByLabelText('Bought on');
+    fireEvent.change(date, { target: { value: '2099-01-01' } });
+    expect(screen.getByText('Choose today or an earlier date.')).toBeTruthy();
+    fireEvent.change(date, { target: { value: '2020-04-11' } });
+    await userEvent.click(screen.getByText('From site stock'));
+    await screen.findByRole('option', { name: /Fictional hammer/ });
+    await userEvent.selectOptions(screen.getByLabelText('Tool or machine in stock'), tool.itemId);
+    await userEvent.selectOptions(screen.getByLabelText('Person'), person.id);
+    await userEvent.click(screen.getByRole('button', { name: 'Add to register' }));
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+    expect(sent).toMatchObject({ source: 'site_stock', acquiredOn: todayIst(), itemId: tool.itemId });
+  });
 });

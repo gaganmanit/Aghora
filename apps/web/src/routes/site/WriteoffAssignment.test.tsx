@@ -1,10 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { todayIst } from '../../workflow';
 import { setTokens } from '../../api';
 import { makeRouter } from '../../router';
 import { newId, PROJECT, user } from '../../test-fixtures';
@@ -31,7 +32,7 @@ beforeEach(() => {
   };
   writeoff = {
     id: writeId, docNo: null, assetId, assetTag: asset.tag, assetName: asset.name, projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name,
-    writeoffDate: '2026-12-13', qty: 1, reason: 'damaged_beyond_repair', status: 'draft', createdBy: observer.id, createdByName: observer.name, createdByRole: 'owner', createdAt: '2026-12-13T04:00:00Z',
+    writeoffDate: todayIst(), qty: 1, reason: 'damaged_beyond_repair', status: 'draft', createdBy: observer.id, createdByName: observer.name, createdByRole: 'owner', createdAt: '2026-12-13T04:00:00Z',
     assetQty: 2, stale: false, capitalised: false, costInBooks: false, note: 'Fictional damaged mixer at original site', contractorId: null, contractorName: null,
     journalEntryId: null, attachments: [evidence], history: [],
   };
@@ -266,4 +267,19 @@ it('stops a pending submission after the site supervisor loses destination acces
   expect(screen.queryByRole('button', { name: 'Send for approval' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Discard' })).toBeTruthy();
   expect(transitions).toBe(1);
+});
+
+it('keeps the note while correcting an empty or future date on an editable report', async () => {
+  writeoff.writeoffDate = '2099-01-01';
+  show('/assets/write-offs/' + writeId);
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+  const edit = within(await screen.findByRole('dialog'));
+  const date = edit.getByLabelText('Date');
+  const save = edit.getByRole('button', { name: 'Save' });
+  expect(save).toHaveProperty('disabled', true);
+  fireEvent.change(date, { target: { value: '' } });
+  expect(save).toHaveProperty('disabled', true);
+  fireEvent.change(date, { target: { value: todayIst() } });
+  expect(save).toHaveProperty('disabled', false);
+  expect(edit.getByLabelText('What happened')).toHaveProperty('value', writeoff.note);
 });

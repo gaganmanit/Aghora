@@ -12,6 +12,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, Callout, Card, DataTable, DetailList, Dialog, DocPageSkeleton, Field, formatDate, Input, Money, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { todayIst } from '../../workflow';
+import { assetDateError } from './assetDates';
 import { AssetTabs } from './AssetsPage';
 import { ContractorSelect, PhotosCard } from './parts';
 import { ASSETS_PATH, docKey, listKey, type WriteoffDetail, type WriteoffRow } from './types';
@@ -215,7 +216,8 @@ function EditWriteoffDialog({ w, stale, onStale, onClose }: { w: WriteoffDetail;
   const [note, setNote] = useState(w.note);
   const [contractorId, setContractorId] = useState(w.contractorId ?? '');
   const n = Number(qty);
-  const ok = !stale && w.assetQty != null && /^\d{1,6}$/.test(qty) && n >= 1 && n <= w.assetQty && !!note.trim();
+  const dateError = assetDateError(date);
+  const ok = !dateError && !stale && w.assetQty != null && /^\d{1,6}$/.test(qty) && n >= 1 && n <= w.assetQty && !!note.trim();
   const save = useMutation({
     mutationFn: () => api(`/api/asset-writeoffs/${w.id}`, { method: 'PATCH', body: { qty: n, reason, writeoffDate: date, note: note.trim(), contractorId: contractorId || null } }),
     onError: error => { if (error instanceof ApiError && ['ASSET_WRITEOFF_STALE', 'PROJECT_FORBIDDEN'].includes(error.code)) onStale(); },
@@ -257,8 +259,8 @@ function EditWriteoffDialog({ w, stale, onStale, onClose }: { w: WriteoffDetail;
           <Field label={w.assetQty == null ? 'Pieces' : `Pieces (of ${w.assetQty})`}>
             <Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
           </Field>
-          <Field label="Date">
-            <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+          <Field label="Date" error={dateError}>
+            <Input type="date" aria-invalid={!!dateError} value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
           </Field>
           <Field label="Recover from contractor">
             <ContractorSelect value={contractorId} onChange={setContractorId} placeholder="Nobody" />

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   ASSET_CONDITION_LABEL,
   ASSET_CONDITIONS,
+  ASSET_DATE_EVENTS,
   ASSET_LOSS_ACCOUNT,
   ASSET_TAG_PREFIX,
   ASSET_WRITEOFF_PREFIX,
@@ -272,6 +273,7 @@ async function directCostInBooks(tx: Tx, input: AssetCreate, cost: number): Prom
  * before the ERP) is only entered in the register.
  */
 export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, audit: AuditInfo = {}) {
+  assertActualDate(input.acquiredOn, undefined, 'Registration');
   const project = await activeProject(tx, input.projectId);
   const custodian = await custodianName(tx, input.custodianType, input.custodianUserId, input.custodianContractorId);
   const threshold = await getSetting<number>(tx, 'assets.capitalisation_threshold_paise');
@@ -376,6 +378,24 @@ const staleCheckIn = () => new DomainError('ASSET_CHECK_IN_STALE', 409, 'This as
 async function hasTransferEvent(db: DbOrTx, assetId: string): Promise<boolean> {
   const [event] = await db.select({ id: siteAssetEvents.id }).from(siteAssetEvents).where(and(eq(siteAssetEvents.assetId, assetId), eq(siteAssetEvents.event, 'transfer'))).limit(1);
   return !!event;
+}
+
+/** Actual events apply immediately; their dates cannot describe a future state. */
+function assertActualDate(date: string, acquiredOn: string | undefined, action: string) {
+  if (date > todayIst()) throw new DomainError('BAD_DATE', 422, `${action} cannot be dated in the future. Choose today or an earlier actual date.`);
+  if (acquiredOn && date < acquiredOn) throw new DomainError('BAD_DATE', 422, `${action} cannot be dated before the asset was acquired (${acquiredOn}).`);
+}
+
+/** The asset row is already locked; event writers serialize on that same row. */
+async function assertAssetEventDate(tx: Tx, a: { id: string; acquiredOn: string }, date: string, event: keyof typeof ASSET_DATE_EVENTS, action: string) {
+  assertActualDate(date, a.acquiredOn, action);
+  const [history] = await tx
+    .select({ latest: sql<string | null>`max(${siteAssetEvents.date})::text` })
+    .from(siteAssetEvents)
+    .where(and(eq(siteAssetEvents.assetId, a.id), inArray(siteAssetEvents.event, [...ASSET_DATE_EVENTS[event]])));
+  if (history?.latest && date < history.latest) {
+    throw new DomainError('BAD_DATE', 422, `${action} must be dated on or after the latest relevant asset event (${history.latest}). Refresh the asset history and check the actual date.`);
+  }
 }
 
 async function lockAsset(tx: Tx, id: string) {
@@ -525,7 +545,7 @@ async function checkWriteoff(tx: Tx, input: { assetId: string; qty: number; cont
   if (a.condition === 'written_off') throw writtenOff();
   if (input.qty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `Only ${a.qty} ${a.qty === 1 ? 'piece is' : 'pieces are'} left on ${a.tag}`);
   if (input.contractorId) await loadParty(tx, input.contractorId, ['contractor']);
-  if (input.writeoffDate > todayIst()) throw new DomainError('BAD_DATE', 422, 'A write-off cannot be dated in the future');
+  await assertAssetEventDate(tx, a, input.writeoffDate, 'writeoff', 'Write-off');
   return a;
 }
 
@@ -543,6 +563,7 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
     const [w] = await tx.select().from(assetWriteoffs).where(eq(assetWriteoffs.id, doc.id));
     // Site workflow permits submission only by the document's creator.
     const a = await validateWriteoffSnapshot(tx, w!, doc.createdBy);
+    await assertAssetEventDate(tx, a, w!.writeoffDate, 'writeoff', 'Write-off');
     if (a.condition === 'written_off') throw writtenOff();
     if (w!.qty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `Only ${a.qty} left on ${a.tag}`);
     if (!doc.docNo) {
@@ -559,6 +580,7 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
   async post(tx, doc, actor) {
     const [w] = await tx.select().from(assetWriteoffs).where(eq(assetWriteoffs.id, doc.id));
     const a = await validateWriteoffSnapshot(tx, w!, actor.id);
+    await assertAssetEventDate(tx, a, w!.writeoffDate, 'writeoff', 'Write-off');
     if (a.condition === 'written_off') throw writtenOff();
     if (w!.qty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `Only ${a.qty} left on ${a.tag}`);
     const value = partCost(a.costPaise, a.qty, w!.qty);
@@ -666,6 +688,7 @@ async function recordVerification(tx: Tx, id: string, user: AuthUser, audit: Aud
   if (v.projectId !== a.projectId || (v.transferRevision === null ? !legacySafe : v.transferRevision !== (a.transferRevision ?? a.id))) throw staleCheckIn();
   if (a.condition === 'written_off') throw writtenOff();
   if (v.foundQty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `The register now holds ${a.qty} on ${a.tag}; start a new check-in with the current quantity`);
+  await assertAssetEventDate(tx, a, todayIst(), 'condition', 'Check-in');
   if (!(await hasAttachment(tx, 'asset_verification', id))) throw new DomainError('PHOTO_REQUIRED', 422, 'Add a photo of the asset before recording the check-in');
   const today = todayIst();
   const now = new Date();
@@ -744,6 +767,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     return app.db.transaction(async (tx) => {
       const a = await lockAsset(tx, id);
       if (a.condition === 'written_off') throw writtenOff();
+      await assertAssetEventDate(tx, a, body.date, 'transfer', 'Transfer');
       if (body.toProjectId === a.projectId) throw new DomainError('SAME_SITE', 422, 'The asset is already at that site; change the custodian instead');
       await activeProject(tx, body.toProjectId);
       const from = await custodianName(tx, a.custodianType, a.custodianUserId, a.custodianContractorId).catch(() => null);
@@ -767,6 +791,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       const a = await lockAsset(tx, id);
       assertMayHandle(req.user, a.projectId);
       if (a.condition === 'written_off') throw writtenOff();
+      await assertAssetEventDate(tx, a, body.date, 'custody', 'Handover');
       const from = await custodianName(tx, a.custodianType, a.custodianUserId, a.custodianContractorId).catch(() => null);
       const to = await custodianName(tx, body.custodianType, body.custodianUserId, body.custodianContractorId);
       await tx
@@ -788,6 +813,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       const a = await lockAsset(tx, id);
       assertMayHandle(req.user, a.projectId);
       if (a.condition === 'written_off') throw writtenOff();
+      await assertAssetEventDate(tx, a, body.date, 'condition', 'Condition report');
       if (a.condition === body.condition) throw new DomainError('NO_CHANGE', 422, `It is already ${ASSET_CONDITION_LABEL[a.condition].toLowerCase()}`);
       await tx.update(siteAssets).set({ condition: body.condition, updatedAt: new Date() }).where(eq(siteAssets.id, id));
       await addEvent(tx, { assetId: id, event: 'condition', date: body.date, fromCondition: a.condition, toCondition: body.condition, qty: a.qty, note: body.note, createdBy: req.user.id });

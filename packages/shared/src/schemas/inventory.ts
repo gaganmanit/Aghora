@@ -65,6 +65,24 @@ export type AssetSource = (typeof ASSET_SOURCES)[number];
 export const ASSET_EVENTS = ["register", "transfer", "custody", "condition", "verify", "write_off"] as const;
 export type AssetEvent = (typeof ASSET_EVENTS)[number];
 
+// Each immediate update must respect the events that already established that state.
+export const ASSET_DATE_EVENTS = {
+  custody: ["transfer", "custody"],
+  transfer: ["transfer", "custody", "verify", "write_off"],
+  condition: ["condition", "verify"],
+  writeoff: ["transfer"],
+} as const satisfies Record<string, readonly AssetEvent[]>;
+
+/** Earliest actual date on the visible history. The server rechecks the full history under lock. */
+export function assetDateMinimum(
+  acquiredOn: string,
+  events: readonly { event: AssetEvent; date: string }[],
+  action: keyof typeof ASSET_DATE_EVENTS,
+): string {
+  const relevant: readonly AssetEvent[] = ASSET_DATE_EVENTS[action];
+  return events.reduce((min, e) => e.date > min && relevant.includes(e.event) ? e.date : min, acquiredOn);
+}
+
 export const WRITEOFF_REASONS = ["lost", "stolen", "damaged_beyond_repair", "scrapped"] as const;
 export type WriteoffReason = (typeof WRITEOFF_REASONS)[number];
 export const WRITEOFF_REASON_LABEL: Record<WriteoffReason, string> = {

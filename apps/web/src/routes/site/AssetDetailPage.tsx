@@ -1,4 +1,4 @@
-import { ASSET_CONDITION_LABEL, can, formatINR, WRITEOFF_REASON_LABEL, WRITEOFF_REASONS, type AssetCondition, type CustodianType, type WriteoffReason } from '@aghora/shared';
+import { ASSET_CONDITION_LABEL, assetDateMinimum, can, formatINR, WRITEOFF_REASON_LABEL, WRITEOFF_REASONS, type AssetCondition, type CustodianType, type WriteoffReason } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
@@ -29,6 +29,7 @@ import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Badge, Button, Callout, Card, cn, DetailList, Dialog, DocPageSkeleton, DropdownMenu, Field, formatDate, Input, PageHeader, Select, StatusBadge, Textarea, toast } from '../../components/ui';
 import { formatIstDateTime, todayIst } from '../../workflow';
+import { assetDateError } from './assetDates';
 import { ContractorSelect, PersonSelect, PhotoPicker, QtyStepper } from './parts';
 import { ASSETS_PATH, docKey, listKey, type AssetDetail, type AssetEvent, type AssetVerification, type WriteoffDetail } from './types';
 
@@ -595,6 +596,8 @@ function MoveDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
   const sites = useQuery({ queryKey: ['site', 'sites'], queryFn: () => api<Site[]>('/api/site/sites') });
   const [toProjectId, setTo] = useState('');
   const [date, setDate] = useState(todayIst());
+  const minDate = assetDateMinimum(a.acquiredOn, a.events, 'transfer');
+  const dateError = assetDateError(date, minDate);
   const [note, setNote] = useState('');
   const c = useCustodian(a);
   const save = useMutation({
@@ -606,7 +609,7 @@ function MoveDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
     },
   });
   return (
-    <ActionDialog title={`Move ${a.tag} to another site`} icon={ArrowLeftRight} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!!toProjectId && c.ready} confirm="Move">
+    <ActionDialog title={`Move ${a.tag} to another site`} icon={ArrowLeftRight} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!dateError && !!toProjectId && c.ready} confirm="Move">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="To site">
           <Select value={toProjectId} onChange={(e) => setTo(e.target.value)}>
@@ -620,8 +623,8 @@ function MoveDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
               ))}
           </Select>
         </Field>
-        <Field label="Date">
-          <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+        <Field label="Date" error={dateError}>
+          <Input type="date" aria-invalid={!!dateError} min={minDate} value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
         </Field>
       </div>
       <CustodianFields projectId={toProjectId} {...c} />
@@ -635,6 +638,8 @@ function MoveDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
 function CustodyDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
   const refresh = useRefresh(a);
   const [date, setDate] = useState(todayIst());
+  const minDate = assetDateMinimum(a.acquiredOn, a.events, 'custody');
+  const dateError = assetDateError(date, minDate);
   const [note, setNote] = useState('');
   const c = useCustodian(a);
   const save = useMutation({
@@ -646,10 +651,10 @@ function CustodyDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
     },
   });
   return (
-    <ActionDialog title={`Hand ${a.tag} to someone else`} icon={UserRoundCog} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={c.ready} confirm="Save">
+    <ActionDialog title={`Hand ${a.tag} to someone else`} icon={UserRoundCog} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!dateError && c.ready} confirm="Save">
       <CustodianFields projectId={a.projectId} {...c} />
-      <Field label="Date">
-        <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+      <Field label="Date" error={dateError}>
+        <Input type="date" aria-invalid={!!dateError} min={minDate} value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
       </Field>
       <Field label="Note (optional)">
         <Textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -662,6 +667,8 @@ function ConditionDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }
   const refresh = useRefresh(a);
   const [condition, setCondition] = useState<'active' | 'under_repair' | 'damaged'>(a.condition === 'active' ? 'under_repair' : 'active');
   const [date, setDate] = useState(todayIst());
+  const minDate = assetDateMinimum(a.acquiredOn, a.events, 'condition');
+  const dateError = assetDateError(date, minDate);
   const [note, setNote] = useState('');
   const save = useMutation({
     mutationFn: () => api(`/api/assets/${a.id}/condition`, { method: 'POST', body: { condition, date, note: note.trim() } }),
@@ -672,7 +679,7 @@ function ConditionDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }
     },
   });
   return (
-    <ActionDialog title={`Condition of ${a.tag}`} icon={Settings2} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!!note.trim() && condition !== a.condition} confirm="Save">
+    <ActionDialog title={`Condition of ${a.tag}`} icon={Settings2} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!dateError && !!note.trim() && condition !== a.condition} confirm="Save">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Now">
           <Select value={condition} onChange={(e) => setCondition(e.target.value as typeof condition)}>
@@ -681,8 +688,8 @@ function ConditionDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }
             <option value="damaged">Damaged</option>
           </Select>
         </Field>
-        <Field label="Date">
-          <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+        <Field label="Date" error={dateError}>
+          <Input type="date" aria-invalid={!!dateError} min={minDate} value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
         </Field>
       </div>
       <Field label="What happened">
@@ -709,12 +716,14 @@ function WriteoffDialog({ a, onClose }: { a: AssetDetail; onClose: () => void })
   const [qty, setQty] = useState(String(opened.qty));
   const [reason, setReason] = useState<WriteoffReason>('lost');
   const [date, setDate] = useState(todayIst());
+  const minDate = assetDateMinimum(opened.acquiredOn, opened.events, 'writeoff');
+  const dateError = assetDateError(date, minDate);
   const [note, setNote] = useState('');
   const [contractorId, setContractorId] = useState(opened.custodianType === 'contractor' ? (opened.custodianContractorId ?? '') : '');
   const [photos, setPhotos] = useState<File[]>([]);
   const stale = refused || changed(a);
   const n = Number(qty);
-  const ok = !stale && !savedId && !uncertain && /^\d{1,6}$/.test(qty) && n >= 1 && n <= opened.qty && !!note.trim();
+  const ok = !dateError && !stale && !savedId && !uncertain && /^\d{1,6}$/.test(qty) && n >= 1 && n <= opened.qty && !!note.trim();
   const ensureAssignment = () => {
     if (changed(latest.current)) throw new ApiError(409, 'ASSET_WRITEOFF_STALE', 'Asset site assignment changed.');
   };
@@ -794,7 +803,7 @@ function WriteoffDialog({ a, onClose }: { a: AssetDetail; onClose: () => void })
       {stale && <Callout tone="warning" title="Write-off belongs to an earlier site assignment">Your note and photos are kept with this observation. Review the current site before starting a fresh write-off.</Callout>}
       {(savedId || uncertain) && !save.isPending && <Callout tone="warning" title={stale ? 'Original write-off' : checked === 'draft' ? 'Draft confirmed' : 'Write-off status not confirmed'}
         action={savedId && !stale && (checked === 'draft'
-          ? <Button disabled={check.isPending} onClick={() => save.mutate(true)}>Finish saved write-off</Button>
+          ? <Button disabled={check.isPending || !!dateError} onClick={() => save.mutate(true)}>Finish saved write-off</Button>
           : <Button variant="secondary" loading={check.isPending} onClick={() => check.mutate(savedId)}>Check status</Button>)}>
         {checked === 'unknown' && <p>Could not match the saved write-off. Review it before continuing.</p>}
         {savedId ? <Link to="/assets/write-offs/$id" params={{ id: savedId }} className="font-medium text-blue-700 underline">Open saved write-off</Link>
@@ -810,7 +819,7 @@ function WriteoffDialog({ a, onClose }: { a: AssetDetail; onClose: () => void })
             {WRITEOFF_REASONS.map(r => <option key={r} value={r}>{WRITEOFF_REASON_LABEL[r]}</option>)}
           </Select></Field>
           <Field label={`Pieces (of ${opened.qty})`}><Input inputMode="numeric" value={qty} onChange={e => setQty(e.target.value)} /></Field>
-          <Field label="Date"><Input type="date" value={date} max={todayIst()} onChange={e => setDate(e.target.value)} /></Field>
+          <Field label="Date" error={dateError}><Input type="date" aria-invalid={!!dateError} min={minDate} value={date} max={todayIst()} onChange={e => setDate(e.target.value)} /></Field>
           <Field label="Recover from contractor (optional)"><ContractorSelect value={contractorId} onChange={setContractorId} placeholder="Nobody" /></Field>
         </div>
         <Field label="What happened"><Textarea rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></Field>

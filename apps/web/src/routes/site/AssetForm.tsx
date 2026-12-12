@@ -10,6 +10,7 @@ import { BackLink, Button, Callout, Card, Checkbox, cn, Field, Input, PageHeader
 import { useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
 import type { StockBalance } from '../purchase/types';
+import { assetDateError } from './assetDates';
 import { ContractorSelect, PersonSelect, SiteSelect } from './parts';
 import { ASSETS_PATH, listKey, qtyUnit, type AssetDetail } from './types';
 
@@ -60,6 +61,7 @@ export function AssetForm({ onDone }: { onDone: (a: AssetDetail) => void }) {
   const willCapitalise = capitalises(category, Math.round(unitCost * pieces), pieces, threshold);
 
   const errors = {
+    acquiredOn: source === 'direct' ? assetDateError(acquiredOn) : undefined,
     projectId: !projectId ? 'Choose the site' : undefined,
     itemId: source === 'site_stock' && !itemId ? 'Choose the tool or machine in stock' : undefined,
     name: !name.trim() ? 'Name it' : undefined,
@@ -84,7 +86,7 @@ export function AssetForm({ onDone }: { onDone: (a: AssetDetail) => void }) {
           serialNo: serialNo.trim() || null,
           qty: pieces,
           costPaise: source === 'direct' ? costPaise : null,
-          acquiredOn,
+          acquiredOn: source === 'site_stock' ? todayIst() : acquiredOn,
           purchaseRef: purchaseRef.trim() || null,
           costInBooks: source === 'direct' && willCapitalise ? costInBooks : null,
           projectId,
@@ -162,8 +164,8 @@ export function AssetForm({ onDone }: { onDone: (a: AssetDetail) => void }) {
               </Select>
             </Field>
           ) : (
-            <Field label="Bought on">
-              <Input type="date" value={acquiredOn} max={todayIst()} onChange={(e) => setAcquiredOn(e.target.value)} />
+            <Field label="Bought on" error={errors.acquiredOn}>
+              <Input type="date" aria-invalid={!!errors.acquiredOn} value={acquiredOn} max={todayIst()} onChange={(e) => setAcquiredOn(e.target.value)} />
             </Field>
           )}
         </div>

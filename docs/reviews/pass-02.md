@@ -22,7 +22,8 @@
 | `77c6e00` | Split supplier bills and receipt matching. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49015796601) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49015800984) checks passed. |
 | `d17eb24` | Office cancellation during delivery or billing. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49017958335) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49017962907) checks passed. |
 | `a18c92d` | Asset transfers, check-ins and the equipment link readiness fix. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49019567244) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49019571785) checks passed. |
-| Asset write-offs after transfer | Migrations 0025 to 0029 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `0c49dc9` | Loss reports and reversals across equipment transfers. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49021019523) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49021024100) checks passed. |
+| Equipment event dates | Migrations 0025 to 0029 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -270,6 +271,18 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Checks.** All 1,337 tests passed across shared (195), API (709) and web (433). Chromium passed 42 scenarios, WebKit passed 19 and the previous-release comparison passed. Verified both production builds, typechecks, strict compilation of seven browser specifications, ShellCheck and the asset retention and route tests. All 667 non-document files matched the verification copy.
 
+## Equipment event dates
+
+**Finding.** A handover for tomorrow changed the holder immediately. A handover before purchase and one entered after a newer handover both overwrote the register. The date field offered a maximum but the save action ignored it. [Product comparisons and design decisions](../research/erp-crm/pass-02.md#equipment-event-dates).
+
+**Change.** The [date rules](../../packages/shared/src/schemas/inventory.ts) distinguish custody, site, condition and loss. They accept legitimate historical and same-day entries. The [API](../../apps/api/src/inventory/assets.ts) locks the equipment row before checking the latest relevant events. It also checks a write-off at submission and approval. A current-site draft with an invalid date can be corrected. A transferred draft stays protected. No posted entry or pre-existing date was changed.
+
+**Tests.** [Concurrent and legacy cases](../../apps/api/src/inventory/assetDates.test.ts) include saved reports, an earlier move arriving after a later transfer, check-ins and a reversal. The [form tests](../../apps/web/src/routes/site/site.test.tsx) cover each date limit and switching a purchase to stock registration. The stock form no longer submits a hidden purchase date. Independent review found no outstanding issue in these controls. The browser can only preview dates from visible events. The server checks the complete register.
+
+**Browser checks.** An earlier `0c49dc9` tab sent a pre-acquisition condition report and received 422 with its note intact. The register remained unchanged. After reload the [current client](../../e2e/equipment-dates.spec.ts) blocked both invalid dates locally and submitted the corrected report once. Reviewed [phone](pass-02/equipment-date-390.png) and [desktop](pass-02/equipment-date-1440.png) screenshots in WebKit.
+
+**Verification.** All 1,377 tests passed across shared (200), API (738) and web (439). Chromium passed 43 scenarios, WebKit passed 20 and the previous-release comparison passed. Both production builds, typechecks, strict compilation of eight browser specifications, ShellCheck, route and retention tests passed. All 671 non-document files matched the verification copy.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -282,7 +295,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments, cancellation during linked saves and recovery after a lost receipt | Check edits to a saved order in two tabs and recovery when the creation response itself is lost |
 | 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent item codes, duplicate mappings, date-aware rate selection and issue checks | Verify prior-period pricing requirements before adding rate history |
-| 7 · Stock and assets | Count adjustments, transfers, interrupted check-ins, assignment permissions, direct equipment links, photo recovery, pending write-offs and reversals after a transfer | Check movement dates, wastage and contractor recoveries |
+| 7 · Stock and assets | Count adjustments, transfers, interrupted check-ins, assignment permissions, direct equipment links, photo recovery, pending write-offs, reversals and event dates | Check wastage and contractor recoveries |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |
 | 10 · Site reporting | Daily report, task and photograph | Check failed uploads, offline recovery and assignment changes |
