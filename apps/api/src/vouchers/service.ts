@@ -246,7 +246,22 @@ export async function updateVoucher(
   return after;
 }
 
-type VoucherDoc = WorkflowDoc & Pick<Voucher, 'type' | 'narration'>;
+export type VoucherDoc = WorkflowDoc & Pick<Voucher, 'type' | 'narration'>;
+
+/**
+ * Checks other modules hang on vouchers (registered when they load), e.g. retention held for
+ * a defects liability period, a commission's payment, an advance's GST. Each may throw a
+ * DomainError to refuse the step.
+ */
+export interface VoucherGuard {
+  beforeSubmit?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
+  beforeApprove?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
+  beforeCancel?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
+}
+const voucherGuards: VoucherGuard[] = [];
+export function registerVoucherGuard(guard: VoucherGuard): void {
+  voucherGuards.push(guard);
+}
 
 const docColumns = {
   id: vouchers.id,
@@ -280,6 +295,17 @@ registerDocType<VoucherDoc>(DOC_TYPE, {
     if (ATTACHMENT_TYPES.includes(doc.type) && !(await hasAttachment(tx, DOC_TYPE, doc.id))) {
       throw new DomainError('ATTACHMENT_REQUIRED', 422, `Attach the bill or receipt before submitting a ${doc.type} voucher`);
     }
+    for (const g of voucherGuards) await g.beforeSubmit?.(tx, doc, lines);
+  },
+
+  async beforeApprove(tx, doc) {
+    const lines = await linesOf(tx, doc.id);
+    for (const g of voucherGuards) await g.beforeApprove?.(tx, doc, lines);
+  },
+
+  async beforeCancel(tx, doc) {
+    const lines = await linesOf(tx, doc.id);
+    for (const g of voucherGuards) await g.beforeCancel?.(tx, doc, lines);
   },
 
   async post(tx, doc, actor) {

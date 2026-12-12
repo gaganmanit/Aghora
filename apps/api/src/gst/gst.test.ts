@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { systemAccount } from '../accounting/accounts.js';
 import { notifications } from '../db/schema/alerts.js';
 import { parties } from '../db/schema/masters.js';
@@ -240,5 +240,80 @@ describe('GSTR-1 outward summary and GST on advances', () => {
     expect(s.outputTaxPaise).toBe(9_360_000);
     expect(s.reconciliation.period).toBe('2026-11');
     expect(s.heldFromSuppliersPaise).toBe(18_000);
+  });
+});
+
+describe('GST on advances stays tied to the receipts and invoices behind it', () => {
+  async function receipt(date: string, accountCode: '2160' | '1130', paise: number, partyId = w.gstClientId) {
+    const v = await ok(
+      await go(w.accountant, 'POST', '/api/vouchers', {
+        type: 'receipt',
+        date,
+        narration: 'Client receipt',
+        projectId: w.projectId,
+        lines: [
+          { accountId: w.A['1110'], debitPaise: paise },
+          { accountId: w.A[accountCode] ?? (await systemAccount(w.db, accountCode)).id, partyId, creditPaise: paise },
+        ],
+      }),
+      201,
+    );
+    await attachReceipt(w, v.id);
+    await postVoucher(v.id);
+    return v.id as string;
+  }
+  async function invoice(date: string, taxablePaise: number, placeOfSupply = '23') {
+    const i = await ok(
+      await go(w.accountant, 'POST', '/api/sales-invoices', {
+        partyId: w.gstClientId,
+        projectId: w.projectId,
+        invoiceDate: date,
+        placeOfSupply,
+        lines: [{ description: 'RCC work', sac: '995411', taxablePaise, gstBps: 1800 }],
+      }),
+      201,
+    );
+    for (const [u, a] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) await ok(await go(u, 'POST', `/api/sales-invoices/${i.id}/${a}`));
+    return i.id as string;
+  }
+  async function advance(voucherId: string) {
+    const adv = await ok(await go(w.accountant, 'POST', '/api/gst/advances', { voucherId, partyId: w.gstClientId, gstBps: 1800 }), 201);
+    await postVoucher(adv.taxVoucherId);
+    return adv as { id: string; taxablePaise: number };
+  }
+  const adjust = (id: string, salesInvoiceId: string, taxablePaise: number) => go(w.accountant, 'POST', `/api/gst/advances/${id}/adjust`, { salesInvoiceId, taxablePaise, date: '2026-12-20' });
+
+  it('caps set-offs on one invoice at its taxable value and tax, across advances, and needs the same supply type', async () => {
+    const a1 = await advance(await receipt('2026-12-02', '2160', 11_800_000)); // ₹1,00,000 taxable
+    const a2 = await advance(await receipt('2026-12-03', '2160', 11_800_000));
+    const inv = await invoice('2026-12-15', 10_000_000); // ₹1,00,000 taxable, ₹18,000 GST
+    await ok(await adjust(a1.id, inv, 10_000_000), 201);
+    // The second advance would set off the same output tax again.
+    expect((await adjust(a2.id, inv, 10_000_000)).json().code).toBe('EXCEEDS_INVOICE');
+    expect((await adjust(a2.id, inv, 1)).json().code).toBe('EXCEEDS_INVOICE');
+
+    const igstInvoice = await invoice('2026-12-16', 10_000_000, '27');
+    expect((await adjust(a2.id, igstInvoice, 1_000_000)).json().code).toBe('INTER_STATE_MISMATCH');
+  });
+
+  it('offers only receipts that pay in advance, and keeps a receipt with booked advance tax from being cancelled', async () => {
+    // A receipt that settles the client's invoices is not an advance.
+    const settles = await receipt('2026-12-21', '1130', 1_000_000);
+    const cands = await ok(await go(w.accountant, 'GET', '/api/gst/advances/candidates'));
+    expect(cands.find((c: { voucherId: string }) => c.voucherId === settles)).toBeUndefined();
+    expect((await go(w.accountant, 'POST', '/api/gst/advances', { voucherId: settles, partyId: w.gstClientId, gstBps: 1800 })).json().code).toBe('NOT_AN_ADVANCE');
+
+    // Paid beyond everything invoiced: only the excess is an advance.
+    const [bal] = (await w.db.execute<{ v: string }>(sql`select coalesce(sum(l.debit_paise - l.credit_paise), 0)::text as v from journal_lines l join accounts a on a.id = l.account_id where a.system_key = '1130' and l.party_id = ${w.gstClientId}`)).rows;
+    const owed = Number(bal!.v);
+    const beyond = await receipt('2026-12-22', '1130', owed + 2_360_000);
+    const c2 = (await ok(await go(w.accountant, 'GET', '/api/gst/advances/candidates'))).find((c: { voucherId: string }) => c.voucherId === beyond);
+    expect(c2).toMatchObject({ amountPaise: 2_360_000 });
+    expect((await go(w.accountant, 'POST', '/api/gst/advances', { voucherId: beyond, partyId: w.gstClientId, gstBps: 1800, amountPaise: 2_360_001 })).json().code).toBe('AMOUNT_EXCEEDS_RECEIPT');
+    const adv = await advance(beyond);
+    expect(adv.taxablePaise).toBe(2_000_000);
+
+    const cancel = await go(w.owner, 'POST', `/api/vouchers/${beyond}/cancel`, { comment: 'Bounced cheque' });
+    expect(cancel.json().code).toBe('RECEIPT_HAS_GST_ADVANCE');
   });
 });
