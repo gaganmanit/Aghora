@@ -136,8 +136,12 @@ export async function stockBalances(db: DbOrTx, f: { projectId?: string; project
       reorderLevel: items.reorderLevel,
       qty: sql<string>`sum(${stockMovements.qty})::numeric(14,3)::text`,
       valuePaise: sql<string>`sum(${stockMovements.valuePaise})::text`,
-      receivedQty: sql<string>`coalesce(sum(${stockMovements.qty}) filter (where ${stockMovements.qty} > 0), 0)::numeric(14,3)::text`,
-      issuedQty: sql<string>`coalesce(-sum(${stockMovements.qty}) filter (where ${stockMovements.qty} < 0), 0)::numeric(14,3)::text`,
+      // By movement type, net of reversals (a cancelled delivery or issue keeps its type with
+      // the sign flipped): received = deliveries and transfers in; issued = issues to work.
+      // Wastage, transfers out and audit adjustments are neither, so on hand need not be
+      // received − issued.
+      receivedQty: sql<string>`coalesce(sum(${stockMovements.qty}) filter (where ${stockMovements.type} in ('GRN_IN', 'TRANSFER_IN')), 0)::numeric(14,3)::text`,
+      issuedQty: sql<string>`coalesce(-sum(${stockMovements.qty}) filter (where ${stockMovements.type} = 'ISSUE'), 0)::numeric(14,3)::text`,
       lastMovement: sql<string>`max(${stockMovements.date})::text`,
     })
     .from(stockMovements)

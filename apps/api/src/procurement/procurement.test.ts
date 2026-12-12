@@ -680,6 +680,8 @@ describe('cancelling a posted GRN', () => {
     expect(after.lines[0]).toMatchObject({ receivedQty: '5.000', rejectedQty: '0.000' });
     const stock = ok(await call(w.app, w.accountant, 'GET', `/api/stock/balances?projectId=${w.otherProjectId}`)).find((r: { itemId: string }) => r.itemId === tiles);
     expect(stock).toMatchObject({ qty: '5.000', valuePaise: 5 * 90000 });
+    // A cancelled delivery is not material issued to work: it comes off "received".
+    expect(stock).toMatchObject({ receivedQty: '5.000', issuedQty: '0.000' });
 
     const [rev] = await w.db.select().from(journalEntries).where(eq(journalEntries.reversalOf, wrong.journal_entry_id));
     expect(rev!.date).toBe('2026-12-08');
