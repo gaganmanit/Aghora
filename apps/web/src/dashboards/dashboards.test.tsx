@@ -125,6 +125,42 @@ describe('Dashboard page', () => {
     expect(screen.getByRole('region', { name: 'Vendor performance' }).textContent).toContain('Shree Cement Traders');
   });
 
+  it("adds the other modules' late items to the attention list and shows their tiles", async () => {
+    design = { userDesign: 'procurement-control', companyDefault: 'classic', effective: 'procurement-control' };
+    server.use(
+      http.get('/api/quality/summary', () =>
+        HttpResponse.json({ inspections: { passRatePct: 80, openFails: 2, awaitingSignoff: 1 }, snags: { open: 4, overdue: 1 }, dlpTickets: { open: 1, overdue: 0 }, warranties: { expiring: 1, alertDays: 60 } }),
+      ),
+      http.get('/api/sales/summary', () =>
+        HttpResponse.json({
+          leads: { open: 8 },
+          followUps: { overdue: 3, dueToday: 1 },
+          quotes: { sentOpen: 2, sentOpenValuePaise: 79_56_15_000, awaitingApproval: 1 },
+          conversionBps: 8000,
+          bookings: { thisMonth: 2, thisMonthValuePaise: 85_75_50_000, expiredHolds: 0 },
+          receivables: { totalPaise: 0, d90_plus: 0 },
+        }),
+      ),
+      http.get('/api/contracts/summary', () =>
+        HttpResponse.json({ workOrders: { active: 2, activeValuePaise: 1, awaitingApproval: 0 }, raBills: { pending: 1, pendingTotalPaise: 2_94_500, approvedFyNetPaise: 0 }, retentionHeldPaise: 0, measurements: { awaitingVerification: 0 } }),
+      ),
+      ...['dpr', 'inventory', 'jv'].map((m) => http.get(`/api/${m}/summary`, () => new HttpResponse(null, { status: 403 }))),
+    );
+    renderApp('/');
+    const attention = await screen.findByRole('region', { name: 'Attention required' });
+    const fails = await within(attention).findByRole('link', { name: /Failed inspections not cleared/ });
+    expect(fails.getAttribute('href')).toBe('/quality');
+    expect(within(attention).getByRole('link', { name: /Lead follow-ups overdue/ }).getAttribute('href')).toBe('/leads/follow-ups');
+    expect(within(attention).getByRole('link', { name: /Snags overdue/ })).toBeTruthy();
+    // The owner sees RA bills waiting in "Waiting for your approval", not as a line of their own.
+    expect(within(attention).queryByRole('link', { name: /RA bills awaiting approval/ })).toBeNull();
+    const tiles = await screen.findByRole('region', { name: 'Across the business' });
+    expect(within(tiles).getByText('Quality')).toBeTruthy();
+    expect(within(tiles).getByText('Sales')).toBeTruthy();
+    expect(within(tiles).getByText('Contracts')).toBeTruthy();
+    expect(within(tiles).queryByText('JV land')).toBeNull();
+  });
+
   it('previews another design from ?design= and saves it only on "Use this design"', async () => {
     renderApp('/?design=procurement-control');
     const bar = await screen.findByRole('region', { name: 'Design preview' });

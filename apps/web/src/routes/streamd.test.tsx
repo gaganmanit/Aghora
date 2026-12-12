@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { setTokens } from '../api';
 import { PROJECT, user } from '../test-fixtures';
 import { renderApp } from '../test-utils';
-import { figures } from './analytics/parts';
+import { moduleTiles } from '../dashboards/modules';
 import { splitLink, timeAgo } from './alerts/notifications';
 import {
   ANALYTICS,
@@ -215,22 +215,31 @@ describe('Analytics', () => {
 
   it("shows a module's tile once its summary endpoint answers", async () => {
     server.use(
-      http.get('/api/dpr/summary', () => HttpResponse.json({ reportsThisWeek: 6, delayedActivities: 2 })),
+      http.get('/api/dpr/summary', () => HttpResponse.json({ activeProjects: 3, submittedToday: 2, missingToday: 1, awaitingReview: 1, openBlockers: 2, hoursLostOpen: 5, variances7Days: 0 })),
       http.get('/api/:module/summary', () => new HttpResponse(null, { status: 403 })),
     );
     renderApp('/analytics');
     expect(await screen.findByText('Other modules')).toBeTruthy();
-    expect(screen.getByText('Daily progress (DPR)')).toBeTruthy();
-    expect(screen.queryByText('Inventory')).toBeNull();
+    expect(await screen.findByText('Daily progress')).toBeTruthy();
+    expect(screen.getByText('2 of 3 sites')).toBeTruthy();
+    expect(screen.queryByText('Stores')).toBeNull();
   });
 
-  it('reads module figures: rupees, percentages and counts', () => {
-    expect(figures({ openPaise: 12_00_000_00, onTimeBps: 9150, orders: { count: 3, valuePaise: 50_000_00 }, list: [1] })).toEqual([
-      { label: 'Open', value: '₹12 L' },
-      { label: 'On time', value: '91.5%' },
-      { label: 'Orders', value: '3 · ₹50 K' },
+  it('reads the module summaries by their real field names, and leaves out one of another shape', () => {
+    const tiles = moduleTiles({
+      contracts: { workOrders: { active: 2, activeValuePaise: 15_22_10_000, awaitingApproval: 1 }, raBills: { pending: 1, pendingTotalPaise: 2_94_500, approvedFyNetPaise: 0 }, retentionHeldPaise: 18_08_748, measurements: { awaitingVerification: 3 } },
+      quality: { inspections: { passRatePct: 83.3, openFails: 2, awaitingSignoff: 0 }, snags: { open: 4, overdue: 1 }, dlpTickets: { open: 1, overdue: 0 }, warranties: { expiring: 1, alertDays: 60 } },
+      sales: { leadsByStage: { new: 2 } } as never,
+    });
+    expect(tiles.map((t) => t.title)).toEqual(['Contracts', 'Quality']);
+    expect(tiles[0]!.figures).toEqual([
+      { label: 'Active work orders', value: '2 · ₹15 L' },
+      { label: 'RA bills pending', value: '1 · ₹3 K', tone: 'amber' },
+      { label: 'Retention held', value: '₹18 K' },
+      { label: 'Measurements to verify', value: '3', tone: 'amber' },
     ]);
-    expect(figures(null)).toEqual([]);
+    expect(tiles[1]!.figures[0]).toEqual({ label: 'Inspection pass rate', value: '83.3%' });
+    expect(tiles[1]!.figures[1]).toEqual({ label: 'Failed, not cleared', value: '2', tone: 'red' });
   });
 });
 

@@ -1,12 +1,13 @@
 import { BUDGET_HEAD_LABEL, BUDGET_HEADS, type BudgetHead } from '@aghora/shared';
-import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import { Blocks, Calculator } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Calculator } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
-import { compactRupees, monthLabel } from '../../components/charts';
+import { monthLabel } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, Card, cn, Dialog, Field, formatDate, formatRupees, Input, toast } from '../../components/ui';
+import { Button, Dialog, Field, formatDate, formatRupees, Input, toast } from '../../components/ui';
+import { ModuleTilesCard, useModuleSummaries } from '../../dashboards/modules';
 import type { Analytics, BudgetRow } from './types';
 
 /** 12-week closing cash as an area line, with a zero line when it dips below; hover reads a week. */
@@ -133,67 +134,10 @@ export function BudgetDialog({ row, onClose }: { row: BudgetRow; onClose: () => 
   );
 }
 
-const MODULES = [
-  { path: '/api/contracts/summary', title: 'Contracts & sub-contracts' },
-  { path: '/api/dpr/summary', title: 'Daily progress (DPR)' },
-  { path: '/api/inventory/summary', title: 'Inventory' },
-  { path: '/api/quality/summary', title: 'Quality & safety' },
-  { path: '/api/sales/summary', title: 'Sales & bookings' },
-  { path: '/api/jv/summary', title: 'Joint ventures (land)' },
-] as const;
-
-const words = (k: string) =>
-  k
-    .replace(/(Paise|Bps|Count)$/, '')
-    .replace(/([a-z0-9])([A-Z])/g, (_, x: string, y: string) => `${x} ${y.toLowerCase()}`)
-    .replace(/_/g, ' ')
-    .replace(/^./, (c) => c.toUpperCase());
-
-/** Top-level figures of a module summary: numbers, with *Paise as rupees and *Bps as a percentage. */
-export function figures(data: unknown): Array<{ label: string; value: string }> {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
-  const out: Array<{ label: string; value: string }> = [];
-  for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
-    if (typeof v === 'number' && Number.isFinite(v)) out.push({ label: words(k), value: k.endsWith('Paise') ? compactRupees(v) : k.endsWith('Bps') ? `${(v / 100).toFixed(1)}%` : v.toLocaleString('en-IN') });
-    else if (v && typeof v === 'object' && !Array.isArray(v) && 'count' in v && typeof (v as { count: unknown }).count === 'number') {
-      const o = v as { count: number; valuePaise?: number };
-      out.push({ label: words(k), value: typeof o.valuePaise === 'number' ? `${o.count} · ${compactRupees(o.valuePaise)}` : String(o.count) });
-    }
-  }
-  return out.slice(0, 4);
-}
-
-/** Tiles from other modules' summary endpoints; a module that is missing or not allowed is left out. */
+/** Analytics' module tiles (contracts, DPR, stores, quality, sales, JV land); modules the user may not read are left out. */
 export function ModuleTiles() {
-  const results = useQueries({
-    queries: MODULES.map((m) => ({
-      queryKey: ['analytics', 'module', m.path],
-      queryFn: () => api<unknown>(m.path),
-      retry: false,
-      staleTime: 60_000,
-    })),
-  });
-  const tiles = MODULES.map((m, i) => ({ ...m, q: results[i]! })).filter((t) => t.q.isSuccess && figures(t.q.data).length > 0);
-  if (tiles.length === 0) return null;
-  return (
-    <Card title="Other modules" description="Headline figures from each module's summary." actions={<Blocks className="size-4 text-slate-400" aria-hidden="true" />}>
-      <div className={cn('grid gap-3 sm:grid-cols-2', tiles.length >= 3 && 'xl:grid-cols-3')}>
-        {tiles.map((t) => (
-          <div key={t.path} className="rounded-lg border border-slate-200 p-3.5">
-            <p className="mb-2 text-sm font-semibold text-slate-900">{t.title}</p>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
-              {figures(t.q.data).map((f) => (
-                <div key={f.label} className="min-w-0">
-                  <dt className="truncate text-micro text-slate-500">{f.label}</dt>
-                  <dd className="text-sm font-semibold text-slate-900 tabular-nums">{f.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
+  const { data, loading } = useModuleSummaries();
+  return <ModuleTilesCard summaries={data} loading={loading} title="Other modules" description="Headline figures from each module; each tile opens its list." />;
 }
 
 export const monthRows = (a: Analytics) => a.cashflow.months.map((m) => ({ label: monthLabel(m.month), inflow: m.inflowPaise, outflow: m.outflowPaise }));

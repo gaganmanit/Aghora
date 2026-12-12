@@ -15,6 +15,16 @@ import {
   ClipboardCheck,
   ClipboardList,
   FileWarning,
+  KeyRound,
+  LandPlot,
+  ListChecks,
+  NotebookPen,
+  PhoneCall,
+  ShieldX,
+  Calculator,
+  ClipboardPen,
+  Drill,
+  Building2,
   HardHat,
   PackageCheck,
   PackageOpen,
@@ -40,6 +50,7 @@ import type { GstMonth } from '../routes/gst/types';
 import { LABOUR_PATH } from '../routes/labour/types';
 import { INDENT_LISTS_KEY, PO_LISTS_KEY, STOCK_KEY, type IndentSummary, type PoSummary, type StockBalance } from '../routes/purchase/types';
 import { todayIst } from '../workflow';
+import { ModuleTilesCard, useModuleSummaries, type ModuleSummaries } from './modules';
 import { SUMMARY_KEY, type DashboardSummary, type Figure, type ProcurementSummary } from './types';
 
 /*
@@ -89,12 +100,12 @@ function lastMonth(): string {
 function attentionItems(
   role: Role,
   p: ProcurementSummary,
-  extra: { approvals?: number; approvalsPaise?: number; itcAtRiskPaise?: number; itcIssues?: number; gstPeriod: string; escalations?: number; topLevel?: number; docsExpired?: number; docsExpiring?: number },
+  extra: { approvals?: number; approvalsPaise?: number; itcAtRiskPaise?: number; itcIssues?: number; gstPeriod: string; escalations?: number; topLevel?: number; docsExpired?: number; docsExpiring?: number; modules?: ModuleSummaries },
 ): AttentionItem[] {
   const out: AttentionItem[] = [];
   const add = (i: AttentionItem) => i.count > 0 && out.push(i);
   if (extra.approvals !== undefined)
-    add({ key: 'approvals', icon: ClipboardCheck, label: 'Waiting for your approval', detail: extra.approvalsPaise ? formatRupees(extra.approvalsPaise) : 'Vouchers, bills, orders', count: extra.approvals, tone: 'violet', to: '/approvals' });
+    add({ key: 'approvals', icon: ClipboardCheck, label: 'Waiting for your approval', detail: extra.approvalsPaise ? formatRupees(extra.approvalsPaise) : 'Across every kind of document', count: extra.approvals, tone: 'violet', to: '/approvals' });
   add({ key: 'overdue', icon: AlarmClock, label: 'Deliveries overdue', detail: `${money(p.overduePos)} on order past the expected date`, count: p.overduePos.count, tone: 'red', to: '/purchase-orders', tab: 'overdue' });
   add({ key: 'bills-overdue', icon: ReceiptIndianRupee, label: 'Supplier bills overdue', detail: `${formatRupees(p.billsOverdue.valuePaise)} past the due date`, count: p.billsOverdue.count, tone: 'red', to: '/bills' });
   if (extra.topLevel)
@@ -115,7 +126,48 @@ function attentionItems(
     add({ key: 'docs-expired', icon: FileWarning, label: 'Documents expired', detail: 'Licences, insurance, certificates', count: extra.docsExpired, tone: 'red', to: '/documents' });
   if (extra.docsExpiring !== undefined)
     add({ key: 'docs-expiring', icon: FileWarning, label: 'Documents expiring in 30 days', detail: 'Renew before they lapse', count: extra.docsExpiring, tone: 'amber', to: '/documents' });
+  for (const i of moduleAttention(extra.modules ?? {}, extra.approvals !== undefined)) add(i);
   return out.sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone]);
+}
+
+/**
+ * Lines from the other modules' summaries (contracts, site, stores, quality, sales, JV land).
+ * Documents waiting for an approval are already in "Waiting for your approval" for approvers,
+ * so RA bills and stock audits awaiting approval are listed only for the other office roles.
+ */
+function moduleAttention(m: ModuleSummaries, hasApprovalsLine: boolean): AttentionItem[] {
+  const out: AttentionItem[] = [];
+  const safe = (f: () => AttentionItem | null) => {
+    try {
+      const i = f();
+      if (i && Number.isFinite(i.count)) out.push(i);
+    } catch {
+      // A summary of another shape: leave the line out.
+    }
+  };
+  const { contracts, dpr, inventory, quality, sales, jv } = m;
+  if (quality) {
+    safe(() => ({ key: 'qa-fails', icon: ShieldX, label: 'Failed inspections not cleared', detail: 'Billing of the milestone waits for a re-inspection', count: quality.inspections.openFails, tone: 'red', to: '/quality' }));
+    safe(() => ({ key: 'dlp-overdue', icon: KeyRound, label: 'Defect tickets past their fix date', detail: 'Client complaints in the defect liability period', count: quality.dlpTickets.overdue, tone: 'red', to: '/handover/tickets' }));
+    safe(() => ({ key: 'snags-overdue', icon: ListChecks, label: 'Snags overdue', detail: `${quality.snags.open} open in all`, count: quality.snags.overdue, tone: 'amber', to: '/snags' }));
+    safe(() => ({ key: 'warranties', icon: ClipboardPen, label: `Warranties ending in ${quality.warranties.alertDays} days`, detail: 'Claim or renew before they end', count: quality.warranties.expiring, tone: 'blue', to: '/handover/warranties' }));
+  }
+  if (jv) {
+    safe(() => ({ key: 'jv-overdue', icon: LandPlot, label: 'JV land tranches overdue', detail: `${formatRupees(jv.tranchesOverdue.amountPaise)} to landowners`, count: jv.tranchesOverdue.count, tone: 'red', to: '/jv' }));
+    safe(() => ({ key: 'jv-expired', icon: LandPlot, label: 'JV approvals expired', detail: 'RERA, diversion, permissions', count: jv.approvals.expired, tone: 'red', to: '/jv' }));
+    safe(() => ({ key: 'jv-expiring', icon: LandPlot, label: 'JV approvals expiring', detail: 'Renew before they lapse', count: jv.approvals.expiring, tone: 'amber', to: '/jv' }));
+  }
+  if (sales) {
+    safe(() => ({ key: 'followups', icon: PhoneCall, label: 'Lead follow-ups overdue', detail: sales.followUps.dueToday ? `${sales.followUps.dueToday} more due today` : 'Call back the leads', count: sales.followUps.overdue, tone: 'amber', to: '/leads/follow-ups' }));
+    safe(() => ({ key: 'holds', icon: Building2, label: 'Unit holds expired', detail: 'Release the unit or take the booking', count: sales.bookings.expiredHolds, tone: 'amber', to: '/bookings' }));
+  }
+  if (dpr) safe(() => ({ key: 'blockers', icon: NotebookPen, label: 'Site blockers open', detail: dpr.hoursLostOpen ? `${dpr.hoursLostOpen} h of work lost so far` : 'Reported on daily reports', count: dpr.openBlockers, tone: 'amber', to: '/dpr' }));
+  if (inventory) safe(() => ({ key: 'assets-due', icon: Drill, label: 'Site assets due a check-in', detail: 'Physical check with a photo', count: inventory.assets.dueVerification, tone: 'blue', to: '/assets' }));
+  if (!hasApprovalsLine) {
+    if (contracts) safe(() => ({ key: 'ra-pending', icon: Calculator, label: 'RA bills awaiting approval', detail: formatRupees(contracts.raBills.pendingTotalPaise), count: contracts.raBills.pending, tone: 'blue', to: '/ra-bills' }));
+    if (inventory) safe(() => ({ key: 'audits-pending', icon: Warehouse, label: 'Stock audits awaiting approval', detail: `${inventory.audits.flaggedLines} lines beyond tolerance`, count: inventory.audits.awaitingApproval, tone: 'blue', to: '/stock-control/audits' }));
+  }
+  return out;
 }
 
 /** On a phone the first five lines show, the rest behind "Show all". */
@@ -598,6 +650,7 @@ function OfficeView({ me }: { me: SessionUser }) {
   const gst = useQuery({ queryKey: ['gst', 'summary', gstPeriod], queryFn: () => api<GstMonth>(`/api/gst/summary?period=${gstPeriod}`), retry: false });
   const tickets = useQuery({ queryKey: ['escalations', 'tickets', 'open'], queryFn: () => api<Array<{ level: 1 | 2 | 3 }>>('/api/escalations/tickets?status=open'), retry: false });
   const docs = useQuery({ queryKey: ['dms', 'tree'], queryFn: () => api<DmsTree>('/api/dms/tree'), retry: false });
+  const modules = useModuleSummaries();
   const projects = new Map((useProjects().data ?? []).map((p) => [p.id, p.code]));
   const s = summary.data;
   const p = s?.procurement;
@@ -614,6 +667,7 @@ function OfficeView({ me }: { me: SessionUser }) {
         topLevel: tickets.data?.filter((t) => t.level === 3).length,
         docsExpired: docs.data?.expired,
         docsExpiring: docs.data?.expiringSoon,
+        modules: modules.data,
       })
     : [];
 
@@ -680,6 +734,7 @@ function OfficeView({ me }: { me: SessionUser }) {
           <AttentionCard items={items} loading={loading} />
         )}
         <PipelineStrip p={p} loading={loading} />
+        <ModuleTilesCard summaries={modules.data} loading={modules.loading} />
         <div className={cn('grid items-start gap-6', accountant ? 'lg:grid-cols-2' : 'lg:grid-cols-2 xl:grid-cols-3')}>
           <PoValueCard p={p} loading={loading} />
           <DeliveriesCard p={p} loading={loading} />
