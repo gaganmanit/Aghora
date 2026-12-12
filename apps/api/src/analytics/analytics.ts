@@ -1,3 +1,4 @@
+import { documentScope, ticketScope } from '../dms/visibility.js';
 import { and, asc, between, eq, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm';
 import { BUDGET_HEADS, DOC_TYPES, fyOf, fyRange, type BudgetHead, type DocStatus } from '@aghora/shared';
 import { getDocType, isRegisteredDocType, mayRead, todayIst } from '../approvals/workflow.js';
@@ -220,7 +221,7 @@ export async function pendingApprovals(db: DbOrTx, user: AuthUser, today: string
 }
 
 /** Open escalations, documents expiring, unreconciled bank lines: the governance strip. */
-export async function governance(db: DbOrTx, today: string) {
+export async function governance(db: DbOrTx, today: string, userId: string) {
   const [esc] = await db
     .select({
       open: sql<number>`count(*)::int`,
@@ -229,14 +230,14 @@ export async function governance(db: DbOrTx, today: string) {
       l3: sql<number>`(count(*) filter (where ${escalationTickets.level} = 3))::int`,
     })
     .from(escalationTickets)
-    .where(eq(escalationTickets.status, 'open'));
+    .where(and(eq(escalationTickets.status, 'open'), ticketScope(userId)));
   const [docs] = await db
     .select({
       expiringSoon: sql<number>`(count(*) filter (where ${dmsDocuments.expiryDate} between ${today}::date and ${plusDays(today, 30)}::date))::int`,
       expired: sql<number>`(count(*) filter (where ${dmsDocuments.expiryDate} < ${today}::date))::int`,
     })
     .from(dmsDocuments)
-    .where(and(sql`${dmsDocuments.archivedAt} is null`, isNotNull(dmsDocuments.expiryDate)));
+    .where(and(sql`${dmsDocuments.archivedAt} is null`, isNotNull(dmsDocuments.expiryDate), documentScope(userId)));
   const [bank] = await db
     .select({ lines: sql<number>`count(*)::int`, paise: sql<number>`coalesce(sum(abs(${bankStatementLines.amountPaise})), 0)::bigint`.mapWith(Number) })
     .from(bankStatementLines)
@@ -269,7 +270,7 @@ export async function analytics(db: DbOrTx, user: AuthUser, q: { from?: string; 
     cashForecast(db, { today, projectId: q.projectId }),
     budgetVsActual(db, { projectId: q.projectId, to }),
     pendingApprovals(db, user, today),
-    governance(db, today),
+    governance(db, today, user.id),
     gstMonthSummary(db as never, q.gstPeriod ?? gstReturnMonth(to, today)),
   ]);
   return { from, to, projectId: q.projectId ?? null, today, cashflow, forecast, budgets, approvals, governance: gov, gst };

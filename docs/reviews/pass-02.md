@@ -29,7 +29,8 @@
 | `4d85d4e` | Recovery after an interrupted delivery creation. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49026099456) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49026102964) checks passed. |
 | `7e29213` | Handover issue and original certificate content. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49027402652) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49027406738) checks passed. |
 | `32e8c1e` | Daily report revisions, photographs and reconnects. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49031240332) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49031244071) checks passed. |
-| Site deductions and loss evidence | Migrations 0025 to 0032 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `adaa04a` | Linked deductions, bill reservations and field evidence. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49032601997) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49032606583) checks passed. |
+| Document renewals and reminders | Migrations 0025 to 0032 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -365,6 +366,18 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** 1,677 tests passed across shared (216), API (862) and web (599). Chromium passed 62 scenarios, WebKit passed 40 and a tab open on `32e8c1e` demonstrated the reservation conflict before and after refresh. Both production builds, typechecks, strict compilation of fifteen browser specs, ShellCheck, route and retention checks passed. 710 non-document files matched the isolated build.
 
+## Document renewals and reminders
+
+[Research and trade-offs](../research/erp-crm/pass-02.md#renewing-a-document-and-clearing-overdue-work) led to a single renewal action. A replacement can carry its new expiry and a note. Leaving the date blank preserves the existing date. One save records the file, date and history together. An edit or upload from an older version now requires review. The editor retains the selected file and local entries while the user checks the saved document. If the server has received a newer version after a missing response, the editor stops before a second upload. The file history lets the user identify what is there.
+
+**Verified failures.** A previous upload could go ahead after a competing archive or role change. [Renewal tests](../../apps/api/src/dms/documentRenewal.test.ts) verified both write orders, loss of a site assignment after the read, invalid dates and an internally consistent detail during replacement. Old callers can omit the revision header. They need a refresh to use the conflict review and combined renewal.
+
+**Due dates.** An expiry date remains valid through that calendar day in India. The overdue clock starts at the next midnight. [Lifecycle tests](../../apps/api/src/dms/expiryLifecycle.test.ts) reproduced the early warning, incorrect audience, stale inbox after reassignment and old acknowledgement surviving a date correction. Delivery stays at one reminder per user, expiry and threshold at 30, 7 and 0 days. Parallel evaluators lock each rule before reading pending work. A corrected expiry or archive resolves the previous case in the same transaction. History remains available to current viewers. The dashboard, rules, ticket list, acknowledgement, inbox and unread badge apply the document's current visibility.
+
+**Independent review.** A denied read followed by an interrupted refresh could bring the old preview back. [Editor regressions](../../apps/web/src/routes/documents/DocumentsRecovery.test.tsx) confirm that the cached copy stays absent until an authorised read succeeds. Open entries survive temporary failures. A definitive loss of access closes off the record and can discard unsaved work. No local file survives a tab close.
+
+**Verification.** The [browser checks](../../e2e/document-renewal.spec.ts) covered an office edit during a renewal, loss of the acknowledgement after the upload and an ordinary renewal. A tab on `adaa04a` uploaded a new scan without altering the expiry. After refresh a renewed file updated the expiry and preserved all three versions. Reviewed the [phone conflict](pass-02/document-renewal-390.png) and [desktop history](pass-02/document-renewal-1440.png). 1,718 tests passed across shared (216), API (890) and web (612). Chromium passed 65 scenarios and WebKit passed 43. The phone review still shows the initial conflict message alongside the checked details. Remove that repeated instruction at the site assignment checkpoint. Both builds, typechecks, strict compilation of 16 browser specs, ShellCheck, asset routes and retention checks passed. All 715 non-document files matched the isolated build.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -382,7 +395,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |
 | 10 · Site reporting | Daily report, task and photograph, interrupted uploads, concurrent editors and reassignment checks | Check task changes and longer offline work across browser restarts |
 | 11 · Quality and handover | Photographed inspection, snag rejection, independent repair check, certificate, DLP, release gates and failed inspection links to contractor billing, concurrent issue, withdrawal and reprints | Recheck legacy certificate previews and refresh open tabs at release |
-| 12 · Documents and escalation | Document versions, reminders and signed agreement recovery | Check expiries, retry semantics and restricted visibility |
+| 12 · Documents and escalation | Document renewal, signed agreement recovery, concurrent checks, restricted tickets, reminders and removal of stale previews | Keep the legacy client refresh step for changes to both file and date |
 | 13 · Analytics | Third retained design, reporting-date drilldown, financial reconciliation, role tests and outstanding purchase estimates reconciled to the forecast | Cross-check missing baselines, credits and wastage against new project fixtures |
 
 ## Limits

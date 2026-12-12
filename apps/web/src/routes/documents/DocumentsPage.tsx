@@ -2,14 +2,15 @@ import { can, DMS_CATEGORY_LABEL, DMS_FOLDER_SUGGESTIONS, type DmsCategory, type
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Archive, ArchiveRestore, ChevronRight, Clock, FileUp, Files, FolderOpen, History, Pencil, ShieldAlert, Tag, TimerOff } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { useSearchParam } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import {
   Badge,
   Button,
+  Callout,
   cn,
   DataTable,
   DetailList,
@@ -31,7 +32,21 @@ import { DMS_KEY, fileSize, type DmsDoc, type DmsTree, type DmsVersion, type Pla
 
 type Detail = DmsDoc & { versions: DmsVersion[] };
 
-function TreeButton({ active, depth = 0, label, count, icon: Icon, onClick }: { active: boolean; depth?: number; label: string; count?: number; icon?: typeof FolderOpen; onClick: () => void }) {
+function TreeButton({
+  active,
+  depth = 0,
+  label,
+  count,
+  icon: Icon,
+  onClick,
+}: {
+  active: boolean;
+  depth?: number;
+  label: string;
+  count?: number;
+  icon?: typeof FolderOpen;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
@@ -59,20 +74,46 @@ function FolderTree({ tree, place, onPick }: { tree: DmsTree; place: Place; onPi
         const open = place.category === c.category;
         return (
           <div key={c.category}>
-            <TreeButton active={same({ category: c.category })} label={c.label} count={c.count} icon={CATEGORY_ICON[c.category]} onClick={() => onPick({ category: c.category })} />
+            <TreeButton
+              active={same({ category: c.category })}
+              label={c.label}
+              count={c.count}
+              icon={CATEGORY_ICON[c.category]}
+              onClick={() => onPick({ category: c.category })}
+            />
             {open &&
               c.entities.map((e) => (
                 <div key={e.id}>
-                  <TreeButton depth={1} active={same({ category: c.category, entityId: e.id })} label={e.code ? `${e.code} ${e.name}` : e.name} count={e.count} onClick={() => onPick({ category: c.category, entityId: e.id })} />
+                  <TreeButton
+                    depth={1}
+                    active={same({ category: c.category, entityId: e.id })}
+                    label={e.code ? `${e.code} ${e.name}` : e.name}
+                    count={e.count}
+                    onClick={() => onPick({ category: c.category, entityId: e.id })}
+                  />
                   {place.entityId === e.id &&
                     e.folders.map((f) => (
-                      <TreeButton key={f.name} depth={2} active={same({ category: c.category, entityId: e.id, folder: f.name })} label={f.name} count={f.count} onClick={() => onPick({ category: c.category, entityId: e.id, folder: f.name })} />
+                      <TreeButton
+                        key={f.name}
+                        depth={2}
+                        active={same({ category: c.category, entityId: e.id, folder: f.name })}
+                        label={f.name}
+                        count={f.count}
+                        onClick={() => onPick({ category: c.category, entityId: e.id, folder: f.name })}
+                      />
                     ))}
                 </div>
               ))}
             {open &&
               c.folders.map((f) => (
-                <TreeButton key={f.name} depth={1} active={same({ category: c.category, folder: f.name })} label={f.name} count={f.count} onClick={() => onPick({ category: c.category, folder: f.name })} />
+                <TreeButton
+                  key={f.name}
+                  depth={1}
+                  active={same({ category: c.category, folder: f.name })}
+                  label={f.name}
+                  count={f.count}
+                  onClick={() => onPick({ category: c.category, folder: f.name })}
+                />
               ))}
           </div>
         );
@@ -81,9 +122,137 @@ function FolderTree({ tree, place, onPick }: { tree: DmsTree; place: Place; onPi
   );
 }
 
-function EditForm({ doc, onDone }: { doc: Detail; onDone: () => void }) {
+const docKey = (id: string) => [...DMS_KEY, 'doc', id];
+const deniedRead = (error: unknown) => error instanceof ApiError && [401, 403, 404].includes(error.status);
+const revisionHeaders = (doc: Detail) => ({ 'if-match': JSON.stringify(doc.updatedAt) });
+function useDocumentReview(doc: Detail, readError: unknown, onDenied: (error: unknown) => void) {
+  const qc = useQueryClient();
+  const [basis, setBasis] = useState(doc);
+  const [needed, setNeeded] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [review, setReview] = useState<Detail | null>(null);
+  const blocked = needed || !!readError || doc.id !== basis.id || doc.updatedAt !== basis.updatedAt || !doc.canEdit;
+  const check = useMutation({
+    networkMode: 'always',
+    mutationFn: async () => {
+      const fresh = await api<Detail>(`/api/dms/documents/${basis.id}`);
+      if (fresh.id !== basis.id) throw new Error('The requested document could not be confirmed.');
+      return fresh;
+    },
+    onMutate: () => {
+      setReview(null);
+      setNeeded(true);
+    },
+    onSuccess: (fresh) => {
+      qc.setQueryData(docKey(basis.id), fresh);
+      setReview(fresh);
+    },
+    onError: (error) => {
+      if (deniedRead(error)) onDenied(error);
+    },
+  });
+  const fail = (error: unknown) => {
+    if (error instanceof ApiError && [413, 415, 422].includes(error.status)) return;
+    setNeeded(true);
+    setReview(null);
+    setUncertain(!(error instanceof ApiError) || error.status >= 500);
+  };
+  const canAccept = !!review && review.id === basis.id && review.updatedAt === doc.updatedAt && review.canEdit && !readError;
+  const accept = () => {
+    if (!canAccept || !review) return false;
+    setBasis(review);
+    setReview(null);
+    setNeeded(false);
+    setUncertain(false);
+    check.reset();
+    return true;
+  };
+  const saved = (fresh?: Detail) => {
+    if (fresh?.id === basis.id) setBasis(fresh);
+    setNeeded(false);
+    setReview(null);
+    setUncertain(false);
+    check.reset();
+  };
+  return { basis, blocked, uncertain, review, check, fail, canAccept, accept, saved };
+}
+type DocumentReview = ReturnType<typeof useDocumentReview>;
+function ReviewNotice({
+  guard,
+  title = 'Document changes need review',
+  canAccept = true,
+  confirmed = false,
+  onAccept,
+  onFinish,
+}: {
+  guard: DocumentReview;
+  title?: string;
+  canAccept?: boolean;
+  confirmed?: boolean;
+  onAccept: () => void;
+  onFinish?: () => void;
+}) {
+  const notice = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (guard.blocked) {
+      notice.current?.focus({ preventScroll: true });
+      notice.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [guard.blocked, guard.check.status]);
+  if (!guard.blocked) return null;
+  const fresh = guard.review;
+  return (
+    <section ref={notice} tabIndex={-1} className="scroll-mt-20 space-y-3 outline-none" aria-label="Document review">
+      <Callout tone="warning" title={guard.check.isError ? 'Could not check document' : title}>
+        Your entries and selected file stay here. Check the saved document before another change. Checking does not save or upload.
+      </Callout>
+      {fresh && (
+        <div className="rounded-lg bg-slate-50 p-3 text-sm">
+          <p className="mb-2 font-semibold">Saved document</p>
+          <DetailList
+            items={[
+              { label: 'Title', value: fresh.title },
+              { label: 'Expiry', value: fresh.expiryDate ? formatDate(fresh.expiryDate) : 'None' },
+              { label: 'Folder', value: placeLabel(fresh) },
+              { label: 'Description', value: fresh.description ?? 'None' },
+              { label: 'Tags', value: fresh.tags.join(', ') || 'None' },
+              { label: 'Version', value: fresh.currentVersion },
+              { label: 'Status', value: fresh.archivedAt ? 'Archived' : 'Current' },
+              { label: 'Who can open it', value: fresh.allowedRoles.length ? fresh.allowedRoles.map((r) => ROLE_LABEL[r]).join(', ') : 'Office' },
+            ]}
+          />
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" loading={guard.check.isPending} onClick={() => guard.check.mutate()}>
+          Check document
+        </Button>
+        {fresh &&
+          guard.canAccept &&
+          (confirmed && onFinish ? <Button onClick={onFinish}>Finish review</Button> : canAccept && <Button onClick={onAccept}>Use reviewed document</Button>)}
+      </div>
+      <ErrorBanner error={guard.check.error} />
+    </section>
+  );
+}
+function EditForm({
+  doc,
+  readError,
+  onDenied,
+  onDone,
+  writeLock,
+  onWriting,
+}: {
+  doc: Detail;
+  readError: unknown;
+  onDenied: (error: unknown) => void;
+  onDone: () => void;
+  writeLock: { current: boolean };
+  onWriting: (value: boolean) => void;
+}) {
   const qc = useQueryClient();
   const me = useMe().data;
+  const guard = useDocumentReview(doc, readError, onDenied);
   const [title, setTitle] = useState(doc.title);
   const [folder, setFolder] = useState(doc.folder ?? '');
   const [tags, setTags] = useState(doc.tags.join(', '));
@@ -91,93 +260,189 @@ function EditForm({ doc, onDone }: { doc: Detail; onDone: () => void }) {
   const [description, setDescription] = useState(doc.description ?? '');
   const [roles, setRoles] = useState<Role[]>(doc.allowedRoles.filter((r) => r !== 'owner'));
   const manage = !!me && can(me.role, 'dms.manage');
+  const body = () => ({
+    title: title.trim(),
+    folder: folder.trim() || null,
+    tags: tags
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean),
+    expiryDate: expiry || null,
+    description: description.trim() || null,
+    ...(manage ? { allowedRoles: roles } : {}),
+  });
+  const matches = (fresh: Detail) => {
+    const input = body();
+    return (
+      fresh.title === input.title &&
+      fresh.folder === input.folder &&
+      fresh.expiryDate === input.expiryDate &&
+      fresh.description === input.description &&
+      JSON.stringify([...fresh.tags].sort()) === JSON.stringify([...input.tags].sort()) &&
+      (!manage || JSON.stringify(fresh.allowedRoles.filter((r) => r !== 'owner').sort()) === JSON.stringify([...roles].sort()))
+    );
+  };
   const run = useMutation({
-    mutationFn: () =>
-      api(`/api/dms/documents/${doc.id}`, {
-        method: 'PATCH',
-        body: {
-          title: title.trim(),
-          folder: folder.trim() || null,
-          tags: tags.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean),
-          expiryDate: expiry || null,
-          description: description.trim() || null,
-          ...(manage ? { allowedRoles: roles } : {}),
-        },
-      }),
-    onSuccess: async () => {
+    networkMode: 'always',
+    mutationFn: () => api<Detail>(`/api/dms/documents/${guard.basis.id}`, { method: 'PATCH', headers: revisionHeaders(guard.basis), body: body() }),
+    onError: guard.fail,
+    onSuccess: async (fresh) => {
+      guard.saved(fresh);
       await qc.invalidateQueries({ queryKey: DMS_KEY });
       toast.success('Details saved');
       onDone();
     },
+    onSettled: () => {
+      writeLock.current = false;
+      onWriting(false);
+    },
   });
   return (
     <div className="space-y-4 rounded-xl border border-slate-200 p-4">
-      <Field label="Title">
-        <Input value={title} onChange={(e) => setTitle(e.target.value)} />
-      </Field>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Sub-folder">
-          <Input list="dms-edit-folders" value={folder} onChange={(e) => setFolder(e.target.value)} />
-          <datalist id="dms-edit-folders">
-            {DMS_FOLDER_SUGGESTIONS[doc.category].map((f) => (
-              <option key={f} value={f} />
-            ))}
-          </datalist>
+      <fieldset disabled={run.isPending} className="space-y-4">
+        <Field label="Title">
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
-        <Field label="Expiry date">
-          <Input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Sub-folder">
+            <Input list="dms-edit-folders" value={folder} onChange={(e) => setFolder(e.target.value)} />
+            <datalist id="dms-edit-folders">
+              {DMS_FOLDER_SUGGESTIONS[doc.category].map((f) => (
+                <option key={f} value={f} />
+              ))}
+            </datalist>
+          </Field>
+          <Field label="Expiry date">
+            <Input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Tags" hint="Comma separated">
+          <Input value={tags} onChange={(e) => setTags(e.target.value)} />
         </Field>
-      </div>
-      <Field label="Tags" hint="Comma separated">
-        <Input value={tags} onChange={(e) => setTags(e.target.value)} />
-      </Field>
-      <Field label="Description">
-        <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
-      </Field>
-      {manage && <AccessPicker value={roles} onChange={setRoles} />}
+        <Field label="Description">
+          <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+        {manage && <AccessPicker value={roles} onChange={setRoles} />}
+      </fieldset>
+      <ReviewNotice
+        guard={guard}
+        title={guard.uncertain && !!guard.review && matches(guard.review) ? 'Saved details match your entries' : undefined}
+        confirmed={guard.uncertain && !!guard.review && matches(guard.review)}
+        onAccept={() => {
+          if (guard.accept()) run.reset();
+        }}
+        onFinish={onDone}
+      />
       <ErrorBanner error={run.error} />
       <div className="flex justify-end gap-2">
-        <Button variant="secondary" onClick={onDone}>
+        <Button variant="secondary" disabled={run.isPending} onClick={onDone}>
           Cancel
         </Button>
-        <Button disabled={!title.trim()} loading={run.isPending} onClick={() => run.mutate()}>
+        <Button
+          disabled={!title.trim() || guard.blocked || writeLock.current}
+          loading={run.isPending}
+          onClick={() => {
+            if (writeLock.current || guard.blocked) return;
+            writeLock.current = true;
+            onWriting(true);
+            run.mutate();
+          }}
+        >
           Save
         </Button>
       </div>
     </div>
   );
 }
-
-function NewVersion({ doc }: { doc: Detail }) {
+function NewVersion({
+  doc,
+  readError,
+  onDenied,
+  onSaved,
+  writeLock,
+  onWriting,
+}: {
+  doc: Detail;
+  readError: unknown;
+  onDenied: (error: unknown) => void;
+  onSaved: (version: DmsVersion) => void;
+  writeLock: { current: boolean };
+  onWriting: (value: boolean) => void;
+}) {
   const qc = useQueryClient();
+  const guard = useDocumentReview(doc, readError, onDenied);
   const [file, setFile] = useState<File | null>(null);
   const [note, setNote] = useState('');
+  const [expiry, setExpiry] = useState('');
+  const unknownVersion = guard.uncertain && !!guard.review && guard.review.currentVersion !== guard.basis.currentVersion;
   const run = useMutation({
+    networkMode: 'always',
     mutationFn: () => {
       const form = new FormData();
       if (note.trim()) form.append('note', note.trim());
+      if (expiry) form.append('expiryDate', expiry);
       form.append('file', file!);
-      return api<DmsVersion>(`/api/dms/documents/${doc.id}/versions`, { method: 'POST', body: form });
+      return api<DmsVersion>(`/api/dms/documents/${guard.basis.id}/versions`, { method: 'POST', headers: revisionHeaders(guard.basis), body: form });
     },
+    onError: guard.fail,
     onSuccess: async (v) => {
+      onSaved(v);
       await qc.invalidateQueries({ queryKey: DMS_KEY });
+      const fresh = qc.getQueryData<Detail>(docKey(guard.basis.id));
+      guard.saved(fresh);
       setFile(null);
       setNote('');
+      setExpiry('');
       toast.success(`Version ${v.version} added`);
+    },
+    onSettled: () => {
+      writeLock.current = false;
+      onWriting(false);
     },
   });
   return (
     <div className="space-y-3 rounded-xl border border-dashed border-slate-300 p-4">
       <p className="text-sm font-medium text-slate-900">Upload a new version</p>
-      <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
-        <FileUp className="size-4 text-slate-400" aria-hidden="true" />
-        <span className="truncate">{file ? file.name : 'Choose the renewed or revised file'}</span>
-        <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" className="sr-only" aria-label="New version file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-      </label>
-      <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What changed (optional)" aria-label="Version note" />
+      <fieldset disabled={run.isPending || guard.uncertain} className="space-y-3">
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+          <FileUp className="size-4 text-slate-400" aria-hidden="true" />
+          <span className="truncate">{file ? file.name : 'Choose the renewed or revised file'}</span>
+          <input
+            type="file"
+            accept="application/pdf,image/jpeg,image/png,image/webp"
+            className="sr-only"
+            aria-label="New version file"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+        </label>
+        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What changed (optional)" aria-label="Version note" />
+        <Field label="New expiry date" hint="Leave blank to keep the current expiry">
+          <Input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+        </Field>
+      </fieldset>
+      <ReviewNotice
+        guard={guard}
+        title={unknownVersion ? 'Version upload needs review' : undefined}
+        canAccept={!unknownVersion && !doc.archivedAt}
+        onAccept={() => {
+          if (!unknownVersion && guard.accept()) run.reset();
+        }}
+      />
+      {unknownVersion && <p className="text-sm text-slate-600">Review the newer version above. The upload has stopped to avoid a duplicate.</p>}
       <ErrorBanner error={run.error} />
-      <Button size="sm" icon={FileUp} disabled={!file} loading={run.isPending} onClick={() => run.mutate()}>
-        Add version {doc.currentVersion + 1}
+      <Button
+        size="sm"
+        icon={FileUp}
+        disabled={!file || guard.blocked || !!doc.archivedAt || writeLock.current}
+        loading={run.isPending}
+        onClick={() => {
+          if (writeLock.current || guard.blocked || doc.archivedAt) return;
+          writeLock.current = true;
+          onWriting(true);
+          run.mutate();
+        }}
+      >
+        Add version {guard.basis.currentVersion + 1}
       </Button>
     </div>
   );
@@ -187,16 +452,66 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [versionId, setVersionId] = useState<string | null>(null);
-  const q = useQuery({ queryKey: [...DMS_KEY, 'doc', id], queryFn: () => api<Detail>(`/api/dms/documents/${id}`) });
+  const [previewWait, setPreviewWait] = useState<string | null>(null);
+  const [writing, setWriting] = useState(false);
+  const writeLock = useRef(false);
+  const [denied, setDenied] = useState<unknown>(null);
+  const offeredVersion = useRef(false);
+  const archiveIntent = useRef<boolean | null>(null);
+  // A transient error after a denied read must never bring back the old document.
+  // Remove this record from cached lists and previews as well as the open drawer.
+  const forget = (error: unknown) => {
+    const cached = qc.getQueryData<Detail>(docKey(id));
+    for (const v of cached?.versions ?? []) qc.removeQueries({ queryKey: [...DMS_KEY, 'file', v.id], exact: true });
+    qc.setQueriesData<DmsDoc[]>({ queryKey: [...DMS_KEY, 'list'] }, (rows) => rows?.filter((row) => row.id !== id));
+    qc.setQueryData(docKey(id), null);
+    setDenied(error);
+  };
+  const q = useQuery({
+    retry: false,
+    queryKey: docKey(id),
+    queryFn: async ({ signal }) => {
+      try {
+        const fresh = await api<Detail>(`/api/dms/documents/${id}`, { signal });
+        if (fresh.id !== id) throw new Error('The requested document could not be confirmed.');
+        if (!signal.aborted) setDenied(null);
+        return fresh;
+      } catch (error) {
+        if (!signal.aborted && deniedRead(error)) forget(error);
+        throw error;
+      }
+    },
+  });
+  const visible = !denied && !deniedRead(q.error) && q.data?.id === id ? q.data : undefined;
+  // Keep the archive hook mounted while loading; it cannot write until the real detail is available.
+  const fallback = useRef<Detail | null>(null);
+  if (visible) fallback.current = visible;
+  const archiveGuard = useDocumentReview((visible ?? fallback.current ?? { id, updatedAt: '', canEdit: false }) as Detail, q.error, forget);
   const archive = useMutation({
-    mutationFn: (archived: boolean) => api(`/api/dms/documents/${id}`, { method: 'PATCH', body: { archived } }),
-    onSuccess: async (_r, archived) => {
+    networkMode: 'always',
+    mutationFn: (archived: boolean) =>
+      api<Detail>(`/api/dms/documents/${id}`, { method: 'PATCH', headers: revisionHeaders(archiveGuard.basis), body: { archived } }),
+    onMutate: (archived) => {
+      archiveIntent.current = archived;
+    },
+    onError: archiveGuard.fail,
+    onSuccess: async (fresh, archived) => {
+      archiveGuard.saved(fresh);
       await qc.invalidateQueries({ queryKey: DMS_KEY });
       toast.success(archived ? 'Moved to the archive' : 'Restored');
     },
+    onSettled: () => {
+      writeLock.current = false;
+      setWriting(false);
+    },
   });
-  const d = q.data;
-  const shown = d?.versions.find((v) => v.id === versionId) ?? d?.versions[0];
+  const d = visible;
+  // Archive uses the latest observed detail until an attempt needs review.
+  useEffect(() => {
+    if (d && !archive.isError && !archive.isPending && d.updatedAt !== archiveGuard.basis.updatedAt) archiveGuard.saved(d);
+  }, [d, archive.isError, archive.isPending, archiveGuard.basis.updatedAt]);
+  if (d?.canEdit && !d.archivedAt) offeredVersion.current = true;
+  const shown = previewWait && !d?.versions.some((v) => v.id === previewWait) ? undefined : (d?.versions.find((v) => v.id === versionId) ?? d?.versions[0]);
   return (
     <Drawer
       title={d?.title ?? 'Document'}
@@ -206,11 +521,22 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
       footer={
         d?.canEdit ? (
           <div className="flex flex-wrap justify-between gap-2">
-            <Button variant="ghost" icon={d.archivedAt ? ArchiveRestore : Archive} loading={archive.isPending} onClick={() => archive.mutate(!d.archivedAt)}>
+            <Button
+              variant="ghost"
+              icon={d.archivedAt ? ArchiveRestore : Archive}
+              loading={archive.isPending}
+              disabled={writing || archiveGuard.blocked}
+              onClick={() => {
+                if (writeLock.current || archiveGuard.blocked) return;
+                writeLock.current = true;
+                setWriting(true);
+                archive.mutate(!d.archivedAt);
+              }}
+            >
               {d.archivedAt ? 'Restore' : 'Archive'}
             </Button>
             {!editing && (
-              <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
+              <Button variant="secondary" icon={Pencil} disabled={writing} onClick={() => setEditing(true)}>
                 Edit details
               </Button>
             )}
@@ -218,10 +544,32 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
         ) : undefined
       }
     >
-      <ErrorBanner error={q.error ?? archive.error} />
+      <ErrorBanner error={denied ?? q.error ?? archive.error} />
       {q.isPending && <Skeleton className="h-60 w-full" />}
+      {!d && (!!denied || !!q.error) && (
+        <Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>
+          Check document
+        </Button>
+      )}
+      {d && q.error && !editing && !offeredVersion.current && (
+        <Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>
+          Check document
+        </Button>
+      )}
       {d && (
         <div className="space-y-5">
+          {archive.isError && (
+            <ReviewNotice
+              guard={archiveGuard}
+              confirmed={archiveGuard.uncertain && !!archiveGuard.review && !!archiveGuard.review.archivedAt === archiveIntent.current}
+              onAccept={() => {
+                if (archiveGuard.accept()) archive.reset();
+              }}
+              onFinish={() => {
+                if (archiveGuard.accept()) archive.reset();
+              }}
+            />
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="slate" size="sm">
               Version {d.currentVersion}
@@ -240,7 +588,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           </div>
           {shown && <Preview key={shown.id} versionId={shown.id} mime={shown.mime} filename={shown.filename} />}
           {editing ? (
-            <EditForm doc={d} onDone={() => setEditing(false)} />
+            <EditForm doc={d} readError={q.error} onDenied={forget} writeLock={writeLock} onWriting={setWriting} onDone={() => setEditing(false)} />
           ) : (
             <DetailList
               columns={2}
@@ -248,7 +596,13 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                 { label: 'Folder', value: placeLabel(d) },
                 { label: 'Expiry', value: d.expiryDate ? formatDate(d.expiryDate) : 'None' },
                 { label: 'Added by', value: `${d.createdByName}, ${formatDate(d.createdAt)}` },
-                { label: 'Who can open it', value: d.allowedRoles.length === 0 ? 'Office (owner, managers, accountants)' : ['Owner', ...d.allowedRoles.filter((r) => r !== 'owner').map((r) => ROLE_LABEL[r])].join(', ') },
+                {
+                  label: 'Who can open it',
+                  value:
+                    d.allowedRoles.length === 0
+                      ? 'Office (owner, managers, accountants)'
+                      : ['Owner', ...d.allowedRoles.filter((r) => r !== 'owner').map((r) => ROLE_LABEL[r])].join(', '),
+                },
                 d.description ? { label: 'Description', value: d.description, wide: true } : null,
               ]}
             />
@@ -265,7 +619,9 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                     onClick={() => setVersionId(v.id)}
                     className={cn('flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-slate-50', shown?.id === v.id && 'bg-blue-50/50')}
                   >
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-micro font-semibold text-slate-600">v{v.version}</span>
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-micro font-semibold text-slate-600">
+                      v{v.version}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-slate-900">{v.filename}</span>
                       <span className="block text-label text-slate-500">
@@ -279,7 +635,19 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               ))}
             </ul>
           </section>
-          {d.canEdit && !d.archivedAt && <NewVersion doc={d} />}
+          {offeredVersion.current && (
+            <NewVersion
+              doc={d}
+              readError={q.error}
+              onDenied={forget}
+              writeLock={writeLock}
+              onWriting={setWriting}
+              onSaved={(v) => {
+                setVersionId(null);
+                setPreviewWait(v.id);
+              }}
+            />
+          )}
         </div>
       )}
     </Drawer>
@@ -299,7 +667,7 @@ export function DocumentsPage() {
   const [expiry, setExpiry] = useState<Expiry>('');
   const [archived, setArchived] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const tree = useQuery({ queryKey: [...DMS_KEY, 'tree'], queryFn: () => api<DmsTree>('/api/dms/tree') });
+  const tree = useQuery({ retry: false, queryKey: [...DMS_KEY, 'tree'], queryFn: () => api<DmsTree>('/api/dms/tree') });
   const params = new URLSearchParams();
   if (place.category) params.set('category', place.category);
   if (place.entityId) params.set(place.category === 'project' || place.category === 'jv_land' ? 'projectId' : 'partyId', place.entityId);
@@ -307,19 +675,31 @@ export function DocumentsPage() {
   if (tag) params.set('tag', tag);
   if (expiry) params.set('expiringDays', expiry === 'expired' ? '0' : '30');
   if (archived) params.set('archived', '1');
-  const list = useQuery({ queryKey: [...DMS_KEY, 'list', params.toString()], queryFn: () => api<DmsDoc[]>(`/api/dms/documents?${params.toString()}`) });
+  const list = useQuery({
+    retry: false,
+    queryKey: [...DMS_KEY, 'list', params.toString()],
+    queryFn: () => api<DmsDoc[]>(`/api/dms/documents?${params.toString()}`),
+  });
   const canUpload = !!me && can(me.role, 'dms.upload');
   const open = (id: string | null) => void navigate({ to: '/documents', search: (id ? { doc: id } : {}) as never, replace: !id });
 
   const needle = q.trim().toLowerCase();
-  const rows = (list.data ?? []).filter(
+  const rows = (deniedRead(list.error) ? [] : (list.data ?? [])).filter(
     (d) =>
       (expiry !== 'expired' || (d.daysToExpiry ?? 1) < 0) &&
-      (!needle || `${d.title} ${d.description ?? ''} ${d.tags.join(' ')} ${d.filename ?? ''} ${d.partyName ?? ''} ${d.projectCode ?? ''} ${d.folder ?? ''}`.toLowerCase().includes(needle)),
+      (expiry !== 'soon' || (d.daysToExpiry !== null && d.daysToExpiry >= 0 && d.daysToExpiry <= 30)) &&
+      (!needle ||
+        `${d.title} ${d.description ?? ''} ${d.tags.join(' ')} ${d.filename ?? ''} ${d.partyName ?? ''} ${d.projectCode ?? ''} ${d.folder ?? ''}`
+          .toLowerCase()
+          .includes(needle)),
   );
-  const t = tree.data;
+  const t = deniedRead(tree.error) ? undefined : tree.data;
   const cat = place.category ? t?.categories.find((c) => c.category === place.category) : undefined;
-  const heading = cat ? [cat.label, cat.entities.find((e) => e.id === place.entityId)?.name, place.folder].filter(Boolean).join(' › ') : archived ? 'Archive' : 'All documents';
+  const heading = cat
+    ? [cat.label, cat.entities.find((e) => e.id === place.entityId)?.name, place.folder].filter(Boolean).join(' › ')
+    : archived
+      ? 'Archive'
+      : 'All documents';
 
   const columns: Column<DmsDoc>[] = [
     {
@@ -349,7 +729,15 @@ export function DocumentsPage() {
         </div>
       ),
     },
-    { header: 'Folder', hideOnSmall: true, cell: (d) => <span className="block max-w-[11rem] truncate text-slate-600 xl:max-w-[15rem]" title={placeLabel(d)}>{placeLabel(d)}</span> },
+    {
+      header: 'Folder',
+      hideOnSmall: true,
+      cell: (d) => (
+        <span className="block max-w-[11rem] truncate text-slate-600 xl:max-w-[15rem]" title={placeLabel(d)}>
+          {placeLabel(d)}
+        </span>
+      ),
+    },
     {
       header: 'Expiry',
       cell: (d) =>
@@ -379,19 +767,55 @@ export function DocumentsPage() {
       />
       <div className="space-y-5">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4">
-          <StatCard className="col-span-2 sm:col-span-1" label="Documents" value={t?.total ?? 0} sub={t ? `${t.categories.filter((c) => c.count > 0).length} folders in use` : undefined} icon={Files} tone="blue" loading={tree.isPending} />
+          <StatCard
+            className="col-span-2 sm:col-span-1"
+            label="Documents"
+            value={t?.total ?? 0}
+            sub={t ? `${t.categories.filter((c) => c.count > 0).length} folders in use` : undefined}
+            icon={Files}
+            tone="blue"
+            loading={tree.isPending}
+          />
           <button type="button" className="h-full text-left" onClick={() => setExpiry(expiry === 'soon' ? '' : 'soon')} aria-pressed={expiry === 'soon'}>
-            <StatCard label="Expiring in 30 days" value={t?.expiringSoon ?? 0} sub="Renew and upload a new version" icon={Clock} tone="amber" loading={tree.isPending} className={cn('h-full', expiry === 'soon' && 'ring-2 ring-amber-400')} />
+            <StatCard
+              label="Expiring in 30 days"
+              value={t?.expiringSoon ?? 0}
+              sub="Renew and upload a new version"
+              icon={Clock}
+              tone="amber"
+              loading={tree.isPending}
+              className={cn('h-full', expiry === 'soon' && 'ring-2 ring-amber-400')}
+            />
           </button>
-          <button type="button" className="h-full text-left" onClick={() => setExpiry(expiry === 'expired' ? '' : 'expired')} aria-pressed={expiry === 'expired'}>
-            <StatCard label="Expired" value={t?.expired ?? 0} sub="Out of date now" icon={TimerOff} tone="red" loading={tree.isPending} className={cn('h-full', expiry === 'expired' && 'ring-2 ring-red-400')} />
+          <button
+            type="button"
+            className="h-full text-left"
+            onClick={() => setExpiry(expiry === 'expired' ? '' : 'expired')}
+            aria-pressed={expiry === 'expired'}
+          >
+            <StatCard
+              label="Expired"
+              value={t?.expired ?? 0}
+              sub="Out of date now"
+              icon={TimerOff}
+              tone="red"
+              loading={tree.isPending}
+              className={cn('h-full', expiry === 'expired' && 'ring-2 ring-red-400')}
+            />
           </button>
         </div>
         <ErrorBanner error={tree.error ?? list.error} />
         <div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
           <aside className="hidden rounded-xl border border-slate-200 bg-white p-2 shadow-card lg:block">
             {t ? (
-              <FolderTree tree={t} place={place} onPick={(p) => { setPlace(p); setArchived(false); }} />
+              <FolderTree
+                tree={t}
+                place={place}
+                onPick={(p) => {
+                  setPlace(p);
+                  setArchived(false);
+                }}
+              />
             ) : (
               <div className="space-y-2 p-2">
                 {Array.from({ length: 7 }, (_, i) => (
@@ -400,7 +824,15 @@ export function DocumentsPage() {
               </div>
             )}
             <div className="mt-2 border-t border-slate-100 pt-2">
-              <TreeButton active={archived} label="Archive" icon={Archive} onClick={() => { setArchived(!archived); setPlace({}); }} />
+              <TreeButton
+                active={archived}
+                label="Archive"
+                icon={Archive}
+                onClick={() => {
+                  setArchived(!archived);
+                  setPlace({});
+                }}
+              />
             </div>
           </aside>
           <div className="min-w-0 space-y-3">
@@ -424,7 +856,12 @@ export function DocumentsPage() {
               rowLabel={(d) => `Open ${d.title}`}
               toolbar={
                 <div className="flex w-full flex-wrap items-center gap-2">
-                  <Select aria-label="Folder" wrapperClassName="w-full sm:w-48 lg:hidden" value={place.category ?? ''} onChange={(e) => setPlace(e.target.value ? { category: e.target.value as DmsCategory } : {})}>
+                  <Select
+                    aria-label="Folder"
+                    wrapperClassName="w-full sm:w-48 lg:hidden"
+                    value={place.category ?? ''}
+                    onChange={(e) => setPlace(e.target.value ? { category: e.target.value as DmsCategory } : {})}
+                  >
                     <option value="">All folders</option>
                     {(t?.categories ?? []).map((c) => (
                       <option key={c.category} value={c.category}>
@@ -446,12 +883,15 @@ export function DocumentsPage() {
               empty={{
                 icon: expiry ? ShieldAlert : FolderOpen,
                 title: expiry ? 'Nothing expiring' : 'No documents here yet',
-                description: expiry ? 'No document in this view expires within 30 days.' : 'Upload drawings, approvals, agreements or KYC papers into this folder.',
-                action: canUpload && !expiry ? (
-                  <Button icon={FileUp} onClick={() => setUploading(true)}>
-                    Upload
-                  </Button>
-                ) : undefined,
+                description: expiry
+                  ? 'No document in this view expires within 30 days.'
+                  : 'Upload drawings, approvals, agreements or KYC papers into this folder.',
+                action:
+                  canUpload && !expiry ? (
+                    <Button icon={FileUp} onClick={() => setUploading(true)}>
+                      Upload
+                    </Button>
+                  ) : undefined,
               }}
               mobileCard={(d) => (
                 <div className="flex items-start gap-3">

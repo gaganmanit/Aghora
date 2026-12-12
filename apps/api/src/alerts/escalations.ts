@@ -1,3 +1,4 @@
+import { documentViewers, ticketScope } from '../dms/visibility.js';
 /**
  * Escalation matrix (M12).
  *
@@ -76,8 +77,11 @@ export function levelFor(rule: Pick<EscalationRule, 'level1Hours' | 'level2Hours
 
 const roleAt = (rule: EscalationRule, level: number) => [rule.level1Role, rule.level2Role, rule.level3Role][level - 1] as Role;
 
-async function alertLevel(db: DbOrTx, ticket: { id: string; title: string; link: string | null; projectId: string | null }, rule: EscalationRule, level: number, ageHours: number) {
-  const recipients = await activeUsersWithRoles(db, [roleAt(rule, level)], ticket.projectId);
+async function alertLevel(db: DbOrTx, ticket: Pick<typeof escalationTickets.$inferSelect, 'id' | 'title' | 'link' | 'projectId' | 'entityType' | 'entityId'>, rule: EscalationRule, level: number, ageHours: number) {
+  const role = roleAt(rule, level);
+  const recipients = ticket.entityType === 'dms_document'
+    ? await documentViewers(db, ticket.entityId, role)
+    : await activeUsersWithRoles(db, [role], ticket.projectId);
   return notify(db, recipients, {
     kind: 'escalation',
     severity: level >= 3 ? 'critical' : 'warning',
@@ -99,25 +103,32 @@ export interface EvaluationResult {
   ranAt: string;
 }
 
-let running: Promise<EvaluationResult> | null = null;
+const running = new WeakMap<Db, Promise<EvaluationResult>>();
 
-/** Evaluates every active rule (one run at a time per process). */
+/** Coalesce an in-process timer and a simultaneous manual request for the same database. */
 export function evaluateEscalations(db: Db, now = new Date()): Promise<EvaluationResult> {
-  running ??= runEvaluation(db, now).finally(() => {
-    running = null;
+  const active = running.get(db);
+  if (active) return active;
+  const next = runEvaluation(db, now).finally(() => {
+    running.delete(db);
   });
-  return running;
+  running.set(db, next);
+  return next;
 }
 
 async function runEvaluation(db: Db, now: Date): Promise<EvaluationResult> {
   const out: EvaluationResult = { rules: 0, opened: 0, escalated: 0, resolved: 0, alerts: 0, ranAt: now.toISOString() };
-  const rules = await db.select().from(escalationRules).where(eq(escalationRules.active, true));
-  for (const rule of rules) {
-    const source = sources.get(rule.source);
-    if (!source) continue;
-    out.rules++;
-    const items = await source.list(db, rule, now);
+  const rules = await db.select({ id: escalationRules.id }).from(escalationRules).where(eq(escalationRules.active, true));
+  for (const { id } of rules) {
     await db.transaction(async (tx) => {
+      // Timers on separate instances and a manual check may overlap. Serialize each rule
+      // before listing its items, and honour any change made while waiting for the lock.
+      const [rule] = await tx.select().from(escalationRules).where(eq(escalationRules.id, id)).for('update');
+      if (!rule?.active) return;
+      const source = sources.get(rule.source);
+      if (!source) return;
+      out.rules++;
+      const items = await source.list(tx, rule, now);
       const open = await tx
         .select()
         .from(escalationTickets)
@@ -126,9 +137,9 @@ async function runEvaluation(db: Db, now: Date): Promise<EvaluationResult> {
       const seen = new Set<string>();
       for (const item of items) {
         const key = `${item.entityType}:${item.entityId}`;
-        seen.add(key);
         const ageHours = (now.getTime() - item.since.getTime()) / HOUR;
         const level = levelFor(rule, ageHours);
+        if (level > 0 || item.entityType !== 'dms_document') seen.add(key);
         if (level === 0) continue;
         const existing = openByKey.get(key);
         if (!existing) {
@@ -149,10 +160,17 @@ async function runEvaluation(db: Db, now: Date): Promise<EvaluationResult> {
             .returning();
           out.opened++;
           out.alerts += await alertLevel(tx, t!, rule, level, ageHours);
+        } else if (item.entityType === 'dms_document' && item.since.getTime() !== existing.since.getTime()) {
+          // Reconcile pre-upgrade cases timed from the start of the expiry date.
+          await tx.update(escalationTickets).set({ since: item.since, level, title: item.title, escalatedAt: now }).where(eq(escalationTickets.id, existing.id));
+          if (level > existing.level) {
+            out.escalated++;
+            out.alerts += await alertLevel(tx, { ...existing, title: item.title }, rule, level, ageHours);
+          }
         } else if (level > existing.level) {
           await tx.update(escalationTickets).set({ level, escalatedAt: now, title: item.title }).where(eq(escalationTickets.id, existing.id));
           out.escalated++;
-          out.alerts += await alertLevel(tx, existing, rule, level, ageHours);
+          out.alerts += await alertLevel(tx, { ...existing, title: item.title }, rule, level, ageHours);
         } else if (existing.title !== item.title) {
           // The item was renamed (or its wording improved): keep the ticket's title current.
           await tx.update(escalationTickets).set({ title: item.title }).where(eq(escalationTickets.id, existing.id));
@@ -261,12 +279,12 @@ export async function escalationRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/escalations/sources', { preHandler: readers }, async () => escalationSources());
 
-  app.get('/api/escalations/rules', { preHandler: readers }, async () => {
+  app.get('/api/escalations/rules', { preHandler: readers }, async (req) => {
     const rules = await app.db.select().from(escalationRules).orderBy(asc(escalationRules.createdAt));
     const open = await app.db
       .select({ ruleId: escalationTickets.ruleId, n: sql<number>`count(*)::int` })
       .from(escalationTickets)
-      .where(eq(escalationTickets.status, 'open'))
+      .where(and(eq(escalationTickets.status, 'open'), ticketScope(req.user.id)))
       .groupBy(escalationTickets.ruleId);
     const byRule = new Map(open.map((o) => [o.ruleId, o.n]));
     return rules.map((r) => ({ ...r, openTickets: byRule.get(r.id) ?? 0 }));
@@ -333,7 +351,7 @@ export async function escalationRoutes(app: FastifyInstance): Promise<void> {
       })
       .from(escalationTickets)
       .leftJoin(escalationRules, eq(escalationRules.id, escalationTickets.ruleId))
-      .where(q.status === 'all' ? undefined : eq(escalationTickets.status, q.status))
+      .where(and(ticketScope(req.user.id), q.status === 'all' ? undefined : eq(escalationTickets.status, q.status)))
       .orderBy(desc(escalationTickets.level), asc(escalationTickets.since))
       .limit(500);
     return rows;
@@ -344,7 +362,7 @@ export async function escalationRoutes(app: FastifyInstance): Promise<void> {
     const [row] = await app.db
       .update(escalationTickets)
       .set({ acknowledgedBy: req.user.id, acknowledgedAt: new Date() })
-      .where(and(eq(escalationTickets.id, id), eq(escalationTickets.status, 'open')))
+      .where(and(eq(escalationTickets.id, id), eq(escalationTickets.status, 'open'), ticketScope(req.user.id)))
       .returning();
     if (!row) throw new DomainError('TICKET_NOT_FOUND', 404, 'Open escalation not found');
     return row;

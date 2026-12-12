@@ -1,10 +1,11 @@
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import multipart, { type MultipartFile, type MultipartValue } from '@fastify/multipart';
-import { and, asc, desc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   can,
+  dateSchema,
   DMS_CATEGORIES,
   DMS_CATEGORY_LABEL,
   DMS_EXPIRY_ALERT_DAYS,
@@ -15,7 +16,7 @@ import {
   type Role,
 } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
-import { requirePermission, type AuthUser } from '../auth/guard.js';
+import { projectIdsOf, requirePermission, type AuthUser } from '../auth/guard.js';
 import { todayIst } from '../approvals/workflow.js';
 import type { Db, DbOrTx } from '../db/client.js';
 import { dmsDocuments, dmsVersions } from '../db/schema/dms.js';
@@ -23,8 +24,9 @@ import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from '../files/storage.js';
-import { activeUsersWithRoles, notify } from '../alerts/notifications.js';
-import { registerEscalationSource, registerEvaluatorStep } from '../alerts/escalations.js';
+import { documentViewers } from './visibility.js';
+import { notify } from '../alerts/notifications.js';
+import { registerEscalationSource, registerEvaluatorStep, resolveEscalation } from '../alerts/escalations.js';
 import { dateText } from '../alerts/text.js';
 
 export const MAX_DMS_BYTES = 25 * 1024 * 1024;
@@ -52,6 +54,13 @@ export function canView(user: AuthUser, doc: Pick<Doc, 'allowedRoles' | 'project
 /** Whether the user may change the document's details or add a version. */
 function canEdit(user: AuthUser, doc: Doc): boolean {
   return canView(user, doc) && (can(user.role, 'dms.manage') || doc.createdBy === user.id);
+}
+
+// Assignment changes lock the same user row. An upload may outlive its opening assignment.
+async function currentEditor(tx: DbOrTx, actor: AuthUser): Promise<AuthUser> {
+  const [user] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, actor.id)).for('share');
+  if (!user?.active || user.role !== actor.role) throw forbidden();
+  return actor.role === 'supervisor' ? { ...actor, projectIds: await projectIdsOf(tx, actor.id) } : actor;
 }
 
 function fieldValue(fields: MultipartFile['fields'], name: string): string | undefined {
@@ -91,6 +100,16 @@ const listQuery = z.object({
   archived: z.enum(['0', '1']).default('0'),
 });
 const idParams = z.object({ id: z.string().uuid() });
+const revisionHeader = z.string()
+  .regex(/^"[^"]+"$/, 'Use a double-quoted document revision.')
+  .transform(value => value.slice(1, -1))
+  .pipe(z.string().datetime());
+const nextDocumentRevision = () => sql`greatest(clock_timestamp(), ${dmsDocuments.updatedAt} + interval '1 millisecond')`;
+function assertRevision(current: Date, expected?: string) {
+  if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
+    throw new DomainError('DOCUMENT_CHANGED', 409, 'This document changed. Check the saved document before continuing.');
+  }
+}
 
 const docColumns = {
   id: dmsDocuments.id,
@@ -217,17 +236,20 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
     return docs.map((d) => ({ ...d, daysToExpiry: d.expiryDate ? daysToExpiry(d.expiryDate, today) : null, canEdit: canEdit(req.user, d as unknown as Doc) }));
   });
 
-  app.get('/api/dms/documents/:id', signedIn, async (req) => {
+  app.get('/api/dms/documents/:id', signedIn, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
-    const [doc] = await baseQuery(app.db).where(eq(dmsDocuments.id, id));
-    if (!doc || !canView(req.user, doc)) throw notFound();
-    const versions = await app.db
-      .select({ id: dmsVersions.id, version: dmsVersions.version, filename: dmsVersions.filename, mime: dmsVersions.mime, size: dmsVersions.size, note: dmsVersions.note, uploadedBy: dmsVersions.uploadedBy, uploadedByName: users.name, at: dmsVersions.at })
-      .from(dmsVersions)
-      .innerJoin(users, eq(users.id, dmsVersions.uploadedBy))
-      .where(eq(dmsVersions.documentId, id))
-      .orderBy(desc(dmsVersions.version));
-    return { ...doc, daysToExpiry: doc.expiryDate ? daysToExpiry(doc.expiryDate) : null, canEdit: canEdit(req.user, doc as unknown as Doc), versions };
+    return app.db.transaction(async tx => {
+      const [doc] = await baseQuery(tx).where(eq(dmsDocuments.id, id));
+      if (!doc || !canView(req.user, doc)) throw notFound();
+      const versions = await tx
+        .select({ id: dmsVersions.id, version: dmsVersions.version, filename: dmsVersions.filename, mime: dmsVersions.mime, size: dmsVersions.size, note: dmsVersions.note, uploadedBy: dmsVersions.uploadedBy, uploadedByName: users.name, at: dmsVersions.at })
+        .from(dmsVersions)
+        .innerJoin(users, eq(users.id, dmsVersions.uploadedBy))
+        .where(eq(dmsVersions.documentId, id))
+        .orderBy(desc(dmsVersions.version));
+      return { ...doc, daysToExpiry: doc.expiryDate ? daysToExpiry(doc.expiryDate) : null, canEdit: canEdit(req.user, doc as unknown as Doc), versions };
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   /** multipart: field `meta` (JSON of the document's details) before the file. */
@@ -250,9 +272,13 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
     }
     await checkLinks(app.db, meta);
     const { bytes, mime } = await readFile(app, part);
-    const storageKey = newStorageKey();
-    await storage.put(storageKey, Readable.from([bytes]));
     const created = await app.db.transaction(async (tx) => {
+      const editor = await currentEditor(tx, req.user);
+      if (editor.role === 'supervisor' && (!meta.projectId || !editor.projectIds.includes(meta.projectId))) {
+        throw new DomainError('PROJECT_FORBIDDEN', 403, 'Site supervisors add documents to their own projects only');
+      }
+      const storageKey = newStorageKey();
+      await storage.put(storageKey, Readable.from([bytes]));
       const [doc] = await tx
         .insert(dmsDocuments)
         .values({
@@ -278,9 +304,10 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
     return reply.status(201).send(created);
   });
 
-  /** multipart: optional field `note` before the file. */
+  /** multipart: optional `note` and explicit renewal `expiryDate` fields before the file. */
   app.post('/api/dms/documents/:id/versions', uploaders, async (req, reply) => {
     const { id } = idParams.parse(req.params);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : revisionHeader.parse(req.headers['if-match']);
     const doc = await loadDoc(app.db, id);
     if (!canView(req.user, doc)) throw notFound();
     if (!canEdit(req.user, doc)) throw forbidden();
@@ -288,18 +315,29 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
     const part = await req.file();
     if (!part) throw new DomainError('FILE_REQUIRED', 400, 'Attach a file');
     const note = fieldValue(part.fields, 'note')?.trim().slice(0, 300) || null;
+    const suppliedExpiry = fieldValue(part.fields, 'expiryDate');
+    const expiryDate = suppliedExpiry === undefined ? undefined : dateSchema.parse(suppliedExpiry);
     const { bytes, mime } = await readFile(app, part);
-    const storageKey = newStorageKey();
-    await storage.put(storageKey, Readable.from([bytes]));
     const v = await app.db.transaction(async (tx) => {
       const [locked] = await tx.select().from(dmsDocuments).where(eq(dmsDocuments.id, id)).for('update');
-      const version = locked!.currentVersion + 1;
+      const editor = await currentEditor(tx, req.user);
+      if (!locked || !canView(editor, locked)) throw notFound();
+      if (!canEdit(editor, locked)) throw forbidden();
+      if (locked.archivedAt) throw new DomainError('ARCHIVED', 409, 'Restore the document before adding a version');
+      assertRevision(locked.updatedAt, expectedRevision);
+      const storageKey = newStorageKey();
+      await storage.put(storageKey, Readable.from([bytes]));
+      const version = locked.currentVersion + 1;
       const [row] = await tx
         .insert(dmsVersions)
         .values({ documentId: id, version, filename: cleanFilename(part.filename), mime, size: bytes.length, storageKey, note, uploadedBy: req.user.id })
         .returning();
-      await tx.update(dmsDocuments).set({ currentVersion: version, updatedAt: new Date() }).where(eq(dmsDocuments.id, id));
-      await writeAudit(tx, { ...auditContext(req), action: 'new_version', entity: 'dms_documents', entityId: id, after: row });
+      await tx.update(dmsDocuments).set({ currentVersion: version, ...(expiryDate === undefined ? {} : { expiryDate }), updatedAt: nextDocumentRevision() }).where(eq(dmsDocuments.id, id));
+      if (expiryDate !== undefined && expiryDate !== locked.expiryDate) await resolveEscalation(tx, 'dms_document', id, 'Expiry date changed');
+      await writeAudit(tx, { ...auditContext(req), action: 'new_version', entity: 'dms_documents', entityId: id,
+        ...(expiryDate === undefined ? {} : { before: { currentVersion: locked.currentVersion, expiryDate: locked.expiryDate } }),
+        after: expiryDate === undefined ? row : { ...row, expiryDate },
+      });
       return row!;
     });
     return reply.status(201).send(v);
@@ -308,11 +346,18 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
   app.patch('/api/dms/documents/:id', signedIn, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = dmsDocumentPatchSchema.parse(req.body);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : revisionHeader.parse(req.headers['if-match']);
     const doc = await loadDoc(app.db, id);
     if (!canView(req.user, doc)) throw notFound();
     if (!canEdit(req.user, doc)) throw forbidden();
     if (patch.allowedRoles && !can(req.user.role, 'dms.manage')) throw forbidden();
     return app.db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(dmsDocuments).where(eq(dmsDocuments.id, id)).for('update');
+      const editor = await currentEditor(tx, req.user);
+      if (!locked || !canView(editor, locked)) throw notFound();
+      if (!canEdit(editor, locked)) throw forbidden();
+      if (patch.allowedRoles && !can(req.user.role, 'dms.manage')) throw forbidden();
+      assertRevision(locked.updatedAt, expectedRevision);
       const { archived, ...rest } = patch;
       const [after] = await tx
         .update(dmsDocuments)
@@ -320,11 +365,12 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
           ...rest,
           ...(rest.tags ? { tags: [...new Set(rest.tags)] } : {}),
           ...(archived === undefined ? {} : { archivedAt: archived ? new Date() : null }),
-          updatedAt: new Date(),
+          updatedAt: nextDocumentRevision(),
         })
         .where(eq(dmsDocuments.id, id))
         .returning();
-      await writeAudit(tx, { ...auditContext(req), action: archived === true ? 'archive' : archived === false ? 'restore' : 'update', entity: 'dms_documents', entityId: id, before: doc, after });
+      if (archived || after!.expiryDate !== locked.expiryDate) await resolveEscalation(tx, 'dms_document', id, archived ? 'Document archived' : 'Expiry date changed');
+      await writeAudit(tx, { ...auditContext(req), action: archived === true ? 'archive' : archived === false ? 'restore' : 'update', entity: 'dms_documents', entityId: id, before: locked, after });
       return after;
     });
   });
@@ -354,29 +400,32 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
 export async function sendExpiryAlerts(db: Db, now = new Date()): Promise<number> {
   const today = todayIst(now);
   const horizon = new Date(Date.parse(`${today}T00:00:00Z`) + DMS_EXPIRY_ALERT_DAYS[0] * 86_400_000).toISOString().slice(0, 10);
-  const docs = await db
-    .select()
-    .from(dmsDocuments)
-    .where(and(isNull(dmsDocuments.archivedAt), isNotNull(dmsDocuments.expiryDate), lte(dmsDocuments.expiryDate, horizon)));
-  let sent = 0;
-  for (const d of docs) {
-    const days = daysToExpiry(d.expiryDate!, today);
-    const threshold = [...DMS_EXPIRY_ALERT_DAYS].reverse().find((t) => days <= t);
-    if (threshold === undefined) continue;
-    const viewers = new Set(await activeUsersWithRoles(db, viewerRoles(d), d.projectId));
-    viewers.add(d.createdBy);
-    sent += await notify(db, [...viewers], {
-      kind: 'document_expiry',
-      severity: days < 0 ? 'critical' : days <= 7 ? 'warning' : 'info',
-      title: days < 0 ? `${d.title} expired ${-days} day${days === -1 ? '' : 's'} ago` : days === 0 ? `${d.title} expires today` : `${d.title} expires in ${days} days`,
-      body: `Expires ${dateText(d.expiryDate)}. Upload the renewed document as a new version.`,
-      link: `/documents?doc=${d.id}`,
-      entityType: 'dms_document',
-      entityId: d.id,
-      dedupeKey: `dms-exp:${d.id}:${d.expiryDate}:${threshold}`,
-    });
-  }
-  return sent;
+  // Retain a consistent date and audience until the matching reminders have been logged.
+  return db.transaction(async (tx) => {
+    const docs = await tx
+      .select()
+      .from(dmsDocuments)
+      .where(and(isNull(dmsDocuments.archivedAt), isNotNull(dmsDocuments.expiryDate), lte(dmsDocuments.expiryDate, horizon)))
+      .orderBy(asc(dmsDocuments.id)).for('share');
+    let sent = 0;
+    for (const d of docs) {
+      const days = daysToExpiry(d.expiryDate!, today);
+      const threshold = [...DMS_EXPIRY_ALERT_DAYS].reverse().find((t) => days <= t);
+      if (threshold === undefined) continue;
+      const viewers = await documentViewers(tx, d.id);
+      sent += await notify(tx, viewers, {
+        kind: 'document_expiry',
+        severity: days < 0 ? 'critical' : days <= 7 ? 'warning' : 'info',
+        title: days < 0 ? `${d.title} expired ${-days} day${days === -1 ? '' : 's'} ago` : days === 0 ? `${d.title} expires today` : `${d.title} expires in ${days} days`,
+        body: `Expires ${dateText(d.expiryDate)}. Upload the renewed document as a new version.`,
+        link: `/documents?doc=${d.id}`,
+        entityType: 'dms_document',
+        entityId: d.id,
+        dedupeKey: `dms-exp:${d.id}:${d.expiryDate}:${threshold}`,
+      });
+    }
+    return sent;
+  });
 }
 
 registerEvaluatorStep('dms-expiry', sendExpiryAlerts);
@@ -388,14 +437,15 @@ registerEscalationSource('document_expiry', {
     const rows = await db
       .select({ id: dmsDocuments.id, title: dmsDocuments.title, expiryDate: dmsDocuments.expiryDate, projectId: dmsDocuments.projectId, category: dmsDocuments.category })
       .from(dmsDocuments)
-      .where(and(isNull(dmsDocuments.archivedAt), isNotNull(dmsDocuments.expiryDate), lte(dmsDocuments.expiryDate, today), rule.condition ? eq(dmsDocuments.category, rule.condition) : undefined));
+      .where(and(isNull(dmsDocuments.archivedAt), isNotNull(dmsDocuments.expiryDate), lt(dmsDocuments.expiryDate, today), rule.condition ? eq(dmsDocuments.category, rule.condition) : undefined))
+      .orderBy(asc(dmsDocuments.id)).for('share');
     return rows.map((r) => ({
       entityType: 'dms_document',
       entityId: r.id,
       title: `${r.title} expired on ${dateText(r.expiryDate)}`,
       link: `/documents?doc=${r.id}`,
       projectId: r.projectId,
-      since: new Date(`${r.expiryDate}T00:00:00+05:30`),
+      since: new Date(Date.parse(`${r.expiryDate}T00:00:00+05:30`) + 86_400_000),
     }));
   },
 });

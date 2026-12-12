@@ -1,3 +1,4 @@
+import { notificationScope } from '../dms/visibility.js';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -203,7 +204,7 @@ export async function unreadCount(db: DbOrTx, userId: string): Promise<number> {
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(notifications)
-    .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)));
+    .where(and(eq(notifications.userId, userId), notificationScope(userId), isNull(notifications.readAt)));
   return row?.n ?? 0;
 }
 
@@ -229,7 +230,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
       .from(notifications)
       .where(
         and(
-          eq(notifications.userId, req.user.id),
+          eq(notifications.userId, req.user.id), notificationScope(req.user.id),
           q.filter === 'unread' ? isNull(notifications.readAt) : undefined,
           q.before ? lt(notifications.createdAt, new Date(q.before)) : undefined,
           q.kind ? eq(notifications.kind, q.kind) : undefined,
@@ -247,7 +248,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     const [row] = await app.db
       .update(notifications)
       .set({ readAt: sql`coalesce(${notifications.readAt}, now())` })
-      .where(and(eq(notifications.id, id), eq(notifications.userId, req.user.id)))
+      .where(and(eq(notifications.id, id), eq(notifications.userId, req.user.id), notificationScope(req.user.id)))
       .returning({ id: notifications.id, readAt: notifications.readAt });
     if (!row) throw new DomainError('NOTIFICATION_NOT_FOUND', 404, 'Notification not found');
     return { ...row, unreadCount: await unreadCount(app.db, req.user.id) };
@@ -257,7 +258,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     const done = await app.db
       .update(notifications)
       .set({ readAt: new Date() })
-      .where(and(eq(notifications.userId, req.user.id), isNull(notifications.readAt)))
+      .where(and(eq(notifications.userId, req.user.id), notificationScope(req.user.id), isNull(notifications.readAt)))
       .returning({ id: notifications.id });
     return { marked: done.length, unreadCount: 0 };
   });
