@@ -21,6 +21,16 @@ const STATUS: Record<string, { tone: BadgeTone; label: string }> = {
   // Indents once approved, by ordering state.
   partly_ordered: { tone: 'amber', label: 'Partly ordered' },
   ordered: { tone: 'green', label: 'Ordered' },
+  // Measurement sheets once verified, by billing state; daily reports once reviewed.
+  verified_mb: { tone: 'blue', label: 'Verified' },
+  in_billing: { tone: 'amber', label: 'On a bill' },
+  billed: { tone: 'green', label: 'Billed' },
+  reviewed: { tone: 'green', label: 'Reviewed' },
+  // Milestones and blockers.
+  pending: { tone: 'slate', label: 'Pending' },
+  achieved: { tone: 'green', label: 'Achieved' },
+  open: { tone: 'amber', label: 'Open' },
+  resolved: { tone: 'green', label: 'Resolved' },
 };
 
 /** Soft status pill with a dot; the word is always shown (colour is never the only cue). */

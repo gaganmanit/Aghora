@@ -1,6 +1,6 @@
 import type { DocType } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
-import { BadgeCheck, ClipboardList, FileText, HardHat, PackageCheck, ReceiptIndianRupee, ReceiptText, ShoppingCart } from 'lucide-react';
+import { BadgeCheck, Calculator, CalendarCheck, ClipboardList, FileSignature, FileText, HardHat, NotebookPen, PackageCheck, ReceiptIndianRupee, ReceiptText, Ruler, ShoppingCart } from 'lucide-react';
 import { cn } from './ui/cn';
 
 export const DOC_ICON: Record<DocType, LucideIcon> = {
@@ -12,6 +12,11 @@ export const DOC_ICON: Record<DocType, LucideIcon> = {
   purchase_order: ShoppingCart,
   grn: PackageCheck,
   vendor_verification: BadgeCheck,
+  work_order: FileSignature,
+  measurement: Ruler,
+  ra_bill: Calculator,
+  dpr: NotebookPen,
+  attendance_day: CalendarCheck,
 };
 
 /** Soft tint per document type, so lists of mixed documents scan quickly. */
@@ -24,6 +29,11 @@ export const DOC_TONE: Record<DocType, string> = {
   purchase_order: 'bg-indigo-50 text-indigo-600',
   grn: 'bg-teal-50 text-teal-600',
   vendor_verification: 'bg-emerald-50 text-emerald-600',
+  work_order: 'bg-orange-50 text-orange-600',
+  measurement: 'bg-cyan-50 text-cyan-700',
+  ra_bill: 'bg-rose-50 text-rose-600',
+  dpr: 'bg-lime-50 text-lime-700',
+  attendance_day: 'bg-violet-50 text-violet-600',
 };
 
 /** The document type's icon in a tinted square. */

@@ -2,6 +2,11 @@ import { can, type Role } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
 import {
   Boxes,
+  Calculator,
+  FileSignature,
+  Handshake,
+  NotebookPen,
+  Ruler,
   ChartColumn,
   ClipboardCheck,
   ClipboardList,
@@ -19,7 +24,7 @@ import {
   Users,
 } from 'lucide-react';
 
-export type NavGroup = 'Overview' | 'Accounting' | 'Purchase' | 'Site' | 'Setup';
+export type NavGroup = 'Overview' | 'Accounting' | 'Purchase' | 'Contracts' | 'Site' | 'Setup';
 
 const office = (r: Role) => r === 'owner' || r === 'manager' || r === 'accountant';
 
@@ -42,7 +47,12 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Site stock', path: '/stock', group: 'Purchase', icon: Boxes, allowed: () => true },
   { label: 'Vendors', path: '/vendors', group: 'Purchase', icon: Store, allowed: office },
   { label: 'Items', path: '/items', group: 'Purchase', icon: Package, allowed: office },
+  { label: 'Contractors', path: '/contractors', group: 'Contracts', icon: Handshake, allowed: office },
+  { label: 'Work orders', path: '/work-orders', group: 'Contracts', icon: FileSignature, allowed: (r) => office(r) || can(r, 'mb.record') },
+  { label: 'Measurements', path: '/measurements', group: 'Contracts', icon: Ruler, allowed: (r) => office(r) || can(r, 'mb.record') },
+  { label: 'RA bills', path: '/ra-bills', group: 'Contracts', icon: Calculator, allowed: office },
   { label: 'Labour', path: '/labour', group: 'Site', icon: HardHat, allowed: (r) => can(r, 'attendance.mark') || can(r, 'wages.create') },
+  { label: 'Daily reports', path: '/dpr', group: 'Site', icon: NotebookPen, allowed: (r) => office(r) || can(r, 'dpr.create') },
   { label: 'Reports', path: '/reports', group: 'Accounting', icon: ChartColumn, allowed: (r) => can(r, 'reports.view') },
   { label: 'Masters', path: '/masters', group: 'Setup', icon: Database, allowed: (r) => can(r, 'masters.write') },
   { label: 'Users', path: '/users', group: 'Setup', icon: Users, allowed: (r) => can(r, 'users.manage') },
@@ -54,7 +64,7 @@ export const visibleNav = (role: Role): NavItem[] => NAV_ITEMS.filter((i) => i.a
 /** Home for everyone; not part of NAV_ITEMS (it has no role guard). */
 export const DASHBOARD_ITEM: NavItem = { label: 'Dashboard', path: '/', group: 'Overview', icon: LayoutDashboard, allowed: () => true };
 
-export const NAV_GROUPS: readonly NavGroup[] = ['Overview', 'Accounting', 'Purchase', 'Site', 'Setup'];
+export const NAV_GROUPS: readonly NavGroup[] = ['Overview', 'Accounting', 'Purchase', 'Contracts', 'Site', 'Setup'];
 
 /** Dashboard plus the role's sections, grouped in sidebar order. */
 export function groupedNav(role: Role): { group: NavGroup; items: NavItem[] }[] {
@@ -67,7 +77,7 @@ const MOBILE_PRIORITY: Record<Role, string[]> = {
   owner: ['/', '/approvals', '/vouchers', '/labour'],
   manager: ['/', '/approvals', '/vouchers', '/labour'],
   accountant: ['/', '/vouchers', '/bills', '/invoices'],
-  supervisor: ['/', '/labour', '/deliveries', '/indents'],
+  supervisor: ['/', '/labour', '/dpr', '/deliveries'],
 };
 
 export function mobileNav(role: Role): { tabs: NavItem[]; more: NavItem[] } {

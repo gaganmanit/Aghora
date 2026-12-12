@@ -11,6 +11,8 @@ export interface AttendanceCell {
   status: AttendanceStatus;
   otHours: string;
   outsideGeofence: boolean;
+  /** The site task the day is booked to. */
+  taskId?: string | null;
   /** Held by a wage sheet: no longer editable. */
   locked: boolean;
 }

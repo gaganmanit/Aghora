@@ -524,7 +524,22 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const { billDate } = previewQuery.parse(req.query);
     const p = await prepareRa(app.db, { workOrderId: id, billDate: billDate ?? todayIst(), deductions: [] });
-    return { ...p.header, lines: p.lines, measurementCount: p.mbIds.length, advance: p.advance };
+    const contract = new Map((await app.db.select({ id: workOrderItems.id, qty: workOrderItems.qty }).from(workOrderItems).where(eq(workOrderItems.workOrderId, id))).map((i) => [i.id, i.qty]));
+    const sheets = await app.db
+      .select({ id: measurementBooks.id, docNo: measurementBooks.docNo, mbDate: measurementBooks.mbDate })
+      .from(measurementBooks)
+      .where(inArray(measurementBooks.id, p.mbIds))
+      .orderBy(asc(measurementBooks.mbDate));
+    return {
+      ...p.header,
+      lines: p.lines.map((l) => ({
+        ...l,
+        contractQty: qtyOut(contract.get(l.woItemId) ?? '0')!,
+        cumulativeQty: milliToQty(qtyToMilli(l.prevQty) + qtyToMilli(l.thisQty)),
+      })),
+      measurements: sheets,
+      advance: p.advance,
+    };
   });
 
   app.get('/api/ra-bills', { preHandler: office }, async (req) => listRaBills(app.db, listQuery.parse(req.query)));

@@ -285,6 +285,8 @@ describe('RA bills', () => {
     const p = ok(await call(w.app, w.accountant, 'GET', `/api/work-orders/${wo.id}/ra-preview?billDate=2026-12-08`));
     expect(p.grossPaise).toBe(7_324_350 + 340_560);
     expect(p.advanceRecoveryPaise).toBe(0); // nothing on the 1140 ledger yet
+    expect(p.measurements).toHaveLength(1);
+    expect(p.lines[0]).toMatchObject({ contractQty: '100.000', prevQty: '0.000', thisQty: '13.317', cumulativeQty: '13.317' });
     const res = await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: wo.id, billDate: '2026-12-08', advanceRecoveryPaise: 1000 });
     expect(code(res)).toBe('ADVANCE_NOT_PAID');
     expect((await call(w.app, w.supervisor, 'GET', `/api/work-orders/${wo.id}/ra-preview?billDate=2026-12-08`)).statusCode).toBe(403);
@@ -337,6 +339,9 @@ describe('RA bills', () => {
     const [mb] = await w.db.select().from(measurementBooks).where(eq(measurementBooks.raBillId, ra1.id));
     expect(code(await act(w.owner, 'measurements', mb!.id, 'cancel', 'wrong'))).toBe('MB_BILLED');
     expect((await call(w.app, w.supervisor, 'GET', `/api/ra-bills/${ra1.id}`)).statusCode).toBe(403);
+    // On a bill still in approval: linked, but not numbered yet.
+    const d = ok(await call(w.app, w.accountant, 'GET', `/api/work-orders/${wo.id}`));
+    expect(d.measurements.find((m: { id: string }) => m.id === mb!.id)).toMatchObject({ raBillId: ra1.id, raBillNo: null });
   });
 
   it('posts through maker-checker into the journal', async () => {
@@ -362,6 +367,7 @@ describe('RA bills', () => {
     const d = ok(await call(w.app, w.accountant, 'GET', `/api/work-orders/${wo.id}`));
     expect(d).toMatchObject({ retentionHeldPaise: 383_246, advanceOutstandingPaise: 5_000_000 - 766_491, billedGrossPaise: 7_664_910 });
     expect(d.items[0]).toMatchObject({ billedQty: '13.317', unbilledQty: '0.000' });
+    expect(d.measurements.find((m: { raBillId: string | null }) => m.raBillId === ra1.id)).toMatchObject({ raBillNo: 'RA/26-27/00001' });
     const c = ok(await call(w.app, w.accountant, 'GET', `/api/contractors/${ram}`));
     expect(c).toMatchObject({ payablePaise: ra1.netPayablePaise, retentionHeldPaise: 383_246, advanceOutstandingPaise: 5_000_000 - 766_491 });
   });

@@ -86,6 +86,11 @@ const TYPE_TAB: Record<DocType, string> = {
   purchase_order: 'Purchase orders',
   grn: 'Deliveries',
   vendor_verification: 'Vendor visits',
+  work_order: 'Work orders',
+  measurement: 'Measurements',
+  ra_bill: 'RA bills',
+  dpr: 'Daily reports',
+  attendance_day: 'Attendance',
 };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */

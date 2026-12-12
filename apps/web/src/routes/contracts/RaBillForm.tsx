@@ -1,0 +1,538 @@
+import { formatINR, RA_DEDUCTION_KINDS, RA_DEDUCTION_LABEL, raBillAmounts, type RaDeductionKind } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { Calculator, Plus, Ruler, Send, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { api, ApiError } from '../../api';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { MoneyInput } from '../../components/MoneyInput';
+import {
+  Badge,
+  Button,
+  Callout,
+  Card,
+  DataTable,
+  EmptyState,
+  Field,
+  FootCell,
+  formatDate,
+  IconButton,
+  Input,
+  LoadingState,
+  Select,
+  StickyBar,
+  Textarea,
+  TotalsPanel,
+  toast,
+  type Column,
+  type TotalsRow,
+} from '../../components/ui';
+import { bpsLabel } from '../../masterData';
+import { todayIst } from '../../workflow';
+import { qtyUnit } from './parts';
+import { CONTRACT_KEYS, MEASUREMENTS_PATH, raKey, woKey, type RaAmounts, type RaDetail, type RaLine, type RaPreview, type WoSummary } from './types';
+
+interface DeductionValues {
+  key: number;
+  kind: RaDeductionKind;
+  reason: string;
+  amountPaise: number | null;
+}
+
+/** What the totals and lines need, from a preview (new bill) or the bill itself (editing). */
+interface Basis {
+  lines: Array<Omit<RaLine, 'measureType'>>;
+  interState: boolean;
+  gstRegistered: boolean;
+  itcEligible: boolean;
+  retentionBps: number;
+  tdsSection: string | null;
+  tdsBps: number;
+  previousGrossPaise: number;
+  measurements: Array<{ id: string; docNo: string | null; mbDate: string }>;
+  /** Most the advance recovery may be; null when there is no advance. */
+  advanceMaxPaise: number | null;
+  advanceDefaultPaise: number;
+}
+
+/** The totals block of an RA bill, from gross down to the net payable. */
+export function raTotalsRows(
+  a: RaAmounts,
+  b: {
+    interState: boolean;
+    gstRegistered: boolean;
+    retentionBps: number;
+    tdsSection: string | null;
+    tdsBps: number;
+  },
+): TotalsRow[] {
+  const gst: TotalsRow[] = !b.gstRegistered
+    ? []
+    : b.interState
+      ? [{ label: 'IGST', value: formatINR(a.igstPaise) }]
+      : [
+          { label: 'CGST', value: formatINR(a.cgstPaise) },
+          { label: 'SGST', value: formatINR(a.sgstPaise) },
+        ];
+  return [
+    {
+      label: 'Gross value of work',
+      value: formatINR(a.grossPaise),
+      strong: true,
+    },
+    ...gst,
+    ...(a.roundOffPaise ? [{ label: 'Round off', value: formatINR(a.roundOffPaise), muted: true }] : []),
+    {
+      label: 'Bill value',
+      value: formatINR(a.totalPaise),
+      strong: true,
+      rule: true,
+    },
+    {
+      label: `Retention ${bpsLabel(b.retentionBps)}`,
+      value: `− ${formatINR(a.retentionPaise)}`,
+      negative: true,
+    },
+    ...(b.tdsSection
+      ? [
+          {
+            label: `TDS ${b.tdsSection} @ ${bpsLabel(b.tdsBps)}`,
+            value: `− ${formatINR(a.tdsPaise)}`,
+            negative: true,
+          },
+        ]
+      : []),
+    ...(a.advanceRecoveryPaise
+      ? [
+          {
+            label: 'Advance recovered',
+            value: `− ${formatINR(a.advanceRecoveryPaise)}`,
+            negative: true,
+          },
+        ]
+      : []),
+    ...(a.deductionsPaise
+      ? [
+          {
+            label: 'Other deductions',
+            value: `− ${formatINR(a.deductionsPaise)}`,
+            negative: true,
+          },
+        ]
+      : []),
+    {
+      label: 'Net payable',
+      value: formatINR(a.netPayablePaise),
+      emphasis: true,
+    },
+  ];
+}
+
+/** Lines of an RA bill: contract, previous, this bill and cumulative quantities, rate and amount. */
+export function RaLinesTable({ lines, grossPaise }: { lines: Array<Omit<RaLine, 'measureType'>>; grossPaise: number }) {
+  const columns: Column<Omit<RaLine, 'measureType'>>[] = [
+    {
+      header: 'Item of work',
+      cell: (l) => (
+        <div className="min-w-44">
+          <p className="font-medium text-slate-900">{l.description}</p>
+          <p className="text-label text-slate-500 tabular-nums">Contract {qtyUnit(l.contractQty, l.uom)}</p>
+        </div>
+      ),
+    },
+    {
+      header: 'Previous',
+      numeric: true,
+      cell: (l) => <span className="whitespace-nowrap text-slate-600">{qtyUnit(l.prevQty, l.uom)}</span>,
+    },
+    {
+      header: 'This bill',
+      numeric: true,
+      cell: (l) => <span className="font-semibold whitespace-nowrap text-slate-900">{qtyUnit(l.thisQty, l.uom)}</span>,
+    },
+    {
+      header: 'Up to date',
+      numeric: true,
+      hideOnSmall: true,
+      cell: (l) => <span className="whitespace-nowrap">{qtyUnit(l.cumulativeQty, l.uom)}</span>,
+    },
+    {
+      header: 'Rate',
+      numeric: true,
+      cell: (l) => <span className="whitespace-nowrap">{formatINR(l.ratePaise)}</span>,
+    },
+    {
+      header: 'Amount',
+      numeric: true,
+      cell: (l) => <span className="font-medium text-slate-900">{formatINR(l.taxablePaise)}</span>,
+    },
+  ];
+  return (
+    <DataTable
+      bare
+      label="Bill lines"
+      columns={columns}
+      rows={lines}
+      rowKey={(l) => l.woItemId}
+      foot={
+        <tr>
+          <FootCell colSpan={5}>Gross value of work</FootCell>
+          <FootCell numeric>{formatINR(grossPaise)}</FootCell>
+        </tr>
+      }
+      mobileCard={(l) => (
+        <div className="space-y-1">
+          <div className="flex items-start justify-between gap-3">
+            <p className="min-w-0 text-[15px] font-medium text-slate-900">{l.description}</p>
+            <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{formatINR(l.taxablePaise)}</span>
+          </div>
+          <p className="text-label text-slate-500 tabular-nums">
+            {qtyUnit(l.thisQty, l.uom)} @ {formatINR(l.ratePaise)} · cumulative {qtyUnit(l.cumulativeQty, l.uom)} of {qtyUnit(l.contractQty, l.uom)}
+          </p>
+        </div>
+      )}
+    />
+  );
+}
+
+/**
+ * Raise or edit an RA bill. A new bill takes every verified, unbilled measurement of the order
+ * (GET /api/work-orders/:id/ra-preview) at the order's rates; the office sets the date, the
+ * contractor's bill number, the advance to recover and any other deductions with a reason, and
+ * the totals follow live. Retention and TDS come from the order.
+ */
+export function RaBillForm({ ra, workOrderId: initialWo, onSaved, onCancel }: { ra?: RaDetail; workOrderId?: string; onSaved: (r: RaDetail) => void; onCancel?: () => void }) {
+  const orders = useQuery({
+    queryKey: ['docs', 'work_order', { open: true }],
+    queryFn: () => api<WoSummary[]>('/api/work-orders?status=posted'),
+    enabled: !ra,
+  });
+  const [woId, setWoId] = useState(ra?.workOrderId ?? initialWo ?? '');
+  const [billDate, setBillDate] = useState(ra?.billDate ?? todayIst());
+  const preview = useQuery({
+    queryKey: ['ra-preview', woId, billDate],
+    queryFn: () => api<RaPreview>(`/api/work-orders/${woId}/ra-preview?billDate=${billDate}`),
+    enabled: !ra && !!woId && /^\d{4}-\d{2}-\d{2}$/.test(billDate),
+    retry: false,
+  });
+  const open = (orders.data ?? []).filter((w) => w.status === 'posted' && w.workStatus === 'open');
+
+  if (orders.error) return <ErrorBanner error={orders.error} />;
+  if (!ra && !orders.data) return <LoadingState />;
+
+  const basis: Basis | null = ra
+    ? {
+        lines: ra.lines,
+        interState: ra.interState,
+        gstRegistered: ra.gstRegistered,
+        itcEligible: ra.itcEligible,
+        retentionBps: ra.retentionBps,
+        tdsSection: ra.tdsSection,
+        tdsBps: ra.tdsBps,
+        previousGrossPaise: ra.previousGrossPaise,
+        measurements: ra.measurements,
+        advanceMaxPaise: null,
+        advanceDefaultPaise: ra.advanceRecoveryPaise,
+      }
+    : preview.data
+      ? {
+          ...preview.data,
+          advanceMaxPaise: preview.data.advance.agreedPaise > 0 ? Math.min(preview.data.advance.outstandingPaise, preview.data.advance.onLedgerPaise) : null,
+          advanceDefaultPaise: preview.data.advance.defaultPaise,
+        }
+      : null;
+  const nothing = preview.error instanceof ApiError && preview.error.code === 'NOTHING_TO_BILL';
+  const otherError = !nothing ? preview.error : null;
+
+  return (
+    <div className="space-y-5">
+      <Card title="Bill" description={ra ? `${ra.contractorName} · ${ra.woNo} · ${ra.woTitle}` : 'The work order being billed, and the bill date.'}>
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+          {ra ? (
+            <Field label="Work order">
+              <Input value={`${ra.woNo} · ${ra.contractorName}`} disabled />
+            </Field>
+          ) : (
+            <Field label="Work order">
+              <Select value={woId} onChange={(e) => setWoId(e.target.value)}>
+                <option value="">Choose the order</option>
+                {open.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.docNo} · {w.contractorName} · {w.title}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          <Field label="Bill date">
+            <Input type="date" value={billDate} max={todayIst()} onChange={(e) => setBillDate(e.target.value)} />
+          </Field>
+        </div>
+      </Card>
+      {otherError && <ErrorBanner error={otherError} />}
+      {nothing && (
+        <Card>
+          <EmptyState
+            icon={Ruler}
+            title="Nothing verified to bill"
+            description="A bill takes the order's verified measurements that are not yet billed. Verify the sheets waiting in the measurement book first."
+            action={
+              <Link to={MEASUREMENTS_PATH} className="text-sm font-medium text-blue-700 hover:underline">
+                Open the measurement book
+              </Link>
+            }
+          />
+        </Card>
+      )}
+      {!ra && woId && preview.isPending && !preview.error && <LoadingState />}
+      {basis && <Terms key={`${woId}`} ra={ra} woId={woId} billDate={billDate} basis={basis} onSaved={onSaved} onCancel={onCancel} />}
+    </div>
+  );
+}
+
+let dkey = 0;
+
+function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail; woId: string; billDate: string; basis: Basis; onSaved: (r: RaDetail) => void; onCancel?: () => void }) {
+  const qc = useQueryClient();
+  const [billNo, setBillNo] = useState(ra?.contractorBillNo ?? '');
+  const [notes, setNotes] = useState(ra?.notes ?? '');
+  const [advance, setAdvance] = useState<number | null>(basis.advanceDefaultPaise);
+  const [advanceTouched, setAdvanceTouched] = useState(!!ra);
+  const [deductions, setDeductions] = useState<DeductionValues[]>(() =>
+    (ra?.deductions ?? []).map((d) => ({
+      key: ++dkey,
+      kind: d.kind,
+      reason: d.reason,
+      amountPaise: d.amountPaise,
+    })),
+  );
+  const [tried, setTried] = useState(false);
+  // What the box shows: the suggestion until the user edits it; empty (null) or bad text (NaN) while they type.
+  const advanceValue = advanceTouched ? advance : basis.advanceDefaultPaise;
+  const advanceBad = advanceValue !== null && Number.isNaN(advanceValue);
+  const advancePaise = advanceValue === null || advanceBad ? 0 : advanceValue;
+  const deductionsPaise = deductions.reduce((s, d) => s + (d.amountPaise == null || Number.isNaN(d.amountPaise) ? 0 : d.amountPaise), 0);
+  const amounts = raBillAmounts(
+    basis.lines.map((l) => ({
+      qty: l.thisQty,
+      ratePaise: l.ratePaise,
+      gstBps: l.gstBps,
+    })),
+    {
+      interState: basis.interState,
+      gstRegistered: basis.gstRegistered,
+      retentionBps: basis.retentionBps,
+      tdsBps: basis.tdsBps,
+      advanceRecoveryPaise: advancePaise,
+      deductionsPaise,
+    },
+  ).totals;
+  const dErr = (d: DeductionValues) => ({
+    reason: !d.reason.trim() ? 'Say why' : undefined,
+    amount: !d.amountPaise || d.amountPaise <= 0 ? 'Enter the amount' : undefined,
+  });
+  const advanceErr = advanceBad
+    ? 'Enter an amount in rupees, like 5000 or 5,000.50'
+    : basis.advanceMaxPaise != null && advancePaise > basis.advanceMaxPaise
+      ? `At most ${formatINR(basis.advanceMaxPaise)} is still to be recovered`
+      : undefined;
+  const negative = amounts.netPayablePaise < 0;
+  const invalid = deductions.some((d) => dErr(d).reason || dErr(d).amount) || !!advanceErr || negative;
+  const setD = (key: number, p: Partial<DeductionValues>) => setDeductions((ds) => ds.map((d) => (d.key === key ? { ...d, ...p } : d)));
+
+  const save = useMutation({
+    mutationFn: async (submit: boolean) => {
+      const body = {
+        billDate,
+        contractorBillNo: billNo.trim() || null,
+        ...(advanceTouched ? { advanceRecoveryPaise: advancePaise } : {}),
+        deductions: deductions.map((d) => ({
+          kind: d.kind,
+          reason: d.reason.trim(),
+          amountPaise: d.amountPaise!,
+        })),
+        notes: notes.trim() || null,
+      };
+      const saved = ra
+        ? await api<RaDetail>(`/api/ra-bills/${ra.id}`, {
+            method: 'PATCH',
+            body,
+          })
+        : await api<RaDetail>('/api/ra-bills', {
+            method: 'POST',
+            body: { workOrderId: woId, ...body },
+          });
+      return submit
+        ? api<RaDetail>(`/api/ra-bills/${saved.id}/submit`, {
+            method: 'POST',
+            body: {},
+          })
+        : saved;
+    },
+    onSuccess: async (saved, submit) => {
+      qc.setQueryData(raKey(saved.id), saved);
+      await Promise.all([...CONTRACT_KEYS.map((k) => qc.invalidateQueries({ queryKey: k })), qc.invalidateQueries({ queryKey: woKey(woId) }), qc.invalidateQueries({ queryKey: ['ra-preview'] })]);
+      toast.success(submit ? `RA bill submitted` : ra ? 'Bill saved' : 'RA bill drafted');
+      onSaved(saved);
+    },
+  });
+  const go = (submit: boolean) => {
+    setTried(true);
+    if (invalid) return;
+    save.mutate(submit);
+  };
+
+  return (
+    <form
+      noValidate
+      className="space-y-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        go(false);
+      }}
+    >
+      <Card
+        flush
+        title="Work billed"
+        description={
+          <span className="flex flex-wrap items-center gap-1.5">
+            From {basis.measurements.length} verified {basis.measurements.length === 1 ? 'sheet' : 'sheets'}:
+            {basis.measurements.map((m) => (
+              <Badge key={m.id} tone="blue" size="sm">
+                {m.docNo} · {formatDate(m.mbDate)}
+              </Badge>
+            ))}
+          </span>
+        }
+      >
+        <RaLinesTable lines={basis.lines} grossPaise={amounts.grossPaise} />
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+        <div className="min-w-0 space-y-5">
+          <Card title="Deductions" description="Advance recovered and any other recovery from the contractor, each with its reason.">
+            <div className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Contractor's bill no. (optional)">
+                  <Input value={billNo} maxLength={50} placeholder="As on their bill or invoice" onChange={(e) => setBillNo(e.target.value)} />
+                </Field>
+                {basis.advanceMaxPaise !== null || advancePaise > 0 ? (
+                  <Field
+                    label="Advance recovered"
+                    error={tried ? advanceErr : undefined}
+                    hint={basis.advanceMaxPaise !== null ? `Suggested ${formatINR(basis.advanceDefaultPaise)} · up to ${formatINR(basis.advanceMaxPaise)}` : undefined}
+                  >
+                    <MoneyInput
+                      value={advanceValue}
+                      invalid={tried && !!advanceErr}
+                      onChange={(p) => {
+                        setAdvanceTouched(true);
+                        setAdvance(p);
+                      }}
+                    />
+                  </Field>
+                ) : (
+                  <Field label="Advance recovered" hint="No advance on this order">
+                    <Input value="—" disabled />
+                  </Field>
+                )}
+              </div>
+              {deductions.length > 0 && (
+                <ul className="space-y-3">
+                  {deductions.map((d, n) => {
+                    const e: { reason?: string; amount?: string } = tried ? dErr(d) : {};
+                    return (
+                      <li key={d.key} className="grid gap-2 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200/70 sm:grid-cols-[11rem_minmax(0,1fr)_9rem_2.25rem] sm:items-end">
+                        <Field compact label="Kind">
+                          <Select
+                            value={d.kind}
+                            onChange={(ev) =>
+                              setD(d.key, {
+                                kind: ev.target.value as RaDeductionKind,
+                              })
+                            }
+                          >
+                            {RA_DEDUCTION_KINDS.map((k) => (
+                              <option key={k} value={k}>
+                                {RA_DEDUCTION_LABEL[k]}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                        <Field compact label="Reason" error={e.reason}>
+                          <Input
+                            value={d.reason}
+                            maxLength={300}
+                            aria-invalid={!!e.reason}
+                            placeholder="e.g. 12 bags cement over the norm"
+                            onChange={(ev) => setD(d.key, { reason: ev.target.value })}
+                          />
+                        </Field>
+                        <Field compact label="Amount" error={e.amount}>
+                          <MoneyInput value={d.amountPaise} invalid={!!e.amount} onChange={(p) => setD(d.key, { amountPaise: p })} />
+                        </Field>
+                        <IconButton icon={Trash2} label={`Remove deduction ${n + 1}`} onClick={() => setDeductions((ds) => ds.filter((x) => x.key !== d.key))} />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <Button
+                variant="secondary"
+                icon={Plus}
+                onClick={() =>
+                  setDeductions((ds) => [
+                    ...ds,
+                    {
+                      key: ++dkey,
+                      kind: 'wastage',
+                      reason: '',
+                      amountPaise: null,
+                    },
+                  ])
+                }
+              >
+                Add a deduction
+              </Button>
+            </div>
+          </Card>
+          <Card title="Note (optional)">
+            <Textarea rows={2} aria-label="Note" maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </Card>
+        </div>
+        <div className="min-w-0 space-y-3 lg:sticky lg:top-20">
+          <TotalsPanel label="Bill totals" live className="md:max-w-none" rows={raTotalsRows(amounts, basis)} />
+          {!basis.gstRegistered && <p className="px-1 text-label text-slate-500">The contractor is not GST-registered: no GST on this bill.</p>}
+          {basis.gstRegistered && !basis.itcEligible && <p className="px-1 text-label text-slate-500">GST on this site's work is not claimable (not a turnkey site): it is added to the cost.</p>}
+          {basis.previousGrossPaise > 0 && <p className="px-1 text-label text-slate-500">Billed on earlier RA bills: {formatINR(basis.previousGrossPaise)} gross.</p>}
+          {tried && negative && (
+            <Callout tone="danger" title="Deductions are more than the bill">
+              <p>Reduce the advance or the other deductions.</p>
+            </Callout>
+          )}
+        </div>
+      </div>
+
+      <ErrorBanner error={save.error} />
+      <StickyBar>
+        <div className="flex items-center gap-2 sm:gap-3">
+          <p className="mr-auto hidden text-sm whitespace-nowrap text-slate-500 sm:block">
+            Net payable <span className="font-semibold text-slate-900 tabular-nums">{formatINR(amounts.netPayablePaise)}</span>
+          </p>
+          {onCancel && (
+            <Button variant="ghost" className="hidden sm:inline-flex" disabled={save.isPending} onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <span className="flex-1 sm:hidden" />
+          <Button type="submit" variant="secondary" icon={Calculator} disabled={save.isPending} loading={save.isPending && save.variables === false}>
+            {ra ? 'Save' : 'Save draft'}
+          </Button>
+          <Button icon={Send} disabled={save.isPending} loading={save.isPending && save.variables === true} onClick={() => go(true)}>
+            {ra ? 'Save and submit' : 'Submit'}
+          </Button>
+        </div>
+      </StickyBar>
+    </form>
+  );
+}

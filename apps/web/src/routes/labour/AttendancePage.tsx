@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
-import { CalendarDays, CheckCheck, ChevronLeft, ChevronRight, HardHat, Lock, MapPinOff, Minus, Plus, Users } from 'lucide-react';
+import { CalendarDays, CheckCheck, ChevronLeft, ChevronRight, HardHat, ListChecks, Lock, MapPinOff, Minus, Plus, Users } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Avatar, Button, Callout, Card, cn, EmptyState, IconButton, Input, Select, Skeleton, StickyBar, formatDate } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
@@ -13,6 +13,8 @@ import type { Party } from '../masters/types';
 import { LabourTabs } from './LabourTabs';
 import { PageHeader } from '../../components/ui/PageHeader';
 import type { AttendanceGrid, MarkResult } from './types';
+import { GroupPhoto } from '../site/GroupPhoto';
+import { tasksKey, type ProjectTask } from '../site/types';
 
 const LAST_PROJECT_KEY = 'aghora.attendance.project';
 const MAX_OT = 12;
@@ -22,6 +24,8 @@ const GPS_TIMEOUT_MS = 5000;
 interface RowState {
   status: AttendanceStatus;
   ot: number;
+  /** The site task the day is booked to. */
+  taskId: string | null;
 }
 
 const STATUS_BUTTONS: { status: AttendanceStatus; word: string; label: string; on: string }[] = [
@@ -83,6 +87,14 @@ export function AttendancePage() {
     enabled: !!projectId,
   });
 
+  const tasks = useQuery({
+    queryKey: tasksKey(projectId),
+    queryFn: () => api<ProjectTask[]>(`/api/projects/${projectId}/tasks`),
+    enabled: !!projectId,
+  });
+  const activeTasks = (tasks.data ?? []).filter((t) => t.active);
+  const taskName = new Map((tasks.data ?? []).map((t) => [t.id, t.name]));
+
   const saved = useMemo(() => new Map((grid.data?.labourers ?? []).map((l) => [l.partyId, l.days[date]])), [grid.data, date]);
   const active = (labourers.data ?? []).filter((p) => p.active);
   // A labourer who is already marked here stays listed even if made inactive since.
@@ -101,18 +113,27 @@ export function AttendancePage() {
   const stateOf = (id: string): RowState | undefined => {
     if (edits[id]) return edits[id];
     const s = saved.get(id);
-    return s ? { status: s.status, ot: Number(s.otHours) } : undefined;
+    return s ? { status: s.status, ot: Number(s.otHours), taskId: s.taskId ?? null } : undefined;
   };
   const isLocked = (id: string) => saved.get(id)?.locked === true;
   const unlocked = rows.filter((r) => !isLocked(r.id));
 
   const edit = (id: string, next: RowState) => {
     setResult(null);
-    setEdits((e) => ({ ...e, [id]: next.status === 'A' ? { status: 'A', ot: 0 } : next }));
+    setEdits((e) => ({ ...e, [id]: next.status === 'A' ? { status: 'A', ot: 0, taskId: null } : next }));
   };
   const markAll = () => {
     setResult(null);
-    setEdits((e) => ({ ...e, ...Object.fromEntries(unlocked.map((r) => [r.id, { status: 'P' as const, ot: stateOf(r.id)?.ot ?? 0 }])) }));
+    setEdits((e) => ({ ...e, ...Object.fromEntries(unlocked.map((r) => [r.id, { status: 'P' as const, ot: stateOf(r.id)?.ot ?? 0, taskId: stateOf(r.id)?.taskId ?? null }])) }));
+  };
+  /** Books every present or half-day labourer (not locked) to one task. */
+  const bookAll = (taskId: string | null) => {
+    setResult(null);
+    const marked = unlocked.filter((r) => {
+      const s = stateOf(r.id);
+      return s && s.status !== 'A';
+    });
+    setEdits((e) => ({ ...e, ...Object.fromEntries(marked.map((r) => [r.id, { ...stateOf(r.id)!, taskId }])) }));
   };
 
   /** Asks before throwing away unsaved marks. */
@@ -135,7 +156,7 @@ export function AttendancePage() {
     mutationFn: async () => {
       const entries = unlocked
         .filter((r) => edits[r.id])
-        .map((r) => ({ partyId: r.id, status: edits[r.id]!.status, otHours: edits[r.id]!.ot.toFixed(1) }));
+        .map((r) => ({ partyId: r.id, status: edits[r.id]!.status, otHours: edits[r.id]!.ot.toFixed(1), taskId: edits[r.id]!.taskId }));
       const pos = await currentPosition();
       return api<MarkResult>(`/api/projects/${projectId}/attendance/${date}`, { method: 'PUT', body: { entries, ...pos } });
     },
@@ -211,9 +232,29 @@ export function AttendancePage() {
               {markedCount} of {rows.length} marked
             </p>
             {canMark && (
-              <Button variant="secondary" icon={CheckCheck} className="w-full sm:w-auto" disabled={unlocked.length === 0 || grid.isPending} onClick={markAll}>
-                Mark all present
-              </Button>
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+                {activeTasks.length > 0 && (
+                  <Select
+                    aria-label="Book everyone marked to a task"
+                    wrapperClassName="sm:w-60"
+                    className="min-h-11 md:min-h-10"
+                    value=""
+                    disabled={grid.isPending || count('P') + count('H') === 0}
+                    onChange={(e) => e.target.value && bookAll(e.target.value === '-' ? null : e.target.value)}
+                  >
+                    <option value="">Book everyone marked to…</option>
+                    {activeTasks.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                    <option value="-">No task</option>
+                  </Select>
+                )}
+                <Button variant="secondary" icon={CheckCheck} className="w-full sm:w-auto" disabled={unlocked.length === 0 || grid.isPending} onClick={markAll}>
+                  Mark all present
+                </Button>
+              </div>
             )}
           </div>
 
@@ -277,7 +318,7 @@ export function AttendancePage() {
                         {!canMark ? (
                           <p className="pl-[3.25rem] text-sm text-slate-700 md:pl-0">
                             <span aria-label={`${r.name} attendance`} className={cn('font-medium', !s && 'text-slate-400')}>
-                              {s ? `${STATUS_BUTTONS.find((b) => b.status === s.status)!.word}${s.ot > 0 ? `, OT ${s.ot.toFixed(1)} h` : ''}` : 'Not marked'}
+                              {s ? `${STATUS_BUTTONS.find((b) => b.status === s.status)!.word}${s.ot > 0 ? `, OT ${s.ot.toFixed(1)} h` : ''}${s.taskId ? ` · ${taskName.get(s.taskId) ?? 'task'}` : ''}` : 'Not marked'}
                             </span>
                           </p>
                         ) : (
@@ -290,7 +331,7 @@ export function AttendancePage() {
                                   aria-label={`${r.name} ${b.word}`}
                                   aria-pressed={s?.status === b.status}
                                   disabled={locked || grid.isPending}
-                                  onClick={() => edit(r.id, { status: b.status, ot: s?.ot ?? 0 })}
+                                  onClick={() => edit(r.id, { status: b.status, ot: s?.ot ?? 0, taskId: s?.taskId ?? null })}
                                   className={cn(
                                     'flex h-12 min-w-14 flex-col items-center justify-center rounded-lg ring-1 ring-inset transition-colors disabled:opacity-50 md:h-11 md:w-16',
                                     s?.status === b.status ? b.on : STATUS_OFF,
@@ -310,7 +351,7 @@ export function AttendancePage() {
                                 type="button"
                                 aria-label={`${r.name} less overtime`}
                                 disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot <= 0}
-                                onClick={() => edit(r.id, { status: s!.status, ot: Math.max(0, s!.ot - OT_STEP) })}
+                                onClick={() => edit(r.id, { ...s!, ot: Math.max(0, s!.ot - OT_STEP) })}
                                 className="flex size-12 items-center justify-center rounded-l-lg text-slate-600 hover:bg-slate-50 disabled:text-slate-300 md:size-11"
                               >
                                 <Minus className="size-4" aria-hidden="true" />
@@ -325,13 +366,32 @@ export function AttendancePage() {
                                 type="button"
                                 aria-label={`${r.name} more overtime`}
                                 disabled={locked || grid.isPending || !s || s.status === 'A' || s.ot >= MAX_OT}
-                                onClick={() => edit(r.id, { status: s!.status, ot: Math.min(MAX_OT, s!.ot + OT_STEP) })}
+                                onClick={() => edit(r.id, { ...s!, ot: Math.min(MAX_OT, s!.ot + OT_STEP) })}
                                 className="flex size-12 items-center justify-center rounded-r-lg text-slate-600 hover:bg-slate-50 disabled:text-slate-300 md:size-11"
                               >
                                 <Plus className="size-4" aria-hidden="true" />
                               </button>
                             </div>
                           </div>
+                        )}
+                        {canMark && activeTasks.length > 0 && s && s.status !== 'A' && (
+                          <Select
+                            aria-label={`${r.name} task`}
+                            wrapperClassName="md:w-52 md:shrink-0"
+                            className={cn('min-h-11 md:min-h-10', !s.taskId && 'text-slate-500')}
+                            disabled={locked || grid.isPending}
+                            value={s.taskId ?? ''}
+                            onChange={(e) => edit(r.id, { ...s, taskId: e.target.value || null })}
+                          >
+                            <option value="">No task</option>
+                            {(tasks.data ?? [])
+                              .filter((t) => t.active || t.id === s.taskId)
+                              .map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name}
+                                </option>
+                              ))}
+                          </Select>
                         )}
                       </li>
                     );
@@ -340,6 +400,13 @@ export function AttendancePage() {
               )}
             </Card>
           )}
+
+          {activeTasks.length === 0 && tasks.data && canMark && rows.length > 0 && (
+            <p className="flex items-center gap-1.5 px-1 text-label text-slate-500">
+              <ListChecks className="size-3.5" aria-hidden="true" /> Add the site's tasks under Labour → Tasks to book each day's work to them.
+            </p>
+          )}
+          <GroupPhoto projectId={projectId} date={date} canMark={canMark} />
 
           {result && (
             <Callout tone="success" role="status" title={`Attendance saved for ${formatDate(result.date)}.`}>

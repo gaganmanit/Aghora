@@ -285,9 +285,11 @@ export async function getWorkOrder(db: DbOrTx, id: string) {
       mbDate: measurementBooks.mbDate,
       status: measurementBooks.status,
       raBillId: measurementBooks.raBillId,
+      raBillNo: raBills.docNo,
       lineCount: sql<number>`(select count(*)::int from ${measurementLines} ml where ml.mb_id = "measurement_books"."id")`,
     })
     .from(measurementBooks)
+    .leftJoin(raBills, eq(raBills.id, measurementBooks.raBillId))
     .where(and(eq(measurementBooks.workOrderId, id), ne(measurementBooks.status, 'cancelled')))
     .orderBy(desc(measurementBooks.mbDate), desc(measurementBooks.createdAt));
   const bills = await db
