@@ -1,0 +1,247 @@
+import { z } from "zod";
+import { dateSchema } from "./accounting";
+import { milliToQty, positiveQtySchema, qtyToMilli } from "./procurement";
+
+/**
+ * Site execution (M10 + M9 depth): daily progress reports (DPR) with contractor manpower, work
+ * done, material use and hindrances; the contractor daily alignment against material norms;
+ * project tasks that attendance is tagged to; and the attendance day record (group photo).
+ */
+
+export const DPR_PREFIX = "DPR";
+
+export const WEATHER = ["clear", "hot", "cloudy", "light_rain", "heavy_rain", "cold", "windy"] as const;
+export type Weather = (typeof WEATHER)[number];
+export const WEATHER_LABEL: Record<Weather, string> = {
+  clear: "Clear",
+  hot: "Hot",
+  cloudy: "Cloudy",
+  light_rain: "Light rain",
+  heavy_rain: "Heavy rain",
+  cold: "Cold",
+  windy: "Windy / dust",
+};
+
+export const HINDRANCE_CATEGORIES = ["material", "labour", "weather", "drawing", "client", "equipment", "payment", "other"] as const;
+export type HindranceCategory = (typeof HINDRANCE_CATEGORIES)[number];
+export const HINDRANCE_LABEL: Record<HindranceCategory, string> = {
+  material: "Material shortage",
+  labour: "Labour shortage",
+  weather: "Weather",
+  drawing: "Drawing / design pending",
+  client: "Client decision",
+  equipment: "Equipment breakdown",
+  payment: "Payment / funds",
+  other: "Other",
+};
+
+/** Alignment of a contractor's day: material used against the norm for the work reported. */
+export const ALIGNMENT_FLAGS = ["ok", "over", "under", "no_issue"] as const;
+export type AlignmentFlag = (typeof ALIGNMENT_FLAGS)[number];
+
+const uuid = z.string().uuid();
+const text = (max: number) => z.string().trim().min(1).max(max);
+
+// --- project tasks (attendance tagging) -------------------------------------------------------------
+
+export const taskCreateSchema = z
+  .object({
+    /** E.g. "Block A 2nd floor slab shuttering". */
+    name: text(150),
+    code: z.preprocess((v) => (typeof v === "string" ? v.trim().toUpperCase() : v), z.string().regex(/^[A-Z0-9][A-Z0-9-]{0,19}$/, "Code: letters, digits and dashes, up to 20")).nullish(),
+    active: z.boolean().optional(),
+  })
+  .strict();
+export type TaskCreate = z.infer<typeof taskCreateSchema>;
+export const taskPatchSchema = z
+  .object({ name: text(150), code: taskCreateSchema.shape.code, active: z.boolean() })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type TaskPatch = z.infer<typeof taskPatchSchema>;
+
+/** Body of POST /api/projects/:id/attendance/:date/day: the day's record (for the group photo) with the phone's position. */
+export const attendanceDaySchema = z
+  .object({
+    lat: z.number().min(-90).max(90).nullish(),
+    lng: z.number().min(-180).max(180).nullish(),
+    note: text(300).nullish(),
+  })
+  .strict()
+  .refine((d) => (d.lat == null) === (d.lng == null), { path: ["lat"], message: "Give latitude and longitude together" });
+export type AttendanceDay = z.infer<typeof attendanceDaySchema>;
+
+// --- DPR ------------------------------------------------------------------------------------------
+
+export const dprManpowerSchema = z
+  .object({
+    /** Contractor whose people these are. Direct labour comes from attendance, not here. */
+    contractorId: uuid,
+    trade: text(80),
+    headcount: z.number().int().min(1).max(2000),
+    note: text(200).nullish(),
+  })
+  .strict();
+
+export const dprWorkSchema = z
+  .object({
+    activity: text(200),
+    location: text(150).nullish(),
+    qty: positiveQtySchema.nullish(),
+    uom: text(20).nullish(),
+    /** Completion of the activity so far, 0-100. */
+    pctComplete: z.number().int().min(0).max(100).nullish(),
+    /** The work-order scope line this progress is against (its contractor then follows). */
+    woItemId: uuid.nullish(),
+    contractorId: uuid.nullish(),
+    /** Material norm to check the day's issues against. */
+    normId: uuid.nullish(),
+  })
+  .strict()
+  .superRefine((w, ctx) => {
+    if ((w.qty == null) !== (w.uom == null)) ctx.addIssue({ code: "custom", path: ["uom"], message: "Give quantity and unit together" });
+    if (w.normId && w.qty == null) ctx.addIssue({ code: "custom", path: ["qty"], message: "A norm check needs the quantity done" });
+  });
+export type DprWork = z.infer<typeof dprWorkSchema>;
+
+/** Material issued today, allocated to a contractor (or to direct work when none). */
+export const dprMaterialSchema = z
+  .object({
+    itemId: uuid,
+    qty: positiveQtySchema,
+    contractorId: uuid.nullish(),
+    note: text(200).nullish(),
+  })
+  .strict();
+
+export const dprHindranceSchema = z
+  .object({
+    category: z.enum(HINDRANCE_CATEGORIES),
+    description: text(500),
+    /** Hours of work lost, if known. */
+    hoursLost: z.number().min(0).max(24).nullish(),
+  })
+  .strict();
+
+const dprFields = {
+  projectId: uuid,
+  reportDate: dateSchema,
+  weather: z.enum(WEATHER),
+  weatherNote: text(200).nullish(),
+  manpower: z.array(dprManpowerSchema).max(100).default([]),
+  /** Machinery and tools on site today (free text in pass 1). */
+  machinery: text(1000).nullish(),
+  work: z.array(dprWorkSchema).max(100).default([]),
+  materials: z.array(dprMaterialSchema).max(200).default([]),
+  hindrances: z.array(dprHindranceSchema).max(50).default([]),
+  notes: text(2000).nullish(),
+};
+
+export const dprCreateSchema = z.object(dprFields).strict();
+export type DprCreate = z.infer<typeof dprCreateSchema>;
+export const dprPatchSchema = z
+  .object(dprFields)
+  .omit({ projectId: true, reportDate: true })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type DprPatch = z.infer<typeof dprPatchSchema>;
+
+export const hindranceResolveSchema = z.object({ note: text(300).nullish() }).strict();
+
+// --- contractor daily alignment -------------------------------------------------------------------
+
+export interface AlignmentNorm {
+  id: string;
+  name: string;
+  activityUom: string;
+  itemId: string;
+  qtyPerUnit: string;
+  tolerancePct: number;
+}
+
+export interface AlignmentRow {
+  /** Null: direct (departmental) work. */
+  contractorId: string | null;
+  itemId: string;
+  /** Norms that contributed (comma-free list of ids). */
+  normIds: string[];
+  /** Work done in the norms' unit (summed over the contractor's rows with norms on this item). */
+  workQty: string;
+  /** Work × norm, summed. */
+  expectedQty: string;
+  /** Issued to the contractor today. */
+  actualQty: string;
+  /** (actual − expected) / expected, in basis points; null when nothing was expected. */
+  varianceBps: number | null;
+  /** Largest tolerance of the norms involved, in basis points. */
+  toleranceBps: number;
+  flag: AlignmentFlag;
+}
+
+/**
+ * A day's contractor alignment: for each contractor and material, the quantity the work
+ * reported should have used (work qty × norm per unit) against the quantity issued to them.
+ * Over the tolerance is `over` (pilferage or wastage), under it `under` (short use or
+ * unreported issue); material expected but none issued is `no_issue`. Issues with no normed
+ * work behind them carry no expectation (variance null, flag ok) and are listed for the
+ * reviewer to see. Exact decimal maths (thousandths).
+ */
+export function alignDay(
+  work: ReadonlyArray<{ contractorId: string | null; qty: string | null; normId: string | null }>,
+  materials: ReadonlyArray<{ contractorId: string | null; itemId: string; qty: string }>,
+  norms: ReadonlyMap<string, AlignmentNorm>,
+): AlignmentRow[] {
+  type Acc = { contractorId: string | null; itemId: string; normIds: Set<string>; work: bigint; expected: bigint; actual: bigint; tolBps: number };
+  const acc = new Map<string, Acc>();
+  const get = (contractorId: string | null, itemId: string) => {
+    const key = `${contractorId ?? "-"}|${itemId}`;
+    let a = acc.get(key);
+    if (!a) {
+      a = { contractorId, itemId, normIds: new Set(), work: 0n, expected: 0n, actual: 0n, tolBps: 0 };
+      acc.set(key, a);
+    }
+    return a;
+  };
+  for (const w of work) {
+    if (!w.normId || !w.qty) continue;
+    const n = norms.get(w.normId);
+    if (!n) continue;
+    const a = get(w.contractorId, n.itemId);
+    a.normIds.add(n.id);
+    const q = qtyToMilli(w.qty);
+    a.work += q;
+    // thousandths × thousandths / 1000, half up
+    a.expected += (2n * q * qtyToMilli(n.qtyPerUnit) + 1000n) / 2000n;
+    a.tolBps = Math.max(a.tolBps, Math.round(n.tolerancePct * 100));
+  }
+  for (const m of materials) get(m.contractorId, m.itemId).actual += qtyToMilli(m.qty);
+
+  return [...acc.values()].map((a) => {
+    let varianceBps: number | null = null;
+    let flag: AlignmentFlag = "ok";
+    if (a.expected > 0n) {
+      const diff = a.actual - a.expected;
+      const abs = diff < 0n ? -diff : diff;
+      const v = Number((2n * abs * 10000n + a.expected) / (2n * a.expected));
+      varianceBps = diff < 0n ? -v : v;
+      if (a.actual === 0n) flag = "no_issue";
+      else if (varianceBps > a.tolBps) flag = "over";
+      else if (varianceBps < -a.tolBps) flag = "under";
+    } else if (a.actual > 0n) {
+      flag = a.normIds.size === 0 ? "ok" : "over";
+    }
+    return {
+      contractorId: a.contractorId,
+      itemId: a.itemId,
+      normIds: [...a.normIds],
+      workQty: milliToQty(a.work),
+      expectedQty: milliToQty(a.expected),
+      actualQty: milliToQty(a.actual),
+      varianceBps,
+      toleranceBps: a.tolBps,
+      flag,
+    };
+  });
+}
+

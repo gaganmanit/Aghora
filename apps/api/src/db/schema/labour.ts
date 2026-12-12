@@ -18,6 +18,7 @@ import { journalEntries } from './accounting.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
+import { projectTasks } from './site.js';
 
 export const ATTENDANCE_STATUSES = ['P', 'H', 'A'] as const;
 
@@ -121,8 +122,11 @@ export const attendance = pgTable(
       .references(() => users.id),
     markedAt: timestamp('marked_at', { withTimezone: true }).notNull().defaultNow(),
     wageSheetId: uuid('wage_sheet_id').references(() => wageSheets.id),
+    /** The project task / BOQ activity the day's work was on (labour cost by task). */
+    taskId: uuid('task_id').references(() => projectTasks.id),
   },
   (t) => [
+    index('attendance_task_idx').on(t.taskId),
     unique('attendance_party_date_unique').on(t.partyId, t.date),
     check('attendance_status_check', sql`${t.status} in ('P', 'H', 'A')`),
     check('attendance_ot_check', sql`${t.otHours} >= 0 and (${t.status} <> 'A' or ${t.otHours} = 0)`),
