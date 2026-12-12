@@ -60,17 +60,17 @@ const cancelBody = z.object({ reason: z.string().trim().min(1, 'Give a reason').
 const notOpen = () => new DomainError('PO_NOT_OPEN', 409, 'Goods can be received only against an issued order that is still open');
 
 /** The order a GRN is against: issued (posted) and still awaiting delivery. */
-async function openOrder(db: DbOrTx, poId: string, lock = false) {
+async function openOrder(db: DbOrTx, poId: string, lock: false | 'share' | 'update' = false) {
   const q = db.select().from(purchaseOrders).where(eq(purchaseOrders.id, poId));
-  const [po] = lock ? await q.for('update') : await q;
+  const [po] = lock ? await q.for(lock) : await q;
   if (!po) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown purchase order');
   if (po.status !== 'posted' || (po.receiptStatus !== 'open' && po.receiptStatus !== 'partial')) throw notOpen();
   return po;
 }
 
 /** Checks the lines against the order: each a line of it, once; dated on or after the order. */
-async function checkGrn(db: DbOrTx, input: GrnCreate, user: AuthUser) {
-  const po = await openOrder(db, input.purchaseOrderId);
+async function checkGrn(db: DbOrTx, input: GrnCreate, user: AuthUser, lockOrder: false | 'share' = false) {
+  const po = await openOrder(db, input.purchaseOrderId, lockOrder);
   assertProjectAccess(user, po.projectId);
   if (input.grnDate < po.poDate) throw new DomainError('BAD_DATE', 422, 'A delivery cannot be dated before its order');
   const poLines = await db.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po.id));
@@ -206,7 +206,8 @@ export async function listGrns(db: DbOrTx, f: { status?: 'draft' | 'posted'; pro
 }
 
 export async function createGrn(tx: Tx, input: GrnCreate, user: AuthUser, audit: AuditInfo = {}) {
-  const { po, byId } = await checkGrn(tx, input, user);
+  // Reserve the right to link a new draft before cancellation checks for deliveries.
+  const { po, byId } = await checkGrn(tx, input, user, 'share');
   const [row] = await tx
     .insert(grns)
     .values({
@@ -241,6 +242,8 @@ export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthU
     lines: before.lines.map((l) => ({ poLineId: l.poLineId, receivedQty: l.receivedQty, rejectedQty: l.rejectedQty, rejectReason: l.rejectReason })),
     ...patch,
   });
+  // Existing drafts already block cancellation. Do not take an order lock while
+  // holding the delivery row: submission locks the order before the delivery.
   const { byId } = await checkGrn(tx, merged, user);
   await tx
     .update(grns)
@@ -269,7 +272,7 @@ export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: Audit
   if (!g) throw docNotFound();
   assertProjectAccess(user, g.projectId);
   if (g.status !== 'draft') throw new DomainError('INVALID_TRANSITION', 409, `This delivery is already ${g.status === 'posted' ? 'posted' : 'discarded'}`);
-  const po = await openOrder(tx, g.purchaseOrderId, true);
+  const po = await openOrder(tx, g.purchaseOrderId, 'update');
   const tolerance = await getSetting<number>(tx, 'grn.over_receipt_tolerance_pct');
   const lines = await tx.select().from(grnLines).where(eq(grnLines.grnId, id)).orderBy(asc(grnLines.lineNo));
   const poLines = await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po.id)).for('update');

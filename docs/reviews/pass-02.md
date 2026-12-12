@@ -19,7 +19,8 @@
 | `130144c` | Supplier visits, purchasing permissions and migration 0027. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49011589686) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49011594444) checks passed. |
 | `b18a5fb` | Competing purchases from an open indent. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49013506858) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49013512441) checks passed. |
 | `ce7d07f` | Supplier rates on the purchase order date. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49014625660) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49014629651) checks passed. |
-| Split supplier bills and receipt matching | Migrations 0025 to 0027 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `77c6e00` | Split supplier bills and receipt matching. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49015796601) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49015800984) checks passed. |
+| Office cancellation during delivery or billing | Migrations 0025 to 0027 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -223,7 +224,21 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Across releases.** The [browser test](../../e2e/bill-quantity-review.spec.ts) checks the three totals at 320, 390 and 1,440 pixels, discards a mismatched draft and checks the earlier bill again. For 100 accepted with 60 already billed, the available quantity returns to 40. The earlier `ce7d07f` tab can read the bill through the updated API. Refreshing displays the corrected comparison and the same draft can be discarded. No production data repair was attempted.
 
-**Verification.** All 1,220 tests passed across shared (187), API (662) and web (371). Chromium passed 35 scenarios, WebKit passed 12 and the earlier-release transition passed. Typechecks, strict compilation of four browser specifications, both production builds, ShellCheck and retained asset checks passed. All 651 non-document files matched the verification copy. Independent review covered the cumulative calculation, approval controls and presentation. Races between a bill and purchase order cancellation still need a separate check.
+**Verification.** All 1,220 tests passed across shared (187), API (662) and web (371). Chromium passed 35 scenarios, WebKit passed 12 and the earlier-release transition passed. Typechecks, strict compilation of four browser specifications, both production builds, ShellCheck and retained asset checks passed. All 651 non-document files matched the verification copy. Independent review covered the cumulative calculation, approval controls and presentation. The [cancellation checks](#office-cancellation-during-delivery-or-billing) below cover concurrent changes.
+
+## Office cancellation during delivery or billing
+
+**Reproduction.** The office cancelled an order after a site delivery or supplier bill had read it. Both forms could still create linked drafts after the cancellation committed. Neither could then submit. The reverse sequence already protected the draft. [Research and intended behaviour](../research/erp-crm/pass-02.md#office-cancellation-during-delivery-or-billing).
+
+**Transaction checks.** New deliveries, linked bill creation, changes to the linked order and submission of linked bills now hold a shared lock on the order until the transaction finishes. Two independent bills can proceed together. [Seven regressions](../../apps/api/src/procurement/orderCancellation.test.ts) check each ordering, rollback of a failed link, recovery of an older bill and a concurrent delivery edit. The edit keeps its existing lock order to avoid a deadlock with submission.
+
+**At the gate.** The [phone](pass-02/cancelled-order-390.png) and [desktop](pass-02/cancelled-order-1440.png) views keep the selected order, 25.125 bags, challan, note and photograph in the open form after an office cancellation. The server rejected the save with `PO_NOT_OPEN`. A further check read the order without creating a delivery, uploading a file or receiving any stock. The form only permits a new write after a successful check shows an eligible order. The [browser test](../../e2e/delivery-order-recovery.spec.ts) and [form tests](../../apps/web/src/routes/purchase/GrnOrderRecovery.test.tsx) cover interruptions, closed orders and failed reads.
+
+**Independent review.** A successful receipt could complete the order while the response was lost. Checking the order alone left the operator unable to identify the recorded delivery. The form now checks the saved receipt by ID, order, header and line quantities. Tests cover rounded display padding, lower-case vehicle entry and a draft that posts between lookup and retry. The browser deliberately lost the response after receiving 100 bags, then failed the first lookup. [Check delivery again](pass-02/delivery-check-390.png) found one posted receipt and one photograph with no second write. A confirmed draft still requires the operator to retry. If creation itself returns no ID, this check cannot identify the draft. Unsaved photographs are held only while the form stays open.
+
+**Across releases.** A tab running `77c6e00` retained 12.375 bags after a rejected save. Switching that tab to the new build displayed the cancelled order without a delivery action. No live records were used.
+
+**Verification.** All 1,247 tests passed across shared (187), API (669) and web (391). Chromium passed 37 scenarios, WebKit passed 14 and the previous-release transition passed. Both builds, typechecks, strict compilation of five browser specifications, ShellCheck and retained asset tests passed. All 654 non-document files matched the isolated copy.
 
 ## Module checklist
 
@@ -235,7 +250,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and recovery of both turnkey and unit bookings, concurrent holds and cancellation history | Include refresh and active booking review in release checks |
 | 3 · JV land | Parcel and scheduler, payment recovery, checklist and closure races, separate approvals, reversals and linked ledgers | Recheck legacy drafts and open tabs on release |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
-| 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments | Check draft edits and cancellation during linked bill creation |
+| 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments, cancellation during linked saves and recovery after a lost receipt | Check edits to a saved order in two tabs and recovery when the creation response itself is lost |
 | 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent item codes, duplicate mappings, date-aware rate selection and issue checks | Verify prior-period pricing requirements before adding rate history |
 | 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |

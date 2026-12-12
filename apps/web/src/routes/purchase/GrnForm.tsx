@@ -1,10 +1,11 @@
+import { qtyToMilli } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, CheckCheck, Minus, PackageCheck, Plus, Trash2, TriangleAlert } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Card, cn, EmptyState, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
+import { Button, Callout, Card, cn, EmptyState, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { cleanQty, pctOf, ProgressBar } from './parts';
 import { refreshProcurement } from './refresh';
@@ -20,6 +21,39 @@ interface LineState {
   showReject: boolean;
 }
 
+interface DeliveryIntent {
+  grnDate: string;
+  challanNo: string | null;
+  vehicleNo: string | null;
+  notes: string | null;
+  lines: Array<{ poLineId: string; receivedQty: string; rejectedQty: string; rejectReason: string | null }>;
+}
+interface DeliveryRecovery {
+  id: string;
+  expected: DeliveryIntent;
+  outcome: 'checking' | 'unknown' | 'draft';
+}
+
+// A readback must describe the submitted delivery, rather than merely a posted document.
+function matchesDelivery(saved: GrnDetail, id: string, poId: string, expected: DeliveryIntent): boolean {
+  if (saved.id !== id || saved.purchaseOrderId !== poId || saved.grnDate !== expected.grnDate ||
+    saved.challanNo !== expected.challanNo || saved.vehicleNo !== expected.vehicleNo || saved.notes !== expected.notes ||
+    !Array.isArray(saved.lines) || saved.lines.length !== expected.lines.length) return false;
+  const actual = new Map(saved.lines.map(line => [line.poLineId, line]));
+  if (actual.size !== expected.lines.length) return false;
+  try {
+    return expected.lines.every(line => {
+      const found = actual.get(line.poLineId);
+      return !!found && qtyToMilli(found.receivedQty) === qtyToMilli(line.receivedQty) &&
+        qtyToMilli(found.rejectedQty) === qtyToMilli(line.rejectedQty) && found.rejectReason === line.rejectReason;
+    });
+  } catch { return false; }
+}
+
+const knownClosed = (po: Pick<PoDetail, 'status' | 'receiptStatus'>) =>
+  (po.status != null && po.status !== 'posted') || (po.receiptStatus != null && !['open', 'partial'].includes(po.receiptStatus));
+const definitelyOpen = (po: PoDetail) => po.status === 'posted' && ['open', 'partial'].includes(po.receiptStatus);
+
 const due = (l: PoLine) => Math.max(0, Number(l.qty) - Number(l.receivedQty));
 
 /**
@@ -31,11 +65,16 @@ export function GrnForm({ poId: initialPoId, onDone }: { poId?: string; onDone: 
   const orders = useQuery({ queryKey: [...PO_LISTS_KEY, { open: true }], queryFn: () => api<PoSummary[]>('/api/purchase-orders?status=posted') });
   const [poId, setPoId] = useState(initialPoId ?? '');
   const po = useQuery({ queryKey: poKey(poId), queryFn: () => api<PoDetail>(`/api/purchase-orders/${poId}`), enabled: !!poId });
-  const open = (orders.data ?? []).filter((p) => p.receiptStatus === 'open' || p.receiptStatus === 'partial');
+  const [openedOrder, setOpenedOrder] = useState<PoDetail | null>(null);
+  const opened = openedOrder?.id === poId ? openedOrder : null;
+  useEffect(() => { if (!opened && po.data?.id === poId) setOpenedOrder(po.data); }, [opened, po.data, poId]);
+  const open = (orders.data ?? []).filter(p => !knownClosed(p) && ['open', 'partial'].includes(p.receiptStatus));
+  const selected = po.data?.id === poId ? po.data : opened;
+  const choices = selected && !open.some(order => order.id === poId) ? [...open, selected] : open;
 
-  if (orders.error) return <ErrorBanner error={orders.error} />;
-  if (!orders.data) return <LoadingState />;
-  if (open.length === 0 && !initialPoId)
+  if (orders.error && !orders.data && !opened) return <ErrorBanner error={orders.error} />;
+  if (!orders.data && !opened) return <LoadingState />;
+  if (open.length === 0 && !poId)
     return (
       <Card>
         <EmptyState icon={PackageCheck} title="No orders waiting for delivery" description="A delivery is recorded against an issued purchase order. Ask the office to issue one." />
@@ -43,11 +82,15 @@ export function GrnForm({ poId: initialPoId, onDone }: { poId?: string; onDone: 
     );
   return (
     <div className="space-y-5">
+      {orders.error && orders.data && <Callout tone="warning" title="Could not refresh the order list"
+        action={<Button variant="secondary" loading={orders.isFetching} onClick={() => void orders.refetch()}>Check order list again</Button>}>
+        Your selected order and delivery entries are kept.
+      </Callout>}
       <Card title="Which order?" description="The purchase order this material came against.">
         <Field label="Purchase order">
           <Select value={poId} onChange={(e) => setPoId(e.target.value)}>
             <option value="">Choose the order</option>
-            {open.map((p) => (
+            {choices.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.docNo} · {p.vendorName} · {p.projectCode}
               </option>
@@ -55,14 +98,14 @@ export function GrnForm({ poId: initialPoId, onDone }: { poId?: string; onDone: 
           </Select>
         </Field>
       </Card>
-      {po.error && <ErrorBanner error={po.error} />}
-      {poId && !po.data && !po.error && <LoadingState />}
-      {po.data && <Lines key={po.data.id} po={po.data} onDone={onDone} />}
+      {po.error && !opened && <ErrorBanner error={po.error} />}
+      {poId && !opened && !po.error && <LoadingState />}
+      {opened && <Lines key={opened.id} po={opened} current={po.data} readError={po.error} onDone={onDone} />}
     </div>
   );
 }
 
-function Lines({ po, onDone }: { po: PoDetail; onDone: (g: GrnDetail) => void }) {
+function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoDetail; readError: unknown; onDone: (g: GrnDetail) => void }) {
   const qc = useQueryClient();
   const photoId = useId();
   const [grnDate, setGrnDate] = useState(todayIst());
@@ -77,6 +120,35 @@ function Lines({ po, onDone }: { po: PoDetail; onDone: (g: GrnDetail) => void })
   // A draft that was saved but failed to post: retries update it instead of making another.
   const [draft, setDraft] = useState<{ id: string; uploaded: number } | null>(null);
   const previews = usePreviews(photos);
+  const [requiresCheck, setRequiresCheck] = useState(false);
+  const recovery = useRef<HTMLDivElement>(null);
+  const [deliveryRecovery, setDeliveryRecovery] = useState<DeliveryRecovery | null>(null);
+  const deliveryRecoveryRegion = useRef<HTMLDivElement>(null);
+  const deliveryUnconfirmed = !!deliveryRecovery && deliveryRecovery.outcome !== 'draft';
+  useEffect(() => {
+    if (deliveryRecovery?.outcome !== 'unknown') return;
+    deliveryRecoveryRegion.current?.focus({ preventScroll: true });
+    deliveryRecoveryRegion.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [deliveryRecovery?.outcome]);
+  const closed = !!current && knownClosed(current);
+  useEffect(() => { if (closed) setRequiresCheck(true); }, [closed]);
+  useEffect(() => {
+    if (deliveryUnconfirmed || (!closed && !requiresCheck)) return;
+    recovery.current?.focus({ preventScroll: true });
+    recovery.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [closed, requiresCheck, deliveryUnconfirmed]);
+  const check = useMutation({
+    networkMode: 'always',
+    mutationFn: () => api<PoDetail>(`/api/purchase-orders/${po.id}`),
+    onSuccess: fresh => {
+      if (fresh.id !== po.id) { setRequiresCheck(true); return; }
+      qc.setQueryData(poKey(po.id), fresh);
+      setRequiresCheck(!definitelyOpen(fresh));
+      if (definitelyOpen(fresh)) save.reset();
+    },
+    onError: () => setRequiresCheck(true),
+  });
+  const blocked = closed || requiresCheck || check.isPending || deliveryUnconfirmed;
   const set = (id: string, patch: Partial<LineState>) => setLines((ls) => ({ ...ls, [id]: { ...ls[id]!, ...patch } }));
 
   const errors = useMemo(() => {
@@ -97,10 +169,10 @@ function Lines({ po, onDone }: { po: PoDetail; onDone: (g: GrnDetail) => void })
   const filled = po.lines.filter((l) => Number(lines[l.id]!.received || 0) > 0);
   const nothing = filled.length === 0;
 
-  const body = () => ({
+  const body = (): DeliveryIntent => ({
     grnDate,
     challanNo: challanNo.trim() || null,
-    vehicleNo: vehicleNo.trim() || null,
+    vehicleNo: vehicleNo.trim().toUpperCase() || null,
     notes: notes.trim() || null,
     lines: filled.map((l) => {
       const s = lines[l.id]!;
@@ -109,31 +181,83 @@ function Lines({ po, onDone }: { po: PoDetail; onDone: (g: GrnDetail) => void })
     }),
   });
 
+  const complete = async (saved: GrnDetail, post: boolean) => {
+    qc.setQueryData(grnKey(saved.id), saved);
+    await refreshProcurement(qc);
+    toast.success(post ? `Delivery ${saved.docNo ?? ''} recorded` : 'Draft saved');
+    onDone(saved);
+  };
+  const readDelivery = async (request: DeliveryRecovery) => {
+    const fresh = await api<GrnDetail>(`/api/grns/${request.id}`);
+    return matchesDelivery(fresh, request.id, po.id, request.expected) && ['draft', 'posted'].includes(fresh.status) ? fresh : null;
+  };
+  const deliveryCheck = useMutation({
+    networkMode: 'always',
+    mutationFn: readDelivery,
+    onMutate: request => setDeliveryRecovery({ ...request, outcome: 'checking' }),
+    onError: (_error, request) => setDeliveryRecovery({ ...request, outcome: 'unknown' }),
+    onSuccess: async (fresh, request) => {
+      if (fresh?.status === 'posted') {
+        setDeliveryRecovery(null);
+        save.reset();
+        await complete(fresh, true);
+      } else setDeliveryRecovery({ ...request, outcome: fresh?.status === 'draft' ? 'draft' : 'unknown' });
+    },
+  });
+  const postedConflict = (error: unknown) => error instanceof ApiError && error.status === 409 &&
+    ['NOT_EDITABLE', 'INVALID_TRANSITION'].includes(error.code);
+  const recoverKnownDelivery = async (id: string, intent: DeliveryIntent, post: boolean) => {
+    const request: DeliveryRecovery = { id, expected: intent, outcome: 'checking' };
+    setDeliveryRecovery(request);
+    try {
+      const fresh = await readDelivery(request);
+      if (fresh?.status === 'posted') {
+        setDeliveryRecovery(null);
+        return { saved: fresh, post: true };
+      }
+      setDeliveryRecovery({ ...request, outcome: fresh?.status === 'draft' ? 'draft' : 'unknown' });
+    } catch { setDeliveryRecovery({ ...request, outcome: 'unknown' }); }
+    return { saved: null, post };
+  };
   const save = useMutation({
     mutationFn: async (post: boolean) => {
+      const intent = body();
       let id = draft?.id;
       let uploaded = draft?.uploaded ?? 0;
-      if (id) await api<GrnDetail>(`/api/grns/${id}`, { method: 'PATCH', body: body() });
-      else id = (await api<GrnDetail>('/api/grns', { method: 'POST', body: { purchaseOrderId: po.id, ...body() } })).id;
+      if (id) {
+        try { await api<GrnDetail>(`/api/grns/${id}`, { method: 'PATCH', body: intent }); }
+        catch (error) {
+          if (postedConflict(error)) return recoverKnownDelivery(id, intent, post);
+          throw error;
+        }
+      } else id = (await api<GrnDetail>('/api/grns', { method: 'POST', body: { purchaseOrderId: po.id, ...intent } })).id;
       setDraft({ id, uploaded });
       for (const f of photos.slice(uploaded)) {
         await uploadAttachment('grn', id, f);
         uploaded += 1;
         setDraft({ id, uploaded });
       }
-      const saved = post ? await api<GrnDetail>(`/api/grns/${id}/submit`, { method: 'POST', body: {} }) : await api<GrnDetail>(`/api/grns/${id}`);
-      return { saved, post };
+      if (!post) return { saved: await api<GrnDetail>(`/api/grns/${id}`), post };
+      try {
+        return { saved: await api<GrnDetail>(`/api/grns/${id}/submit`, { method: 'POST', body: {} }), post };
+      } catch (error) {
+        // Only submission of this known draft can be recovered by its exact ID. A failed
+        // creation without a returned ID never becomes a guessed draft or readback.
+        if (error instanceof ApiError && error.status < 500 && error.status !== 408 && !postedConflict(error)) throw error;
+        return recoverKnownDelivery(id, intent, post);
+      }
+    },
+    onError: error => {
+      if (error instanceof ApiError && error.code === 'PO_NOT_OPEN') setRequiresCheck(true);
     },
     onSuccess: async ({ saved, post }) => {
-      qc.setQueryData(grnKey(saved.id), saved);
-      await refreshProcurement(qc);
-      toast.success(post ? `Delivery ${saved.docNo ?? ''} recorded` : 'Draft saved');
-      onDone(saved);
+      if (saved) await complete(saved, post);
     },
   });
   const go = (post: boolean) => {
     setTried(true);
-    if (nothing || Object.keys(errors).length > 0) return;
+    if (blocked || save.isPending || nothing || Object.keys(errors).length > 0) return;
+    setDeliveryRecovery(null);
     save.mutate(post);
   };
 
@@ -146,7 +270,24 @@ function Lines({ po, onDone }: { po: PoDetail; onDone: (g: GrnDetail) => void })
         go(true);
       }}
     >
-      <Card title="Delivery" description={`${po.vendorName} → ${po.site.code} ${po.site.name}`}>
+      {(closed || requiresCheck || check.isPending || readError || check.isError) && <div ref={recovery} tabIndex={-1} role="region" aria-label="Delivery order recovery" className="scroll-mt-24 space-y-3 outline-none">
+        <Callout role="alert" tone="warning" title={check.isPending ? 'Checking purchase order' : check.isError || (readError && !closed && !requiresCheck) ? 'Could not check this purchase order' : 'Order no longer open for delivery'}
+          action={<Button variant="secondary" loading={check.isPending} onClick={() => check.mutate()}>Check order again</Button>}>
+          <p className="font-medium">{po.docNo ?? 'Selected order'} · {po.vendorName} · {po.projectCode}</p>
+          <p>Your delivery entries and any saved draft are kept. Check that this order is issued and open before continuing.</p>
+        </Callout>
+        {check.isPending && <p role="status" className="text-sm text-slate-600">Checking the purchase order…</p>}
+      </div>}
+      {deliveryRecovery && <div ref={deliveryRecoveryRegion} tabIndex={-1} role="region" aria-label="Delivery recovery" className="scroll-mt-24 outline-none">
+        <Callout role={deliveryRecovery.outcome === 'checking' ? 'status' : 'alert'} tone={deliveryRecovery.outcome === 'draft' ? 'info' : 'warning'}
+          title={deliveryRecovery.outcome === 'checking' ? 'Checking delivery status' : deliveryRecovery.outcome === 'draft' ? 'Delivery remains a draft' : 'Delivery status not confirmed'}
+          action={deliveryRecovery.outcome !== 'draft' && <Button variant="secondary" loading={deliveryRecovery.outcome === 'checking'} onClick={() => deliveryCheck.mutate(deliveryRecovery)}>Check delivery again</Button>}>
+          {deliveryRecovery.outcome === 'draft'
+            ? 'The saved delivery is still a draft. Your entries and photos are kept. Review them before trying again while the order is open.'
+            : 'The recording response was not confirmed. Check this saved delivery before saving or recording again. Your entries and photos are kept.'}
+        </Callout>
+      </div>}
+      <Card title="Delivery" description={`${po.vendorName} → ${po.site?.code ?? po.projectCode} ${po.site?.name ?? po.projectName}`}>
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Date received">
             <Input type="date" value={grnDate} max={todayIst()} onChange={(e) => setGrnDate(e.target.value)} />
@@ -301,17 +442,17 @@ function Lines({ po, onDone }: { po: PoDetail; onDone: (g: GrnDetail) => void })
         <Textarea rows={2} aria-label="Note" maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Unloaded near block B" />
       </Card>
 
-      <ErrorBanner error={save.error} />
+      {!requiresCheck && !closed && !deliveryUnconfirmed && <ErrorBanner error={save.error} />}
       <StickyBar>
         <div className="flex items-center gap-3">
           <p className="mr-auto hidden text-sm whitespace-nowrap text-slate-500 sm:block">
             <span className="font-semibold text-slate-900 tabular-nums">{filled.length}</span> of {po.lines.length} {po.lines.length === 1 ? 'item' : 'items'}
           </p>
           <span className="flex-1 sm:hidden" />
-          <Button variant="secondary" disabled={save.isPending} loading={save.isPending && save.variables === false} onClick={() => go(false)}>
+          <Button variant="secondary" disabled={save.isPending || blocked} loading={save.isPending && save.variables === false} onClick={() => go(false)}>
             Save draft
           </Button>
-          <Button type="submit" icon={PackageCheck} disabled={save.isPending} loading={save.isPending && save.variables === true}>
+          <Button type="submit" icon={PackageCheck} disabled={save.isPending || blocked} loading={save.isPending && save.variables === true}>
             Record delivery
           </Button>
         </div>

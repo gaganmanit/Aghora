@@ -191,7 +191,9 @@ async function checkPoLink(db: DbOrTx, input: PurchaseBillCreate, partyId: strin
     if (poLineIds.length > 0) throw new DomainError('BAD_PO_LINE', 422, 'Choose the purchase order these lines are from');
     return;
   }
-  const [po] = await db.select().from(purchaseOrders).where(eq(purchaseOrders.id, input.purchaseOrderId));
+  // Keep order eligibility stable through the bill write, without making independent
+  // bill preparations wait for each other. Cancellation takes an exclusive order lock.
+  const [po] = await db.select().from(purchaseOrders).where(eq(purchaseOrders.id, input.purchaseOrderId)).for('share');
   if (!po) throw unknownRef('Unknown purchase order');
   if (po.status !== 'posted') throw new DomainError('PO_NOT_ISSUED', 422, 'Bills can be linked only to an issued purchase order');
   if (po.vendorId !== partyId) throw new DomainError('PO_VENDOR_MISMATCH', 422, 'The purchase order is with another vendor');
