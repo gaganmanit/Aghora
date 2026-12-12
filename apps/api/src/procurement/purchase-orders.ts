@@ -523,7 +523,8 @@ registerDocType<PoDoc>(DOC_TYPE, {
     const [draft] = await tx.select({ id: grns.id }).from(grns).where(and(eq(grns.purchaseOrderId, doc.id), eq(grns.status, 'draft'))).limit(1);
     if (draft) throw new DomainError('PO_HAS_DRAFT_RECEIPTS', 409, 'A delivery is being recorded against this order; discard it first');
   },
-  canRead: () => true,
+  // PO attachments are vendor quotations with rates: not for supervisors (their PO view has its own route).
+  canRead: (user) => user.role !== 'supervisor',
   async listByStatus(db, statuses): Promise<DocSummary[]> {
     return db
       .select({

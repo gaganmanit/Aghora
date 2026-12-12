@@ -245,6 +245,7 @@ describe('purchase orders', () => {
     expect(one.bills).toBeUndefined();
     const other = await issuedPo([{ itemId: cement, qty: '1', ratePaise: 38000, gstBps: 1800 }], { projectId: w.otherProjectId });
     expect((await call(w.app, w.supervisor, 'GET', `/api/purchase-orders/${other.id}`)).statusCode).toBe(403);
+
   });
 });
 
@@ -688,5 +689,18 @@ describe('cancelling a posted GRN', () => {
     ]);
     // The right quantity can now be received again.
     ok(await receive(po, [['4.5']], w.manager, '2026-12-08'));
+  });
+});
+
+describe('purchase order attachments', () => {
+  it("the vendor's quotation attached to an order is for the office, not for supervisors", async () => {
+    const po = await draftPo([{ itemId: cement, qty: '5', ratePaise: 38000, gstBps: 1800 }]);
+    const quote = ok(await upload(w.app, w.accountant, { docType: 'purchase_order', docId: po.id }, { filename: 'quotation.jpg', content: SAMPLE.jpeg }), 201);
+    ok(await call(w.app, w.accountant, 'POST', `/api/purchase-orders/${po.id}/submit`, {}));
+    ok(await call(w.app, w.manager, 'POST', `/api/purchase-orders/${po.id}/verify`, {}));
+    ok(await call(w.app, w.owner, 'POST', `/api/purchase-orders/${po.id}/approve`, {}));
+    expect((await call(w.app, w.supervisor, 'GET', `/api/purchase-orders/${po.id}`)).statusCode).toBe(200);
+    expect((await call(w.app, w.supervisor, 'GET', `/api/files/${quote.id}`)).statusCode).toBe(403);
+    expect((await call(w.app, w.accountant, 'GET', `/api/files/${quote.id}`)).statusCode).toBe(200);
   });
 });
