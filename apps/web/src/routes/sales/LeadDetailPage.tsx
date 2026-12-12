@@ -64,7 +64,7 @@ import { ConvertDrawer } from './ConvertDrawer';
 import { DoneDialog } from './FollowUpsPage';
 import { LeadForm } from './LeadForm';
 import { BookingStageBadge, LeadStageBadge, QuoteStatusBadge, StageStepper, TierChip, usePeople } from './parts';
-import { compactINR, LEADS_PATH, leadKey, quoteKey, SALES_ROOT, sqft, type FollowUp, type LeadDetail, type QuoteDetail } from './types';
+import { bookingBlockReason, compactINR, LEADS_PATH, leadKey, quoteKey, SALES_ROOT, sqft, type FollowUp, type LeadDetail, type QuoteDetail } from './types';
 
 const ACTIVITY: Record<ActivityKind, { icon: LucideIcon; tone: string; label: string }> = {
   note: { icon: NotebookPen, tone: 'bg-slate-100 text-slate-600 ring-slate-200', label: 'Note' },
@@ -85,7 +85,7 @@ export function LeadDetailPage({ id }: { id: string }) {
   const me = useMe().data;
   if (q.error) return <DocLoadError error={q.error} backTo={LEADS_PATH} backLabel="All leads" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <LeadView lead={q.data} />;
+  return <LeadView key={q.data.id} lead={q.data} />;
 }
 
 function LeadView({ lead }: { lead: LeadDetail }) {
@@ -93,14 +93,17 @@ function LeadView({ lead }: { lead: LeadDetail }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [losing, setLosing] = useState(false);
-  const [converting, setConverting] = useState(false);
+  // Keep the chosen version open while a recovery lookup refreshes the page behind the drawer.
+  const [converting, setConverting] = useState<QuoteDetail | null>(null);
   const canEdit = can(me.role, 'crm.manage');
   const canQuote = can(me.role, 'quotes.create');
   const canBook = can(me.role, 'bookings.manage');
   const open = OPEN_LEAD_STAGES.includes(lead.stage);
   const liveBooking = lead.bookings.find((b) => b.stage !== 'cancelled');
-  const accepted = lead.quotations.find((q) => q.outcome === 'accepted');
-  const acceptedQuote = useQuery({ queryKey: quoteKey(accepted?.id ?? ''), queryFn: () => api<QuoteDetail>(`/api/quotations/${accepted!.id}`), enabled: !!accepted && !liveBooking });
+  const accepted = lead.quotations.find((q) => q.status === 'posted' && q.outcome === 'accepted' && q.acceptedTier);
+  const acceptedQuote = useQuery({ queryKey: quoteKey(accepted?.id ?? ''), queryFn: () => api<QuoteDetail>(`/api/quotations/${accepted!.id}`), enabled: !!accepted && !liveBooking && lead.stage !== 'lost' && canBook });
+  const current = acceptedQuote.data;
+  const canConvert = !liveBooking && lead.stage !== 'lost' && canBook && !!current && !bookingBlockReason(current);
 
   const stage = useMutation({
     mutationFn: (b: { stage: LeadStage; reason?: string }) => api<LeadDetail>(`/api/leads/${lead.id}/stage`, { method: 'POST', body: b }),
@@ -119,8 +122,8 @@ function LeadView({ lead }: { lead: LeadDetail }) {
 
   const primary =
     lead.path === 'turnkey' ? (
-      accepted && !liveBooking && canBook ? (
-        <Button icon={Handshake} disabled={!acceptedQuote.data} onClick={() => setConverting(true)}>
+      canConvert ? (
+        <Button icon={Handshake} onClick={() => setConverting(current)}>
           Convert to booking
         </Button>
       ) : open && canQuote ? (
@@ -197,7 +200,7 @@ function LeadView({ lead }: { lead: LeadDetail }) {
         )}
       </Card>
 
-      {accepted && !liveBooking && lead.path === 'turnkey' && (
+      {accepted && canConvert && lead.path === 'turnkey' && (
         <Callout tone="success" title={`${TIER_LABEL[accepted.acceptedTier!]} tier accepted`} className="mb-5">
           <p>
             {accepted.docNo}
@@ -309,7 +312,7 @@ function LeadView({ lead }: { lead: LeadDetail }) {
       </div>
 
       {editing && <LeadForm lead={lead} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
-      {converting && acceptedQuote.data && <ConvertDrawer lead={lead} quote={acceptedQuote.data} onClose={() => setConverting(false)} />}
+      {converting && <ConvertDrawer lead={lead} quote={converting} onClose={() => setConverting(null)} />}
       {losing && <LostDialog pending={stage.isPending} error={stage.error} onClose={() => setLosing(false)} onConfirm={(reason) => stage.mutate({ stage: 'lost', reason })} />}
     </div>
   );

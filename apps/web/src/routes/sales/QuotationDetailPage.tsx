@@ -33,7 +33,7 @@ import { QuoteStatusBadge, TierChip, tierStyle } from './parts';
 import { QuotationForm } from './QuotationForm';
 import { readPreview, rememberPreview, TierChoice } from './TierChoice';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
-import { leadKey, quoteDisplayStatus, quoteKey, QUOTATIONS_PATH, QUOTES_KEY, SALES_ROOT, sqft, type LeadDetail, type QuoteDetail } from './types';
+import { bookingBlockReason, leadKey, quoteDisplayStatus, quoteKey, QUOTATIONS_PATH, QUOTES_KEY, SALES_ROOT, sqft, type LeadDetail, type QuoteDetail } from './types';
 
 const STEPS = { approve: 'Approved', cancel: 'Cancelled' };
 const statusOf = (s: string) => (s === 'posted' ? 'approved' : s);
@@ -65,7 +65,8 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
   const [editing, setEditing] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [declining, setDeclining] = useState(false);
-  const [converting, setConverting] = useState(false);
+  // Keep the chosen version open while a recovery lookup refreshes the page behind the drawer.
+  const [converting, setConverting] = useState<QuoteDetail | null>(null);
   const today = todayIst();
   const display = quoteDisplayStatus(quote, today);
   const limit = settings.data?.get('sales.manager_discount_limit_bps') as number | null | undefined;
@@ -74,18 +75,21 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
   const open = quote.status === 'posted' && !quote.outcome && !quote.superseded;
   const needsOwner = (quote.status === 'submitted' || quote.status === 'verified') && quote.discountBps > 0 && (limit == null || quote.discountBps > limit);
   const accepted = quote.acceptedTier;
+  const liveBooking = quote.booking?.stage !== 'cancelled' ? quote.booking : null;
+  const conversionCandidate = can(me.role, 'bookings.manage') && !bookingBlockReason(quote);
   const [preview, setPreview] = useState<QuoteTier>(() => readPreview(quote.id) ?? 'smart');
   const scheduleTier = accepted ?? preview;
   const selectPreview = (tier: QuoteTier) => {
     setPreview(tier);
     rememberPreview(quote.id, tier);
   };
-  const lead = useQuery({ queryKey: leadKey(quote.leadId), queryFn: () => api<LeadDetail>(`/api/leads/${quote.leadId}`), enabled: !!accepted && !quote.booking });
+  const lead = useQuery({ queryKey: leadKey(quote.leadId), queryFn: () => api<LeadDetail>(`/api/leads/${quote.leadId}`), enabled: conversionCandidate });
+  const canConvert = conversionCandidate && lead.data?.stage !== 'lost' && !lead.data?.bookings.some((b) => b.stage !== 'cancelled');
 
   const workflow = useWorkflowActions({
     docType: 'quotation',
     doc: { ...quote, amountPaise: quote.tiers.find((t) => t.tier === 'smart')?.totalPaise, rules: { discountBps: quote.discountBps, discountLimitBps: limit ?? null } },
-    only: quote.booking ? ['submit', 'approve', 'reject', 'discard'] : undefined,
+    only: liveBooking ? ['submit', 'approve', 'reject', 'discard'] : undefined,
     labels: { submit: 'Send for approval', cancel: 'Withdraw' },
     dialogs: { cancel: { title: 'Withdraw this quotation?', description: 'It stays on record as cancelled; the client should be told.', label: 'Reason', confirm: 'Withdraw', comment: true } },
   });
@@ -175,8 +179,8 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                 </Button>
               </>
             )}
-            {accepted && quote.status === 'posted' && !quote.superseded && !quote.booking && can(me.role, 'bookings.manage') && (
-              <Button icon={Handshake} disabled={!lead.data} onClick={() => setConverting(true)}>
+            {canConvert && (
+              <Button icon={Handshake} disabled={!lead.data} onClick={() => setConverting(quote)}>
                 Convert to booking
               </Button>
             )}
@@ -221,14 +225,14 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
               {quote.outcomeNote ? `${quote.outcomeNote}. ` : ''}
               {quote.booking ? (
                 <>
-                  Booked as{' '}
+                  {quote.booking.stage === 'cancelled' ? 'Cancelled booking ' : 'Booked as '}
                   <Link to="/bookings/$id" params={{ id: quote.booking.id }} className="font-medium underline">
                     {quote.booking.bookingNo}
                   </Link>
                   .
                 </>
               ) : (
-                'Convert it to open the project and the payment schedule.'
+                canConvert ? 'Convert it to open the project and the payment schedule.' : 'Acceptance is recorded on this quotation.'
               )}
             </p>
           </Callout>
@@ -401,7 +405,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
 
       {accepting && <AcceptDialog initialTier={scheduleTier} quote={quote} onClose={() => setAccepting(false)} onDone={refresh} />}
       {declining && <DeclineDialog quote={quote} onClose={() => setDeclining(false)} onDone={refresh} />}
-      {converting && lead.data && <ConvertDrawer lead={lead.data} quote={quote} onClose={() => setConverting(false)} />}
+      {converting && lead.data && <ConvertDrawer lead={lead.data} quote={converting} onClose={() => setConverting(null)} />}
     </div>
   );
 }

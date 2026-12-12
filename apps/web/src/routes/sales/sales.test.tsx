@@ -603,7 +603,7 @@ describe('Converting a won lead', () => {
       floors: [{ name: 'Ground floor', areaSqft: '2000.000' }], tiers: [smart], extras: [], stages: [...DEFAULT_PAYMENT_STAGES], versions: [], superseded: false,
       newerVersionId: null, booking: null, attachments: [], history: [],
     };
-    const leadDetail = { ...lead({ id: leadId, stage: 'won' }), followUps: [], activities: [], quotations: [] };
+    const leadDetail = { ...lead({ id: leadId, stage: 'won' }), followUps: [], activities: [], quotations: [], bookings: [] };
     return { quote, leadDetail };
   }
 

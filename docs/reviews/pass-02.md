@@ -11,7 +11,8 @@
 | `1a6160f` | Attendance recovery and wage ledger correction. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48991136401) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48991140161) checks passed. |
 | `c8da160` | Measurements, handover and retention. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48997309380) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48997312752) checks passed. |
 | `e52dbe0` | Named inspection holds. [Push](https://github.com/gaganmanit/Aghora/actions/runs/48999253742) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/48999257480) checks passed. |
-| Quotation pricing and replacement demands | No additional migration. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `7dc8554` | Quotation pricing and replacement demands. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49001474778) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49001479941) checks passed. |
+| Turnkey booking recovery | No additional migration. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -113,6 +114,18 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 [Phone pricing comparison](pass-02/pricing-review-phone.png) · [Desktop comparison](pass-02/pricing-review-desktop.png) · [Competing edits](pass-02/pricing-competing-tab.png) · [Replacement demand](pass-02/demand-replacement-phone.png)
 
+## Turnkey booking recovery
+
+**Reproduction.** In the previous web build, cancelling a Premium pre-booking restored conversion on the lead alone. The quotation still presented the cancelled record as active. A direct API check confirmed that an unsigned replacement was possible. [Research and decisions](../research/erp-crm/pass-02.md#cancelled-bookings-and-lost-responses--12-december-2026) cover the two recovery cases.
+
+**Verified behaviour.** A 1,440 px browser loaded the archived `7dc8554` build with a cancelled booking, then reloaded the same quotation on the new build. The new view identified the cancelled booking and offered conversion. A [390 px phone scenario](../../e2e/booking-recovery.spec.ts) selected the existing client and supplied a new project code. The server committed the booking and returned HTTP 201. The browser lost that response. It read the quotation, linked to the new booking and sent no second conversion request. Both records remained on the lead. The original stayed cancelled. The replacement remained unsigned and had no receipts, demands or entries in the client's 1130 and 2160 ledgers.
+
+**Independent review.** Five new tests first reproduced two gaps. Closing the recovered result on the lead left its booking list stale. The retry prompt also appeared after a withdrawn or superseded quotation, lost lead or changed package. The lead now refreshes when the drawer closes. A fresh ineligible quotation blocks submission and explains why. Failed reads preserve the entries and offer another lookup. When another operator may have booked first, staff inspect the active booking before proceeding.
+
+**Verification.** 1,029 tests passed across shared (185), API (549) and web (295). The final browser run passed all 28 Chromium scenarios, five targeted WebKit scenarios and the previous-release transition. The initial Chromium run exposed a race in the test setup for old pricing. A background request could consume the simulated response. The test now scopes the stale catalogue to loading the form and removes both overrides before saving. It passed five further consecutive runs. Typechecks, strict checking of the two browser specifications, both production builds, ShellCheck and retained asset tests passed. Synthetic screenshots were inspected on phone and desktop.
+
+[Cancelled booking on phone](pass-02/cancelled-booking-phone.png) · [Recovered booking on phone](pass-02/booking-response-recovered-phone.png)
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -120,7 +133,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | Module | Evidence so far | Remaining work |
 | --- | --- | --- |
 | 1 · Quotation | Premium, Smart, saved draft, stale export, revised terms, signing version, pricing review and competing saves | Check reprints after editing customer and company contact details |
-| 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking and replacement stage demands | Cover cancellations, re-booking and recovery after interrupted submission end to end |
+| 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and turnkey re-booking after a lost response | Check interruption, cancellation and concurrent reservation in the unit sales flow |
 | 3 · JV land | Parcel and scheduler smoke path | Verify tranche approval, duplicate posting and reversal boundaries |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances payment reversals and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Indent approval and delivery to stock | Check partial deliveries, matching and outstanding commitments |

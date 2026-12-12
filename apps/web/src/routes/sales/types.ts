@@ -459,6 +459,16 @@ export interface SalesSummary {
   commission: { accruedPaise: number; eligiblePaise: number; payablePaise: number; paidPaise: number };
 }
 
+/** The same quotation must qualify when opening a booking and when retrying it. */
+export function bookingBlockReason(q: QuoteDetail): string | null {
+  if (q.booking && q.booking.stage !== 'cancelled') return 'This quotation already has a booking.';
+  if (q.status === 'cancelled') return 'This quotation was withdrawn.';
+  if (q.superseded) return 'A newer quotation replaced this version.';
+  if (q.lead.stage === 'lost') return 'This lead was marked lost.';
+  if (q.status !== 'posted' || q.outcome !== 'accepted' || !q.acceptedTier) return 'An approved quotation and an accepted package are required.';
+  return null;
+}
+
 /** How a quotation reads to people: its workflow status, then what happened once approved. */
 export type QuoteDisplayStatus = 'draft' | 'submitted' | 'approved' | 'sent' | 'accepted' | 'declined' | 'superseded' | 'expired' | 'cancelled' | 'rejected';
 

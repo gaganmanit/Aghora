@@ -29,25 +29,23 @@ test('reviews a stale pricing basis without losing the negotiated Premium quote'
   } });
   expect(leadResponse.status(), await leadResponse.text()).toBe(201);
   const lead = await leadResponse.json();
-  // Only this first tab response differs from the server. This models a saved catalog in an open tab.
-  await page.route('**/api/settings', async (route) => {
-    const response = await route.fetch();
-    const rows: { key: string; value: unknown }[] = await response.json();
-    await route.fulfill({ response, json: rows.map((row) => row.key === 'sales.gst_bps' ? { ...row, value: staleGst } : row) });
-  }, { times: 1 });
-  await page.route('**/api/quote-tiers', async (route) => {
-    const response = await route.fetch();
-    const rows: typeof actualTiers = await response.json();
-    await route.fulfill({ response, json: rows.map((row) => row.tier === 'premium' ? {
-      ...row, ratePaise: row.ratePaise + 5000,
-      specs: row.specs.map((spec, index) => index === 0 ? { ...spec, value: 'Earlier synthetic construction specification' } : spec),
-    } : row) });
-  }, { times: 1 });
   await page.goto('/login');
   await page.getByLabel('Phone number').fill(process.env.E2E_OWNER_PHONE ?? '9800000001');
   await page.getByLabel('Password', { exact: true }).fill(process.env.E2E_OWNER_PASSWORD ?? 'owner-pass-123');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).not.toHaveURL(/\/login/);
+  // Serve the previously read catalogue while loading the tab, then let the real
+  // API handle the save and every subsequent pricing check. A background settings
+  // request from the sign-in page must not consume a one-use response.
+  await page.route('**/api/settings', route => route.fulfill({
+    json: settings.map(row => row.key === 'sales.gst_bps' ? { ...row, value: staleGst } : row),
+  }));
+  await page.route('**/api/quote-tiers', route => route.fulfill({
+    json: actualTiers.map(row => row.tier === 'premium' ? {
+      ...row, ratePaise: row.ratePaise + 5000,
+      specs: row.specs.map((spec, index) => index === 0 ? { ...spec, value: 'Earlier synthetic construction specification' } : spec),
+    } : row),
+  }));
   await page.goto('/quotations/new?leadId=' + lead.id);
   await page.getByLabel('Floor 1 area').fill('1200');
   await page.getByLabel('Floor 2 area').fill('800');
@@ -59,6 +57,8 @@ test('reviews a stale pricing basis without losing the negotiated Premium quote'
   const total = (gst: number) => Math.round((350650000 + 2 * Math.round(350650000 * gst / 20000)) / 100) * 100;
   const display = (gst: number) => '₹' + (total(gst) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
   await expect(preview).toContainText(display(staleGst));
+  await page.unroute('**/api/settings');
+  await page.unroute('**/api/quote-tiers');
   const attempts: number[] = [];
   page.on('response', (response) => {
     if (new URL(response.url()).pathname === '/api/quotations' && response.request().method() === 'POST') attempts.push(response.status());

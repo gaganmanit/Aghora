@@ -121,3 +121,72 @@ describe('Negotiated agreement booking', () => {
     expect(posted).toHaveLength(0);
   });
 });
+
+describe('Interrupted quotation conversion', () => {
+  const active = { id: '00000000-0000-4000-8000-000000000091', bookingNo: 'BK/26-27/0091', stage: 'pre_booking' };
+  it.each(['connection', 'ALREADY_BOOKED', 'upstream'])('checks the exact quotation after %s and never replays a successful booking', async kind => {
+    const { dialog } = await openConversion();
+    server.use(
+      http.post('/api/leads/' + quote.leadId + '/convert', async ({ request }) => {
+        posted.push(await request.json() as Record<string, unknown>);
+        if (kind === 'connection') return HttpResponse.error();
+        if (kind === 'upstream') return new HttpResponse(null, { status: 502 });
+        return HttpResponse.json({ code: 'ALREADY_BOOKED', message: 'Already booked' }, { status: 409 });
+      }),
+      http.get('/api/quotations/' + quote.id, () => HttpResponse.json({ ...quote, booking: active })),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create booking' }));
+    const link = await within(dialog).findByRole('link', { name: 'Open booking ' + active.bookingNo });
+    expect(link.getAttribute('href')).toBe('/bookings/' + active.id);
+    expect(within(dialog).queryByRole('button', { name: 'Create booking' })).toBeNull();
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ quotationId: quote.id, agreementDate: null });
+  });
+
+  it.each([
+    ['withdrawn', { status: 'cancelled' }, 'This quotation was withdrawn.'],
+    ['lost', { lead: { ...quote.lead, stage: 'lost' } }, 'This lead was marked lost.'],
+    ['superseded', { superseded: true }, 'A newer quotation replaced this version.'],
+    ['tier changed', { acceptedTier: 'premium' }, 'The accepted package has changed.'],
+  ] as const)('keeps entries but prevents a retry after the latest lookup shows %s', async (_, changes, reason) => {
+    const { dialog } = await openConversion();
+    server.use(
+      http.post('/api/leads/' + quote.leadId + '/convert', async ({ request }) => {
+        posted.push(await request.json() as Record<string, unknown>);
+        return new HttpResponse(null, { status: 408 });
+      }),
+      http.get('/api/quotations/' + quote.id, () => HttpResponse.json({ ...quote, ...changes })),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create booking' }));
+    await within(dialog).findByText(reason);
+    expect(within(dialog).queryByRole('button', { name: 'Create booking' })).toBeNull();
+    expect(within(dialog).getByLabelText(/Site address/)).toHaveProperty('value', 'Negotiated project site');
+    expect(posted).toHaveLength(1);
+  });
+
+  it('keeps entered work when the check fails, ignores a cancelled booking and requires an explicit retry', async () => {
+    const { dialog } = await openConversion();
+    const code = within(dialog).getByLabelText(/Project code/);
+    await userEvent.clear(code);
+    await userEvent.type(code, 'NEW-625');
+    server.use(
+      http.post('/api/leads/' + quote.leadId + '/convert', async ({ request }) => {
+        posted.push(await request.json() as Record<string, unknown>);
+        return HttpResponse.error();
+      }),
+      http.get('/api/quotations/' + quote.id, () => new HttpResponse(null, { status: 503 })),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create booking' }));
+    const retry = await within(dialog).findByRole('button', { name: 'Check booking again' });
+    expect(within(dialog).queryByRole('button', { name: 'Create booking' })).toBeNull();
+    server.use(http.get('/api/quotations/' + quote.id, () => HttpResponse.json({ ...quote, booking: { ...active, stage: 'cancelled' } })));
+    await userEvent.click(retry);
+    expect(await within(dialog).findByRole('button', { name: 'Create booking' })).toHaveProperty('disabled', false);
+    expect(within(dialog).queryByRole('link', { name: /Open booking/ })).toBeNull();
+    expect(code).toHaveProperty('value', 'NEW-625');
+    expect(posted).toHaveLength(1);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create booking' }));
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toMatchObject({ project: { code: 'NEW-625' } });
+  });
+});
