@@ -1,5 +1,9 @@
 import { afterEach } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+// A full routed render waits for session, project and page requests. Give findBy*
+// enough time on a shared runner without sleeping or retrying a failed test.
+configure({ asyncUtilTimeout: 3000 });
 
 afterEach(() => cleanup());
 

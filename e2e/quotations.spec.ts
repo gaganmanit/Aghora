@@ -10,7 +10,7 @@ test.beforeEach(({ baseURL }) => {
 
 for (const [choice, total, contract, width] of [
   ['Smart', '₹36,58,000.00', '3100000.00', 1440],
-  ['Premium', '₹40,12,000.00', '3400000.00', 390],
+  ['Premium', '₹40,12,000.00', '3500000.00', 390],
 ] as const) {
   test(`${choice} from a draft through acceptance and booking at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width < 600 ? 844 : 950 });
@@ -47,6 +47,29 @@ for (const [choice, total, contract, width] of [
     await expect(page.getByText('Amounts for the Essential tier, before GST.')).toBeVisible();
     await radio(choice).check();
     await expect(page.getByText(`Amounts for the ${choice} tier, before GST.`)).toBeVisible();
+    if (choice === 'Premium') {
+      await button('Edit draft').click();
+      await expect(radio('Premium')).toBeChecked();
+      await radio('Smart').check();
+      await page.getByLabel('Premium rate per sq ft').fill('1750');
+      await expect(radio('Smart')).toBeChecked();
+      await expect(page.getByText('₹50.00/sq ft above list')).toBeVisible();
+      await page.getByText('Premium', { exact: true }).first().click();
+      await expect(page.getByLabel('Selected tier total')).toContainText('₹41,30,000.00');
+      const advance = page.getByRole('listitem').filter({ has: page.getByLabel('Stage 1 name') });
+      await expect(advance.getByText('₹3,50,000.00', { exact: true })).toBeVisible();
+      // The stage name and rate have to be readable alongside the mobile controls.
+      const stageName = page.getByLabel('Stage 1 name');
+      expect(await stageName.evaluate(input => input.clientWidth)).toBeGreaterThanOrEqual(120);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await advance.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath('premium-stages.png') });
+      await button('Save draft').click();
+      await button('Send for approval').waitFor();
+      await page.reload();
+      await expect(radio('Premium')).toBeChecked();
+      await expect(page.getByText('Amounts for the Premium tier, before GST.')).toBeVisible();
+    }
     await button('Send for approval').click();
     await button('Approve').click();
     await button('Mark sent').click();

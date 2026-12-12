@@ -55,17 +55,19 @@ export function StagesEditor({
   const pct = Math.min(100, total / 100);
   return (
     <div>
-      <ol className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+      <ol className="@container divide-y divide-slate-100 rounded-lg border border-slate-200">
         {value.map((s, i) => (
-          <li key={s.key} className="grid grid-cols-[1.5rem_minmax(0,1fr)_6.5rem_auto] items-center gap-2 px-3 py-2 sm:grid-cols-[1.5rem_minmax(0,1fr)_7rem_8rem_auto]">
+          <li key={s.key} className="grid grid-cols-[1.25rem_minmax(0,1fr)_5.5rem] items-center gap-2 px-3 py-2 @[38rem]:grid-cols-[1.5rem_minmax(0,1fr)_7rem_8rem_auto]">
             <span className="text-center text-label text-slate-400 tabular-nums">{i + 1}</span>
             <Input aria-label={`Stage ${i + 1} name`} value={s.name} maxLength={60} onChange={(e) => set(s.key, { name: e.target.value })} />
             <PercentInput aria-label={`Stage ${i + 1} share`} value={s.bps} invalid={!Number.isFinite(s.bps)} onChange={(v) => set(s.key, { bps: v ?? 0 })} />
-            <span className="hidden text-right text-sm text-slate-700 tabular-nums sm:block">{parts ? formatINR(parts[i]!) : ''}</span>
-            <span className="flex items-center">
-              <IconButton icon={ArrowUp} size="sm" label={`Move stage ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)} className="hidden md:inline-flex" />
-              <IconButton icon={ArrowDown} size="sm" label={`Move stage ${i + 1} down`} disabled={i === value.length - 1} onClick={() => move(i, 1)} className="hidden md:inline-flex" />
-              <IconButton icon={Trash2} size="sm" label={`Remove stage ${i + 1}`} disabled={value.length <= 1} onClick={() => onChange(value.filter((x) => x.key !== s.key))} />
+            <span className="col-span-full flex items-center justify-between gap-2 @[38rem]:contents">
+              <span className="text-right text-sm font-medium text-slate-700 tabular-nums">{parts ? formatINR(parts[i]!) : ''}</span>
+              <span className="flex items-center">
+                <IconButton icon={ArrowUp} size="sm" label={`Move stage ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)} />
+                <IconButton icon={ArrowDown} size="sm" label={`Move stage ${i + 1} down`} disabled={i === value.length - 1} onClick={() => move(i, 1)} />
+                <IconButton icon={Trash2} size="sm" label={`Remove stage ${i + 1}`} disabled={value.length <= 1} onClick={() => onChange(value.filter((x) => x.key !== s.key))} />
+              </span>
             </span>
           </li>
         ))}

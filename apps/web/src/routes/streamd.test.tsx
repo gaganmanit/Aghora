@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setTokens } from '../api';
-import { PROJECT, user } from '../test-fixtures';
+import { PROJECT, SETTINGS, user } from '../test-fixtures';
 import { renderApp } from '../test-utils';
 import { moduleTiles } from '../dashboards/modules';
 import { splitLink, timeAgo } from './alerts/notifications';
@@ -48,6 +48,8 @@ beforeEach(() => {
   posts = [];
   server.use(
     http.get('/api/me', () => HttpResponse.json(owner)),
+    http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
+    http.get('/api/dashboard/design', () => HttpResponse.json({ userDesign: null, companyDefault: 'classic', effective: 'classic' })),
     http.get('/api/approvals/inbox', () => HttpResponse.json([])),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
     http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: NOTIFICATIONS.unreadCount })),

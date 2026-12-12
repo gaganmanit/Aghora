@@ -27,7 +27,8 @@ jobs:
           cache: pnpm
       - run: pnpm i --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test
+      # Keep the database suite from competing with the browser DOM workers.
+      - run: pnpm test --concurrency=1
       - run: pnpm --filter @aghora/web build
 
   docker-images:

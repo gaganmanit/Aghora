@@ -182,6 +182,19 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
     alternateRowStyles: {},
     styles: { font: 'NotoSans', fontSize: 8.5, cellPadding: { top: 2, bottom: 2, left: 0, right: 1 }, textColor: INK, lineWidth: 0 },
   });
+  // The footer has room for three lines. Flow a long address with the terms so the
+  // registration number stays visible on every page, including on printed copies.
+  const gstin = settings.companyGstin ? `GSTIN ${settings.companyGstin}` : '';
+  const address = settings.companyAddress.replace(/\s+/g, ' ').trim();
+  let footer = [address, gstin].filter(Boolean).join(' | ');
+  pdf.setFont('NotoSans', 'normal').setFontSize(7);
+  if (pdf.splitTextToSize(clean(footer), 137).length > 3) {
+    table({
+      body: [['Company address', address]],
+      columnStyles: { 0: { cellWidth: 39, textColor: MUTED, fontStyle: 'bold' } },
+    });
+    footer = gstin;
+  }
   if (y > BOTTOM - 43) newPage();
   text(`For ${settings.companyName}`, LEFT, y + 3, 9, INK, 'bold');
   text('Accepted by the client', 112, y + 3, 9, INK, 'bold');
@@ -201,7 +214,6 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
     text(`Version ${quote.version}`, RIGHT, 20, 8, MUTED, 'normal', { align: 'right' });
     if (status) text(status, RIGHT, 28, 8, '#b91c1c', 'bold', { align: 'right' });
     pdf.setDrawColor(RULE).setLineWidth(0.3).line(LEFT, 31, RIGHT, 31).line(LEFT, 279, RIGHT, 279);
-    const footer = [settings.companyAddress, settings.companyGstin ? `GSTIN ${settings.companyGstin}` : null].filter(Boolean).join(' | ');
     paragraph(footer, LEFT, 285, 137, 7, MUTED);
     text(`Page ${i} of ${pageCount}`, RIGHT, 285, 7, MUTED, 'normal', { align: 'right' });
   }

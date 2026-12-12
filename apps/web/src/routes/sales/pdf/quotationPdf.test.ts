@@ -4,8 +4,8 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { buildQuotationPdf } from './quotationPdf';
 import { sampleQuotation, sampleSettings } from './quotationPdf.fixture';
 
-async function readPdf(quote = sampleQuotation()) {
-  const pdf = buildQuotationPdf(quote, sampleSettings, '2026-12-12');
+async function readPdf(quote = sampleQuotation(), settings = sampleSettings) {
+  const pdf = buildQuotationPdf(quote, settings, '2026-12-12');
   const bytes = new Uint8Array(pdf.output('arraybuffer'));
   const task = getDocument({ data: bytes.slice(), useSystemFonts: false });
   const parsed = await task.promise;
@@ -32,6 +32,28 @@ describe('Customer quotation PDF', () => {
     expect(text).not.toContain('GSTIN');
     expect(pages.length).toBeGreaterThanOrEqual(3);
     expect(pages.every((p, i) => p.includes(`Page ${i + 1} of ${pages.length}`))).toBe(true);
+  });
+
+  it('keeps the GSTIN visible on every page even for a multi-line registered address', async () => {
+    const settings = {
+      ...sampleSettings, companyGstin: '23TESTX1234X1Z0',
+      companyAddress: ['Office 12', 'Second floor', 'Business centre', 'Main road', 'Bhopal', 'Madhya Pradesh', 'India 462001'].join('\n'),
+    };
+    const { text, pages } = await readPdf(sampleQuotation(), settings);
+    for (const page of pages) expect(page).toContain('GSTIN 23TESTX1234X1Z0');
+    expect(text).toContain('Office 12');
+    expect(text).toContain('India 462001');
+  });
+
+  it('flows a long address into the document without losing the end or pushing the GSTIN off the page', async () => {
+    const settings = {
+      ...sampleSettings, companyGstin: '23TESTX1234X1Z0',
+      companyAddress: `Office 12, ${'Commercial centre, Madhya Pradesh, '.repeat(13)}India 462001`,
+    };
+    const { text, pages } = await readPdf(sampleQuotation(), settings);
+    expect(text).toContain('Company address');
+    expect(text).toContain('India 462001');
+    for (const page of pages) expect(page).toContain('GSTIN 23TESTX1234X1Z0');
   });
 
   it('keeps decimal percentages and negative adjustments exactly as quoted', async () => {

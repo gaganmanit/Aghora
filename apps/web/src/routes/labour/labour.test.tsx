@@ -24,6 +24,8 @@ function asUser(role: Parameters<typeof user>[0]) {
   const me = user(role);
   server.use(
     http.get('/api/me', () => HttpResponse.json(me)),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+    http.get('/api/approvals/inbox', () => HttpResponse.json([])),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
     http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key))),
   );

@@ -6,7 +6,13 @@ import { getTokens, setTokens } from '../api';
 import { user } from '../test-fixtures';
 import { renderApp } from '../test-utils';
 
-const server = setupServer();
+const server = setupServer(
+  http.get('/api/projects', () => HttpResponse.json([])),
+  http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+  http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+  http.get('/api/dashboard/design', () => HttpResponse.json({ userDesign: null, companyDefault: 'classic', effective: 'classic' })),
+  http.get('/api/:module/summary', () => new HttpResponse(null, { status: 403 })),
+);
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());

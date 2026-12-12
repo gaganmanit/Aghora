@@ -46,6 +46,15 @@ interface ExtraDraft {
 }
 const FLOOR_NAMES = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Terrace room'];
 
+function rateHint(rate: number, list: number, discount: number, ownerApproval: boolean) {
+  if (!rate) return undefined;
+  if (rate === list) return 'At list rate';
+  if (discount > 0) return `${bpsPct(discount)} below list${ownerApproval ? ' · owner approves' : ''}`;
+  // The approval percentage rounds to basis points, including tiny reductions that round to zero.
+  const difference = formatINR(Math.abs(rate - list));
+  return `${difference}/sq ft ${rate > list ? 'above' : 'below'} list`;
+}
+
 /**
  * Quotation entry: the plot, built-up area floor by floor, all three tiers priced side by side
  * from the rate card (a quoted rate below list is a discount), extras common to every tier, the
@@ -272,7 +281,7 @@ function Inner({
                   <span className="text-label text-slate-500 tabular-nums">List {formatINR(listRate(t)).replace(/\.00$/, '')}/sq ft</span>
                 </div>
                 <div className="space-y-3 p-4">
-                  <Field className="relative z-10" compact label="Quoted rate per sq ft" error={errors[`tiers.${QUOTE_TIERS.indexOf(t)}.ratePaise`] ? 'Enter the rate' : undefined} hint={d > 0 ? `${bpsPct(d)} below list${over ? ' · owner approves' : ''}` : 'At list rate'}>
+                  <Field className="relative z-10" compact label="Quoted rate per sq ft" error={errors[`tiers.${QUOTE_TIERS.indexOf(t)}.ratePaise`] ? 'Enter the rate' : undefined} hint={rateHint(goodRate(t), listRate(t), d, over)}>
                     <MoneyInput align="right" aria-label={`${TIER_LABEL[t]} rate per sq ft`} value={rates[t]} onChange={(v) => setRates((r) => ({ ...r, [t]: v }))} />
                   </Field>
                   <dl className="space-y-1 text-sm tabular-nums">

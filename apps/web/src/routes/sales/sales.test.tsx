@@ -86,6 +86,25 @@ describe('Quotation form', () => {
     expect(screen.getByLabelText('Smart rate per sq ft')).toHaveProperty('value', '1550.00');
   });
 
+  it('shows the exact difference for custom Premium rates and never labels an empty rate as list price', async () => {
+    const l = lead({ tierInterest: 'premium' });
+    server.use(http.get('/api/leads', () => HttpResponse.json([l])));
+    renderWithQuery(<QuotationForm leadId={l.id} onSaved={vi.fn()} />);
+    const rate = await screen.findByLabelText('Premium rate per sq ft');
+    expect(screen.getAllByText('At list rate')).toHaveLength(3);
+    await userEvent.clear(rate);
+    expect(screen.getAllByText('At list rate')).toHaveLength(2);
+    await userEvent.type(rate, '1750');
+    expect(screen.getByText('₹50.00/sq ft above list')).toBeTruthy();
+    expect(screen.queryByText('Owner approval needed')).toBeNull();
+    await userEvent.clear(rate);
+    await userEvent.type(rate, '1699.99');
+    expect(screen.getByText('₹0.01/sq ft below list')).toBeTruthy();
+    await userEvent.clear(rate);
+    await userEvent.type(rate, '1700');
+    expect(screen.getAllByText('At list rate')).toHaveLength(3);
+  });
+
   it('points out a missing floor name instead of leaving the draft silently unsaved', async () => {
     const l = lead();
     server.use(http.get('/api/leads', () => HttpResponse.json([l])));
