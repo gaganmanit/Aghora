@@ -10,9 +10,11 @@ import {
   handoverCreateSchema,
   handoverPatchSchema,
   normalizeMilestone as normalizeKey,
+  RETENTION_PAYABLE_ACCOUNT,
   type DocStatus,
   type HandoverCreate,
 } from '@aghora/shared';
+import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import {
   assertCanRead,
@@ -34,6 +36,8 @@ import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { activeProject, idParams, workflowActionRoute } from '../inventory/common.js';
 import { actorAndAudit, type AuditInfo } from '../procurement/common.js';
+import type { VoucherLineRow } from '../db/schema/vouchers.js';
+import { registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
 
 const DOC_TYPE = 'handover';
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
@@ -257,6 +261,32 @@ export async function retentionGate(db: DbOrTx, projectId: string, contractorId?
   if (open.length > 0) reasons.push(`${open.length} defect ${open.length === 1 ? 'ticket is' : 'tickets are'} not closed (${open.map((t) => t.docNo).join(', ')})`);
   return { projectId, contractorId: contractorId ?? null, asOf, blocked: reasons.length > 0, reasons, handedOverUnits: issued.length, dlpEndsOn, dlpExpired: issued.length > 0 && running.length === 0, openTickets: open };
 }
+
+/**
+ * The gate binds: a voucher that releases retention (a debit to 2150 Retention Payable) is
+ * refused at submit and again at approval while the project's gate is shut for that
+ * contractor (no handover yet, DLP still running on the voucher date, or open defect tickets).
+ */
+async function assertRetentionReleasable(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void> {
+  const retention = await systemAccount(tx, RETENTION_PAYABLE_ACCOUNT);
+  const releases = lines.filter((l) => l.accountId === retention.id && l.debitPaise > 0);
+  if (releases.length === 0) return;
+  const groups = new Map<string, { projectId: string; partyId: string | null }>();
+  for (const l of releases) {
+    const projectId = l.projectId ?? doc.projectId;
+    if (!projectId) throw new DomainError('RETENTION_PROJECT_REQUIRED', 422, 'Name the project whose retention is being released');
+    groups.set(`${projectId}:${l.partyId ?? ''}`, { projectId, partyId: l.partyId });
+  }
+  for (const g of groups.values()) {
+    const gate = await retentionGate(tx, g.projectId, g.partyId, doc.date);
+    if (gate.blocked) {
+      const [p] = await tx.select({ code: projects.code }).from(projects).where(eq(projects.id, g.projectId));
+      throw new DomainError('RETENTION_HELD', 422, `Retention on ${p?.code ?? 'this project'} cannot be released yet: ${gate.reasons.join('; ')}`);
+    }
+  }
+}
+
+registerVoucherGuard({ beforeSubmit: assertRetentionReleasable, beforeApprove: assertRetentionReleasable });
 
 /** Handovers (handover.manage prepares, an owner or manager issues) and the retention release gate. */
 export async function handoverRoutes(app: FastifyInstance): Promise<void> {

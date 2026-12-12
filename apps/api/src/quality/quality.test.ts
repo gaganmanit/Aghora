@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { qaTemplates } from '../db/schema/quality.js';
-import { billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
+import { systemAccount } from '../accounting/accounts.js';
+import { attachReceipt, billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 import { STARTER_TEMPLATES } from './starter-templates.js';
 
 let w: BillWorld;
@@ -251,6 +252,29 @@ describe('snags, handover and DLP', () => {
     expect(ok(await call(w.app, w.accountant, 'GET', `/api/dlp/retention-gate?projectId=${w.projectId}`)).blocked).toBe(true);
     // A project with nothing handed over is held too.
     expect(ok(await call(w.app, w.accountant, 'GET', `/api/dlp/retention-gate?projectId=${w.otherProjectId}`)).reasons[0]).toMatch(/No unit of this project has been handed over/);
+  });
+
+  it('a voucher releasing retention (Dr 2150) is refused while the gate is shut', async () => {
+    const pay = async (projectId: string) => {
+      const v = ok(
+        await call(w.app, w.accountant, 'POST', '/api/vouchers', {
+          type: 'payment', date: '2026-12-12', narration: 'Retention released to Ram Civil Works',
+          lines: [
+            { accountId: (await systemAccount(w.db, '2150')).id, partyId: w.contractorId, projectId, debitPaise: 50_000_00 },
+            { accountId: (await systemAccount(w.db, '1110')).id, creditPaise: 50_000_00 },
+          ],
+        }),
+        201,
+      );
+      await attachReceipt(w, v.id);
+      return call(w.app, w.accountant, 'POST', `/api/vouchers/${v.id}/submit`, {});
+    };
+    // Inside the DLP.
+    const inDlp = await pay(w.projectId);
+    expect(code(inDlp)).toBe('RETENTION_HELD');
+    expect(JSON.parse(inDlp.body).message).toMatch(/defect liability period runs until 2027-12-10/);
+    // Nothing handed over yet.
+    expect(JSON.parse((await pay(w.otherProjectId)).body).message).toMatch(/No unit of this project has been handed over/);
   });
 });
 
