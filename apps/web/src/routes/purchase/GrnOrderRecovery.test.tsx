@@ -5,12 +5,13 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
-import { newId, PROJECT } from '../../test-fixtures';
+import { newId, PROJECT, user } from '../../test-fixtures';
 import { testQueryClient } from '../../test-utils';
 import { GrnForm } from './GrnForm';
 import { PO_LISTS_KEY, poKey, type PoDetail, type PoSummary } from './types';
 
 const server = setupServer();
+const grnUser = user('owner');
 const id = newId(), lineId = newId(), draftId = newId();
 const photo = new File(['fictional delivery photo'], 'fictional-challan.png', { type: 'image/png' });
 let order: PoDetail, orderList: PoSummary[];
@@ -22,7 +23,7 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
 afterEach(() => { server.resetHandlers(); vi.restoreAllMocks(); });
 beforeEach(() => {
-  localStorage.clear();
+  localStorage.clear(); sessionStorage.clear();
   setTokens({ accessToken: 'test', refreshToken: 'test' });
   listFails = false; detailFails = false; creates = []; patches = []; submits = 0; uploads = 0;
   order = {
@@ -35,6 +36,7 @@ beforeEach(() => {
   };
   orderList = [order];
   server.use(
+    http.get('/api/me', () => HttpResponse.json(grnUser)),
     http.get('/api/purchase-orders', () => listFails ? new HttpResponse(null, { status: 503 }) : HttpResponse.json(orderList)),
     http.get('/api/purchase-orders/' + id, () => detailFails ? new HttpResponse(null, { status: 503 }) : HttpResponse.json(order)),
     http.post('/api/grns', async ({ request }) => { creates.push(await request.json() as Record<string, unknown>); return HttpResponse.json(saved(), { status: 201 }); }),
@@ -295,7 +297,8 @@ it('does not infer an existing draft after an ambiguous creation without a retur
   );
   const { onDone } = await open();
   await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', false));
+  await screen.findByRole('button', { name: 'Check delivery request' });
+  expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', true);
   expect(reads).toBe(0);
   expect(onDone).not.toHaveBeenCalled();
   expect(submits).toBe(0);

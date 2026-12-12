@@ -288,7 +288,7 @@ const grnFields = {
 };
 
 export const grnCreateSchema = z
-  .object(grnFields)
+  .object({ ...grnFields, requestId: uuid.optional() })
   .strict()
   .refine((g) => g.lines.some((l) => qtyToMilli(l.receivedQty) > 0n), { path: ["lines"], message: "Enter the quantity received of at least one item" });
 export type GrnCreate = z.infer<typeof grnCreateSchema>;

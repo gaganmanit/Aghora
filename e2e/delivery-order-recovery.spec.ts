@@ -24,6 +24,8 @@ async function attach(api: APIRequestContext, docType: string, docId: string) {
 }
 
 const scenarios = {
+  interrupted: 'recovers the exact saved delivery after losing the create reply and first lookup',
+  restored: 'opens the saved delivery after reload without creating, uploading or posting again',
   cancelled: 'keeps the entered delivery when the office cancels the selected order before saving',
   recorded: 'confirms a completed delivery by reading its receipt after the submit response is lost',
 };
@@ -69,8 +71,16 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async ({ 
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page).not.toHaveURL(/\/login/);
     const path = '/purchase-orders/' + order.id;
-    await page.goto(path);
-    await page.getByRole('link', { name: 'Record delivery', exact: true }).click();
+    if (scenario === 'restored') {
+      await page.goto('/deliveries/new');
+      const selector = page.getByRole('combobox', { name: 'Purchase order', exact: true });
+      await selector.selectOption(order.id);
+      await expect(page).toHaveURL(new RegExp('/deliveries/new\\?poId=' + order.id + '$'));
+      await expect(selector).toHaveValue(order.id);
+    } else {
+      await page.goto(path);
+      await page.getByRole('link', { name: 'Record delivery', exact: true }).click();
+    }
     const quantity = page.getByLabel(item.name + ' received now', { exact: true });
     const challan = page.getByLabel('Challan no.', { exact: true });
     const note = page.getByRole('textbox', { name: 'Note', exact: true });
@@ -85,6 +95,96 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async ({ 
       const url = new URL(r.url());
       if (r.method() !== 'GET' && /^\/api\/(grns|files)(\/|$)/.test(url.pathname)) written.push(r.method() + ' ' + url.pathname);
     });
+    if (scenario === 'interrupted' || scenario === 'restored') {
+      let deliveryId = '';
+      let requestId = '';
+      await page.route('**/api/grns', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        requestId = route.request().postDataJSON().requestId;
+        const response = await route.fetch();
+        expect(response.status()).toBe(201);
+        deliveryId = (await response.json()).id;
+        await route.abort('failed');
+      }, { times: 1 });
+      const record = page.getByRole('button', { name: 'Record delivery', exact: true });
+      const lookup = page.getByRole('button', { name: 'Check delivery request', exact: true });
+      await record.click();
+      await expect(lookup).toBeVisible();
+      expect(requestId).toMatch(/^[\da-f-]{36}$/);
+      expect(deliveryId).toBeTruthy();
+      await expect(record).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled();
+      await expect(quantity).toHaveValue('25.125');
+      await expect(challan).toHaveValue('CH-' + run);
+      await expect(preview).toBeVisible();
+      if (scenario === 'restored') {
+        await page.reload();
+        await expect(lookup).toBeVisible();
+        await expect(preview).toHaveCount(0);
+      } else {
+        await page.route('**/api/grns/requests/**', route => route.fulfill({
+          status: 503, json: { code: 'UNAVAILABLE', message: 'Fictional lookup interruption' },
+        }), { times: 1 });
+        await lookup.click();
+        await expect(page.getByText('Could not check this delivery request', { exact: true })).toBeVisible();
+        await expect(preview).toBeVisible();
+        await expect(record).toBeDisabled();
+      }
+      const found = page.waitForResponse(r => {
+        const url = new URL(r.url());
+        return r.request().method() === 'GET' && url.pathname === '/api/grns/requests/' + requestId
+          && url.searchParams.get('purchaseOrderId') === order.id;
+      });
+      await lookup.click();
+      const response = await found;
+      expect(response.status()).toBe(200);
+      expect(response.headers()['cache-control']).toContain('no-store');
+      expect(await response.json()).toMatchObject({ delivery: { id: deliveryId, status: 'draft', purchaseOrderId: order.id } });
+      expect(written).toEqual(['POST /api/grns']);
+      const resume = page.getByRole('button', { name: 'Continue saved delivery', exact: true });
+      if (scenario === 'restored') {
+        const open = page.getByRole('link', { name: 'Open saved delivery', exact: true });
+        await expect(open).toBeVisible();
+        await expect(resume).toHaveCount(0);
+        await open.click();
+        await expect(page).toHaveURL(new RegExp('/deliveries/' + deliveryId + '$'));
+        expect(await call(api, '/api/grns/' + deliveryId)).toMatchObject({ status: 'draft', attachments: [] });
+        expect(await call(api, '/api' + path)).toMatchObject({ lines: [{ receivedQty: '0.000' }] });
+        expect(written).toEqual(['POST /api/grns']);
+      } else {
+        await expect(resume).toBeVisible();
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+          await resume.evaluate(el => el.scrollIntoView({ block: 'center' }));
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+          await page.screenshot({ path: info.outputPath('delivery-request-' + width + '.png'), animations: 'disabled' });
+        }
+        const popup = page.waitForEvent('popup');
+        await page.getByRole('link', { name: 'Open saved delivery', exact: true }).click();
+        const review = await popup;
+        await expect(review).toHaveURL(new RegExp('/deliveries/' + deliveryId + '$'));
+        await expect(review.getByRole('heading', { name: 'Draft delivery', exact: true })).toBeVisible();
+        await review.close();
+        await expect(preview).toBeVisible();
+        await resume.click();
+        await expect(page.getByText(/new tab/)).toHaveCount(0);
+        await expect(record).toBeEnabled();
+        await expect(quantity).toHaveValue('25.125');
+        await expect(challan).toHaveValue('CH-' + run);
+        await expect(note).toHaveValue('Fictional load held at gate');
+        await expect(preview).toBeVisible();
+        expect(written).toEqual(['POST /api/grns']);
+        await record.click();
+        await expect(page).toHaveURL(new RegExp('/deliveries/' + deliveryId + '$'));
+        expect(written).toEqual(['POST /api/grns', 'PATCH /api/grns/' + deliveryId, 'POST /api/files', 'POST /api/grns/' + deliveryId + '/submit']);
+        expect((await call(api, '/api/grns/' + deliveryId)).attachments).toHaveLength(1);
+        expect(await call(api, '/api' + path)).toMatchObject({
+          receipts: [{ id: deliveryId, status: 'posted' }], lines: [{ receivedQty: '25.125' }],
+        });
+      }
+      expect(await call(api, '/api/grns?purchaseOrderId=' + order.id)).toEqual([expect.objectContaining({ id: deliveryId })]);
+      return;
+    }
     if (scenario === 'recorded') {
       const vehicle = page.getByLabel('Vehicle no.', { exact: true });
       await vehicle.fill('  mp04 fic777  ');

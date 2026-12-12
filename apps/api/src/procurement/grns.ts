@@ -47,6 +47,8 @@ import { billedByLine, receiptStatusOf } from './purchase-orders.js';
 import { lockPurchaseOrderAllocation } from './indentAllocation.js';
 import { reverseMovements } from '../inventory/common.js';
 
+import { findGrnRequest, grnRequestFields, replayGrnRequest } from './grnRequest.js';
+
 const DOC_TYPE = 'grn';
 const idParams = z.object({ id: z.string().uuid() });
 const listQuery = z.object({
@@ -205,7 +207,9 @@ export async function listGrns(db: DbOrTx, f: { status?: 'draft' | 'posted'; pro
     .orderBy(desc(grns.grnDate), desc(grns.createdAt));
 }
 
-export async function createGrn(tx: Tx, input: GrnCreate, user: AuthUser, audit: AuditInfo = {}) {
+export async function createGrn(tx: Tx, input: GrnCreate, user: AuthUser, audit: AuditInfo = {}): Promise<GrnDetail & { replayed?: true }> {
+  const original = await replayGrnRequest(tx, input, user);
+  if (original) return { ...await getGrn(tx, original), replayed: true };
   // Reserve the right to link a new draft before cancellation checks for deliveries.
   const { po, byId } = await checkGrn(tx, input, user, 'share');
   const [row] = await tx
@@ -214,6 +218,7 @@ export async function createGrn(tx: Tx, input: GrnCreate, user: AuthUser, audit:
       purchaseOrderId: po.id,
       projectId: po.projectId,
       vendorId: po.vendorId,
+      ...grnRequestFields(input, user.id),
       grnDate: input.grnDate,
       challanNo: input.challanNo ?? null,
       vehicleNo: input.vehicleNo ?? null,
@@ -458,6 +463,17 @@ export async function grnRoutes(app: FastifyInstance): Promise<void> {
     return sup ? rows.map(strip) : rows;
   });
 
+  app.get('/api/grns/requests/:requestId', { preHandler: writers }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { requestId } = z.object({ requestId: z.string().uuid() }).parse(req.params);
+    const { purchaseOrderId } = z.object({ purchaseOrderId: z.string().uuid() }).strict().parse(req.query);
+    const delivery = await app.db.transaction(async tx => {
+      const id = await findGrnRequest(tx, requestId.toLowerCase(), purchaseOrderId.toLowerCase(), req.user);
+      return id ? getGrn(tx, id) : null;
+    });
+    return { delivery: delivery ? await view(req.user, delivery) : null };
+  });
+
   app.get('/api/grns/:id', { preHandler: app.authenticate }, async (req) => {
     const { id } = idParams.parse(req.params);
     const def = getDocType(DOC_TYPE);
@@ -471,7 +487,7 @@ export async function grnRoutes(app: FastifyInstance): Promise<void> {
     const body = grnCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => createGrn(tx, body, req.user, audit));
-    return reply.status(201).send(await view(req.user, created));
+    return reply.status(created.replayed ? 200 : 201).send(await view(req.user, created));
   });
 
   app.patch('/api/grns/:id', { preHandler: writers }, async (req) => {

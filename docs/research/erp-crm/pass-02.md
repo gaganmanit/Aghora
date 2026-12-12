@@ -249,3 +249,13 @@ The synthetic site tests reproduced both competing credit allocations and a clos
 | [ERPNext purchase order versioning](https://docs.frappe.io/erpnext/document-versioning) | The purchase order example records changes and links previous versions in the version log. | Preserve the existing audit trail. An unsuccessful save must write no audit change. Let staff compare their current form with a freshly read order before choosing whether to use it. |
 
 Two tabs could each send a full replacement of the same draft. The second could silently undo the first tab’s negotiated changes. A separate issue appeared when merely opening an existing order with empty terms or delivery date. The editor filled both from new-order defaults. Keep intentional blanks on saved drafts. New orders keep their normal defaults.
+
+## Delivery creation after an interrupted response
+
+| Source | Observed behaviour | Aghora decision and regression |
+| --- | --- | --- |
+| [ERPNext purchase receipt](https://docs.frappe.io/erpnext/purchase-receipt) | Several deliveries can fulfil a single order. Accepted and rejected stock affect different balances. | Two loads from the same order can look identical. Use a unique request per delivery. Test two separately requested loads and a repeat of the same request. |
+| [Business Central partial receipts](https://learn.microsoft.com/en-us/dynamics365/business-central/purchasing-how-record-purchases) | The received quantity stays below the ordered quantity after a partial receipt. | Verify a partial delivery of 25.125 on an order for 100. A lost response, lookup and intentional completion must change received stock exactly once. |
+| [Stripe request retries](https://docs.stripe.com/api/idempotent_requests) | The client chooses a random key and the service compares retry parameters with the first operation. This is an API design reference. | Tie each request to its creator and original delivery fields. A matching retry returns the current record, even if edited, posted or cancelled. A changed intent gets a conflict. Check current project access before returning anything. |
+
+The earlier recovery screen needed the server’s delivery ID. If creation succeeded and the response disappeared before the phone received that ID, a second tap could create another draft. Check the reference explicitly before retrying. In the same tab, preserve selected files for the operator to finish the saved draft. A browser reload can recover the saved record and order selection. Local files still require reselection. Preserve legacy clients and avoid guessing by challan, quantity or date.

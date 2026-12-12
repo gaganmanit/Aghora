@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, CheckCheck, Minus, PackageCheck, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
+import { useMe } from '../../auth';
+import { forgetGrnRequest, keepGrnRequest, readGrnRequest } from './grnRequest';
 import { uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, Callout, Card, cn, EmptyState, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
@@ -27,6 +29,14 @@ interface DeliveryIntent {
   vehicleNo: string | null;
   notes: string | null;
   lines: Array<{ poLineId: string; receivedQty: string; rejectedQty: string; rejectReason: string | null }>;
+}
+interface CreationRequest {
+  key: string;
+  original: DeliveryIntent | null;
+  post: boolean;
+  restored: boolean;
+  phase: 'sending' | 'checking' | 'uncertain' | 'changed' | 'missing' | 'resume' | 'review' | 'known' | 'invalid';
+  found: GrnDetail | null;
 }
 interface DeliveryRecovery {
   id: string;
@@ -61,7 +71,9 @@ const due = (l: PoLine) => Math.max(0, Number(l.qty) - Number(l.receivedQty));
  * quantity that came (big boxes with − / + steps), anything refused and why, photos of the
  * challan and the material, and post it. A failed post keeps the draft and retries it.
  */
-export function GrnForm({ poId: initialPoId, onDone }: { poId?: string; onDone: (g: GrnDetail) => void }) {
+export function GrnForm({ poId: initialPoId, onSelectOrder, onDone }: { poId?: string; onSelectOrder?: (id: string) => void; onDone: (g: GrnDetail) => void }) {
+  const me = useMe();
+  const [locked, setLocked] = useState(false);
   const orders = useQuery({ queryKey: [...PO_LISTS_KEY, { open: true }], queryFn: () => api<PoSummary[]>('/api/purchase-orders?status=posted') });
   const [poId, setPoId] = useState(initialPoId ?? '');
   const po = useQuery({ queryKey: poKey(poId), queryFn: () => api<PoDetail>(`/api/purchase-orders/${poId}`), enabled: !!poId });
@@ -72,6 +84,8 @@ export function GrnForm({ poId: initialPoId, onDone }: { poId?: string; onDone: 
   const selected = po.data?.id === poId ? po.data : opened;
   const choices = selected && !open.some(order => order.id === poId) ? [...open, selected] : open;
 
+  if (!me.data && me.error) return <ErrorBanner error={me.error} />;
+  if (!me.data) return <LoadingState />;
   if (orders.error && !orders.data && !opened) return <ErrorBanner error={orders.error} />;
   if (!orders.data && !opened) return <LoadingState />;
   if (open.length === 0 && !poId)
@@ -88,7 +102,11 @@ export function GrnForm({ poId: initialPoId, onDone }: { poId?: string; onDone: 
       </Callout>}
       <Card title="Which order?" description="The purchase order this material came against.">
         <Field label="Purchase order">
-          <Select value={poId} onChange={(e) => setPoId(e.target.value)}>
+          <Select value={poId} disabled={locked || !!readGrnRequest(me.data.id, poId)} onChange={(e) => {
+            if (locked) return;
+            if (onSelectOrder) onSelectOrder(e.target.value);
+            else setPoId(e.target.value);
+          }}>
             <option value="">Choose the order</option>
             {choices.map((p) => (
               <option key={p.id} value={p.id}>
@@ -100,14 +118,30 @@ export function GrnForm({ poId: initialPoId, onDone }: { poId?: string; onDone: 
       </Card>
       {po.error && !opened && <ErrorBanner error={po.error} />}
       {poId && !opened && !po.error && <LoadingState />}
-      {opened && <Lines key={opened.id} po={opened} current={po.data} readError={po.error} onDone={onDone} />}
+      {opened && <Lines key={`${me.data.id}.${opened.id}`} ownerId={me.data.id} onLock={setLocked} po={opened} current={po.data} readError={po.error} onDone={onDone} />}
     </div>
   );
 }
 
-function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoDetail; readError: unknown; onDone: (g: GrnDetail) => void }) {
+function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: string; onLock: (locked: boolean) => void; po: PoDetail; current?: PoDetail; readError: unknown; onDone: (g: GrnDetail) => void }) {
   const qc = useQueryClient();
   const photoId = useId();
+  const [restored] = useState(() => readGrnRequest(ownerId, po.id));
+  const [creation, setCreation] = useState<CreationRequest | null>(() => restored ? { key: restored.requestId, original: null, post: false, restored: true, phase: 'uncertain', found: null } : null);
+  const activeKey = useRef(restored?.requestId ?? null);
+  const busy = useRef(false);
+  const [storageFailed, setStorageFailed] = useState(!!restored && !restored.stored);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const forget = (key: string) => { forgetGrnRequest(ownerId, po.id, key); if (activeKey.current === key) activeKey.current = null; };
+  const requestBlocked = !!creation && creation.phase !== 'known';
+  const creationNotice = useRef<HTMLDivElement>(null);
+  const showRequest = requestBlocked && creation.phase !== 'sending';
+  useEffect(() => {
+    if (!showRequest || creation?.phase === 'checking') return;
+    creationNotice.current?.focus({ preventScroll: true });
+    creationNotice.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  }, [showRequest, creation?.phase]);
   const [grnDate, setGrnDate] = useState(todayIst());
   const [challanNo, setChallanNo] = useState('');
   const [vehicleNo, setVehicleNo] = useState('');
@@ -144,11 +178,11 @@ function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoD
       if (fresh.id !== po.id) { setRequiresCheck(true); return; }
       qc.setQueryData(poKey(po.id), fresh);
       setRequiresCheck(!definitelyOpen(fresh));
-      if (definitelyOpen(fresh)) save.reset();
+      if (definitelyOpen(fresh)) { save.reset(); retryRequest.reset(); }
     },
     onError: () => setRequiresCheck(true),
   });
-  const blocked = closed || requiresCheck || check.isPending || deliveryUnconfirmed;
+  const blocked = closed || requiresCheck || check.isPending || deliveryUnconfirmed || requestBlocked;
   const set = (id: string, patch: Partial<LineState>) => setLines((ls) => ({ ...ls, [id]: { ...ls[id]!, ...patch } }));
 
   const errors = useMemo(() => {
@@ -182,11 +216,77 @@ function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoD
   });
 
   const complete = async (saved: GrnDetail, post: boolean) => {
+    if (activeKey.current) forget(activeKey.current);
     qc.setQueryData(grnKey(saved.id), saved);
     await refreshProcurement(qc);
     toast.success(post ? `Delivery ${saved.docNo ?? ''} recorded` : 'Draft saved');
-    onDone(saved);
+    if (mounted.current) onDone(saved);
   };
+  const beginRequest = (intent: DeliveryIntent, post: boolean, previous?: CreationRequest) => {
+    const request: CreationRequest = previous
+      ? { ...previous, original: previous.original ?? intent, phase: 'sending', found: null }
+      : { key: activeKey.current ?? crypto.randomUUID(), original: intent, post, restored: false, phase: 'sending', found: null };
+    requestCheck.reset();
+    activeKey.current = request.key;
+    setStorageFailed(!keepGrnRequest(ownerId, po.id, request.key));
+    setCreation(request);
+    return request;
+  };
+  const createDelivery = async (request: CreationRequest) => {
+    try { return await api<GrnDetail & { replayed?: boolean }>('/api/grns', { method: 'POST', body: { purchaseOrderId: po.id, ...request.original!, requestId: request.key } }); }
+    catch (error) {
+      const definitive = error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status) && error.code !== 'GRN_REQUEST_CHANGED';
+      if (definitive) { forget(request.key); if (mounted.current) setCreation(null); throw error; }
+      if (mounted.current) setCreation({ ...request, phase: error instanceof ApiError && error.code === 'GRN_REQUEST_CHANGED' ? 'changed' : 'uncertain' });
+      return null;
+    }
+  };
+  const foundRequest = (request: CreationRequest, found: GrnDetail, freshOrder?: PoDetail) => {
+    if (!mounted.current) return;
+    if (!found || typeof found.id !== 'string' || found.purchaseOrderId !== po.id || found.createdBy !== ownerId) {
+      setCreation({ ...request, phase: 'invalid', found: null }); return;
+    }
+    const eligible = !!freshOrder && freshOrder.id === po.id && definitelyOpen(freshOrder);
+    const resume = !request.restored && !!request.original && found.status === 'draft' &&
+      matchesDelivery(found, found.id, po.id, request.original) && Array.isArray(found.attachments) && found.attachments.length === 0 && eligible;
+    qc.setQueryData(grnKey(found.id), found);
+    setCreation({ ...request, phase: resume ? 'resume' : 'review', found });
+  };
+  const requestCheck = useMutation({
+    networkMode: 'always',
+    mutationFn: async (request: CreationRequest) => {
+      const [lookup, order] = await Promise.allSettled([
+        api<{ delivery: GrnDetail | null }>(`/api/grns/requests/${request.key}?purchaseOrderId=${encodeURIComponent(po.id)}`),
+        api<PoDetail>(`/api/purchase-orders/${po.id}`),
+      ]);
+      if (lookup.status === 'rejected') throw lookup.reason;
+      if (!lookup.value || !('delivery' in lookup.value)) throw new Error('Delivery request could not be confirmed.');
+      return { delivery: lookup.value.delivery, order: order.status === 'fulfilled' && order.value.id === po.id ? order.value : null };
+    },
+    onMutate: request => setCreation({ ...request, phase: 'checking' }),
+    onError: (_error, request) => { if (mounted.current) setCreation({ ...request, phase: 'uncertain' }); },
+    onSuccess: (result, request) => {
+      if (!mounted.current) return;
+      if (result.order) qc.setQueryData(poKey(po.id), result.order);
+      setRequiresCheck(!result.order || !definitelyOpen(result.order));
+      if (result.delivery === null) setCreation({ ...request, phase: 'missing', found: null });
+      else foundRequest(request, result.delivery, result.order ?? undefined);
+    },
+    onSettled: () => { busy.current = false; },
+  });
+  const retryRequest = useMutation({
+    networkMode: 'always',
+    mutationFn: async (request: CreationRequest) => {
+      const next = beginRequest(request.original ?? body(), request.post, request);
+      const delivery = await createDelivery(next);
+      return { request: next, delivery };
+    },
+    onError: error => { if (error instanceof ApiError && error.code === 'PO_NOT_OPEN') setRequiresCheck(true); },
+    onSuccess: result => {
+      if (result.delivery) foundRequest({ ...result.request, restored: result.request.restored && !!result.delivery.replayed }, result.delivery, current ?? po);
+    },
+    onSettled: () => { busy.current = false; },
+  });
   const readDelivery = async (request: DeliveryRecovery) => {
     const fresh = await api<GrnDetail>(`/api/grns/${request.id}`);
     return matchesDelivery(fresh, request.id, po.id, request.expected) && ['draft', 'posted'].includes(fresh.status) ? fresh : null;
@@ -230,13 +330,24 @@ function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoD
           if (postedConflict(error)) return recoverKnownDelivery(id, intent, post);
           throw error;
         }
-      } else id = (await api<GrnDetail>('/api/grns', { method: 'POST', body: { purchaseOrderId: po.id, ...intent } })).id;
+      } else {
+        const request = beginRequest(intent, post);
+        const created = await createDelivery(request);
+        if (!created || !mounted.current) return { saved: null, post };
+        if (created.replayed || (created.status != null && created.status !== 'draft')) {
+          foundRequest(request, created, current ?? po); return { saved: null, post };
+        }
+        id = created.id;
+        setCreation({ ...request, phase: 'known', found: created });
+      }
       setDraft({ id, uploaded });
       for (const f of photos.slice(uploaded)) {
+        if (!mounted.current) return { saved: null, post };
         await uploadAttachment('grn', id, f);
         uploaded += 1;
         setDraft({ id, uploaded });
       }
+      if (!mounted.current) return { saved: null, post };
       if (!post) return { saved: await api<GrnDetail>(`/api/grns/${id}`), post };
       try {
         return { saved: await api<GrnDetail>(`/api/grns/${id}/submit`, { method: 'POST', body: {} }), post };
@@ -253,10 +364,18 @@ function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoD
     onSuccess: async ({ saved, post }) => {
       if (saved) await complete(saved, post);
     },
+    onSettled: () => { busy.current = false; },
   });
+  const fieldsFrozen = save.isPending || retryRequest.isPending || deliveryUnconfirmed ||
+    (!!creation && creation.phase !== 'known' && !(creation.restored && creation.phase === 'missing'));
+  useEffect(() => {
+    onLock(!!creation || !!draft || save.isPending || deliveryUnconfirmed);
+    return () => onLock(false);
+  }, [creation, draft, save.isPending, deliveryUnconfirmed, onLock]);
   const go = (post: boolean) => {
     setTried(true);
-    if (blocked || save.isPending || nothing || Object.keys(errors).length > 0) return;
+    if (busy.current || blocked || save.isPending || nothing || Object.keys(errors).length > 0) return;
+    busy.current = true;
     setDeliveryRecovery(null);
     save.mutate(post);
   };
@@ -287,6 +406,39 @@ function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoD
             : 'The recording response was not confirmed. Check this saved delivery before saving or recording again. Your entries and photos are kept.'}
         </Callout>
       </div>}
+      {showRequest && <div ref={creationNotice} role="region" aria-label="Delivery request recovery" tabIndex={-1} className="outline-none">
+        <Callout role="alert" tone="warning"
+          title={requestCheck.isError ? 'Could not check this delivery request' : creation.phase === 'changed' ? 'Delivery request changed' : creation.phase === 'missing' ? 'No delivery found for this request' : creation.found ? 'Saved delivery found' : 'Delivery request not confirmed'}
+          action={<div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={requestCheck.isPending} disabled={save.isPending || retryRequest.isPending} onClick={() => { if (!busy.current) { busy.current = true; requestCheck.mutate(creation); } }}>Check delivery request</Button>
+            {creation.phase === 'missing' && !closed && !requiresCheck && !readError && definitelyOpen(current ?? po) && <Button loading={retryRequest.isPending} onClick={() => {
+              setTried(true); if (!busy.current && !nothing && Object.keys(errors).length === 0 && !retryRequest.isPending) { busy.current = true; retryRequest.mutate(creation); }
+            }}>Retry delivery request</Button>}
+            {creation.phase === 'resume' && !closed && !requiresCheck && !readError && <Button onClick={() => {
+              if (!creation.found || !definitelyOpen(current ?? po)) return;
+              setDraft({ id: creation.found.id, uploaded: 0 });
+              setCreation({ ...creation, phase: 'known' }); save.reset();
+            }}>Continue saved delivery</Button>}
+            {creation.found && <a href={`/deliveries/${creation.found.id}`} target={photos.length ? '_blank' : undefined} rel={photos.length ? 'noopener noreferrer' : undefined}
+              className="inline-flex items-center font-medium text-blue-700 underline" onClick={event => {
+                if (photos.length) return;
+                event.preventDefault(); forget(creation.key); onDone(creation.found!);
+              }}>Open saved delivery</a>}
+          </div>}>
+          {creation.phase === 'missing' ? 'Retrying uses this same request reference and may create a draft if the first request did not reach the server. Review the order before retrying.'
+            : creation.phase === 'resume' ? 'Continue to review your entries before saving or recording this draft.'
+            : creation.found ? 'Review this receipt and its current status. This form will not overwrite it or record it automatically.'
+            : creation.restored && !creation.original ? 'A pending request reference was restored. Delivery entries and photos are not restored after a reload. Check this request before starting another.'
+            : 'Your entered delivery and photos are kept. Check this request before saving or recording again.'}
+        </Callout>
+      </div>}
+      {showRequest && creation.found && photos.length > 0 && <Callout tone="info">
+        The saved delivery opens in a new tab. {creation.phase === 'resume'
+          ? 'Continue here to upload your photos when you save or record.'
+          : 'Save your photos from this form before leaving.'}
+      </Callout>}
+      {storageFailed && <Callout tone="warning">This browser could not keep the recovery reference in session storage. Keep this form open until the request is confirmed.</Callout>}
+      <fieldset disabled={fieldsFrozen} className="space-y-5">
       <Card title="Delivery" description={`${po.vendorName} → ${po.site?.code ?? po.projectCode} ${po.site?.name ?? po.projectName}`}>
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Date received">
@@ -403,6 +555,7 @@ function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoD
               {previews.map((p, i) => (
                 <li key={p} className="relative">
                   <img src={p} alt={`Photo ${i + 1}`} className="size-24 rounded-lg object-cover ring-1 ring-slate-200" />
+                  {creation?.found && <a href={p} download={photos[i]?.name} className="mt-1 inline-block text-label font-medium text-blue-700 underline">Save photo {i + 1}</a>}
                   {i >= (draft?.uploaded ?? 0) && (
                     <IconButton icon={Trash2} size="sm" label={`Remove photo ${i + 1}`} className="absolute top-1 right-1 bg-white/90 shadow-sm ring-1 ring-slate-200 backdrop-blur-sm" onClick={() => setPhotos((ps) => ps.filter((_, j) => j !== i))} />
                   )}
@@ -442,7 +595,8 @@ function Lines({ po, current, readError, onDone }: { po: PoDetail; current?: PoD
         <Textarea rows={2} aria-label="Note" maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Unloaded near block B" />
       </Card>
 
-      {!requiresCheck && !closed && !deliveryUnconfirmed && <ErrorBanner error={save.error} />}
+      </fieldset>
+      {!requiresCheck && !closed && !deliveryUnconfirmed && !requestBlocked && <ErrorBanner error={retryRequest.error ?? save.error} />}
       <StickyBar>
         <div className="flex items-center gap-3">
           <p className="mr-auto hidden text-sm whitespace-nowrap text-slate-500 sm:block">

@@ -143,7 +143,11 @@ export function NewGrnPage({ poId }: { poId?: string }) {
   return (
     <div>
       <PageHeader eyebrow={<BackLink to={DELIVERIES_PATH}>All deliveries</BackLink>} title="Record delivery" description="Count what came, note anything refused, and photograph the challan." />
-      <GrnForm poId={poId} onDone={(g) => void navigate({ to: '/deliveries/$id', params: { id: g.id } })} />
+      <GrnForm
+        poId={poId}
+        onSelectOrder={id => void navigate({ to: '/deliveries/new', search: { poId: id || undefined }, replace: true })}
+        onDone={(g) => void navigate({ to: '/deliveries/$id', params: { id: g.id } })}
+      />
     </div>
   );
 }

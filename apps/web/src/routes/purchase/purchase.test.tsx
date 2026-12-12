@@ -26,6 +26,7 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 const NOW = '2026-12-12T06:00:00.000Z';
+const DEFAULT_USER = user('owner');
 
 function item(code: string, name: string, uom: string, gstBps = 1800): Item {
   return { id: newId(), code, name, category: 'material', uom, hsnSac: '2523', gstBps, reorderLevel: null, active: true, createdAt: NOW };
@@ -51,9 +52,10 @@ function rate(v: VendorRow, it: Item, ratePaise: number, preferredRank = 1): Ven
 }
 
 beforeEach(() => {
-  localStorage.clear();
+  localStorage.clear(); sessionStorage.clear();
   setTokens({ accessToken: 't', refreshToken: 'r' });
   server.use(
+    http.get('/api/me', () => HttpResponse.json(DEFAULT_USER)),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
     http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
     http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key) ?? { key: params.key, value: null })),
@@ -169,6 +171,7 @@ describe('Delivery (GRN) form', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ status: 'posted' })));
     expect(posted).toEqual({
       purchaseOrderId: po.id,
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
       grnDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       challanNo: null,
       vehicleNo: null,

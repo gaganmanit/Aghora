@@ -12,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
@@ -259,6 +260,9 @@ export const grns = pgTable(
     vendorId: uuid('vendor_id')
       .notNull()
       .references(() => parties.id),
+    // Original creation identity is retained through editing, posting and cancellation.
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
     grnDate: date('grn_date').notNull(),
     challanNo: text('challan_no'),
     vehicleNo: text('vehicle_no'),
@@ -278,6 +282,8 @@ export const grns = pgTable(
     check('grns_status_check', sql`${t.status} in ('draft', 'posted', 'cancelled')`),
     // A posted GRN keeps its number when the owner cancels it; a discarded draft never had one.
     check('grns_posted_check', sql`(${t.status} <> 'posted' or ${t.docNo} is not null) and (${t.status} <> 'draft' or ${t.docNo} is null)`),
+    check('grns_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[a-f0-9]{64}$')`),
+    uniqueIndex('grns_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     index('grns_po_idx').on(t.purchaseOrderId),
     index('grns_project_idx').on(t.projectId),
   ],
