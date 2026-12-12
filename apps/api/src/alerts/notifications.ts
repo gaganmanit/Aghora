@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { checkDocTransition, pendingAction, type DocStatus, type DocType, type Role } from '@aghora/shared';
+import { checkDocTransition, pendingAction, type DocStatus, type DocType, type Role, type TransitionContext } from '@aghora/shared';
 import { getDocType, onTransition, type TransitionEvent } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { notifications } from '../db/schema/alerts.js';
@@ -113,7 +113,7 @@ async function hasActiveManager(db: DbOrTx): Promise<boolean> {
 export async function nextApprovers(
   db: DbOrTx,
   docType: DocType,
-  doc: { status: DocStatus; createdBy: string; amountPaise?: number },
+  doc: { status: DocStatus; createdBy: string; amountPaise?: number; rules?: Partial<TransitionContext>; ownerStep?: boolean },
 ): Promise<string[]> {
   const action = pendingAction(docType, doc.status);
   if (!action) return [];
@@ -130,7 +130,7 @@ export async function nextApprovers(
     .filter((u) => {
       const isCreator = u.id === doc.createdBy;
       if (u.role === 'manager' && isCreator) return false;
-      if (u.role === 'owner' && doc.status === 'submitted' && creator.role !== 'manager' && !ownerVerifiesAll) return false;
+      if (u.role === 'owner' && doc.status === 'submitted' && creator.role !== 'manager' && !ownerVerifiesAll && !doc.ownerStep) return false;
       return checkDocTransition(docType, u.role, action, {
         status: doc.status,
         isCreator,
@@ -138,6 +138,7 @@ export async function nextApprovers(
         ownerSelfApprove,
         amountPaise: doc.amountPaise,
         ownerApprovalThresholdPaise: typeof threshold === 'number' ? threshold : null,
+        ...doc.rules,
       }).ok;
     })
     .map((u) => u.id);
@@ -155,7 +156,11 @@ async function onWorkflowStep(tx: DbOrTx, e: TransitionEvent): Promise<void> {
 
   if (e.to === 'submitted' || e.to === 'verified') {
     const next = pendingAction(e.type, e.to);
-    const approvers = (await nextApprovers(tx, e.type, { status: e.to, createdBy: e.doc.createdBy, amountPaise: summary?.amountPaise ?? e.doc.amountPaise })).filter(
+    // The type's own rules (a quotation's discount against the managers' limit) decide who may act, as in the inbox.
+    const rules = summary?.rules ?? (await def.load(tx, e.doc.id))?.rules;
+    const approvers = (
+      await nextApprovers(tx, e.type, { status: e.to, createdBy: e.doc.createdBy, amountPaise: summary?.amountPaise ?? e.doc.amountPaise, rules, ownerStep: summary?.ownerStep })
+    ).filter(
       (id) => id !== e.actor.id,
     );
     await notify(tx, approvers, {

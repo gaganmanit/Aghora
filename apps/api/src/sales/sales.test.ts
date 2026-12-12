@@ -205,6 +205,11 @@ describe('three-tier quotations', () => {
     expect(JSON.stringify(ownerInbox)).toContain(v1.id);
     const managerInbox = await ok(await go(w.manager, 'GET', '/api/approvals/inbox'));
     expect(JSON.stringify(managerInbox)).not.toContain(v1.id);
+    // Notifications follow the same rule: the owner is asked, the managers are not.
+    const told = async (u: typeof w.owner) => JSON.stringify((await ok(await go(u, 'GET', '/api/notifications'))).items).includes(v1.id);
+    expect(await told(w.owner)).toBe(true);
+    expect(await told(w.manager)).toBe(false);
+    expect(await told(w.manager2)).toBe(false);
     const approved = await ok(await go(w.owner, 'POST', `/api/quotations/${v1.id}/approve`, {}));
     expect(approved).toMatchObject({ status: 'posted', docNo: `QT/${FY}/00001`, version: 1 });
   });
