@@ -21,6 +21,18 @@ export const PERMISSIONS = {
   /** Record a delivery at site (GRN) and material issued to work. */
   "grn.create": ["owner", "manager", "supervisor"],
   "stock.issue": ["owner", "manager", "supervisor"],
+  /** Import GSTR-2B, reconcile it, act on mismatches, GST on advances. */
+  "gst.manage": ["owner", "accountant"],
+  /** Import bank statements and reconcile them with the books. */
+  "bank.reconcile": ["owner", "accountant"],
+  /** Add documents (and new versions) to the document store; supervisors on their projects only. */
+  "dms.upload": ["owner", "manager", "accountant", "supervisor"],
+  /** Edit any document's details, access and archive state. */
+  "dms.manage": ["owner", "manager", "accountant"],
+  /** Configure the escalation matrix. */
+  "escalations.manage": ["owner"],
+  /** Set project budgets by cost head. */
+  "budgets.manage": ["owner"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

@@ -135,4 +135,8 @@ export const SETTING_SCHEMAS = {
   "grn.over_receipt_tolerance_pct": z.number().min(0).max(100),
   /** 3-way match: quantity and rate differences within this percent count as matched. */
   "match.tolerance_pct": z.number().min(0).max(100),
+  /** The dashboard design everyone sees unless they picked their own (web design registry id). */
+  "dashboard.default_design": z.string().trim().min(1).max(60).regex(/^[a-z0-9-]+$/),
+  /** Escalation evaluator: hours between automatic runs (0 turns the timer off; it still runs on request). */
+  "escalation.interval_minutes": z.number().int().min(0).max(1440),
 } as const satisfies Record<string, z.ZodTypeAny>;

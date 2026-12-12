@@ -12,3 +12,7 @@ export * from "./labour";
 export * from "./schemas/labour";
 export * from "./words";
 export * from "./schemas/procurement";
+export * from "./gstr2b";
+export * from "./bankcsv";
+export * from "./schemas/compliance";
+export * from "./schemas/workspace";
