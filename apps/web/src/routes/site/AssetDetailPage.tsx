@@ -274,6 +274,13 @@ function useRefresh(a: AssetDetail) {
   return () => Promise.all([qc.invalidateQueries({ queryKey: key(a.id) }), qc.invalidateQueries({ queryKey: listKey('asset') })]);
 }
 
+function matchesSelectedFiles(files: AssetVerification['attachments'], picked: File[], confirmed: number) {
+  return files.length >= confirmed && files.length <= picked.length && files.every((file, index) => {
+    const choice = picked[index];
+    return choice && file.filename === choice.name && file.size === choice.size && file.mime === choice.type;
+  });
+}
+
 const staleCheck = (a: AssetDetail, v: AssetVerification) => !!v.stale || (v.projectId != null && v.projectId !== a.projectId);
 const assignmentRefused = (error: unknown) => error instanceof ApiError && ['ASSET_CHECK_IN_STALE', 'PROJECT_FORBIDDEN'].includes(error.code);
 const uncertainResponse = (error: unknown) => !(error instanceof ApiError) || error.status >= 500 || error.status === 408;
@@ -426,10 +433,7 @@ function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
       // A failed upload response can still have committed. Only a matching attachment
       // prefix proves which selected photos remain to be sent on this same draft.
       const attached = saved.attachments;
-      if (attached.length < uploadedCount.current || attached.length > photos.length || attached.some((file, index) => {
-        const picked = photos[index];
-        return !picked || file.filename !== picked.name || file.size !== picked.size || file.mime !== picked.type;
-      })) { setChecked('unknown'); return; }
+      if (!matchesSelectedFiles(attached, photos, uploadedCount.current)) { setChecked('unknown'); return; }
       uploadedCount.current = attached.length;
       setUploaded(attached.length);
       if (saved.status === 'posted' && attached.length === photos.length) { toast.success('Check-in recorded'); onClose(); }
@@ -691,53 +695,127 @@ function ConditionDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }
 function WriteoffDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [qty, setQty] = useState(String(a.qty));
+  const [opened] = useState(() => ({ ...a }));
+  const latest = useRef(a); latest.current = a;
+  const changed = (current: AssetDetail) => current.id !== opened.id || current.projectId !== opened.projectId ||
+    (opened.transferId != null && current.transferId !== opened.transferId);
+  const [refused, setRefused] = useState(false);
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const knownId = useRef<string | null>(null);
+  const [uncertain, setUncertain] = useState(false);
+  const [uploaded, setUploaded] = useState(0);
+  const [checked, setChecked] = useState<'draft' | 'unknown' | null>(null);
+  const reporter = useMe().data!.id;
+  const [qty, setQty] = useState(String(opened.qty));
   const [reason, setReason] = useState<WriteoffReason>('lost');
   const [date, setDate] = useState(todayIst());
   const [note, setNote] = useState('');
-  const [contractorId, setContractorId] = useState(a.custodianType === 'contractor' ? (a.custodianContractorId ?? '') : '');
+  const [contractorId, setContractorId] = useState(opened.custodianType === 'contractor' ? (opened.custodianContractorId ?? '') : '');
   const [photos, setPhotos] = useState<File[]>([]);
+  const stale = refused || changed(a);
   const n = Number(qty);
-  const ok = /^\d{1,6}$/.test(qty) && n >= 1 && n <= a.qty && !!note.trim();
-  const save = useMutation({
-    mutationFn: async () => {
-      const w = await api<WriteoffDetail>('/api/asset-writeoffs', { method: 'POST', body: { assetId: a.id, writeoffDate: date, qty: n, reason, note: note.trim(), contractorId: contractorId || null } });
-      for (const f of photos) await uploadAttachment('asset_writeoff', w.id, f);
-      return api<WriteoffDetail>(`/api/asset-writeoffs/${w.id}/submit`, { method: 'POST', body: {} });
-    },
-    onSuccess: async (w) => {
-      await Promise.all([qc.invalidateQueries({ queryKey: key(a.id) }), qc.invalidateQueries({ queryKey: listKey('asset_writeoff') }), qc.invalidateQueries({ queryKey: ['approvals'] })]);
-      toast.success('Write-off sent for approval');
-      void navigate({ to: '/assets/write-offs/$id', params: { id: w.id } });
+  const ok = !stale && !savedId && !uncertain && /^\d{1,6}$/.test(qty) && n >= 1 && n <= opened.qty && !!note.trim();
+  const ensureAssignment = () => {
+    if (changed(latest.current)) throw new ApiError(409, 'ASSET_WRITEOFF_STALE', 'Asset site assignment changed.');
+  };
+  const assignmentError = (error: unknown) => {
+    if (error instanceof ApiError && ['ASSET_WRITEOFF_STALE', 'PROJECT_FORBIDDEN'].includes(error.code)) {
+      setRefused(true);
+      void qc.invalidateQueries({ queryKey: key(opened.id) });
+      return true;
+    }
+    return false;
+  };
+  const showReport = async (w: WriteoffDetail) => {
+    qc.setQueryData(docKey('asset_writeoff', w.id), w);
+    await Promise.all([qc.invalidateQueries({ queryKey: key(opened.id) }), qc.invalidateQueries({ queryKey: listKey('asset_writeoff') }), qc.invalidateQueries({ queryKey: ['approvals'] })]);
+    toast.success('Write-off sent for approval');
+    void navigate({ to: '/assets/write-offs/$id', params: { id: w.id } });
+  };
+  const check = useMutation({
+    networkMode: 'always',
+    mutationFn: (id: string) => api<WriteoffDetail>(`/api/asset-writeoffs/${id}`),
+    onMutate: () => setChecked(null),
+    onError: error => { if (!assignmentError(error)) setChecked('unknown'); },
+    onSuccess: async w => {
+      if (w.id !== savedId || w.assetId !== opened.id || w.createdBy !== reporter || w.projectId !== opened.projectId ||
+          w.qty !== n || w.reason !== reason || w.writeoffDate !== date || w.note !== note.trim() || w.contractorId !== (contractorId || null)) {
+        setChecked('unknown');
+        return;
+      }
+      if (w.stale || changed(latest.current)) { setRefused(true); return; }
+      if (!Array.isArray(w.attachments) || !matchesSelectedFiles(w.attachments, photos, uploaded)) {
+        setChecked('unknown');
+        return;
+      }
+      setUploaded(w.attachments.length);
+      if (w.status === 'submitted' && w.attachments.length === photos.length) await showReport(w);
+      else if (w.status === 'draft' && w.stale === false) setChecked('draft');
+      else setChecked('unknown');
     },
   });
+  const save = useMutation({
+    mutationFn: async (resume: boolean) => {
+      ensureAssignment();
+      let id = knownId.current;
+      if (resume) {
+        if (!id || stale || checked !== 'draft') throw new ApiError(409, 'WRITEOFF_SAVED', 'Check the saved write-off first.');
+        setChecked(null);
+      } else {
+        if (id || uncertain) throw new ApiError(409, 'WRITEOFF_SAVED', 'Review the saved write-off before continuing.');
+        const w = await api<WriteoffDetail>('/api/asset-writeoffs', { method: 'POST', body: {
+          assetId: opened.id, expectedProjectId: opened.projectId, ...(opened.transferId != null ? { expectedTransferId: opened.transferId } : {}),
+          writeoffDate: date, qty: n, reason, note: note.trim(), contractorId: contractorId || null,
+        } });
+        id = w.id;
+        knownId.current = id;
+        setSavedId(id);
+      }
+      for (const f of photos.slice(uploaded)) {
+        ensureAssignment();
+        await uploadAttachment('asset_writeoff', id, f);
+        setUploaded(count => count + 1);
+      }
+      ensureAssignment();
+      return api<WriteoffDetail>(`/api/asset-writeoffs/${id}/submit`, { method: 'POST', body: {} });
+    },
+    onError: error => {
+      setChecked(null);
+      if (!assignmentError(error) && !knownId.current && uncertainResponse(error)) setUncertain(true);
+    },
+    onSuccess: showReport,
+  });
+  const close = () => {
+    if (knownId.current || uncertain) { void qc.invalidateQueries({ queryKey: key(opened.id) }); void qc.invalidateQueries({ queryKey: listKey('asset_writeoff') }); }
+    onClose();
+  };
   return (
-    <ActionDialog title={`Write off ${a.tag}`} icon={ArchiveX} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={ok} confirm="Send for approval">
-      <Callout tone="warning">An owner or manager approves it. {a.capitalised && a.costInBooks ? 'Its book cost is then charged to 5640 Loss on Assets Written Off.' : 'Its cost was expensed, so nothing more is posted.'}</Callout>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Reason">
-          <Select value={reason} onChange={(e) => setReason(e.target.value as WriteoffReason)}>
-            {WRITEOFF_REASONS.map((r) => (
-              <option key={r} value={r}>
-                {WRITEOFF_REASON_LABEL[r]}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label={`Pieces (of ${a.qty})`}>
-          <Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
-        </Field>
-        <Field label="Date">
-          <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
-        </Field>
-        <Field label="Recover from contractor (optional)">
-          <ContractorSelect value={contractorId} onChange={setContractorId} placeholder="Nobody" />
-        </Field>
-      </div>
-      <Field label="What happened">
-        <Textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
-      </Field>
-      <PhotoPicker files={photos} onChange={setPhotos} hint="A photo of the damage, or the police complaint for a theft (optional)" />
+    <ActionDialog title={`Write off ${opened.tag}`} icon={ArchiveX} onClose={close} onSave={() => { if (ok && !knownId.current) save.mutate(false); }} pending={save.isPending} error={stale || savedId || uncertain ? null : save.error} ready={ok} confirm="Send for approval">
+      {stale && <Callout tone="warning" title="Write-off belongs to an earlier site assignment">Your note and photos are kept with this observation. Review the current site before starting a fresh write-off.</Callout>}
+      {(savedId || uncertain) && !save.isPending && <Callout tone="warning" title={stale ? 'Original write-off' : checked === 'draft' ? 'Draft confirmed' : 'Write-off status not confirmed'}
+        action={savedId && !stale && (checked === 'draft'
+          ? <Button disabled={check.isPending} onClick={() => save.mutate(true)}>Finish saved write-off</Button>
+          : <Button variant="secondary" loading={check.isPending} onClick={() => check.mutate(savedId)}>Check status</Button>)}>
+        {checked === 'unknown' && <p>Could not match the saved write-off. Review it before continuing.</p>}
+        {savedId ? <Link to="/assets/write-offs/$id" params={{ id: savedId }} className="font-medium text-blue-700 underline">Open saved write-off</Link>
+          : <p>Close and review the asset’s saved write-offs before creating another.</p>}
+      </Callout>}
+      {photos.length > uploaded && savedId && !save.isPending && <p className="text-sm text-amber-800">
+        {photos.length - uploaded} {photos.length - uploaded === 1 ? 'photo is' : 'photos are'} still in this form. Leaving now will clear unsent photos.
+      </p>}
+      <Callout tone="warning">An owner or manager approves it. {opened.capitalised && opened.costInBooks ? 'Its book cost is then charged to 5640 Loss on Assets Written Off.' : 'Its cost was expensed, so nothing more is posted.'}</Callout>
+      <fieldset disabled={stale || !!savedId || uncertain || save.isPending} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Reason"><Select value={reason} onChange={e => setReason(e.target.value as WriteoffReason)}>
+            {WRITEOFF_REASONS.map(r => <option key={r} value={r}>{WRITEOFF_REASON_LABEL[r]}</option>)}
+          </Select></Field>
+          <Field label={`Pieces (of ${opened.qty})`}><Input inputMode="numeric" value={qty} onChange={e => setQty(e.target.value)} /></Field>
+          <Field label="Date"><Input type="date" value={date} max={todayIst()} onChange={e => setDate(e.target.value)} /></Field>
+          <Field label="Recover from contractor (optional)"><ContractorSelect value={contractorId} onChange={setContractorId} placeholder="Nobody" /></Field>
+        </div>
+        <Field label="What happened"><Textarea rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></Field>
+        <PhotoPicker files={photos} onChange={setPhotos} uploaded={uploaded} hint="A photo of the damage, or the police complaint for a theft (optional)" />
+      </fieldset>
     </ActionDialog>
   );
 }

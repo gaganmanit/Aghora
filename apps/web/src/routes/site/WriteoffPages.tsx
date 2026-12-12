@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArchiveX, CalendarDays, FolderKanban, Hash, HandCoins, IndianRupee, Pencil, UserRound, Wrench } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -105,23 +105,35 @@ const shown = (s: string) => (s === 'posted' ? 'written_off' : s);
 export function WriteoffDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: docKey('asset_writeoff', id), queryFn: () => api<WriteoffDetail>(`/api/asset-writeoffs/${id}`) });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={LIST} backLabel="Write-offs" />;
+  if (q.error && (!q.data || (q.error instanceof ApiError && [401, 403, 404].includes(q.error.status)))) return <DocLoadError error={q.error} backTo={LIST} backLabel="Write-offs" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <WriteoffView w={q.data} />;
+  return <>
+    {q.error && <Callout tone="warning" title="Could not refresh this write-off" className="mb-5"
+      action={<Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>Check write-off again</Button>}>
+      Your open edits and saved evidence are kept.
+    </Callout>}
+    <WriteoffView w={q.data} />
+  </>;
 }
 
 function WriteoffView({ w }: { w: WriteoffDetail }) {
   const me = useMe().data!;
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
+  const qc = useQueryClient();
+  const [refused, setRefused] = useState(false);
+  const stale = (refused || !!w.stale) && ['draft', 'submitted'].includes(w.status);
+  const markStale = () => { setRefused(true); void qc.invalidateQueries({ queryKey: docKey('asset_writeoff', w.id) }); };
   const money = w.valuePaise !== undefined;
-  const mine = w.status === 'draft' && w.createdBy === me.id;
+  const mine = w.status === 'draft' && w.createdBy === me.id && !stale && w.assetQty != null;
   const { buttons, feedback } = useWorkflowActions({
     docType: 'asset_writeoff',
     doc: w,
+    only: stale ? ['reject', 'discard'] : undefined,
+    onError: error => { if (error instanceof ApiError && ['ASSET_WRITEOFF_STALE', 'PROJECT_FORBIDDEN'].includes(error.code)) markStale(); },
     labels: { submit: 'Send for approval', approve: 'Approve write-off' },
     dialogs: {
-      approve: { title: `Write off ${w.qty} × ${w.assetName}?`, description: w.capitalised && w.costInBooks ? 'The book cost is charged to 5640 Loss on Assets Written Off and the pieces leave the register.' : 'The pieces leave the register. Nothing more is posted: the cost was expensed, not carried in the asset ledger.', label: 'Comment (optional)', confirm: 'Approve', comment: true },
+      approve: { title: `Write off ${w.qty} × ${w.assetName}?`, description: w.capitalised && w.costInBooks ? 'The book cost is charged to 5640 Loss on Assets Written Off and the pieces leave the register.' : 'The pieces leave the register. Nothing more is posted: the cost was expensed, not carried in the asset ledger.', label: 'Comment (optional)', confirm: 'Approve', comment: true, required: false },
       cancel: { title: 'Cancel this write-off?', description: 'The pieces go back on the register and any entry is reversed.', label: 'Reason', confirm: 'Cancel write-off', comment: true },
     },
     onDone: (a) => {
@@ -155,7 +167,10 @@ function WriteoffView({ w }: { w: WriteoffDetail }) {
         }
       />
       {feedback && <div className="-mt-2 mb-5">{feedback}</div>}
-      {w.status === 'submitted' && w.qty === w.assetQty && (
+      {stale && <Callout tone="warning" role="alert" className="mb-5" title="Write-off belongs to an earlier site assignment">
+        Keep the note and evidence with their original site. Reject or discard this pending write-off and raise a new one against the current assignment.
+      </Callout>}
+      {w.status === 'submitted' && !stale && w.assetQty != null && w.qty === w.assetQty && (
         <Callout tone="info" className="mb-5">
           This takes every remaining piece of {w.assetTag} off the register.
         </Callout>
@@ -168,7 +183,7 @@ function WriteoffView({ w }: { w: WriteoffDetail }) {
                 { label: 'Asset', icon: Wrench, value: <Link to="/assets/$id" params={{ id: w.assetId }} className="text-blue-700 hover:underline">{`${w.assetTag} ${w.assetName}`}</Link> },
                 { label: 'Site', icon: FolderKanban, value: `${w.projectCode} ${w.projectName}` },
                 { label: 'Date', icon: CalendarDays, value: formatDate(w.writeoffDate) },
-                { label: 'Pieces', icon: Hash, value: `${w.qty} of ${w.assetQty}`, sub: WRITEOFF_REASON_LABEL[w.reason] },
+                { label: 'Pieces', icon: Hash, value: w.assetQty == null ? `${w.qty} ${w.qty === 1 ? 'piece' : 'pieces'}` : `${w.qty} of ${w.assetQty}`, sub: WRITEOFF_REASON_LABEL[w.reason] },
                 money && {
                   label: w.status === 'posted' ? 'Written off at' : 'Book value',
                   icon: IndianRupee,
@@ -187,12 +202,12 @@ function WriteoffView({ w }: { w: WriteoffDetail }) {
           <DocHistory title="History" history={w.history} created={{ at: w.createdAt, by: w.createdByName }} stepLabels={STEPS} statusOf={shown} />
         </div>
       </div>
-      {editing && <EditWriteoffDialog w={w} onClose={() => setEditing(false)} />}
+      {editing && <EditWriteoffDialog w={w} stale={stale} onStale={markStale} onClose={() => setEditing(false)} />}
     </div>
   );
 }
 
-function EditWriteoffDialog({ w, onClose }: { w: WriteoffDetail; onClose: () => void }) {
+function EditWriteoffDialog({ w, stale, onStale, onClose }: { w: WriteoffDetail; stale: boolean; onStale: () => void; onClose: () => void }) {
   const qc = useQueryClient();
   const [qty, setQty] = useState(String(w.qty));
   const [reason, setReason] = useState<WriteoffReason>(w.reason);
@@ -200,9 +215,10 @@ function EditWriteoffDialog({ w, onClose }: { w: WriteoffDetail; onClose: () => 
   const [note, setNote] = useState(w.note);
   const [contractorId, setContractorId] = useState(w.contractorId ?? '');
   const n = Number(qty);
-  const ok = /^\d{1,6}$/.test(qty) && n >= 1 && n <= w.assetQty && !!note.trim();
+  const ok = !stale && w.assetQty != null && /^\d{1,6}$/.test(qty) && n >= 1 && n <= w.assetQty && !!note.trim();
   const save = useMutation({
     mutationFn: () => api(`/api/asset-writeoffs/${w.id}`, { method: 'PATCH', body: { qty: n, reason, writeoffDate: date, note: note.trim(), contractorId: contractorId || null } }),
+    onError: error => { if (error instanceof ApiError && ['ASSET_WRITEOFF_STALE', 'PROJECT_FORBIDDEN'].includes(error.code)) onStale(); },
     onSuccess: async () => {
       await Promise.all([qc.invalidateQueries({ queryKey: docKey('asset_writeoff', w.id) }), qc.invalidateQueries({ queryKey: listKey('asset_writeoff') })]);
       toast.success('Saved');
@@ -226,6 +242,8 @@ function EditWriteoffDialog({ w, onClose }: { w: WriteoffDetail; onClose: () => 
       }
     >
       <div className="space-y-4">
+        {stale && <Callout tone="warning" title="Write-off belongs to an earlier site assignment">Your unsaved edits are kept here. Review the original-site draft before starting a fresh write-off.</Callout>}
+        <fieldset disabled={stale || save.isPending} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Reason">
             <Select value={reason} onChange={(e) => setReason(e.target.value as WriteoffReason)}>
@@ -236,7 +254,7 @@ function EditWriteoffDialog({ w, onClose }: { w: WriteoffDetail; onClose: () => 
               ))}
             </Select>
           </Field>
-          <Field label={`Pieces (of ${w.assetQty})`}>
+          <Field label={w.assetQty == null ? 'Pieces' : `Pieces (of ${w.assetQty})`}>
             <Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
           </Field>
           <Field label="Date">
@@ -249,7 +267,8 @@ function EditWriteoffDialog({ w, onClose }: { w: WriteoffDetail; onClose: () => 
         <Field label="What happened">
           <Textarea rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
-        <ErrorBanner error={save.error} />
+        </fieldset>
+        {!stale && <ErrorBanner error={save.error} />}
       </div>
     </Dialog>
   );

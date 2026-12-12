@@ -263,6 +263,8 @@ export type AssetVerificationCreate = z.infer<typeof assetVerificationCreateSche
 
 const writeoffFields = {
   assetId: uuid,
+  expectedProjectId: uuid.optional(),
+  expectedTransferId: uuid.optional(),
   writeoffDate: dateSchema,
   qty: z.number().int().min(1).max(100000),
   reason: z.enum(WRITEOFF_REASONS),
@@ -274,7 +276,7 @@ export const assetWriteoffCreateSchema = z.object(writeoffFields).strict();
 export type AssetWriteoffCreate = z.infer<typeof assetWriteoffCreateSchema>;
 export const assetWriteoffPatchSchema = z
   .object(writeoffFields)
-  .omit({ assetId: true })
+  .omit({ assetId: true, expectedProjectId: true, expectedTransferId: true })
   .partial()
   .strict()
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");

@@ -429,7 +429,8 @@ describe('site assets', () => {
   });
 
   it('a write-off of capitalised machinery is approved and posts Dr 5640 / Cr 1210; tools just leave the register', async () => {
-    const wo = ok(await call(w.app, w.manager, 'POST', '/api/asset-writeoffs', { assetId: mixerAsset, writeoffDate: '2026-12-11', qty: 1, reason: 'damaged_beyond_repair', note: 'Drum cracked' }), 201);
+    const currentMixer = ok(await call(w.app, w.manager, 'GET', `/api/assets/${mixerAsset}`));
+    const wo = ok(await call(w.app, w.manager, 'POST', '/api/asset-writeoffs', { assetId: mixerAsset, expectedProjectId: currentMixer.projectId, expectedTransferId: currentMixer.transferId, writeoffDate: '2026-12-11', qty: 1, reason: 'damaged_beyond_repair', note: 'Drum cracked' }), 201);
     ok(await photo(w.manager, 'asset_writeoff', wo.id), 201);
     ok(await call(w.app, w.manager, 'POST', `/api/asset-writeoffs/${wo.id}/submit`, {}));
     const posted = ok(await call(w.app, w.owner, 'POST', `/api/asset-writeoffs/${wo.id}/approve`, {}));

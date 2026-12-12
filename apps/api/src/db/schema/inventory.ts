@@ -385,6 +385,8 @@ export const assetWriteoffs = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id),
+    /** Transfer generation to which the original loss evidence belongs. */
+    transferRevision: uuid('transfer_revision'),
     writeoffDate: date('writeoff_date').notNull(),
     qty: integer('qty').notNull(),
     reason: text('reason', { enum: WRITEOFF_REASONS }).notNull(),

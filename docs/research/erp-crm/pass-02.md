@@ -209,3 +209,13 @@ At the site, a rejected save should preserve the challan number, received quanti
 | [Procore project equipment guide](https://support.procore.com/products/online/user-guide/project-level/equipment/tutorials/project-equipment-user-guide) | Setting equipment onsite and checking equipment in from a phone are separate actions. | Leave the move intact. The person inspecting the equipment at the destination can create a fresh observation. Refuse to reuse a draft from an earlier assignment even for someone responsible for both sites. |
 
 The local reproduction used the register, a saved photo and a separate transfer. It also exposed a routing collision between the equipment register and static application files on a direct page load. Test direct links and reloads with the built web server and keep missing scripts out of the page cache. [Verification](../../reviews/pass-02.md#asset-transfers-and-site-check-ins).
+
+## Asset write-offs after transfer
+
+| Source | Observed behaviour | Aghora decision and regression |
+| --- | --- | --- |
+| [ERPNext asset disposal](https://docs.frappe.io/erpnext/scrapping-an-asset) | The physical decision to retire equipment affects the fixed asset register, its remaining value and the journal. | Under a concurrent move, check the quantity, remaining book cost and journal together. A refusal must leave the asset, approval history and recovery balance intact. |
+| [Dynamics 365 disposal as scrap](https://learn.microsoft.com/en-us/dynamics365/finance/fixed-assets/dispose-of-a-fixed-asset-as-scrap) | Posting an asset disposal updates the asset book and uses a configured set of ledger accounts. | Check both debit and credit and their project references against Aghora’s own posting rules. Exercise tools previously expensed separately from machinery still carried in the ledger. |
+| [ERPNext location history](https://docs.frappe.io/erpnext/asset-location) | Asset locations can represent separate sites or work areas. Equipment moves keep its history. | A pending report belongs to the assignment at which the loss was observed. Prevent an old report from reducing stock at the destination. Test moving back to the original site before approval. Preserve the cancellation of a valid earlier posting. |
+
+The synthetic test moved four pieces after an initial loss report. Approval reduced the destination to three, removed ₹1,000 of its carrying value and charged the earlier project. Aghora also opened a recovery against a contractor at the earlier site. The new checks distinguish a pending decision from reversing an existing transaction. They leave the current accounting method and approval roles in place. [Evidence](../../reviews/pass-02.md#asset-write-offs-after-transfer).

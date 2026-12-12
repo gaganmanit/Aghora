@@ -21,7 +21,8 @@
 | `ce7d07f` | Supplier rates on the purchase order date. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49014625660) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49014629651) checks passed. |
 | `77c6e00` | Split supplier bills and receipt matching. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49015796601) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49015800984) checks passed. |
 | `d17eb24` | Office cancellation during delivery or billing. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49017958335) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49017962907) checks passed. |
-| Asset transfers and site check-ins | Migrations 0025 to 0028 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `a18c92d` | Asset transfers, check-ins and the equipment link readiness fix. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49019567244) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49019571785) checks passed. |
+| Asset write-offs after transfer | Migrations 0025 to 0029 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -257,6 +258,18 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **CI follow-up.** On `f530fd9`, Docker accepted the first connection before the web server was ready. The [first image check](https://github.com/gaganmanit/Aghora/actions/runs/49019284245) stopped with a connection reset. A local test reproduced that reset and then served the real application. A bounded retry now waits for a successful, nonempty index response before testing routes. Each equipment link, missing bundle and cache header still has to pass on its first attempt.
 
+## Asset write-offs after transfer
+
+**Reproduction.** Moving equipment after a loss report did not invalidate the original draft or submission. The earlier site could complete the approval and take one of four pieces off the destination register. The old project received both sides of a ₹1,000 entry and a contractor recovery. Moving the equipment back did not prevent this. [Research and regression criteria](../research/erp-crm/pass-02.md#asset-write-offs-after-transfer).
+
+**Posting checks.** [Migration 0029](../../apps/api/src/db/migrations/0029_asset_writeoff_transfers.sql) adds a nullable assignment identifier to the loss report. Creation, editing, submission and approval check the assignment and access rights under lock. If the transfer commits first, the stale action cannot consume a number, change quantities, post to the ledger or create a recovery. If approval commits first, the transfer moves the remaining pieces. The [API tests](../../apps/api/src/inventory/assetWriteoff.test.ts) verify the destination ledger, contractor balance and cancellation of a valid posting after a move. Cancellation restores the register, reverses the original project’s journal and waives its recovery.
+
+**Review and recovery.** The [small phone](pass-02/writeoff-transfer-320.png), [phone](pass-02/writeoff-transfer-390.png) and [desktop](pass-02/writeoff-transfer-1440.png) preserve the original notes and evidence. The office can reject a stale submission. The maker can discard the returned draft. A previous supervisor cannot see the new site’s quantity. Independent review found two gaps. Losing access could leave an action enabled and an interrupted upload could strand an unsent photo. The [form tests](../../apps/web/src/routes/site/WriteoffAssignment.test.tsx) now cover both permission refusals, saved draft matching, file mismatches and recovery on the same report. The optional approval comment also accepts an empty entry.
+
+**Browser verification.** In the [three scenarios](../../e2e/writeoff-transfer.spec.ts), an approval dialog was open when a transfer happened, a fresh destination write-off was posted then reversed after a return trip and a failed second upload resumed on the existing draft. The first file was sent once. The second succeeded on retry. The report reached submission once. Unsent files remain local to the open dialog and a response without a creation ID still requires checking the list. An earlier `a18c92d` tab also received 409 and exposed the recovery controls on refresh.
+
+**Checks.** All 1,337 tests passed across shared (195), API (709) and web (433). Chromium passed 42 scenarios, WebKit passed 19 and the previous-release comparison passed. Verified both production builds, typechecks, strict compilation of seven browser specifications, ShellCheck and the asset retention and route tests. All 667 non-document files matched the verification copy.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -269,7 +282,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments, cancellation during linked saves and recovery after a lost receipt | Check edits to a saved order in two tabs and recovery when the creation response itself is lost |
 | 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent item codes, duplicate mappings, date-aware rate selection and issue checks | Verify prior-period pricing requirements before adding rate history |
-| 7 · Stock and assets | Count adjustments, transfers, interrupted check-ins, assignment permissions, direct equipment links and photo recovery | Check old-site write-offs, movement dates, wastage and reversals |
+| 7 · Stock and assets | Count adjustments, transfers, interrupted check-ins, assignment permissions, direct equipment links, photo recovery, pending write-offs and reversals after a transfer | Check movement dates, wastage and contractor recoveries |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |
 | 10 · Site reporting | Daily report, task and photograph | Check failed uploads, offline recovery and assignment changes |

@@ -106,6 +106,8 @@ interface WorkflowProps {
   /** What the missing attachment is, when it is not a bill or receipt (e.g. a photo of the damage). */
   attachmentHint?: { title: string; body: string };
   onDone?: (action: Action) => void;
+  /** Lets a detail page refresh a version or assignment refused by the server. */
+  onError?: (error: unknown, action: Action) => void;
   size?: ButtonSize;
 }
 
@@ -116,7 +118,7 @@ interface WorkflowProps {
  * and cancel for a reason, discard for a confirmation). `buttons` is null when the user has
  * nothing to do.
  */
-export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentInputId, attachmentHint, onDone, size = 'md', dialogs, labels }: WorkflowProps): {
+export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentInputId, attachmentHint, onDone, onError, size = 'md', dialogs, labels }: WorkflowProps): {
   buttons: ReactNode;
   feedback: ReactNode;
 } {
@@ -127,6 +129,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
   const run = useMutation({
     mutationFn: ({ action, comment }: { action: Action; comment?: string }) =>
       api(actionUrl(docType, doc.id, action), { method: 'POST', body: comment ? { comment } : {} }),
+    onError: (error, { action }) => onError?.(error, action),
     onSuccess: async (_data, { action }) => {
       setDialog(null);
       const done =
@@ -170,7 +173,8 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
   };
   const err = run.error;
   const needsFile = err instanceof ApiError && err.code === 'ATTACHMENT_REQUIRED';
-  const open = dialog ? dialogOf(dialog) : undefined;
+  const permittedDialog = dialog && actions.includes(dialog) ? dialog : null;
+  const open = permittedDialog ? dialogOf(permittedDialog) : undefined;
   // Quiet actions first, the next step last (rightmost, where the eye ends).
   const ordered = [...actions.filter((a) => NEGATIVE.has(a)), ...actions.filter((a) => !NEGATIVE.has(a))];
 
@@ -189,7 +193,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
           {labels?.[a] ?? ACTION_LABEL[a]}
         </Button>
       ))}
-      {open && dialog && (
+      {open && permittedDialog && (
         <CommentDialog
           title={open.title}
           label={open.label}
@@ -199,7 +203,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
           required={open.required ?? open.comment}
           pending={run.isPending}
           onClose={() => setDialog(null)}
-          onConfirm={(comment) => run.mutate({ action: dialog, comment: comment || undefined })}
+          onConfirm={(comment) => run.mutate({ action: permittedDialog, comment: comment || undefined })}
         >
           <ErrorBanner error={err} />
         </CommentDialog>

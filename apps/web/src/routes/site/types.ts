@@ -546,7 +546,9 @@ export interface WriteoffRow {
 }
 
 export interface WriteoffDetail extends WriteoffRow, DocCreator {
-  assetQty: number;
+  assetQty: number | null;
+  /** Pending draft belongs to an asset assignment that has since changed. */
+  stale?: boolean;
   assetCostPaise?: number;
   capitalised: boolean;
   costInBooks: boolean;

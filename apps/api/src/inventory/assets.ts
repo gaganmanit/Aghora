@@ -55,7 +55,7 @@ import {
   type WorkflowDoc,
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
-import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
+import { assertProjectAccess, projectIdsOf, requirePermission, type AuthUser } from '../auth/guard.js';
 import { loadParty } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
@@ -402,7 +402,34 @@ const writeoffDocColumns = {
   docNo: assetWriteoffs.docNo,
 };
 
-export async function getWriteoff(db: DbOrTx, id: string) {
+const staleWriteoff = () => new DomainError('ASSET_WRITEOFF_STALE', 409, 'This asset has moved since the loss was reported. Refresh the asset and create a new write-off at its current site. Keep or discard the original evidence.');
+
+type WriteoffSnapshot = { projectId: string; transferRevision: string | null };
+type AssetSnapshot = { id: string; projectId: string; transferRevision: string | null };
+async function writeoffSnapshotStale(db: DbOrTx, w: WriteoffSnapshot, a: AssetSnapshot): Promise<boolean> {
+  if (w.projectId !== a.projectId) return true;
+  if (w.transferRevision !== null) return w.transferRevision !== (a.transferRevision ?? a.id);
+  return a.transferRevision !== null || await hasTransferEvent(db, a.id);
+}
+
+/** Current assignments are read after taking the asset lock, including for a waiting save. */
+async function writeoffUser(db: DbOrTx, id: string): Promise<AuthUser> {
+  const [u] = await db.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, id));
+  if (!u?.active) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+  return { id, role: u.role, projectIds: u.role === 'supervisor' ? await projectIdsOf(db, id) : [] };
+}
+
+/** All pending write-off mutations lock document then asset and retain the original site. */
+async function validateWriteoffSnapshot(tx: Tx, w: WriteoffSnapshot & { assetId: string }, actorId: string) {
+  const a = await lockAsset(tx, w.assetId);
+  const user = await writeoffUser(tx, actorId);
+  assertProjectAccess(user, w.projectId);
+  assertProjectAccess(user, a.projectId);
+  if (await writeoffSnapshotStale(tx, w, a)) throw staleWriteoff();
+  return a;
+}
+
+export async function getWriteoff(db: DbOrTx, id: string, user?: AuthUser) {
   const [w] = await db
     .select({
       id: assetWriteoffs.id,
@@ -411,6 +438,9 @@ export async function getWriteoff(db: DbOrTx, id: string) {
       assetTag: siteAssets.tag,
       assetName: siteAssets.name,
       assetQty: siteAssets.qty,
+      assetProjectId: siteAssets.projectId,
+      assetTransferRevision: siteAssets.transferRevision,
+      transferRevision: assetWriteoffs.transferRevision,
       assetCostPaise: siteAssets.costPaise,
       capitalised: siteAssets.capitalised,
       costInBooks: siteAssets.costInBooks,
@@ -437,8 +467,14 @@ export async function getWriteoff(db: DbOrTx, id: string) {
     .leftJoin(parties, eq(parties.id, assetWriteoffs.contractorId))
     .where(eq(assetWriteoffs.id, id));
   if (!w) throw docNotFound();
+  if (user) assertProjectAccess(user, w.projectId);
+  const { assetProjectId, assetTransferRevision, transferRevision, ...detail } = w;
+  const canSeeCurrent = user?.role !== 'supervisor' || user.projectIds.includes(assetProjectId);
+  const stale = w.status !== 'posted' && w.status !== 'cancelled' && await writeoffSnapshotStale(db, w, { id: w.assetId, projectId: assetProjectId, transferRevision: assetTransferRevision });
   return {
-    ...w,
+    ...detail,
+    stale,
+    assetQty: canSeeCurrent ? w.assetQty : null,
     valuePaise: w.valuePaise ?? partCost(w.assetCostPaise, w.assetQty, w.qty),
     attachments: await attachmentsOf(db, 'asset_writeoff', id),
     history: await historyOf(db, 'asset_writeoff', id),
@@ -478,13 +514,17 @@ export async function listWriteoffs(db: DbOrTx, f: z.infer<typeof writeoffQuery>
     .orderBy(desc(assetWriteoffs.createdAt));
 }
 
-async function checkWriteoff(db: DbOrTx, input: { assetId: string; qty: number; contractorId?: string | null; writeoffDate: string }, user: AuthUser) {
-  const [a] = await db.select().from(siteAssets).where(eq(siteAssets.id, input.assetId));
-  if (!a) throw notFound();
-  assertProjectAccess(user, a.projectId);
+async function checkWriteoff(tx: Tx, input: { assetId: string; qty: number; contractorId?: string | null; writeoffDate: string; expectedProjectId?: string; expectedTransferId?: string }, user: AuthUser, creating = false) {
+  const a = await lockAsset(tx, input.assetId);
+  const currentUser = await writeoffUser(tx, user.id);
+  assertProjectAccess(currentUser, a.projectId);
+  if (creating) {
+    if (input.expectedTransferId === undefined && (a.transferRevision !== null || await hasTransferEvent(tx, a.id))) throw staleWriteoff();
+    if ((input.expectedProjectId !== undefined && input.expectedProjectId !== a.projectId) || (input.expectedTransferId !== undefined && input.expectedTransferId !== (a.transferRevision ?? a.id))) throw staleWriteoff();
+  }
   if (a.condition === 'written_off') throw writtenOff();
   if (input.qty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `Only ${a.qty} ${a.qty === 1 ? 'piece is' : 'pieces are'} left on ${a.tag}`);
-  if (input.contractorId) await loadParty(db, input.contractorId, ['contractor']);
+  if (input.contractorId) await loadParty(tx, input.contractorId, ['contractor']);
   if (input.writeoffDate > todayIst()) throw new DomainError('BAD_DATE', 422, 'A write-off cannot be dated in the future');
   return a;
 }
@@ -501,9 +541,10 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
   },
   async beforeSubmit(tx, doc) {
     const [w] = await tx.select().from(assetWriteoffs).where(eq(assetWriteoffs.id, doc.id));
-    const [a] = await tx.select().from(siteAssets).where(eq(siteAssets.id, w!.assetId));
-    if (a!.condition === 'written_off') throw writtenOff();
-    if (w!.qty > a!.qty) throw new DomainError('QTY_TOO_HIGH', 422, `Only ${a!.qty} left on ${a!.tag}`);
+    // Site workflow permits submission only by the document's creator.
+    const a = await validateWriteoffSnapshot(tx, w!, doc.createdBy);
+    if (a.condition === 'written_off') throw writtenOff();
+    if (w!.qty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `Only ${a.qty} left on ${a.tag}`);
     if (!doc.docNo) {
       const docNo = await nextNumber(tx, ASSET_WRITEOFF_PREFIX, fyOf(doc.date));
       await tx.update(assetWriteoffs).set({ docNo }).where(eq(assetWriteoffs.id, doc.id));
@@ -517,7 +558,7 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
    */
   async post(tx, doc, actor) {
     const [w] = await tx.select().from(assetWriteoffs).where(eq(assetWriteoffs.id, doc.id));
-    const a = await lockAsset(tx, w!.assetId);
+    const a = await validateWriteoffSnapshot(tx, w!, actor.id);
     if (a.condition === 'written_off') throw writtenOff();
     if (w!.qty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `Only ${a.qty} left on ${a.tag}`);
     const value = partCost(a.costPaise, a.qty, w!.qty);
@@ -801,9 +842,13 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
 
   // --- write-offs -----------------------------------------------------------------------------
 
-  const writeoffView = async (db: DbOrTx, id: string, user: AuthUser) => {
-    const w = await getWriteoff(db, id);
-    return user.role === 'supervisor' ? withoutMoney(w) : withPeople(db, w);
+  const writeoffView = async (tx: Tx, id: string, user: AuthUser) => {
+    const [reference] = await tx.select({ assetId: assetWriteoffs.assetId, projectId: assetWriteoffs.projectId }).from(assetWriteoffs).where(eq(assetWriteoffs.id, id)).for('share');
+    if (!reference) throw docNotFound();
+    assertProjectAccess(user, reference.projectId);
+    await tx.select({ id: siteAssets.id }).from(siteAssets).where(eq(siteAssets.id, reference.assetId)).for('share');
+    const w = await getWriteoff(tx, id, user);
+    return user.role === 'supervisor' ? withoutMoney(w) : withPeople(tx, w);
   };
 
   app.get('/api/asset-writeoffs', { preHandler: app.authenticate }, async (req) => {
@@ -815,37 +860,34 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/asset-writeoffs/:id', { preHandler: app.authenticate }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const def = getDocType('asset_writeoff');
-    const doc = await def.load(app.db, id);
-    if (!doc) throw docNotFound();
-    assertCanRead(def, req.user, doc);
-    return writeoffView(app.db, id, req.user);
+    return app.db.transaction(tx => writeoffView(tx, id, req.user));
   });
 
   app.post('/api/asset-writeoffs', { preHandler: site }, async (req, reply) => {
     const body = assetWriteoffCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    const id = await app.db.transaction(async (tx) => {
-      const a = await checkWriteoff(tx, body, req.user);
+    const created = await app.db.transaction(async (tx) => {
+      const a = await checkWriteoff(tx, body, req.user, true);
       const [row] = await tx
         .insert(assetWriteoffs)
-        .values({ assetId: a.id, projectId: a.projectId, writeoffDate: body.writeoffDate, qty: body.qty, reason: body.reason, note: body.note, contractorId: body.contractorId ?? null, createdBy: req.user.id })
+        .values({ assetId: a.id, projectId: a.projectId, transferRevision: a.transferRevision ?? a.id, writeoffDate: body.writeoffDate, qty: body.qty, reason: body.reason, note: body.note, contractorId: body.contractorId ?? null, createdBy: req.user.id })
         .returning();
       await writeAudit(tx, { actor: req.user, ...audit, action: 'create', entity: 'asset_writeoffs', entityId: row!.id, after: row });
-      return row!.id;
+      return writeoffView(tx, row!.id, req.user);
     });
-    return reply.status(201).send(await writeoffView(app.db, id, req.user));
+    return reply.status(201).send(created);
   });
 
   app.patch('/api/asset-writeoffs/:id', { preHandler: site }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = assetWriteoffPatchSchema.parse(req.body) as AssetWriteoffPatch;
     const { audit } = actorAndAudit(req);
-    await app.db.transaction(async (tx) => {
+    return app.db.transaction(async (tx) => {
       const [w] = await tx.select().from(assetWriteoffs).where(eq(assetWriteoffs.id, id)).for('update');
       if (!w) throw docNotFound();
       if (w.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${w.status} write-off cannot be edited`);
       if (w.createdBy !== req.user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft write-off');
+      await validateWriteoffSnapshot(tx, w, req.user.id);
       const merged: AssetWriteoffCreate = assetWriteoffCreateSchema.parse({ assetId: w.assetId, writeoffDate: w.writeoffDate, qty: w.qty, reason: w.reason, note: w.note, contractorId: w.contractorId, ...patch });
       await checkWriteoff(tx, merged, req.user);
       const [after] = await tx
@@ -854,8 +896,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         .where(eq(assetWriteoffs.id, id))
         .returning();
       await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'asset_writeoffs', entityId: id, before: w, after });
+      return writeoffView(tx, id, req.user);
     });
-    return writeoffView(app.db, id, req.user);
   });
 
   workflowActionRoute(app, '/api/asset-writeoffs', 'asset_writeoff', writeoffView);

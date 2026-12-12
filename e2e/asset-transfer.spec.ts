@@ -1,70 +1,7 @@
-import { expect, test, type APIRequestContext, type PlaywrightTestArgs, type PlaywrightWorkerArgs, type TestInfo } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { attach, call, photo, withAsset } from './asset-fixture';
 
-// Every mutation belongs to a new fictional site on the isolated local ERP.
-test.beforeEach(({ baseURL }) => {
-  if (!baseURL || !['127.0.0.1', 'localhost'].includes(new URL(baseURL).hostname))
-    throw new Error('Use an isolated local ERP for asset transfer checks.');
-});
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 }, actionTimeout: 15_000 });
-
-const photo = {
-  name: 'fictional-asset.png', mimeType: 'image/png',
-  buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'),
-};
-
-async function call(api: APIRequestContext, path: string, data?: unknown, status = data === undefined ? 200 : 201) {
-  const response = data === undefined ? await api.get(path) : await api.post(path, { data });
-  expect(response.status(), await response.text()).toBe(status);
-  return response.json();
-}
-
-async function attach(api: APIRequestContext, docType: string, docId: string) {
-  const response = await api.post('/api/files', { multipart: { docType, docId, file: photo } });
-  expect(response.status(), await response.text()).toBe(201);
-}
-
-async function withAsset(
-  { page, request, playwright }: Pick<PlaywrightTestArgs & PlaywrightWorkerArgs, 'request' | 'playwright' | 'page'>, info: TestInfo,
-  exercise: (fixture: {
-    api: APIRequestContext; path: string; detail: () => Promise<any>; holder: { custodianType: string; custodianUserId: string };
-    to: { id: string }; today: string;
-  }) => Promise<void>,
-) {
-  const credentials = {
-    phone: process.env.E2E_OWNER_PHONE ?? '9800000001',
-    password: process.env.E2E_OWNER_PASSWORD ?? 'owner-pass-123',
-  };
-  const login = await request.post('/api/auth/login', { data: { ...credentials, device: 'Local asset transfer fixture' } });
-  expect(login.status()).toBe(200);
-  const api = await playwright.request.newContext({
-    baseURL: info.project.use.baseURL,
-    extraHTTPHeaders: { authorization: 'Bearer ' + (await login.json()).accessToken },
-  });
-  try {
-    const run = Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
-    const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-    const owner = await call(api, '/api/me');
-    const site = (suffix: string) => call(api, '/api/projects', {
-      code: 'AT' + suffix + '-' + run, name: 'Fictional tool site ' + suffix + ' ' + run, type: 'turnkey', siteAddress: 'Fictional site, Bhopal', stateCode: '23',
-    });
-    const from = await site('A'), to = await site('B');
-    const holder = { custodianType: 'user', custodianUserId: owner.id };
-    const asset = await call(api, '/api/assets', {
-      source: 'direct', name: 'Fictional mixer ' + run, category: 'tool', qty: 2,
-      costPaise: 15000, acquiredOn: today, projectId: from.id, ...holder,
-    });
-    const path = '/assets/' + asset.id;
-    const detail = () => call(api, '/api' + path);
-    await page.goto('/login');
-    await page.getByLabel('Phone number').fill(credentials.phone);
-    await page.getByLabel('Password', { exact: true }).fill(credentials.password);
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page).not.toHaveURL(/\/login/);
-    await exercise({ api, path, detail, holder, to, today });
-  } finally {
-    await api.dispose();
-  }
-}
 
 test('keeps original evidence after a transfer and records only a new inspection at the destination', async ({ page, request, playwright }, info) => {
   await withAsset({ page, request, playwright }, info, async ({ api, path, detail, holder, to, today }) => {
