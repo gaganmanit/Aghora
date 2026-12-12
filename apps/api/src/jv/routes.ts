@@ -9,6 +9,7 @@ import {
   fyOf,
   JV_AGREEMENT_PREFIX,
   JV_ADVANCE_ACCOUNT,
+  JV_APPROVAL_KINDS,
   JV_APPROVAL_LABEL,
   JV_DEPOSIT_ACCOUNT,
   JV_SIGNOFF_PREFIX,
@@ -126,6 +127,9 @@ async function approvalsOf(db: DbOrTx, agreementIds: string[], today: string) {
     .from(jvApprovals)
     .where(inArray(jvApprovals.agreementId, agreementIds))
     .orderBy(asc(jvApprovals.createdAt), asc(jvApprovals.label));
+  // The checklist in the order a parcel is cleared (title first, building permission last); extras after.
+  const rank = (k: string) => (JV_APPROVAL_KINDS as readonly string[]).indexOf(k);
+  rows.sort((a, b) => rank(a.kind) - rank(b.kind));
   return rows.map((r) => {
     const daysLeft = r.validUntil ? daysBetween(today, r.validUntil) : null;
     return { ...r, daysLeft, expired: daysLeft !== null && daysLeft < 0, expiring: daysLeft !== null && daysLeft >= 0 && daysLeft <= alertDays };

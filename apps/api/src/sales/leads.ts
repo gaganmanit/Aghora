@@ -117,7 +117,7 @@ function leadBase(db: DbOrTx) {
       ...leadColumns,
       nextFollowUp: sql<string | null>`(select min(f.due_date)::text from lead_follow_ups f where f.lead_id = "leads"."id" and f.status = 'open')`,
       openFollowUps: sql<number>`(select count(*)::int from lead_follow_ups f where f.lead_id = "leads"."id" and f.status = 'open')`,
-      lastActivityAt: sql<string | null>`(select max(a.at) from lead_activities a where a.lead_id = "leads"."id")`,
+      lastActivityAt: sql<string | null>`(select to_json(max(a.at)) #>> '{}' from lead_activities a where a.lead_id = "leads"."id")`,
       quoteCount: sql<number>`(select count(*)::int from quotations q where q.lead_id = "leads"."id" and q.status <> 'cancelled')`,
     })
     .from(leads)
