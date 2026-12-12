@@ -31,6 +31,21 @@ const STATUS: Record<string, { tone: BadgeTone; label: string }> = {
   achieved: { tone: 'green', label: 'Achieved' },
   open: { tone: 'amber', label: 'Open' },
   resolved: { tone: 'green', label: 'Resolved' },
+  // Snags, defect tickets and contractor recoveries (open: above).
+  fixed: { tone: 'blue', label: 'Fixed, to check' },
+  recovered: { tone: 'green', label: 'Recovered' },
+  waived: { tone: 'slate', label: 'Waived' },
+  // Quality inspections by outcome.
+  pass: { tone: 'green', label: 'Passed' },
+  fail: { tone: 'red', label: 'Failed' },
+  // Site assets by condition.
+  under_repair: { tone: 'amber', label: 'Under repair' },
+  damaged: { tone: 'red', label: 'Damaged' },
+  written_off: { tone: 'slate', label: 'Written off' },
+  // Warranties.
+  expiring: { tone: 'amber', label: 'Ending soon' },
+  expired: { tone: 'red', label: 'Expired' },
+  retired: { tone: 'slate', label: 'Retired' },
 };
 
 /** Soft status pill with a dot; the word is always shown (colour is never the only cue). */

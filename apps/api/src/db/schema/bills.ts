@@ -151,6 +151,8 @@ export const salesInvoices = pgTable(
     recipientGstin: text('recipient_gstin'),
     recipientStateCode: text('recipient_state_code'),
     recipientAddress: text('recipient_address'),
+    /** The billing milestone this invoice raises (e.g. "Plinth"); a failed QA inspection of it holds approval. */
+    milestone: text('milestone'),
     ...totalColumns(),
     ...workflowColumns(),
   },

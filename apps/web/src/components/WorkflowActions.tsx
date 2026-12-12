@@ -77,8 +77,8 @@ const DONE: Record<Action, string> = {
   discard: 'discarded',
 };
 const NEGATIVE = new Set<Action>(['reject', 'cancel', 'discard']);
-/** Documents that post no journal entry: cancelling them reverses nothing. */
-const NO_POSTING = new Set<DocType>(['indent', 'purchase_order', 'work_order', 'measurement', 'dpr']);
+/** Documents that post no ledger entry, so cancelling one reverses nothing. */
+const NO_ENTRY_DOCS = new Set<DocType>(['indent', 'purchase_order', 'work_order', 'measurement', 'dpr', 'qa_inspection', 'handover', 'rectification']);
 
 /** Words for a step's confirm dialog, to ask for a comment (e.g. approving a bill that does not match its order). */
 export interface StepDialog {
@@ -103,6 +103,8 @@ interface WorkflowProps {
   awaitingMe?: boolean;
   /** File input to point at when submit fails for want of an attachment. */
   attachmentInputId?: string;
+  /** What the missing attachment is, when it is not a bill or receipt (e.g. a photo of the damage). */
+  attachmentHint?: { title: string; body: string };
   onDone?: (action: Action) => void;
   size?: ButtonSize;
 }
@@ -114,7 +116,7 @@ interface WorkflowProps {
  * and cancel for a reason, discard for a confirmation). `buttons` is null when the user has
  * nothing to do.
  */
-export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentInputId, onDone, size = 'md', dialogs, labels }: WorkflowProps): {
+export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentInputId, attachmentHint, onDone, size = 'md', dialogs, labels }: WorkflowProps): {
   buttons: ReactNode;
   feedback: ReactNode;
 } {
@@ -127,7 +129,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
       api(actionUrl(docType, doc.id, action), { method: 'POST', body: comment ? { comment } : {} }),
     onSuccess: async (_data, { action }) => {
       setDialog(null);
-      const done = action === 'cancel' && NO_POSTING.has(docType) ? 'cancelled' : DONE[action];
+      const done = action === 'cancel' && NO_ENTRY_DOCS.has(docType) ? 'cancelled' : DONE[action];
       toast.success(`${DOC_LABEL[docType]} ${done}`);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['docs'] }),
@@ -204,7 +206,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
       tone="warning"
       role="alert"
       icon={Paperclip}
-      title="Attach the bill or receipt first."
+      title={attachmentHint?.title ?? 'Attach the bill or receipt first.'}
       action={
         attachmentInputId && (
           <label htmlFor={attachmentInputId} className={buttonClass({ variant: 'secondary', size: 'sm', className: 'cursor-pointer' })}>
@@ -213,7 +215,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
         )
       }
     >
-      <p>A photo or PDF of the bill or receipt is needed before this {DOC_LABEL[docType].toLowerCase()} can be submitted.</p>
+      <p>{attachmentHint?.body ?? `A photo or PDF of the bill or receipt is needed before this ${DOC_LABEL[docType].toLowerCase()} can be submitted.`}</p>
     </Callout>
   ) : err ? (
     <ErrorBanner error={err} />

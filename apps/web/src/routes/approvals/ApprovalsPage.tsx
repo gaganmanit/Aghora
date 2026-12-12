@@ -40,7 +40,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
               </p>
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1.5">
-              <p className="text-base font-semibold text-slate-900 tabular-nums">{formatINR(item.amountPaise)}</p>
+              {!NO_AMOUNT_DOCS.has(item.docType) && <p className="text-base font-semibold text-slate-900 tabular-nums">{formatINR(item.amountPaise)}</p>}
               <StatusBadge status={item.status} size="sm" />
             </div>
           </div>
@@ -77,6 +77,9 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
   );
 }
 
+/** Sign-offs that carry no money (quality checks, fixes, handovers): no amount is shown. */
+const NO_AMOUNT_DOCS = new Set<DocType>(['qa_inspection', 'rectification', 'handover']);
+
 const TYPE_TAB: Record<DocType, string> = {
   voucher: 'Vouchers',
   purchase_bill: 'Bills',
@@ -91,6 +94,17 @@ const TYPE_TAB: Record<DocType, string> = {
   ra_bill: 'RA bills',
   dpr: 'Daily reports',
   attendance_day: 'Attendance',
+  stock_audit: 'Stock audits',
+  stock_transfer: 'Transfers',
+  wastage: 'Wastage',
+  asset_verification: 'Asset check-ins',
+  asset_writeoff: 'Write-offs',
+  qa_inspection: 'Inspections',
+  snag: 'Snags',
+  rectification: 'Fixes',
+  handover: 'Handovers',
+  dlp_ticket: 'Defect tickets',
+  warranty: 'Warranties',
 };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */

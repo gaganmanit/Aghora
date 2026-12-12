@@ -29,12 +29,18 @@ function total(panel: string, label: string): string {
 }
 
 describe('Invoice entry', () => {
-  it('works out GST live (₹10,00,000 @ 18%: CGST + SGST in-state, IGST elsewhere) and posts the draft', async () => {
+  it('works out GST live (₹10,00,000 @ 18%: CGST + SGST in-state, IGST elsewhere), warns of a milestone held by quality, and posts the draft', async () => {
     let posted: Record<string, unknown> | undefined;
     server.use(
       http.post('/api/sales-invoices', async ({ request }) => {
         posted = (await request.json()) as Record<string, unknown>;
         return HttpResponse.json({ id: newId(), lines: [] }, { status: 201 });
+      }),
+      http.get('/api/quality/milestones', () => HttpResponse.json([{ milestone: 'Plinth', blocked: true }])),
+      http.get('/api/quality/gate', ({ request }) => {
+        const m = new URL(request.url).searchParams.get('milestone');
+        const blocked = m === 'Plinth';
+        return HttpResponse.json({ projectId: PROJECT.id, milestone: m, blocked, reasons: blocked ? ['QI/26-27/0001 (RCC footing, Grid A1-A4) failed on 2026-12-01: 2 checks need rework and a passing re-inspection'] : [], failures: [] });
       }),
     );
     const onSaved = vi.fn();
@@ -53,6 +59,9 @@ describe('Invoice entry', () => {
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Place of supply' }), '27');
     expect(total('Invoice totals', 'IGST')).toBe('₹1,80,000.00');
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Place of supply' }), '23');
+    await userEvent.type(screen.getByRole('combobox', { name: 'Billing milestone' }), 'Plinth');
+    expect(await screen.findByText('Quality holds milestone “Plinth”')).toBeTruthy();
+    expect(screen.getByText(/QI\/26-27\/0001 \(RCC footing/)).toBeTruthy();
 
     await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -61,6 +70,7 @@ describe('Invoice entry', () => {
       projectId: PROJECT.id,
       invoiceDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       placeOfSupply: '23',
+      milestone: 'Plinth',
       notes: null,
       lines: [{ description: 'Running bill 1: RCC work up to plinth', sac: '9954', taxablePaise: 100_000_000, gstBps: 1800 }],
     });

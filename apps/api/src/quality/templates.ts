@@ -1,0 +1,86 @@
+import type { FastifyInstance } from 'fastify';
+import { asc, eq, sql } from 'drizzle-orm';
+import { qaTemplateCreateSchema, qaTemplatePatchSchema } from '@aghora/shared';
+import { auditContext, writeAudit } from '../audit/audit.js';
+import { requirePermission } from '../auth/guard.js';
+import type { DbOrTx } from '../db/client.js';
+import { qaInspections, qaTemplateItems, qaTemplates } from '../db/schema/quality.js';
+import { DomainError, isUniqueViolation } from '../errors.js';
+import { idParams } from '../inventory/common.js';
+
+const notFound = () => new DomainError('NOT_FOUND', 404, 'Checklist not found');
+
+export async function getTemplate(db: DbOrTx, id: string) {
+  const [t] = await db.select().from(qaTemplates).where(eq(qaTemplates.id, id));
+  if (!t) throw notFound();
+  const items = await db
+    .select({ lineNo: qaTemplateItems.lineNo, text: qaTemplateItems.text, critical: qaTemplateItems.critical, hint: qaTemplateItems.hint })
+    .from(qaTemplateItems)
+    .where(eq(qaTemplateItems.templateId, id))
+    .orderBy(asc(qaTemplateItems.lineNo));
+  const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(qaInspections).where(eq(qaInspections.templateId, id));
+  return { ...t, items, inspectionCount: used?.n ?? 0 };
+}
+
+/**
+ * Stage checklists: everyone signed in reads them (site roles fill them in); quality.manage
+ * (owner, manager) adds and edits them. Changing a checklist's checks affects inspections
+ * started afterwards only: each inspection keeps the copy it started with.
+ */
+export async function qaTemplateRoutes(app: FastifyInstance): Promise<void> {
+  const managers = [app.authenticate, requirePermission('quality.manage')];
+
+  app.get('/api/qa-templates', { preHandler: app.authenticate }, async () => {
+    return app.db
+      .select({
+        id: qaTemplates.id,
+        code: qaTemplates.code,
+        name: qaTemplates.name,
+        stage: qaTemplates.stage,
+        description: qaTemplates.description,
+        active: qaTemplates.active,
+        itemCount: sql<number>`(select count(*)::int from ${qaTemplateItems} i where i.template_id = "qa_templates"."id")`,
+        criticalCount: sql<number>`(select count(*)::int from ${qaTemplateItems} i where i.template_id = "qa_templates"."id" and i.critical)`,
+        inspectionCount: sql<number>`(select count(*)::int from ${qaInspections} q where q.template_id = "qa_templates"."id")`,
+      })
+      .from(qaTemplates)
+      .orderBy(asc(qaTemplates.name));
+  });
+
+  app.get('/api/qa-templates/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    return getTemplate(app.db, id);
+  });
+
+  app.post('/api/qa-templates', { preHandler: managers }, async (req, reply) => {
+    const body = qaTemplateCreateSchema.parse(req.body);
+    try {
+      const id = await app.db.transaction(async (tx) => {
+        const [t] = await tx.insert(qaTemplates).values({ code: body.code, name: body.name, stage: body.stage, description: body.description ?? null }).returning();
+        await tx.insert(qaTemplateItems).values(body.items.map((c, i) => ({ templateId: t!.id, lineNo: i + 1, text: c.text, critical: c.critical, hint: c.hint ?? null })));
+        await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'qa_templates', entityId: t!.id, after: body });
+        return t!.id;
+      });
+      return reply.status(201).send(await getTemplate(app.db, id));
+    } catch (err) {
+      if (isUniqueViolation(err, 'qa_templates_code_unique')) throw new DomainError('CODE_TAKEN', 409, `Checklist code ${body.code} is taken`);
+      throw err;
+    }
+  });
+
+  app.patch('/api/qa-templates/:id', { preHandler: managers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const patch = qaTemplatePatchSchema.parse(req.body);
+    await app.db.transaction(async (tx) => {
+      const before = await getTemplate(tx, id);
+      const { items, ...head } = patch;
+      if (Object.keys(head).length > 0) await tx.update(qaTemplates).set({ ...head, updatedAt: new Date() }).where(eq(qaTemplates.id, id));
+      if (items) {
+        await tx.delete(qaTemplateItems).where(eq(qaTemplateItems.templateId, id));
+        await tx.insert(qaTemplateItems).values(items.map((c, i) => ({ templateId: id, lineNo: i + 1, text: c.text, critical: c.critical, hint: c.hint ?? null })));
+      }
+      await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'qa_templates', entityId: id, before, after: patch });
+    });
+    return getTemplate(app.db, id);
+  });
+}

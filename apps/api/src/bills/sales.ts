@@ -23,6 +23,7 @@ import { salesInvoiceLines, salesInvoices, type SalesInvoiceLineRow } from '../d
 import { parties } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
+import { assertQualityGate } from '../quality/gate.js';
 import { assertGstRates, assertProjectsExist, companyStateCode, loadParty, pick } from './common.js';
 
 const DOC_TYPE = 'sales_invoice';
@@ -51,6 +52,7 @@ async function prepareInvoice(db: DbOrTx, input: SalesInvoiceCreate): Promise<Pr
       projectId: input.projectId,
       invoiceDate: input.invoiceDate,
       placeOfSupply: input.placeOfSupply,
+      milestone: input.milestone?.trim() || null,
       notes: input.notes ?? null,
       interState,
       taxablePaise: totals.taxablePaise,
@@ -99,6 +101,7 @@ const headerColumns = {
   projectId: salesInvoices.projectId,
   invoiceDate: salesInvoices.invoiceDate,
   placeOfSupply: salesInvoices.placeOfSupply,
+  milestone: salesInvoices.milestone,
   interState: salesInvoices.interState,
   notes: salesInvoices.notes,
   recipientName: salesInvoices.recipientName,
@@ -165,6 +168,7 @@ const VIEW_HEADER = [
   'projectId',
   'invoiceDate',
   'placeOfSupply',
+  'milestone',
   'interState',
   'notes',
   'status',
@@ -219,6 +223,7 @@ function asInput(invoice: SalesInvoiceDetail): SalesInvoiceCreate {
     projectId: invoice.projectId,
     invoiceDate: invoice.invoiceDate,
     placeOfSupply: invoice.placeOfSupply,
+    milestone: invoice.milestone,
     notes: invoice.notes,
     lines: invoice.lines.map((l) => ({ description: l.description, sac: l.sac, taxablePaise: l.taxablePaise, gstBps: l.gstBps })),
   };
@@ -296,6 +301,12 @@ registerDocType<WorkflowDoc>(DOC_TYPE, {
   // Re-checks the invoice against today's masters and settings and refreshes its amounts.
   async beforeSubmit(tx, doc) {
     await saveInvoice(tx, doc.id, await prepareInvoice(tx, asInput(await getSalesInvoice(tx, doc.id))));
+  },
+
+  // A milestone invoice is held while a failed quality inspection of that milestone is unresolved.
+  async beforeApprove(tx, doc) {
+    const [row] = await tx.select({ projectId: salesInvoices.projectId, milestone: salesInvoices.milestone }).from(salesInvoices).where(eq(salesInvoices.id, doc.id));
+    await assertQualityGate(tx, row!.projectId, row!.milestone);
   },
 
   async post(tx, doc, actor) {

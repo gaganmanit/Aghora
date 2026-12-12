@@ -27,6 +27,8 @@ export interface InvoiceSummary {
   recipientGstin?: string | null;
   recipientStateCode?: string | null;
   recipientAddress?: string | null;
+  /** Billing milestone this invoice is for; approval waits while quality holds it. */
+  milestone?: string | null;
   status: DocStatus;
   /** The GST invoice number once posted (SI/26-27/00001). */
   docNo: string | null;

@@ -1,0 +1,231 @@
+import { can, QA_STAGE_LABEL } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { ClipboardPen, Plus, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useMe } from '../../auth';
+import { matches } from '../../components/DocStatusTabs';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { Badge, Button, DataTable, Dialog, Field, formatDate, Input, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, Tabs, Textarea, type Column } from '../../components/ui';
+import { todayIst } from '../../workflow';
+import { SiteSelect, useSites } from '../site/parts';
+import { QualityFigures, QualityTabs } from './parts';
+import { docKey, listKey, type InspectionDetail, type InspectionRow, type TemplateRow } from './types';
+
+type Tab = '' | 'draft' | 'submitted' | 'open' | 'posted';
+
+/** Stage-wise QA/QC inspections: filled at site against a checklist, signed off by a manager. */
+export function InspectionsPage() {
+  const me = useMe().data;
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<Tab>('');
+  const [projectId, setProjectId] = useState('');
+  const [q, setQ] = useState('');
+  const [starting, setStarting] = useState(false);
+  const list = useQuery({ queryKey: listKey('qa_inspection'), queryFn: () => api<InspectionRow[]>('/api/qa-inspections') });
+  const sites = useSites().data ?? [];
+  const canInspect = !!me && can(me.role, 'quality.inspect');
+  const filtered = (list.data ?? []).filter((r) => (!projectId || r.projectId === projectId) && matches(q, r.docNo, r.templateName, r.location, r.milestone, r.projectCode, QA_STAGE_LABEL[r.stage]));
+  const inTab = (r: InspectionRow, t: Tab) => (t === 'open' ? r.open : r.status === t);
+  const rows = filtered.filter((r) => !tab || inTab(r, tab));
+  const count = (t: Tab) => (list.data ? filtered.filter((r) => inTab(r, t)).length : undefined);
+  const tabs = [
+    { id: '' as Tab, label: 'All', count: list.data ? filtered.length : undefined },
+    { id: 'draft' as Tab, label: 'Being filled', count: count('draft') },
+    { id: 'submitted' as Tab, label: 'Awaiting sign-off', count: count('submitted') },
+    { id: 'open' as Tab, label: 'Failed, open', count: count('open') },
+    { id: 'posted' as Tab, label: 'Signed off', count: count('posted') },
+  ];
+
+  const columns: Column<InspectionRow>[] = [
+    { header: 'Date', cell: (r) => <span className="whitespace-nowrap tabular-nums">{formatDate(r.inspectionDate)}</span>, width: '112px' },
+    {
+      header: 'Inspection',
+      cell: (r) => (
+        <Link to="/quality/$id" params={{ id: r.id }} className="font-medium whitespace-nowrap text-slate-900 tabular-nums hover:text-blue-700 hover:underline">
+          {r.docNo ?? 'Draft'}
+        </Link>
+      ),
+    },
+    {
+      header: 'Checklist',
+      cell: (r) => (
+        <span className="block min-w-0">
+          <span className="block truncate font-medium text-slate-800">{r.templateName}</span>
+          <span className="block truncate text-label text-slate-500">
+            {r.reinspectionOfNo ? `Re-check of ${r.reinspectionOfNo} · ` : ''}
+            {r.location}
+          </span>
+        </span>
+      ),
+    },
+    { header: 'Site', hideOnSmall: true, cell: (r) => <span className="whitespace-nowrap text-slate-700">{r.projectCode}</span> },
+    { header: 'Milestone', hideOnSmall: true, cell: (r) => (r.milestone ? <span className="text-slate-700">{r.milestone}</span> : <span className="text-slate-300">—</span>) },
+    {
+      header: 'Checks',
+      numeric: true,
+      cell: (r) =>
+        r.status === 'draft' ? (
+          <span className="text-slate-500">
+            {r.checkedCount ?? 0}/{r.itemCount ?? 0}
+          </span>
+        ) : r.failCount ? (
+          <span className="font-medium text-red-700">{r.failCount} failed</span>
+        ) : (
+          <span className="text-slate-500">{r.itemCount} passed</span>
+        ),
+    },
+    { header: 'Result', cell: (r) => <ResultBadge r={r} /> },
+    { header: 'Status', cell: (r) => <StatusBadge status={r.status === 'submitted' ? 'submitted' : r.status} /> },
+  ];
+  const newButton = canInspect && (
+    <Button icon={Plus} onClick={() => setStarting(true)}>
+      New inspection
+    </Button>
+  );
+
+  return (
+    <div>
+      <PageHeader title="Quality" description="Check each stage against its checklist before the next one starts. A failed check holds its billing milestone." actions={newButton} tabs={<QualityTabs />} />
+      <QualityFigures focus="inspections" />
+      <Tabs label="Status" tabs={tabs} value={tab} onChange={setTab} className="mb-4" />
+      <ErrorBanner error={list.error} />
+      <DataTable
+        label="Inspections"
+        columns={columns}
+        rows={rows}
+        rowKey={(r) => r.id}
+        loading={list.isPending}
+        onRowClick={(r) => void navigate({ to: '/quality/$id', params: { id: r.id } })}
+        pageSize={25}
+        toolbar={
+          <TableToolbar>
+            <SearchInput value={q} onChange={setQ} placeholder="Search number, checklist, place or milestone" label="Search inspections" />
+            {sites.length > 1 && (
+              <Select aria-label="Site" value={projectId} onChange={(e) => setProjectId(e.target.value)} wrapperClassName="sm:w-56">
+                <option value="">All sites</option>
+                {sites.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </TableToolbar>
+        }
+        empty={
+          q || tab || projectId
+            ? { icon: ClipboardPen, title: 'Nothing matches', description: 'Try another tab, site or search.' }
+            : { icon: ClipboardPen, title: 'No inspections yet', description: 'Inspect footings, columns, slabs and finishes against their checklists as work reaches each stage.', action: newButton }
+        }
+        mobileCard={(r) => (
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-medium text-slate-900">{r.templateName}</p>
+              <p className="mt-0.5 truncate text-label text-slate-500">
+                {r.location} · {r.projectCode} · {formatDate(r.inspectionDate)}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <StatusBadge status={r.status} size="sm" />
+              <ResultBadge r={r} />
+            </div>
+          </div>
+        )}
+      />
+      {starting && <NewInspectionDialog onClose={() => setStarting(false)} />}
+    </div>
+  );
+}
+
+function ResultBadge({ r }: { r: Pick<InspectionRow, 'result' | 'open' | 'resolvedByNo'> }) {
+  if (!r.result) return <span className="text-slate-300">—</span>;
+  if (r.result === 'pass') return <StatusBadge status="pass" size="sm" />;
+  return r.open ? (
+    <StatusBadge status="fail" size="sm" />
+  ) : (
+    <Badge tone="slate" size="sm">
+      Failed, cleared by {r.resolvedByNo ?? 're-check'}
+    </Badge>
+  );
+}
+
+/** Starts an inspection: the checklist's checks are copied and filled in at site. A re-inspection keeps the failed one's checklist and milestone. */
+export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => void; reinspect?: InspectionDetail }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const templates = useQuery({ queryKey: ['qa-templates'], queryFn: () => api<TemplateRow[]>('/api/qa-templates') });
+  const [projectId, setProjectId] = useState(reinspect?.projectId ?? '');
+  const [templateId, setTemplateId] = useState(reinspect?.templateId ?? '');
+  const [date, setDate] = useState(todayIst());
+  const [location, setLocation] = useState(reinspect?.location ?? '');
+  const [milestone, setMilestone] = useState(reinspect?.milestone ?? '');
+  const [note, setNote] = useState('');
+  const active = (templates.data ?? []).filter((t) => t.active);
+  const start = useMutation({
+    mutationFn: () =>
+      api<InspectionDetail>('/api/qa-inspections', {
+        method: 'POST',
+        body: { projectId, templateId, inspectionDate: date, location: location.trim(), milestone: milestone.trim() || null, note: note.trim() || null, reinspectionOf: reinspect?.id ?? null },
+      }),
+    onSuccess: async (r) => {
+      qc.setQueryData(docKey('qa_inspection', r.id), r);
+      await qc.invalidateQueries({ queryKey: listKey('qa_inspection') });
+      void navigate({ to: '/quality/$id', params: { id: r.id } });
+    },
+  });
+  return (
+    <Dialog
+      title={reinspect ? `Re-inspect ${reinspect.docNo}` : 'New inspection'}
+      description={reinspect ? 'After the rework, check the same checklist again. A pass clears the failed inspection and frees its milestone.' : 'Pick the checklist for the stage of work. Its checks are copied for you to mark at site.'}
+      icon={reinspect ? RotateCcw : ClipboardPen}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          <Button loading={start.isPending} disabled={!projectId || !templateId || !location.trim()} onClick={() => start.mutate()}>
+            Start checklist
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {!reinspect && (
+          <>
+            <Field label="Site">
+              <SiteSelect value={projectId} onChange={setProjectId} />
+            </Field>
+            <Field label="Checklist">
+              <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+                <option value="">Choose the checklist</option>
+                {active.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({QA_STAGE_LABEL[t.stage]}, {t.itemCount} checks)
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </>
+        )}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Where" hint="Block, floor, villa or grid">
+            <Input value={location} maxLength={120} placeholder="e.g. Block A, 2nd floor slab" onChange={(e) => setLocation(e.target.value)} />
+          </Field>
+          <Field label="Date">
+            <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Billing milestone (optional)" hint="The client billing stage this check clears, e.g. Plinth or Slab 2">
+          <Input value={milestone} maxLength={100} onChange={(e) => setMilestone(e.target.value)} />
+        </Field>
+        <Field label="Note (optional)">
+          <Textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <ErrorBanner error={start.error ?? templates.error} />
+      </div>
+    </Dialog>
+  );
+}

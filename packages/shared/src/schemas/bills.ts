@@ -117,6 +117,8 @@ const salesInvoiceFields = {
   projectId: uuid,
   invoiceDate: dateSchema,
   placeOfSupply: stateCode,
+  /** The billing milestone this invoice raises (e.g. "Plinth"); a failed quality inspection of it holds approval. */
+  milestone: text(100).nullish(),
   notes: text(500).nullish(),
   lines: z.array(salesInvoiceLineSchema).min(1, "An invoice needs at least one line").max(200),
 };

@@ -12,6 +12,7 @@ import { StateOptions, stateLabel } from '../../states';
 import { todayIst } from '../../workflow';
 import type { Party, Project } from '../masters/types';
 import { amountError, fieldError, resolverFrom } from '../vouchers/useSaveVoucher';
+import { MilestoneInput, QualityGateCallout } from '../quality/MilestoneField';
 import { InvoiceTotals } from './InvoiceTotals';
 import { INVOICE_LISTS_KEY, invoiceKey, type InvoiceDetail } from './types';
 
@@ -28,6 +29,8 @@ export interface InvoiceFormValues {
   projectId: string;
   invoiceDate: string;
   placeOfSupply: string;
+  /** Billing milestone (e.g. "Plinth"); approval waits while quality holds it. */
+  milestone: string;
   notes: string;
   lines: InvoiceLineValues[];
 }
@@ -52,13 +55,14 @@ export function invoiceFormAmounts(lines: InvoiceLineValues[], interState: boole
 
 function initialValues(invoice: InvoiceDetail | undefined, s: DocSettings): InvoiceFormValues {
   if (!invoice) {
-    return { partyId: '', projectId: '', invoiceDate: todayIst(), placeOfSupply: s.companyState, notes: '', lines: [blankLine(s.gstRates)] };
+    return { partyId: '', projectId: '', invoiceDate: todayIst(), placeOfSupply: s.companyState, milestone: '', notes: '', lines: [blankLine(s.gstRates)] };
   }
   return {
     partyId: invoice.partyId,
     projectId: invoice.projectId,
     invoiceDate: invoice.invoiceDate,
     placeOfSupply: invoice.placeOfSupply,
+    milestone: invoice.milestone ?? '',
     notes: invoice.notes ?? '',
     lines: invoice.lines.map((l) => ({ description: l.description, sac: l.sac, taxablePaise: l.taxablePaise ?? null, gstBps: String(l.gstBps) })),
   };
@@ -70,6 +74,7 @@ function invoicePayload(v: InvoiceFormValues) {
     projectId: v.projectId,
     invoiceDate: v.invoiceDate,
     placeOfSupply: v.placeOfSupply,
+    milestone: v.milestone.trim() || null,
     notes: v.notes.trim() || null,
     lines: v.lines.map((l) => ({ description: l.description.trim(), sac: l.sac.trim(), taxablePaise: l.taxablePaise!, gstBps: Number(l.gstBps) })),
   };
@@ -81,6 +86,7 @@ function validate(v: InvoiceFormValues): FieldErrors<InvoiceFormValues> {
   if (!v.projectId) e.projectId = fieldError('Choose the project');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v.invoiceDate)) e.invoiceDate = fieldError('Choose the invoice date');
   if (!/^[0-9]{2}$/.test(v.placeOfSupply)) e.placeOfSupply = fieldError('Choose the place of supply');
+  if (v.milestone.trim().length > 100) e.milestone = fieldError('Keep the milestone under 100 characters');
   if (v.notes.trim().length > 500) e.notes = fieldError('Keep the notes under 500 characters');
   const rows = v.lines.map((l) => {
     const r: Record<string, unknown> = {};
@@ -218,7 +224,11 @@ function InvoiceFormInner({
               <StateOptions />
             </Select>
           </FormField>
+          <FormField label="Billing milestone" error={errors.milestone?.message} hint="The stage this bill is for. It cannot be approved while a failed quality check holds it.">
+            <MilestoneInput projectId={values.projectId ?? ''} aria-invalid={!!errors.milestone} {...register('milestone')} />
+          </FormField>
         </div>
+        <QualityGateCallout projectId={values.projectId} milestone={values.milestone} className="mt-4" />
       </Card>
 
       <Card flush title={<span id="inv-lines-h">Items</span>} description={`${fields.length} ${fields.length === 1 ? 'line' : 'lines'} · construction services`} aria-labelledby="inv-lines-h">

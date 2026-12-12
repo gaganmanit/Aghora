@@ -14,3 +14,5 @@ export * from "./words";
 export * from "./schemas/procurement";
 export * from "./schemas/contracts";
 export * from "./schemas/site";
+export * from "./schemas/inventory";
+export * from "./schemas/quality";

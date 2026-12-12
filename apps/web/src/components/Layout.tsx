@@ -13,9 +13,11 @@ import {
   FileSignature,
   FileText,
   HardHat,
+  ListChecks,
   LogOut,
   NotebookPen,
   PackageCheck,
+  PackageX,
   Plus,
   ReceiptIndianRupee,
   Ruler,
@@ -82,6 +84,8 @@ export function createItems(role: Role): MenuItem[] {
   const site: MenuItem[] = [];
   if (can(role, 'attendance.mark')) site.push({ label: 'Mark attendance', description: "Today's labour at site", icon: HardHat, to: '/labour' });
   if (can(role, 'dpr.create')) site.push({ label: 'Daily report', description: "Today's progress at site", icon: NotebookPen, to: '/dpr/new' });
+  if (can(role, 'wastage.log')) site.push({ label: 'Wastage', description: 'Material lost at site, with a photo', icon: PackageX, to: '/stock-control/wastage/new' });
+  if (can(role, 'snags.manage')) site.push({ label: 'Snag', description: 'A defect to fix before handover', icon: ListChecks, to: '/snags/new' });
   if (site.length > 0) {
     if (items.length > 0) items.push({ type: 'separator' });
     items.push(...site);
@@ -89,7 +93,26 @@ export function createItems(role: Role): MenuItem[] {
   return items;
 }
 
-const SEGMENT_LABEL: Record<string, string> = { new: 'New', 'wage-sheets': 'Wage sheets', balances: 'Balances', print: 'Print', tasks: 'Tasks', norms: 'Material norms' };
+const SEGMENT_LABEL: Record<string, string> = {
+  new: 'New',
+  edit: 'Edit',
+  'wage-sheets': 'Wage sheets',
+  balances: 'Balances',
+  print: 'Print',
+  wastage: 'Wastage',
+  audits: 'Stock audits',
+  transfers: 'Transfers',
+  recoveries: 'Recoveries',
+  reconciliation: 'Reconciliation',
+  'write-offs': 'Write-offs',
+  checklists: 'Checklists',
+  fixes: 'Fix',
+  tickets: 'DLP tickets',
+  warranties: 'Warranties',
+  certificate: 'Certificate',
+  tasks: 'Tasks',
+  norms: 'Material norms',
+};
 
 /** Breadcrumb trail for the top bar: section, then any sub-page. */
 function useCrumbs(): { label: string; to?: string }[] {

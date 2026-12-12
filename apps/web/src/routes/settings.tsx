@@ -1,7 +1,7 @@
 import { SETTING_SCHEMAS } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
-import { Building2, CircleCheck, HardHat, Percent, ShieldCheck, ShoppingCart } from 'lucide-react';
+import { Boxes, Building2, CircleCheck, ClipboardCheck, HardHat, Percent, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -93,6 +93,40 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => String(v),
     toValue: (d) => Number(d),
   },
+  'stock_audit.tolerance_pct': {
+    label: 'Stock audit tolerance (%)',
+    hint: 'A count further than this from the book is flagged for the approver',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
+  'assets.capitalisation_threshold_paise': {
+    label: 'Capitalise tools costing over (₹ a piece)',
+    hint: 'Cheaper tools are expensed to the project; machinery is always capitalised',
+    toDraft: (v) => String(Number(v) / 100),
+    toValue: (d) => Math.round(Number(String(d).replace(/,/g, '')) * 100),
+  },
+  'assets.verification_interval_days': {
+    label: 'Asset check-in every (days)',
+    hint: 'Assets not seen for this long show as due',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
+  'dlp.default_months': {
+    label: 'Defect liability period (months)',
+    hint: 'Offered on new handovers',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
+  'dlp.ticket_sla_days': {
+    label: 'Defect ticket fix within (days)',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
+  'warranty.alert_days': {
+    label: 'Warn of warranties ending within (days)',
+    toDraft: (v) => String(v),
+    toValue: (d) => Number(d),
+  },
   'tds.sections': {
     label: 'TDS rates (%)',
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number>).map(([k, b]) => [k, pct(b)])),
@@ -145,9 +179,36 @@ const SECTIONS: Section[] = [
     icon: HardHat,
     keys: ['labour.hours_per_day', 'labour.ot_multiplier'],
   },
+  {
+    id: 'stock',
+    title: 'Stock and site assets',
+    description: 'Physical counts, tools and machinery at site.',
+    icon: Boxes,
+    keys: ['stock_audit.tolerance_pct', 'assets.capitalisation_threshold_paise', 'assets.verification_interval_days'],
+  },
+  {
+    id: 'quality',
+    title: 'Handover and warranties',
+    description: 'Defect liability after handover, and warranty reminders.',
+    icon: ClipboardCheck,
+    keys: ['dlp.default_months', 'dlp.ticket_sla_days', 'warranty.alert_days'],
+  },
 ];
 /** Fields that share a row on wide screens. */
-const HALF = new Set<Key>(['company.gstin', 'company.state_code', 'labour.hours_per_day', 'labour.ot_multiplier', 'grn.over_receipt_tolerance_pct', 'match.tolerance_pct']);
+const HALF = new Set<Key>([
+  'company.gstin',
+  'company.state_code',
+  'labour.hours_per_day',
+  'labour.ot_multiplier',
+  'grn.over_receipt_tolerance_pct',
+  'match.tolerance_pct',
+  'stock_audit.tolerance_pct',
+  'assets.capitalisation_threshold_paise',
+  'assets.verification_interval_days',
+  'dlp.default_months',
+  'dlp.ticket_sla_days',
+  'warranty.alert_days',
+]);
 
 const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 

@@ -4,6 +4,7 @@ import type { Db } from './client.js';
 import { accounts, type AccountKind } from './schema/accounting.js';
 import { users } from './schema/identity.js';
 import { settings } from './schema/masters.js';
+import { seedQaTemplates } from '../quality/starter-templates.js';
 
 interface SeedAccount {
   code: string;
@@ -71,6 +72,14 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '5400', name: 'Machinery & Tool Hire', parent: '5000', requiresProject: true },
   { code: '5500', name: 'Site Expenses', parent: '5000', requiresProject: true },
   { code: '5600', name: 'Transport & Freight', parent: '5000', requiresProject: true },
+  /** Material lost to wastage, breakage or spoilage at site (approved wastage logs). */
+  { code: '5610', name: 'Material Wastage', parent: '5000', requiresProject: true },
+  /** Shortages (Dr) and excesses (Cr) found by approved physical stock audits. */
+  { code: '5620', name: 'Stock Audit Variance', parent: '5000', requiresProject: true },
+  /** Tools below the capitalisation threshold, charged when taken from site stock into use. */
+  { code: '5630', name: 'Small Tools Consumed', parent: '5000', requiresProject: true },
+  /** Book value of capitalised assets written off (lost, stolen, scrapped). */
+  { code: '5640', name: 'Loss on Assets Written Off', parent: '5000', requiresProject: true },
   { code: '5800', name: 'Office & Admin', parent: '5000' },
   { code: '5850', name: 'Bank Charges', parent: '5000' },
   { code: '5900', name: 'Round Off', parent: '5000' },
@@ -101,6 +110,13 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'po.owner_approval_threshold_paise': 10_000_000,
   'grn.over_receipt_tolerance_pct': 5,
   'match.tolerance_pct': 1,
+  'stock_audit.tolerance_pct': 2,
+  /** Tools of ₹5,000 or more per piece are capitalised; machinery always is. */
+  'assets.capitalisation_threshold_paise': 5_000_00,
+  'assets.verification_interval_days': 90,
+  'dlp.default_months': 12,
+  'dlp.ticket_sla_days': 7,
+  'warranty.alert_days': 60,
 };
 
 export interface SeedOptions {
@@ -111,7 +127,8 @@ export interface SeedOptions {
 /**
  * Idempotent; safe on every API start. Upserts the chart of accounts by code (name,
  * kind, parent and flags are reset to the seed values; `active` is left alone), inserts
- * settings that are missing (existing values are kept), and creates the first owner
+ * settings that are missing (existing values are kept), adds the starter QA checklists whose
+ * codes are missing (edited ones are kept), and creates the first owner
  * only if there are no users and a phone + password were given (options, else env
  * SEED_OWNER_PHONE / SEED_OWNER_PASSWORD).
  */
@@ -156,6 +173,8 @@ export async function seed(db: Db, opts: SeedOptions = {}): Promise<{ ownerCreat
         .values({ key, value: settingValue(value) })
         .onConflictDoNothing({ target: settings.key });
     }
+
+    await seedQaTemplates(tx);
 
     if (!ownerPhone || !passwordHash) return { ownerCreated: false };
     const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
