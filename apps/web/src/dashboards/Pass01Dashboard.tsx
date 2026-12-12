@@ -194,7 +194,7 @@ function AttentionCard({ items, loading }: { items: AttentionItem[]; loading: bo
       ) : items.length === 0 ? (
         <EmptyState compact icon={CircleCheckBig} title="Nothing needs attention" description="No overdue deliveries, bills or approvals right now." />
       ) : (
-        <ul className="grid divide-y divide-slate-100 md:grid-cols-2 md:divide-y-0">
+        <ul className="grid grid-cols-1 divide-y divide-slate-100 md:grid-cols-2 md:divide-y-0">
           {shown.map((i, n) => (
             <li key={i.key} className={cn('md:border-slate-100', n % 2 === 0 && 'md:border-r', n >= 2 && 'md:border-t')}>
               <Link

@@ -45,7 +45,7 @@ export function DashboardPage() {
       {previewing && (
         <div role="region" aria-label="Design preview" className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3">
           <Eye className="size-4 shrink-0 text-blue-600" aria-hidden="true" />
-          <p className="min-w-0 flex-1 text-sm text-slate-700">
+          <p className="min-w-[14rem] flex-1 text-sm text-slate-700">
             Previewing <span className="font-semibold text-slate-900">{design.name}</span>
             {design.pass > 0 && <span className="text-slate-500"> · pass {design.pass}</span>}. Nothing is saved until you choose it.
           </p>

@@ -193,3 +193,10 @@ export function shiftDays(date: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+/**
+ * Sign-offs that carry no money (quality checks, fixes, handovers, daily reports, JV land
+ * approvals, indents) show no amount; nor does a zero (a transfer is valued on approval).
+ */
+const NO_AMOUNT_DOCS = new Set<DocType>(['qa_inspection', 'rectification', 'handover', 'dpr', 'jv_approval', 'indent']);
+export const showsAmount = (docType: DocType, amountPaise: number): boolean => !NO_AMOUNT_DOCS.has(docType) && amountPaise !== 0;

@@ -113,6 +113,12 @@ function Row({ label, value, to, tone }: { label: string; value: string | number
 }
 
 /** M13 analytics: cash in and out, a 12-week forecast, budget vs actual, GST, approvals and governance. */
+/** Tile figures: exact rupees, or crores to two places once a figure reaches ₹1 Cr so it fits the tile. */
+function kpiRupees(paise: number): string {
+  const r = Math.abs(paise) / 100;
+  return r >= 1e7 ? `${paise < 0 ? '−' : ''}₹${(r / 1e7).toFixed(2)} Cr` : formatRupees(paise);
+}
+
 export function AnalyticsPage() {
   const me = useMe().data;
   const projects = useProjects().data ?? [];
@@ -163,10 +169,10 @@ export function AnalyticsPage() {
       <ErrorBanner error={q.error} />
       <div className="space-y-5">
         <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-5">
-          <StatCard label="Money in" value={formatRupees(a?.cashflow.inflowPaise ?? 0)} sub="Receipts into cash and bank" icon={ArrowDownLeft} tone="green" loading={loading} />
-          <StatCard label="Money out" value={formatRupees(a?.cashflow.outflowPaise ?? 0)} sub="Payments from cash and bank" icon={ArrowUpRight} tone="red" loading={loading} />
-          <StatCard label="Net cash flow" value={formatRupees(net)} sub={net >= 0 ? 'More in than out' : 'More out than in'} icon={net >= 0 ? TrendingUp : TrendingDown} tone={net >= 0 ? 'green' : 'amber'} loading={loading} />
-          <StatCard label="Cash & bank today" value={formatRupees(a?.forecast.openingPaise ?? 0)} sub={a ? `Lowest in 12 weeks: ${compactRupees(a.forecast.lowestClosingPaise)}` : undefined} icon={Wallet} tone="blue" loading={loading} />
+          <StatCard label="Money in" value={kpiRupees(a?.cashflow.inflowPaise ?? 0)} sub="Receipts into cash and bank" icon={ArrowDownLeft} tone="green" loading={loading} />
+          <StatCard label="Money out" value={kpiRupees(a?.cashflow.outflowPaise ?? 0)} sub="Payments from cash and bank" icon={ArrowUpRight} tone="red" loading={loading} />
+          <StatCard label="Net cash flow" value={kpiRupees(net)} sub={net >= 0 ? 'More in than out' : 'More out than in'} icon={net >= 0 ? TrendingUp : TrendingDown} tone={net >= 0 ? 'green' : 'amber'} loading={loading} />
+          <StatCard label="Cash & bank today" value={kpiRupees(a?.forecast.openingPaise ?? 0)} sub={a ? `Lowest in 12 weeks: ${compactRupees(a.forecast.lowestClosingPaise)}` : undefined} icon={Wallet} tone="blue" loading={loading} />
           <StatCard
             label="Pending approvals"
             value={a?.approvals.count ?? 0}

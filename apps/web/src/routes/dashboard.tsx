@@ -1,4 +1,4 @@
-import { can, type DocStatus, type DocType, type Role } from '@aghora/shared';
+import { can, DOC_TYPES, type DocStatus, type DocType, type Role } from '@aghora/shared';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
@@ -35,7 +35,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { byId, useProjects } from '../masterData';
-import { DOC_DETAIL_ROUTE, DOC_LABEL, todayIst } from '../workflow';
+import { DOC_DETAIL_ROUTE, DOC_LABEL, showsAmount, todayIst } from '../workflow';
 import { LABOUR_PATH, type AttendanceGrid } from './labour/types';
 import type { Party } from './masters/types';
 
@@ -65,8 +65,7 @@ interface Summary {
 /** Journal source type → the document type it came from. */
 function sourceDoc(sourceType: string): DocType | null {
   if (sourceType.endsWith('_voucher')) return 'voucher';
-  if (sourceType === 'purchase_bill' || sourceType === 'sales_invoice' || sourceType === 'wage_sheet') return sourceType;
-  return null;
+  return (DOC_TYPES as readonly string[]).includes(sourceType) ? (sourceType as DocType) : null;
 }
 
 const VOUCHER_KIND: Record<string, string> = {
@@ -143,7 +142,7 @@ export function ActionList({ items, loading, projectCode, emptyText }: { items: 
               </p>
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1">
-              <span className="text-sm font-semibold text-slate-900 tabular-nums">{formatRupees(d.amountPaise)}</span>
+              {showsAmount(d.docType, d.amountPaise) && <span className="text-sm font-semibold text-slate-900 tabular-nums">{formatRupees(d.amountPaise)}</span>}
               <StatusBadge status={d.status} size="sm" />
             </div>
           </Link>

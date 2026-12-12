@@ -10,7 +10,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { buttonClass, Card, EmptyState, formatDate, formatRupees, PageHeader, Skeleton, StatusBadge, Tabs } from '../../components/ui';
 import { inboxQuery, WorkflowActions, type InboxItem } from '../../components/WorkflowActions';
 import { byId, projectLabel, useProjects } from '../../masterData';
-import { DOC_API_PATH, DOC_DETAIL_ROUTE, DOC_LABEL, type Attachment } from '../../workflow';
+import { DOC_API_PATH, DOC_DETAIL_ROUTE, DOC_LABEL, showsAmount, type Attachment } from '../../workflow';
 
 /** The document's attachments, loaded from its detail endpoint when the row is expanded. */
 function DocFiles({ item }: { item: InboxItem }) {
@@ -40,7 +40,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
               </p>
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1.5">
-              {!NO_AMOUNT_DOCS.has(item.docType) && item.amountPaise !== 0 && <p className="text-base font-semibold text-slate-900 tabular-nums">{formatINR(item.amountPaise)}</p>}
+              {showsAmount(item.docType, item.amountPaise) && <p className="text-base font-semibold text-slate-900 tabular-nums">{formatINR(item.amountPaise)}</p>}
               <StatusBadge status={item.status} size="sm" />
             </div>
           </div>
@@ -51,7 +51,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
                 params={{ id: item.id }}
                 className={buttonClass({ variant: 'ghost', size: 'sm', className: '-ml-2.5 text-blue-700 hover:text-blue-800' })}
               >
-                Open {label.toLowerCase()}
+                Open {sentenceLower(label)}
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>
               <button
@@ -77,11 +77,9 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
   );
 }
 
-/**
- * Sign-offs that carry no money (quality checks, fixes, handovers, daily reports, JV land
- * approvals, indents): no amount is shown; nor is a zero (a transfer is valued on approval).
- */
-const NO_AMOUNT_DOCS = new Set<DocType>(['qa_inspection', 'rectification', 'handover', 'dpr', 'jv_approval', 'indent']);
+
+/** "Purchase bill" → "purchase bill", but acronyms stay ("JV approval", "RA bill"). */
+const sentenceLower = (label: string) => label.replace(/^[A-Z][a-z]/, (m) => m.toLowerCase());
 
 const TYPE_TAB: Record<DocType, string> = {
   voucher: 'Vouchers',

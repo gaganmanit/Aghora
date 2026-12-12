@@ -378,13 +378,13 @@ export function DocumentsPage() {
         }
       />
       <div className="space-y-5">
-        <div className="grid grid-cols-3 gap-3 md:gap-4">
-          <StatCard label="Documents" value={t?.total ?? 0} sub={t ? `${t.categories.filter((c) => c.count > 0).length} folders in use` : undefined} icon={Files} tone="blue" loading={tree.isPending} />
-          <button type="button" className="text-left" onClick={() => setExpiry(expiry === 'soon' ? '' : 'soon')} aria-pressed={expiry === 'soon'}>
-            <StatCard label="Expiring in 30 days" value={t?.expiringSoon ?? 0} sub="Renew and upload a new version" icon={Clock} tone="amber" loading={tree.isPending} className={cn(expiry === 'soon' && 'ring-2 ring-amber-400')} />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4">
+          <StatCard className="col-span-2 sm:col-span-1" label="Documents" value={t?.total ?? 0} sub={t ? `${t.categories.filter((c) => c.count > 0).length} folders in use` : undefined} icon={Files} tone="blue" loading={tree.isPending} />
+          <button type="button" className="h-full text-left" onClick={() => setExpiry(expiry === 'soon' ? '' : 'soon')} aria-pressed={expiry === 'soon'}>
+            <StatCard label="Expiring in 30 days" value={t?.expiringSoon ?? 0} sub="Renew and upload a new version" icon={Clock} tone="amber" loading={tree.isPending} className={cn('h-full', expiry === 'soon' && 'ring-2 ring-amber-400')} />
           </button>
-          <button type="button" className="text-left" onClick={() => setExpiry(expiry === 'expired' ? '' : 'expired')} aria-pressed={expiry === 'expired'}>
-            <StatCard label="Expired" value={t?.expired ?? 0} sub="Out of date now" icon={TimerOff} tone="red" loading={tree.isPending} className={cn(expiry === 'expired' && 'ring-2 ring-red-400')} />
+          <button type="button" className="h-full text-left" onClick={() => setExpiry(expiry === 'expired' ? '' : 'expired')} aria-pressed={expiry === 'expired'}>
+            <StatCard label="Expired" value={t?.expired ?? 0} sub="Out of date now" icon={TimerOff} tone="red" loading={tree.isPending} className={cn('h-full', expiry === 'expired' && 'ring-2 ring-red-400')} />
           </button>
         </div>
         <ErrorBanner error={tree.error ?? list.error} />
