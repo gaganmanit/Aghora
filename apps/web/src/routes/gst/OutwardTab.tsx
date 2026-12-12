@@ -1,0 +1,236 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { Download, FileText, Printer } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { api } from '../../api';
+import { csvRupees, downloadCsv } from '../../components/charts';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { Button, Card, DataTable, EmptyState, FootCell, formatDate, Money, type Column } from '../../components/ui';
+import { GST_KEY, stateName, taxOf, type Gstr1, type RateRow } from './types';
+
+const rate = (bps: number) => `${bps / 100}%`;
+const sum = (rows: RateRow[], k: keyof RateRow) => rows.reduce((t, r) => t + (r[k] as number), 0);
+
+function Section({ title, description, count, children }: { title: string; description: string; count: number; children: ReactNode }) {
+  return (
+    <Card
+      title={
+        <span className="flex items-center gap-2">
+          {title}
+          <span className="rounded-full bg-slate-100 px-2 py-px text-micro font-semibold text-slate-600 tabular-nums">{count}</span>
+        </span>
+      }
+      description={description}
+      flush
+      className="break-inside-avoid"
+    >
+      {children}
+    </Card>
+  );
+}
+
+const taxCols = <T extends RateRow>(): Column<T>[] => [
+  { header: 'Taxable', numeric: true, cell: (r) => <Money paise={r.taxablePaise} /> },
+  { header: 'IGST', numeric: true, hideOnSmall: true, cell: (r) => <Money paise={r.igstPaise} muted /> },
+  { header: 'CGST', numeric: true, hideOnSmall: true, cell: (r) => <Money paise={r.cgstPaise} muted /> },
+  { header: 'SGST', numeric: true, hideOnSmall: true, cell: (r) => <Money paise={r.sgstPaise} muted /> },
+];
+
+function TaxFoot({ rows, lead }: { rows: RateRow[]; lead: number }) {
+  return (
+    <tr>
+      <FootCell colSpan={lead}>Total</FootCell>
+      <FootCell numeric>
+        <Money paise={sum(rows, 'taxablePaise')} />
+      </FootCell>
+      <FootCell numeric hideOnSmall>
+        <Money paise={sum(rows, 'igstPaise')} />
+      </FootCell>
+      <FootCell numeric hideOnSmall>
+        <Money paise={sum(rows, 'cgstPaise')} />
+      </FootCell>
+      <FootCell numeric hideOnSmall>
+        <Money paise={sum(rows, 'sgstPaise')} />
+      </FootCell>
+    </tr>
+  );
+}
+
+type B2bRow = Gstr1['b2b'][number] & RateRow & { key: string };
+
+/** GSTR-1 style summary of outward supplies from approved sales invoices, for the CA to file from. */
+export function OutwardTab({ period }: { period: string }) {
+  const q = useQuery({ queryKey: [...GST_KEY, 'gstr1', period], queryFn: () => api<Gstr1>(`/api/gst/gstr1?period=${period}`) });
+  if (q.error) return <ErrorBanner error={q.error} />;
+  const g = q.data;
+  if (q.isPending || !g) return <DataTable columns={[{ header: 'Invoice', cell: () => null }]} rows={[]} rowKey={() => ''} loading />;
+  if (g.totals.invoiceCount === 0 && g.advancesReceived.length === 0 && g.advancesAdjusted.length === 0)
+    return <EmptyState bordered icon={FileText} title={`No tax invoices in ${period}`} description="Approved sales invoices of the month are summarised here the way GSTR-1 asks for them." />;
+
+  const b2bRows: B2bRow[] = g.b2b.flatMap((i) => i.rates.map((r) => ({ ...i, ...r, key: `${i.invoiceId}:${r.gstBps}` })));
+  const exportCsv = () => {
+    downloadCsv(
+      `GSTR1-B2B-${period}.csv`,
+      ['GSTIN of recipient', 'Receiver name', 'Invoice number', 'Invoice date', 'Invoice value', 'Place of supply', 'Reverse charge', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST'],
+      b2bRows.map((r) => [r.gstin, r.recipientName, r.invoiceNo, formatDate(r.date), csvRupees(r.valuePaise), stateName(r.placeOfSupply), r.reverseCharge, r.gstBps / 100, csvRupees(r.taxablePaise), csvRupees(r.igstPaise), csvRupees(r.cgstPaise), csvRupees(r.sgstPaise)]),
+    );
+    downloadCsv(
+      `GSTR1-HSN-${period}.csv`,
+      ['SAC/HSN', 'Rate', 'Invoices', 'Taxable value', 'IGST', 'CGST', 'SGST'],
+      g.hsn.map((h) => [h.sac, h.gstBps / 100, h.count, csvRupees(h.taxablePaise), csvRupees(h.igstPaise), csvRupees(h.cgstPaise), csvRupees(h.sgstPaise)]),
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-card print:hidden">
+        <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+          <div>
+            <dt className="text-label text-slate-500">Invoices</dt>
+            <dd className="font-semibold text-slate-900 tabular-nums">{g.totals.invoiceCount}</dd>
+          </div>
+          <div>
+            <dt className="text-label text-slate-500">Taxable value</dt>
+            <dd className="font-semibold text-slate-900">
+              <Money paise={g.totals.all.taxablePaise} />
+            </dd>
+          </div>
+          <div>
+            <dt className="text-label text-slate-500">Output tax</dt>
+            <dd className="font-semibold text-slate-900">
+              <Money paise={taxOf(g.totals.all)} />
+            </dd>
+          </div>
+        </dl>
+        <div className="flex gap-2">
+          <Button variant="secondary" size="sm" icon={Download} onClick={exportCsv}>
+            CSV for the CA
+          </Button>
+          <Button variant="secondary" size="sm" icon={Printer} onClick={() => window.print()}>
+            Print
+          </Button>
+        </div>
+      </div>
+
+      <Section title="B2B invoices (table 4A)" description="Supplies to GST-registered clients, invoice-wise and rate-wise." count={g.b2b.length}>
+        <DataTable<B2bRow>
+          bare
+          label="B2B invoices"
+          rows={b2bRows}
+          rowKey={(r) => r.key}
+          empty="No invoices to registered clients this month."
+          columns={[
+            {
+              header: 'Invoice',
+              cell: (r) => (
+                <div className="leading-5">
+                  <Link to="/invoices/$id" params={{ id: r.invoiceId }} className="font-medium text-slate-900 tabular-nums hover:text-blue-700 hover:underline">
+                    {r.invoiceNo}
+                  </Link>
+                  <p className="text-label text-slate-500">{formatDate(r.date)}</p>
+                </div>
+              ),
+            },
+            {
+              header: 'Recipient',
+              cell: (r) => (
+                <div className="min-w-[10rem] leading-5">
+                  <p className="truncate font-medium text-slate-900">{r.recipientName}</p>
+                  <p className="text-label text-slate-500 tabular-nums">{r.gstin}</p>
+                </div>
+              ),
+            },
+            { header: 'Place of supply', cell: (r) => <span className="whitespace-nowrap text-slate-600">{stateName(r.placeOfSupply)}</span> },
+            { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
+            ...taxCols<B2bRow>(),
+          ]}
+          foot={b2bRows.length > 0 ? <TaxFoot rows={b2bRows} lead={4} /> : undefined}
+        />
+      </Section>
+
+      {g.b2cl.length > 0 && (
+        <Section title="B2C large (table 5)" description="Inter-state invoices to unregistered clients above ₹1 lakh." count={g.b2cl.length}>
+          <DataTable<Gstr1['b2cl'][number] & RateRow & { key: string }>
+            bare
+            label="B2C large invoices"
+            rows={g.b2cl.flatMap((i) => i.rates.map((r) => ({ ...i, ...r, key: `${i.invoiceId}:${r.gstBps}` })))}
+            rowKey={(r) => r.key}
+            columns={[
+              { header: 'Invoice', cell: (r) => <span className="font-medium tabular-nums">{r.invoiceNo}</span> },
+              { header: 'Date', cell: (r) => formatDate(r.date) },
+              { header: 'Place of supply', cell: (r) => stateName(r.placeOfSupply) },
+              { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
+              ...taxCols(),
+            ]}
+          />
+        </Section>
+      )}
+
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <Section title="B2C others (table 7)" description="Unregistered clients, by place of supply and rate." count={g.b2cs.length}>
+          <DataTable
+            bare
+            label="B2C others"
+            rows={g.b2cs}
+            rowKey={(r) => `${r.placeOfSupply}:${r.gstBps}`}
+            empty="No supplies to unregistered clients."
+            columns={[
+              { header: 'Place of supply', cell: (r) => <span className="whitespace-nowrap">{stateName(r.placeOfSupply)}</span> },
+              { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
+              { header: 'Taxable', numeric: true, cell: (r) => <Money paise={r.taxablePaise} /> },
+              { header: 'Tax', numeric: true, cell: (r) => <Money paise={taxOf(r)} /> },
+            ]}
+          />
+        </Section>
+        <Section title="HSN / SAC summary (table 12)" description="By service code and rate." count={g.hsn.length}>
+          <DataTable
+            bare
+            label="HSN summary"
+            rows={g.hsn}
+            rowKey={(r) => `${r.sac}:${r.gstBps}`}
+            empty="No lines."
+            columns={[
+              { header: 'SAC', cell: (r) => <span className="font-medium tabular-nums">{r.sac}</span> },
+              { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
+              { header: 'Invoices', numeric: true, cell: (r) => r.count },
+              { header: 'Taxable', numeric: true, cell: (r) => <Money paise={r.taxablePaise} /> },
+              { header: 'Tax', numeric: true, cell: (r) => <Money paise={taxOf(r)} /> },
+            ]}
+          />
+        </Section>
+        <Section title="Advances (table 11)" description="Tax on client advances received (11A) and set off against invoices (11B)." count={g.advancesReceived.length + g.advancesAdjusted.length}>
+          <DataTable
+            bare
+            label="Advances"
+            rows={[...g.advancesReceived.map((r) => ({ ...r, part: '11A received' })), ...g.advancesAdjusted.map((r) => ({ ...r, part: '11B adjusted' }))]}
+            rowKey={(r) => `${r.part}:${r.placeOfSupply}:${r.gstBps}`}
+            empty="No advances this month."
+            columns={[
+              { header: 'Table', cell: (r) => <span className="font-medium whitespace-nowrap">{r.part}</span> },
+              { header: 'Place of supply', hideOnSmall: true, cell: (r) => stateName(r.placeOfSupply) },
+              { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
+              { header: 'Taxable', numeric: true, cell: (r) => <Money paise={r.taxablePaise} /> },
+              { header: 'Tax', numeric: true, cell: (r) => <Money paise={taxOf(r)} /> },
+            ]}
+          />
+        </Section>
+        <Section title="Documents issued (table 13)" description="Invoice number series used this month." count={g.documents.length}>
+          <DataTable
+            bare
+            label="Documents issued"
+            rows={g.documents}
+            rowKey={(r) => r.nature}
+            empty="No documents."
+            columns={[
+              { header: 'Nature', cell: (r) => r.nature },
+              { header: 'From', cell: (r) => <span className="tabular-nums">{r.from}</span> },
+              { header: 'To', cell: (r) => <span className="tabular-nums">{r.to}</span> },
+              { header: 'Total', numeric: true, cell: (r) => r.total },
+              { header: 'Cancelled', numeric: true, cell: (r) => r.cancelled },
+            ]}
+          />
+        </Section>
+      </div>
+    </div>
+  );
+}

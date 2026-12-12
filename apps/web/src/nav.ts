@@ -1,10 +1,12 @@
 import { can, type Role } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
 import {
+  BadgePercent,
   Boxes,
   Building2,
   Calculator,
   ChartColumn,
+  ChartNoAxesCombined,
   ClipboardCheck,
   ClipboardList,
   ClipboardPen,
@@ -14,10 +16,12 @@ import {
   FileSignature,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   Handshake,
   HardHat,
   KeyRound,
   LandPlot,
+  Landmark,
   LayoutDashboard,
   ListChecks,
   NotebookPen,
@@ -28,6 +32,7 @@ import {
   Ruler,
   Settings,
   ShoppingCart,
+  Siren,
   Store,
   Tags,
   Target,
@@ -50,6 +55,9 @@ export interface NavItem {
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Approvals', path: '/approvals', group: 'Overview', icon: ClipboardCheck, allowed: (r) => r === 'owner' || r === 'manager' || r === 'accountant' },
+  { label: 'Analytics', path: '/analytics', group: 'Overview', icon: ChartNoAxesCombined, allowed: (r) => can(r, 'reports.view') },
+  { label: 'Documents', path: '/documents', group: 'Overview', icon: FolderOpen, allowed: () => true },
+  { label: 'Escalations', path: '/escalations', group: 'Overview', icon: Siren, allowed: office },
   { label: 'Vouchers', path: '/vouchers', group: 'Accounting', icon: ReceiptText, allowed: (r) => can(r, 'vouchers.create') || can(r, 'reports.view') },
   { label: 'Bills', path: '/bills', group: 'Accounting', icon: ReceiptIndianRupee, allowed: (r) => can(r, 'bills.create') || can(r, 'reports.view') },
   { label: 'Invoices', path: '/invoices', group: 'Accounting', icon: FileText, allowed: (r) => can(r, 'bills.create') || can(r, 'reports.view') },
@@ -70,6 +78,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Inspections', path: '/quality', group: 'Quality', icon: ClipboardPen, allowed: () => true },
   { label: 'Snags', path: '/snags', group: 'Quality', icon: ListChecks, allowed: () => true },
   { label: 'Handover & DLP', path: '/handover', group: 'Quality', icon: KeyRound, allowed: () => true },
+  { label: 'GST', path: '/gst', group: 'Accounting', icon: BadgePercent, allowed: (r) => can(r, 'reports.view') },
+  { label: 'Bank reconciliation', path: '/bank-reco', group: 'Accounting', icon: Landmark, allowed: (r) => can(r, 'reports.view') },
   { label: 'Reports', path: '/reports', group: 'Accounting', icon: ChartColumn, allowed: (r) => can(r, 'reports.view') },
   { label: 'Masters', path: '/masters', group: 'Setup', icon: Database, allowed: (r) => can(r, 'masters.write') },
   { label: 'Users', path: '/users', group: 'Setup', icon: Users, allowed: (r) => can(r, 'users.manage') },

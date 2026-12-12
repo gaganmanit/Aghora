@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router';
 import { ArrowDownLeft, ArrowUpRight, Boxes, Hammer, IndianRupee, TriangleAlert, Warehouse } from 'lucide-react';
 import { useId, useState } from 'react';
 import { api } from '../../api';
+import { useTabParam } from '../../components/charts';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -48,7 +49,7 @@ export function StockPage() {
   const me = useMe().data;
   const projects = useProjects().data ?? [];
   const [projectId, setProjectId] = useState('');
-  const [tab, setTab] = useState<Tab>('');
+  const [tab, setTab] = useState<Tab>(useTabParam<Tab>(['low']));
   const [q, setQ] = useState('');
   const [issuing, setIssuing] = useState<StockBalance | 'new' | null>(null);
   const [viewing, setViewing] = useState<StockBalance | null>(null);

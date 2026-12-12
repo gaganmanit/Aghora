@@ -18,3 +18,7 @@ export * from "./schemas/inventory";
 export * from "./schemas/quality";
 export * from "./sales";
 export * from "./schemas/sales";
+export * from "./gstr2b";
+export * from "./bankcsv";
+export * from "./schemas/compliance";
+export * from "./schemas/workspace";

@@ -80,12 +80,12 @@ function greetingDate(): string {
   return new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-function partOfDay(): string {
+export function partOfDay(): string {
   const h = Number(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }));
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-function Greeting({ me, sub }: { me: SessionUser; sub?: string }) {
+export function Greeting({ me, sub }: { me: SessionUser; sub?: string }) {
   return (
     <div className="mb-6 md:mb-7">
       <p className="text-label font-medium text-slate-500">{greetingDate()}</p>
@@ -95,7 +95,7 @@ function Greeting({ me, sub }: { me: SessionUser; sub?: string }) {
   );
 }
 
-function ListSkeleton({ rows = 5 }: { rows?: number }) {
+export function ListSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <ul className="divide-y divide-slate-100">
       {Array.from({ length: rows }, (_, i) => (
@@ -112,16 +112,16 @@ function ListSkeleton({ rows = 5 }: { rows?: number }) {
   );
 }
 
-const viewAll = (to: string, label: string) => (
+export const viewAll = (to: string, label: string) => (
   <Link to={to} className="inline-flex items-center gap-1 rounded-md text-sm font-medium text-blue-600 hover:text-blue-700">
     {label}
     <ArrowRight className="size-3.5" aria-hidden="true" />
   </Link>
 );
 
-type ActionRow = { docType: DocType; id: string; status: DocStatus; date: string; amountPaise: number; narration: string; projectId: string | null };
+export type ActionRow = { docType: DocType; id: string; status: DocStatus; date: string; amountPaise: number; narration: string; projectId: string | null };
 
-function ActionList({ items, loading, projectCode, emptyText }: { items: ActionRow[]; loading: boolean; projectCode: (id: string | null) => string; emptyText: string }) {
+export function ActionList({ items, loading, projectCode, emptyText }: { items: ActionRow[]; loading: boolean; projectCode: (id: string | null) => string; emptyText: string }) {
   if (loading) return <ListSkeleton />;
   if (items.length === 0)
     return <EmptyState compact icon={CircleCheckBig} title="You're all caught up" description={emptyText} />;
@@ -276,7 +276,7 @@ function quickActions(role: Role): QuickAction[] {
   return out;
 }
 
-function QuickActions({ role, className }: { role: Role; className?: string }) {
+export function QuickActions({ role, className }: { role: Role; className?: string }) {
   const actions = quickActions(role);
   if (actions.length === 0) return null;
   return (
@@ -415,7 +415,7 @@ function OfficeDashboard({ me }: { me: SessionUser }) {
 }
 
 /** Supervisor: today's attendance on each assigned project, and one big action. */
-function SupervisorDashboard({ me }: { me: SessionUser }) {
+export function SupervisorDashboard({ me }: { me: SessionUser }) {
   const today = todayIst();
   const projects = useProjects();
   const mine = (projects.data ?? []).filter((p) => p.status === 'active' && (me.projectIds.length === 0 || me.projectIds.includes(p.id)));
@@ -507,7 +507,8 @@ function SupervisorDashboard({ me }: { me: SessionUser }) {
   );
 }
 
-export function DashboardPage() {
+/** Design 0, "Classic": the dashboard as it was before selectable designs. */
+export function ClassicDashboard() {
   const { data: me } = useMe();
   if (!me) return null;
   return can(me.role, 'reports.view') ? <OfficeDashboard me={me} /> : <SupervisorDashboard me={me} />;

@@ -41,6 +41,12 @@ const EXPECTED: Record<Permission, Role[]> = {
   "bookings.approve": ["owner", "manager"],
   "partners.manage": ["owner", "manager", "accountant"],
   "jv.manage": ["owner", "manager"],
+  "gst.manage": ["owner", "accountant"],
+  "bank.reconcile": ["owner", "accountant"],
+  "dms.upload": ["owner", "manager", "accountant", "supervisor"],
+  "dms.manage": ["owner", "manager", "accountant"],
+  "escalations.manage": ["owner"],
+  "budgets.manage": ["owner"],
 };
 
 describe("can", () => {

@@ -4,6 +4,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { Plus, ShoppingCart } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
+import { useTabParam } from '../../components/charts';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -14,7 +15,7 @@ import { PoForm } from './PoForm';
 import { PoStatusBadge, ProgressBar } from './parts';
 import { PO_LISTS_KEY, poDisplayStatus, PURCHASE_ORDERS_PATH, type PoSummary } from './types';
 
-type Tab = '' | 'draft' | 'awaiting' | 'issued' | 'partial' | 'received' | 'closed';
+type Tab = '' | 'draft' | 'awaiting' | 'issued' | 'partial' | 'overdue' | 'received' | 'closed';
 
 const TAB_OF = (p: PoSummary): Tab => {
   const s = poDisplayStatus(p);
@@ -31,7 +32,7 @@ export const isOverdue = (p: Pick<PoSummary, 'status' | 'receiptStatus' | 'expec
 export function PurchaseOrdersPage() {
   const me = useMe().data;
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('');
+  const [tab, setTab] = useState<Tab>(useTabParam<Tab>(['draft', 'awaiting', 'issued', 'partial', 'overdue', 'received', 'closed']));
   const [projectId, setProjectId] = useState('');
   const [vendorId, setVendorId] = useState('');
   const [q, setQ] = useState('');
@@ -44,8 +45,9 @@ export function PurchaseOrdersPage() {
   const filtered = (list.data ?? []).filter(
     (p) => (!projectId || p.projectId === projectId) && (!vendorId || p.vendorId === vendorId) && matches(q, p.docNo, p.vendorName, p.projectCode),
   );
-  const rows = filtered.filter((p) => !tab || TAB_OF(p) === tab);
-  const count = (t: Tab) => (list.data ? filtered.filter((p) => TAB_OF(p) === t).length : undefined);
+  const inTab = (p: PoSummary, t: Tab) => (t === 'overdue' ? isOverdue(p) : TAB_OF(p) === t);
+  const rows = filtered.filter((p) => !tab || inTab(p, tab));
+  const count = (t: Tab) => (list.data ? filtered.filter((p) => inTab(p, t)).length : undefined);
   const tabs = [
     { id: '' as Tab, label: 'All', count: list.data ? filtered.length : undefined },
     ...(office
@@ -56,6 +58,7 @@ export function PurchaseOrdersPage() {
       : []),
     { id: 'issued' as Tab, label: 'Issued', count: count('issued') },
     { id: 'partial' as Tab, label: 'Partly received', count: count('partial') },
+    { id: 'overdue' as Tab, label: 'Overdue', count: count('overdue') },
     { id: 'received' as Tab, label: 'Received', count: count('received') },
     { id: 'closed' as Tab, label: 'Closed', count: count('closed') },
   ];

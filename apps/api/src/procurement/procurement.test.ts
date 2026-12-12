@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { auditLog } from '../db/schema/documents.js';
 import { parties } from '../db/schema/masters.js';
@@ -507,5 +507,47 @@ describe('dashboard procurement figures', () => {
     expect(s.stockValuePaise).toBe(s.stockByProject.reduce((t: number, p: { valuePaise: number }) => t + p.valuePaise, 0));
     expect(s.recentGrns.length).toBeGreaterThan(0);
     expect(s.recentGrns[0]).toMatchObject({ projectCode: 'P-1' });
+  });
+
+  it('adds the pipeline, monthly order value, vendor ranking, delivery performance, low stock and payables ageing', async () => {
+    const s = ok(await call(w.app, w.owner, 'GET', '/api/dashboard/summary?date=2026-12-08')).procurement;
+    expect(s.pipeline.requested).toBe(s.pendingIndents);
+    expect(s.pipeline.issued.count + s.pipeline.partReceived.count).toBe(s.openPos.count);
+    expect(s.pipeline.issued.valuePaise + s.pipeline.partReceived.valuePaise).toBe(s.openPos.valuePaise);
+    expect(s.pipeline.receivedThisFy.count).toBeGreaterThanOrEqual(0);
+    expect(s.dueNext15.count).toBeGreaterThanOrEqual(s.dueThisWeek.count);
+    // Six calendar months ending with the as-of month; December holds every order dated 1 Dec.
+    expect(s.poValueByMonth.map((m: { month: string }) => m.month)).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
+    expect(s.poValueByMonth[5].count).toBeGreaterThan(0);
+    expect(s.topVendors.top.length).toBeGreaterThan(0);
+    expect(s.topVendors.top.length).toBeLessThanOrEqual(5);
+    const shares = s.topVendors.top.map((v: { shareBps: number }) => v.shareBps);
+    expect(shares).toEqual([...shares].sort((a: number, b: number) => b - a));
+    expect(s.topVendors.top.reduce((t: number, v: { valuePaise: number }) => t + v.valuePaise, 0)).toBeLessThanOrEqual(s.topVendors.totalValuePaise);
+    expect(s.delivery.deliveries).toBeGreaterThan(0);
+    expect(s.delivery.onTimeBps).toBeGreaterThanOrEqual(0);
+    expect(s.delivery.onTimeBps).toBeLessThanOrEqual(10_000);
+    // Closed orders, in full and days to deliver, checked against the same figures worked out here.
+    const { rows } = await w.db.execute(sql`
+      select count(*)::int as closed,
+        (count(*) filter (where po.receipt_status = 'received' and not exists (select 1 from purchase_order_lines l where l.po_id = po.id and l.rejected_qty > 0)))::int as in_full,
+        avg((select min(g.grn_date) from grns g where g.purchase_order_id = po.id and g.status = 'posted') - po.po_date)::float8 as avg_days
+      from purchase_orders po
+      where po.status = 'posted' and po.receipt_status in ('received', 'short_closed') and po.po_date >= '2026-06-11'`);
+    const want = rows[0] as { closed: number; in_full: number; avg_days: number | null };
+    expect(want.closed).toBeGreaterThan(0);
+    expect(s.delivery.closedOrders).toBe(want.closed);
+    expect(s.delivery.inFullBps).toBe(Math.round((want.in_full * 10_000) / want.closed));
+    expect(s.delivery.avgDaysToDeliver).not.toBeNull();
+    expect(s.delivery.avgDaysToDeliver).toBe(Math.round(want.avg_days! * 10) / 10);
+    expect(s.vendorExceptions.length).toBeGreaterThan(0); // the overdue order above
+    expect(s.vendorExceptions[0].overdueOrders + s.vendorExceptions[0].lateDeliveries + s.vendorExceptions[0].rejectedLines).toBeGreaterThan(0);
+    expect(s.payablesAging.map((b: { label: string }) => b.label)).toEqual(['0-15 days', '16-30 days', '31-45 days', 'Over 45 days']);
+    expect(s.lowStockCount).toBe(s.lowStock.length);
+
+    // An item with a reorder level above the site's stock shows up as low.
+    ok(await call(w.app, w.owner, 'PATCH', `/api/items/${cement}`, { reorderLevel: '100000' }));
+    const after = ok(await call(w.app, w.owner, 'GET', '/api/dashboard/summary?date=2026-12-08')).procurement;
+    expect(after.lowStock).toEqual(expect.arrayContaining([expect.objectContaining({ itemId: cement, projectCode: 'P-1', reorderLevel: '100000.000' })]));
   });
 });

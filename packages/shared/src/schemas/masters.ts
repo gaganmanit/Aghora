@@ -165,4 +165,8 @@ export const SETTING_SCHEMAS = {
   "sales.hold_days": z.number().int().min(1).max(365),
   /** JV approvals expiring within this many days are flagged. */
   "jv.expiry_alert_days": z.number().int().min(1).max(365),
+  /** The dashboard design everyone sees unless they picked their own (web design registry id). */
+  "dashboard.default_design": z.string().trim().min(1).max(60).regex(/^[a-z0-9-]+$/),
+  /** Escalation evaluator: hours between automatic runs (0 turns the timer off; it still runs on request). */
+  "escalation.interval_minutes": z.number().int().min(0).max(1440),
 } as const satisfies Record<string, z.ZodTypeAny>;

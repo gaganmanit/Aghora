@@ -4,9 +4,8 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setTokens } from '../api';
-import { SETTINGS } from '../test-fixtures';
-import { renderWithQuery } from '../test-utils';
-import { SettingsPage } from './settings';
+import { SETTINGS, user } from '../test-fixtures';
+import { renderApp } from '../test-utils';
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -22,13 +21,15 @@ describe('Settings: company address', () => {
     const seeded = SETTINGS.map((s) => (s.key === 'company.address' ? { ...s, value: '' } : s));
     let put: unknown;
     server.use(
+      http.get('/api/me', () => HttpResponse.json(user('owner'))),
       http.get('/api/settings', () => HttpResponse.json(seeded)),
+      http.get('/api/dashboard/design', () => HttpResponse.json({ userDesign: null, companyDefault: 'classic', effective: 'classic' })),
       http.put('/api/settings/company.address', async ({ request }) => {
         put = await request.json();
         return HttpResponse.json({ key: 'company.address', value: (put as { value: string }).value });
       }),
     );
-    renderWithQuery(<SettingsPage />);
+    renderApp('/settings');
     const field = await screen.findByLabelText('Company address');
     expect(field.tagName).toBe('TEXTAREA');
     // It sits in the Company card with the other company fields.

@@ -30,6 +30,12 @@ import { inventoryRoutes } from './inventory/routes.js';
 import { qualityRoutes } from './quality/routes.js';
 import { salesRoutes } from './sales/routes.js';
 import { jvRoutes } from './jv/routes.js';
+import { notificationRoutes } from './alerts/notifications.js';
+import { escalationRoutes } from './alerts/escalations.js';
+import { gstRoutes } from './gst/routes.js';
+import { bankRoutes } from './bank/routes.js';
+import { dmsRoutes } from './dms/routes.js';
+import { analyticsRoutes } from './analytics/routes.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -73,6 +79,12 @@ export async function buildApp(opts: { db: Db; config: Config }): Promise<Fastif
   await app.register(jvRoutes);
   await app.register(approvalRoutes);
   await app.register(fileRoutes, {});
+  await app.register(notificationRoutes);
+  await app.register(escalationRoutes);
+  await app.register(gstRoutes);
+  await app.register(bankRoutes);
+  await app.register(dmsRoutes, {});
+  await app.register(analyticsRoutes);
 
   return app;
 }

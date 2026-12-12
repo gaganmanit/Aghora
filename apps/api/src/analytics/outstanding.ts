@@ -1,0 +1,107 @@
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import type { DbOrTx } from '../db/client.js';
+import { accounts, journalLines } from '../db/schema/accounting.js';
+import { purchaseBills, salesInvoices } from '../db/schema/bills.js';
+import { parties } from '../db/schema/masters.js';
+
+/** Adds days to a YYYY-MM-DD date. */
+export function plusDays(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+export interface OpenDocument {
+  id: string;
+  docNo: string | null;
+  partyId: string;
+  partyName: string;
+  projectId: string | null;
+  date: string;
+  dueDate: string;
+  /** What is still unpaid on this document. */
+  outstandingPaise: number;
+}
+
+/**
+ * Party balances on control ledgers (vendor/contractor credit balances on the creditors ledgers,
+ * client debit balances on the debtors ledger), allocated to the party's posted documents
+ * newest first: payments are taken to settle the oldest bills, so what is still open is the
+ * latest bills (first in, first out). Due date = document date + the party's credit days
+ * (0 when not set).
+ */
+async function allocate(
+  db: DbOrTx,
+  side: 'payable' | 'receivable',
+  docs: Array<{ id: string; docNo: string | null; partyId: string; projectId: string | null; date: string; amountPaise: number }>,
+): Promise<OpenDocument[]> {
+  if (docs.length === 0) return [];
+  const partyIds = [...new Set(docs.map((d) => d.partyId))];
+  const control =
+    side === 'payable'
+      ? sql`${accounts.kind} = 'liability' and ${accounts.controlPartyType} ~ '(^|,)(vendor|contractor)(,|$)'`
+      : sql`${accounts.kind} = 'asset' and ${accounts.controlPartyType} ~ '(^|,)client(,|$)'`;
+  const balances = await db
+    .select({ partyId: journalLines.partyId, net: sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::bigint`.mapWith(Number) })
+    .from(journalLines)
+    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
+    .where(and(control, inArray(journalLines.partyId, partyIds)))
+    .groupBy(journalLines.partyId);
+  const owed = new Map(balances.map((b) => [b.partyId!, side === 'payable' ? -b.net : b.net]));
+  const info = new Map(
+    (await db.select({ id: parties.id, name: parties.name, creditDays: parties.creditDays }).from(parties).where(inArray(parties.id, partyIds))).map((p) => [p.id, p]),
+  );
+  const out: OpenDocument[] = [];
+  const byParty = new Map<string, typeof docs>();
+  for (const d of docs) byParty.set(d.partyId, [...(byParty.get(d.partyId) ?? []), d]);
+  for (const [partyId, list] of byParty) {
+    let left = Math.max(0, owed.get(partyId) ?? 0);
+    const p = info.get(partyId)!;
+    for (const d of [...list].sort((a, b) => b.date.localeCompare(a.date))) {
+      if (left <= 0) break;
+      const open = Math.min(left, d.amountPaise);
+      left -= open;
+      out.push({ id: d.id, docNo: d.docNo, partyId, partyName: p.name, projectId: d.projectId, date: d.date, dueDate: plusDays(d.date, p.creditDays ?? 0), outstandingPaise: open });
+    }
+  }
+  return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+}
+
+/** Unpaid purchase bills (amount payable after TDS), oldest due first. */
+export async function openBills(db: DbOrTx, projectId?: string): Promise<OpenDocument[]> {
+  const rows = await db
+    .select({ id: purchaseBills.id, docNo: purchaseBills.billNo, partyId: purchaseBills.partyId, projectId: purchaseBills.projectId, date: purchaseBills.billDate, amountPaise: purchaseBills.payablePaise })
+    .from(purchaseBills)
+    .where(eq(purchaseBills.status, 'posted'));
+  const open = await allocate(db, 'payable', rows);
+  return projectId ? open.filter((o) => o.projectId === projectId) : open;
+}
+
+/** Unpaid sales invoices, oldest due first. */
+export async function openInvoices(db: DbOrTx, projectId?: string): Promise<OpenDocument[]> {
+  const rows = await db
+    .select({ id: salesInvoices.id, docNo: salesInvoices.docNo, partyId: salesInvoices.partyId, projectId: salesInvoices.projectId, date: salesInvoices.invoiceDate, amountPaise: salesInvoices.totalPaise })
+    .from(salesInvoices)
+    .where(eq(salesInvoices.status, 'posted'));
+  const open = await allocate(db, 'receivable', rows);
+  return projectId ? open.filter((o) => o.projectId === projectId) : open;
+}
+
+/** Outstanding by age since the document date: 0-15, 16-30, 31-45, over 45 days. */
+export function agingBuckets(docs: OpenDocument[], asOf: string) {
+  const buckets = [
+    { label: '0-15 days', max: 15, paise: 0, count: 0 },
+    { label: '16-30 days', max: 30, paise: 0, count: 0 },
+    { label: '31-45 days', max: 45, paise: 0, count: 0 },
+    { label: 'Over 45 days', max: Infinity, paise: 0, count: 0 },
+  ];
+  for (const d of docs) {
+    const age = daysBetween(d.date, asOf);
+    const b = buckets.find((x) => age <= x.max)!;
+    b.paise += d.outstandingPaise;
+    b.count += 1;
+  }
+  return buckets.map(({ label, paise, count }) => ({ label, paise, count }));
+}

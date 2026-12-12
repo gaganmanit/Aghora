@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, type SessionUser } from '../../api';
 import { ME_KEY, useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { DesignPicker } from '../../dashboards/DesignPicker';
 import { Avatar, Badge, Button, Callout, Card, DetailList, Field as FormField, Input, PageHeader, type BadgeTone } from '../../components/ui';
 
 const ROLE_TONE: Record<SessionUser['role'], BadgeTone> = { owner: 'violet', manager: 'blue', accountant: 'green', supervisor: 'amber' };
@@ -25,6 +26,9 @@ export function AccountPage() {
             <PasswordCard />
           </>
         )}
+        <Card id="dashboard-design" className="scroll-mt-20" aria-labelledby="design-title" title="Dashboard design" titleId="design-title" description="Choose how your home page looks. Every design stays available to switch back.">
+          <DesignPicker />
+        </Card>
       </div>
     </div>
   );
