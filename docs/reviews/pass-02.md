@@ -26,7 +26,8 @@
 | `6cee899` | Equipment dates, transfers and historical corrections. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49021831923) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49021835705) checks passed. |
 | `651ca5a` | Shared voucher credit, cancellation and mobile settlement recovery. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49022776442) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49022780713) checks passed. |
 | `be84617` | Competing purchase order edits, blank fields and interrupted saves. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49024616084) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49024622590) checks passed. |
-| Delivery request recovery | Migrations 0025 to 0030 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `4d85d4e` | Recovery after an interrupted delivery creation. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49026099456) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49026102964) checks passed. |
+| Handover certificates | Migrations 0025 to 0031 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -322,6 +323,20 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Review and verification.** Review found rapid double submission, leaving with an unsent photograph and a retry that could strand newly re-entered files. A slow creation also showed the recovery notice too early. Added regressions for all four. All 1,474 tests passed across shared (210), API (775) and web (489). Chromium passed 47 scenarios, WebKit passed 24 and the previous-release comparison passed. Both builds, typechecks, ten strictly compiled browser specs, migration checks, ShellCheck, route and retention tests passed. All 686 non-document files matched the verification copy.
 
+## Certificate issue, withdrawal and reprints
+
+**What failed.** The office could issue a handover certificate during the entry of a snag for that unit. A defect ticket could also be logged against a certificate being withdrawn. A reprint replaced the original pump warranty with a later one. [Product comparisons](../research/erp-crm/pass-02.md#certificate-issue-withdrawal-and-reprints).
+
+**Concurrent activity.** [Thirteen cases](../../apps/api/src/quality/handoverConcurrency.test.ts) cover the order in which site and office changes finish. The unit lock uses the project and normalized unit name. A move takes both units in sorted order and confirms the original unit again. A snag that commits first blocks issue. Work entered after issue remains visible on the register. A ticket and a withdrawal now check the same locked handover. Different units can progress independently.
+
+**Certificate content.** [Migration 0031](../../apps/api/src/db/migrations/0031_handover_certificate_snapshot.sql) adds a nullable field. At issue, the application captures company, customer, site, warranty schedule and closed snag count. The current register remains separate. Withdrawal retains the issued fields. Existing certificates have no historical snapshot and still use register values. Their reprints omit an unverifiable historical snag count. The [migration test](../../apps/api/src/quality/certificateMigration.test.ts) checks that all existing fields remain unchanged.
+
+**Print checks.** The [certificate page](../../apps/web/src/routes/quality/HandoverPages.tsx) reads the current document on Print. An interrupted check does not open the dialog. A changed status refreshes the preview for review before a second deliberate print. Review caught a discarded draft being described as handed over, a late response undoing a withdrawal and a denied read leaving the document visible. Tests now cover all three. The browser’s own print shortcut operates on the displayed page and cannot guarantee a fresh check. Tabs running the previous build need a reload.
+
+**Screen and paper review.** The [browser case](../../e2e/handover-dlp.spec.ts) retired the original pump and added another. The previous `4d85d4e` tab displayed the replacement. After a refresh the reprint showed the original pump and retained it on withdrawal. The test simulated an unavailable server, a withdrawal in a second session, lost access and an unissued discard. Reviewed the [phone header](pass-02/certificate-issued-390.png), [phone warranty section](pass-02/certificate-issued-390-bottom.png), [desktop](pass-02/certificate-issued-1440.png) and [withdrawn print view](pass-02/certificate-withdrawn.png). The synthetic PDF rendered on one A4 page with the original warranty, status and signature lines.
+
+**Verification.** All 1,520 tests passed across shared (210), API (792) and web (518). The full web rerun passed at the normal time limit after one loaded-run timeout. Chromium passed 48 scenarios, WebKit passed 26 and the earlier build comparison passed. The interrupted-read case isolates browser requests from service worker interception. Both production builds, typechecks, strict compilation of eleven browser specifications, migration, schema, ShellCheck, route and retention checks passed. All 693 non-document files matched the verification copy.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -338,7 +353,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |
 | 10 · Site reporting | Daily report, task and photograph | Check failed uploads, offline recovery and assignment changes |
-| 11 · Quality and handover | Photographed inspection, snag rejection, independent repair check, certificate, DLP, release gates and failed inspection links to contractor billing | Check concurrent changes at certificate issue |
+| 11 · Quality and handover | Photographed inspection, snag rejection, independent repair check, certificate, DLP, release gates and failed inspection links to contractor billing, concurrent issue, withdrawal and reprints | Recheck legacy certificate previews and refresh open tabs at release |
 | 12 · Documents and escalation | Document versions, reminders and signed agreement recovery | Check expiries, retry semantics and restricted visibility |
 | 13 · Analytics | Third retained design, reporting-date drilldown, financial reconciliation, role tests and outstanding purchase estimates reconciled to the forecast | Cross-check missing baselines, credits and wastage against new project fixtures |
 

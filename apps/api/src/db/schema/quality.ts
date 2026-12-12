@@ -184,6 +184,22 @@ export const snags = pgTable(
   ],
 );
 
+// These printed fields come from mutable registers. The other terms are locked on issue.
+export interface CertificateSnapshot {
+  version: 1;
+  projectCode: string;
+  projectName: string;
+  siteAddress: string;
+  clientName: string | null;
+  clientAddress: string | null;
+  company: { name: string; address: string; gstin: string | null };
+  closedSnags: number;
+  warranties: Array<{
+    id: string; item: string; category: (typeof WARRANTY_CATEGORIES)[number]; vendorName: string | null;
+    startDate: string; endsOn: string; reference: string | null;
+  }>;
+}
+
 /**
  * The handover of a unit to its client: drafted (keys and papers checklist), submitted once
  * every snag of the unit is closed, issued (posted, HC number) by an owner or manager. The
@@ -207,6 +223,7 @@ export const handovers = pgTable(
     notes: text('notes'),
     status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
     issuedAt: at('issued_at'),
+    certificateSnapshot: jsonb('certificate_snapshot').$type<CertificateSnapshot>(),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),

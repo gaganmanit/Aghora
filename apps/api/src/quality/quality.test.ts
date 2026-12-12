@@ -211,6 +211,7 @@ describe('snags, handover and DLP', () => {
     expect(issued.issuedAt).toBeTruthy();
     expect(issued.company.name).toBeTruthy();
     expect(issued.snags).toMatchObject({ total: 1, closed: 1, pending: [] });
+    expect(issued.certificateSnapshot).toMatchObject({ version: 1, closedSnags: 1, warranties: [] });
   });
 
   it('client defect tickets during the DLP are routed to the contractor and hold retention', async () => {

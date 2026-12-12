@@ -2,8 +2,9 @@ import { can, coverEndsOn, DEFAULT_HANDOVER_CHECKLIST, WARRANTY_CATEGORY_LABEL }
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, CalendarRange, FileBadge, FolderKanban, Handshake, Pencil, Plus, Printer, Save, ShieldCheck, Siren, Trash2, UserRound } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -459,11 +460,72 @@ function EditHandover({ h, onDone }: { h: HandoverDetail; onDone: () => void }) 
 
 /** A4 handover certificate for the browser's print dialog. A certificate not yet issued prints as a draft. */
 export function HandoverCertificatePage({ id }: { id: string }) {
-  const q = useQuery({ queryKey: docKey('handover', id), queryFn: () => api<HandoverDetail>(`/api/handovers/${id}`) });
-  if (q.error) return <ErrorBanner error={q.error} />;
+  const qc = useQueryClient();
+  const [printing, setPrinting] = useState(false);
+  const [printMessage, setPrintMessage] = useState<string | null>(null);
+  const [denied, setDenied] = useState<{ id: string; error: ApiError } | null>(null);
+  const denial = denied?.id === id ? denied.error : null;
+  const printBusy = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const q = useQuery({ queryKey: docKey('handover', id), queryFn: () => api<HandoverDetail>(`/api/handovers/${id}`), enabled: !denial });
+  const displayed = useRef(q.data);
+  displayed.current = q.data;
+  const currentId = useRef(id);
+  currentId.current = id;
+  if (denial || q.error) return <div className="space-y-4"><BackLink to={HANDOVER_PATH}>Back to handovers</BackLink><ErrorBanner error={denial ?? q.error} /></div>;
   if (!q.data) return <LoadingState />;
   const h = q.data;
-  const watermark = h.status === 'posted' ? null : h.status === 'cancelled' ? 'WITHDRAWN' : 'DRAFT – not issued';
+  if (h.id !== id) return <Callout tone="danger">The requested certificate could not be loaded.</Callout>;
+  const issued = h.status === 'posted' || (h.status === 'cancelled' && !!(h.issuedAt || h.certificateSnapshot));
+  const withdrawn = h.status === 'cancelled' && issued;
+  const discarded = h.status === 'cancelled' && !issued;
+  const captured = issued ? h.certificateSnapshot : null;
+  const details = captured ?? h;
+  const sameDocument = (a: HandoverDetail, b: HandoverDetail) => a.id === b.id && !!a.updatedAt && a.updatedAt === b.updatedAt && a.status === b.status && a.docNo === b.docNo;
+  const print = async () => {
+    if (printBusy.current) return;
+    printBusy.current = true;
+    setPrinting(true);
+    setPrintMessage(null);
+    try {
+      // Cancel a pending cache refresh so it cannot overwrite this explicit read-back.
+      await qc.cancelQueries({ queryKey: docKey('handover', id), exact: true });
+      const fresh = await api<HandoverDetail>(`/api/handovers/${id}`);
+      if (!mounted.current || currentId.current !== id) return;
+      if (fresh.id !== id) {
+        setPrintMessage('The certificate could not be confirmed. Refresh and try again.');
+        return;
+      }
+      const current = displayed.current;
+      if (current && !sameDocument(h, current) && !sameDocument(fresh, current)) {
+        // Another read already changed this preview; an older reply must not undo it.
+        setPrintMessage('The certificate has changed. Review the refreshed preview, then select Print again.');
+        return;
+      }
+      const unchanged = sameDocument(h, fresh) && !!current && sameDocument(h, current);
+      // Commit current register values before opening the browser print dialog, too.
+      flushSync(() => {
+        qc.setQueryData(docKey('handover', id), fresh);
+        setPrinting(false);
+      });
+      if (!unchanged) {
+        setPrintMessage('The certificate has changed. Review the refreshed preview, then select Print again.');
+        return;
+      }
+      window.print();
+    } catch (error) {
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        // A denied read invalidates this cached certificate even if the user left the page.
+        qc.removeQueries({ queryKey: docKey('handover', id), exact: true });
+        if (mounted.current && currentId.current === id) setDenied({ id, error });
+      } else if (mounted.current && currentId.current === id) setPrintMessage('Could not refresh the certificate. Try Print again.');
+    } finally {
+      printBusy.current = false;
+      if (mounted.current) setPrinting(false);
+    }
+  };
+  const watermark = h.status === 'posted' ? null : withdrawn ? 'WITHDRAWN' : discarded ? 'DISCARDED' : 'DRAFT – not issued';
   const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
   const head = 'border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-left text-[11px] font-semibold tracking-wide text-slate-700 uppercase print:border-slate-500';
   return (
@@ -471,62 +533,65 @@ export function HandoverCertificatePage({ id }: { id: string }) {
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
           <BackLink to={`${HANDOVER_PATH}/${h.id}`}>Back to the handover</BackLink>
-          <p className="mt-1 text-sm text-slate-500">A4 preview. Print two copies: one for the buyer, one signed back for the file.</p>
+          <p className="mt-1 text-sm text-slate-500">A4 preview. Print copies for signatures.</p>
         </div>
-        <Button icon={Printer} onClick={() => window.print()}>
+        <Button icon={Printer} loading={printing} onClick={() => void print()}>
           Print
         </Button>
       </div>
+      {printMessage && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900 print:hidden">{printMessage}</div>}
       <article
         aria-label="Handover certificate"
-        className="relative mx-auto max-w-[210mm] overflow-hidden rounded-sm bg-white px-[14mm] py-[12mm] text-[12.5px] leading-snug text-slate-900 shadow-pop ring-1 ring-slate-200 print:max-w-none print:rounded-none print:p-0 print:shadow-none print:ring-0"
+        className="relative mx-auto max-w-[210mm] overflow-hidden rounded-sm bg-white px-5 py-6 sm:px-[14mm] sm:py-[12mm] text-[12.5px] leading-snug text-slate-900 [overflow-wrap:anywhere] shadow-pop ring-1 ring-slate-200 print:max-w-none print:rounded-none print:p-0 print:shadow-none print:ring-0"
       >
         {watermark && (
           <div aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
             <span className="-rotate-30 text-5xl font-bold whitespace-nowrap text-red-600/15">{watermark}</span>
           </div>
         )}
-        <header className="flex items-start justify-between gap-6 border-b-2 border-slate-900 pb-4">
-          <div className="flex items-start gap-3">
+        <header className="flex flex-col items-start justify-between gap-4 border-b-2 sm:flex-row sm:gap-6 print:flex-row print:gap-6 border-slate-900 pb-4">
+          <div className="flex min-w-0 items-start gap-3">
             <LogoMark className="size-11 rounded-lg print:shadow-none" />
             <div>
-              <p className="text-xl leading-tight font-bold tracking-tight">{h.company.name}</p>
-              {h.company.address && <p className="mt-0.5 whitespace-pre-line text-slate-700">{h.company.address}</p>}
-              {h.company.gstin && <p className="mt-1 font-medium">GSTIN: {h.company.gstin}</p>}
+              <p className="text-xl leading-tight font-bold tracking-tight">{details.company.name}</p>
+              {details.company.address && <p className="mt-0.5 whitespace-pre-line text-slate-700">{details.company.address}</p>}
+              {details.company.gstin && <p className="mt-1 font-medium">GSTIN: {details.company.gstin}</p>}
             </div>
           </div>
-          <div className="text-right">
+          <div className="min-w-0 sm:text-right print:text-right">
             <h1 className="text-lg font-bold tracking-wide uppercase">Handover certificate</h1>
             <p className="mt-1 tabular-nums">
               No. <span className="font-semibold">{h.docNo ?? '—'}</span>
             </p>
             <p className="tabular-nums">Date: {formatDate(h.handoverDate)}</p>
+            <p className="mt-1 font-semibold">Status: {h.status === 'posted' ? 'Issued' : withdrawn ? 'Withdrawn' : discarded ? 'Discarded' : h.status === 'submitted' ? 'Awaiting issue' : 'Draft'}</p>
           </div>
         </header>
 
-        <section className="mt-5 grid grid-cols-2 gap-6">
+        <section className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 print:grid-cols-2 print:gap-6">
           <div>
             <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Project</p>
             <p className="mt-0.5 font-semibold">
-              {h.projectName} ({h.projectCode})
+              {details.projectName} ({details.projectCode})
             </p>
-            {h.siteAddress && <p className="whitespace-pre-line text-slate-700">{h.siteAddress}</p>}
+            {details.siteAddress && <p className="whitespace-pre-line text-slate-700">{details.siteAddress}</p>}
             <p className="mt-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Unit</p>
             <p className="mt-0.5 text-base font-semibold">{h.unit}</p>
           </div>
           <div>
             <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Handed over to</p>
             <p className="mt-0.5 font-semibold">{h.receivedBy}</p>
-            {h.clientName && h.clientName !== h.receivedBy && <p className="text-slate-700">For {h.clientName}</p>}
-            {h.clientAddress && <p className="whitespace-pre-line text-slate-700">{h.clientAddress}</p>}
+            {details.clientName && details.clientName !== h.receivedBy && <p className="text-slate-700">For {details.clientName}</p>}
+            {details.clientAddress && <p className="whitespace-pre-line text-slate-700">{details.clientAddress}</p>}
           </div>
         </section>
 
         <p className="mt-5">
-          This certifies that possession of the unit above, complete in all respects as per the agreement, was handed over on <strong>{formatDate(h.handoverDate)}</strong> with the items below. All snags recorded at the joint inspection ({h.snags.total}) were rectified and checked before handover.
+          {withdrawn ? <>This certificate has been withdrawn. The issued record states that possession of the unit above was handed over on <strong>{formatDate(h.handoverDate)}</strong> with the items recorded below.</> : issued ? <>Possession of the unit above was handed over on <strong>{formatDate(h.handoverDate)}</strong> with the items recorded below.</> : <>Proposed handover on <strong>{formatDate(h.handoverDate)}</strong>. The items below are recorded for handover.</>}
+          {captured && captured.closedSnags > 0 && <> {captured.closedSnags} {captured.closedSnags === 1 ? 'snag was' : 'snags were'} closed before issue.</>}
         </p>
 
-        <table className="mt-4 w-full border-collapse">
+        <table className="mt-4 w-full table-fixed border-collapse">
           <thead>
             <tr>
               <th className={`${head} w-10`}>#</th>
@@ -547,10 +612,10 @@ export function HandoverCertificatePage({ id }: { id: string }) {
           </tbody>
         </table>
 
-        {h.warranties.length > 0 && (
+        {details.warranties.length > 0 && (
           <>
             <p className="mt-5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Warranties passed on</p>
-            <table className="mt-1.5 w-full border-collapse">
+            <table className="mt-1.5 w-full table-fixed border-collapse">
               <thead>
                 <tr>
                   <th className={head}>Item</th>
@@ -560,12 +625,12 @@ export function HandoverCertificatePage({ id }: { id: string }) {
                 </tr>
               </thead>
               <tbody>
-                {h.warranties.map((w) => (
+                {details.warranties.map((w) => (
                   <tr key={w.id}>
                     <td className={cell}>{w.item}</td>
                     <td className={cell}>{w.vendorName}</td>
                     <td className={cell}>{w.reference ?? ''}</td>
-                    <td className={`${cell} text-right whitespace-nowrap tabular-nums`}>{formatDate(w.endsOn)}</td>
+                    <td className={`${cell} text-right tabular-nums`}>{formatDate(w.endsOn)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -576,21 +641,21 @@ export function HandoverCertificatePage({ id }: { id: string }) {
         <section className="mt-5 rounded border border-slate-300 p-3 print:border-slate-500">
           <p className="font-semibold">Defect liability period</p>
           <p className="mt-1">
-            {h.company.name} will rectify, at no cost to the buyer, any structural or workmanship defect reported in writing within <strong>{h.dlpMonths} months</strong> of handover, that is up to <strong>{formatDate(h.dlpEndsOn)}</strong>. Damage from misuse, alterations or normal wear is not covered.
+            {details.company.name} will rectify, at no cost to the buyer, any structural or workmanship defect reported in writing within <strong>{h.dlpMonths} months</strong> of handover, that is up to <strong>{formatDate(h.dlpEndsOn)}</strong>. Damage from misuse, alterations or normal wear is not covered.
           </p>
         </section>
 
         {h.notes && <p className="mt-4 whitespace-pre-line text-slate-700">{h.notes}</p>}
 
-        <footer className="mt-14 grid grid-cols-2 gap-10">
+        <footer className="mt-10 grid grid-cols-2 gap-5 sm:mt-14 sm:gap-10 print:mt-14 print:gap-10">
           <div>
             <div className="h-12 border-b border-slate-400" />
             <p className="mt-1.5 font-medium">Received by: {h.receivedBy}</p>
             <p className="text-slate-600">Signature and date</p>
           </div>
-          <div className="text-right">
+          <div className="min-w-0 sm:text-right print:text-right">
             <div className="h-12 border-b border-slate-400" />
-            <p className="mt-1.5 font-medium">For {h.company.name}</p>
+            <p className="mt-1.5 font-medium">For {details.company.name}</p>
             <p className="text-slate-600">Authorised signatory</p>
           </div>
         </footer>

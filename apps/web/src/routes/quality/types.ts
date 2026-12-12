@@ -179,11 +179,23 @@ export interface HandoverRow {
   issuedAt: string | null;
   createdBy: string;
   createdAt: string;
+  updatedAt?: string;
   openSnags?: number;
   openTickets?: number;
 }
 
 export interface HandoverDetail extends HandoverRow, DocCreator {
+  certificateSnapshot?: {
+    version: 1;
+    projectCode: string;
+    projectName: string;
+    siteAddress: string | null;
+    clientName: string | null;
+    clientAddress: string | null;
+    company: HandoverDetail['company'];
+    warranties: HandoverDetail['warranties'];
+    closedSnags: number;
+  } | null;
   company: { name: string; address: string; gstin: string | null };
   snags: { total: number; closed: number; pending: Array<{ id: string; docNo: string; location: string; description: string; severity: Severity; status: DefectStatus; dueDate: string | null }> };
   warranties: Array<{ id: string; item: string; category: WarrantyCategory; vendorName: string | null; startDate: string; endsOn: string; reference: string | null }>;

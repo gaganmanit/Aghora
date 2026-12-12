@@ -13,8 +13,9 @@ const photo = (name: string) => ({
   buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'),
 });
 const badge = (page: Page) => page.getByRole('heading', { level: 1 }).locator('xpath=following-sibling::span[1]');
-async function signIn(browser: Browser, phone: string, password: string, mobile = false) {
-  const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 950 } });
+async function signIn(browser: Browser, phone: string, password: string, mobile = false, interceptReads = false) {
+  // Intercept explicit status checks in the page, including on WebKit with a registered PWA.
+  const context = await browser.newContext({ serviceWorkers: interceptReads ? 'block' : 'allow', viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 950 } });
   const page = await context.newPage();
   await page.goto('/login');
   await page.getByLabel('Phone number').fill(phone);
@@ -200,5 +201,111 @@ test('checks photographed repairs before handover and keeps retention held until
     await send(request, siteToken, gatePath, 'GET', undefined, 403);
   } finally {
     await Promise.all(pages.map((page) => page.context().close()));
+  }
+});
+
+test('retains issued warranties and checks certificate status again before printing', async ({ browser, request }, info) => {
+  const run = Date.now().toString(36).toUpperCase() + info.workerIndex;
+  const ownerPhone = process.env.E2E_OWNER_PHONE ?? '9800000001';
+  const ownerPassword = process.env.E2E_OWNER_PASSWORD ?? 'owner-pass-123';
+  const page = await signIn(browser, ownerPhone, ownerPassword, true, true);
+  try {
+    const owner = await tokenOf(page);
+    const api = (path: string, method = 'GET', data?: unknown, status?: number) => send(request, owner, path, method, data, status);
+    const project = await api('/api/projects', 'POST', {
+      code: 'HCS-' + run, name: 'Fictional handover ' + run, type: 'turnkey', siteAddress: 'Fictional residence in Bhopal', stateCode: '23',
+    });
+    const manager = { name: 'Certificate preparer ' + run, phone: '96' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0'), password: 'fixture-approval-123', role: 'manager' };
+    await api('/api/users', 'POST', manager);
+    const login = await request.post('/api/auth/login', { data: { phone: manager.phone, password: manager.password, device: 'Local certificate fixture' } });
+    expect(login.ok()).toBe(true);
+    const office = (await login.json()).accessToken;
+    const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    const draft = await send(request, office, '/api/handovers', 'POST', {
+      projectId: project.id, unit: 'Villa 7', handoverDate: today, receivedBy: 'Fictional recipient',
+      checklist: [{ label: 'Entry keys', handed: true }, { label: 'Electrical drawings', handed: true }], dlpMonths: 12,
+    });
+    const path = '/api/handovers/' + draft.id;
+    await send(request, office, path + '/submit', 'POST', {}, 200);
+    const warranty = (item: string) => api('/api/warranties', 'POST', {
+      projectId: project.id, unit: 'villa   7', item, category: 'pump', vendorName: 'Fictional pump supplier',
+      startDate: today, periodMonths: 24, reference: 'COVER-' + run,
+    });
+    const original = await warranty('Original booster pump');
+    const issued = await api(path + '/approve', 'POST', {}, 200);
+    expect(issued.status).toBe('posted');
+    await api('/api/warranties/' + original.id, 'PATCH', { active: false });
+    const replacement = await warranty('Later replacement');
+    expect((await api(path)).warranties).toMatchObject([{ id: replacement.id }]);
+
+    const url = '/handover/' + draft.id + '/certificate';
+    await page.goto(url);
+    const certificate = page.getByRole('article', { name: 'Handover certificate' });
+    await expect(certificate.getByText(issued.docNo, { exact: true })).toBeVisible();
+    await expect(certificate.getByText(original.item, { exact: true })).toBeVisible();
+    await expect(certificate).not.toContainText(replacement.item);
+    await expect(certificate).not.toContainText('WITHDRAWN');
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 970 });
+      await clearNotices(page);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await certificate.evaluate(el => [el.scrollWidth - el.clientWidth, ...Array.from(el.querySelectorAll('td,th'), cell => cell.scrollWidth - cell.clientWidth)].every(n => n <= 1))).toBe(true);
+      await page.screenshot({ path: info.outputPath('certificate-issued-' + width + '.png'), fullPage: true, animations: 'disabled' });
+    }
+    await page.evaluate(() => { window.print = () => {
+      const root = document.documentElement;
+      root.dataset.prints = String(Number(root.dataset.prints || 0) + 1);
+      root.dataset.statusWhenPrinted = document.querySelector('article')?.textContent?.includes('WITHDRAWN') ? 'withdrawn' : 'issued';
+    }; });
+    const print = page.getByRole('button', { name: 'Print', exact: true });
+    const html = page.locator('html');
+    const checkPrint = async (expected: number) => {
+      const checked = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'GET');
+      await print.click();
+      expect((await checked).status()).toBe(expected);
+    };
+    await page.route('**' + path, route => route.fulfill({ status: 503, json: { code: 'UNAVAILABLE', message: 'Fictional interruption' } }), { times: 1 });
+    await checkPrint(503);
+    await expect(page.getByText(/Could not refresh the certificate/)).toBeVisible();
+    expect(await html.getAttribute('data-prints')).toBeNull();
+    await checkPrint(200);
+    await expect(html).toHaveAttribute('data-prints', '1');
+    await expect(html).toHaveAttribute('data-status-when-printed', 'issued');
+    const withdrawn = await api(path + '/cancel', 'POST', { comment: 'Synthetic withdrawal before reprint' }, 200);
+    expect(withdrawn.status).toBe('cancelled');
+    await checkPrint(200);
+    await expect(page.getByText(/The certificate has changed/)).toBeVisible();
+    await expect(certificate).toContainText('WITHDRAWN');
+    await expect(certificate).toContainText(original.item);
+    await expect(certificate).not.toContainText(replacement.item);
+    await expect(html).toHaveAttribute('data-prints', '1');
+    await checkPrint(200);
+    await expect(html).toHaveAttribute('data-prints', '2');
+    await expect(html).toHaveAttribute('data-status-when-printed', 'withdrawn');
+    await page.emulateMedia({ media: 'print' });
+    await expect(print).toBeHidden();
+    await expect(certificate.getByText('WITHDRAWN', { exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('certificate-withdrawn.png'), fullPage: true, animations: 'disabled' });
+    if (browser.browserType().name() === 'chromium')
+      await page.pdf({ path: info.outputPath('withdrawn-certificate.pdf'), format: 'A4', printBackground: true });
+    await page.emulateMedia({ media: 'screen' });
+    await page.route('**' + path, route => route.fulfill({ status: 403, json: { code: 'FORBIDDEN', message: 'Fictional access change' } }), { times: 1 });
+    await checkPrint(403);
+    await expect(certificate).toHaveCount(0);
+    await expect(print).toHaveCount(0);
+    await expect(html).toHaveAttribute('data-prints', '2');
+
+    const unissued = await send(request, office, '/api/handovers', 'POST', {
+      projectId: project.id, unit: 'Villa 8', handoverDate: today, receivedBy: 'Fictional recipient',
+      dlpMonths: 12, checklist: [{ label: 'Keys', handed: true }],
+    });
+    const discarded = await send(request, office, '/api/handovers/' + unissued.id + '/discard', 'POST', {}, 200);
+    expect(discarded).toMatchObject({ status: 'cancelled', docNo: null, issuedAt: null });
+    await page.goto('/handover/' + unissued.id + '/certificate');
+    await expect(certificate).toContainText('DISCARDED');
+    await expect(certificate).not.toContainText('was handed over');
+    await expect(certificate).not.toContainText('WITHDRAWN');
+  } finally {
+    await page.context().close();
   }
 });

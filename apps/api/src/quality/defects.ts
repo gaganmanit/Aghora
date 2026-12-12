@@ -44,6 +44,8 @@ import { getSetting } from '../masters/settings.js';
 import { actionBody, actionParams, activeProject, idParams } from '../inventory/common.js';
 import { actorAndAudit } from '../procurement/common.js';
 
+import { lockHandoverUnits } from './handoverLock.js';
+
 const assigneeUser = alias(users, 'assignee_user');
 const assigneeParty = alias(parties, 'assignee_party');
 const snagQuery = z.object({
@@ -371,6 +373,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
     const { audit } = actorAndAudit(req);
     const id = await app.db.transaction(async (tx) => {
       await activeProject(tx, body.projectId, req.user);
+      await lockHandoverUnits(tx, body.projectId, [body.unit]);
       await checkAssignee(tx, body.assigneeType, body.assigneeUserId, body.assigneeContractorId);
       const docNo = await nextNumber(tx, SNAG_PREFIX, fyOf(todayIst()));
       const [row] = await tx
@@ -402,8 +405,15 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
     const patch = snagPatchSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
+      const [reference] = await tx.select({ projectId: snags.projectId, unitKey: snags.unitKey }).from(snags).where(eq(snags.id, id));
+      if (!reference) throw notFound('Snag');
+      assertProjectAccess(req.user, reference.projectId);
+      await lockHandoverUnits(tx, reference.projectId, patch.unit === undefined ? [reference.unitKey] : [reference.unitKey, patch.unit]);
       const [s] = await tx.select().from(snags).where(eq(snags.id, id)).for('update');
       if (!s) throw notFound('Snag');
+      if (s.projectId !== reference.projectId || s.unitKey !== reference.unitKey) {
+        throw new DomainError('SNAG_CHANGED', 409, 'The snag unit changed while this action was waiting. Review the saved snag and try again.');
+      }
       assertProjectAccess(req.user, s.projectId);
       if (s.status === 'closed') throw new DomainError('NOT_EDITABLE', 409, 'A closed snag cannot be changed');
       const type = patch.assigneeType ?? s.assigneeType;
@@ -445,7 +455,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
     const body = dlpTicketCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
     const id = await app.db.transaction(async (tx) => {
-      const [h] = await tx.select().from(handovers).where(eq(handovers.id, body.handoverId));
+      const [h] = await tx.select().from(handovers).where(eq(handovers.id, body.handoverId)).for('share');
       if (!h || h.projectId !== body.projectId) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown handover for this project');
       if (h.status !== 'posted') throw new DomainError('NOT_HANDED_OVER', 422, 'The unit has not been handed over yet; log a snag instead');
       if (body.reportedOn < h.handoverDate) throw new DomainError('BAD_DATE', 422, 'A defect cannot be reported before the handover');

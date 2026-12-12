@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   coverEndsOn,
@@ -31,14 +32,15 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { parties, projects } from '../db/schema/masters.js';
-import { dlpTickets, handovers, snags, warranties } from '../db/schema/quality.js';
+import { parties, projects, settings } from '../db/schema/masters.js';
+import { dlpTickets, handovers, snags, warranties, type CertificateSnapshot } from '../db/schema/quality.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
-import { getSetting } from '../masters/settings.js';
 import { activeProject, idParams, workflowActionRoute } from '../inventory/common.js';
 import { actorAndAudit, type AuditInfo } from '../procurement/common.js';
 import type { VoucherLineRow } from '../db/schema/vouchers.js';
 import { registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
+
+import { lockHandover, lockHandoverUnits } from './handoverLock.js';
 
 const DOC_TYPE = 'handover';
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
@@ -68,7 +70,7 @@ const headerColumns = {
 };
 
 function base(db: DbOrTx) {
-  return db.select(headerColumns).from(handovers).innerJoin(projects, eq(projects.id, handovers.projectId)).leftJoin(parties, eq(parties.id, projects.clientPartyId));
+  return db.select({ ...headerColumns, certificateSnapshot: handovers.certificateSnapshot }).from(handovers).innerJoin(projects, eq(projects.id, handovers.projectId)).leftJoin(parties, eq(parties.id, projects.clientPartyId));
 }
 
 /** Snags of a unit by status, and the ones still open. */
@@ -85,18 +87,45 @@ async function unitSnags(db: DbOrTx, projectId: string, unitKey: string) {
   };
 }
 
+const supplier = alias(parties, 'supplier');
+const companyValue = <T>(key: string) => sql<T>`(select ${settings.value} from ${settings} where ${settings.key} = ${key})`;
+
+/** One statement reads the mutable certificate fields at a single PostgreSQL snapshot. */
+async function certificateFields(db: DbOrTx, h: { projectId: string; handoverDate: string }, key: string) {
+  const rows = await db
+    .select({
+      projectCode: projects.code, projectName: projects.name, siteAddress: projects.siteAddress,
+      clientName: parties.name, clientAddress: parties.address,
+      company: {
+        name: companyValue<string>('company.name'), address: companyValue<string>('company.address'),
+        gstin: companyValue<string | null>('company.gstin'),
+      },
+      warranty: {
+        id: warranties.id, item: warranties.item, category: warranties.category,
+        vendorName: sql<string | null>`coalesce(${supplier.name}, ${warranties.vendorName})`,
+        startDate: warranties.startDate, endsOn: warranties.endsOn, reference: warranties.reference,
+      },
+    })
+    .from(projects)
+    .leftJoin(parties, eq(parties.id, projects.clientPartyId))
+    .leftJoin(warranties, and(eq(warranties.projectId, h.projectId), eq(warranties.active, true), gte(warranties.endsOn, h.handoverDate), sql`(${warranties.unit} is null or lower(regexp_replace(trim(${warranties.unit}), '\\s+', ' ', 'g')) = ${key})`))
+    .leftJoin(supplier, eq(supplier.id, warranties.vendorId))
+    .where(eq(projects.id, h.projectId))
+    .orderBy(asc(warranties.endsOn), asc(warranties.id));
+  if (!rows[0]) throw docNotFound();
+  const { projectCode, projectName, siteAddress, clientName, clientAddress, company } = rows[0];
+  return {
+    projectCode, projectName, siteAddress, clientName, clientAddress, company,
+    warranties: rows.flatMap(row => row.warranty?.id ? [row.warranty] : []),
+  };
+}
+
 /** A handover with its unit's snag state, warranties, DLP tickets, company details (for the certificate) and history. */
 export async function getHandover(db: DbOrTx, id: string) {
   const [h] = await base(db).where(eq(handovers.id, id));
   if (!h) throw docNotFound();
   const key = normalizeKey(h.unit);
-  const unitWarranties = await db
-    .select({ id: warranties.id, item: warranties.item, category: warranties.category, vendorName: sql<string>`coalesce(${parties.name}, ${warranties.vendorName})`, startDate: warranties.startDate, endsOn: warranties.endsOn, reference: warranties.reference })
-    .from(warranties)
-    .leftJoin(parties, eq(parties.id, warranties.vendorId))
-    // Only warranties still running on the handover date are passed on to the buyer.
-    .where(and(eq(warranties.projectId, h.projectId), eq(warranties.active, true), gte(warranties.endsOn, h.handoverDate), sql`(${warranties.unit} is null or lower(regexp_replace(trim(${warranties.unit}), '\\s+', ' ', 'g')) = ${key})`))
-    .orderBy(asc(warranties.endsOn));
+  const { company, warranties: unitWarranties } = await certificateFields(db, h, key);
   const tickets = await db
     .select({ id: dlpTickets.id, docNo: dlpTickets.docNo, reportedOn: dlpTickets.reportedOn, description: dlpTickets.description, status: dlpTickets.status, dueDate: dlpTickets.dueDate })
     .from(dlpTickets)
@@ -104,7 +133,7 @@ export async function getHandover(db: DbOrTx, id: string) {
     .orderBy(desc(dlpTickets.reportedOn));
   return {
     ...h,
-    company: { name: await getSetting<string>(db, 'company.name'), address: await getSetting<string>(db, 'company.address'), gstin: await getSetting<string | null>(db, 'company.gstin') },
+    company,
     snags: await unitSnags(db, h.projectId, key),
     warranties: unitWarranties,
     tickets,
@@ -140,6 +169,7 @@ function checklistOf(input: Pick<HandoverCreate, 'checklist'>) {
 
 export async function createHandover(tx: Tx, input: HandoverCreate, user: AuthUser, audit: AuditInfo = {}) {
   await activeProject(tx, input.projectId, user);
+  await lockHandoverUnits(tx, input.projectId, [input.unit]);
   try {
     const [row] = await tx
       .insert(handovers)
@@ -175,8 +205,8 @@ registerDocType<HandoverDoc>(DOC_TYPE, {
     return r ? { ...r, journalEntryId: null } : null;
   },
   async loadForUpdate(tx, id) {
-    const [r] = await tx.select(docColumns).from(handovers).where(eq(handovers.id, id)).for('update');
-    return r ? { ...r, journalEntryId: null } : null;
+    const r = await lockHandover(tx, id);
+    return r ? { ...r, date: r.handoverDate, journalEntryId: null } : null;
   },
   /** Every snag of the unit closed (SNAGS_OPEN); everything on the checklist handed over or explained. */
   async beforeSubmit(tx, doc) {
@@ -194,7 +224,10 @@ registerDocType<HandoverDoc>(DOC_TYPE, {
     const s = await unitSnags(tx, h!.projectId, h!.unitKey);
     if (s.pending.length > 0) throw new DomainError('SNAGS_OPEN', 409, `${s.pending.length} snags of ${h!.unit} were reopened or added since; close them first`);
     const docNo = await nextNumber(tx, HANDOVER_PREFIX, fyOf(h!.handoverDate));
-    await tx.update(handovers).set({ issuedAt: new Date(), dlpEndsOn: coverEndsOn(h!.handoverDate, h!.dlpMonths) }).where(eq(handovers.id, doc.id));
+    const certificateSnapshot: CertificateSnapshot = {
+      version: 1, closedSnags: s.closed, ...await certificateFields(tx, h!, h!.unitKey),
+    };
+    await tx.update(handovers).set({ issuedAt: new Date(), certificateSnapshot, dlpEndsOn: coverEndsOn(h!.handoverDate, h!.dlpMonths) }).where(eq(handovers.id, doc.id));
     return { entryNo: docNo, entryId: null };
   },
   /** Cancel (owner): only while no defect ticket has been logged against the unit. */
@@ -310,7 +343,8 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
     return listHandovers(app.db, { ...q, projectIds: req.user.role === 'supervisor' ? req.user.projectIds : undefined });
   });
 
-  app.get('/api/handovers/:id', { preHandler: app.authenticate }, async (req) => {
+  app.get('/api/handovers/:id', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
     const def = getDocType(DOC_TYPE);
     const doc = await def.load(app.db, id);
@@ -331,7 +365,7 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
     const patch = handoverPatchSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
-      const [h] = await tx.select().from(handovers).where(eq(handovers.id, id)).for('update');
+      const h = await lockHandover(tx, id, patch.unit);
       if (!h) throw docNotFound();
       if (h.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${h.status} handover cannot be edited`);
       if (h.createdBy !== req.user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft handover');
