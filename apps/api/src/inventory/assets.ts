@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -117,6 +118,7 @@ const columns = {
   purchaseBillId: siteAssets.purchaseBillId,
   purchaseRef: siteAssets.purchaseRef,
   projectId: siteAssets.projectId,
+  transferId: sql<string>`coalesce(${siteAssets.transferRevision}, ${siteAssets.id})`,
   projectCode: projects.code,
   projectName: projects.name,
   custodianType: siteAssets.custodianType,
@@ -161,9 +163,10 @@ export async function listAssets(db: DbOrTx, f: z.infer<typeof listQuery> & { pr
 }
 
 /** One asset with its history, check-ins (with photos) and write-offs. */
-export async function getAsset(db: DbOrTx, id: string, today = todayIst()) {
+export async function getAsset(db: DbOrTx, id: string, today = todayIst(), user?: AuthUser) {
   const [a] = await baseQuery(db).where(eq(siteAssets.id, id));
   if (!a) throw notFound();
+  if (user) assertProjectAccess(user, a.projectId);
   const interval = await getSetting<number>(db, 'assets.verification_interval_days');
   const fromP = alias(projects, 'ev_from');
   const toP = alias(projects, 'ev_to');
@@ -193,6 +196,8 @@ export async function getAsset(db: DbOrTx, id: string, today = todayIst()) {
   const checks = await db
     .select({
       id: assetVerifications.id,
+      projectId: assetVerifications.projectId,
+      transferRevision: assetVerifications.transferRevision,
       foundQty: assetVerifications.foundQty,
       condition: assetVerifications.condition,
       note: assetVerifications.note,
@@ -206,16 +211,24 @@ export async function getAsset(db: DbOrTx, id: string, today = todayIst()) {
     })
     .from(assetVerifications)
     .innerJoin(users, eq(users.id, assetVerifications.createdBy))
-    .where(and(eq(assetVerifications.assetId, id), inArray(assetVerifications.status, ['draft', 'posted'])))
+    .where(and(eq(assetVerifications.assetId, id), inArray(assetVerifications.status, ['draft', 'posted']), user?.role === 'supervisor' ? inArray(assetVerifications.projectId, user.projectIds) : undefined))
     .orderBy(desc(assetVerifications.createdAt));
+  const [generation] = await db.select({ transferRevision: siteAssets.transferRevision }).from(siteAssets).where(eq(siteAssets.id, id));
+  const legacySafe = generation?.transferRevision === null && !(await hasTransferEvent(db, id));
   const verifications = [];
-  for (const c of checks) verifications.push({ ...c, attachments: await attachmentsOf(db, 'asset_verification', c.id) });
+  for (const c of checks) {
+    const { transferRevision, ...detail } = c;
+    const stale = c.status === 'draft' && (c.projectId !== a.projectId || (transferRevision === null ? !legacySafe : transferRevision !== a.transferId));
+    verifications.push({ ...detail, stale, attachments: await attachmentsOf(db, 'asset_verification', c.id) });
+  }
+  const visibleChecks = new Set(checks.map(c => c.id));
+  const visibleEvents = user?.role === 'supervisor' ? events.filter(e => e.event !== 'verify' || (e.sourceId && visibleChecks.has(e.sourceId))) : events;
   const writeoffs = await db
     .select({ id: assetWriteoffs.id, docNo: assetWriteoffs.docNo, writeoffDate: assetWriteoffs.writeoffDate, qty: assetWriteoffs.qty, reason: assetWriteoffs.reason, valuePaise: assetWriteoffs.valuePaise, status: assetWriteoffs.status })
     .from(assetWriteoffs)
-    .where(eq(assetWriteoffs.assetId, id))
+    .where(and(eq(assetWriteoffs.assetId, id), user?.role === 'supervisor' ? inArray(assetWriteoffs.projectId, user.projectIds) : undefined))
     .orderBy(desc(assetWriteoffs.createdAt));
-  return { ...withDue(a, interval, today), events, verifications, writeoffs };
+  return { ...withDue(a, interval, today), events: visibleEvents, verifications, writeoffs };
 }
 export type AssetDetail = Awaited<ReturnType<typeof getAsset>>;
 
@@ -356,6 +369,13 @@ export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, au
   const after = await getAsset(tx, row.id);
   await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'site_assets', entityId: row.id, after: { ...after, events: undefined, verifications: undefined, writeoffs: undefined } });
   return after;
+}
+
+const staleCheckIn = () => new DomainError('ASSET_CHECK_IN_STALE', 409, 'This asset has moved since the check-in was started. Refresh the asset and start a new check-in at its current site.');
+
+async function hasTransferEvent(db: DbOrTx, assetId: string): Promise<boolean> {
+  const [event] = await db.select({ id: siteAssetEvents.id }).from(siteAssetEvents).where(and(eq(siteAssetEvents.assetId, assetId), eq(siteAssetEvents.event, 'transfer'))).limit(1);
+  return !!event;
 }
 
 async function lockAsset(tx: Tx, id: string) {
@@ -598,9 +618,14 @@ async function recordVerification(tx: Tx, id: string, user: AuthUser, audit: Aud
   if (!v) throw docNotFound();
   if (v.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the person who made the check-in can record it');
   if (v.status !== 'draft') throw new DomainError('INVALID_TRANSITION', 409, `This check-in is already ${v.status === 'posted' ? 'recorded' : 'discarded'}`);
-  if (!(await hasAttachment(tx, 'asset_verification', id))) throw new DomainError('PHOTO_REQUIRED', 422, 'Add a photo of the asset before recording the check-in');
   const a = await lockAsset(tx, v.assetId);
+  assertProjectAccess(user, v.projectId);
+  assertProjectAccess(user, a.projectId);
+  const legacySafe = v.transferRevision === null && a.transferRevision === null && !(await hasTransferEvent(tx, a.id));
+  if (v.projectId !== a.projectId || (v.transferRevision === null ? !legacySafe : v.transferRevision !== (a.transferRevision ?? a.id))) throw staleCheckIn();
   if (a.condition === 'written_off') throw writtenOff();
+  if (v.foundQty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `The register now holds ${a.qty} on ${a.tag}; start a new check-in with the current quantity`);
+  if (!(await hasAttachment(tx, 'asset_verification', id))) throw new DomainError('PHOTO_REQUIRED', 422, 'Add a photo of the asset before recording the check-in');
   const today = todayIst();
   const now = new Date();
   await tx.update(assetVerifications).set({ status: 'posted', recordedAt: now, updatedAt: now }).where(eq(assetVerifications.id, id));
@@ -630,14 +655,13 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   const managers = [app.authenticate, requirePermission('assets.manage')];
   const site = [app.authenticate, requirePermission('assets.verify')];
   const view = async (db: DbOrTx, id: string, user: AuthUser) => {
-    const a = await getAsset(db, id);
+    // Authorization and all nested detail reads share the same stable asset location.
+    const [locked] = await db.select({ projectId: siteAssets.projectId }).from(siteAssets).where(eq(siteAssets.id, id)).for('share');
+    if (!locked) throw notFound();
+    assertProjectAccess(user, locked.projectId);
+    const a = await getAsset(db, id, todayIst(), user);
     if (user.role === 'supervisor') return { ...withoutMoney(a), writeoffs: a.writeoffs.map(withoutMoney) };
     return a;
-  };
-  const readAsset = async (user: AuthUser, id: string) => {
-    const [a] = await app.db.select({ projectId: siteAssets.projectId }).from(siteAssets).where(eq(siteAssets.id, id));
-    if (!a) throw notFound();
-    assertProjectAccess(user, a.projectId);
   };
 
   app.get('/api/assets', { preHandler: app.authenticate }, async (req) => {
@@ -649,8 +673,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/assets/:id', { preHandler: app.authenticate }, async (req) => {
     const { id } = idParams.parse(req.params);
-    await readAsset(req.user, id);
-    return view(app.db, id, req.user);
+    return app.db.transaction(tx => view(tx, id, req.user));
   });
 
   app.post('/api/assets', { preHandler: managers }, async (req, reply) => {
@@ -664,12 +687,12 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const patch = assetPatchSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    await app.db.transaction(async (tx) => {
+    return app.db.transaction(async (tx) => {
       const before = await lockAsset(tx, id);
       const [after] = await tx.update(siteAssets).set({ ...patch, updatedAt: new Date() }).where(eq(siteAssets.id, id)).returning();
       await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'site_assets', entityId: id, before, after });
+      return view(tx, id, req.user);
     });
-    return view(app.db, id, req.user);
   });
 
   /** Moves an asset to another site (and custodian); office asset managers only. */
@@ -677,7 +700,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const body = assetTransferSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    await app.db.transaction(async (tx) => {
+    return app.db.transaction(async (tx) => {
       const a = await lockAsset(tx, id);
       if (a.condition === 'written_off') throw writtenOff();
       if (body.toProjectId === a.projectId) throw new DomainError('SAME_SITE', 422, 'The asset is already at that site; change the custodian instead');
@@ -686,12 +709,12 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       const to = await custodianName(tx, body.custodianType, body.custodianUserId, body.custodianContractorId);
       await tx
         .update(siteAssets)
-        .set({ projectId: body.toProjectId, custodianType: body.custodianType, custodianUserId: body.custodianType === 'user' ? body.custodianUserId! : null, custodianContractorId: body.custodianType === 'contractor' ? body.custodianContractorId! : null, updatedAt: new Date() })
+        .set({ projectId: body.toProjectId, transferRevision: randomUUID(), custodianType: body.custodianType, custodianUserId: body.custodianType === 'user' ? body.custodianUserId! : null, custodianContractorId: body.custodianType === 'contractor' ? body.custodianContractorId! : null, updatedAt: new Date() })
         .where(eq(siteAssets.id, id));
       await addEvent(tx, { assetId: id, event: 'transfer', date: body.date, fromProjectId: a.projectId, toProjectId: body.toProjectId, fromCustodian: from, toCustodian: to, qty: a.qty, note: body.note ?? null, createdBy: req.user.id });
       await writeAudit(tx, { actor: req.user, ...audit, action: 'transfer', entity: 'site_assets', entityId: id, before: { projectId: a.projectId, custodian: from }, after: { projectId: body.toProjectId, custodian: to } });
+      return view(tx, id, req.user);
     });
-    return view(app.db, id, req.user);
   });
 
   /** Hands an asset to another person or contractor at the same site. */
@@ -699,7 +722,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const body = assetCustodySchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    await app.db.transaction(async (tx) => {
+    return app.db.transaction(async (tx) => {
       const a = await lockAsset(tx, id);
       assertMayHandle(req.user, a.projectId);
       if (a.condition === 'written_off') throw writtenOff();
@@ -711,8 +734,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
         .where(eq(siteAssets.id, id));
       await addEvent(tx, { assetId: id, event: 'custody', date: body.date, fromCustodian: from, toCustodian: to, qty: a.qty, note: body.note ?? null, createdBy: req.user.id });
       await writeAudit(tx, { actor: req.user, ...audit, action: 'custody', entity: 'site_assets', entityId: id, before: { custodian: from }, after: { custodian: to } });
+      return view(tx, id, req.user);
     });
-    return view(app.db, id, req.user);
   });
 
   /** Reports a condition change (sent for repair, back in use, damaged). */
@@ -720,7 +743,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const body = assetConditionSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    await app.db.transaction(async (tx) => {
+    return app.db.transaction(async (tx) => {
       const a = await lockAsset(tx, id);
       assertMayHandle(req.user, a.projectId);
       if (a.condition === 'written_off') throw writtenOff();
@@ -728,8 +751,8 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       await tx.update(siteAssets).set({ condition: body.condition, updatedAt: new Date() }).where(eq(siteAssets.id, id));
       await addEvent(tx, { assetId: id, event: 'condition', date: body.date, fromCondition: a.condition, toCondition: body.condition, qty: a.qty, note: body.note, createdBy: req.user.id });
       await writeAudit(tx, { actor: req.user, ...audit, action: 'condition', entity: 'site_assets', entityId: id, before: { condition: a.condition }, after: { condition: body.condition, note: body.note } });
+      return view(tx, id, req.user);
     });
-    return view(app.db, id, req.user);
   });
 
   /** Starts a check-in (draft) of an asset at the user's site; the photo is attached next. */
@@ -740,11 +763,15 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const row = await app.db.transaction(async (tx) => {
       const a = await lockAsset(tx, id);
       assertProjectAccess(req.user, a.projectId);
+      // Old forms have no transfer snapshot. They are safe only before the asset has
+      // ever moved; an away-and-back transfer must also require a refreshed form.
+      if (body.expectedTransferId === undefined && (a.transferRevision !== null || await hasTransferEvent(tx, a.id))) throw staleCheckIn();
+      if ((body.expectedProjectId !== undefined && body.expectedProjectId !== a.projectId) || (body.expectedTransferId !== undefined && body.expectedTransferId !== (a.transferRevision ?? a.id))) throw staleCheckIn();
       if (a.condition === 'written_off') throw writtenOff();
       if (body.foundQty > a.qty) throw new DomainError('QTY_TOO_HIGH', 422, `The register holds ${a.qty} on ${a.tag}`);
       const [created] = await tx
         .insert(assetVerifications)
-        .values({ assetId: id, projectId: a.projectId, foundQty: body.foundQty, condition: body.condition, note: body.note ?? null, lat: body.lat ?? null, lng: body.lng ?? null, accuracyM: body.accuracyM ?? null, createdBy: req.user.id })
+        .values({ assetId: id, projectId: a.projectId, transferRevision: a.transferRevision ?? a.id, foundQty: body.foundQty, condition: body.condition, note: body.note ?? null, lat: body.lat ?? null, lng: body.lng ?? null, accuracyM: body.accuracyM ?? null, createdBy: req.user.id })
         .returning();
       await writeAudit(tx, { actor: req.user, ...audit, action: 'create', entity: 'asset_verifications', entityId: created!.id, after: created });
       return created!;
@@ -755,12 +782,11 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/asset-verifications/:id/record', { preHandler: site }, async (req) => {
     const { id } = idParams.parse(req.params);
     const { audit } = actorAndAudit(req);
-    const assetId = await app.db.transaction(async (tx) => {
+    return app.db.transaction(async (tx) => {
       await recordVerification(tx, id, req.user, audit);
       const [v] = await tx.select({ assetId: assetVerifications.assetId }).from(assetVerifications).where(eq(assetVerifications.id, id));
-      return v!.assetId;
+      return view(tx, v!.assetId, req.user);
     });
-    return view(app.db, assetId, req.user);
   });
 
   app.post('/api/asset-verifications/:id/discard', { preHandler: site }, async (req) => {

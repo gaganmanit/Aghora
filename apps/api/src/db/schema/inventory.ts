@@ -272,6 +272,8 @@ export const siteAssets = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id),
+    /** Opaque generation rotated by each site transfer; NULL is the initial legacy generation. */
+    transferRevision: uuid('transfer_revision'),
     custodianType: text('custodian_type', { enum: CUSTODIAN_TYPES }).notNull(),
     custodianUserId: uuid('custodian_user_id').references(() => users.id),
     custodianContractorId: uuid('custodian_contractor_id').references(() => parties.id),
@@ -344,6 +346,8 @@ export const assetVerifications = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id),
+    /** Transfer generation observed when this site check-in was started. */
+    transferRevision: uuid('transfer_revision'),
     foundQty: integer('found_qty').notNull(),
     condition: text('condition', { enum: ASSET_CONDITIONS }).notNull(),
     note: text('note'),

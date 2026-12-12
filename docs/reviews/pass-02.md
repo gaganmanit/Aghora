@@ -20,7 +20,8 @@
 | `b18a5fb` | Competing purchases from an open indent. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49013506858) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49013512441) checks passed. |
 | `ce7d07f` | Supplier rates on the purchase order date. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49014625660) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49014629651) checks passed. |
 | `77c6e00` | Split supplier bills and receipt matching. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49015796601) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49015800984) checks passed. |
-| Office cancellation during delivery or billing | Migrations 0025 to 0027 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `d17eb24` | Office cancellation during delivery or billing. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49017958335) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49017962907) checks passed. |
+| Asset transfers and site check-ins | Migrations 0025 to 0028 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -240,6 +241,20 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** All 1,247 tests passed across shared (187), API (669) and web (391). Chromium passed 37 scenarios, WebKit passed 14 and the previous-release transition passed. Both builds, typechecks, strict compilation of five browser specifications, ShellCheck and retained asset tests passed. All 654 non-document files matched the isolated copy.
 
+## Asset transfers and site check-ins
+
+**Reproduction.** A supervisor photographed a mixer before it moved to another project. After the transfer the same user could no longer open the asset or start another check-in. Recording the earlier draft still succeeded, marked the mixer damaged at the new site and set its inspection date. The destination supervisor could also see earlier inspection notes, coordinates and file details. [Product research](../research/erp-crm/pass-02.md#asset-transfers-and-site-check-ins).
+
+**Correction.** [Migration 0028](../../apps/api/src/db/migrations/0028_asset_check_in_transfers.sql) adds two nullable identifiers. A transfer changes the assignment identifier even on a return trip. Recording checks the original and current site permissions, assignment, available pieces and photograph while the asset is locked. A supervisor who has lost access receives 403. Someone assigned to both sites receives 409 for stale evidence. The [API tests](../../apps/api/src/inventory/assetCustody.test.ts) cover each ordering of recording and transfer, an overlapping read and transfer, changes to quantity, access to files and prior drafts with no assignment identifier. The older format remains usable for an asset with no transfer history. An older tab must refresh before starting a check-in on an asset that has moved.
+
+**Site experience.** The [320-pixel phone](pass-02/asset-transfer-320.png), [390-pixel phone](pass-02/asset-transfer-390.png) and [desktop](pass-02/asset-transfer-1440.png) show a fictional check-in with a synthetic image. An authorised maker can keep the earlier evidence, discard that draft explicitly or start an independent check-in at the destination. An access denial hides the cached page. A temporary refresh failure keeps the observation in the open form.
+
+**Recovery.** When the second of two uploads failed, the [browser scenario](../../e2e/asset-transfer.spec.ts) confirmed the draft, reused its ID and first photograph, then sent only the second file and recorded once. The lookup checks the maker, observation, site, transfer and the names, sizes and types of existing attachments. Unsent files are available only while the dialog stays open. These checks do not identify a draft if the original creation response never returned its ID.
+
+**Direct links.** Opening an asset, new registration or write-off directly returned 404. Caddy treated the page address as a missing static file. [The route check](../../deploy/asset-routes.test.sh) now verifies the application page and cache headers on ten paths, including trailing slashes and a query. Real JavaScript and CSS files keep long-lived caching. Missing files return 404. The check runs on the built image in GitHub CI. In the upgrade rehearsal, a `d17eb24` tab was refused when it tried to record an old draft. Reloading the direct URL opened the new screen, which retained the earlier evidence and allowed a separate destination check-in.
+
+**Verification.** All 1,293 tests passed across shared (192), API (689) and web (412). Chromium passed 39 scenarios, WebKit passed 16 and the previous-release transition passed. Both builds, typechecks, strict compilation of six browser specifications, ShellCheck, Caddy validation, retained asset and direct-link checks passed. All 660 non-document files matched the verification copy. Independent review covered the transaction, permission, caching and interrupted upload paths.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -252,7 +267,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments, cancellation during linked saves and recovery after a lost receipt | Check edits to a saved order in two tabs and recovery when the creation response itself is lost |
 | 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent item codes, duplicate mappings, date-aware rate selection and issue checks | Verify prior-period pricing requirements before adding rate history |
-| 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |
+| 7 · Stock and assets | Count adjustments, transfers, interrupted check-ins, assignment permissions, direct equipment links and photo recovery | Check old-site write-offs, movement dates, wastage and reversals |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |
 | 10 · Site reporting | Daily report, task and photograph | Check failed uploads, offline recovery and assignment changes |

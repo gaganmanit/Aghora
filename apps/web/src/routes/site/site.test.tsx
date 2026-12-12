@@ -1,13 +1,16 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { renderApp, renderWithQuery } from '../../test-utils';
+import { renderApp, renderWithQuery, testQueryClient } from '../../test-utils';
+import { makeRouter } from '../../router';
 import { WastageForm } from './WastageForm';
-import type { AssetDetail, AuditDetail } from './types';
+import type { AssetDetail, AssetVerification, AuditDetail } from './types';
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -232,4 +235,272 @@ describe('Contractor recoveries', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Mark recovered' }));
     await waitFor(() => expect(sent).toEqual({ voucherNo: 'RV/26-27/00012' }));
   });
+});
+
+
+describe('Asset check-in site assignment recovery', () => {
+  const attachment = { id: newId(), filename: 'fictional-asset.jpg', mime: 'image/jpeg', size: 4, uploadedBy: newId(), at: NOW };
+  const observer = user('owner');
+  let current: AssetDetail;
+  let creates: Record<string, unknown>[], uploads: number, records: number, discards: number, failRead: boolean, readStatus: number, reads: number;
+  const verification = (over: Partial<AssetVerification> = {}): AssetVerification => ({
+    id: newId(), projectId: PROJECT.id, stale: false, foundQty: 1, condition: 'active', note: 'Seen at original fictional site', lat: null, lng: null,
+    status: 'draft', createdBy: observer.id, byName: observer.name, createdAt: NOW, recordedAt: null, attachments: [attachment], ...over,
+  });
+  beforeEach(() => {
+    current = asset({ transferId: newId() });
+    creates = []; uploads = 0; records = 0; discards = 0; failRead = false; readStatus = 503; reads = 0;
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(observer)),
+      http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+      http.get('/api/assets/:id', () => { reads++; return failRead ? new HttpResponse(null, { status: readStatus }) : HttpResponse.json(current); }),
+      http.get('/api/files/' + attachment.id, () => new HttpResponse(new Uint8Array([0xff, 0xd8]), { headers: { 'content-type': 'image/jpeg' } })),
+      http.post('/api/assets/:id/verifications', async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>; creates.push(body);
+        const v = verification({ foundQty: Number(body.foundQty), condition: body.condition as AssetVerification['condition'], note: body.note as string | null, attachments: [] });
+        current = { ...current, verifications: [...current.verifications, v] };
+        return HttpResponse.json({ id: v.id }, { status: 201 });
+      }),
+      http.post('/api/files', () => {
+        uploads++; const sent = { ...attachment, filename: photo().name, size: photo().size };
+        current = { ...current, verifications: current.verifications.map(v => v.status === 'draft' ? { ...v, attachments: [...v.attachments, sent] } : v) };
+        return HttpResponse.json(sent, { status: 201 });
+      }),
+      http.post('/api/asset-verifications/:id/record', ({ params }) => {
+        records++;
+        current = { ...current, verifications: current.verifications.map(v => v.id === params.id ? { ...v, status: 'posted', recordedAt: NOW } : v) };
+        return HttpResponse.json({ id: params.id, status: 'posted' });
+      }),
+      http.post('/api/asset-verifications/:id/discard', ({ params }) => {
+        discards++;
+        current = { ...current, verifications: current.verifications.filter(v => v.id !== params.id) };
+        return HttpResponse.json({ id: params.id });
+      }),
+    );
+  });
+  function show() {
+    const qc = testQueryClient();
+    const router = makeRouter(qc, createMemoryHistory({ initialEntries: ['/assets/' + current.id] }));
+    render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+    return qc;
+  }
+  async function dialog() {
+    await userEvent.click(await screen.findByRole('button', { name: 'Check in' }));
+    await userEvent.type(screen.getByLabelText('Note (optional)'), 'Fictional original site observation');
+    await userEvent.upload(within(screen.getByRole('dialog')).getByLabelText(/Take a photo|Add photos|Photo/i), photo());
+  }
+  function dialogRetained() {
+    const d = screen.getByRole('dialog');
+    expect(within(d).getByLabelText('Note (optional)')).toHaveProperty('value', 'Fictional original site observation');
+    expect(within(d).getByRole('img', { name: /Photo 1/ })).toBeTruthy();
+  }
+
+  it.each([true, false])('pins the original assignment on create while supporting legacy token presence %s', async modern => {
+    if (!modern) delete current.transferId;
+    const token = current.transferId;
+    show(); await dialog();
+    await userEvent.click(screen.getByRole('button', { name: 'Record check-in' }));
+    await waitFor(() => expect(records).toBe(1));
+    expect(creates[0]).toMatchObject({ expectedProjectId: PROJECT.id, note: 'Fictional original site observation' });
+    if (modern) expect(creates[0]?.expectedTransferId).toBe(token);
+    else expect(creates[0]).not.toHaveProperty('expectedTransferId');
+  });
+
+  it('preserves an open observation when the asset moves and makes no create or upload from the old assignment', async () => {
+    const qc = show(); await dialog();
+    current = { ...current, projectId: newId(), projectCode: 'FIC-NEW', projectName: 'Fictional new site', transferId: newId() };
+    await act(async () => { await qc.refetchQueries({ queryKey: ['doc', 'asset', current.id] }); });
+    await screen.findByText('Check-in belongs to an earlier site assignment');
+    dialogRetained();
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record check-in' })).toHaveProperty('disabled', true);
+    expect(creates).toHaveLength(0); expect(uploads).toBe(0); expect(records).toBe(0);
+  });
+
+  it('keeps stale draft note and photos readable with discard, and allows a fresh independent check-in', async () => {
+    current = { ...current, projectId: newId(), projectCode: 'FIC-NEW', transferId: newId(), verifications: [verification({ stale: true })] };
+    show();
+    await screen.findByText('Check-in belongs to an earlier site assignment');
+    expect(screen.getByText('Seen at original fictional site')).toBeTruthy();
+    expect(await screen.findByRole('img', { name: attachment.filename })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Record check-in' })).toBeNull();
+    expect(screen.queryByLabelText('Add a photo or PDF')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Check in' })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    await waitFor(() => expect(discards).toBe(1));
+    expect(records).toBe(0); expect(uploads).toBe(0);
+  });
+
+  it.each(['ASSET_CHECK_IN_STALE', 'PROJECT_FORBIDDEN'])('stops a pending draft after %s and retains the observation without blind retry', async code => {
+    const v = verification(); current.verifications = [v];
+    server.use(http.post('/api/asset-verifications/:id/record', () => {
+      records++;
+      return HttpResponse.json({ code, message: 'Asset site assignment changed.' }, { status: code === 'PROJECT_FORBIDDEN' ? 403 : 409 });
+    }));
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in belongs to an earlier site assignment');
+    expect(screen.getByText(v.note!)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Record check-in' })).toBeNull();
+    expect(screen.queryByLabelText('Add a photo or PDF')).toBeNull();
+    expect(records).toBe(1); expect(uploads).toBe(0);
+  });
+
+  it('preserves dialog entries after draft creation and upload failure and checks that exact draft without creating again', async () => {
+    server.use(http.post('/api/files', () => { uploads++; return new HttpResponse(null, { status: 503 }); }));
+    show(); await dialog();
+    await userEvent.click(screen.getByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in status not confirmed');
+    dialogRetained();
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record check-in' })).toHaveProperty('disabled', true);
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Check status' }));
+    await screen.findByText('Draft confirmed. Your note and photos are kept. Finish this saved check-in when ready.');
+    expect(creates).toHaveLength(1); expect(uploads).toBe(1); expect(records).toBe(0);
+  });
+
+  it('requires a safe read after an ambiguous record and recognizes the exact posted check-in without duplicate writes', async () => {
+    server.use(http.post('/api/asset-verifications/:id/record', ({ params }) => {
+      records++;
+      current = { ...current, verifications: current.verifications.map(v => v.id === params.id ? { ...v, status: 'posted', recordedAt: NOW } : v) };
+      return new HttpResponse(null, { status: 503 });
+    }));
+    show(); await dialog();
+    await userEvent.click(screen.getByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in status not confirmed');
+    dialogRetained();
+    failRead = true;
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Check status' }));
+    await screen.findByText('Could not confirm this check-in. Check again before continuing.');
+    dialogRetained();
+    failRead = false;
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Check status' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(creates).toHaveLength(1); expect(uploads).toBe(1); expect(records).toBe(1);
+  });
+
+  it('does not blindly repeat creation when the create response was lost', async () => {
+    server.use(http.post('/api/assets/:id/verifications', async ({ request }) => { creates.push(await request.json() as Record<string, unknown>); return new HttpResponse(null, { status: 503 }); }));
+    show(); await dialog();
+    await userEvent.click(screen.getByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in status not confirmed');
+    dialogRetained();
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record check-in' })).toHaveProperty('disabled', true);
+    expect(creates).toHaveLength(1); expect(uploads).toBe(0); expect(records).toBe(0);
+  });
+
+  it('retains an open observation after a background read failure', async () => {
+    const qc = show(); await dialog();
+    failRead = true;
+    await act(async () => { await qc.refetchQueries({ queryKey: ['doc', 'asset', current.id] }); });
+    dialogRetained(); expect(creates).toHaveLength(0);
+  });
+
+  it('blocks an observation after moving away and back to the same site', async () => {
+    const qc = show(); await dialog();
+    current = { ...current, transferId: newId() };
+    await act(async () => { await qc.refetchQueries({ queryKey: ['doc', 'asset', current.id] }); });
+    await screen.findByText('Check-in belongs to an earlier site assignment');
+    dialogRetained();
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record check-in' })).toHaveProperty('disabled', true);
+    expect(creates).toHaveLength(0);
+  });
+
+  it.each([401, 403, 404])('hides cached asset and actions after a definitive background %s response', async status => {
+    const qc = show(); await dialog();
+    // 401 is returned after the refresh route also definitively rejects the session.
+    server.use(http.post('/api/auth/refresh', () => HttpResponse.json({ code: 'NO_SESSION' }, { status: 401 })));
+    failRead = true; readStatus = status;
+    await act(async () => { await qc.refetchQueries({ queryKey: ['doc', 'asset', current.id] }); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Check in' })).toBeNull();
+    expect(screen.queryByText('Concrete mixer 10/7')).toBeNull();
+    expect(creates).toHaveLength(0);
+  });
+
+  it('reads again on close after an uncertain creation so a saved draft can be reviewed', async () => {
+    server.use(http.post('/api/assets/:id/verifications', async ({ request }) => {
+      creates.push(await request.json() as Record<string, unknown>);
+      current = { ...current, verifications: [verification({ note: 'Fictional original site observation', attachments: [] })] };
+      return new HttpResponse(null, { status: 503 });
+    }));
+    show(); await dialog();
+    await userEvent.click(screen.getByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in status not confirmed');
+    const before = reads;
+    await userEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' }).at(-1)!);
+    await screen.findByText('Your check-in is not recorded yet');
+    expect(reads).toBeGreaterThan(before);
+    expect(creates).toHaveLength(1); expect(uploads).toBe(0); expect(records).toBe(0);
+  });
+
+  it('checks a pending ambiguous record by GET and recognizes a matching posted observation without repeating recording', async () => {
+    const v = verification(); current.verifications = [v];
+    server.use(http.post('/api/asset-verifications/:id/record', () => {
+      records++;
+      current = { ...current, verifications: [{ ...v, status: 'posted', recordedAt: NOW }] };
+      return new HttpResponse(null, { status: 503 });
+    }));
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in status not confirmed');
+    expect(screen.queryByRole('button', { name: 'Record check-in' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Check status' }));
+    await waitFor(() => expect(screen.queryByText('Check-in status not confirmed')).toBeNull());
+    expect(screen.getByText(v.note!)).toBeTruthy();
+    expect(records).toBe(1); expect(creates).toHaveLength(0); expect(uploads).toBe(0);
+  });
+
+
+  it.each(['failed', 'committed response lost'] as const)('finishes the same confirmed draft after an upload %s without losing or duplicating its photo', async failure => {
+    server.use(http.post('/api/files', () => {
+      uploads++;
+      const sent = { ...attachment, filename: photo().name, size: photo().size };
+      if (uploads > 1 || failure === 'committed response lost') current = { ...current, verifications: current.verifications.map(v => ({ ...v, attachments: [...v.attachments, sent] })) };
+      return uploads === 1 ? new HttpResponse(null, { status: 503 }) : HttpResponse.json(sent, { status: 201 });
+    }));
+    show(); await dialog();
+    await userEvent.click(screen.getByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in status not confirmed');
+    dialogRetained();
+    expect(screen.queryByRole('button', { name: 'Finish saved check-in' })).toBeNull();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Check status' }));
+    await screen.findByText('Check-in saved as draft');
+    dialogRetained();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Finish saved check-in' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(creates).toHaveLength(1);
+    expect(uploads).toBe(failure === 'failed' ? 2 : 1);
+    expect(records).toBe(1);
+    expect(current.verifications[0]?.attachments).toHaveLength(1);
+  });
+
+  it.each(['wrong photo', 'moved'] as const)('retains the local photo and blocks finishing when a confirmed draft has %s', async mismatch => {
+    server.use(http.post('/api/files', () => { uploads++; return new HttpResponse(null, { status: 503 }); }));
+    show(); await dialog();
+    await userEvent.click(screen.getByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in status not confirmed');
+    if (mismatch === 'moved') current = { ...current, projectId: newId(), transferId: newId(), verifications: current.verifications.map(v => ({ ...v, stale: true })) };
+    else current = { ...current, verifications: current.verifications.map(v => ({ ...v, attachments: [{ ...attachment, filename: 'someone-elses-photo.jpg' }] })) };
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Check status' }));
+    if (mismatch === 'moved') await within(screen.getByRole('dialog')).findByText('Check-in belongs to an earlier site assignment');
+    else await screen.findByText('Could not confirm this check-in. Check again before continuing.');
+    dialogRetained();
+    expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Finish saved check-in' })).toBeNull();
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Record check-in' })).toHaveProperty('disabled', true);
+    expect(creates).toHaveLength(1); expect(uploads).toBe(1); expect(records).toBe(0);
+  });
+
+
+  it('hides cached asset actions when an explicit saved-check lookup definitively denies access', async () => {
+    server.use(http.post('/api/files', () => { uploads++; return new HttpResponse(null, { status: 503 }); }));
+    show(); await dialog();
+    await userEvent.click(screen.getByRole('button', { name: 'Record check-in' }));
+    await screen.findByText('Check-in status not confirmed');
+    failRead = true; readStatus = 403;
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Check status' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Check in' })).toBeNull();
+    expect(screen.queryByText('Concrete mixer 10/7')).toBeNull();
+    expect(creates).toHaveLength(1); expect(records).toBe(0);
+  });
+
 });

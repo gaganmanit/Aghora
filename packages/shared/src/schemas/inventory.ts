@@ -247,6 +247,9 @@ export type AssetConditionChange = z.infer<typeof assetConditionSchema>;
 /** A physical check-in: what was seen (count, condition) and where the phone was; a photo is attached next. */
 export const assetVerificationCreateSchema = z
   .object({
+    // Earlier clients omit these. The server always assigns the site from the locked register.
+    expectedProjectId: uuid.optional(),
+    expectedTransferId: uuid.optional(),
     foundQty: z.number().int().min(0).max(100000),
     condition: z.enum(["active", "under_repair", "damaged"]),
     note: text(300).nullish(),

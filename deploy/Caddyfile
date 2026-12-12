@@ -76,6 +76,15 @@
 
 	root * /srv
 
+	# Site equipment shares the /assets prefix with the build. Match the explicit
+	# page routes first, including direct links and a browser reload on a phone.
+	@equipmentPages path_regexp equipmentPages "^/assets(/(new|write-offs|((write-offs/)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})))?/?$"
+	handle @equipmentPages {
+		header Cache-Control "no-cache"
+		rewrite * /index.html
+		file_server
+	}
+
 	# Content-hashed files never change: cache for a year. A missing one is a plain 404, never
 	# the app page (a stale tab asking for an old hash must not cache HTML under that name).
 	@hashed {

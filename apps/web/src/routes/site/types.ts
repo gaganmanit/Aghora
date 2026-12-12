@@ -503,6 +503,9 @@ export interface AssetEvent {
 }
 
 export interface AssetVerification {
+  /** Assignment observed when this draft was created (older servers may omit it). */
+  projectId?: string;
+  stale?: boolean;
   id: string;
   foundQty: number;
   condition: AssetCondition;
@@ -518,6 +521,8 @@ export interface AssetVerification {
 }
 
 export interface AssetDetail extends AssetRow {
+  /** Changes on each site transfer, including a return to the same site. */
+  transferId?: string;
   events: AssetEvent[];
   verifications: AssetVerification[];
   writeoffs: Array<{ id: string; docNo: string | null; writeoffDate: string; qty: number; reason: WriteoffReason; valuePaise?: number | null; status: DocStatus }>;

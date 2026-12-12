@@ -1,5 +1,5 @@
 import { ASSET_CONDITION_LABEL, can, formatINR, WRITEOFF_REASON_LABEL, WRITEOFF_REASONS, type AssetCondition, type CustodianType, type WriteoffReason } from '@aghora/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -21,8 +21,8 @@ import {
   UserRoundCog,
   Wrench,
 } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useRef, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, FileCapture, uploadAttachment } from '../../components/Attachments';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -30,16 +30,26 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Badge, Button, Callout, Card, cn, DetailList, Dialog, DocPageSkeleton, DropdownMenu, Field, formatDate, Input, PageHeader, Select, StatusBadge, Textarea, toast } from '../../components/ui';
 import { formatIstDateTime, todayIst } from '../../workflow';
 import { ContractorSelect, PersonSelect, PhotoPicker, QtyStepper } from './parts';
-import { ASSETS_PATH, docKey, listKey, type AssetDetail, type AssetEvent, type WriteoffDetail } from './types';
+import { ASSETS_PATH, docKey, listKey, type AssetDetail, type AssetEvent, type AssetVerification, type WriteoffDetail } from './types';
 
 const key = (id: string) => docKey('asset', id);
+const deniedRead = (error: unknown): error is ApiError => error instanceof ApiError && [401, 403, 404].includes(error.status);
+function retainReadError(qc: QueryClient, id: string, error: unknown) {
+  if (deniedRead(error)) qc.getQueryCache().find({ queryKey: key(id) })?.setState({ status: 'error', error });
+}
 
 export function AssetDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: key(id), queryFn: () => api<AssetDetail>(`/api/assets/${id}`) });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={ASSETS_PATH} backLabel="Site assets" />;
+  if (q.error && (!q.data || deniedRead(q.error))) return <DocLoadError error={q.error} backTo={ASSETS_PATH} backLabel="Site assets" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <AssetView a={q.data} />;
+  return <>
+    {q.error && <Callout tone="warning" title="Could not refresh this asset" className="mb-5"
+      action={<Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>Check asset again</Button>}>
+      Your open observation and saved check-ins are kept.
+    </Callout>}
+    <AssetView a={q.data} />
+  </>;
 }
 
 type DialogKind = 'checkin' | 'transfer' | 'custody' | 'condition' | 'writeoff';
@@ -53,7 +63,8 @@ function AssetView({ a }: { a: AssetDetail }) {
   const verify = can(me.role, 'assets.verify') && onSite;
   const handle = manage || verify;
   const money = a.costPaise !== undefined;
-  const pendingCheck = a.verifications.find((v) => v.status === 'draft' && v.createdBy === me.id);
+  const pendingChecks = a.verifications.filter((v) => v.status === 'draft' && v.createdBy === me.id);
+  const pendingCheck = pendingChecks.find(v => !staleCheck(a, v));
 
   const menu = [
     handle && { label: 'Change holder', icon: UserRoundCog, onSelect: () => setOpen('custody') },
@@ -110,7 +121,7 @@ function AssetView({ a }: { a: AssetDetail }) {
           {a.lastVerifiedOn ? `Last seen on ${formatDate(a.lastVerifiedOn)}.` : 'Not checked since it was registered.'} A check-in records that it was seen, with a photo.
         </Callout>
       )}
-      {pendingCheck && <PendingCheckIn a={a} checkId={pendingCheck.id} />}
+      {pendingChecks.map(v => <PendingCheckIn key={v.id} a={a} checkId={v.id} />)}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
         <div className="min-w-0 space-y-5">
@@ -263,42 +274,62 @@ function useRefresh(a: AssetDetail) {
   return () => Promise.all([qc.invalidateQueries({ queryKey: key(a.id) }), qc.invalidateQueries({ queryKey: listKey('asset') })]);
 }
 
-/** A check-in whose photo upload or recording did not finish: add the photo and record it, or discard it. */
+const staleCheck = (a: AssetDetail, v: AssetVerification) => !!v.stale || (v.projectId != null && v.projectId !== a.projectId);
+const assignmentRefused = (error: unknown) => error instanceof ApiError && ['ASSET_CHECK_IN_STALE', 'PROJECT_FORBIDDEN'].includes(error.code);
+const uncertainResponse = (error: unknown) => !(error instanceof ApiError) || error.status >= 500 || error.status === 408;
+const sameObservation = (v: AssetVerification, expected: Pick<AssetVerification, 'foundQty' | 'condition' | 'note'>, projectId: string) =>
+  (v.projectId == null || v.projectId === projectId) && v.foundQty === expected.foundQty && v.condition === expected.condition && v.note === expected.note;
+
+/** Keep an earlier site's draft readable without letting its photo attest to a new assignment. */
 function PendingCheckIn({ a, checkId }: { a: AssetDetail; checkId: string }) {
   const refresh = useRefresh(a);
+  const qc = useQueryClient();
   const v = a.verifications.find((x) => x.id === checkId)!;
+  const [refused, setRefused] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const stale = refused || staleCheck(a, v);
   const record = useMutation({
     mutationFn: () => api(`/api/asset-verifications/${checkId}/record`, { method: 'POST', body: {} }),
-    onSuccess: async () => {
-      await refresh();
-      toast.success('Check-in recorded');
+    onError: error => {
+      if (assignmentRefused(error)) { setRefused(true); void refresh(); }
+      else if (uncertainResponse(error)) setUncertain(true);
+    },
+    onSuccess: async () => { await refresh(); toast.success('Check-in recorded'); },
+  });
+  const check = useMutation({
+    networkMode: 'always',
+    mutationFn: () => api<AssetDetail>(`/api/assets/${a.id}`),
+    onError: error => { retainReadError(qc, a.id, error); if (assignmentRefused(error)) setRefused(true); setUncertain(true); },
+    onSuccess: fresh => {
+      if (fresh.id !== a.id) { setUncertain(true); return; }
+      qc.setQueryData(key(a.id), fresh);
+      const saved = fresh.verifications.find(candidate => candidate.id === checkId && candidate.createdBy === v.createdBy);
+      if (!saved || !sameObservation(saved, v, v.projectId ?? a.projectId)) { setUncertain(true); return; }
+      if (saved.status === 'posted') { setUncertain(false); toast.success('Check-in recorded'); }
+      else if (saved.status === 'draft') {
+        setRefused(staleCheck(fresh, saved)); setUncertain(false); record.reset();
+      } else setUncertain(true);
     },
   });
   const discard = useMutation({ mutationFn: () => api(`/api/asset-verifications/${checkId}/discard`, { method: 'POST', body: {} }), onSuccess: refresh });
   return (
-    <Callout
-      tone="info"
-      icon={ScanEye}
-      className="mb-5"
-      title="Your check-in is not recorded yet"
-      action={
-        <div className="flex gap-2">
-          <Button variant="ghost" size="sm" loading={discard.isPending} onClick={() => discard.mutate()}>
-            Discard
-          </Button>
-          <Button size="sm" loading={record.isPending} onClick={() => record.mutate()}>
-            Record check-in
-          </Button>
-        </div>
-      }
+    <Callout tone={stale || uncertain ? 'warning' : 'info'} icon={ScanEye} className="mb-5"
+      title={stale ? 'Check-in belongs to an earlier site assignment' : uncertain ? 'Check-in status not confirmed' : 'Your check-in is not recorded yet'}
+      action={<div className="flex flex-wrap gap-2">
+        <Button variant="ghost" size="sm" disabled={record.isPending || check.isPending} loading={discard.isPending} onClick={() => discard.mutate()}>Discard draft</Button>
+        {!stale && !uncertain && <Button size="sm" disabled={discard.isPending} loading={record.isPending} onClick={() => record.mutate()}>Record check-in</Button>}
+        {!stale && uncertain && <Button variant="secondary" size="sm" loading={check.isPending} disabled={discard.isPending} onClick={() => check.mutate()}>Check status</Button>}
+      </div>}
     >
-      <p>
-        Found {v.foundQty}, {ASSET_CONDITION_LABEL[v.condition].toLowerCase()}. {v.attachments.length ? 'Photo attached.' : 'Add a photo, then record it.'}
-      </p>
+      <p>Found {v.foundQty}, {ASSET_CONDITION_LABEL[v.condition].toLowerCase()}. {v.attachments.length ? 'Photo attached.' : 'No photo attached yet.'}</p>
+      {v.note && <p className="whitespace-pre-wrap">{v.note}</p>}
+      {stale && <p>Keep this observation with its original site. Review the current assignment and start a fresh check-in.</p>}
+      {uncertain && !stale && <p>Check this saved check-in before recording again. This check only reads its status.</p>}
       <div className="mt-3 space-y-3">
         <AttachmentList files={v.attachments} empty="No photo yet." />
-        <FileCapture docType="asset_verification" docId={checkId} inputId={`chk-${checkId}`} onUploaded={() => void refresh()} />
-        <ErrorBanner error={record.error ?? discard.error} />
+        {!stale && !uncertain && !record.isPending && !discard.isPending && <FileCapture docType="asset_verification" docId={checkId} inputId={`chk-${checkId}`} onUploaded={() => void refresh()} />}
+        {!stale && !uncertain && <ErrorBanner error={record.error ?? discard.error} />}
+        {(stale || uncertain) && <ErrorBanner error={discard.error} />}
       </div>
     </Callout>
   );
@@ -306,6 +337,21 @@ function PendingCheckIn({ a, checkId }: { a: AssetDetail; checkId: string }) {
 
 function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
   const refresh = useRefresh(a);
+  const qc = useQueryClient();
+  const observerId = useMe().data!.id;
+  const [opened] = useState(() => ({ ...a }));
+  const latest = useRef(a);
+  latest.current = a;
+  const changed = (current: AssetDetail) => current.id !== opened.id || current.projectId !== opened.projectId ||
+    (opened.transferId != null && current.transferId !== opened.transferId);
+  const [refused, setRefused] = useState(false);
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const knownDraft = useRef<string | null>(null);
+  const uploadedCount = useRef(0);
+  const [uploaded, setUploaded] = useState(0);
+  const [creationUncertain, setCreationUncertain] = useState(false);
+  const [checked, setChecked] = useState<'draft' | 'unknown' | null>(null);
+  const stale = refused || changed(a);
   const [found, setFound] = useState(String(a.qty));
   const [condition, setCondition] = useState<'active' | 'under_repair' | 'damaged'>(a.condition === 'written_off' ? 'active' : a.condition);
   const [note, setNote] = useState('');
@@ -314,7 +360,7 @@ function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
   const [geoState, setGeoState] = useState<'idle' | 'asking' | 'denied'>('idle');
   const [tried, setTried] = useState(false);
   const foundN = Number(found);
-  const bad = !/^\d{1,6}$/.test(found) || foundN > a.qty;
+  const bad = !/^\d{1,6}$/.test(found) || foundN > opened.qty;
 
   const locate = () => {
     if (!navigator.geolocation) return setGeoState('denied');
@@ -329,35 +375,91 @@ function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
     );
   };
 
+  const expected = () => ({ foundQty: foundN, condition, note: note.trim() || null });
+  const ensureAssignment = () => {
+    if (changed(latest.current)) throw new ApiError(409, 'ASSET_CHECK_IN_STALE', 'Asset site assignment changed.');
+  };
   const save = useMutation({
-    mutationFn: async () => {
-      const v = await api<{ id: string }>(`/api/assets/${a.id}/verifications`, { method: 'POST', body: { foundQty: foundN, condition, note: note.trim() || null, ...(geo ?? {}) } });
-      for (const f of photos) await uploadAttachment('asset_verification', v.id, f);
-      await api(`/api/asset-verifications/${v.id}/record`, { method: 'POST', body: {} });
+    mutationFn: async (resume: boolean) => {
+      ensureAssignment();
+      let id = knownDraft.current;
+      if (resume) {
+        if (!id || checked !== 'draft' || stale) throw new ApiError(409, 'CHECK_IN_SAVED', 'Check the saved draft before continuing.');
+        setChecked(null);
+      } else {
+        if (id || creationUncertain) throw new ApiError(409, 'CHECK_IN_SAVED', 'Review the existing check-in before continuing.');
+        const v = await api<{ id: string }>(`/api/assets/${opened.id}/verifications`, { method: 'POST', body: {
+          ...expected(), ...(geo ?? {}), expectedProjectId: opened.projectId,
+          ...(opened.transferId != null ? { expectedTransferId: opened.transferId } : {}),
+        } });
+        id = v.id;
+        knownDraft.current = id;
+        setDraftId(id);
+      }
+      for (const f of photos.slice(uploadedCount.current)) {
+        ensureAssignment();
+        await uploadAttachment('asset_verification', id, f);
+        uploadedCount.current += 1;
+        setUploaded(uploadedCount.current);
+      }
+      ensureAssignment();
+      await api(`/api/asset-verifications/${id}/record`, { method: 'POST', body: {} });
     },
-    onSuccess: async () => {
-      toast.success('Check-in recorded');
-      onClose();
+    onError: error => {
+      setChecked(null);
+      if (assignmentRefused(error)) { setRefused(true); void refresh(); }
+      else if (!knownDraft.current && uncertainResponse(error)) setCreationUncertain(true);
     },
-    onSettled: () => void refresh(),
+    onSuccess: async () => { await refresh(); toast.success('Check-in recorded'); onClose(); },
   });
+  const check = useMutation({
+    networkMode: 'always',
+    mutationFn: () => api<AssetDetail>(`/api/assets/${opened.id}`),
+    onError: error => { retainReadError(qc, opened.id, error); if (assignmentRefused(error)) setRefused(true); setChecked('unknown'); },
+    onSuccess: async fresh => {
+      if (fresh.id !== opened.id) { setChecked('unknown'); return; }
+      qc.setQueryData(key(opened.id), fresh);
+      if (!draftId) { setChecked('unknown'); return; }
+      const saved = fresh.verifications.find(v => v.id === draftId && v.createdBy === observerId);
+      if (!saved || !sameObservation(saved, expected(), opened.projectId)) { setChecked('unknown'); return; }
+      if (staleCheck(fresh, saved) || changed(fresh)) { setRefused(true); setChecked('unknown'); return; }
+      // A failed upload response can still have committed. Only a matching attachment
+      // prefix proves which selected photos remain to be sent on this same draft.
+      const attached = saved.attachments;
+      if (attached.length < uploadedCount.current || attached.length > photos.length || attached.some((file, index) => {
+        const picked = photos[index];
+        return !picked || file.filename !== picked.name || file.size !== picked.size || file.mime !== picked.type;
+      })) { setChecked('unknown'); return; }
+      uploadedCount.current = attached.length;
+      setUploaded(attached.length);
+      if (saved.status === 'posted' && attached.length === photos.length) { toast.success('Check-in recorded'); onClose(); }
+      else if (saved.status === 'draft') setChecked('draft');
+      else setChecked('unknown');
+    },
+  });
+
+  const close = () => {
+    if (knownDraft.current || creationUncertain || save.isPending) void refresh();
+    onClose();
+  };
 
   return (
     <Dialog
-      title={`Check in ${a.tag}`}
-      description={`${a.name} at ${a.projectCode}, with ${a.custodianName}`}
+      title={`Check in ${opened.tag}`}
+      description={`${opened.name} at ${opened.projectCode}, with ${opened.custodianName}`}
       icon={ScanEye}
-      onClose={onClose}
+      onClose={close}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={close}>
             Close
           </Button>
           <Button
             loading={save.isPending}
+            disabled={stale || !!draftId || creationUncertain || check.isPending}
             onClick={() => {
               setTried(true);
-              if (!bad && photos.length > 0) save.mutate();
+              if (!stale && !knownDraft.current && !creationUncertain && !bad && photos.length > 0) save.mutate(false);
             }}
           >
             Record check-in
@@ -366,12 +468,26 @@ function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
       }
     >
       <div className="space-y-4">
+        {stale && <Callout tone="warning" title="Check-in belongs to an earlier site assignment">
+          This observation stays with {opened.projectCode}. Close and review the current site before starting a fresh check-in.
+        </Callout>}
+        {!stale && (draftId || creationUncertain) && <Callout tone="warning" title={draftId && checked === 'draft' ? 'Check-in saved as draft' : 'Check-in status not confirmed'}
+          action={<div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={check.isPending} disabled={save.isPending} onClick={() => check.mutate()}>Check status</Button>
+            {draftId && checked === 'draft' && <Button loading={save.isPending} disabled={check.isPending} onClick={() => save.mutate(true)}>Finish saved check-in</Button>}
+          </div>}>
+          {checked === 'draft' ? 'Draft confirmed. Your note and photos are kept. Finish this saved check-in when ready.' : checked === 'unknown' ? 'Could not confirm this check-in. Check again before continuing.' : draftId ? 'Check the saved check-in before continuing. Your observation and photos are kept.' : 'Close and review the asset’s saved check-ins before starting another observation.'}
+        </Callout>}
+        {(draftId || creationUncertain) && photos.length > uploaded && <p className="text-sm text-amber-800">
+          {photos.length - uploaded} {photos.length - uploaded === 1 ? 'photo is' : 'photos are'} still on this device. Keep this dialog open to send {photos.length - uploaded === 1 ? 'it' : 'them'}.
+        </p>}
+        <fieldset disabled={stale || !!draftId || creationUncertain || save.isPending} className="space-y-4">
         <div>
           <span className="mb-1.5 block text-sm font-medium text-slate-700" aria-hidden="true">
             How many did you see?
           </span>
-          <QtyStepper label="Pieces seen" value={found} onChange={setFound} unit={`of ${a.qty}`} invalid={tried && bad} />
-          {foundN < a.qty && !bad && <p className="mt-1.5 text-label font-medium text-amber-800">{a.qty - foundN} not found: say where they are, or raise a write-off.</p>}
+          <QtyStepper label="Pieces seen" value={found} onChange={setFound} unit={`of ${opened.qty}`} invalid={tried && bad} />
+          {foundN < opened.qty && !bad && <p className="mt-1.5 text-label font-medium text-amber-800">{opened.qty - foundN} not found: say where they are, or raise a write-off.</p>}
         </div>
         <Field label="Condition">
           <Select value={condition} onChange={(e) => setCondition(e.target.value as typeof condition)}>
@@ -389,8 +505,9 @@ function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
           </Button>
           <span className="text-label text-slate-500">{geo ? `${geo.lat.toFixed(4)}, ${geo.lng.toFixed(4)} (±${geo.accuracyM} m)` : geoState === 'denied' ? 'Location not available' : 'Optional, from the phone'}</span>
         </div>
-        <PhotoPicker files={photos} onChange={setPhotos} required invalid={tried && photos.length === 0} />
-        <ErrorBanner error={save.error} />
+        <PhotoPicker files={photos} onChange={setPhotos} uploaded={uploaded} required invalid={tried && photos.length === 0} />
+        </fieldset>
+        {!stale && !draftId && !creationUncertain && <ErrorBanner error={save.error} />}
       </div>
     </Dialog>
   );
