@@ -1,0 +1,299 @@
+import { z } from "zod";
+import { dateSchema } from "./accounting";
+import { nonNegativeQtySchema, positiveQtySchema } from "./procurement";
+
+// --- document series ----------------------------------------------------------------------------
+
+/** Physical stock audit (count sheet) numbers, taken on submit. */
+export const STOCK_AUDIT_PREFIX = "SAU";
+/** Inter-site stock transfer numbers, taken on approval. */
+export const STOCK_TRANSFER_PREFIX = "STR";
+/** Wastage log numbers, taken on submit. */
+export const WASTAGE_PREFIX = "WST";
+/** Asset write-off numbers, taken on submit. */
+export const ASSET_WRITEOFF_PREFIX = "AWO";
+/** Asset tags given when none is entered (AST/26-27/00001). */
+export const ASSET_TAG_PREFIX = "AST";
+
+// --- chart codes (stream B range 5600-5699; 5600 itself is Transport & Freight) ------------------
+
+/** Material lost to wastage, breakage or spoilage at site; per project. */
+export const WASTAGE_ACCOUNT = "5610";
+/** Shortages (Dr) and excesses (Cr) found by physical stock audits; per project. */
+export const STOCK_VARIANCE_ACCOUNT = "5620";
+/** Tools below the capitalisation threshold, charged to the project when taken into use. */
+export const SMALL_TOOLS_ACCOUNT = "5630";
+/** Book value of capitalised assets written off (lost, stolen, damaged beyond repair). */
+export const ASSET_LOSS_ACCOUNT = "5640";
+export const PLANT_MACHINERY_ACCOUNT = "1210";
+export const TOOLS_EQUIPMENT_ACCOUNT = "1220";
+
+// --- enums --------------------------------------------------------------------------------------
+
+export const WASTAGE_REASONS = ["transit_damage", "handling", "rework", "theft", "expiry"] as const;
+export type WastageReason = (typeof WASTAGE_REASONS)[number];
+export const WASTAGE_REASON_LABEL: Record<WastageReason, string> = {
+  transit_damage: "Transit damage",
+  handling: "Handling / breakage",
+  rework: "Rework",
+  theft: "Theft / pilferage",
+  expiry: "Expiry / spoilage",
+};
+
+/** A charge against a contractor (wastage or a lost tool), deducted in a later RA bill. */
+export const RECOVERY_STATUSES = ["open", "recovered", "waived"] as const;
+export type RecoveryStatus = (typeof RECOVERY_STATUSES)[number];
+export const RECOVERY_SOURCES = ["wastage", "asset_writeoff"] as const;
+export type RecoverySource = (typeof RECOVERY_SOURCES)[number];
+
+export const ASSET_CATEGORIES = ["tool", "machinery"] as const;
+export type AssetCategory = (typeof ASSET_CATEGORIES)[number];
+/** Condition of an asset; written_off is final (lost, stolen or scrapped). */
+export const ASSET_CONDITIONS = ["active", "under_repair", "damaged", "written_off"] as const;
+export type AssetCondition = (typeof ASSET_CONDITIONS)[number];
+export const ASSET_CONDITION_LABEL: Record<AssetCondition, string> = {
+  active: "Active",
+  under_repair: "Under repair",
+  damaged: "Damaged",
+  written_off: "Lost / written off",
+};
+export const CUSTODIAN_TYPES = ["user", "contractor"] as const;
+export type CustodianType = (typeof CUSTODIAN_TYPES)[number];
+/** How an asset came on the register: taken out of a site's stock (a tool bought on a PO) or entered directly. */
+export const ASSET_SOURCES = ["site_stock", "direct"] as const;
+export type AssetSource = (typeof ASSET_SOURCES)[number];
+export const ASSET_EVENTS = ["register", "transfer", "custody", "condition", "verify", "write_off"] as const;
+export type AssetEvent = (typeof ASSET_EVENTS)[number];
+
+export const WRITEOFF_REASONS = ["lost", "stolen", "damaged_beyond_repair", "scrapped"] as const;
+export type WriteoffReason = (typeof WRITEOFF_REASONS)[number];
+export const WRITEOFF_REASON_LABEL: Record<WriteoffReason, string> = {
+  lost: "Lost",
+  stolen: "Stolen",
+  damaged_beyond_repair: "Damaged beyond repair",
+  scrapped: "Scrapped",
+};
+
+const uuid = z.string().uuid();
+const text = (max: number) => z.string().trim().min(1).max(max);
+
+// --- physical stock audit -----------------------------------------------------------------------
+
+/** Starts a count sheet for a site: the book quantity of every item there as of the date. */
+export const stockAuditCreateSchema = z
+  .object({ projectId: uuid, auditDate: dateSchema, note: text(500).nullish() })
+  .strict();
+export type StockAuditCreate = z.infer<typeof stockAuditCreateSchema>;
+
+/** Counted quantities (null = not counted yet); an item not on the sheet is added (found at site). */
+export const stockAuditCountSchema = z
+  .object({
+    note: text(500).nullish(),
+    lines: z
+      .array(z.object({ itemId: uuid, countedQty: nonNegativeQtySchema.nullable(), remark: text(200).nullish() }).strict())
+      .max(500),
+  })
+  .strict();
+export type StockAuditCount = z.infer<typeof stockAuditCountSchema>;
+
+/**
+ * Whether a count differs from the book by more than `tolerancePct` percent of the book
+ * quantity. Anything found where the book shows none is beyond tolerance.
+ */
+export function beyondTolerance(bookMilli: bigint, countedMilli: bigint, tolerancePct: number): boolean {
+  const diff = countedMilli > bookMilli ? countedMilli - bookMilli : bookMilli - countedMilli;
+  if (diff === 0n) return false;
+  const book = bookMilli < 0n ? -bookMilli : bookMilli;
+  if (book === 0n) return true;
+  return diff * 10000n > book * BigInt(Math.round(tolerancePct * 100));
+}
+
+// --- inter-site transfer ------------------------------------------------------------------------
+
+export const stockTransferLineSchema = z.object({ itemId: uuid, qty: positiveQtySchema }).strict();
+
+const transferFields = {
+  fromProjectId: uuid,
+  toProjectId: uuid,
+  transferDate: dateSchema,
+  vehicleNo: z.preprocess((v) => (typeof v === "string" ? v.trim().toUpperCase() : v), z.string().min(1).max(20)).nullish(),
+  note: text(500).nullish(),
+  lines: z.array(stockTransferLineSchema).min(1, "Add at least one item").max(100),
+};
+
+export const stockTransferCreateSchema = z
+  .object(transferFields)
+  .strict()
+  .refine((t) => t.fromProjectId !== t.toProjectId, { path: ["toProjectId"], message: "Choose a different site to send to" })
+  .refine((t) => new Set(t.lines.map((l) => l.itemId)).size === t.lines.length, { path: ["lines"], message: "Each item can appear once" });
+export type StockTransferCreate = z.infer<typeof stockTransferCreateSchema>;
+
+export const stockTransferPatchSchema = z
+  .object(transferFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type StockTransferPatch = z.infer<typeof stockTransferPatchSchema>;
+
+// --- wastage ------------------------------------------------------------------------------------
+
+const wastageFields = {
+  projectId: uuid,
+  wastageDate: dateSchema,
+  itemId: uuid,
+  qty: positiveQtySchema,
+  reason: z.enum(WASTAGE_REASONS),
+  /** What happened: where, how, who saw it. */
+  note: text(500),
+  /** The sub-contractor whose negligence caused it: its cost is recovered in their RA bill. */
+  contractorId: uuid.nullish(),
+};
+
+export const wastageCreateSchema = z.object(wastageFields).strict();
+export type WastageCreate = z.infer<typeof wastageCreateSchema>;
+
+export const wastagePatchSchema = z
+  .object(wastageFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type WastagePatch = z.infer<typeof wastagePatchSchema>;
+
+/** Marks a recovery as deducted in an RA bill (stream A's RA bill, or a reference typed by hand). */
+export const recoveryRecoverSchema = z
+  .object({ raBillRef: text(60), raBillId: uuid.nullish(), recoveredOn: dateSchema })
+  .strict();
+export type RecoveryRecover = z.infer<typeof recoveryRecoverSchema>;
+
+export const recoveryWaiveSchema = z.object({ reason: text(500) }).strict();
+
+// --- site assets --------------------------------------------------------------------------------
+
+const custodianFields = {
+  custodianType: z.enum(CUSTODIAN_TYPES),
+  custodianUserId: uuid.nullish(),
+  custodianContractorId: uuid.nullish(),
+};
+
+function checkCustodian(v: { custodianType: CustodianType; custodianUserId?: string | null; custodianContractorId?: string | null }, ctx: z.RefinementCtx) {
+  if (v.custodianType === "user" && !v.custodianUserId) ctx.addIssue({ code: "custom", path: ["custodianUserId"], message: "Choose the person who holds it" });
+  if (v.custodianType === "contractor" && !v.custodianContractorId) ctx.addIssue({ code: "custom", path: ["custodianContractorId"], message: "Choose the contractor who holds it" });
+}
+
+export const assetCreateSchema = z
+  .object({
+    source: z.enum(ASSET_SOURCES),
+    /** Physical tag or batch ID painted on the asset; one is given when left blank. */
+    tag: z.preprocess((v) => (typeof v === "string" ? v.trim().toUpperCase() || null : v), z.string().regex(/^[A-Z0-9][A-Z0-9/-]{0,29}$/, "Tag: letters, digits, / and -, up to 30").nullish()),
+    name: text(150),
+    category: z.enum(ASSET_CATEGORIES),
+    /** The item master entry (required when taken from site stock). */
+    itemId: uuid.nullish(),
+    makeModel: text(100).nullish(),
+    serialNo: text(60).nullish(),
+    /** Number of identical pieces under one batch tag (e.g. 20 spades). */
+    qty: z.number().int().min(1).max(100000),
+    /** Direct entries: total cost (all pieces). From site stock it is the stock value taken out. */
+    costPaise: z.number().int().min(0).max(1_000_000_000_00).nullish(),
+    acquiredOn: dateSchema,
+    purchaseOrderId: uuid.nullish(),
+    purchaseBillId: uuid.nullish(),
+    /** Bill or invoice number of the purchase, as printed (for assets bought before the ERP). */
+    purchaseRef: text(60).nullish(),
+    projectId: uuid,
+    ...custodianFields,
+    notes: text(500).nullish(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    checkCustodian(v, ctx);
+    if (v.source === "site_stock" && !v.itemId) ctx.addIssue({ code: "custom", path: ["itemId"], message: "Choose the item in site stock" });
+    if (v.source === "direct" && (v.costPaise === undefined || v.costPaise === null)) ctx.addIssue({ code: "custom", path: ["costPaise"], message: "Enter what it cost" });
+  });
+export type AssetCreate = z.infer<typeof assetCreateSchema>;
+
+export const assetPatchSchema = z
+  .object({ name: text(150), makeModel: text(100).nullable(), serialNo: text(60).nullable(), purchaseRef: text(60).nullable(), notes: text(500).nullable() })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type AssetPatch = z.infer<typeof assetPatchSchema>;
+
+export const assetTransferSchema = z
+  .object({ toProjectId: uuid, date: dateSchema, ...custodianFields, note: text(300).nullish() })
+  .strict()
+  .superRefine(checkCustodian);
+export type AssetTransfer = z.infer<typeof assetTransferSchema>;
+
+export const assetCustodySchema = z
+  .object({ date: dateSchema, ...custodianFields, note: text(300).nullish() })
+  .strict()
+  .superRefine(checkCustodian);
+export type AssetCustody = z.infer<typeof assetCustodySchema>;
+
+export const assetConditionSchema = z
+  .object({ date: dateSchema, condition: z.enum(["active", "under_repair", "damaged"]), note: text(300) })
+  .strict();
+export type AssetConditionChange = z.infer<typeof assetConditionSchema>;
+
+/** A physical check-in: what was seen (count, condition) and where the phone was; a photo is attached next. */
+export const assetVerificationCreateSchema = z
+  .object({
+    foundQty: z.number().int().min(0).max(100000),
+    condition: z.enum(["active", "under_repair", "damaged"]),
+    note: text(300).nullish(),
+    lat: z.number().min(-90).max(90).nullish(),
+    lng: z.number().min(-180).max(180).nullish(),
+    accuracyM: z.number().min(0).max(100000).nullish(),
+  })
+  .strict()
+  .refine((v) => (v.lat == null) === (v.lng == null), { path: ["lat"], message: "Give latitude and longitude together" });
+export type AssetVerificationCreate = z.infer<typeof assetVerificationCreateSchema>;
+
+const writeoffFields = {
+  assetId: uuid,
+  writeoffDate: dateSchema,
+  qty: z.number().int().min(1).max(100000),
+  reason: z.enum(WRITEOFF_REASONS),
+  note: text(500),
+  /** The contractor who held it, when the loss is theirs to make good. */
+  contractorId: uuid.nullish(),
+};
+export const assetWriteoffCreateSchema = z.object(writeoffFields).strict();
+export type AssetWriteoffCreate = z.infer<typeof assetWriteoffCreateSchema>;
+export const assetWriteoffPatchSchema = z
+  .object(writeoffFields)
+  .omit({ assetId: true })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type AssetWriteoffPatch = z.infer<typeof assetWriteoffPatchSchema>;
+
+/**
+ * Capitalisation policy: machinery is always capitalised (Plant & Machinery); a tool is
+ * capitalised (Tools & Equipment) when its cost per piece reaches the threshold, otherwise
+ * charged to the project (Small Tools Consumed) when taken into use.
+ */
+export function capitalises(category: AssetCategory, costPaise: number, qty: number, thresholdPaise: number): boolean {
+  if (category === "machinery") return true;
+  return qty > 0 && costPaise >= thresholdPaise * qty;
+}
+
+/** Cost of `part` pieces of a batch costing `costPaise` for `qty` (the rest for the last piece). */
+export function partCost(costPaise: number, qty: number, part: number): number {
+  if (part >= qty) return costPaise;
+  return Math.round((costPaise * part) / qty);
+}
+
+/** Days from one ISO date to another (b − a). */
+export function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+}
+
+/** The date an asset is next due for a physical check: `intervalDays` after the last one (or after it was acquired). */
+export function verificationDueOn(lastVerifiedOn: string | null, acquiredOn: string, intervalDays: number): string {
+  const d = new Date(`${lastVerifiedOn ?? acquiredOn}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + intervalDays);
+  return d.toISOString().slice(0, 10);
+}
+

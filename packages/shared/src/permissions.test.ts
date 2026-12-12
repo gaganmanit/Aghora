@@ -16,6 +16,17 @@ const EXPECTED: Record<Permission, Role[]> = {
   "indents.create": ["owner", "manager", "supervisor"],
   "grn.create": ["owner", "manager", "supervisor"],
   "stock.issue": ["owner", "manager", "supervisor"],
+  "stock.audit": ["owner", "manager", "supervisor"],
+  "stock.transfer": ["owner", "manager", "supervisor"],
+  "wastage.log": ["owner", "manager", "supervisor"],
+  "recoveries.settle": ["owner", "accountant"],
+  "assets.manage": ["owner", "manager", "accountant"],
+  "assets.verify": ["owner", "manager", "supervisor"],
+  "quality.inspect": ["owner", "manager", "supervisor"],
+  "quality.manage": ["owner", "manager"],
+  "snags.manage": ["owner", "manager", "supervisor"],
+  "handover.manage": ["owner", "manager"],
+  "warranty.manage": ["owner", "manager", "accountant"],
 };
 
 describe("can", () => {

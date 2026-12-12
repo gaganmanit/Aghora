@@ -21,6 +21,28 @@ export const PERMISSIONS = {
   /** Record a delivery at site (GRN) and material issued to work. */
   "grn.create": ["owner", "manager", "supervisor"],
   "stock.issue": ["owner", "manager", "supervisor"],
+  /** Count a site's stock (physical audit sheet). Approval of the variances is the workflow's (owner or manager). */
+  "stock.audit": ["owner", "manager", "supervisor"],
+  /** Raise a transfer of material from one site to another (approved by an owner or manager). */
+  "stock.transfer": ["owner", "manager", "supervisor"],
+  /** Log material wastage with a photo (approved by an owner or manager). */
+  "wastage.log": ["owner", "manager", "supervisor"],
+  /** Mark a contractor recovery as deducted in an RA bill. */
+  "recoveries.settle": ["owner", "accountant"],
+  /** Register site assets and tools, transfer them between sites, change custodian and condition. */
+  "assets.manage": ["owner", "manager", "accountant"],
+  /** Physical check-in of an asset at site (photo) and raising a write-off (approved by an owner or manager). */
+  "assets.verify": ["owner", "manager", "supervisor"],
+  /** Fill QA/QC checklists at site (sign-off is the workflow's: owner or manager). */
+  "quality.inspect": ["owner", "manager", "supervisor"],
+  /** Edit the QA checklist templates. */
+  "quality.manage": ["owner", "manager"],
+  /** Log snags and record fixes (snags and DLP tickets) with photos. */
+  "snags.manage": ["owner", "manager", "supervisor"],
+  /** Prepare handover certificates (issued by an owner or manager) and log client defect tickets. */
+  "handover.manage": ["owner", "manager"],
+  /** Keep the warranty register. */
+  "warranty.manage": ["owner", "manager", "accountant"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -41,6 +63,17 @@ export const DOC_TYPES = [
   "purchase_order",
   "grn",
   "vendor_verification",
+  "stock_audit",
+  "stock_transfer",
+  "wastage",
+  "asset_verification",
+  "asset_writeoff",
+  "qa_inspection",
+  "snag",
+  "rectification",
+  "handover",
+  "dlp_ticket",
+  "warranty",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -54,6 +87,17 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   purchase_order: "purchase.manage",
   grn: "grn.create",
   vendor_verification: "vendors.verify",
+  stock_audit: "stock.audit",
+  stock_transfer: "stock.transfer",
+  wastage: "wastage.log",
+  asset_verification: "assets.verify",
+  asset_writeoff: "assets.verify",
+  qa_inspection: "quality.inspect",
+  snag: "snags.manage",
+  rectification: "snags.manage",
+  handover: "handover.manage",
+  dlp_ticket: "handover.manage",
+  warranty: "warranty.manage",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
@@ -231,6 +275,44 @@ function checkDraftOnly(role: Role, action: Action, c: TransitionContext): Trans
   return c.isCreator || role === "owner" ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
 }
 
+/** Site documents approved in one step by an owner or manager (stock audits, transfers, wastage, QA sign-off, ...). */
+export const SITE_APPROVAL_DOCS = ["stock_audit", "stock_transfer", "wastage", "asset_writeoff", "qa_inspection", "rectification", "handover"] as const;
+/** Registers kept by their own routes; the workflow only serves their photos (no steps at all). */
+const NO_WORKFLOW_DOCS: readonly DocType[] = ["snag", "dlp_ticket", "warranty"];
+
+/**
+ * Site approval: draft -submit-> submitted -approve-> posted; submit by the creator; approve
+ * and reject (submitted -> draft, with a reason) by an owner or manager who did not raise it
+ * (the owner on their own with owner self-approval); cancel (posted -> cancelled, the
+ * posting reversed) by the owner only, and never for a rectification (a fix once accepted
+ * stays accepted); discard by the creator or the owner.
+ */
+function checkSiteApproval(docType: DocType, role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  const from: Partial<Record<Action, readonly DocStatus[]>> = {
+    submit: ["draft"],
+    approve: ["submitted"],
+    reject: ["submitted"],
+    cancel: docType === "rectification" ? [] : ["posted"],
+    discard: ["draft"],
+  };
+  if (!from[action]?.includes(c.status)) return deny("INVALID_TRANSITION");
+  switch (action) {
+    case "submit":
+      return c.isCreator ? { ok: true, to: "submitted" } : deny("FORBIDDEN");
+    case "approve":
+    case "reject":
+      if (role !== "owner" && role !== "manager") return deny("FORBIDDEN");
+      if (c.isCreator && !(role === "owner" && c.ownerSelfApprove)) return deny("SELF_APPROVE");
+      return { ok: true, to: action === "approve" ? "posted" : "draft" };
+    case "cancel":
+      return role === "owner" ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
+    case "discard":
+      return c.isCreator || role === "owner" ? { ok: true, to: "cancelled" } : deny("FORBIDDEN");
+    default:
+      return deny("INVALID_TRANSITION");
+  }
+}
+
 /** The workflow rules of a document type (vouchers, bills, invoices and wage sheets share `checkTransition`). */
 export function checkDocTransition(docType: DocType, role: Role, action: Action, c: TransitionContext): TransitionCheck {
   switch (docType) {
@@ -240,8 +322,11 @@ export function checkDocTransition(docType: DocType, role: Role, action: Action,
       return checkPurchaseOrder(role, action, c);
     case "grn":
     case "vendor_verification":
+    case "asset_verification":
       return checkDraftOnly(role, action, c);
     default:
+      if ((SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return checkSiteApproval(docType, role, action, c);
+      if (NO_WORKFLOW_DOCS.includes(docType)) return deny("INVALID_TRANSITION");
       return checkTransition(role, action, c);
   }
 }
@@ -252,7 +337,7 @@ export function canDocTransition(docType: DocType, role: Role, action: Action, c
 
 /** The step a document waiting in `status` needs next (for the approval inbox), if any. */
 export function pendingAction(docType: DocType, status: DocStatus): Action | undefined {
-  if (docType === "grn" || docType === "vendor_verification") return undefined;
-  if (docType === "indent") return status === "submitted" ? "approve" : undefined;
+  if (docType === "grn" || docType === "vendor_verification" || docType === "asset_verification" || NO_WORKFLOW_DOCS.includes(docType)) return undefined;
+  if (docType === "indent" || (SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return status === "submitted" ? "approve" : undefined;
   return status === "submitted" ? "verify" : status === "verified" ? "approve" : undefined;
 }

@@ -24,6 +24,8 @@ import { indentRoutes } from './procurement/indents.js';
 import { purchaseOrderRoutes } from './procurement/purchase-orders.js';
 import { grnRoutes } from './procurement/grns.js';
 import { stockRoutes } from './procurement/stock.js';
+import { inventoryRoutes } from './inventory/routes.js';
+import { qualityRoutes } from './quality/routes.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -59,6 +61,8 @@ export async function buildApp(opts: { db: Db; config: Config }): Promise<Fastif
   await app.register(purchaseOrderRoutes);
   await app.register(grnRoutes);
   await app.register(stockRoutes);
+  await app.register(inventoryRoutes);
+  await app.register(qualityRoutes);
   await app.register(approvalRoutes);
   await app.register(fileRoutes, {});
 

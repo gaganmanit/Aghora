@@ -135,4 +135,16 @@ export const SETTING_SCHEMAS = {
   "grn.over_receipt_tolerance_pct": z.number().min(0).max(100),
   /** 3-way match: quantity and rate differences within this percent count as matched. */
   "match.tolerance_pct": z.number().min(0).max(100),
+  /** Physical stock audit: a count off the book by more than this percent is flagged for approval with a reason. */
+  "stock_audit.tolerance_pct": z.number().min(0).max(100),
+  /** A tool costing at least this much per piece is capitalised (Tools & Equipment); cheaper tools are charged to the project. Machinery is always capitalised. */
+  "assets.capitalisation_threshold_paise": z.number().int().min(0),
+  /** Every asset is due a physical check-in at site this many days after the last one. */
+  "assets.verification_interval_days": z.number().int().min(1).max(730),
+  /** Default defect liability period offered on a handover, in months. */
+  "dlp.default_months": z.number().int().min(0).max(120),
+  /** Days a client defect ticket may stay open before it is overdue (its default due date). */
+  "dlp.ticket_sla_days": z.number().int().min(1).max(365),
+  /** Warranties ending within this many days are listed as expiring. */
+  "warranty.alert_days": z.number().int().min(1).max(365),
 } as const satisfies Record<string, z.ZodTypeAny>;
