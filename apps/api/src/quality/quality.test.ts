@@ -268,10 +268,13 @@ describe('warranties', () => {
     expect(expiring.rows.map((r: { id: string }) => r.id)).toEqual([lift.id]);
     // Supervisors read their sites' register.
     expect(ok(await call(w.app, w.supervisor, 'GET', '/api/warranties')).rows).toHaveLength(2);
-    // The handover lists the unit's warranties and the project-wide ones.
+    // A warranty that ran out before the handover date is not passed on to the buyer.
+    ok(await call(w.app, w.manager, 'POST', '/api/warranties', { projectId: w.projectId, item: 'Site DG set', category: 'other', vendorName: 'Kirloskar dealer', startDate: '2024-01-01', periodMonths: 12 }), 201);
+    // The handover lists the unit's warranties and the project-wide ones still running.
     const h = ok(await call(w.app, w.manager, 'GET', `/api/handovers?projectId=${w.projectId}`));
     const detail = ok(await call(w.app, w.manager, 'GET', `/api/handovers/${h[0].id}`));
     expect(detail.warranties).toHaveLength(2);
+    expect(detail.warranties.map((x: { item: string }) => x.item)).not.toContain('Site DG set');
     const retired = ok(await call(w.app, w.manager, 'PATCH', `/api/warranties/${pump.id}`, { active: false }));
     expect(retired.state).toBe('retired');
   });

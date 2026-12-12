@@ -31,11 +31,11 @@ export function AuditsPage() {
         </Link>
       ),
     },
-    { header: 'Site', cell: (a) => <span className="font-medium text-slate-700">{a.projectCode}</span> },
+    { header: 'Site', cell: (a) => <span className="font-medium whitespace-nowrap text-slate-700">{a.projectCode}</span> },
     { header: 'Counted', numeric: true, cell: (a) => <span className="tabular-nums">{a.countedCount} of {a.lineCount}</span> },
     {
       header: 'Beyond tolerance',
-      cell: (a) => (a.status === 'draft' ? <span className="text-slate-300">—</span> : a.flaggedCount > 0 ? <Badge tone="red">{a.flaggedCount} items</Badge> : <Badge tone="green">None</Badge>),
+      cell: (a) => (a.status === 'draft' ? <span className="text-slate-300">—</span> : a.flaggedCount > 0 ? <Badge tone="red">{a.flaggedCount} {a.flaggedCount === 1 ? 'item' : 'items'}</Badge> : <Badge tone="green">None</Badge>),
     },
     ...(office
       ? [

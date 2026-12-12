@@ -234,10 +234,12 @@ export interface RetentionGate {
   openTickets: Array<{ id: string; docNo: string; unit: string; description: string; status: string; dueDate: string; contractorName: string | null }>;
 }
 
-/** "in 12 days", "today", "3 days ago". */
+/** "in 12 days", "today", "3 days ago"; past 90 days in months ("in 11 months"), past two years in years ("in 4.9 years"). */
 export function daysWord(n: number): string {
   if (n === 0) return 'today';
   if (n === 1) return 'tomorrow';
   if (n === -1) return 'yesterday';
-  return n > 0 ? `in ${n} days` : `${-n} days ago`;
+  const d = Math.abs(n);
+  const span = d <= 90 ? `${d} days` : d < 730 ? `${Math.round(d / 30.44)} months` : `${(d / 365.25).toFixed(1).replace(/\.0$/, '')} years`;
+  return n > 0 ? `in ${span}` : `${span} ago`;
 }

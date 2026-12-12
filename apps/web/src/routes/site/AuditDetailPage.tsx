@@ -234,6 +234,8 @@ function AuditView({ a }: { a: AuditDetail }) {
   const { buttons, feedback } = useWorkflowActions({
     docType: 'stock_audit',
     doc: a,
+    // A count whose book moved after submission can only go back for a recount.
+    only: (a.bookChangedCount ?? 0) > 0 ? ['reject', 'discard'] : undefined,
     labels: { approve: 'Approve and adjust stock', reject: 'Send back for recount' },
     dialogs: {
       approve:
@@ -253,13 +255,32 @@ function AuditView({ a }: { a: AuditDetail }) {
     {
       header: 'Item',
       cell: (l) => (
-        <div className="min-w-40">
-          <p className="font-medium text-slate-900">{l.itemName}</p>
+        <div className="min-w-48">
+          <p className="font-medium text-slate-900">
+            {l.itemName}
+            {l.flagged && (
+              <Badge tone="red" size="sm" className="ml-2 align-middle">
+                Beyond tolerance
+              </Badge>
+            )}
+          </p>
           {l.remark && <p className="mt-0.5 text-label text-slate-500">{l.remark}</p>}
         </div>
       ),
     },
-    { header: 'Book', numeric: true, cell: (l) => qtyUnit(l.bookQty, l.uom) },
+    {
+      header: 'Book',
+      numeric: true,
+      cell: (l) =>
+        l.bookNowQty ? (
+          <div className="whitespace-nowrap">
+            <span className="text-slate-400 line-through">{qtyUnit(l.bookQty, l.uom)}</span>
+            <span className="block text-label font-semibold text-amber-800">now {qtyUnit(l.bookNowQty, l.uom)}</span>
+          </div>
+        ) : (
+          qtyUnit(l.bookQty, l.uom)
+        ),
+    },
     { header: 'Counted', numeric: true, cell: (l) => (l.countedQty === null ? '—' : <span className="font-semibold text-slate-900">{qtyUnit(l.countedQty, l.uom)}</span>) },
     {
       header: 'Difference',
@@ -274,15 +295,19 @@ function AuditView({ a }: { a: AuditDetail }) {
           </span>
         ),
     },
-    ...(money ? [{ header: 'Value', numeric: true, cell: (l: AuditLine) => (l.varianceValuePaise ? <span className={l.varianceValuePaise < 0 ? 'text-red-700' : 'text-emerald-700'}>{formatINR(l.varianceValuePaise)}</span> : <span className="text-slate-400">—</span>) }] : []),
-    { header: '', cell: (l) => (l.flagged ? <Badge tone="red" size="sm">Beyond tolerance</Badge> : null) },
+    ...(money ? [{ header: 'Value', numeric: true, cell: (l: AuditLine) => (l.varianceValuePaise ? <span className={cn('whitespace-nowrap', l.varianceValuePaise < 0 ? 'text-red-700' : 'text-emerald-700')}>{l.varianceValuePaise < 0 ? '−' : '+'}{formatINR(Math.abs(l.varianceValuePaise))}</span> : <span className="text-slate-400">—</span>) }] : []),
   ];
 
   return (
     <div>
       <Header a={a} actions={buttons} />
       {feedback && <div className="-mt-2 mb-5">{feedback}</div>}
-      {a.status === 'submitted' && flaggedCount > 0 && (
+      {a.status === 'submitted' && (a.bookChangedCount ?? 0) > 0 && (
+        <Callout tone="warning" icon={TriangleAlert} className="mb-5" title={`The book moved for ${a.bookChangedCount} ${a.bookChangedCount === 1 ? 'item' : 'items'} after this count was submitted`}>
+          Stock dated on or before {formatDate(a.auditDate)} was entered later, so these differences are out of date. Send it back for a recount; it cannot be approved as it stands.
+        </Callout>
+      )}
+      {a.status === 'submitted' && flaggedCount > 0 && !(a.bookChangedCount ?? 0) && (
         <Callout tone="warning" icon={TriangleAlert} className="mb-5" title={`${flaggedCount} ${flaggedCount === 1 ? 'count is' : 'counts are'} beyond the ${a.tolerancePct}% tolerance`}>
           Check the remarks, or send it back for a recount. Approving needs your reason.
         </Callout>

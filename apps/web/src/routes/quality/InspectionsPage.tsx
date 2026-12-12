@@ -60,7 +60,7 @@ export function InspectionsPage() {
         </span>
       ),
     },
-    { header: 'Site', hideOnSmall: true, cell: (r) => <span className="text-slate-700">{r.projectCode}</span> },
+    { header: 'Site', hideOnSmall: true, cell: (r) => <span className="whitespace-nowrap text-slate-700">{r.projectCode}</span> },
     { header: 'Milestone', hideOnSmall: true, cell: (r) => (r.milestone ? <span className="text-slate-700">{r.milestone}</span> : <span className="text-slate-300">—</span>) },
     {
       header: 'Checks',

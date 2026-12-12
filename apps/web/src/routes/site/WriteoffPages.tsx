@@ -55,7 +55,7 @@ export function WriteoffsPage() {
         </span>
       ),
     },
-    { header: 'Site', hideOnSmall: true, cell: (w) => <span className="text-slate-700">{w.projectCode}</span> },
+    { header: 'Site', hideOnSmall: true, cell: (w) => <span className="whitespace-nowrap text-slate-700">{w.projectCode}</span> },
     { header: 'Pieces', numeric: true, cell: (w) => w.qty },
     { header: 'Reason', cell: (w) => <span className="text-slate-700">{WRITEOFF_REASON_LABEL[w.reason]}</span> },
     ...(office ? [{ header: 'Book value', numeric: true, cell: (w: WriteoffRow) => (w.valuePaise != null ? <Money paise={w.valuePaise} className="font-medium" /> : <span className="text-slate-300">—</span>) }] : []),

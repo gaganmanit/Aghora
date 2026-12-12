@@ -205,6 +205,37 @@ describe('physical stock audit', () => {
     ]);
     expect(await balance(w.projectId, cement)).toEqual({ qty: 92, valuePaise: 36_800_00 });
   });
+
+  it('will not approve against a book that moved after submission: the count goes back to be checked', async () => {
+    const sand = await newItem({ code: 'SAND', name: 'River sand', category: 'material', uom: 'cft', gstBps: 500 });
+    await receive(w.projectId, sand, '100', 55_00, '2026-12-02');
+    const a = ok(await call(w.app, w.supervisor, 'POST', '/api/stock-audits', { projectId: w.projectId, auditDate: '2026-12-09' }), 201);
+    ok(
+      await call(w.app, w.supervisor, 'PATCH', `/api/stock-audits/${a.id}`, {
+        lines: a.lines.map((l: { itemId: string; bookQty: string }) => ({ itemId: l.itemId, countedQty: l.itemId === sand ? String(Number(l.bookQty) - 1) : l.bookQty })),
+      }),
+    );
+    const sub = ok(await call(w.app, w.supervisor, 'POST', `/api/stock-audits/${a.id}/submit`, {}));
+    const sandBook = Number(sub.lines.find((l: { itemId: string }) => l.itemId === sand).bookQty);
+    expect(sub.bookChangedCount).toBe(0);
+    // Five cft received on the 5th are entered only now, after the count went for approval.
+    await receive(w.projectId, sand, '5', 55_00, '2026-12-05');
+    const seen = ok(await call(w.app, w.manager, 'GET', `/api/stock-audits/${a.id}`));
+    expect(seen.bookChangedCount).toBe(1);
+    expect(seen.lines.find((l: { itemId: string }) => l.itemId === sand)).toMatchObject({ bookQty: `${sandBook}.000`, bookNowQty: `${sandBook + 5}.000` });
+    const refused = await call(w.app, w.manager, 'POST', `/api/stock-audits/${a.id}/approve`, { comment: 'ok' });
+    expect(refused.statusCode).toBe(409);
+    expect(code(refused)).toBe('BOOK_CHANGED');
+    // Nothing was posted; it is still awaiting approval.
+    expect(ok(await call(w.app, w.manager, 'GET', `/api/stock-audits/${a.id}`)).status).toBe('submitted');
+    expect(await w.db.select().from(stockMovements).where(eq(stockMovements.sourceId, a.id))).toHaveLength(0);
+    // Sent back and resubmitted, the sheet carries the new book and can be approved.
+    ok(await call(w.app, w.manager, 'POST', `/api/stock-audits/${a.id}/reject`, { comment: 'Sand received on the 5th was entered late; recount' }));
+    const again = ok(await call(w.app, w.supervisor, 'POST', `/api/stock-audits/${a.id}/submit`, {}));
+    expect(again.lines.find((l: { itemId: string }) => l.itemId === sand).bookQty).toBe(`${sandBook + 5}.000`);
+    expect(again.bookChangedCount).toBe(0);
+    expect(ok(await call(w.app, w.manager, 'POST', `/api/stock-audits/${a.id}/approve`, { comment: 'Six cft short; heap re-measured' })).status).toBe('posted');
+  });
 });
 
 describe('inter-site transfer', () => {

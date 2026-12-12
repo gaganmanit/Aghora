@@ -49,7 +49,7 @@ export function HandoversPage() {
         </Link>
       ),
     },
-    { header: 'Site', cell: (h) => <span className="text-slate-700">{h.projectCode}</span> },
+    { header: 'Site', cell: (h) => <span className="whitespace-nowrap text-slate-700">{h.projectCode}</span> },
     { header: 'To', cell: (h) => <span className="text-slate-700">{h.receivedBy}</span> },
     { header: 'Certificate', hideOnSmall: true, cell: (h) => (h.docNo ? <span className="font-medium text-slate-800 tabular-nums">{h.docNo}</span> : <span className="text-slate-300">—</span>) },
     {
@@ -565,7 +565,7 @@ export function HandoverCertificatePage({ id }: { id: string }) {
                     <td className={cell}>{w.item}</td>
                     <td className={cell}>{w.vendorName}</td>
                     <td className={cell}>{w.reference ?? ''}</td>
-                    <td className={`${cell} text-right tabular-nums`}>{formatDate(w.endsOn)}</td>
+                    <td className={`${cell} text-right whitespace-nowrap tabular-nums`}>{formatDate(w.endsOn)}</td>
                   </tr>
                 ))}
               </tbody>

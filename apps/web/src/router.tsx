@@ -1,3 +1,4 @@
+import { can, type Permission } from '@aghora/shared';
 import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, createRoute, createRouter, Outlet, redirect, type RouterHistory } from '@tanstack/react-router';
 import { getTokens } from './api';
@@ -128,6 +129,16 @@ function guardSection(sectionPath: string) {
   return ({ context }: { context: { queryClient: QueryClient } }) => {
     const me = context.queryClient.getQueryData(meQuery.queryKey);
     if (me && !item.allowed(me.role)) throw redirect({ to: '/' });
+  };
+}
+
+/** A create page inside a section: a role without the permission is sent back to the section's list. */
+function guardCreate(sectionPath: string, permission: Permission, back: string = sectionPath) {
+  const section = guardSection(sectionPath);
+  return ({ context }: { context: { queryClient: QueryClient } }) => {
+    section({ context });
+    const me = context.queryClient.getQueryData(meQuery.queryKey);
+    if (me && !can(me.role, permission)) throw redirect({ to: back });
   };
 }
 
@@ -327,7 +338,7 @@ const guardStockOffice = ({ context }: { context: { queryClient: QueryClient } }
 const stock = guardSection('/stock-control');
 const assets = guardSection('/assets');
 
-const newWastageRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/wastage/new', beforeLoad: stock, component: NewWastagePage });
+const newWastageRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/wastage/new', beforeLoad: guardCreate('/stock-control', 'wastage.log'), component: NewWastagePage });
 const wastageDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/stock-control/wastage/$id',
@@ -357,7 +368,7 @@ const auditDetailRoute = createRoute({
   },
 });
 const transfersRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/transfers', beforeLoad: stock, component: TransfersPage });
-const newTransferRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/transfers/new', beforeLoad: stock, component: NewTransferPage });
+const newTransferRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/transfers/new', beforeLoad: guardCreate('/stock-control', 'stock.transfer', '/stock-control/transfers'), component: NewTransferPage });
 const transferDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/stock-control/transfers/$id',
@@ -370,7 +381,7 @@ const transferDetailRoute = createRoute({
 const recoveriesRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/recoveries', beforeLoad: guardStockOffice, component: RecoveriesPage });
 const reconciliationRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock-control/reconciliation', beforeLoad: stock, component: ReconciliationPage });
 
-const newAssetRoute = createRoute({ getParentRoute: () => appRoute, path: '/assets/new', beforeLoad: assets, component: NewAssetPage });
+const newAssetRoute = createRoute({ getParentRoute: () => appRoute, path: '/assets/new', beforeLoad: guardCreate('/assets', 'assets.manage'), component: NewAssetPage });
 const assetDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/assets/$id',
@@ -407,7 +418,7 @@ const inspectionDetailRoute = createRoute({
   },
 });
 const checklistsRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists', beforeLoad: quality, component: ChecklistsPage });
-const newChecklistRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists/new', beforeLoad: quality, component: NewChecklistPage });
+const newChecklistRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists/new', beforeLoad: guardCreate('/quality', 'quality.manage', '/quality/checklists'), component: NewChecklistPage });
 const checklistDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/quality/checklists/$id',
@@ -417,7 +428,7 @@ const checklistDetailRoute = createRoute({
     return <ChecklistDetailPage key={id} id={id} />;
   },
 });
-const newSnagRoute = createRoute({ getParentRoute: () => appRoute, path: '/snags/new', beforeLoad: snagsGuard, component: NewSnagPage });
+const newSnagRoute = createRoute({ getParentRoute: () => appRoute, path: '/snags/new', beforeLoad: guardCreate('/snags', 'snags.manage'), component: NewSnagPage });
 const snagDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/snags/$id',
@@ -436,7 +447,7 @@ const fixRoute = createRoute({
     return <FixRedirectPage key={id} id={id} />;
   },
 });
-const newHandoverRoute = createRoute({ getParentRoute: () => appRoute, path: '/handover/new', beforeLoad: handover, component: NewHandoverPage });
+const newHandoverRoute = createRoute({ getParentRoute: () => appRoute, path: '/handover/new', beforeLoad: guardCreate('/handover', 'handover.manage'), component: NewHandoverPage });
 const handoverDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/handover/$id',

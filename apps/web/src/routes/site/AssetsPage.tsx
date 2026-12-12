@@ -69,7 +69,7 @@ export function AssetsPage() {
         </div>
       ),
     },
-    { header: 'Site', cell: (a) => <span className="font-medium text-slate-700">{a.projectCode}</span> },
+    { header: 'Site', cell: (a) => <span className="font-medium whitespace-nowrap text-slate-700">{a.projectCode}</span> },
     { header: 'With', cell: (a) => <span className="text-slate-700">{a.custodianName}</span> },
     {
       header: 'Last seen',

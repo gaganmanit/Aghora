@@ -128,6 +128,31 @@ describe('Stock count sheet', () => {
       { itemId: a.lines[1]!.itemId, countedQty: '1000', remark: null },
     ]);
   });
+
+  it('offers only a recount when the book moved after the count was submitted', async () => {
+    const base = audit();
+    const a = audit({
+      status: 'submitted',
+      docNo: 'SAU/26-27/00002',
+      counted: 2,
+      createdBy: 'someone-else',
+      createdByRole: 'supervisor',
+      bookChangedCount: 1,
+      lines: [
+        { ...base.lines[0]!, countedQty: '95.000', varianceQty: '-5.000', variancePct: -5, flagged: true, bookNowQty: '130.000' },
+        { ...base.lines[1]!, countedQty: '1000.000', varianceQty: '0.000', variancePct: 0 },
+      ],
+    });
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('manager', 'mgr'))),
+      http.get(`/api/stock-audits/${a.id}`, () => HttpResponse.json(a)),
+    );
+    renderApp(`/stock-control/audits/${a.id}`);
+    expect(await screen.findByText('The book moved for 1 item after this count was submitted')).toBeTruthy();
+    expect(screen.getByText('now 130 bag')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send back for recount' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Approve and adjust stock' })).toBeNull();
+  });
 });
 
 function asset(over: Partial<AssetDetail> = {}): AssetDetail {

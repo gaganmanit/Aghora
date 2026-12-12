@@ -23,6 +23,13 @@ export interface QualityGate {
  * milestone (or, with no milestone, of the project) that is submitted or signed off and not yet
  * resolved by a passing re-inspection blocks it.
  */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "2026-11-15" → "15 Nov 2026", as the screens show dates. */
+const dayMonthYear = (iso: string) => {
+  const [y, m, d] = iso.split('-');
+  return `${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`;
+};
+
 export async function qualityGate(db: DbOrTx, projectId: string, milestone?: string | null): Promise<QualityGate> {
   const key = milestone ? normalizeMilestone(milestone) : null;
   const rows = await db
@@ -60,7 +67,7 @@ export async function qualityGate(db: DbOrTx, projectId: string, milestone?: str
     milestone: milestone ?? null,
     blocked: failures.length > 0,
     reasons: failures.map(
-      (f) => `${f.docNo ?? 'Inspection'} (${QA_STAGE_LABEL[f.stage]}, ${f.location}) failed on ${f.inspectionDate}${f.status === 'submitted' ? ', awaiting sign-off' : ''}: ${f.failedChecks.length} ${f.failedChecks.length === 1 ? 'check' : 'checks'} need rework and a passing re-inspection`,
+      (f) => `${f.docNo ?? 'Inspection'} (${QA_STAGE_LABEL[f.stage]}, ${f.location}) failed on ${dayMonthYear(f.inspectionDate)}${f.status === 'submitted' ? ', awaiting sign-off' : ''}: ${f.failedChecks.length} ${f.failedChecks.length === 1 ? 'check' : 'checks'} need rework and a passing re-inspection`,
     ),
     failures,
   };

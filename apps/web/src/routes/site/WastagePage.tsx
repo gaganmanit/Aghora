@@ -46,7 +46,7 @@ export function WastagePage() {
     },
     { header: 'Qty', numeric: true, cell: (w) => <span className="whitespace-nowrap">{qtyUnit(w.qty, w.uom)}</span> },
     { header: 'Reason', cell: (w) => <span className="whitespace-nowrap text-slate-700">{WASTAGE_REASON_LABEL[w.reason]}</span> },
-    { header: 'Site', hideOnSmall: true, cell: (w) => <span className="font-medium text-slate-700">{w.projectCode}</span> },
+    { header: 'Site', hideOnSmall: true, cell: (w) => <span className="font-medium whitespace-nowrap text-slate-700">{w.projectCode}</span> },
     { header: 'Contractor', hideOnSmall: true, cell: (w) => (w.contractorName ? <span className="text-slate-700">{w.contractorName}</span> : <span className="text-slate-300">—</span>) },
     ...(office
       ? [

@@ -12,18 +12,40 @@ import { useSites } from './parts';
 import { StockControlTabs } from './StockControlTabs';
 import type { ReconBucket, Reconciliation, ReconRow } from './types';
 
-const COLS: Array<{ key: Exclude<ReconBucket, 'opening' | 'closing'>; header: string; sign: '+' | '−' | '±' }> = [
-  { key: 'receipts', header: 'Received', sign: '+' },
-  { key: 'issues', header: 'Issued to work', sign: '−' },
-  { key: 'toAssets', header: 'To assets', sign: '−' },
-  { key: 'wastage', header: 'Wasted', sign: '−' },
-  { key: 'transfersIn', header: 'Transfer in', sign: '+' },
-  { key: 'transfersOut', header: 'Transfer out', sign: '−' },
-  { key: 'adjustments', header: 'Audit adj.', sign: '±' },
+type Col = { key: string; header: string; sign: '+' | '−' | '±'; qty: (r: ReconRow) => number; paise: (r: ReconRow) => number | undefined; total: (t: NonNullable<Reconciliation['totals']>) => number };
+const bucket = (k: Exclude<ReconBucket, 'opening' | 'closing'>, header: string, sign: Col['sign']): Col => ({
+  key: k,
+  header,
+  sign,
+  qty: (r) => Number(r[`${k}Qty`]),
+  paise: (r) => r[`${k}Paise`],
+  total: (t) => t[`${k}Paise`],
+});
+/** The movements between opening and closing; transfers in and out are netted into one signed column. */
+const COLS: Col[] = [
+  bucket('receipts', 'Received', '+'),
+  bucket('issues', 'Issued', '−'),
+  bucket('toAssets', 'To assets', '−'),
+  bucket('wastage', 'Wasted', '−'),
+  {
+    key: 'transfers',
+    header: 'Transfers',
+    sign: '±',
+    qty: (r) => Number(r.transfersInQty) - Number(r.transfersOutQty),
+    paise: (r) => (r.transfersInPaise === undefined ? undefined : r.transfersInPaise - (r.transfersOutPaise ?? 0)),
+    total: (t) => t.transfersInPaise - t.transfersOutPaise,
+  },
+  bucket('adjustments', 'Audit adj.', '±'),
 ];
 
 const n = (q: string) => Number(q);
-const fmt = (q: string) => (n(q) === 0 ? '—' : n(q).toLocaleString('en-IN', { maximumFractionDigits: 3 }));
+const fmt = (q: string | number, signed = false) => {
+  const v = Number(q);
+  if (v === 0) return '—';
+  const s = Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+  return signed ? `${v < 0 ? '−' : '+'}${s}` : v < 0 ? `−${s}` : s;
+};
+const money = (p: number, signed = false) => (signed && p !== 0 ? `${p < 0 ? '−' : '+'}${formatINR(Math.abs(p))}` : p < 0 ? `−${formatINR(-p)}` : formatINR(p));
 
 /**
  * Per site and item: opening + received − issued − into assets − wasted + transfers in −
@@ -43,31 +65,27 @@ export function ReconciliationPage() {
   const rows = (report.data?.rows ?? []).filter((r) => matches(q, r.itemName, r.itemCode, r.projectCode));
   const totals = report.data?.totals;
 
-  const qtyCell = (k: ReconBucket, strong?: boolean) => (r: ReconRow) => {
-    const qty = r[`${k}Qty`];
-    const v = r[`${k}Paise`];
-    return (
-      <div className="whitespace-nowrap">
-        <span className={cn(strong ? 'font-semibold text-slate-900' : n(qty) === 0 ? 'text-slate-300' : 'text-slate-700')}>{fmt(qty)}</span>
-        {office && v !== undefined && v !== 0 && <span className="block text-label text-slate-500">{formatINR(v)}</span>}
-      </div>
-    );
-  };
+  const figure = (qty: number, v: number | undefined, opts: { strong?: boolean; signed?: boolean } = {}) => (
+    <div className="whitespace-nowrap">
+      <span className={cn('tabular-nums', opts.strong ? 'font-semibold text-slate-900' : qty === 0 ? 'text-slate-300' : opts.signed && qty < 0 ? 'text-red-700' : 'text-slate-700')}>{fmt(qty, opts.signed)}</span>
+      {office && v !== undefined && v !== 0 && <span className="block text-label text-slate-500 tabular-nums">{money(v, opts.signed)}</span>}
+    </div>
+  );
   const columns: Column<ReconRow>[] = [
     {
       header: 'Item',
       cell: (r) => (
-        <div className="min-w-40">
+        <div className="min-w-44">
           <p className="font-medium text-slate-900">{r.itemName}</p>
           <p className="text-label text-slate-500">
-            {r.projectCode} · {r.uom}
+            <span className="whitespace-nowrap">{r.projectCode}</span> · {r.uom}
           </p>
         </div>
       ),
     },
-    { header: 'Opening', numeric: true, cell: qtyCell('opening') },
-    ...COLS.map((c) => ({ header: `${c.sign} ${c.header}`, numeric: true, cell: qtyCell(c.key) })),
-    { header: '= Closing', numeric: true, cell: qtyCell('closing', true) },
+    { header: 'Opening', numeric: true, cell: (r) => figure(n(r.openingQty), r.openingPaise) },
+    ...COLS.map((c) => ({ header: `${c.sign} ${c.header}`, numeric: true, cell: (r: ReconRow) => figure(c.qty(r), c.paise(r), { signed: c.sign === '±' }) })),
+    { header: '= Closing', numeric: true, cell: (r) => figure(n(r.closingQty), r.closingPaise, { strong: true }) },
   ];
 
   return (
@@ -114,13 +132,13 @@ export function ReconciliationPage() {
           office && totals ? (
             <tr>
               <FootCell>Value</FootCell>
-              <FootCell numeric>{formatINR(totals.openingPaise)}</FootCell>
+              <FootCell numeric>{money(totals.openingPaise)}</FootCell>
               {COLS.map((c) => (
                 <FootCell key={c.key} numeric>
-                  {formatINR(totals[`${c.key}Paise`])}
+                  {money(c.total(totals), c.sign === '±')}
                 </FootCell>
               ))}
-              <FootCell numeric>{formatINR(totals.closingPaise)}</FootCell>
+              <FootCell numeric>{money(totals.closingPaise)}</FootCell>
             </tr>
           ) : undefined
         }
@@ -140,10 +158,14 @@ export function ReconciliationPage() {
               </div>
             </div>
             <dl className="grid grid-cols-3 gap-x-3 gap-y-1 text-label">
-              {[{ key: 'opening' as const, header: 'Opening', sign: '' }, ...COLS].map((c) => (
+              <div className="flex justify-between gap-1">
+                <dt className="text-slate-500">Opening</dt>
+                <dd className="text-slate-800 tabular-nums">{fmt(r.openingQty)}</dd>
+              </div>
+              {COLS.map((c) => (
                 <div key={c.key} className="flex justify-between gap-1">
                   <dt className="text-slate-500">{c.header}</dt>
-                  <dd className="text-slate-800 tabular-nums">{fmt(r[`${c.key}Qty`])}</dd>
+                  <dd className="text-slate-800 tabular-nums">{fmt(c.qty(r), c.sign === '±')}</dd>
                 </div>
               ))}
             </dl>

@@ -38,7 +38,7 @@ export function ChecklistsPage() {
         </span>
       ),
     },
-    { header: 'Code', hideOnSmall: true, cell: (t) => <span className="font-mono text-xs text-slate-600">{t.code}</span> },
+    { header: 'Code', hideOnSmall: true, cell: (t) => <span className="font-mono text-xs whitespace-nowrap text-slate-600">{t.code}</span> },
     { header: 'Stage', cell: (t) => <span className="text-slate-700">{QA_STAGE_LABEL[t.stage]}</span> },
     { header: 'Checks', numeric: true, cell: (t) => t.itemCount },
     { header: 'Critical', numeric: true, hideOnSmall: true, cell: (t) => (t.criticalCount ? <span className="font-medium text-red-700">{t.criticalCount}</span> : <span className="text-slate-300">0</span>) },

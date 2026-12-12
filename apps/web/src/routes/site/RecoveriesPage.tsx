@@ -53,7 +53,7 @@ export function RecoveriesPage() {
         </div>
       ),
     },
-    { header: 'Site', hideOnSmall: true, cell: (r) => <span className="text-slate-700">{r.projectCode}</span> },
+    { header: 'Site', hideOnSmall: true, cell: (r) => <span className="whitespace-nowrap text-slate-700">{r.projectCode}</span> },
     { header: 'Amount', numeric: true, cell: (r) => <Money paise={r.amountPaise} className="font-semibold text-slate-900" /> },
     {
       header: 'Status',

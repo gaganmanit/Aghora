@@ -79,6 +79,8 @@ export interface AuditLine {
   category: string;
   uom: string;
   bookQty: string;
+  /** Submitted audits only: the book now, when stock dated on or before the count was entered after submission. */
+  bookNowQty?: string | null;
   countedQty: string | null;
   remark: string | null;
   flagged: boolean;
@@ -98,6 +100,8 @@ export interface AuditDetail extends DocCreator {
   note: string | null;
   tolerancePct: number;
   flaggedCount: number;
+  /** Lines whose book moved after submission (submitted audits). */
+  bookChangedCount?: number;
   shortagePaise?: number;
   excessPaise?: number;
   status: DocStatus;

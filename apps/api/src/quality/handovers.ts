@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   coverEndsOn,
@@ -89,7 +89,8 @@ export async function getHandover(db: DbOrTx, id: string) {
     .select({ id: warranties.id, item: warranties.item, category: warranties.category, vendorName: sql<string>`coalesce(${parties.name}, ${warranties.vendorName})`, startDate: warranties.startDate, endsOn: warranties.endsOn, reference: warranties.reference })
     .from(warranties)
     .leftJoin(parties, eq(parties.id, warranties.vendorId))
-    .where(and(eq(warranties.projectId, h.projectId), eq(warranties.active, true), sql`(${warranties.unit} is null or lower(regexp_replace(trim(${warranties.unit}), '\\s+', ' ', 'g')) = ${key})`))
+    // Only warranties still running on the handover date are passed on to the buyer.
+    .where(and(eq(warranties.projectId, h.projectId), eq(warranties.active, true), gte(warranties.endsOn, h.handoverDate), sql`(${warranties.unit} is null or lower(regexp_replace(trim(${warranties.unit}), '\\s+', ' ', 'g')) = ${key})`))
     .orderBy(asc(warranties.endsOn));
   const tickets = await db
     .select({ id: dlpTickets.id, docNo: dlpTickets.docNo, reportedOn: dlpTickets.reportedOn, description: dlpTickets.description, status: dlpTickets.status, dueDate: dlpTickets.dueDate })

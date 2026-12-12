@@ -107,15 +107,20 @@ export async function getAudit(db: DbOrTx, id: string) {
     .innerJoin(items, eq(items.id, stockAuditLines.itemId))
     .where(eq(stockAuditLines.auditId, id))
     .orderBy(asc(items.name));
+  // A submitted count was checked against the book at submission. Stock entered later but dated
+  // on or before the count date moves that book; the approver is shown the new figure.
+  const live = h.status === 'submitted' ? await bookByItemAsOf(db, h.projectId, h.auditDate) : null;
   const lines = [];
   for (const r of rows) {
     const book = qtyToMilli(r.bookQty);
+    const now = live ? (live.get(r.itemId) ?? 0n) : book;
     const counted = r.countedQty === null ? null : qtyToMilli(r.countedQty);
     const variance = counted === null ? null : counted - book;
     const rate = r.unitCostPaise ?? (variance ? await varianceRate(db, h.projectId, r.itemId) : 0);
     lines.push({
       ...r,
       bookQty: milliToQty(book),
+      bookNowQty: now === book ? null : milliToQty(now),
       countedQty: counted === null ? null : milliToQty(counted),
       varianceQty: variance === null ? null : milliToQty(variance),
       variancePct: variance === null || book === 0n ? null : Number((variance * 10000n) / (book < 0n ? -book : book)) / 100,
@@ -132,6 +137,7 @@ export async function getAudit(db: DbOrTx, id: string) {
     lines,
     counted: lines.filter((l) => l.countedQty !== null).length,
     flaggedCount: lines.filter((l) => l.flagged).length,
+    bookChangedCount: lines.filter((l) => l.bookNowQty !== null).length,
     shortagePaise: h.status === 'posted' ? h.shortagePaise : shortage,
     excessPaise: h.status === 'posted' ? h.excessPaise : excess,
     attachments: await attachmentsOf(db, DOC_TYPE, id),
@@ -285,6 +291,19 @@ registerDocType<AuditDoc>(DOC_TYPE, {
    */
   async post(tx, doc, actor) {
     const [a] = await tx.select().from(stockAudits).where(eq(stockAudits.id, doc.id));
+    // The approver saw the variances against the book as submitted. If stock dated on or before
+    // the count was entered since, approving would post different figures: send it back instead.
+    const submitted = await tx
+      .select({ itemId: stockAuditLines.itemId, bookQty: stockAuditLines.bookQty, name: items.name, uom: items.uom })
+      .from(stockAuditLines)
+      .innerJoin(items, eq(items.id, stockAuditLines.itemId))
+      .where(eq(stockAuditLines.auditId, doc.id));
+    const nowBook = await bookByItemAsOf(tx, a!.projectId, a!.auditDate);
+    const moved = submitted.filter((l) => (nowBook.get(l.itemId) ?? 0n) !== qtyToMilli(l.bookQty));
+    if (moved.length > 0) {
+      const what = moved.map((l) => `${l.name} ${Number(l.bookQty)} → ${Number(milliToQty(nowBook.get(l.itemId) ?? 0n))} ${l.uom}`).join(', ');
+      throw new DomainError('BOOK_CHANGED', 409, `Stock dated on or before the count was entered after it was submitted (${what}). Send it back so the count is checked against the new book.`);
+    }
     const { lines } = await refreshBook(tx, doc.id, a!.projectId, a!.auditDate, a!.tolerancePct ?? 0);
     const moves: Array<{ lineId: string; itemId: string; milli: bigint; value: number; rate: number }> = [];
     for (const l of lines) {

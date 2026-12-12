@@ -11,8 +11,10 @@ import {
   ClipboardList,
   FileText,
   HardHat,
+  ListChecks,
   LogOut,
   PackageCheck,
+  PackageX,
   Plus,
   ReceiptIndianRupee,
   ShoppingCart,
@@ -71,10 +73,34 @@ export function createItems(role: Role): MenuItem[] {
     if (items.length > 0) items.push({ type: 'separator' });
     items.push({ label: 'Mark attendance', description: "Today's labour at site", icon: HardHat, to: '/labour' });
   }
+  const site: MenuItem[] = [];
+  if (can(role, 'wastage.log')) site.push({ label: 'Wastage', description: 'Material lost at site, with a photo', icon: PackageX, to: '/stock-control/wastage/new' });
+  if (can(role, 'snags.manage')) site.push({ label: 'Snag', description: 'A defect to fix before handover', icon: ListChecks, to: '/snags/new' });
+  if (site.length > 0) {
+    if (items.length > 0 && !can(role, 'attendance.mark')) items.push({ type: 'separator' });
+    items.push(...site);
+  }
   return items;
 }
 
-const SEGMENT_LABEL: Record<string, string> = { new: 'New', 'wage-sheets': 'Wage sheets', balances: 'Balances', print: 'Print' };
+const SEGMENT_LABEL: Record<string, string> = {
+  new: 'New',
+  edit: 'Edit',
+  'wage-sheets': 'Wage sheets',
+  balances: 'Balances',
+  print: 'Print',
+  wastage: 'Wastage',
+  audits: 'Stock audits',
+  transfers: 'Transfers',
+  recoveries: 'Recoveries',
+  reconciliation: 'Reconciliation',
+  'write-offs': 'Write-offs',
+  checklists: 'Checklists',
+  fixes: 'Fix',
+  tickets: 'DLP tickets',
+  warranties: 'Warranties',
+  certificate: 'Certificate',
+};
 
 /** Breadcrumb trail for the top bar: section, then any sub-page. */
 function useCrumbs(): { label: string; to?: string }[] {
