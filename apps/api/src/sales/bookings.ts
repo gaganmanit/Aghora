@@ -45,6 +45,7 @@ import { createVoucher } from '../vouchers/service.js';
 import { accrueCommission, assertCashBank, cancelCommission, makeEligible, syncCommissionPayments } from './commissions.js';
 import { actorAndAudit, addDays, areaOut, notFound, officeOnly, type AuditInfo } from './common.js';
 import { logActivity } from './leads.js';
+import { assertNegotiatedBooking } from './agreements.js';
 import { assertDevelopment, unitPrice } from './units.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -365,7 +366,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       if (lead.stage === 'lost') throw new DomainError('LEAD_CLOSED', 409, 'The lead is lost; reopen it first');
       const [q] = await tx.select().from(quotations).where(eq(quotations.id, body.quotationId)).for('update');
       if (!q || q.leadId !== leadId) throw new DomainError('UNKNOWN_REFERENCE', 422, 'The quotation is not this lead’s');
-      if (q.outcome !== 'accepted' || q.acceptedTier !== body.tier) {
+      if (q.status !== 'posted' || q.outcome !== 'accepted' || q.acceptedTier !== body.tier) {
         throw new DomainError('QUOTE_NOT_ACCEPTED', 422, `Record the client's acceptance of the ${TIER_LABEL[body.tier]} tier on the quotation first`);
       }
       const [already] = await tx.select({ bookingNo: bookings.bookingNo }).from(bookings).where(and(eq(bookings.quotationId, q.id), ne(bookings.stage, 'cancelled')));
@@ -374,7 +375,8 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       await assertPartner(tx, partnerId);
       const [tier] = await tx.select().from(quotationTiers).where(and(eq(quotationTiers.quotationId, q.id), eq(quotationTiers.tier, body.tier)));
       const stages = await tx.select({ name: quotationStages.name, bps: quotationStages.bps }).from(quotationStages).where(eq(quotationStages.quotationId, q.id)).orderBy(asc(quotationStages.lineNo));
-      const agreementValuePaise = body.agreementValuePaise ?? tier!.taxablePaise;
+      const negotiatedValue = await assertNegotiatedBooking(tx, q.id, body);
+      const agreementValuePaise = negotiatedValue ?? body.agreementValuePaise ?? tier!.taxablePaise;
       // Signing the contract now is the approvers' step, at the accepted tier's value unless the owner agrees otherwise.
       if (body.agreementDate) {
         await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier, unitId: null, agreementValuePaise, gstBps: q.gstBps }, actor);

@@ -1,0 +1,159 @@
+import { createHash } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { agreementAmounts, agreementSaveSchema, type AgreementDraft, type AgreementState, type QuoteTier } from '@aghora/shared';
+import { writeAudit } from '../audit/audit.js';
+import { requirePermission } from '../auth/guard.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { users } from '../db/schema/identity.js';
+import { bookings, constructionAgreements, quotations } from '../db/schema/sales.js';
+import { DomainError } from '../errors.js';
+import { actorAndAudit, notFound, officeOnly } from './common.js';
+import { getQuotation, type QuotationDetail } from './quotations.js';
+
+const idParams = z.object({ id: z.string().uuid() });
+const revisionQuery = z.object({ revision: z.coerce.number().int().positive().optional() }).strict();
+
+/** The commercial document preserved with each saved negotiation, without internal notes. */
+export function agreementQuoteSnapshot(q: QuotationDetail) {
+  return {
+    id: q.id, leadId: q.leadId, docNo: q.docNo, version: q.version,
+    quoteDate: q.quoteDate, validUntil: q.validUntil,
+    plotAreaSqft: q.plotAreaSqft, plotDimensions: q.plotDimensions, facing: q.facing,
+    siteLocation: q.siteLocation, builtUpSqft: q.builtUpSqft, gstBps: q.gstBps,
+    discountBps: q.discountBps, terms: q.terms,
+    lead: { id: q.lead.id, name: q.lead.name, phone: q.lead.phone, email: q.lead.email, location: q.lead.location },
+    floors: q.floors, tiers: q.tiers, extras: q.extras, stages: q.stages,
+  };
+}
+
+export function agreementBasis(q: QuotationDetail): string {
+  // Numbering and approval leave the quoted price and scope unchanged.
+  const { docNo: _number, ...commercial } = agreementQuoteSnapshot(q);
+  return createHash('sha256').update(JSON.stringify(commercial)).digest('hex');
+}
+
+async function recordedBooking(db: DbOrTx, id: string) {
+  const [row] = await db.select({ id: bookings.id }).from(bookings)
+    .where(eq(bookings.quotationId, id)).limit(1);
+  return row;
+}
+
+export async function latestAgreement(db: DbOrTx, quotationId: string) {
+  const [row] = await db.select().from(constructionAgreements)
+    .where(eq(constructionAgreements.quotationId, quotationId))
+    .orderBy(desc(constructionAgreements.revision)).limit(1);
+  return row;
+}
+
+function closed(q: QuotationDetail): boolean {
+  return q.status === 'cancelled' || q.outcome === 'declined' || q.superseded || q.lead.stage === 'lost';
+}
+
+/** Returned historical revisions always contain the quotation snapshot used when they were saved. */
+export async function getAgreement(db: DbOrTx, quotationId: string, revision?: number): Promise<AgreementState & { quoteSnapshot: unknown }> {
+  const q = await getQuotation(db, quotationId);
+  const basis = agreementBasis(q);
+  const rows = await db.select({
+    revision: constructionAgreements.revision, savedAt: constructionAgreements.createdAt,
+    savedBy: users.name, taxablePaise: constructionAgreements.taxablePaise,
+    tier: sql<QuoteTier>`${constructionAgreements.draft}->>'tier'`,
+  }).from(constructionAgreements)
+    .leftJoin(users, eq(users.id, constructionAgreements.createdBy))
+    .where(eq(constructionAgreements.quotationId, quotationId))
+    .orderBy(desc(constructionAgreements.revision)).limit(50);
+  const [saved] = await db.select({ agreement: constructionAgreements, savedBy: users.name })
+    .from(constructionAgreements).leftJoin(users, eq(users.id, constructionAgreements.createdBy))
+    .where(and(eq(constructionAgreements.quotationId, quotationId), revision === undefined ? undefined : eq(constructionAgreements.revision, revision)))
+    .orderBy(desc(constructionAgreements.revision)).limit(1);
+  if (revision !== undefined && !saved) throw notFound('Agreement revision');
+  const a = saved?.agreement;
+  return {
+    basis, editable: revision === undefined && !closed(q) && !(await recordedBooking(db, quotationId)),
+    stale: !!a && (a.basis !== basis || (!!q.acceptedTier && a.draft.tier !== q.acceptedTier)),
+    revision: a?.revision ?? 0, draft: a?.draft ?? null,
+    savedAt: a?.createdAt.toISOString() ?? null, savedBy: saved?.savedBy ?? null,
+    history: rows.map(r => ({ revision: r.revision, savedAt: r.savedAt.toISOString(), savedBy: r.savedBy, taxablePaise: r.taxablePaise, tier: r.tier })),
+    quoteSnapshot: a?.quoteSnapshot ?? agreementQuoteSnapshot(q),
+    currentQuote: { ...agreementQuoteSnapshot(q), status: q.status, outcome: q.outcome, acceptedTier: q.acceptedTier, superseded: q.superseded, booking: q.booking },
+  };
+}
+
+export function negotiatedAmounts(q: QuotationDetail, draft: AgreementDraft) {
+  const tier = q.tiers.find(t => t.tier === draft.tier);
+  if (!tier) throw new DomainError('AGREEMENT_TIER', 422, 'Choose a quoted package');
+  try {
+    return agreementAmounts(tier.taxablePaise, q.gstBps, draft.items);
+  } catch (error) {
+    if (error instanceof RangeError) throw new DomainError('AGREEMENT_VALUE', 422, error.message);
+    throw error;
+  }
+}
+
+/** Called under the quotation lock so a booking cannot bypass the saved negotiation. */
+export async function assertNegotiatedBooking(tx: Tx, quotationId: string, input: {
+  tier: string; agreementRevision?: number; agreementValuePaise?: number | null;
+}): Promise<number | undefined> {
+  const saved = await latestAgreement(tx, quotationId);
+  if (!saved) {
+    if (input.agreementRevision !== undefined) throw new DomainError('AGREEMENT_CONFLICT', 409, 'The saved agreement revision no longer matches. Reload the quotation');
+    return undefined;
+  }
+  if (saved.revision !== input.agreementRevision) throw new DomainError('AGREEMENT_CONFLICT', 409, 'Open the latest saved agreement before converting this quotation');
+  const q = await getQuotation(tx, quotationId);
+  if (saved.basis !== agreementBasis(q)) throw new DomainError('AGREEMENT_STALE', 409, 'The quotation has changed. Review and save the agreement against the current quotation');
+  if (saved.draft.tier !== input.tier) throw new DomainError('AGREEMENT_TIER', 422, 'The agreement must use the accepted package');
+  const amounts = negotiatedAmounts(q, saved.draft);
+  if (input.agreementValuePaise != null && input.agreementValuePaise !== amounts.taxablePaise) {
+    throw new DomainError('AGREEMENT_VALUE', 422, 'The booking value must match the latest saved agreement');
+  }
+  return amounts.taxablePaise;
+}
+
+export async function constructionAgreementRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/agreements', { preHandler: officeOnly(app) }, async () => {
+    const rows = await app.db.selectDistinctOn([constructionAgreements.quotationId], {
+      quotationId: constructionAgreements.quotationId,
+      revision: constructionAgreements.revision,
+      savedAt: constructionAgreements.createdAt,
+      taxablePaise: constructionAgreements.taxablePaise,
+      tier: sql<QuoteTier>`${constructionAgreements.draft}->>'tier'`,
+    }).from(constructionAgreements)
+      .orderBy(constructionAgreements.quotationId, desc(constructionAgreements.revision));
+    return rows.map(row => ({ ...row, savedAt: row.savedAt.toISOString() }));
+  });
+  app.get('/api/quotations/:id/agreement', { preHandler: officeOnly(app) }, async req => {
+    const { id } = idParams.parse(req.params);
+    const { revision } = revisionQuery.parse(req.query);
+    return app.db.transaction(async tx => {
+      await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('share');
+      return getAgreement(tx, id, revision);
+    });
+  });
+
+  app.put('/api/quotations/:id/agreement', { preHandler: [app.authenticate, requirePermission('quotes.create')] }, async req => {
+    const { id } = idParams.parse(req.params);
+    const body = agreementSaveSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async tx => {
+      // Serialize negotiation revisions with quotation edits and booking conversion.
+      await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
+      const q = await getQuotation(tx, id);
+      if (closed(q) || await recordedBooking(tx, id)) throw new DomainError('AGREEMENT_CLOSED', 409, 'This quotation is closed for negotiation');
+      const previous = await latestAgreement(tx, id);
+      if ((previous?.revision ?? 0) !== body.revision) throw new DomainError('AGREEMENT_CONFLICT', 409, 'Another revision was saved. Reload the agreement before saving');
+      const basis = agreementBasis(q);
+      if (body.basis !== basis) throw new DomainError('AGREEMENT_STALE', 409, 'The quotation has changed. Reload it and review the agreement before saving');
+      if (q.acceptedTier && body.draft.tier !== q.acceptedTier) throw new DomainError('AGREEMENT_TIER', 422, 'Use the package accepted by the client');
+      const amounts = negotiatedAmounts(q, body.draft);
+      const [saved] = await tx.insert(constructionAgreements).values({
+        quotationId: id, revision: body.revision + 1, basis, draft: body.draft,
+        quoteSnapshot: agreementQuoteSnapshot(q), taxablePaise: amounts.taxablePaise, createdBy: actor.id,
+      }).returning({ id: constructionAgreements.id, revision: constructionAgreements.revision });
+      await writeAudit(tx, { actor, ...audit, action: 'revise', entity: 'construction_agreements', entityId: saved!.id,
+        after: { quotationId: id, revision: saved!.revision, basis, tier: body.draft.tier, taxablePaise: amounts.taxablePaise } });
+      return getAgreement(tx, id);
+    });
+  });
+}

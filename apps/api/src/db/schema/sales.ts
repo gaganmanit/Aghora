@@ -1,3 +1,4 @@
+import type { AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
@@ -440,5 +441,26 @@ export const commissions = pgTable(
     check('commissions_net_check', sql`${t.netPaise} = ${t.amountPaise} - ${t.tdsPaise} and ${t.tdsPaise} >= 0`),
     check('commissions_posted_check', sql`(${t.status} in ('approved', 'paid')) = (${t.journalEntryId} is not null) or ${t.status} = 'cancelled'`),
     index('commissions_partner_idx').on(t.channelPartnerId),
+  ],
+);
+
+/** Negotiations are preserved as immutable revisions, independently of the quoted package. */
+export const constructionAgreements = pgTable(
+  'construction_agreements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    quotationId: uuid('quotation_id').notNull().references(() => quotations.id),
+    revision: integer('revision').notNull(),
+    basis: text('basis').notNull(),
+    draft: jsonb('draft').$type<AgreementDraft>().notNull(),
+    quoteSnapshot: jsonb('quote_snapshot').$type<Record<string, unknown>>().notNull(),
+    taxablePaise: money('taxable_paise'),
+    createdBy: uuid('created_by').notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('construction_agreements_quote_revision_unique').on(t.quotationId, t.revision),
+    check('construction_agreements_revision_check', sql`${t.revision} > 0`),
+    check('construction_agreements_taxable_check', sql`${t.taxablePaise} > 0 and ${t.taxablePaise} <= 10000000000000`),
   ],
 );

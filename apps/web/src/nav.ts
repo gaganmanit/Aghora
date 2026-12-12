@@ -15,6 +15,7 @@ import {
   Drill,
   FileSignature,
   FileSpreadsheet,
+  ScrollText,
   FileText,
   FolderOpen,
   HandCoins,
@@ -62,6 +63,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // Sales: CRM, quotations, bookings and JV land (office roles; supervisors never see sales).
   { label: 'Leads', path: '/leads', group: 'Sales', icon: Target, allowed: office },
   { label: 'Quotations', path: '/quotations', group: 'Sales', icon: FileSpreadsheet, allowed: office },
+  { label: 'Agreements', path: '/agreements', group: 'Sales', icon: ScrollText, allowed: office },
   { label: 'Bookings', path: '/bookings', group: 'Sales', icon: ClipboardSignature, allowed: office },
   { label: 'Units', path: '/units', group: 'Sales', icon: Building2, allowed: office },
   { label: 'Receivables', path: '/receivables', group: 'Sales', icon: WalletCards, allowed: office },
@@ -139,5 +141,6 @@ export function mobileNav(role: Role): { tabs: NavItem[]; more: NavItem[] } {
 /** The nav item a path belongs to ("/vouchers/123" → Vouchers). */
 export function navItemFor(pathname: string): NavItem | undefined {
   if (pathname === '/') return DASHBOARD_ITEM;
+  if (/^\/quotations\/[^/]+\/agreement\/?$/.test(pathname)) return NAV_ITEMS.find(i => i.path === '/agreements');
   return NAV_ITEMS.find((i) => pathname === i.path || pathname.startsWith(`${i.path}/`));
 }

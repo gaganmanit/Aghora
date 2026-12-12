@@ -162,6 +162,13 @@
       "when": 1797060976495,
       "tag": "0022_partner_party",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797061200000,
+      "tag": "0023_construction_agreements",
+      "breakpoints": true
     }
   ]
 }

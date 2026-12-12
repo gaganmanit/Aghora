@@ -98,6 +98,8 @@ import { PartnerDetailPage } from './routes/sales/PartnerDetailPage';
 import { PartnersPage } from './routes/sales/PartnersPage';
 import { NewQuotationPage, QuotationDetailPage } from './routes/sales/QuotationDetailPage';
 import { QuotationPrintPage } from './routes/sales/QuotationPrintPage';
+import { AgreementsPage } from './routes/sales/AgreementsPage';
+import { AgreementPage } from './routes/sales/AgreementPage';
 import { QuotationsPage } from './routes/sales/QuotationsPage';
 import { RateCardPage } from './routes/sales/RateCardPage';
 import { ReceivablesPage } from './routes/sales/ReceivablesPage';
@@ -165,6 +167,7 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/handover': HandoversPage,
   '/leads': LeadsPage,
   '/quotations': QuotationsPage,
+  '/agreements': AgreementsPage,
   '/bookings': BookingsPage,
   '/receivables': ReceivablesPage,
   '/channel-partners': PartnersPage,
@@ -688,6 +691,7 @@ const newQuotationRoute = createRoute({
   },
 });
 const quotationDetailRoute = detailRoute('/quotations/$id', '/quotations', QuotationDetailPage);
+const agreementRoute = detailRoute('/quotations/$id/agreement', '/agreements', AgreementPage);
 const quotationPrintRoute = detailRoute('/quotations/$id/print', '/quotations', QuotationPrintPage);
 const bookingDetailRoute = detailRoute('/bookings/$id', '/bookings', BookingDetailPage);
 const bookingPrintRoute = detailRoute('/bookings/$id/print', '/bookings', BookingPrintPage);
@@ -786,6 +790,7 @@ const routeTree = rootRoute.addChildren([
     newQuotationRoute,
     quotationDetailRoute,
     quotationPrintRoute,
+    agreementRoute,
     bookingDetailRoute,
     bookingPrintRoute,
     unitsRoute,

@@ -18,7 +18,8 @@ import type {
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 export const LEADS_PATH = '/leads';
-export const QUOTATIONS_PATH = '/quotations';
+export const AGREEMENTS_PATH: string = '/agreements';
+export const QUOTATIONS_PATH: string = '/quotations';
 export const BOOKINGS_PATH = '/bookings';
 export const UNITS_PATH = '/units';
 export const PARTNERS_PATH = '/channel-partners';

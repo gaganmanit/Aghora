@@ -155,22 +155,18 @@ function UserHeader({ me }: { me: SessionUser }) {
 }
 
 function SidebarLink({ item, badge }: { item: NavItem; badge?: number }) {
+  const active = useRouterState({ select: s => navItemFor(s.location.pathname) === item });
   return (
     <Link
       to={item.path}
-      activeOptions={{ exact: item.path === '/' }}
-      className="group relative flex min-h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors"
-      inactiveProps={{ className: 'text-slate-400 hover:bg-slate-900 hover:text-slate-100' }}
-      activeProps={{ className: 'bg-slate-800 text-white' }}
+      aria-current={active ? 'page' : undefined}
+      className={cn('group relative flex min-h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors',
+        active ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100')}
     >
-      {({ isActive }) => (
-        <>
-          {isActive && <span className="absolute top-1.5 bottom-1.5 -left-3 w-0.5 rounded-r-full bg-blue-500" aria-hidden="true" />}
-          <item.icon className={cn('size-[18px] shrink-0', isActive ? 'text-white' : 'text-slate-500 group-hover:text-slate-300')} aria-hidden="true" strokeWidth={1.9} />
-          <span className="flex-1 truncate">{item.label}</span>
-          {!!badge && <CountBadge count={badge} tone="amber" />}
-        </>
-      )}
+      {active && <span className="absolute top-1.5 bottom-1.5 -left-3 w-0.5 rounded-r-full bg-blue-500" aria-hidden="true" />}
+      <item.icon className={cn('size-[18px] shrink-0', active ? 'text-white' : 'text-slate-500 group-hover:text-slate-300')} aria-hidden="true" strokeWidth={1.9} />
+      <span className="flex-1 truncate">{item.label}</span>
+      {!!badge && <CountBadge count={badge} tone="amber" />}
     </Link>
   );
 }

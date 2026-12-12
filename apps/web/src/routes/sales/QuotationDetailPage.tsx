@@ -2,7 +2,7 @@ import { specification } from './proposal';
 import { bpsPct, can, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarClock, CalendarDays, Check, CircleX, Compass, CopyPlus, Handshake, MapPin, Pencil, Printer, Ruler, Send, ThumbsUp, UserRound } from 'lucide-react';
+import { CalendarClock, CalendarDays, Check, CircleX, Compass, CopyPlus, Handshake, MapPin, Pencil, Printer, Ruler, ScrollText, Send, ThumbsUp, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -146,6 +146,10 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
               </Button>
             )}
             <QuotationPdfButton quote={quote} />
+            <Link to="/quotations/$id/agreement" params={{ id: quote.id }} className={buttonClass({ variant: 'secondary' })}>
+              <ScrollText className="size-4" aria-hidden="true" />
+              Agreement
+            </Link>
             <Link to="/quotations/$id/print" params={{ id: quote.id }} className={buttonClass({ variant: 'secondary' })}>
               <Printer className="size-4" aria-hidden="true" />
               {quote.status === 'posted' ? 'Proposal' : 'Preview'}
@@ -171,7 +175,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                 </Button>
               </>
             )}
-            {accepted && !quote.booking && can(me.role, 'bookings.manage') && (
+            {accepted && quote.status === 'posted' && !quote.superseded && !quote.booking && can(me.role, 'bookings.manage') && (
               <Button icon={Handshake} disabled={!lead.data} onClick={() => setConverting(true)}>
                 Convert to booking
               </Button>

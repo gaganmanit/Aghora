@@ -5,7 +5,7 @@ const labels = (role: Parameters<typeof visibleNav>[0]) => visibleNav(role).map(
 
 const OFFICE = [
   'Approvals', 'Analytics', 'Documents',
-  'Leads', 'Quotations', 'Bookings', 'Units', 'Receivables', 'Channel partners', 'JV land',
+  'Leads', 'Quotations', 'Agreements', 'Bookings', 'Units', 'Receivables', 'Channel partners', 'JV land',
   'Vouchers', 'Bills', 'Invoices', 'Reports',
   'GST', 'Bank reconciliation', 'Escalations',
   'Indents', 'Purchase orders', 'Deliveries', 'Vendors', 'Items',

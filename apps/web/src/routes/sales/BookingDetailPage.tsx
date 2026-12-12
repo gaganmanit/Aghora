@@ -111,6 +111,12 @@ function BookingView({ b }: { b: BookingDetail }) {
         }
         actions={
           <>
+            {b.kind === 'turnkey' && b.quotationId && (
+              <Link to="/quotations/$id/agreement" params={{ id: b.quotationId }} className={buttonClass({ variant: 'secondary' })}>
+                <FileSignature className="size-4" aria-hidden="true" />
+                View agreement
+              </Link>
+            )}
             <DropdownMenu
               label="More actions"
               items={more}

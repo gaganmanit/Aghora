@@ -50,6 +50,7 @@ beforeEach(() => {
     http.get('/api/quote-tiers', () => HttpResponse.json(TIERS)),
     http.get('/api/sales/people', () => HttpResponse.json([])),
     http.get('/api/channel-partners', () => HttpResponse.json([])),
+    http.get('/api/quotations/:id/agreement', () => HttpResponse.json({ basis: 'basis', editable: true, stale: false, revision: 0, draft: null, savedAt: null, savedBy: null, history: [] })),
     http.get('/api/approvals/inbox', () => HttpResponse.json([])),
   );
 });
@@ -535,6 +536,7 @@ describe('Converting a won lead', () => {
     renderApp(`/quotations/${quote.id}`);
     await userEvent.click(await screen.findByRole('button', { name: 'Convert to booking' }));
     const drawer = await screen.findByRole('dialog');
+    await within(drawer).findByRole('button', { name: 'Create booking' });
     expect(within(drawer).queryByLabelText('Construction agreement signed')).toBeNull();
     expect(drawer.textContent).toContain('An owner or manager executes the agreement');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create booking' }));
@@ -552,6 +554,6 @@ describe('Converting a won lead', () => {
     renderApp(`/quotations/${quote.id}`);
     await userEvent.click(await screen.findByRole('button', { name: 'Convert to booking' }));
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByLabelText('Construction agreement signed')).toBeTruthy();
+    expect(await within(drawer).findByLabelText('Construction agreement signed')).toBeTruthy();
   });
 });

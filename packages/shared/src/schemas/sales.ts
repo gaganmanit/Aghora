@@ -255,6 +255,7 @@ export const leadConvertSchema = z
     project: z.object({ code: text(30), name: text(150), siteAddress: text(500), stateCode }).strict(),
     channelPartnerId: uuid.nullish(),
     bookingDate: dateSchema,
+    agreementRevision: z.number().int().positive().optional(),
     /** Default: the accepted tier's value before GST. */
     agreementValuePaise: paise.refine((p) => p > 0, "Enter the contract value").nullish(),
     tokenAmountPaise: paise.nullish(),
