@@ -121,6 +121,67 @@ test('reorders only undelivered indent quantities after a partial rejected deliv
     expect(await call(api, '/api/indents/' + indent.id)).toMatchObject({ orderStatus: 'partial', lines: [{ orderedQty: '40.000' }] });
     expect(await call(api, '/api/purchase-orders/' + replacement.id)).toMatchObject({ status: 'cancelled', lines: [{ qty: '60.000', indentLineId: indentLine.id }] });
     expect(await call(api, '/api/purchase-orders/' + order.id)).toMatchObject({ status: 'posted', receiptStatus: 'short_closed', lines: [{ receivedQty: '40.000', rejectedQty: '5.000' }] });
+    // Two purchasing staff opening the same approved balance need to review each other's saves.
+    await page.getByRole('link', { name: 'Create purchase order', exact: true }).click();
+    await expect(quantity).toHaveValue('60');
+    const competing = await page.context().newPage();
+    await competing.setViewportSize({ width: 390, height: 844 });
+    await competing.goto(page.url());
+    const secondQty = competing.getByLabel('Line 1 quantity', { exact: true });
+    await expect(secondQty).toHaveValue('60');
+    const note = competing.getByRole('textbox', { name: 'Note for the approver (optional)', exact: true });
+    const terms = competing.getByRole('textbox', { name: 'Terms', exact: true });
+    const notes = 'Fictional replacement ' + run;
+    await note.fill(notes);
+    await terms.fill('Fictional delivery to the site gate');
+    const saves: Array<string | undefined> = [];
+    competing.on('request', req => {
+      if (new URL(req.url()).pathname === '/api/purchase-orders' && req.method() === 'POST') saves.push(req.postDataJSON().lines[0].expectedOrderedQty);
+    });
+    const saveOrder = async (tab: typeof page) => {
+      const response = tab.waitForResponse(r => new URL(r.url()).pathname === '/api/purchase-orders' && r.request().method() === 'POST');
+      await tab.getByRole('button', { name: 'Save draft', exact: true }).click();
+      return response;
+    };
+    await quantity.fill('25');
+    const first = await saveOrder(page);
+    expect(first.status(), await first.text()).toBe(201);
+    const stale = await saveOrder(competing);
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).code).toBe('INDENT_ALLOCATION_CHANGED');
+    const confirm = competing.getByRole('button', { name: 'Confirm current allocation', exact: true });
+    await expect(confirm).toBeVisible();
+    await expect(competing.getByText('Indent allocation changed', { exact: true })).toBeVisible();
+    await expect(competing.getByRole('checkbox', { name: 'I intend to order the additional quantity' })).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    await expect(competing.getByRole('link', { name: 'Draft purchase order', exact: true })).toHaveCount(1);
+    await expect(competing.locator('a[href="/purchase-orders/' + replacement.id + '"]')).toHaveCount(0);
+    await expect(secondQty).toHaveValue('60');
+    await expect(note).toHaveValue(notes);
+    await expect(terms).toHaveValue('Fictional delivery to the site gate');
+    await expect(competing.getByRole('combobox', { name: 'Vendor', exact: true })).toHaveValue(vendor.id);
+    expect(saves).toEqual(['40.000']);
+    expect(await call(api, '/api/indents/' + indent.id)).toMatchObject({ orderStatus: 'partial', lines: [{ orderedQty: '65.000' }] });
+    await confirm.scrollIntoViewIfNeeded();
+    expect(await competing.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await competing.screenshot({ path: info.outputPath('order-conflict-phone.png'), animations: 'disabled' });
+    await competing.setViewportSize({ width: 1440, height: 960 });
+    await confirm.scrollIntoViewIfNeeded();
+    await competing.screenshot({ path: info.outputPath('order-conflict-desktop.png'), animations: 'disabled' });
+    await secondQty.fill('35');
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+    await expect(competing.getByText('The linked indent has changed', { exact: true })).toHaveCount(0);
+    await expect(secondQty).toHaveValue('35');
+    await expect(note).toHaveValue(notes);
+    await expect(terms).toHaveValue('Fictional delivery to the site gate');
+    expect(saves).toHaveLength(1);
+    const second = await saveOrder(competing);
+    expect(second.status(), await second.text()).toBe(201);
+    expect(saves).toEqual(['40.000', '65.000']);
+    expect(await second.json()).toMatchObject({ status: 'draft', notes, terms: 'Fictional delivery to the site gate', lines: [{ qty: '35.000', ratePaise: 40000, indentLineId: indentLine.id }] });
+    expect(await call(api, '/api/indents/' + indent.id)).toMatchObject({ orderStatus: 'ordered', lines: [{ orderedQty: '100.000' }] });
+    await competing.close();
     const stock = await call(api, '/api/stock/balances?projectId=' + project.id);
     expect(stock.filter((row: { itemId: string }) => row.itemId === item.id)).toEqual([
       expect.objectContaining({ projectId: project.id, itemId: item.id, qty: '40.000', valuePaise: 1_600_000 }),

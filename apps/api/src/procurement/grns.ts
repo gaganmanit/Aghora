@@ -43,6 +43,7 @@ import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, qtyOut, type AuditInfo } from './common.js';
 import { lockStock } from './stock.js';
 import { billedByLine, receiptStatusOf } from './purchase-orders.js';
+import { lockPurchaseOrderAllocation } from './indentAllocation.js';
 import { reverseMovements } from '../inventory/common.js';
 
 const DOC_TYPE = 'grn';
@@ -260,6 +261,9 @@ export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthU
  * number of its date's FY. Not a maker-checker document: the audit row records who posted it.
  */
 export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: AuditInfo = {}) {
+  const [reference] = await tx.select({ orderId: grns.purchaseOrderId }).from(grns).where(eq(grns.id, id));
+  if (!reference) throw docNotFound();
+  await lockPurchaseOrderAllocation(tx, reference.orderId);
   const [g] = await tx.select().from(grns).where(eq(grns.id, id)).for('update');
   if (!g) throw docNotFound();
   assertProjectAccess(user, g.projectId);
@@ -414,6 +418,9 @@ registerDocType<GrnDoc>(DOC_TYPE, {
     return r ?? null;
   },
   async loadForUpdate(tx, id) {
+    const [reference] = await tx.select({ orderId: grns.purchaseOrderId }).from(grns).where(eq(grns.id, id));
+    if (!reference) return null;
+    await lockPurchaseOrderAllocation(tx, reference.orderId);
     const [r] = await tx.select(docColumns).from(grns).where(eq(grns.id, id)).for('update');
     return r ?? null;
   },

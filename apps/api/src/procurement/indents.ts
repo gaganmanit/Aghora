@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
+  aggregateQtyToMilli,
   DOC_STATUSES,
   fyOf,
   INDENT_PREFIX,
@@ -64,9 +65,9 @@ async function writeLines(tx: Tx, indentId: string, input: IndentCreate): Promis
 }
 
 function orderStatus(lines: Array<{ qty: string; orderedQty: string }>): IndentOrderStatus {
-  const ordered = lines.filter((l) => qtyToMilli(l.orderedQty) > 0n);
+  const ordered = lines.filter((l) => aggregateQtyToMilli(l.orderedQty) > 0n);
   if (ordered.length === 0) return 'none';
-  return lines.every((l) => qtyToMilli(l.orderedQty) >= qtyToMilli(l.qty)) ? 'ordered' : 'partial';
+  return lines.every((l) => aggregateQtyToMilli(l.orderedQty) >= qtyToMilli(l.qty)) ? 'ordered' : 'partial';
 }
 
 const headerColumns = {

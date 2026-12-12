@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { checkDocTransition, pendingAction, type TransitionContext } from "./permissions";
 import {
   grnCreateSchema,
+  aggregateQtyToMilli,
+  aggregateQtySchema,
+  positiveQtySchema,
   matchLine,
   milliToQty,
   poAmounts,
@@ -31,6 +34,20 @@ describe("quantities", () => {
     expect(trimQty("10.000")).toBe("10");
     expect(trimQty("2.500")).toBe("2.5");
     expect(() => qtyToMilli("1.2345")).toThrow();
+  });
+
+  it("parses cumulative quantities beyond a stored row without widening actual quantity input", () => {
+    expect(aggregateQtyToMilli("120000000000.579")).toBe(120000000000579n);
+    expect(aggregateQtyToMilli("0.000")).toBe(0n);
+    expect(aggregateQtyToMilli("9".repeat(31))).toBe(BigInt("9".repeat(31)) * 1000n);
+    expect(milliToQty(aggregateQtyToMilli("120000000000.58"))).toBe("120000000000.580");
+    expect(aggregateQtySchema.parse(" 120000000000.579 ")).toBe("120000000000.579");
+    for (const bad of ["-1", "0.0001", "1e3", "NaN", "", "9".repeat(32)]) {
+      expect(aggregateQtySchema.safeParse(bad).success).toBe(false);
+      expect(() => aggregateQtyToMilli(bad)).toThrow();
+    }
+    expect(positiveQtySchema.safeParse("120000000000.579").success).toBe(false);
+    expect(() => qtyToMilli("120000000000.579")).toThrow();
   });
 
   it("values a quantity at a rate, rounding half away from zero", () => {

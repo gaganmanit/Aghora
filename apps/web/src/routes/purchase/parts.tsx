@@ -1,4 +1,4 @@
-import { milliToQty, qtyToMilli, type VerificationStatus } from '@aghora/shared';
+import { aggregateQtyToMilli, milliToQty, qtyToMilli, type VerificationStatus } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
 import { api } from '../../api';
@@ -93,6 +93,6 @@ export const cleanQty = (n: number) => fmtQty(n.toFixed(3));
 
 /** Subtract the database quantities exactly before trimming display zeros. */
 export function remainingQuantity(requested: string, committed: string): string {
-  const difference = qtyToMilli(requested) - qtyToMilli(committed);
+  const difference = qtyToMilli(requested) - aggregateQtyToMilli(committed);
   return difference <= 0n ? '0' : fmtQty(milliToQty(difference));
 }

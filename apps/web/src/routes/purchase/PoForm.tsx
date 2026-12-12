@@ -2,13 +2,14 @@ import { amountInWords, formatINR, poAmounts, type DocTotals } from '@aghora/sha
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { Button, Callout, Card, Field, formatDate, IconButton, Input, LoadingState, Select, StickyBar, Textarea, TotalsPanel, type TotalsRow } from '../../components/ui';
 import { bpsLabel, docSettings, projectLabel, useProjects, useSettings } from '../../masterData';
 import { refreshProcurement } from './refresh';
+import { IndentAllocationReview } from './IndentAllocationReview';
 import { stateLabel } from '../../states';
 import { shiftDays, todayIst } from '../../workflow';
 import type { Project } from '../masters/types';
@@ -75,7 +76,9 @@ export function PoForm({ po, indentId, onSaved, onCancel }: { po?: PoDetail; ind
   useEffect(() => {
     if (indentId && !initializedForm && indent.isFetchedAfterMount && indent.isSuccess && indent.data) setOpenedIndent(indent.data);
   }, [indentId, initializedForm, indent.isFetchedAfterMount, indent.isSuccess, indent.data]);
-  const error = vendors.error ?? items.error ?? rates.error ?? projects.error ?? settings.error ?? (!initialIndent && indent.error);
+  const referenceQueries = [vendors, items, rates, projects, settings];
+  const error = referenceQueries.find(query => query.error && query.data === undefined)?.error ?? (!initialIndent && indent.error);
+  const staleReference = referenceQueries.some(query => query.error && query.data !== undefined);
   if (error) return <ErrorBanner error={error} />;
   if (!vendors.data || !items.data || !rates.data || !projects.data || !settings.data || (indentId && !initialIndent)) return <LoadingState />;
   if (initialIndent && initialIndent.status !== 'posted' && !po) {
@@ -92,23 +95,20 @@ export function PoForm({ po, indentId, onSaved, onCancel }: { po?: PoDetail; ind
       <Link to="/indents/$id" params={{ id: initialIndent.id }} className="ml-1 font-medium underline">Open the indent</Link>
     </Callout>;
   }
-  const changed = !!initialIndent && !!indent.data && (initialIndent.status !== indent.data.status || initialIndent.lines.length !== indent.data.lines.length || initialIndent.lines.some(line => {
-    const current = indent.data.lines.find(row => row.id === line.id);
-    return !current || current.qty !== line.qty || current.orderedQty !== line.orderedQty;
-  }));
   return (
     <>
+      {staleReference && <Callout tone="warning" title="Could not refresh order reference data"
+        action={<Button variant="secondary" loading={referenceQueries.some(query => query.isFetching)} onClick={() => { void Promise.all(referenceQueries.filter(query => query.error).map(query => query.refetch())); }}>Check reference data again</Button>}>
+        Your order entries are kept. Check the reference data before saving.
+      </Callout>}
       {initialIndent && indent.error && <Callout tone="warning" title="Could not refresh the linked indent"
         action={<Button variant="secondary" onClick={() => void indent.refetch()}>Check indent again</Button>}>
         Your entries are kept. Check the indent before saving the order.
       </Callout>}
-      {changed && <Callout tone="warning" title="The linked indent has changed">
-        Your entries are kept. Review the quantities and approval before saving.
-        <Link to="/indents/$id" params={{ id: initialIndent!.id }} target="_blank" rel="noopener noreferrer" className="ml-1 font-medium underline">Open the indent</Link>
-      </Callout>}
       <Inner
         po={po}
         indent={initialIndent}
+        currentIndent={indent.data}
         vendors={vendors.data}
         items={items.data}
         rates={rates.data}
@@ -148,6 +148,7 @@ export function preferredVendor(itemIds: string[], rates: VendorItem[]): string 
 function Inner({
   po,
   indent,
+  currentIndent,
   vendors,
   items,
   rates,
@@ -158,6 +159,7 @@ function Inner({
 }: {
   po?: PoDetail;
   indent?: IndentDetail;
+  currentIndent?: IndentDetail;
   vendors: VendorRow[];
   items: Item[];
   rates: VendorItem[];
@@ -204,6 +206,8 @@ function Inner({
   const [notes, setNotes] = useState(po?.notes ?? '');
   const [lines, setLines] = useState<LineValues[]>(init.lines.length ? init.lines : [blank()]);
   const [tried, setTried] = useState(false);
+  const [allocation, setAllocation] = useState(indent);
+  const [reviewRequired, setReviewRequired] = useState(false);
 
   const vendor = vendors.find((v) => v.id === vendorId);
   const project = projects.find((p) => p.id === projectId);
@@ -257,6 +261,24 @@ function Inner({
     );
   };
 
+  const checkAllocation = useMutation({
+    networkMode: 'always',
+    mutationFn: () => api<IndentDetail>(`/api/indents/${indent!.id}`),
+    onSuccess: fresh => qc.setQueryData(indentKey(fresh.id), fresh),
+  });
+  const allocationNotice = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!reviewRequired) return;
+    const notice = allocationNotice.current;
+    notice?.focus({ preventScroll: true });
+    if (notice && typeof notice.scrollIntoView === 'function') notice.scrollIntoView({ block: 'start' });
+  }, [reviewRequired, checkAllocation.status]);
+  const withdrawn = !po && !!indent && (currentIndent?.status ?? allocation?.status) !== 'posted';
+  const changed = !!allocation && !!currentIndent && (allocation.status !== currentIndent.status || allocation.lines.length !== currentIndent.lines.length || allocation.lines.some(line => {
+    const current = currentIndent.lines.find(row => row.id === line.id);
+    return !current || current.qty !== line.qty || current.orderedQty !== line.orderedQty;
+  }));
+  const allocationBlocked = reviewRequired || checkAllocation.isPending || withdrawn;
   const save = useMutation({
     mutationFn: () => {
       const body = {
@@ -273,9 +295,16 @@ function Inner({
           ratePaise: l.ratePaise!,
           gstBps: Number(l.gstBps),
           indentLineId: l.indentLineId,
+          ...(!po && l.indentLineId ? { expectedOrderedQty: allocation?.lines.find(line => line.id === l.indentLineId)?.orderedQty } : {}),
         })),
       };
       return po ? api<PoDetail>(`/api/purchase-orders/${po.id}`, { method: 'PATCH', body }) : api<PoDetail>('/api/purchase-orders', { method: 'POST', body });
+    },
+    onError: error => {
+      if (!po && indent && error instanceof ApiError && ['INDENT_ALLOCATION_CHANGED', 'BAD_INDENT_LINE'].includes(error.code)) {
+        setReviewRequired(true);
+        checkAllocation.mutate();
+      }
     },
     onSuccess: async (saved) => {
       qc.setQueryData(poKey(saved.id), saved);
@@ -291,10 +320,31 @@ function Inner({
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
-        if (!invalid) save.mutate();
+        if (!invalid && !allocationBlocked && !save.isPending) save.mutate();
       }}
     >
-      <ErrorBanner error={save.error} />
+      {changed && !withdrawn && !reviewRequired && <Callout tone="warning" title="The linked indent has changed">
+        Your entries are kept. Review the quantities and approval before saving.
+        <Link to="/indents/$id" params={{ id: allocation.id }} target="_blank" rel="noopener noreferrer" className="ml-1 font-medium underline">Open the indent</Link>
+      </Callout>}
+      {!reviewRequired && <ErrorBanner error={save.error} />}
+      {reviewRequired && <section ref={allocationNotice} tabIndex={-1} className="scroll-mt-20 space-y-3 outline-none" aria-label="Indent allocation review">
+        <Callout tone="warning" title="Indent allocation changed">Your entered order is kept. Review the latest allocation before saving again.</Callout>
+        {checkAllocation.isPending && <Callout role="status">Checking current indent quantities…</Callout>}
+        {checkAllocation.isError && <Callout tone="warning" role="alert" title="Could not check current indent quantities"
+          action={<Button variant="secondary" onClick={() => checkAllocation.mutate()}>Check indent quantities</Button>}>
+          Your entries are still here. Check again before saving.
+        </Callout>}
+        {checkAllocation.isSuccess && allocation && <IndentAllocationReview previous={allocation} current={withdrawn && currentIndent ? currentIndent : checkAllocation.data} entries={lines} onConfirm={() => {
+          const fresh = checkAllocation.data;
+          if (fresh.status !== 'posted' || withdrawn) return;
+          setAllocation(fresh);
+          setReviewRequired(false);
+          checkAllocation.reset();
+          save.reset();
+        }} />}
+      </section>}
+      {withdrawn && !reviewRequired && <Callout role="alert" tone="warning" title="This indent is no longer approved">Your order entries are kept. Review the indent before saving.</Callout>}
       {indent && !po && (
         <Callout tone="info" title={`From indent ${indent.docNo ?? ''}`}>
           <p>
@@ -468,7 +518,7 @@ function Inner({
               Cancel
             </Button>
           )}
-          <Button type="submit" loading={save.isPending}>
+          <Button type="submit" disabled={allocationBlocked} loading={save.isPending}>
             {save.isPending ? 'Saving…' : 'Save draft'}
           </Button>
         </div>

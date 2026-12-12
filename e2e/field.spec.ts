@@ -184,6 +184,8 @@ test('issued purchase order records a photographed delivery into valued site sto
   await vendor.getByLabel('State code', { exact: true }).fill('23');
   await vendor.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(vendor).toBeHidden();
+  // The new supplier can sort beyond the first page on a reused test database.
+  await page.getByRole('searchbox', { name: 'Search vendors', exact: true }).fill(vendorName);
   await page.getByRole('row').filter({ hasText: vendorName }).click();
   await page.getByRole('button', { name: 'Record visit', exact: true }).click();
   const visit = page.getByRole('dialog', { name: 'Record a visit', exact: true });

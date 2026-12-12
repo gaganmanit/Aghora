@@ -40,6 +40,16 @@ export function qtyToMilli(qty: string): bigint {
   return m[1] ? -v : v;
 }
 
+/** Aggregate width covers a 64-bit row count of valid quantities, with bounded input to BigInt. */
+const AGGREGATE_QTY_RE = /^(\d{1,31})(?:\.(\d{1,3}))?$/;
+export const aggregateQtySchema = z.string().trim().regex(AGGREGATE_QTY_RE, 'Allocation must be zero or more with up to 31 digits and 3 decimals');
+
+export function aggregateQtyToMilli(qty: string): bigint {
+  const match = AGGREGATE_QTY_RE.exec(qty.trim());
+  if (!match) throw new RangeError('Invalid aggregate quantity');
+  return BigInt(match[1]!) * 1000n + BigInt((match[2] ?? '').padEnd(3, '0'));
+}
+
 /** 12500n → "12.500" (always 3 decimals, as numeric(14,3) stores it). */
 export function milliToQty(milli: bigint): string {
   const neg = milli < 0n;
@@ -200,8 +210,14 @@ export const poLineSchema = z
     gstBps: bps,
     /** The indent line this order line fills, if any. */
     indentLineId: uuid.nullish(),
+    /** Indent allocation observed by this editor. Old callers may omit it. */
+    expectedOrderedQty: aggregateQtySchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((line, ctx) => {
+    if (line.expectedOrderedQty !== undefined && !line.indentLineId)
+      ctx.addIssue({ code: 'custom', path: ['expectedOrderedQty'], message: 'Choose the indent line whose allocation was reviewed' });
+  });
 export type PoLine = z.infer<typeof poLineSchema>;
 
 const poFields = {

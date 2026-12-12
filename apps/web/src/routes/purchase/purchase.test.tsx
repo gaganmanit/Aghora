@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { makeRouter } from '../../router';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -463,5 +463,147 @@ describe('Procurement recovery and cached commitments', () => {
     server.use(http.get('/api/indents/' + id, () => HttpResponse.json({ ...current, status: 'cancelled', orderStatus: 'ordered' })));
     await qc.refetchQueries({ queryKey: indentKey(id) });
     expect(screen.getByLabelText('Line 1 quantity')).toHaveProperty('value', '0.002');
+  });
+});
+
+
+describe('Competing indent allocation review', () => {
+  it.each(['delayed check', 'failed check', 'withdrawn indent', 'fully allocated', 'withdrawn after review', 'master refresh failure'] as const)('keeps the entered order through a %s and confirms a fresh allocation only on request', async scenario => {
+    const id = newId(), lineId = newId(), existingId = newId();
+    const owner = user('owner');
+    const source: IndentDetail = {
+      id, docNo: 'IND/26-27/00007', projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name,
+      requiredBy: '2026-12-18', note: null, status: 'posted', createdBy: owner.id, createdAt: NOW, updatedAt: NOW,
+      orderStatus: 'partial', orders: [], history: [],
+      lines: [{ id: lineId, lineNo: 1, itemId: CEMENT.id, itemCode: CEMENT.code, itemName: CEMENT.name, uom: 'bag', qty: '100.000', orderedQty: '40.000', note: null }],
+    };
+    const updated: IndentDetail = {
+      ...source,
+      status: scenario === 'withdrawn indent' ? 'cancelled' : 'posted',
+      orderStatus: scenario === 'fully allocated' ? 'ordered' : 'partial',
+      orders: [
+        { id: existingId, docNo: 'PO/26-27/00123', status: 'posted', receiptStatus: 'open', poDate: '2026-12-13' },
+        { id: newId(), docNo: null, status: 'submitted', receiptStatus: 'open', poDate: '2026-12-13' },
+        { id: newId(), docNo: null, status: 'cancelled', receiptStatus: 'open', poDate: '2026-12-13' },
+      ],
+      lines: [{ ...source.lines[0]!, orderedQty: scenario === 'fully allocated' ? '100.000' : '70.000' }],
+    };
+    let reads = 0;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const sent: Record<string, unknown>[] = [];
+    const made = poDetail({ status: 'draft', docNo: null, createdBy: owner.id });
+    let failCheck = scenario === 'failed check';
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(owner)),
+      http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+      http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+      http.get('/api/vendor-items', () => HttpResponse.json([rate(SHREE, CEMENT, 38000), rate(BHOPAL, CEMENT, 38500)])),
+      http.get('/api/indents/' + id, async () => {
+        reads++;
+        if (reads === 1) return HttpResponse.json(source);
+        if (scenario === 'delayed check') await held;
+        if (failCheck) return new HttpResponse(null, { status: 503 });
+        return HttpResponse.json(updated);
+      }),
+      http.get('/api/purchase-orders/' + made.id, () => HttpResponse.json(made)),
+      http.post('/api/purchase-orders', async ({ request }) => {
+        sent.push(await request.json() as Record<string, unknown>);
+        if (sent.length === 1) return HttpResponse.json({ code: 'INDENT_ALLOCATION_CHANGED', message: 'The indent allocation changed.' }, { status: 409 });
+        return HttpResponse.json(made, { status: 201 });
+      }),
+    );
+    const qc = testQueryClient();
+    const router = makeRouter(qc, createMemoryHistory({ initialEntries: ['/purchase-orders/new?indentId=' + id] }));
+    render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+    await screen.findByLabelText('Line 1 quantity');
+    await userEvent.selectOptions(screen.getByLabelText('Vendor'), BHOPAL.id);
+    await userEvent.clear(screen.getByLabelText('Line 1 rate'));
+    await userEvent.type(screen.getByLabelText('Line 1 rate'), '381.25');
+    await userEvent.clear(screen.getByLabelText('Terms'));
+    await userEvent.type(screen.getByLabelText('Terms'), 'Retain negotiated unloading terms');
+    await userEvent.type(screen.getByLabelText('Note for the approver (optional)'), 'Keep entered scope');
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await screen.findByText('Indent allocation changed');
+    expect(sent).toHaveLength(1);
+    expect((sent[0]!.lines as Record<string, unknown>[])[0]).toMatchObject({ qty: '60', expectedOrderedQty: '40.000' });
+    expect(screen.getByLabelText('Line 1 quantity')).toHaveProperty('value', '60');
+    expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '381.25');
+    expect(screen.getByLabelText('Terms')).toHaveProperty('value', 'Retain negotiated unloading terms');
+    expect(screen.getByLabelText('Note for the approver (optional)')).toHaveProperty('value', 'Keep entered scope');
+    expect(screen.getByLabelText('Vendor')).toHaveProperty('value', BHOPAL.id);
+    expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
+    if (scenario === 'delayed check') {
+      try {
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Indent allocation review' })));
+        await screen.findByText('Checking current indent quantities…');
+        expect(sent).toHaveLength(1);
+      } finally { release(); }
+    }
+    if (scenario === 'failed check') {
+      await screen.findByText('Could not check current indent quantities');
+      failCheck = false;
+      await userEvent.click(screen.getByRole('button', { name: 'Check indent quantities' }));
+    }
+    if (scenario === 'withdrawn indent') {
+      await screen.findByText('This indent is no longer approved');
+      expect(screen.queryByRole('button', { name: 'Confirm current allocation' })).toBeNull();
+      expect(sent).toHaveLength(1);
+      return;
+    }
+    const confirm = await screen.findByRole('button', { name: 'Confirm current allocation' });
+    if (scenario === 'master refresh failure') {
+      server.use(http.get('/api/vendor-items', () => new HttpResponse(null, { status: 503 })));
+      await act(async () => { await qc.refetchQueries({ queryKey: ['vendor-items'] }); });
+      expect(screen.getByLabelText('Line 1 quantity')).toHaveProperty('value', '60');
+      expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '381.25');
+      expect(screen.getByLabelText('Terms')).toHaveProperty('value', 'Retain negotiated unloading terms');
+      expect(screen.getByRole('button', { name: 'Confirm current allocation' })).toBeTruthy();
+      expect(await screen.findByText('Could not refresh order reference data')).toBeTruthy();
+      expect(sent).toHaveLength(1);
+    }
+    if (scenario === 'withdrawn after review') {
+      qc.setQueryData(indentKey(id), { ...updated, status: 'cancelled' });
+      await screen.findByText('This indent is no longer approved');
+      expect(screen.queryByRole('button', { name: 'Confirm current allocation' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
+      expect(sent).toHaveLength(1);
+      return;
+    }
+    expect(screen.getByText(/Entered quantity exceeds the remaining/)).toBeTruthy();
+    expect(confirm).toHaveProperty('disabled', true);
+    if (scenario === 'fully allocated') {
+      expect(screen.getByRole('link', { name: 'PO/26-27/00123' })).toHaveProperty('href', expect.stringContaining('/purchase-orders/' + existingId));
+      expect(screen.getByText('This indent is fully allocated')).toBeTruthy();
+      expect(screen.queryByRole('link', { name: 'Draft purchase order' })).toBeNull();
+      expect(screen.getByRole('link', { name: 'Submitted purchase order' })).toBeTruthy();
+    }
+    await userEvent.click(screen.getByRole('checkbox', { name: 'I intend to order the additional quantity' }));
+    await userEvent.click(confirm);
+    expect(screen.queryByText('The linked indent has changed')).toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', false);
+    if (scenario === 'master refresh failure') {
+      server.use(http.get('/api/vendors', () => new HttpResponse(null, { status: 503 })));
+      await act(async () => { await qc.refetchQueries({ queryKey: ['vendors'] }); });
+      expect(screen.getByLabelText('Line 1 quantity')).toHaveProperty('value', '60');
+      expect(screen.getByLabelText('Note for the approver (optional)')).toHaveProperty('value', 'Keep entered scope');
+      expect(screen.getByLabelText('Vendor')).toHaveProperty('value', BHOPAL.id);
+      expect(sent).toHaveLength(1);
+      server.use(
+        http.get('/api/vendors', () => HttpResponse.json([SHREE, BHOPAL])),
+        http.get('/api/vendor-items', () => HttpResponse.json([rate(SHREE, CEMENT, 38000), rate(BHOPAL, CEMENT, 39000)])),
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'Check reference data again' }));
+      await waitFor(() => expect(screen.queryByText('Could not refresh order reference data')).toBeNull());
+      expect(screen.getByLabelText('Line 1 rate')).toHaveProperty('value', '381.25');
+      expect(sent).toHaveLength(1);
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/purchase-orders/' + made.id));
+    expect(sent).toHaveLength(2);
+    const firstLine = (sent[0]!.lines as Record<string, unknown>[])[0]!;
+    expect((sent[1]!.lines as Record<string, unknown>[])[0]).toEqual({ ...firstLine, expectedOrderedQty: updated.lines[0]!.orderedQty });
+    expect(sent[1]).toMatchObject({ vendorId: BHOPAL.id, terms: sent[0]!.terms, notes: sent[0]!.notes });
   });
 });

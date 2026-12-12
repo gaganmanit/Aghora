@@ -1,0 +1,193 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq, sql } from 'drizzle-orm';
+import { todayIst } from '../approvals/workflow.js';
+import type { Tx } from '../db/client.js';
+import { parties } from '../db/schema/masters.js';
+import { indents, purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
+import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
+
+let w: BillWorld;
+let itemId: string;
+const date = todayIst();
+const read = (r: { statusCode: number; body: string; json(): any }, status = 200) => { expect(r.statusCode, r.body).toBe(status); return r.json(); };
+const go = (u: Signed, method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown) => call(w.app, u, method, path, body);
+beforeAll(async () => {
+  w = await billWorld();
+  await w.db.update(parties).set({ verificationStatus: 'verified', stateCode: '23' }).where(eq(parties.id, w.vendorId));
+  itemId = read(await go(w.accountant, 'POST', '/api/items', { code: 'RACE-MATERIAL', name: 'Fictional allocation material', category: 'material', uom: 'bag', gstBps: 1800 }), 201).id;
+  read(await go(w.accountant, 'POST', '/api/vendor-items', { vendorId: w.vendorId, itemId, ratePaise: 10000, gstBps: 1800, preferredRank: 1, validFrom: date }), 201);
+});
+afterAll(async () => { await w?.ctx.close(); });
+async function indent(qty = '100') {
+  const v = read(await go(w.supervisor, 'POST', '/api/indents', { projectId: w.projectId, requiredBy: date, lines: [{ itemId, qty }] }), 201);
+  read(await go(w.supervisor, 'POST', '/api/indents/' + v.id + '/submit', {}));
+  return read(await go(w.manager, 'POST', '/api/indents/' + v.id + '/approve', {}));
+}
+const line = (id: string, qty: string, observed?: string) => ({ itemId, qty, ratePaise: 10000, gstBps: 1800, indentLineId: id, ...(observed !== undefined ? { expectedOrderedQty: observed } : {}) });
+const create = (lines: ReturnType<typeof line>[]) => go(w.accountant, 'POST', '/api/purchase-orders', { vendorId: w.vendorId, projectId: w.projectId, poDate: date, lines });
+const getIndent = (id: string) => go(w.accountant, 'GET', '/api/indents/' + id).then(r => read(r));
+async function issue(id: string) {
+  let po: any;
+  for (const [u, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) po = read(await go(u, 'POST', '/api/purchase-orders/' + id + '/' + action, {}));
+  return po;
+}
+async function partialClosed() {
+  const ind = await indent();
+  const draft = read(await create([line(ind.lines[0].id, '100')]), 201);
+  const po = await issue(draft.id);
+  let grn = read(await go(w.supervisor, 'POST', '/api/grns', { purchaseOrderId: po.id, grnDate: date, lines: [{ poLineId: po.lines[0].id, receivedQty: '40' }] }), 201);
+  grn = read(await go(w.supervisor, 'POST', '/api/grns/' + grn.id + '/submit', {}));
+  return { ind, po, grn };
+}
+const countOrders = async () => (await w.db.select({ id: purchaseOrders.id }).from(purchaseOrders)).length;
+async function blockedByParent(id: string, operation: () => ReturnType<typeof go>, after?: (tx: Tx) => PromiseLike<unknown>) {
+  let ready!: () => void;
+  let release!: () => void;
+  const locked = new Promise<void>(resolve => { ready = resolve; });
+  const unlock = new Promise<void>(resolve => { release = resolve; });
+  const holding = w.db.transaction(async tx => {
+    await tx.select({ id: indents.id }).from(indents).where(eq(indents.id, id)).for('no key update');
+    if (after) await after(tx);
+    ready();
+    await unlock;
+  });
+  await locked;
+  const request = Promise.resolve(operation());
+  let settled = false;
+  void request.then(() => { settled = true; });
+  try {
+    const deadline = Date.now() + 2000;
+    let waiting = false;
+    while (Date.now() < deadline && !settled) {
+      const state = await w.db.execute<{ waiting: boolean }>(sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock') as waiting`);
+      if (state.rows[0]!.waiting) { waiting = true; break; }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(waiting, 'The order allocation waits for its parent indent').toBe(true);
+  } finally { release(); await holding; }
+  return request;
+}
+
+describe('Reviewed indent allocation', () => {
+  it('lets only one of two equal remaining-quantity saves commit against the same snapshot', async () => {
+    const { ind, po } = await partialClosed();
+    read(await go(w.manager, 'POST', '/api/purchase-orders/' + po.id + '/short-close', { reason: 'Fictional supplier balance cancelled' }));
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('40.000');
+    const before = await countOrders();
+    const result = await Promise.all([create([line(ind.lines[0].id, '60', '40.000')]), create([line(ind.lines[0].id, '60', '40')])]);
+    expect(result.map(r => r.statusCode).sort()).toEqual([201, 409]);
+    expect(result.find(r => r.statusCode === 409)!.json().code).toBe('INDENT_ALLOCATION_CHANGED');
+    expect(await countOrders()).toBe(before + 1);
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('100.000');
+  });
+  it('rolls back every line if a later observed allocation has changed', async () => {
+    const first = await indent('10');
+    const second = await indent('20');
+    read(await create([line(second.lines[0].id, '5')]), 201);
+    const count = await countOrders();
+    const failed = read(await create([line(first.lines[0].id, '10', '0.000'), line(second.lines[0].id, '15', '0.000')]), 409);
+    expect(failed.code).toBe('INDENT_ALLOCATION_CHANGED');
+    expect(await countOrders()).toBe(count);
+    expect((await getIndent(first.id)).lines[0].orderedQty).toBe('0.000');
+    expect((await getIndent(second.id)).lines[0].orderedQty).toBe('5.000');
+  });
+  it('keeps fractional comparisons exact and permits a deliberately reviewed excess and legacy saves', async () => {
+    const ind = await indent('10.001');
+    read(await create([line(ind.lines[0].id, '0.125', '0.000')]), 201);
+    expect(read(await create([line(ind.lines[0].id, '0.001', '0')]), 409).code).toBe('INDENT_ALLOCATION_CHANGED');
+    read(await create([line(ind.lines[0].id, '20.002', '0.125')]), 201);
+    read(await create([line(ind.lines[0].id, '3')]), 201);
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('23.127');
+  });
+  it('serializes opposite parent orders without deadlock', async () => {
+    const a = await indent();
+    const b = await indent();
+    const result = await Promise.all([
+      create([line(a.lines[0].id, '50', '0'), line(b.lines[0].id, '50', '0')]),
+      create([line(b.lines[0].id, '50', '0'), line(a.lines[0].id, '50', '0')]),
+    ]);
+    expect(result.map(r => r.statusCode).sort()).toEqual([201, 409]);
+    expect((await getIndent(a.id)).lines[0].orderedQty).toBe('50.000');
+    expect((await getIndent(b.id)).lines[0].orderedQty).toBe('50.000');
+  });
+  it('waits for a concurrent indent cancellation and refuses its legacy create without writes', async () => {
+    const ind = await indent();
+    const count = await countOrders();
+    const res = await blockedByParent(ind.id, () => create([line(ind.lines[0].id, '5')]), tx => tx.update(indents).set({ status: 'cancelled' }).where(eq(indents.id, ind.id)));
+    expect(read(res, 422).code).toBe('BAD_INDENT_LINE');
+    expect(await countOrders()).toBe(count);
+  });
+  it.each(['edit', 'remove', 'discard', 'cancel', 'short-close', 'GRN reversal'] as const)('locks the same parent before %s changes its allocation', async change => {
+    const ind = await indent();
+    let po = read(await create([line(ind.lines[0].id, '100')]), 201);
+    let grn: any;
+    if (change === 'cancel' || change === 'short-close' || change === 'GRN reversal') po = await issue(po.id);
+    if (change === 'GRN reversal') {
+      grn = read(await go(w.supervisor, 'POST', '/api/grns', { purchaseOrderId: po.id, grnDate: date, lines: [{ poLineId: po.lines[0].id, receivedQty: '40' }] }), 201);
+      read(await go(w.supervisor, 'POST', '/api/grns/' + grn.id + '/submit', {}));
+      read(await go(w.manager, 'POST', '/api/purchase-orders/' + po.id + '/short-close', { reason: 'Fictional supply stopped' }));
+    }
+    const res = await blockedByParent(ind.id, () => {
+      if (change === 'GRN reversal') return go(w.owner, 'POST', '/api/grns/' + grn.id + '/cancel', { reason: 'Fictional delivery reversal', date });
+      if (change === 'edit' || change === 'remove') return go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { lines: [change === 'edit' ? line(ind.lines[0].id, '60') : { itemId, qty: '60', ratePaise: 10000, gstBps: 1800 }] });
+      return go(change === 'discard' ? w.accountant : w.manager, 'POST', '/api/purchase-orders/' + po.id + '/' + change, change === 'cancel' ? { comment: 'Fictional cancellation' } : change === 'short-close' ? { reason: 'Fictional short close' } : {});
+    });
+    read(res);
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe(change === 'edit' ? '60.000' : '0.000');
+  });
+  it('rejects a stale draft edit without replacing the saved lines', async () => {
+    const ind = await indent();
+    const po = read(await create([line(ind.lines[0].id, '10', '0')]), 201);
+    read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { lines: [line(ind.lines[0].id, '20', '10.000')] }));
+    const stale = read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { lines: [line(ind.lines[0].id, '30', '10')] }), 409);
+    expect(stale.code).toBe('INDENT_ALLOCATION_CHANGED');
+    expect(read(await go(w.accountant, 'GET', '/api/purchase-orders/' + po.id)).lines[0].qty).toBe('20.000');
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('20.000');
+  });
+  it('detects a changed allocation after a cancellation and accepts an explicitly refreshed save', async () => {
+    const ind = await indent();
+    const po = read(await create([line(ind.lines[0].id, '30', '0')]), 201);
+    read(await go(w.accountant, 'POST', '/api/purchase-orders/' + po.id + '/discard', {}));
+    expect(read(await create([line(ind.lines[0].id, '10', '30')]), 409).code).toBe('INDENT_ALLOCATION_CHANGED');
+    read(await create([line(ind.lines[0].id, '10', '0.000')]), 201);
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('10.000');
+  });
+  it('refuses a concurrent parent move before acquiring a new lock out of order', async () => {
+    const a = await indent();
+    const b = await indent();
+    const po = read(await create([line(a.lines[0].id, '10')]), 201);
+    const res = await blockedByParent(a.id,
+      () => go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { notes: 'Retain after reviewing the moved order' }),
+      tx => tx.update(purchaseOrderLines).set({ indentLineId: b.lines[0].id }).where(eq(purchaseOrderLines.poId, po.id)));
+    expect(read(res, 409).code).toBe('INDENT_ALLOCATION_CHANGED');
+    const current = read(await go(w.accountant, 'GET', '/api/purchase-orders/' + po.id));
+    expect(current.notes).toBeNull();
+    expect(current.lines[0].indentLineId).toBe(b.lines[0].id);
+    read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { notes: 'Reviewed the moved order' }));
+    expect((await getIndent(a.id)).lines[0].orderedQty).toBe('0.000');
+    expect((await getIndent(b.id)).lines[0].orderedQty).toBe('10.000');
+  });
+  it('reads and reviews an aggregate wider than the permitted quantity of any individual order line', async () => {
+    const ind = await indent();
+    const id = ind.lines[0].id;
+    const huge = (qty: string, expected?: string) => ({ ...line(id, qty, expected), ratePaise: 1 });
+    read(await create([huge('60000000000.123', '0')]), 201);
+    read(await create([huge('60000000000.456', '60000000000.123')]), 201);
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('120000000000.579');
+    const list = read(await go(w.accountant, 'GET', '/api/indents'));
+    expect(list.find((row: { id: string }) => row.id === ind.id).orderStatus).toBe('ordered');
+    read(await create([huge('0.001')]), 201);
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('120000000000.580');
+    read(await create([huge('1', '120000000000.580')]), 201);
+    expect(read(await create([huge('1', '120000000000.580')]), 409).code).toBe('INDENT_ALLOCATION_CHANGED');
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('120000000001.580');
+    read(await create([huge('120000000000.579')]), 400);
+    read(await create([huge('1', '120000000001.5801')]), 400);
+    read(await create([huge('1', '9'.repeat(32))]), 400);
+  });
+  it('rejects negative or overprecise review quantities and a review token without an indent', async () => {
+    const ind = await indent();
+    for (const value of ['-1', '0.0001', '', 'NaN']) read(await create([line(ind.lines[0].id, '1', value)]), 400);
+    read(await go(w.accountant, 'POST', '/api/purchase-orders', { vendorId: w.vendorId, projectId: w.projectId, poDate: date, lines: [{ itemId, qty: '1', ratePaise: 10000, gstBps: 1800, expectedOrderedQty: '0' }] }), 400);
+  });
+});

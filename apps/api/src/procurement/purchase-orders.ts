@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
+  aggregateQtyToMilli,
   DOC_STATUSES,
   fyOf,
   milliToQty,
@@ -41,6 +42,7 @@ import { parties, projects } from '../db/schema/masters.js';
 import { grns, indentLines, indents, items, purchaseOrderLines, purchaseOrders, vendorItems } from '../db/schema/procurement.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, forbidden, loadItems, qtyOut, type AuditInfo } from './common.js';
+import { changedIndentAllocation, lockIndentParents, lockPurchaseOrderAllocation, orderedByIndentLine } from './indentAllocation.js';
 
 const DOC_TYPE = 'purchase_order';
 const idParams = z.object({ id: z.string().uuid() });
@@ -91,6 +93,11 @@ async function preparePo(db: DbOrTx, input: PoCreate, keepItems: string[] = []):
         throw new DomainError('BAD_INDENT_LINE', 422, `Line ${i + 1}: the indent line must be an approved indent's, for the same project and item`);
       }
     });
+    const ordered = await orderedByIndentLine(db, indentLineIds);
+    for (const line of input.lines) {
+      if (line.indentLineId && line.expectedOrderedQty !== undefined &&
+        aggregateQtyToMilli(line.expectedOrderedQty) !== aggregateQtyToMilli(ordered.get(line.indentLineId) ?? '0')) throw changedIndentAllocation();
+    }
   }
 
   if (!vendor.stateCode && input.lines.some((l) => l.gstBps > 0)) {
@@ -354,6 +361,7 @@ function asInput(po: PurchaseOrderDetail): PoCreate {
 const snapshot = (po: PurchaseOrderDetail) => omit(po, ['attachments', 'history', 'receipts', 'bills']);
 
 export async function createPurchaseOrder(tx: Tx, input: PoCreate, actor: Actor, audit: AuditInfo = {}) {
+  await lockIndentParents(tx, input.lines.flatMap(line => line.indentLineId ? [line.indentLineId] : []));
   const p = await preparePo(tx, input);
   const [row] = await tx
     .insert(purchaseOrders)
@@ -367,7 +375,7 @@ export async function createPurchaseOrder(tx: Tx, input: PoCreate, actor: Actor,
 
 /** Edits a draft order (its creator only); `lines` replaces all lines. */
 export async function updatePurchaseOrder(tx: Tx, id: string, patch: PoPatch, actor: Actor, audit: AuditInfo = {}) {
-  const [locked] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, id)).for('update');
+  const locked = await lockPurchaseOrderAllocation(tx, id, patch.lines?.flatMap(line => line.indentLineId ? [line.indentLineId] : []) ?? []);
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} order cannot be edited`);
   if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft order');
@@ -391,7 +399,7 @@ export function receiptStatusOf(lines: Array<{ qty: string; receivedQty: string 
  * can be received against it. Needs a reason; refused once fully received or already closed.
  */
 export async function shortClosePurchaseOrder(tx: Tx, id: string, reason: string, actor: Actor, audit: AuditInfo = {}) {
-  const [po] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, id)).for('update');
+  const po = await lockPurchaseOrderAllocation(tx, id);
   if (!po) throw docNotFound();
   if (po.status !== 'posted' || (po.receiptStatus !== 'open' && po.receiptStatus !== 'partial')) {
     throw new DomainError('INVALID_TRANSITION', 409, 'Only an issued order still awaiting delivery can be short-closed');
@@ -470,6 +478,7 @@ registerDocType<PoDoc>(DOC_TYPE, {
     return r ? { ...r, journalEntryId: null } : null;
   },
   async loadForUpdate(tx, id) {
+    if (!(await lockPurchaseOrderAllocation(tx, id))) return null;
     const [r] = await tx.select(docColumns).from(purchaseOrders).where(eq(purchaseOrders.id, id)).for('update');
     return r ? { ...r, journalEntryId: null } : null;
   },
