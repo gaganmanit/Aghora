@@ -1,4 +1,4 @@
-import type { Action, DocStatus, DocType, Role } from '@aghora/shared';
+import type { Action, DocStatus, DocType, Role, TransitionContext } from '@aghora/shared';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
 import { CircleCheck, CircleX, Paperclip, Send, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
@@ -91,7 +91,7 @@ export interface StepDialog {
 
 interface WorkflowProps {
   docType: DocType;
-  doc: { id: string; status: DocStatus; createdBy: string; createdByRole?: Role | null; amountPaise?: number };
+  doc: { id: string; status: DocStatus; createdBy: string; createdByRole?: Role | null; amountPaise?: number; rules?: Partial<TransitionContext> };
   /** Replaces or adds a step's dialog (e.g. approve with a comment). */
   dialogs?: Partial<Record<Action, StepDialog>>;
   /** Labels per step, e.g. "Issue order" for approve. */
@@ -126,7 +126,12 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
     onSuccess: async (_data, { action }) => {
       setDialog(null);
       // Indents and purchase orders post no entry, so cancelling reverses nothing.
-      const done = action === 'cancel' && (docType === 'indent' || docType === 'purchase_order') ? 'cancelled' : DONE[action];
+      const done =
+        action === 'cancel' && (docType === 'indent' || docType === 'purchase_order' || docType === 'quotation')
+          ? 'cancelled'
+          : action === 'cancel' && docType === 'jv_approval'
+            ? 'sign-off revoked'
+            : DONE[action];
       toast.success(`${DOC_LABEL[docType]} ${done}`);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['docs'] }),
@@ -148,6 +153,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
     status: doc.status,
     createdBy: doc.createdBy,
     creatorRole: doc.createdByRole ?? undefined,
+    rules: doc.rules,
     ownerSelfApprove: ctx.ownerSelfApprove,
     awaitingMe: awaitingMe ?? false,
   }).filter((a) => !only || only.includes(a));

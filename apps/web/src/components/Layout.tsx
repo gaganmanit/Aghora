@@ -74,7 +74,7 @@ export function createItems(role: Role): MenuItem[] {
   return items;
 }
 
-const SEGMENT_LABEL: Record<string, string> = { new: 'New', 'wage-sheets': 'Wage sheets', balances: 'Balances', print: 'Print' };
+const SEGMENT_LABEL: Record<string, string> = { new: 'New', 'wage-sheets': 'Wage sheets', balances: 'Balances', print: 'Print', 'follow-ups': 'Follow-ups', approvals: 'Approvals' };
 
 /** Breadcrumb trail for the top bar: section, then any sub-page. */
 function useCrumbs(): { label: string; to?: string }[] {
