@@ -518,3 +518,45 @@ describe('closing and the summary', () => {
     expect(code(await call(w.app, w.supervisor, 'POST', '/api/measurements', { workOrderId: wo.id, mbDate: '2026-12-11', lines: [{ woItemId: wo.items[0]!.id, length: '1', breadth: '1', height: '1' }] }))).toBe('WO_NOT_OPEN');
   });
 });
+
+describe('advance recovered across work orders', () => {
+  it('two pending bills on different orders cannot both recover the same advance: approval re-checks 1140', async () => {
+    const card = ok(
+      await call(w.app, w.accountant, 'POST', '/api/rate-cards', {
+        contractorId: shyam,
+        title: 'Shyam labour rates, Block C',
+        validFrom: '2026-11-01',
+        items: [{ description: 'Labour for brickwork', uom: 'cum', measureType: 'volume', ratePaise: 120000, gstBps: 0 }],
+      }),
+      201,
+    );
+    const issue = async (title: string) => {
+      const o = ok(
+        await call(w.app, w.accountant, 'POST', '/api/work-orders', {
+          contractorId: shyam, projectId: w.projectId, rateCardId: card.id, contractModel: 'labour_only', title, woDate: '2026-12-01',
+          retentionBps: 0, advancePaise: 600_000, advanceRecoveryBps: 1000, items: [{ rateItemId: card.items[0].id, qty: '50' }],
+        }),
+        201,
+      );
+      ok(await act(w.accountant, 'work-orders', o.id, 'submit'));
+      ok(await act(w.manager, 'work-orders', o.id, 'verify'));
+      const issued = ok(await act(w.owner, 'work-orders', o.id, 'approve'));
+      await verifiedMb(o.id, '2026-12-06', [{ woItemId: issued.items[0].id, length: '10', breadth: '0.23', height: '3' }]);
+      return o.id as string;
+    };
+    const woA = await issue('Brickwork labour, Block C');
+    const woB = await issue('Brickwork labour, Block D');
+    // ₹6,000 paid as advance on the contractor's 1140 ledger; each bill tries to recover ₹5,000 of it.
+    const before = (await ok(await call(w.app, w.accountant, 'GET', `/api/work-orders/${woA}`))).advancePaidPaise as number;
+    await payAdvance(shyam, 600_000 - before);
+    const bills = [];
+    for (const woId of [woA, woB]) {
+      const b = ok(await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: woId, billDate: '2026-12-07', advanceRecoveryPaise: 500_000 }), 201);
+      ok(await act(w.accountant, 'ra-bills', b.id, 'submit'));
+      ok(await act(w.manager, 'ra-bills', b.id, 'verify'));
+      bills.push(b.id as string);
+    }
+    ok(await act(w.owner, 'ra-bills', bills[0]!, 'approve'));
+    expect(code(await act(w.owner, 'ra-bills', bills[1]!, 'approve'))).toBe('ADVANCE_NOT_PAID');
+  });
+});

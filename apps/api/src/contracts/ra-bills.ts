@@ -8,6 +8,7 @@ import {
   DOC_STATUSES,
   dateSchema,
   defaultAdvanceRecovery,
+  formatINR,
   fyOf,
   milliToQty,
   qtyToMilli,
@@ -466,6 +467,25 @@ export async function raJournalLines(db: DbOrTx, b: RaBillDetail): Promise<PostL
   return out;
 }
 
+/**
+ * Bills of one contractor on different work orders can all be pending at once, each judged
+ * against the same 1140 balance at submit. Approval locks the contractor's party row (so their
+ * bills post one at a time) and checks the advance again against the ledger as it now stands,
+ * and against what the work order's own advance still has to recover.
+ */
+async function recheckAdvance(tx: Tx, b: RaBillDetail): Promise<void> {
+  await tx.select({ id: parties.id }).from(parties).where(eq(parties.id, b.contractorId)).for('update');
+  const onLedger = Math.max(0, await partyBalance(tx, CONTRACTOR_ADVANCES_ACCOUNT, b.contractorId));
+  if (b.advanceRecoveryPaise > onLedger) {
+    throw new DomainError('ADVANCE_NOT_PAID', 422, `The contractor's advance ledger (1140) now shows only ${formatINR(onLedger)} to recover; send the bill back and reduce its advance recovery`);
+  }
+  const [wo] = await tx.select({ advancePaise: workOrders.advancePaise }).from(workOrders).where(eq(workOrders.id, b.workOrderId));
+  const outstanding = Math.max(0, wo!.advancePaise - (await advanceRecovered(tx, b.workOrderId, b.id)));
+  if (b.advanceRecoveryPaise > outstanding) {
+    throw new DomainError('ADVANCE_EXCEEDS_OUTSTANDING', 422, `Only ${formatINR(outstanding)} of the work order's advance is still to be recovered`);
+  }
+}
+
 type RaDoc = WorkflowDoc & { workOrderId: string; raSeq: number };
 
 const docColumns = {
@@ -503,6 +523,7 @@ registerDocType<RaDoc>(DOC_TYPE, {
   /** Posts the bill and marks the site recoveries it deducts as recovered (same transaction). */
   async post(tx, doc, actor) {
     const b = await getRaBill(tx, doc.id);
+    if (b.advanceRecoveryPaise > 0) await recheckAdvance(tx, b);
     const posted = await postEntry(
       tx,
       {
