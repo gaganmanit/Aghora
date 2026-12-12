@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  aggregateQtyToMilli,
   dateSchema,
   fyOf,
   GOODS_RECEIVED_NOT_BILLED_ACCOUNT,
@@ -386,7 +387,7 @@ async function cancelGrn(tx: Tx, id: string, actor: Actor, reason: string, date:
     const pl = poLines.find((p) => p.id === l.poLineId)!;
     const received = qtyToMilli(pl.receivedQty) - (qtyToMilli(l.receivedQty) - qtyToMilli(l.rejectedQty));
     const rejected = qtyToMilli(pl.rejectedQty) - qtyToMilli(l.rejectedQty);
-    const billedQty = qtyToMilli(billed.get(pl.id) ?? '0');
+    const billedQty = aggregateQtyToMilli(billed.get(pl.id) ?? '0');
     if (billedQty > received) {
       throw new DomainError(
         'GRN_BILLED',

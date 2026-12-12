@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import {
+  aggregateQtyToMilli,
   formatINR,
   fyOf,
   normalizeBillNo,
@@ -225,7 +226,7 @@ export async function openGrns(db: DbOrTx, vendorId: string, projectIds: string[
   const billed = await billedByLine(db, lines.map((l) => l.id), excludeBillId);
   const byPo = new Map<string, { purchaseOrderId: string; poNo: string | null; projectId: string; valuePaise: number }>();
   for (const l of lines) {
-    const left = qtyToMilli(l.receivedQty) - qtyToMilli(billed.get(l.id) ?? '0');
+    const left = qtyToMilli(l.receivedQty) - aggregateQtyToMilli(billed.get(l.id) ?? '0');
     if (left <= 0n) continue;
     const row = byPo.get(l.poId) ?? { purchaseOrderId: l.poId, poNo: l.poNo, projectId: l.projectId, valuePaise: 0 };
     row.valuePaise += qtyValuePaise(left, l.ratePaise);

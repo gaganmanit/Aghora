@@ -333,7 +333,7 @@ export function matchLine(l: {
 }): { status: MatchStatus; qtyOk: boolean; rateOk: boolean } {
   const tolBps = BigInt(Math.round(l.tolerancePct * 100));
   const received = qtyToMilli(l.receivedQty);
-  const billed = qtyToMilli(l.billedQty);
+  const billed = aggregateQtyToMilli(l.billedQty);
   const qtyOk = billed * 10000n <= received * (10000n + tolBps);
   const diff = BigInt(Math.abs(l.billRatePaise - l.poRatePaise));
   const rateOk = diff * 10000n <= BigInt(l.poRatePaise) * tolBps && l.poGstBps === l.billGstBps;

@@ -163,6 +163,7 @@ function BillView({ b }: { b: BillDetail }) {
       />
       {office && workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
 
+      {b.match && <div className="mb-5 min-w-0"><MatchPanel match={b.match} status={b.status} /></div>}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
           <Card flush>
@@ -217,11 +218,10 @@ function BillView({ b }: { b: BillDetail }) {
             />
           </Card>
 
-          {b.match && <MatchPanel match={b.match} />}
-
           <Card flush title={<span id="lines-h">Items</span>} description={`${b.lines.length} ${b.lines.length === 1 ? 'line' : 'lines'}`} aria-labelledby="lines-h">
             <DataTable
               bare
+              horizontalScroll
               label="Bill items"
               columns={columns}
               rows={b.lines}

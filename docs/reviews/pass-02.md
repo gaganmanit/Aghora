@@ -18,7 +18,8 @@
 | `0491c21` | Short deliveries and open purchase orders. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49009777979) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49009782120) checks passed. |
 | `130144c` | Supplier visits, purchasing permissions and migration 0027. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49011589686) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49011594444) checks passed. |
 | `b18a5fb` | Competing purchases from an open indent. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49013506858) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49013512441) checks passed. |
-| Supplier rates on the purchase order date | Migrations 0025 to 0027 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `ce7d07f` | Supplier rates on the purchase order date. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49014625660) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49014629651) checks passed. |
+| Split supplier bills and receipt matching | Migrations 0025 to 0027 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -212,6 +213,18 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** All 1,209 tests passed across shared (186), API (658) and web (365). All 34 Chromium scenarios, 11 WebKit scenarios and the previous-release transition passed. Reviewed phone and desktop screenshots, confirmed both builds, all typechecks, strict browser test compilation, ShellCheck, asset retention and equality of the 648 non-document source files in the verification copy.
 
+## Split supplier bills and receipt matching
+
+**Reproduction.** One synthetic bill with two individually valid lines of 60 billion units against one order line failed with HTTP 500. Two independent drafts for the same order line could also save concurrently. Their combined quantity then caused both bill details, the purchase order, the billable balance and the unbilled receipts lookup to fail. Discard also failed and rolled back, leaving both drafts in place. [Research and regression criteria](../research/erp-crm/pass-02.md#split-supplier-bills-and-receipt-matching).
+
+**Cause and recovery.** A sum of valid quantities can exceed the width of a single stored line. The [shared calculation](../../packages/shared/src/procurement.test.ts) and all readers of the billed sum use exact thousandths for aggregates. Individual entry limits stay fixed. The [API tests](../../apps/api/src/procurement/billedQuantity.test.ts) reproduce overlapping drafts, recover the correct available balance as each is discarded, prevent reversal of a billed delivery, require a reason for a mismatch and verify the approval record and reversal. One check compares the tolerance boundary with 0.001 more.
+
+**Review.** The older screen reported each split line as the whole bill. The [match panel](../../apps/web/src/routes/bills/MatchPanel.tsx) groups the current bill by purchase order line and separates the amount on each line from this bill’s total and the total across bills. Review also found that cancelled bills used a comparison containing their own quantity. A cancelled view now explains how its comparison differs from the live balance. Posted and cancelled bills no longer prompt for approval. The [phone layout](pass-02/bill-match-390.png) uses cards. The [desktop table](pass-02/bill-match-1440.png) uses the full content width after a screenshot showed the final columns were hard to reach.
+
+**Across releases.** The [browser test](../../e2e/bill-quantity-review.spec.ts) checks the three totals at 320, 390 and 1,440 pixels, discards a mismatched draft and checks the earlier bill again. For 100 accepted with 60 already billed, the available quantity returns to 40. The earlier `ce7d07f` tab can read the bill through the updated API. Refreshing displays the corrected comparison and the same draft can be discarded. No production data repair was attempted.
+
+**Verification.** All 1,220 tests passed across shared (187), API (662) and web (371). Chromium passed 35 scenarios, WebKit passed 12 and the earlier-release transition passed. Typechecks, strict compilation of four browser specifications, both production builds, ShellCheck and retained asset checks passed. All 651 non-document files matched the verification copy. Independent review covered the cumulative calculation, approval controls and presentation. Races between a bill and purchase order cancellation still need a separate check.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -222,7 +235,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and recovery of both turnkey and unit bookings, concurrent holds and cancellation history | Include refresh and active booking review in release checks |
 | 3 · JV land | Parcel and scheduler, payment recovery, checklist and closure races, separate approvals, reversals and linked ledgers | Recheck legacy drafts and open tabs on release |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
-| 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, billable amounts and outstanding commitments | Check draft edits, detailed bill matching and cumulative billed quantities |
+| 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments | Check draft edits and cancellation during linked bill creation |
 | 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent item codes, duplicate mappings, date-aware rate selection and issue checks | Verify prior-period pricing requirements before adding rate history |
 | 7 · Stock and assets | Count adjustments and transfers preserve quantity and value | Exercise wastage, asset custody and reversals |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |

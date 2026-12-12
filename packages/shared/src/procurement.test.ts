@@ -114,6 +114,18 @@ describe("GRN and match rules", () => {
     expect(withinOrder(100_000n, 60_000n, 40_001n, 0)).toBe(false);
   });
 
+  it("compares the total of multiple bill lines at the exact tolerance boundary", () => {
+    const line = {
+      receivedQty: "99900000000.000", billedQty: "100899000000.000",
+      poRatePaise: 1, billRatePaise: 1, poGstBps: 1800, billGstBps: 1800, tolerancePct: 1,
+    };
+    expect(matchLine(line)).toEqual({ status: "matched", qtyOk: true, rateOk: true });
+    expect(matchLine({ ...line, billedQty: "100899000000.001" })).toEqual({ status: "qty_mismatch", qtyOk: false, rateOk: true });
+    expect(matchLine({ ...line, billedQty: "120000000000.579", billRatePaise: 2 })).toEqual({ status: "qty_mismatch", qtyOk: false, rateOk: false });
+    expect(() => matchLine({ ...line, billedQty: "100899000000.0001" })).toThrow(RangeError);
+    expect(() => matchLine({ ...line, receivedQty: "120000000000" })).toThrow(RangeError);
+  });
+
   it("matches qty and rate within tolerance", () => {
     const base = { receivedQty: "100", billedQty: "100", poRatePaise: 38000, billRatePaise: 38000, poGstBps: 2800, billGstBps: 2800, tolerancePct: 1 };
     expect(matchLine(base).status).toBe("matched");

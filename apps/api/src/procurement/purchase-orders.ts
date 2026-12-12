@@ -161,7 +161,7 @@ export async function billedByLine(db: DbOrTx, poLineIds: string[], excludeBillI
       ),
     )
     .groupBy(purchaseBillLines.poLineId);
-  return new Map(rows.map((r) => [r.lineId!, qtyOut(r.qty)!]));
+  return new Map(rows.map((r) => [r.lineId!, milliToQty(aggregateQtyToMilli(r.qty))]));
 }
 
 const headerColumns = {
@@ -440,7 +440,7 @@ export async function billableLines(db: DbOrTx, poId: string, excludeBillId?: st
     status: po.status,
     lines: po.lines.map((l) => {
       const b = billed.get(l.id) ?? '0.000';
-      const left = qtyToMilli(l.receivedQty) - qtyToMilli(b);
+      const left = qtyToMilli(l.receivedQty) - aggregateQtyToMilli(b);
       return {
         poLineId: l.id,
         itemId: l.itemId,

@@ -1,5 +1,5 @@
 import { asc, eq, inArray } from 'drizzle-orm';
-import { matchLine, milliToQty, qtyToMilli, type MatchStatus } from '@aghora/shared';
+import { aggregateQtyToMilli, matchLine, milliToQty, qtyToMilli, type MatchStatus } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
 import { purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
 import { getSetting } from '../masters/settings.js';
@@ -59,7 +59,7 @@ export async function billMatch(
   for (const l of linked) thisBill.set(l.poLineId!, (thisBill.get(l.poLineId!) ?? 0n) + qtyToMilli(l.qty));
   const lines: MatchLine[] = linked.map((l) => {
     const pl = byId.get(l.poLineId!)!;
-    const billedTotal = qtyToMilli(others.get(pl.id) ?? '0') + thisBill.get(pl.id)!;
+    const billedTotal = aggregateQtyToMilli(others.get(pl.id) ?? '0') + thisBill.get(pl.id)!;
     const received = qtyToMilli(pl.receivedQty);
     const m = matchLine({
       receivedQty: milliToQty(received),
