@@ -204,7 +204,13 @@ function ReviewNotice({
   return (
     <section ref={notice} tabIndex={-1} className="scroll-mt-20 space-y-3 outline-none" aria-label="Document review">
       <Callout tone="warning" title={guard.check.isError ? 'Could not check document' : title}>
-        Your entries and selected file stay here. Check the saved document before another change. Checking does not save or upload.
+        {fresh && guard.canAccept
+          ? confirmed
+            ? 'The change is already saved. Finish the review to continue.'
+            : canAccept
+              ? 'Compare the saved details with your entries. You can continue editing after review.'
+              : 'Check the saved version and its file history below.'
+          : 'Your entries and selected file stay here. Check the saved document before another change.'}
       </Callout>
       {fresh && (
         <div className="rounded-lg bg-slate-50 p-3 text-sm">
@@ -333,7 +339,7 @@ function EditForm({
         }}
         onFinish={onDone}
       />
-      <ErrorBanner error={run.error} />
+      <ErrorBanner error={guard.review && guard.canAccept ? null : run.error} />
       <div className="flex justify-end gap-2">
         <Button variant="secondary" disabled={run.isPending} onClick={onDone}>
           Cancel
@@ -429,7 +435,7 @@ function NewVersion({
         }}
       />
       {unknownVersion && <p className="text-sm text-slate-600">Review the newer version above. The upload has stopped to avoid a duplicate.</p>}
-      <ErrorBanner error={run.error} />
+      <ErrorBanner error={guard.review && guard.canAccept ? null : run.error} />
       <Button
         size="sm"
         icon={FileUp}
@@ -544,7 +550,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
         ) : undefined
       }
     >
-      <ErrorBanner error={denied ?? q.error ?? archive.error} />
+      <ErrorBanner error={denied ?? q.error ?? (archiveGuard.review && archiveGuard.canAccept ? null : archive.error)} />
       {q.isPending && <Skeleton className="h-60 w-full" />}
       {!d && (!!denied || !!q.error) && (
         <Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>

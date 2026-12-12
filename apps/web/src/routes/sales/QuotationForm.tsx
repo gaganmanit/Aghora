@@ -337,22 +337,22 @@ function Inner({
                   <Field className="relative z-10" compact label="Quoted rate per sq ft" error={errors[`tiers.${QUOTE_TIERS.indexOf(t)}.ratePaise`] ? 'Enter the rate' : undefined} hint={rateHint(goodRate(t), listRate(t), d, over)}>
                     <MoneyInput align="right" aria-label={`${TIER_LABEL[t]} rate per sq ft`} value={rates[t]} onChange={(v) => setRates((r) => ({ ...r, [t]: v }))} />
                   </Field>
-                  <dl className="space-y-1 text-sm tabular-nums">
-                    <div className="flex justify-between text-slate-600">
+                  <dl className="space-y-1 text-sm tabular-nums [&_dd]:ml-auto [&_dd]:max-w-full [&_dd]:text-right [&_dd]:wrap-anywhere">
+                    <div className="flex flex-wrap justify-between gap-x-2 text-slate-600">
                       <dt>Construction</dt>
                       <dd>{formatINR(a.constructionPaise)}</dd>
                     </div>
                     {a.extrasPaise > 0 && (
-                      <div className="flex justify-between text-slate-600">
+                      <div className="flex flex-wrap justify-between gap-x-2 text-slate-600">
                         <dt>Extras</dt>
                         <dd>{formatINR(a.extrasPaise)}</dd>
                       </div>
                     )}
-                    <div className="flex justify-between text-slate-600">
+                    <div className="flex flex-wrap justify-between gap-x-2 text-slate-600">
                       <dt>GST</dt>
                       <dd>{formatINR(a.gstPaise)}</dd>
                     </div>
-                    <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold text-slate-900">
+                    <div className="flex flex-wrap justify-between gap-x-2 border-t border-slate-200 pt-2 text-base font-semibold text-slate-900">
                       <dt>Total</dt>
                       <dd>{formatINR(a.totalPaise)}</dd>
                     </div>

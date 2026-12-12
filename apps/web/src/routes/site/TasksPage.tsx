@@ -1,17 +1,37 @@
 import { can, formatINR } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { HardHat, ListChecks, Pencil, Plus } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError, type SessionUser } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Card, Checkbox, DataTable, Drawer, EmptyState, Field, FootCell, formatDate, IconButton, Input, PageHeader, Select, StatusBadge, toast, type Column } from '../../components/ui';
+import {
+  Button,
+  Callout,
+  Card,
+  Checkbox,
+  DataTable,
+  Drawer,
+  EmptyState,
+  Field,
+  FootCell,
+  formatDate,
+  IconButton,
+  Input,
+  PageHeader,
+  Select,
+  StatusBadge,
+  toast,
+  type Column,
+} from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { LabourTabs } from '../labour/LabourTabs';
+import type { Project } from '../masters/types';
 import { tasksKey, type ProjectTask, type TaskCosts } from './types';
 
 const LAST_PROJECT_KEY = 'aghora.attendance.project';
+type TaskDraft = { projectId: string; projectLabel: string; actorId: string; task?: ProjectTask };
 const monthStart = (d: string) => `${d.slice(0, 8)}01`;
 
 /**
@@ -31,7 +51,13 @@ export function TasksPage() {
   });
   const office = !!me && me.role !== 'supervisor';
   const canManage = !!me && can(me.role, 'tasks.manage');
-  const [editing, setEditing] = useState<ProjectTask | 'new' | null>(null);
+  const [editing, setEditing] = useState<TaskDraft | null>(null);
+  const openTask = (task?: ProjectTask) => {
+    const project = rows.find((p) => p.id === projectId);
+    if (!project || !me || !canManage) return;
+    setChosen(projectId);
+    setEditing({ projectId, projectLabel: projectLabel(project), actorId: me.id, task });
+  };
 
   const columns: Column<ProjectTask>[] = [
     {
@@ -67,7 +93,7 @@ export function TasksPage() {
           {
             header: '',
             width: '56px',
-            cell: (t: ProjectTask) => <IconButton icon={Pencil} label={`Edit ${t.name}`} onClick={() => setEditing(t)} />,
+            cell: (t: ProjectTask) => <IconButton icon={Pencil} label={`Edit ${t.name}`} onClick={() => openTask(t)} />,
           },
         ]
       : []),
@@ -83,7 +109,7 @@ export function TasksPage() {
         actions={
           canManage &&
           projectId && (
-            <Button icon={Plus} onClick={() => setEditing('new')}>
+            <Button icon={Plus} onClick={() => openTask()}>
               New task
             </Button>
           )
@@ -135,14 +161,24 @@ export function TasksPage() {
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {!t.active && <StatusBadge status="inactive" size="sm" />}
-                {canManage && <IconButton icon={Pencil} label={`Edit ${t.name}`} onClick={() => setEditing(t)} />}
+                {canManage && <IconButton icon={Pencil} label={`Edit ${t.name}`} onClick={() => openTask(t)} />}
               </div>
             </div>
           )}
         />
       )}
       {office && projectId && <CostByTask projectId={projectId} />}
-      {editing && projectId && <TaskDrawer projectId={projectId} task={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+      {editing && (
+        <TaskDrawer
+          key={`${editing.projectId}:${editing.task?.id ?? 'new'}`}
+          context={editing}
+          selectedProjectId={projectId}
+          projectReadError={projects.error}
+          projectFetching={projects.isFetching}
+          onUseOriginal={setChosen}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </div>
   );
 }
@@ -227,48 +263,120 @@ function CostByTask({ projectId }: { projectId: string }) {
   );
 }
 
-function TaskDrawer({ projectId, task, onClose }: { projectId: string; task?: ProjectTask; onClose: () => void }) {
+function TaskDrawer({
+  context,
+  selectedProjectId,
+  projectReadError,
+  projectFetching,
+  onUseOriginal,
+  onClose,
+}: {
+  context: TaskDraft;
+  selectedProjectId: string;
+  projectReadError: unknown;
+  projectFetching: boolean;
+  onUseOriginal: (projectId: string) => void;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
+  const [opening] = useState(context);
+  const { projectId, task } = opening;
   const [name, setName] = useState(task?.name ?? '');
   const [code, setCode] = useState(task?.code ?? '');
   const [active, setActive] = useState(task?.active ?? true);
   const [tried, setTried] = useState(false);
+  const [needsReview, setNeedsReview] = useState(false);
+  const busy = useRef(false);
+  const eligible = (projects: Project[] | undefined, actor: SessionUser | undefined) =>
+    !!actor &&
+    actor.id === opening.actorId &&
+    can(actor.role, 'tasks.manage') &&
+    !!projects?.some((p) => p.id === projectId && (!!task || p.status === 'active')) &&
+    (!task || task.projectId === projectId);
+  const eligibleOriginal = () => {
+    const state = qc.getQueryState<Project[]>(['projects']);
+    return !state?.error && state?.fetchStatus === 'idle' && eligible(state.data, qc.getQueryData<SessionUser>(['me']));
+  };
+  const contextProblem =
+    !!projectReadError || selectedProjectId !== projectId || !eligible(qc.getQueryData<Project[]>(['projects']), qc.getQueryData<SessionUser>(['me']));
+  useEffect(() => {
+    if (contextProblem) setNeedsReview(true);
+  }, [contextProblem]);
+  const check = useMutation({
+    networkMode: 'always',
+    mutationFn: async () => {
+      const actorBefore = qc.getQueryData<SessionUser>(['me'])?.id;
+      await qc.cancelQueries({ queryKey: ['projects'], exact: true });
+      const [projects, actor] = await Promise.all([api<Project[]>('/api/projects'), api<SessionUser>('/api/me')]);
+      if (qc.getQueryData<SessionUser>(['me'])?.id !== actorBefore) throw new Error('The signed-in operator changed during this check. Check again.');
+      return { projects, actor, allowed: eligible(projects, actor) };
+    },
+    onMutate: () => {
+      setNeedsReview(true);
+    },
+    onSuccess: (result) => {
+      qc.setQueryData(['projects'], result.projects);
+      qc.setQueryData(['me'], result.actor);
+    },
+    onSettled: () => {
+      busy.current = false;
+    },
+  });
+  const blocked = needsReview || contextProblem || projectFetching || check.isPending;
   const codeOk = !code.trim() || /^[A-Za-z0-9][A-Za-z0-9-]{0,19}$/.test(code.trim());
   const save = useMutation({
-    mutationFn: () => {
+    networkMode: 'always',
+    mutationFn: async () => {
+      if (!eligibleOriginal() || selectedProjectId !== projectId || needsReview) throw new Error('Check the original site before saving this task.');
       const body = { name: name.trim(), code: code.trim() || null, active };
-      return task
-        ? api<ProjectTask>(`/api/projects/${projectId}/tasks/${task.id}`, {
-            method: 'PATCH',
-            body,
-          })
-        : api<ProjectTask>(`/api/projects/${projectId}/tasks`, {
-            method: 'POST',
-            body,
-          });
+      const saved = task
+        ? await api<ProjectTask>(`/api/projects/${projectId}/tasks/${task.id}`, { method: 'PATCH', body })
+        : await api<ProjectTask>(`/api/projects/${projectId}/tasks`, { method: 'POST', body });
+      if (saved.projectId !== projectId || (task && saved.id !== task.id)) throw new Error('The saved task could not be confirmed. Your entries are kept.');
+      return saved;
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && [403, 404].includes(error.status)) setNeedsReview(true);
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: tasksKey(projectId) });
       toast.success(task ? 'Task saved' : 'Task added');
       onClose();
     },
+    onSettled: () => {
+      busy.current = false;
+    },
   });
   const go = () => {
     setTried(true);
-    if (!name.trim() || !codeOk) return;
+    if (busy.current || blocked || !eligibleOriginal() || !name.trim() || !codeOk) return;
+    busy.current = true;
     save.mutate();
   };
+  const close = () => {
+    if (!busy.current) onClose();
+  };
+  const notice = useRef<HTMLElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!blocked) return;
+    const timer = setTimeout(() => {
+      notice.current?.focus({ preventScroll: true });
+      notice.current?.scrollIntoView?.({ block: 'nearest' });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [blocked, check.status]);
   return (
     <Drawer
       title={task ? 'Edit task' : 'New task'}
-      description="Attendance on this site can be booked to it."
-      onClose={onClose}
+      description={opening.projectLabel}
+      onClose={close}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" disabled={save.isPending || check.isPending} onClick={close}>
             Cancel
           </Button>
-          <Button loading={save.isPending} onClick={go}>
+          <Button disabled={blocked} loading={save.isPending} onClick={go}>
             {task ? 'Save' : 'Add task'}
           </Button>
         </>
@@ -282,14 +390,74 @@ function TaskDrawer({ projectId, task, onClose }: { projectId: string; task?: Pr
           go();
         }}
       >
+        {blocked && (
+          <section ref={notice} tabIndex={-1} aria-label="Task site review" className="scroll-mt-20 space-y-3 outline-none">
+            <Callout
+              tone="warning"
+              title={
+                check.isError
+                  ? 'Could not check original site'
+                  : check.isSuccess && !check.data.allowed
+                    ? 'Original site is unavailable'
+                    : 'Original site needs review'
+              }
+            >
+              Your entries are kept for {opening.projectLabel}. Check the original site and operator before saving.
+            </Callout>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                disabled={save.isPending}
+                loading={check.isPending}
+                onClick={() => {
+                  if (!busy.current) {
+                    busy.current = true;
+                    check.mutate();
+                  }
+                }}
+              >
+                Check original site
+              </Button>
+              {check.isSuccess && check.data.allowed && eligibleOriginal() && (
+                <Button
+                  onClick={() => {
+                    if (busy.current || !eligibleOriginal()) return;
+                    onUseOriginal(projectId);
+                    setNeedsReview(false);
+                    check.reset();
+                    save.reset();
+                    setTimeout(() => nameInput.current?.focus(), 0);
+                  }}
+                >
+                  Continue on original site
+                </Button>
+              )}
+            </div>
+            <ErrorBanner error={check.error} />
+          </section>
+        )}
         <ErrorBanner error={save.error} />
-        <Field label="Name" error={tried && !name.trim() ? 'Name the task' : undefined}>
-          <Input inputSize="lg" autoFocus value={name} maxLength={150} placeholder="e.g. Block A 2nd floor slab shuttering" onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Code (optional)" hint="Letters, digits and dashes, e.g. A-SLAB2" error={tried && !codeOk ? 'Letters, digits and dashes, up to 20' : undefined}>
-          <Input inputSize="lg" className="uppercase" value={code} maxLength={20} onChange={(e) => setCode(e.target.value)} />
-        </Field>
-        {task && <Checkbox label="Active (offered when marking attendance)" checked={active} onChange={(e) => setActive(e.target.checked)} />}
+        <fieldset disabled={save.isPending || check.isPending} className="space-y-4">
+          <Field label="Name" error={tried && !name.trim() ? 'Name the task' : undefined}>
+            <Input
+              ref={nameInput}
+              inputSize="lg"
+              autoFocus
+              value={name}
+              maxLength={150}
+              placeholder="e.g. Block A 2nd floor slab shuttering"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field
+            label="Code (optional)"
+            hint="Letters, digits and dashes, e.g. A-SLAB2"
+            error={tried && !codeOk ? 'Letters, digits and dashes, up to 20' : undefined}
+          >
+            <Input inputSize="lg" className="uppercase" value={code} maxLength={20} onChange={(e) => setCode(e.target.value)} />
+          </Field>
+          {task && <Checkbox label="Active (offered when marking attendance)" checked={active} onChange={(e) => setActive(e.target.checked)} />}
+        </fieldset>
       </form>
     </Drawer>
   );

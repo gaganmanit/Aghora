@@ -8,7 +8,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // A new worker must wait until every old tab is closed. Activating it early
+      // can reload a quotation editor or discard files selected on another tab.
+      registerType: 'prompt',
       manifest: {
         name: 'Aghora Buildcon',
         short_name: 'Aghora',
@@ -25,6 +27,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        skipWaiting: false,
+        clientsClaim: false,
         // App shell only: precache built assets; API traffic is never cached or answered by the shell.
         globPatterns: ['**/*.{js,css,html,png,svg,webmanifest}'],
         navigateFallback: '/index.html',

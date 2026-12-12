@@ -1,3 +1,4 @@
+import { measuredPosition } from '../../geolocation';
 import { ASSET_CONDITION_LABEL, assetDateMinimum, can, formatINR, WRITEOFF_REASON_LABEL, WRITEOFF_REASONS, type AssetCondition, type CustodianType, type WriteoffReason } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -375,7 +376,9 @@ function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
     setGeoState('asking');
     navigator.geolocation.getCurrentPosition(
       (p) => {
-        setGeo({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: Math.round(p.coords.accuracy) });
+        const point = measuredPosition(p.coords);
+        if (!point) return setGeoState('denied');
+        setGeo({ ...point, accuracyM: Math.round(point.accuracyM) });
         setGeoState('idle');
       },
       () => setGeoState('denied'),

@@ -1,3 +1,4 @@
+import { coordinates } from '../../geolocation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { PROJECT_TYPES, projectCreateSchema } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -67,8 +68,10 @@ export function ProjectForm({ project, onDone }: { project?: Project; onDone: ()
     if (!navigator.geolocation) return setLocError('Location is not available on this device.');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setValue('geofenceLat', Number(pos.coords.latitude.toFixed(6)), { shouldDirty: true });
-        setValue('geofenceLng', Number(pos.coords.longitude.toFixed(6)), { shouldDirty: true });
+        const point = coordinates(pos.coords);
+        if (!point) return setLocError('Could not get your location. Try again or type the values.');
+        setValue('geofenceLat', Number(point.lat.toFixed(6)), { shouldDirty: true });
+        setValue('geofenceLng', Number(point.lng.toFixed(6)), { shouldDirty: true });
         setValue('geofenceRadiusM', 200, { shouldDirty: true });
       },
       () => setLocError('Could not get your location. Allow location access or type the values.'),

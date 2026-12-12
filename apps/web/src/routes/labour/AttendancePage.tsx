@@ -1,3 +1,4 @@
+import { currentPosition } from '../../geolocation';
 import type { AttendanceStatus } from '@aghora/shared';
 import { can } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -22,7 +23,6 @@ import { tasksKey, type ProjectTask } from '../site/types';
 const LAST_PROJECT_KEY = 'aghora.attendance.project';
 const MAX_OT = 12;
 const OT_STEP = 0.5;
-const GPS_TIMEOUT_MS = 5000;
 
 const STATUS_BUTTONS: { status: AttendanceStatus; word: string; label: string; on: string }[] = [
   { status: 'P', word: 'present', label: 'Present', on: 'bg-emerald-600 text-white shadow-sm ring-emerald-700' },
@@ -32,28 +32,6 @@ const STATUS_BUTTONS: { status: AttendanceStatus; word: string; label: string; o
 const STATUS_OFF = 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50 hover:text-slate-900';
 
 const WEEKDAY = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', timeZone: 'UTC' });
-
-/** The phone's position, or nothing if it is denied, unavailable or slower than 5 seconds. Never rejects. */
-function currentPosition(): Promise<{ lat: number; lng: number } | undefined> {
-  const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined;
-  if (!geo) return Promise.resolve(undefined);
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(undefined), GPS_TIMEOUT_MS + 500);
-    const done = (v: { lat: number; lng: number } | undefined) => {
-      clearTimeout(timer);
-      resolve(v);
-    };
-    try {
-      geo.getCurrentPosition(
-        (p) => done({ lat: p.coords.latitude, lng: p.coords.longitude }),
-        () => done(undefined),
-        { timeout: GPS_TIMEOUT_MS, maximumAge: 60_000 },
-      );
-    } catch {
-      done(undefined);
-    }
-  });
-}
 
 /** Daily attendance for a project: one big row per labourer, saved in one go. Never shows money. */
 export function AttendancePage() {

@@ -1,3 +1,4 @@
+import { measuredPosition } from '../../geolocation';
 import { can, formatINR } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -329,7 +330,9 @@ function VisitDrawer({ vendor, onClose }: { vendor: VendorProfile; onClose: () =
       (p) => {
         if (!alive.current || request !== locationRequest.current) return;
         setLocating(false);
-        setFix({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyM: p.coords.accuracy });
+        const point = measuredPosition(p.coords);
+        if (!point) return setGeoError('Could not get the location. Try again in the open.');
+        setFix(point);
       },
       (e) => {
         if (!alive.current || request !== locationRequest.current) return;

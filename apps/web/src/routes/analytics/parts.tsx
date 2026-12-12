@@ -98,7 +98,7 @@ export function BudgetDialog({ row, onClose }: { row: BudgetRow; onClose: () => 
       title={`Budget · ${row.projectCode} ${row.projectName}`}
       icon={Calculator}
       size="md"
-      description="The cost budget by head for the whole project. Actuals come from approved entries tagged to the project; wastage is the value of stock written off."
+      description="The cost budget by head for the whole project. Actuals include posted project costs, wastage and credits."
       onClose={onClose}
       footer={
         <>

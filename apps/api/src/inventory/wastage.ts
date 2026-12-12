@@ -36,7 +36,7 @@ import {
   type WorkflowDoc,
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
-import { requirePermission, type AuthUser } from '../auth/guard.js';
+import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import { loadParty } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { contractorRecoveries, wastageLogs } from '../db/schema/inventory.js';
@@ -167,6 +167,7 @@ export async function updateWastage(tx: Tx, id: string, patch: WastagePatch, use
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} wastage log cannot be edited`);
   if (locked.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the person who logged it can edit a draft');
+  assertProjectAccess(user, locked.projectId);
   const before = await getWastage(tx, id);
   const merged = wastageCreateSchema.parse({
     projectId: locked.projectId,

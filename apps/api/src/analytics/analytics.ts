@@ -11,7 +11,7 @@ import { bankStatementLines } from '../db/schema/bank.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { projects } from '../db/schema/masters.js';
 import { deliveryValuePaise } from '../procurement/deliveryValue.js';
-import { purchaseOrders, stockMovements } from '../db/schema/procurement.js';
+import { purchaseOrders } from '../db/schema/procurement.js';
 import { parties } from '../db/schema/masters.js';
 import { docLabel } from '../alerts/notifications.js';
 import { gstMonthSummary } from '../gst/routes.js';
@@ -22,6 +22,7 @@ const net = sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines
 /** Which budget head an account's postings count under (project-tagged lines only). */
 export function headOf(code: string): BudgetHead | null {
   if (code === '5100') return 'material';
+  if (code === '5610') return 'wastage';
   if (code === '5200') return 'labour';
   if (code === '5300') return 'subcontract';
   if (code === '5400' || /^12\d\d$/.test(code)) return 'assets';
@@ -30,9 +31,10 @@ export function headOf(code: string): BudgetHead | null {
 }
 
 /**
- * Budget against actual cost per project and head, project to date (up to `to`). Material is
- * 5100 less the value of stock written off as wastage, which is its own head; assets are tool
- * and machinery hire (5400) plus fixed assets bought for the project (12xx).
+ * Budget against net ledger cost per project and head, project to date (up to `to`).
+ * Material consumption and price credits stay on 5100; posted wastage on 5610 is its own
+ * head. Stock movements do not add another expense. Credits and reversals keep their signs;
+ * assets include tool/machinery hire (5400) and fixed assets bought for the project (12xx).
  */
 export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: string; projectIds?: string[] }) {
   const list = await db
@@ -49,23 +51,16 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
     .where(and(inArray(journalLines.projectId, ids), lte(journalEntries.date, f.to), sql`(${accounts.code} like '5%' or ${accounts.code} like '12%' or ${accounts.code} = '4100')`))
     .groupBy(journalLines.projectId, accounts.code);
-  const wastage = await db
-    .select({ projectId: stockMovements.projectId, value: sql<number>`coalesce(-sum(${stockMovements.valuePaise}), 0)::bigint`.mapWith(Number) })
-    .from(stockMovements)
-    .where(and(inArray(stockMovements.projectId, ids), eq(stockMovements.type, 'WASTAGE'), lte(stockMovements.date, f.to)))
-    .groupBy(stockMovements.projectId);
   const budgets = await db.select().from(projectBudgets).where(inArray(projectBudgets.projectId, ids));
   return list.map((p) => {
     const actual: Record<BudgetHead, number> = { material: 0, labour: 0, subcontract: 0, assets: 0, wastage: 0, other: 0 };
     let revenue = 0;
     for (const l of lines.filter((x) => x.projectId === p.id)) {
       if (l.code === '4100') revenue += -l.net;
+      // The wastage journal already records this cost; classify it exactly once.
       const h = headOf(l.code);
       if (h) actual[h] += l.net;
     }
-    const w = wastage.find((x) => x.projectId === p.id)?.value ?? 0;
-    actual.wastage = w;
-    actual.material = Math.max(0, actual.material - w);
     const budget = new Map(budgets.filter((b) => b.projectId === p.id).map((b) => [b.head as BudgetHead, b.amountPaise]));
     const heads = BUDGET_HEADS.map((head) => ({ head, budgetPaise: budget.get(head) ?? 0, actualPaise: actual[head] }));
     const updated = budgets.filter((b) => b.projectId === p.id).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];

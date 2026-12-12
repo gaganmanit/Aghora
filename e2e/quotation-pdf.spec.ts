@@ -200,3 +200,26 @@ test.describe('Approved proposal contacts', () => {
     expect(latest.text).not.toContain('SUPERSEDED');
   });
 });
+
+test('shows every rupee amount within its tier on a phone, tablet and laptop', async ({ page, request, baseURL }) => {
+  const { quote } = await openDraft(page, request, baseURL);
+  await page.goto(`/quotations/${quote.id}`);
+  const tiers = page.getByRole('radiogroup', { name: 'Preview tier' });
+  for (const view of ['detail', 'edit']) {
+    if (view === 'edit') await page.getByRole('button', { name: 'Edit draft' }).click();
+    await expect(tiers.getByText('Construction', { exact: true })).toHaveCount(3);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    for (const width of [1280, 1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const clipped = await tiers.locator('dl > div').evaluateAll((rows) =>
+        rows.filter(row => {
+          const card = row.closest('dl')!.getBoundingClientRect();
+          const label = row.querySelector('dt')!.getBoundingClientRect();
+          const amount = row.querySelector('dd')!.getBoundingClientRect();
+          return row.scrollWidth > row.clientWidth + 1 || amount.right > card.right + 1
+            || (amount.top < label.bottom - 1 && amount.left < label.right + 4);
+        }).map(row => row.textContent));
+      expect(clipped, `${view} at ${width}px`).toEqual([]);
+    }
+  }
+});

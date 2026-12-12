@@ -274,7 +274,7 @@ export function AnalyticsPage() {
           </Card>
         )}
 
-        <Card title="Budget against actual" description="Project to date, by cost head. Material is net of wastage, which has its own head." flush>
+        <Card title="Budget against actual" description="Project to date, by cost head. Posted wastage is shown separately. Credits reduce recorded costs." flush>
           {loading || !a ? (
             <div className="space-y-3 p-5">
               <Skeleton className="h-5 w-1/3" />

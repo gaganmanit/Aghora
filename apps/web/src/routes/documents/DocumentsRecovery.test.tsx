@@ -166,6 +166,8 @@ it('pins edit revision and keeps local details after a 409 until deliberate GET 
   await userEvent.click(d.getByRole('button', { name: 'Check document' }));
   await d.findByRole('button', { name: 'Use reviewed document' });
   expect(patches).toBe(1);
+  expect(d.queryByText('Document changed.')).toBeNull();
+  expect(d.getByText(/Compare the saved details/)).toBeTruthy();
   expect(d.getByLabelText('Title')).toHaveProperty('value', 'My retained title');
 });
 it('keeps renewal file, date and note through a temporary read failure and revision changes without blindly saving', async () => {

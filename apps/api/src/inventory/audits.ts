@@ -35,7 +35,7 @@ import {
   type WorkflowDoc,
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
-import { requirePermission, type AuthUser } from '../auth/guard.js';
+import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { stockAuditLines, stockAudits } from '../db/schema/inventory.js';
 import { projects } from '../db/schema/masters.js';
@@ -214,6 +214,7 @@ export async function countAudit(tx: Tx, id: string, input: StockAuditCount, use
   if (!a) throw docNotFound();
   if (a.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${a.status} audit cannot be changed`);
   if (a.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the person counting can enter counts');
+  assertProjectAccess(user, a.projectId);
   const existing = new Map((await tx.select().from(stockAuditLines).where(eq(stockAuditLines.auditId, id))).map((l) => [l.itemId, l]));
   const fresh = input.lines.filter((l) => !existing.has(l.itemId)).map((l) => l.itemId);
   if (fresh.length) await loadItems(tx, fresh);

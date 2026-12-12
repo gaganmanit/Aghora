@@ -262,27 +262,27 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                     {t.tagline && <p className="mt-1.5 text-label text-slate-600">{t.tagline}</p>}
                   </div>
                   <div className="p-4">
-                    <p className="text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">{formatINR(t.totalPaise).replace(/\.00$/, '')}</p>
+                    <p className="text-2xl font-semibold tracking-tight text-slate-900 tabular-nums wrap-anywhere">{formatINR(t.totalPaise).replace(/\.00$/, '')}</p>
                     <p className="text-label text-slate-500">incl. GST {bpsPct(quote.gstBps)}</p>
-                    <dl className="mt-3 space-y-1 border-t border-slate-100 pt-3 text-sm tabular-nums">
-                      <div className="flex justify-between">
+                    <dl className="mt-3 space-y-1 border-t border-slate-100 pt-3 text-sm tabular-nums [&_dd]:ml-auto [&_dd]:max-w-full [&_dd]:text-right [&_dd]:wrap-anywhere">
+                      <div className="flex flex-wrap justify-between gap-x-2">
                         <dt className="text-slate-500">Rate</dt>
                         <dd className="font-medium text-slate-900">
                           {t.ratePaise < t.listRatePaise && <span className="mr-1.5 text-label font-normal text-slate-400 line-through">{formatINR(t.listRatePaise).replace(/\.00$/, '')}</span>}
                           {formatINR(t.ratePaise).replace(/\.00$/, '')}/sq ft
                         </dd>
                       </div>
-                      <div className="flex justify-between">
+                      <div className="flex flex-wrap justify-between gap-x-2">
                         <dt className="text-slate-500">Construction</dt>
                         <dd>{formatINR(t.constructionPaise)}</dd>
                       </div>
                       {t.extrasPaise > 0 && (
-                        <div className="flex justify-between">
+                        <div className="flex flex-wrap justify-between gap-x-2">
                           <dt className="text-slate-500">Extras</dt>
                           <dd>{formatINR(t.extrasPaise)}</dd>
                         </div>
                       )}
-                      <div className="flex justify-between">
+                      <div className="flex flex-wrap justify-between gap-x-2">
                         <dt className="text-slate-500">CGST + SGST</dt>
                         <dd>{formatINR(t.cgstPaise + t.sgstPaise)}</dd>
                       </div>

@@ -94,7 +94,10 @@ test('finishes a saved inspection after the second photograph fails without repe
     });
     await dialog.getByRole('button', { name: 'Record check-in', exact: true }).click();
     const check = dialog.getByRole('button', { name: 'Check status', exact: true });
-    await expect(check).toBeVisible();
+    // The draft ID appears while the first upload is still running. Review is enabled
+    // only once the save has settled and the second upload has actually failed.
+    await expect(check).toBeEnabled();
+    expect(uploads).toEqual([photo.name, 'fictional-detail.png']);
     const first = await detail();
     expect(first.verifications).toHaveLength(1);
     const draft = first.verifications[0];

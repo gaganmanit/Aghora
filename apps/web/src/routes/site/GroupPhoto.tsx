@@ -1,3 +1,4 @@
+import { currentPosition } from '../../geolocation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, MapPin, MapPinOff } from 'lucide-react';
 import { useId } from 'react';
@@ -8,31 +9,6 @@ import { Card, Spinner } from '../../components/ui';
 import type { AttendanceDayRecord } from './types';
 
 const dayKey = (projectId: string, date: string) => ['attendance-day', projectId, date] as const;
-
-/** The phone's position within 5 seconds, or nothing. */
-function position(): Promise<{ lat: number; lng: number } | undefined> {
-  const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined;
-  if (!geo) return Promise.resolve(undefined);
-  return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(undefined), 5500);
-    try {
-      geo.getCurrentPosition(
-        (p) => {
-          clearTimeout(t);
-          resolve({ lat: p.coords.latitude, lng: p.coords.longitude });
-        },
-        () => {
-          clearTimeout(t);
-          resolve(undefined);
-        },
-        { timeout: 5000, maximumAge: 60_000 },
-      );
-    } catch {
-      clearTimeout(t);
-      resolve(undefined);
-    }
-  });
-}
 
 /**
  * The day's group photo of the labour at a site (optional): opening the day records the
@@ -58,7 +34,7 @@ export function GroupPhoto({ projectId, date, canMark }: { projectId: string; da
     mutationFn: async (files: File[]) => {
       let id = day?.id;
       if (!id) {
-        const pos = await position();
+        const pos = await currentPosition();
         id = (await api<{ day: AttendanceDayRecord }>(`/api/projects/${projectId}/attendance/${date}/day`, { method: 'POST', body: pos ?? {} })).day.id;
       }
       for (const f of files) await uploadAttachment('attendance_day', id, f);

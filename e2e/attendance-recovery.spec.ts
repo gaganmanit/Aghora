@@ -15,7 +15,7 @@ async function call<T>(office: APIRequestContext, path: string, method = 'GET', 
   if (!response.ok()) throw new Error(`Local fixture ${method} ${path} returned ${response.status()}`);
   return response.json();
 }
-async function fixture(page: Page, info: TestInfo) {
+async function fixture(page: Page, info: TestInfo, geofence = false) {
   const run = Date.now().toString(36) + info.workerIndex;
   const phone = '96' + Date.now().toString().slice(-8);
   const password = 'local-only-recovery-123';
@@ -37,6 +37,7 @@ async function fixture(page: Page, info: TestInfo) {
     type: 'turnkey',
     stateCode: '23',
     siteAddress: 'Disposable attendance site, Bhopal',
+    ...(geofence ? { geofenceLat: 23.2599, geofenceLng: 77.4126, geofenceRadiusM: 200 } : {}),
   });
   const first = await call<Worker>(api, '/api/parties', 'POST', {
     type: 'labour',
@@ -70,7 +71,7 @@ async function fixture(page: Page, info: TestInfo) {
   await page.goto('/labour');
   await expect(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(project.id);
   await expect(page.getByRole('button', { name: first.name + ' present', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  return { api, project, first, second, day, attendance, grid };
+  return { api, project, first, second, day, attendance, grid, user };
 }
 function saveResponse(page: Page, path: string) {
   return page.waitForResponse((r) => new URL(r.url()).pathname === path && r.request().method() === 'PUT');
@@ -221,6 +222,101 @@ test('restores an unsaved phone draft after connection loss and reload and saves
     await expect(page.getByText('Unsaved attendance restored', { exact: true })).toHaveCount(0);
     expect(writes).toBe(1);
   } finally {
+    await f.api.dispose();
+  }
+});
+
+test.describe('phone location and the attendance record', () => {
+  test.use({ permissions: ['geolocation'], serviceWorkers: 'block' });
+  for (const mark of ['inside', 'outside', 'unavailable'] as const) {
+    test('records a supervisor mark when the reported position is ' + mark, async ({ page, context }, info) => {
+      const coords = { latitude: mark === 'outside' ? 23.2699 : 23.2599, longitude: 77.4126, accuracy: 15 };
+      await context.setGeolocation(mark === 'unavailable' ? null : coords);
+      const f = await fixture(page, info, true);
+      try {
+        await page.getByRole('button', { name: f.second.name + ' present', exact: true }).click();
+        const reply = saveResponse(page, f.attendance);
+        await page.getByRole('button', { name: 'Save attendance (1)', exact: true }).click();
+        const saved = await reply;
+        expect(saved.status()).toBe(200);
+        const draft = saved.request().postDataJSON();
+        const result = await saved.json();
+        if (mark === 'unavailable') {
+          expect(draft).not.toHaveProperty('lat');
+          expect(draft).not.toHaveProperty('lng');
+          expect(result.distanceM).toBeNull();
+        } else {
+          expect(draft).toMatchObject({ lat: coords.latitude, lng: coords.longitude });
+          if (mark === 'inside') expect(result.distanceM).toBe(0);
+          else {
+            expect(result.distanceM).toBeGreaterThan(1000);
+            expect(result.distanceM).toBeLessThan(1200);
+          }
+        }
+        expect(result.outsideGeofence).toEqual(mark === 'outside' ? [f.second.id] : []);
+        expect(await exactGrid(f.api, f.grid, f.second.id, f.day)).toMatchObject({ status: 'P', outsideGeofence: mark === 'outside' });
+        const status = page.getByRole('status').filter({ hasText: 'Attendance saved' });
+        await expect(status).toBeVisible();
+        if (mark === 'outside') {
+          await expect(status).toContainText('Marked from outside the site');
+          await expect(status).toContainText(f.second.name);
+          await status.scrollIntoViewIfNeeded();
+          await page.screenshot({ path: info.outputPath('attendance-location-390.png') });
+        } else await expect(status).not.toContainText('Marked from outside the site');
+      } finally {
+        await f.api.dispose();
+      }
+    });
+  }
+});
+
+test('keeps a drafted task on its original site after reassignment and reconnect', async ({ page, context }, info) => {
+  const f = await fixture(page, info);
+  try {
+    const path = '/api/projects/' + f.project.id + '/tasks';
+    const alt = await call<{ id: string }>(f.api, '/api/projects', 'POST', {
+      code: 'AL-' + f.project.code.slice(4),
+      name: 'Additional site ' + f.project.code,
+      type: 'turnkey',
+      stateCode: '23',
+      siteAddress: 'Separate test site',
+    });
+    const assignments = '/api/users/' + f.user.id + '/projects';
+    const change = (projectIds: string[]) => call(f.api, assignments, 'PUT', { projectIds });
+    await page.goto('/labour/tasks');
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const name = dialog.getByLabel('Name', { exact: true });
+    await name.fill('Review original shuttering');
+    const posts: string[] = [];
+    page.on('request', (r) => {
+      const u = new URL(r.url());
+      if (u.pathname.endsWith('/tasks') && r.method() === 'POST') posts.push(u.pathname);
+    });
+    const save = dialog.getByRole('button', { name: 'Add task', exact: true });
+    await change([alt.id]);
+    await context.setOffline(true);
+    const reload = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/projects' && r.request().method() === 'GET', { timeout: 9000 });
+    await page.waitForFunction(() => !navigator.onLine);
+    await context.setOffline(false);
+    await reload;
+    await expect(dialog.getByText('Original site needs review', { exact: true })).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(name).toHaveValue('Review original shuttering');
+    await expect(dialog.getByRole('button', { name: 'Check original site' })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.screenshot({ path: info.outputPath('task-reassignment-1440.png') });
+    await change([alt.id, f.project.id]);
+    await dialog.getByRole('button', { name: 'Check original site' }).click();
+    await dialog.getByRole('button', { name: 'Continue on original site' }).click();
+    expect(posts).toEqual([]);
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(posts).toEqual([path]);
+    expect(await call(f.api, path)).toMatchObject([{ name: 'Review original shuttering' }]);
+    expect(await call(f.api, '/api/projects/' + alt.id + '/tasks')).toEqual([]);
+  } finally {
+    await context.setOffline(false);
     await f.api.dispose();
   }
 });
