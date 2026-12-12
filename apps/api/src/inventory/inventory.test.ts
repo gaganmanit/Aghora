@@ -264,6 +264,32 @@ describe('physical stock audit', () => {
     expect(again.bookChangedCount).toBe(0);
     expect(ok(await call(w.app, w.manager, 'POST', `/api/stock-audits/${a.id}/approve`, { comment: 'Six cft short; heap re-measured' })).status).toBe('posted');
   });
+
+  it('a backdated count values its shortage at the cost as of the count, and will not take out stock issued since', async () => {
+    const grit = await newItem({ code: 'GRIT', name: 'Grit 20 mm', category: 'material', uom: 'cft', gstBps: 500 });
+    const pebble = await newItem({ code: 'PEBBLE', name: 'Pebbles', category: 'material', uom: 'cft', gstBps: 500 });
+    await receive(w.otherProjectId, grit, '100', 50_00, '2026-12-02');
+    await receive(w.otherProjectId, pebble, '10', 100_00, '2026-12-02');
+    const a = ok(await call(w.app, w.manager, 'POST', '/api/stock-audits', { projectId: w.otherProjectId, auditDate: '2026-12-03' }), 201);
+    const counts = (pebbleQty: string) => a.lines.map((l: { itemId: string; bookQty: string }) => ({ itemId: l.itemId, countedQty: l.itemId === grit ? '90' : l.itemId === pebble ? pebbleQty : l.bookQty }));
+    ok(await call(w.app, w.manager, 'PATCH', `/api/stock-audits/${a.id}`, { lines: counts('5') }));
+    ok(await call(w.app, w.manager, 'POST', `/api/stock-audits/${a.id}/submit`, {}));
+    // After the count: dearer grit arrives (average now ₹60) and 8 of the 10 pebbles on the book are issued.
+    await receive(w.otherProjectId, grit, '100', 70_00, '2026-12-09');
+    await w.db.insert(stockMovements).values({ projectId: w.otherProjectId, itemId: pebble, date: '2026-12-10', type: 'ISSUE', qty: '-8', unitCostPaise: 100_00, valuePaise: -800_00, sourceType: 'opening', createdBy: w.owner.id });
+    expect(code(await call(w.app, w.manager2, 'POST', `/api/stock-audits/${a.id}/approve`, { comment: 'ok' }))).toBe('STOCK_USED_SINCE_COUNT');
+    // Recounted: the pebbles were all there; the grit shortage stands.
+    ok(await call(w.app, w.manager2, 'POST', `/api/stock-audits/${a.id}/reject`, { comment: 'Recount the pebbles' }));
+    ok(await call(w.app, w.manager, 'PATCH', `/api/stock-audits/${a.id}`, { lines: counts('10') }));
+    ok(await call(w.app, w.manager, 'POST', `/api/stock-audits/${a.id}/submit`, {}));
+    const posted = ok(await call(w.app, w.manager2, 'POST', `/api/stock-audits/${a.id}/approve`, { comment: 'Grit heap short' }));
+    // 10 cft at ₹50 (the average on the 3rd), not at today's ₹60.
+    expect(await entryLines(w.db, posted.journalEntryId)).toEqual([
+      { code: '1195', debit: 0, credit: 500_00, partyId: null, projectId: w.otherProjectId },
+      { code: '5620', debit: 500_00, credit: 0, partyId: null, projectId: w.otherProjectId },
+    ]);
+    expect(await balance(w.otherProjectId, grit)).toEqual({ qty: 190, valuePaise: 11_500_00 });
+  });
 });
 
 describe('inter-site transfer', () => {

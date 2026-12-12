@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   beyondTolerance,
@@ -44,10 +44,22 @@ import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, loadItems, type AuditInfo } from '../procurement/common.js';
 import { lockStock, stockBalance } from '../procurement/stock.js';
-import { activeProject, bookByItemAsOf, bookQtyAsOf, idParams, perUnit, reverseMovements, valueOut, withoutMoney, workflowActionRoute, writeMovement } from './common.js';
+import { activeProject, bookByItemAsOf, bookQtyAsOf, idParams, perUnit, reverseMovements, shareOf, withoutMoney, workflowActionRoute, writeMovement } from './common.js';
 
 const DOC_TYPE = 'stock_audit';
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
+
+/** Quantity and value of an item at a site as of a date (movements dated on or before it). */
+async function balanceAsOf(db: DbOrTx, projectId: string, itemId: string, date: string): Promise<{ qtyMilli: bigint; valuePaise: number }> {
+  const [row] = await db
+    .select({
+      qty: sql<string>`coalesce(sum(${stockMovements.qty}), 0)::numeric(14,3)::text`,
+      value: sql<string>`coalesce(sum(${stockMovements.valuePaise}), 0)::text`,
+    })
+    .from(stockMovements)
+    .where(and(eq(stockMovements.projectId, projectId), eq(stockMovements.itemId, itemId), lte(stockMovements.date, date)));
+  return { qtyMilli: qtyToMilli(row?.qty ?? '0'), valuePaise: Number(row?.value ?? 0) };
+}
 
 /** Cost per unit to value a variance: the site's current average, else the latest receipt rate of the item there. */
 async function varianceRate(db: DbOrTx, projectId: string, itemId: string): Promise<number> {
@@ -298,6 +310,9 @@ registerDocType<AuditDoc>(DOC_TYPE, {
       .from(stockAuditLines)
       .innerJoin(items, eq(items.id, stockAuditLines.itemId))
       .where(eq(stockAuditLines.auditId, doc.id));
+    // Lock every counted item first (in a fixed order), so no movement can slip in between the
+    // check below and the adjustments.
+    for (const itemId of [...new Set(submitted.map((l) => l.itemId))].sort()) await lockStock(tx, a!.projectId, itemId);
     const nowBook = await bookByItemAsOf(tx, a!.projectId, a!.auditDate);
     const moved = submitted.filter((l) => (nowBook.get(l.itemId) ?? 0n) !== qtyToMilli(l.bookQty));
     if (moved.length > 0) {
@@ -314,8 +329,20 @@ registerDocType<AuditDoc>(DOC_TYPE, {
         continue;
       }
       if (variance < 0n) {
-        const out = await valueOut(tx, a!.projectId, l.itemId, -variance);
-        moves.push({ lineId: l.id, itemId: l.itemId, milli: variance, value: -out.valuePaise, rate: out.unitCostPaise });
+        // A shortage is valued at the average cost as of the count date (the stock that was missing then).
+        const asOf = await balanceAsOf(tx, a!.projectId, l.itemId, a!.auditDate);
+        const now = await stockBalance(tx, a!.projectId, l.itemId);
+        const milli = -variance;
+        if (milli > now.qtyMilli) {
+          const [it] = await tx.select({ name: items.name, uom: items.uom }).from(items).where(eq(items.id, l.itemId));
+          throw new DomainError(
+            'STOCK_USED_SINCE_COUNT',
+            409,
+            `${it!.name}: ${Number(milliToQty(milli))} ${it!.uom} short on ${a!.auditDate}, but only ${Number(milliToQty(now.qtyMilli > 0n ? now.qtyMilli : 0n))} ${it!.uom} is on the book now (issued since). Send it back and count again as of today, or record the receipts missing from the book.`,
+          );
+        }
+        const value = milli === now.qtyMilli ? now.valuePaise : Math.min(shareOf(asOf.valuePaise, asOf.qtyMilli, milli), now.valuePaise);
+        moves.push({ lineId: l.id, itemId: l.itemId, milli: variance, value: -value, rate: perUnit(asOf.valuePaise, asOf.qtyMilli) });
       } else {
         await lockStock(tx, a!.projectId, l.itemId);
         const rate = await varianceRate(tx, a!.projectId, l.itemId);
