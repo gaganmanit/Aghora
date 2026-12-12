@@ -79,6 +79,17 @@ export interface GstSide {
   }>;
   totals: HeadAmounts;
 }
+export interface InvoiceReversal {
+  invoiceId: string;
+  docNo: string;
+  invoiceDate: string;
+  reversalDate: string;
+  /** Signed tax movements for the selected month, separate from the posted summary. */
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+}
+
 export interface GstSummary {
   month: string;
   output: GstSide;
@@ -86,6 +97,7 @@ export interface GstSummary {
   utilisation: Array<{ from: Head; to: Head; paise: number }>;
   netPayable: HeadAmounts;
   carryForward: HeadAmounts;
+  invoiceReversals?: InvoiceReversal[];
 }
 
 export const REPORT_TABS = [

@@ -140,6 +140,8 @@ describe('access and validation', () => {
     `/api/reports/trial-balance?to=2026-12-31`,
     `/api/reports/project-cost?${RANGE}`,
     `/api/reports/gst-summary?month=2026-12`,
+    '/api/reports/invoice-reversals?month=2026-12',
+    '/api/reports/invoice-reversals?month=2026-12&format=csv',
   ];
 
   it('needs sign-in and reports.view (supervisors are refused)', async () => {
@@ -166,6 +168,11 @@ describe('access and validation', () => {
       '/api/reports/gst-summary',
       '/api/reports/gst-summary?month=2026-13',
       '/api/reports/gst-summary?month=2026-1',
+      '/api/reports/invoice-reversals',
+      '/api/reports/invoice-reversals?month=2026-00',
+      '/api/reports/invoice-reversals?month=0000-01',
+      '/api/reports/gst-summary?month=0000-12',
+      '/api/reports/invoice-reversals?month=2026-11&format=xlsx',
     ];
     for (const url of bad) {
       const res = await go(w.accountant, url);

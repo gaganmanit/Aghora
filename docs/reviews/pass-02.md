@@ -1,6 +1,6 @@
 # Pass 2 · Progress on 12–13 December 2026
 
-**Pass 2 release candidate.** Local development checks finished on 13 December. GitHub runs and deployment are separate release checks. [Research and acceptance criteria](../research/erp-crm/pass-02.md) and [ten dashboard references](../research/dashboards/pass-02.md) accompany this pass. [The 100-pass plan](../superpowers/plans/2026-12-12-100-passes.md) remains open.
+**Pass 2 deployed.** The owner-approved revision went live on 13 December 2026 at 04:36 IST. [Research and acceptance criteria](../research/erp-crm/pass-02.md) and [ten dashboard references](../research/dashboards/pass-02.md) accompany this pass. [The 100-pass plan](../superpowers/plans/2026-12-12-100-passes.md) remains open.
 
 ## Release boundary
 
@@ -31,7 +31,7 @@
 | `32e8c1e` | Daily report revisions, photographs and reconnects. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49031240332) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49031244071) checks passed. |
 | `adaa04a` | Linked deductions, bill reservations and field evidence. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49032601997) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49032606583) checks passed. |
 | `4ce9d4b` | Document renewals and reminders. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49034596655) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49034599629) passed. |
-| Release candidate | The owner authorised this release subject to GitHub verification, a verified encrypted backup and rollback preparation. At the time of the local checks the production revision was `099f73c`. Migrations 0024–0032 were tested in isolation. Keep main unmerged. |
+| [`040134e`](https://github.com/gaganmanit/Aghora/commit/040134e0a2e16c56381a723ca25a2c38195308db) | Live after the [push](https://github.com/gaganmanit/Aghora/actions/runs/49037047441) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49037051332) passed tests and image builds. Encrypted backup verified and previous images retained. Main remains unmerged. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -402,6 +402,12 @@ At 390 and 1,440 px, the actual public client from `099f73c` selected Premium an
 ## Final local checks
 
 The final build passed 1,746 tests across shared (216), API (909) and web (621). Chromium passed 70 scenarios and WebKit passed 50 scenarios in the full run. The remaining equipment check read its draft while photo 1 was still uploading. After waiting for the enabled review action and both upload attempts, both equipment checks passed three consecutive times in each browser. This covers all 51 WebKit scenarios. Five additional client upgrade scenarios passed. Reopening immediately can race activation and load the former shell. The Chromium checks now observe the worker’s actual activation before navigating to the new shell. All three typechecks, strict compilation of 18 browser specs, both production builds, ShellCheck, Caddy routes and asset retention checks passed. All 720 non-document files matched the isolated source. Independent review covered saved site access, ledger classification, browser location handling, quotation layout and the production rollback procedure. The four-page Premium proposal and five-page negotiated agreement were rendered and reviewed. The latter carried the test adjustment of ₹20,000 into the revised payment schedule and both signature spaces remained blank. The upgrade allowance is entered manually and can differ from package text. Compare it against the agreed specification before signing. Vite still reports large chunks and the test harness logs mock request warnings.
+
+## Production verification
+
+The complete WebKit rerun passed 51/51. Two starts of the upgraded application schema preserved the original values of 198 synthetic records across 107 tables. The encrypted database dump and file archive were checked before deployment. The server's default build bridge was unavailable. The first build stopped before any service changed. Retrying from the verified Git archive with cached dependencies and offline compilation succeeded. The host network settings stayed unchanged.
+
+Production moved from 24 to 33 migrations, with two signed-copy triggers and three retry indexes verified. The PostgreSQL container remained running. The application and database health checks passed. Owner SSO opened the login page in fresh desktop Chromium and phone WebKit contexts without entering credentials. The old and new entry scripts and both pairs of PDF modules matched the published files byte for byte. The deployed client (`index-BcVoB_Vy.js`) then passed five upgrade scenarios and the mobile negotiation and signed-copy test against the isolated API. No live customer writes were made during testing.
 
 ## Module checklist
 

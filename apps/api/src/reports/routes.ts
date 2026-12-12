@@ -4,6 +4,7 @@ import { dateSchema } from '@aghora/shared';
 import { requirePermission } from '../auth/guard.js';
 import { daybook, type DaybookEntry } from './daybook.js';
 import { gstSummary, type GstSummary } from './gst-summary.js';
+import { invoiceReversals } from './invoiceReversals.js';
 import { ledger, type LedgerReport } from './ledger.js';
 import { projectCost, type ProjectCostReport } from './project-cost.js';
 import { trialBalance, type TrialBalanceReport } from './trial-balance.js';
@@ -13,7 +14,8 @@ const DAY_MS = 86_400_000;
 
 const uuid = z.string().uuid();
 const format = z.enum(['json', 'csv']).default('json');
-const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Month must be YYYY-MM');
+const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Month must be YYYY-MM')
+  .refine((month) => dateSchema.safeParse(`${month}-01`).success, 'Month must be a valid calendar month');
 
 const ordered = (v: { from: string; to: string }, ctx: z.RefinementCtx) => {
   if (v.from > v.to) ctx.addIssue({ code: 'custom', path: ['from'], message: 'from must not be after to' });
@@ -70,6 +72,7 @@ export const CSV_HEADERS = {
   trialBalance: ['Code', 'Name', 'Debit', 'Credit'],
   projectCost: ['Project Code', 'Project Name', 'Type', 'Account Code', 'Account Name', 'Amount', 'Margin %'],
   gstSummary: ['Section', 'Rate %', 'Head', 'Taxable', 'Tax'],
+  invoiceReversals: ['Month', 'Invoice', 'Invoice date', 'Reversal date', 'CGST', 'SGST', 'IGST'],
 };
 
 const daybookRows = (entries: DaybookEntry[]) =>
@@ -163,8 +166,27 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/reports/gst-summary', guard, async (req, reply) => {
     const q = gstQuery.parse(req.query);
-    const report = await gstSummary(app.db, q.month);
+    // Read invoice status and its journal from the same snapshot if a cancellation
+    // is committed while the report is open. Keep the established summary CSV intact.
+    const report = await app.db.transaction(async (tx) => {
+      const summary = await gstSummary(tx, q.month);
+      const movements = q.format === 'json' ? await invoiceReversals(tx, q.month) : [];
+      return { ...summary, invoiceReversals: movements };
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     if (q.format === 'csv') return sendCsv(reply, `gst-summary-${q.month}.csv`, toCsv(CSV_HEADERS.gstSummary, gstRows(report)));
     return report;
+  });
+
+  app.get('/api/reports/invoice-reversals', guard, async (req, reply) => {
+    const { month, format } = gstQuery.parse(req.query);
+    const rows = await invoiceReversals(app.db, month);
+    if (format === 'csv') {
+      const movements = rows.map((r) => [
+        month, r.docNo, r.invoiceDate, r.reversalDate,
+        rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise),
+      ]);
+      return sendCsv(reply, `invoice-reversals-${month}.csv`, toCsv(CSV_HEADERS.invoiceReversals, movements));
+    }
+    return { month, invoiceReversals: rows };
   });
 }

@@ -9,7 +9,7 @@ import { Badge, Card, cn, EmptyState, formatDate, Skeleton } from '../../compone
 import { bpsLabel } from '../../masterData';
 import { CsvButton } from './controls';
 import { drCr, marginPct, qs, type Range } from './params';
-import type { DaybookReport, GstSide, GstSummary, Head, HeadAmounts, LedgerReport, ProjectCostReport, TrialBalanceReport } from './types';
+import type { DaybookReport, GstSide, GstSummary, Head, HeadAmounts, InvoiceReversal, LedgerReport, ProjectCostReport, TrialBalanceReport } from './types';
 
 /** Loads one report as JSON; `enabled` false keeps it idle until its filters are complete. */
 function useReport<T>(name: string, params: Record<string, string | undefined>, enabled = true) {
@@ -456,6 +456,43 @@ function HeadCard({ title, region, amounts, tone }: { title: string; region: str
   );
 }
 
+function InvoiceReversalDifferences({ month, monthLabel, rows }: { month: string; monthLabel: string; rows?: InvoiceReversal[] }) {
+  if (!rows?.length) return null;
+  const movement = (paise: number) => `${paise < 0 ? '−' : paise > 0 ? '+' : ''}${money(Math.abs(paise))}`;
+  return <section aria-label="Invoice reversal period differences" className="space-y-4 p-4 sm:p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <h3 className="text-sm font-semibold text-slate-900">Invoice reversal period differences</h3>
+        <p className="mt-1 text-sm text-slate-600">Tax movements for {monthLabel}</p>
+      </div>
+      <CsvButton path={`/api/reports/invoice-reversals?${qs({ month })}&format=csv`} />
+    </div>
+    <p className="max-w-3xl text-sm text-slate-600">These invoices were cancelled in a different month. Their entries remain in the ledger. These figures are separate from the posted GST summary.</p>
+    <div className="space-y-3">
+      {rows.map(row => <article key={row.invoiceId} aria-label={row.docNo} className="min-w-0 rounded-lg border border-slate-200 p-3 sm:p-4">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div className="min-w-0">
+            <h4 className="text-sm font-semibold text-slate-900 wrap-anywhere">{row.docNo}</h4>
+            <dl className="mt-2 grid grid-cols-2 gap-3 text-sm">
+              <div className="min-w-0"><dt className="text-label text-slate-500">Invoice date</dt><dd className="mt-0.5 text-slate-700">{formatDate(row.invoiceDate)}</dd></div>
+              <div className="min-w-0"><dt className="text-label text-slate-500">Reversal date</dt><dd className="mt-0.5 text-slate-700">{formatDate(row.reversalDate)}</dd></div>
+            </dl>
+          </div>
+          <dl className="grid min-w-0 gap-2 text-sm sm:grid-cols-3">
+            {HEADS.map(head => {
+              const value = row[`${head}Paise`];
+              return <div key={head} className="flex min-w-0 flex-wrap justify-between gap-x-3 sm:block">
+                <dt className="text-label text-slate-500">{upper(head)}</dt>
+                <dd className={cn('ml-auto max-w-full text-right font-medium tabular-nums wrap-anywhere sm:mt-0.5 sm:text-left', value < 0 ? 'text-red-700' : 'text-slate-900')}>{movement(value)}</dd>
+              </div>;
+            })}
+          </dl>
+        </div>
+      </article>)}
+    </div>
+  </section>;
+}
+
 export function GstPanel({ month }: { month: string }) {
   const { result, csvPath } = useReport<GstSummary>('gst-summary', { month });
   const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -478,6 +515,7 @@ export function GstPanel({ month }: { month: string }) {
             <HeadCard title="Net payable" region="Net payable" amounts={g.netPayable} tone="blue" />
             <HeadCard title="Credit carried forward" region="Carry forward" amounts={g.carryForward} tone="slate" />
           </div>
+          <InvoiceReversalDifferences month={g.month} monthLabel={monthName(g.month)} rows={g.invoiceReversals} />
         </div>
       )}
     </ReportBody>
