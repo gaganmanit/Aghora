@@ -6,6 +6,7 @@ import { systemAccount } from '../accounting/accounts.js';
 import { projects } from '../db/schema/masters.js';
 import { leadActivities } from '../db/schema/sales.js';
 import { addDays } from './common.js';
+import { uploadSignedAgreement } from './agreementFixture.js';
 import { billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 
 let w: BillWorld;
@@ -264,7 +265,12 @@ describe('three-tier quotations', () => {
     await fails(await go(w.manager, 'POST', `/api/leads/${leadId}/convert`, { ...convert, agreementValuePaise: cut, agreementDate: today }), 403, 'OWNER_APPROVAL_REQUIRED');
     const pre = await ok(await go(w.accountant, 'POST', `/api/leads/${leadId}/convert`, convert), 201);
     expect(pre).toMatchObject({ bookingNo: `BK/${FY}/00001`, kind: 'turnkey', stage: 'pre_booking', agreementDate: null });
-    const booking = await ok(await go(w.manager, 'POST', `/api/bookings/${pre.id}/agreement`, { agreementDate: today }));
+    await fails(await go(w.manager, 'POST', `/api/bookings/${pre.id}/agreement`, { agreementDate: today }), 422, 'SIGNED_COPY_REQUIRED');
+    const booking = await ok(await uploadSignedAgreement(w.app, w.manager, pre.id, {
+      clientSigner:'Dinesh Gupta', aghoraSigner:'Aghora Test Partner', clientSignedOn:today, aghoraSignedOn:today,
+      clientConfirmed:'true', aghoraConfirmed:'true', quotationId:v1.id, quotationVersion:String(accepted.version),
+      agreementRevision:'0', tier:'smart', taxablePaise:String(pre.agreementValuePaise),
+    }));
     expect(booking).toMatchObject({ bookingNo: `BK/${FY}/00001`, kind: 'turnkey', stage: 'booked', tier: 'smart', agreementValuePaise: smart.taxablePaise, gstBps: 1800 });
     expect(booking.project).toMatchObject({ code: 'TK-01', type: 'turnkey' });
     expect(booking.stages).toHaveLength(9);

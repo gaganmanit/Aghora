@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import { ClassicDashboard } from '../routes/dashboard';
 import { Pass01Dashboard } from './Pass01Dashboard';
+import { ProjectPerformance } from './ProjectPerformance';
 
 /**
  * Every dashboard design the app can show. Each pass may add one; none is ever removed, so
@@ -17,7 +18,7 @@ export interface DashboardDesign {
   highlights: string[];
   /** The research the design was built from, relative to the repository root. */
   sources: string | null;
-  /** A screenshot of the design at desktop width (served from /public). */
+  /** A visual preview of the design (served from /public). */
   thumbnail: string;
   component: ComponentType;
 }
@@ -43,6 +44,14 @@ export const DESIGNS: readonly DashboardDesign[] = [
     sources: 'docs/research/dashboards/pass-01.md',
     thumbnail: '/dashboard-designs/procurement-control.jpg',
     component: Pass01Dashboard,
+  },
+  {
+    id: 'project-performance', name: 'Project performance', pass: 2,
+    description: 'Project-to-date spend, posted billing, budget differences and agreements awaiting execution, with project and reporting-date filters.',
+    highlights: ['Budget overruns and missing budgets', 'Project costs, billing and cost-head detail', 'Signed agreement follow-up and linked source records'],
+    sources: 'docs/research/dashboards/pass-02.md',
+    thumbnail: '/dashboard-designs/project-performance.svg',
+    component: ProjectPerformance,
   },
 ];
 

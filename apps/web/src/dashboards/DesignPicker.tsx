@@ -33,7 +33,7 @@ function Thumbnail({ design }: { design: DashboardDesign }) {
           <LayoutDashboard className="size-8" aria-hidden="true" />
         </div>
       ) : (
-        <img src={design.thumbnail} alt={`${design.name} dashboard at desktop width`} loading="lazy" onError={() => setBroken(true)} className="h-full w-full object-cover object-top" />
+        <img src={design.thumbnail} alt={`${design.name} dashboard preview`} loading="lazy" onError={() => setBroken(true)} className="h-full w-full object-cover object-top" />
       )}
     </div>
   );

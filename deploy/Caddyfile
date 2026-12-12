@@ -54,13 +54,13 @@
 		max_size 27MB
 	}
 	# Other attachments have a 15 MiB application limit.
-	@upload path /api/files /api/files/*
+	@upload path /api/files /api/files/* /api/bookings/*/signed-agreement
 	request_body @upload {
 		max_size 20MB
 	}
 	@otherApi {
 		path /api/*
-		not path /api/files /api/files/* /api/dms/documents /api/dms/documents/*/versions
+		not path /api/files /api/files/* /api/bookings/*/signed-agreement /api/dms/documents /api/dms/documents/*/versions
 	}
 	request_body @otherApi {
 		max_size 2MB

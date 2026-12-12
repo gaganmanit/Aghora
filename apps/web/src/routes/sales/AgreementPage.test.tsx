@@ -154,3 +154,25 @@ it('lists saved agreements by customer and opens the matching quotation', async 
   fill('Search agreements', 'nobody');
   expect(screen.queryByRole('link', { name: 'Revision 3 · Premium' })).toBeNull();
 });
+
+it('offers the retained original on the executed agreement, never a newly generated signing copy', async () => {
+  const booking = {id:'a', bookingNo:'B1',stage:'booked'};
+  server.use(http.get('/api'+path,()=>HttpResponse.json({
+    ...initial, draft:defaultAgreement('premium'), revision:2, editable:false, signedCopyOnFile:true,
+    currentQuote:{...q,booking},
+  })));
+  renderApp(path);
+  expect(await screen.findByRole('button',{name:'Download signed PDF'})).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'PDF for signing'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Download draft PDF'})).toBeNull();
+});
+
+it('hides signing on a cancelled booking even when the quotation still has an earlier acceptance', async () => {
+  server.use(http.get('/api'+path,()=>HttpResponse.json({
+    ...initial, draft:defaultAgreement('premium'), revision:2, editable:false,
+    currentQuote:{...q,booking:{id:'a',bookingNo:'B1',stage:'cancelled'}},
+  })));
+  renderApp(path);
+  expect(await screen.findByLabelText('Agreement total')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'PDF for signing'})).toBeNull();
+});

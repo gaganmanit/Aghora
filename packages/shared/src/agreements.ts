@@ -100,6 +100,7 @@ export interface AgreementState {
   history: { revision: number; savedAt: string; savedBy: string | null; taxablePaise: number; tier: QuoteTier }[];
   quoteSnapshot?: unknown;
   currentQuote?: unknown;
+  signedCopyOnFile?: boolean;
 }
 
 /** Quantity × negotiated difference. Round once, then apply the credit sign. */
@@ -204,4 +205,23 @@ export function defaultAgreement(tier: QuoteTier): AgreementDraft {
       },
     ],
   };
+}
+
+/** An authorised staff member checked both signatures on the retained copy. */
+export interface SignedAgreementEvidence {
+  clientSigner: string;
+  aghoraSigner: string;
+  clientSignedOn: string;
+  aghoraSignedOn: string;
+  recordedAt: string;
+  recordedBy: string;
+  recorderName: string;
+  sha256: string;
+  bytes: number;
+  /** Zero denotes an externally prepared agreement with no editor revision. */
+  agreementRevision: number;
+  quotationId: string;
+  quotationVersion: number;
+  tier: QuoteTier;
+  taxablePaise: number;
 }

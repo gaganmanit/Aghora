@@ -7,7 +7,7 @@ import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
-import { bookings, constructionAgreements, quotations } from '../db/schema/sales.js';
+import { bookings, constructionAgreements, quotations, signedConstructionAgreements as copies } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 import { getQuotation, type QuotationDetail } from './quotations.js';
@@ -32,12 +32,6 @@ export function agreementBasis(q: QuotationDetail): string {
   // Numbering and approval leave the quoted price and scope unchanged.
   const { docNo: _number, ...commercial } = agreementQuoteSnapshot(q);
   return createHash('sha256').update(JSON.stringify(commercial)).digest('hex');
-}
-
-async function recordedBooking(db: DbOrTx, id: string) {
-  const [row] = await db.select({ id: bookings.id }).from(bookings)
-    .where(eq(bookings.quotationId, id)).limit(1);
-  return row;
 }
 
 export async function latestAgreement(db: DbOrTx, quotationId: string) {
@@ -70,7 +64,8 @@ export async function getAgreement(db: DbOrTx, quotationId: string, revision?: n
   if (revision !== undefined && !saved) throw notFound('Agreement revision');
   const a = saved?.agreement;
   return {
-    basis, editable: revision === undefined && !closed(q) && !(await recordedBooking(db, quotationId)),
+    basis, editable: revision === undefined && !closed(q) && !q.booking,
+    signedCopyOnFile: !!q.booking && !!(await db.select({id:copies.bookingId}).from(copies).where(eq(copies.bookingId,q.booking.id)).limit(1))[0],
     stale: !!a && (a.basis !== basis || (!!q.acceptedTier && a.draft.tier !== q.acceptedTier)),
     revision: a?.revision ?? 0, draft: a?.draft ?? null,
     savedAt: a?.createdAt.toISOString() ?? null, savedBy: saved?.savedBy ?? null,
@@ -121,7 +116,20 @@ export async function constructionAgreementRoutes(app: FastifyInstance): Promise
       tier: sql<QuoteTier>`${constructionAgreements.draft}->>'tier'`,
     }).from(constructionAgreements)
       .orderBy(constructionAgreements.quotationId, desc(constructionAgreements.revision));
-    return rows.map(row => ({ ...row, savedAt: row.savedAt.toISOString() }));
+    // A re-booked quotation must never inherit the cancelled booking's signed status.
+    const booked = await app.db.selectDistinctOn([bookings.quotationId], {
+      quotationId: bookings.quotationId, revision: copies.agreementRevision, savedAt: copies.recordedAt,
+      tier: copies.tier, taxablePaise: copies.taxablePaise, stage: bookings.stage,
+    }).from(bookings).leftJoin(copies, eq(copies.bookingId,bookings.id)).where(eq(bookings.kind,'turnkey'))
+      .orderBy(bookings.quotationId,sql`${bookings.stage} = 'cancelled'`,desc(bookings.createdAt),desc(bookings.id));
+    const summaries = new Map(rows.map(row => [row.quotationId, {...row, savedAt:row.savedAt.toISOString(),signedCopyOnFile:false,cancelled:false}]));
+    for (const row of booked) {
+      if (row.quotationId && row.savedAt && row.tier && row.taxablePaise != null && row.revision != null) {
+        summaries.set(row.quotationId, {quotationId:row.quotationId,revision:row.revision,savedAt:row.savedAt.toISOString(),
+          tier:row.tier,taxablePaise:row.taxablePaise, signedCopyOnFile:true,cancelled:row.stage==='cancelled'});
+      }
+    }
+    return [...summaries.values()];
   });
   app.get('/api/quotations/:id/agreement', { preHandler: officeOnly(app) }, async req => {
     const { id } = idParams.parse(req.params);
@@ -140,7 +148,7 @@ export async function constructionAgreementRoutes(app: FastifyInstance): Promise
       // Serialize negotiation revisions with quotation edits and booking conversion.
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
       const q = await getQuotation(tx, id);
-      if (closed(q) || await recordedBooking(tx, id)) throw new DomainError('AGREEMENT_CLOSED', 409, 'This quotation is closed for negotiation');
+      if (closed(q) || q.booking) throw new DomainError('AGREEMENT_CLOSED', 409, 'This quotation is closed for negotiation');
       const previous = await latestAgreement(tx, id);
       if ((previous?.revision ?? 0) !== body.revision) throw new DomainError('AGREEMENT_CONFLICT', 409, 'Another revision was saved. Reload the agreement before saving');
       const basis = agreementBasis(q);

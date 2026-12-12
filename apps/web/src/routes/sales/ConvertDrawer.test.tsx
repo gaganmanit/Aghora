@@ -65,7 +65,7 @@ describe('Negotiated agreement booking', () => {
     const { value, dialog } = await openConversion();
     expect(value).toHaveProperty('value', ((base + 100 * (15000 - 6500) + 200000 - 2 * 25000) / 100).toFixed(2));
     expect(value).toHaveProperty('readOnly', true);
-    expect(within(dialog).getByLabelText('Construction agreement signed')).toHaveProperty('checked', false);
+    expect(within(dialog).queryByLabelText('Construction agreement signed')).toBeNull();
     expect(within(dialog).getByLabelText(/Site address/)).toHaveProperty('value', 'Negotiated project site');
     expect(within(dialog).getByLabelText('Address')).toHaveProperty('value', '12 Lake Road');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create booking' }));
@@ -99,15 +99,16 @@ describe('Negotiated agreement booking', () => {
     expect(posted).toHaveLength(0);
   });
 
-  it('preserves an editable quote value and approval choice when there is no negotiated agreement', async () => {
+  it('preserves an editable quote value and always starts unsigned without a negotiated agreement', async () => {
     server.use(http.get(`/api/quotations/${quote.id}/agreement`, () => HttpResponse.json(noNegotiation)));
     const { value, dialog } = await openConversion();
     expect(value).toHaveProperty('readOnly', false);
     expect(value).toHaveProperty('value', (base / 100).toFixed(2));
-    expect(within(dialog).getByLabelText('Construction agreement signed')).toHaveProperty('checked', true);
+    expect(within(dialog).queryByLabelText('Construction agreement signed')).toBeNull();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create booking' }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).not.toHaveProperty('agreementRevision');
+    expect(posted[0]).toMatchObject({agreementDate:null});
   });
 
   it('blocks conversion when the fresh check fails even if an older agreement is cached', async () => {

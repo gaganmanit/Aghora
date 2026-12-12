@@ -1,4 +1,4 @@
-import { agreementAmounts, bpsPct, can, formatINR, leadConvertSchema, splitByStages, TIER_LABEL, type AgreementState } from '@aghora/shared';
+import { agreementAmounts, bpsPct, formatINR, leadConvertSchema, splitByStages, TIER_LABEL, type AgreementState } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, FolderKanban, Handshake, UserRound } from 'lucide-react';
@@ -7,7 +7,7 @@ import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, Callout, Checkbox, Drawer, Field, FormSection, Input, Select } from '../../components/ui';
+import { Button, Callout, Drawer, Field, FormSection, Input, Select } from '../../components/ui';
 import { GST_STATES } from '../../states';
 import { todayIst } from '../../workflow';
 import { clientBody, clientDraft, ClientFields, type ClientDraft } from './ClientFields';
@@ -20,7 +20,7 @@ const codeFor = (name: string) => `TK-${(name.trim().split(/\s+/).at(-1) ?? 'NEW
 
 /**
  * Won turnkey lead → client + project + booking. The accepted tier's value (before GST) and
- * the quotation's payment schedule become the contract; the agreement may be signed now or later.
+ * the quotation's payment schedule become the contract. A signed copy is recorded from the booking.
  */
 export function ConvertDrawer({ lead, quote, onClose }: { lead: LeadDetail; quote: QuoteDetail; onClose: () => void }) {
   const agreement = useQuery({
@@ -68,11 +68,6 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
   const [stateCode, setState] = useState('23');
   const [bookingDate, setBookingDate] = useState(todayIst());
   const me = useMe().data;
-  // Executing the agreement is an approval: an owner or manager signs it off (the API refuses others).
-  const canApprove = !!me && can(me.role, 'bookings.approve');
-  const [signedChoice, setSigned] = useState(!negotiated);
-  const signed = canApprove && signedChoice;
-  const [agreementDate, setAgreementDate] = useState(negotiated?.details.date || todayIst());
   const [quotedValue, setValue] = useState<number | null>(tier.taxablePaise);
   const value = negotiated ? agreedValue : quotedValue;
   const [token, setToken] = useState<number | null>(null);
@@ -89,14 +84,13 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
     agreementValuePaise: value,
     agreementRevision: negotiated ? agreement.revision : undefined,
     tokenAmountPaise: token,
-    agreementDate: signed ? agreementDate : null,
+    agreementDate: null,
   };
   const parsed = leadConvertSchema.safeParse(body);
   const errors = tried ? fieldErrors(parsed.error) : {};
   if (tried && client.mode === 'new' && !client.name.trim()) errors['client.name'] = 'Enter the client’s name';
   if (tried && client.mode === 'existing' && !client.partyId) errors['client.partyId'] = 'Choose the client';
-  if (tried && signed && agreementDate < bookingDate) errors.agreementDate = 'Cannot be before the booking';
-  const ok = parsed.success && !errors.agreementDate && !needsReview;
+  const ok = parsed.success && !needsReview;
   const parts = value && value > 0 ? splitByStages(value, quote.stages) : [];
 
   const convert = useMutation({
@@ -195,21 +189,11 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
           <Field label="Booking date" error={errors.bookingDate}>
             <Input type="date" value={bookingDate} onChange={(e) => setBookingDate(e.target.value)} />
           </Field>
-          {canApprove ? (
-            <div className="space-y-2">
-              <Checkbox label="Construction agreement signed" checked={signed} onChange={(e) => setSigned(e.target.checked)} />
-              {negotiated && <p className="text-xs text-slate-600">Select only after the customer and Aghora have both signed this revision.</p>}
-              {signed && (
-                <Field label="Agreement date" error={errors.agreementDate}>
-                  <Input type="date" value={agreementDate} onChange={(e) => setAgreementDate(e.target.value)} />
-                </Field>
-              )}
-              {signed && me?.role !== 'owner' && value !== tier.taxablePaise && (
-                <p className="text-xs text-amber-700">A contract value other than the quoted tier needs the owner to execute the agreement.</p>
-              )}
-            </div>
-          ) : (
-            <p className="text-sm text-slate-600">This saves a pre-booking. An owner or manager executes the agreement from the booking page.</p>
+          <p className="text-sm text-slate-600">
+            This saves a pre-booking. An owner or manager records the agreement from the booking page after both parties sign.
+          </p>
+          {me?.role !== 'owner' && value !== tier.taxablePaise && (
+            <p className="text-xs text-amber-700">A contract value other than the quoted tier needs the owner to record the signed agreement.</p>
           )}
         </FormSection>
 
@@ -230,11 +214,9 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
             ))}
           </ol>
         </div>
-        {!signed && (
-          <Callout tone="info" title="Starts as a pre-booking">
-            <p>Record the agreement from the booking page once it is signed; a partner’s commission becomes payable only then.</p>
-          </Callout>
-        )}
+        <Callout tone="info" title="Starts as a pre-booking">
+          <p>Record the signed agreement from the booking page. A partner’s commission becomes payable only then.</p>
+        </Callout>
       </form>
     </Drawer>
   );

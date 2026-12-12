@@ -538,13 +538,13 @@ describe('Converting a won lead', () => {
     const drawer = await screen.findByRole('dialog');
     await within(drawer).findByRole('button', { name: 'Create booking' });
     expect(within(drawer).queryByLabelText('Construction agreement signed')).toBeNull();
-    expect(drawer.textContent).toContain('An owner or manager executes the agreement');
+    expect(drawer.textContent).toContain('An owner or manager records the agreement');
     await userEvent.click(within(drawer).getByRole('button', { name: 'Create booking' }));
     await waitFor(() => expect(sent).not.toBeNull());
     expect(sent!.agreementDate).toBeNull();
   });
 
-  it('a manager may record the signed agreement', async () => {
+  it('a manager also starts with an unsigned pre-booking', async () => {
     const { quote, leadDetail } = wonQuote();
     server.use(
       http.get('/api/me', () => HttpResponse.json(user('manager'))),
@@ -554,6 +554,8 @@ describe('Converting a won lead', () => {
     renderApp(`/quotations/${quote.id}`);
     await userEvent.click(await screen.findByRole('button', { name: 'Convert to booking' }));
     const drawer = await screen.findByRole('dialog');
-    expect(await within(drawer).findByLabelText('Construction agreement signed')).toBeTruthy();
+    await within(drawer).findByRole('button', {name:'Create booking'});
+    expect(within(drawer).queryByLabelText('Construction agreement signed')).toBeNull();
+    expect(drawer.textContent).toContain('after both parties sign');
   });
 });

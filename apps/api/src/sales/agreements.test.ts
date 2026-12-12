@@ -5,6 +5,7 @@ import { auditLog } from '../db/schema/documents.js';
 import { defaultAgreement } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { addDays } from './common.js';
+import { uploadSignedAgreement } from './agreementFixture.js';
 import { call, voucherWorld, type VoucherWorld, type Signed } from '../test/fixtures.js';
 
 let w: VoucherWorld;
@@ -130,7 +131,16 @@ describe('negotiated construction agreements', () => {
     const manager = await go(w.manager, 'POST', convertUrl, { ...body, agreementRevision: saved.revision });
     expect(manager.statusCode, manager.body).toBe(403);
     expect(manager.json().code).toBe('OWNER_APPROVAL_REQUIRED');
-    const booking = await ok(await go(w.owner, 'POST', convertUrl, { ...body, agreementRevision: saved.revision }), 201);
+    const ownerWithoutCopy = await go(w.owner, 'POST', convertUrl, { ...body, agreementRevision: saved.revision });
+    expect(ownerWithoutCopy.statusCode, ownerWithoutCopy.body).toBe(422);
+    expect(ownerWithoutCopy.json().code).toBe('SIGNED_COPY_REQUIRED');
+    const prebooking = await ok(await go(w.owner, 'POST', convertUrl, { ...body, agreementDate: null, agreementRevision: saved.revision }), 201);
+    expect(prebooking).toMatchObject({stage:'pre_booking',agreementDate:null});
+    const booking = await ok(await uploadSignedAgreement(w.app, w.owner, prebooking.id, {
+      clientSigner:'Agreement Test Client', aghoraSigner:'Aghora Test Partner', clientSignedOn:today, aghoraSignedOn:today,
+      clientConfirmed:'true', aghoraConfirmed:'true', quotationId:q.id, quotationVersion:String(q.version),
+      agreementRevision:String(saved.revision), tier:'premium', taxablePaise:String(prebooking.agreementValuePaise),
+    }));
     expect(booking).toMatchObject({ stage: 'booked', agreementValuePaise: 170500000, tier: 'premium' });
     expect(booking.stages.reduce((sum: number, s: { amountPaise: number }) => sum + s.amountPaise, 0)).toBe(170500000);
     expect((await ok(await go(w.owner, 'GET', url))).editable).toBe(false);

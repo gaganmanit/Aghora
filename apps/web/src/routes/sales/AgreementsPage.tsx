@@ -16,8 +16,10 @@ interface Saved {
   taxablePaise: number;
   tier: QuoteTier;
   savedAt: string;
+  signedCopyOnFile?: boolean;
+  cancelled?: boolean;
 }
-type Filter = 'all' | 'saved' | 'new';
+type Filter = 'all' | 'saved' | 'signed' | 'new';
 export const agreementsKey = [...SALES_ROOT, 'agreements'] as const;
 
 export function AgreementsPage() {
@@ -34,9 +36,10 @@ export function AgreementsPage() {
         matches(search, q.leadName, q.location, q.docNo, q.leadNo),
     )
     .sort((a, b) => (byId.get(b.id)?.savedAt ?? '').localeCompare(byId.get(a.id)?.savedAt ?? ''));
-  const rows = filtered.filter((q) => filter === 'all' || byId.has(q.id) === (filter === 'saved'));
+  const rows = filtered.filter((q) => filter === 'all' || (filter === 'signed' ? byId.get(q.id)?.signedCopyOnFile : byId.has(q.id) === (filter === 'saved')));
   const label = (q: QuoteRow) => {
     const a = byId.get(q.id);
+    if (a?.signedCopyOnFile) return (a.cancelled?'Cancelled · ':'') + 'Signed copy · ' + TIER_LABEL[a.tier] + (a.revision ? ' · r'+a.revision : '');
     return a ? 'Revision ' + a.revision + ' · ' + TIER_LABEL[a.tier] : 'Open agreement';
   };
   const columns: Column<QuoteRow>[] = [
@@ -82,6 +85,7 @@ export function AgreementsPage() {
         tabs={[
           { id: 'all', label: 'All', count: busy ? undefined : filtered.length },
           { id: 'saved', label: 'Saved', count: busy ? undefined : saved },
+          { id: 'signed', label:'Signed copies',count:busy ? undefined : filtered.filter(q=>byId.get(q.id)?.signedCopyOnFile).length },
           { id: 'new', label: 'Without agreement', count: busy ? undefined : filtered.length - saved },
         ]}
       />

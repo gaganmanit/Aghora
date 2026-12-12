@@ -13,6 +13,7 @@ import type {
   QuoteTier,
   Role,
   SalePath,
+  SignedAgreementEvidence,
   UnitStatus,
 } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
@@ -355,6 +356,8 @@ export interface BookingDetail {
   bookingDate: string;
   holdUntil: string | null;
   agreementDate: string | null;
+  agreementRevision?: number;
+  signedAgreement?: SignedAgreementEvidence | null;
   agreementValuePaise: number;
   gstBps: number;
   tokenAmountPaise: number | null;

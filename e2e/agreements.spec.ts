@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { jsPDF } from '../apps/web/node_modules/jspdf/dist/jspdf.node.min.js';
 import { readFile } from 'node:fs/promises';
 import { getDocument } from '../apps/web/node_modules/pdfjs-dist/legacy/build/pdf.mjs';
 
@@ -15,13 +17,13 @@ async function mobileWidth(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 }
 
-test('negotiates products, services and sections through an unsigned booking on mobile', async ({ page }, info) => {
+test('negotiates products, services and sections and records a checked copy after an unsigned mobile booking', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const run = Date.now().toString(36);
   const client = 'Agreement client ' + run;
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/login');
   await page.getByLabel('Phone number').fill(process.env.E2E_OWNER_PHONE ?? '9800000001');
   await page.getByLabel('Password').fill(process.env.E2E_OWNER_PASSWORD ?? 'owner-pass-123');
@@ -82,7 +84,11 @@ test('negotiates products, services and sections through an unsigned booking on 
   expect(sectionTitles.at(-2)).toContain('Kitchen design');
   await page.getByRole('button', { name: 'Edit section 1', exact: true }).click();
   await page.getByLabel('Section title').fill('Project and negotiated scope');
-  await page.getByLabel('Section text').fill('The Client appoints Aghora Buildcon to construct the home under the selected Premium package and the additions listed in this agreement.');
+  await page
+    .getByLabel('Section text')
+    .fill(
+      'The Client appoints Aghora Buildcon to construct the home under the selected Premium package and the additions listed in this agreement.',
+    );
   await button('Done').click();
   await mobileWidth(page);
   await page.screenshot({ path: info.outputPath('agreement-sections-mobile.png'), fullPage: true });
@@ -91,14 +97,25 @@ test('negotiates products, services and sections through an unsigned booking on 
   await page.getByLabel('Site and plot number').fill('Fictional plot 12, Bhopal');
   await page.getByLabel('Authorised partner').fill('Authorised test partner');
   await page.getByLabel('Duration in months').fill('12');
-  const saved = page.waitForResponse(response => response.url().endsWith(quotationPath + '/agreement') && response.request().method() === 'PUT');
+  const saved = page.waitForResponse(
+    (response) => response.url().endsWith(quotationPath + '/agreement') && response.request().method() === 'PUT',
+  );
   await button('Save agreement').click();
   const saveResponse = await saved;
   expect(saveResponse.ok(), await saveResponse.text()).toBe(true);
-  expect(await saveResponse.json()).toMatchObject({ revision: 1, stale: false, draft: { tier: 'premium', items: [
-    { kind: 'upgrade', qty: '200', ratePaise: 15000, allowancePaise: 8000 },
-    { kind: 'service', ratePaise: 500000 }, { kind: 'product', ratePaise: 200000 }, { kind: 'credit', ratePaise: 100000 },
-  ] } });
+  expect(await saveResponse.json()).toMatchObject({
+    revision: 1,
+    stale: false,
+    draft: {
+      tier: 'premium',
+      items: [
+        { kind: 'upgrade', qty: '200', ratePaise: 15000, allowancePaise: 8000 },
+        { kind: 'service', ratePaise: 500000 },
+        { kind: 'product', ratePaise: 200000 },
+        { kind: 'credit', ratePaise: 100000 },
+      ],
+    },
+  });
   await page.reload();
   await expect(page.getByLabel('Agreement total')).toContainText('₹40,35,600.00');
   await page.getByRole('tab', { name: 'Sections', exact: true }).click();
@@ -126,10 +143,19 @@ test('negotiates products, services and sections through an unsigned booking on 
   let pdfText = '';
   for (let i = 1; i <= pdf.numPages; i++) {
     const contents = await (await pdf.getPage(i)).getTextContent();
-    pdfText += contents.items.map(item => 'str' in item ? item.str : '').join(' ') + '\n';
+    pdfText += contents.items.map((item) => ('str' in item ? item.str : '')).join(' ') + '\n';
   }
   await pdfTask.destroy();
-  for (const text of [client, 'Imported flooring', 'Landscape design', 'Additional kitchen fixture', 'Client supplied fittings', 'Kitchen design', 'Project and negotiated scope', '40,35,600']) {
+  for (const text of [
+    client,
+    'Imported flooring',
+    'Landscape design',
+    'Additional kitchen fixture',
+    'Client supplied fittings',
+    'Kitchen design',
+    'Project and negotiated scope',
+    '40,35,600',
+  ]) {
     expect(pdfText).toContain(text);
   }
   expect(pdfText).not.toContain('DRAFT');
@@ -138,7 +164,7 @@ test('negotiates products, services and sections through an unsigned booking on 
   const booking = page.getByRole('dialog');
   await expect(booking.getByLabel(/Contract value \(before GST\)/)).toHaveValue('3420000.00');
   await expect(booking.getByLabel(/Contract value \(before GST\)/)).toHaveJSProperty('readOnly', true);
-  await expect(booking.getByLabel('Construction agreement signed')).not.toBeChecked();
+  await expect(booking.getByLabel('Construction agreement signed')).toHaveCount(0);
   await expect(booking.getByLabel('Site address')).toHaveValue('Fictional plot 12, Bhopal');
   await expect(booking.getByRole('textbox', { name: 'Address', exact: true })).toHaveValue('Fictional client address, Bhopal');
   await booking.getByLabel(/Project code/).fill('AGR-' + run.toUpperCase());
@@ -154,5 +180,45 @@ test('negotiates products, services and sections through an unsigned booking on 
   await expect(button('PDF for signing')).toBeEnabled();
   await mobileWidth(page);
   await page.screenshot({ path: info.outputPath('agreement-booked-mobile.png') });
+  // Test-only paper-copy stand-in. No signature is created, and no upload leaves this local ERP.
+  await page.getByRole('link', { name: /^View booking BK/ }).click();
+  await button('Record signed agreement').click();
+  const proof = page.getByRole('dialog', { name: 'Record signed agreement' });
+  const record = proof.getByRole('button', { name: 'Record signed agreement' });
+  await expect(record).toBeDisabled();
+  const fixture = new jsPDF();
+  fixture.text(['LOCAL TEST ONLY', client, 'Premium revision 1', 'Client test field', 'Aghora test field'], 15, 20);
+  // A scanned page must pass the upload-specific proxy limit, even above the normal 2 MB JSON cap.
+  fixture.addImage({ data: new Uint8ClampedArray(1024 * 1024 * 4).fill(255), width: 1024, height: 1024 }, 'RGBA', 15, 60, 170, 170);
+  const proofBytes = Buffer.from(fixture.output('arraybuffer'));
+  expect(proofBytes.length).toBeGreaterThan(2 * 1024 * 1024);
+  const day = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  await proof.getByLabel('Client signed on').fill(day);
+  await proof.getByLabel('Aghora signatory').fill('Fictional partner');
+  await proof.getByLabel('Aghora signed on').fill(day);
+  await proof.getByLabel('Signed agreement PDF').setInputFiles({ name: 'synthetic-copy.pdf', mimeType: 'application/pdf', buffer: proofBytes });
+  await proof.getByLabel(/I checked the Client/).check();
+  await expect(record).toBeDisabled();
+  await proof.getByLabel(/I checked Aghora/).check();
+  await expect(record).toBeEnabled();
+  await record.scrollIntoViewIfNeeded();
+  await expect(record).toBeInViewport({ ratio: 0.99 });
+  await page.screenshot({ path: info.outputPath('signing-review-mobile.png') });
+  const uploaded = page.waitForResponse((r) => r.url().endsWith('/signed-agreement') && r.request().method() === 'POST');
+  await record.click();
+  expect((await uploaded).status()).toBe(200);
+  await expect(button('Download signed PDF')).toBeVisible();
+  await page.reload();
+  await expect(button('Record signed agreement')).toHaveCount(0);
+  await page.getByText('File fingerprint').click();
+  await expect(page.getByText(createHash('sha256').update(proofBytes).digest('hex'), { exact: false })).toBeVisible();
+  await mobileWidth(page);
+  await page.getByRole('link', { name: 'View agreement', exact: true }).click();
+  await expect(button('PDF for signing')).toHaveCount(0);
+  const [original] = await Promise.all([page.waitForEvent('download'), button('Download signed PDF').click()]);
+  const copyPath = info.outputPath('retained-fixture.pdf');
+  await original.saveAs(copyPath);
+  expect((await readFile(copyPath)).equals(proofBytes)).toBe(true);
+  await page.screenshot({ path: info.outputPath('recorded-agreement-mobile.png') });
   expect(errors).toEqual([]);
 });

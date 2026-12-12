@@ -1,11 +1,11 @@
-import { BUDGET_HEAD_LABEL, can, fyOf, fyRange } from '@aghora/shared';
+import { BUDGET_HEAD_LABEL, can, dateSchema, fyOf, fyRange } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowDownLeft, ArrowUpRight, BadgePercent, ClipboardCheck, Info, Pencil, Scale, Siren, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
-import { bpsPct, ColumnChart, compactRupees, Legend, Meter } from '../../components/charts';
+import { bpsPct, ColumnChart, compactRupees, Legend, Meter, useSearchParam } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, Card, cn, EmptyState, formatDate, formatRupees, Input, PageHeader, Select, Skeleton, StatCard } from '../../components/ui';
 import { useProjects } from '../../masterData';
@@ -122,9 +122,32 @@ function kpiRupees(paise: number): string {
 export function AnalyticsPage() {
   const me = useMe().data;
   const projects = useProjects().data ?? [];
-  const [projectId, setProjectId] = useState('');
-  const [preset, setPreset] = useState<Preset>('fy');
-  const [custom, setCustom] = useState({ from: fyRange(fyOf(todayIst())).from, to: todayIst() });
+  const projectParam = useSearchParam('projectId');
+  const fromParam = useSearchParam('from');
+  const toParam = useSearchParam('to');
+  const validRange = !!fromParam && !!toParam && dateSchema.safeParse(fromParam).success && dateSchema.safeParse(toParam).success && fromParam <= toParam;
+  const source = { projectParam, fromParam, toParam };
+  const linkedDates = { from: validRange ? fromParam : fyRange(fyOf(todayIst())).from, to: validRange ? toParam : todayIst() };
+  const [savedFilters, setFilters] = useState(() => ({
+    source, projectId: projectParam ?? '', preset: (validRange ? 'custom' : 'fy') as Preset, custom: linkedDates,
+  }));
+  let filters = savedFilters;
+  const projectChanged = source.projectParam !== savedFilters.source.projectParam;
+  const datesChanged = source.fromParam !== savedFilters.source.fromParam || source.toParam !== savedFilters.source.toParam;
+  if (projectChanged || datesChanged) {
+    // Apply a new deep link before reading its financial query. Unchanged URL fields preserve manual selections.
+    filters = {
+      ...savedFilters, source,
+      ...(projectChanged ? { projectId: projectParam ?? '' } : {}),
+      ...(datesChanged ? { preset: (validRange ? 'custom' : 'fy') as Preset, custom: linkedDates } : {}),
+    };
+    setFilters(filters);
+  }
+  const { projectId, preset, custom } = filters;
+  const setProjectId = (value: string) => setFilters(current => ({ ...current, projectId: value }));
+  const setPreset = (value: Preset) => setFilters(current => ({ ...current, preset: value }));
+  const setCustom = (update: (current: { from: string; to: string }) => { from: string; to: string }) =>
+    setFilters(current => ({ ...current, custom: update(current.custom) }));
   const [editing, setEditing] = useState<BudgetRow | null>(null);
   const r = range(preset, custom);
   const qs = new URLSearchParams({ from: r.from, to: r.to, ...(projectId ? { projectId } : {}) });

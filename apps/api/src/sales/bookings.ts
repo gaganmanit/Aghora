@@ -1,4 +1,7 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import multipart from '@fastify/multipart';
+import { MAX_FILE_BYTES } from '../files/routes.js';
+import { readSignedCopy, registerSignedDownload, retainSignedCopy, signedAgreementDetails, signedCopyRequired } from './signedAgreement.js';
 import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -245,6 +248,7 @@ export async function getBooking(db: DbOrTx, id: string) {
   });
   return {
     ...b,
+    ...(b.kind === 'turnkey' && b.quotationId ? await signedAgreementDetails(db, b.id, b.quotationId) : {}),
     client: client!,
     project: project!,
     unit: unit ? { ...unit, areaSqft: areaOut(unit.areaSqft)!, carpetAreaSqft: areaOut(unit.carpetAreaSqft), listPricePaise: unitPrice(unit) } : null,
@@ -320,6 +324,8 @@ async function lockBooking(tx: Tx, id: string) {
  * draft sales invoices (bills.create), so money moves only through the existing workflows.
  */
 export async function bookingRoutes(app: FastifyInstance): Promise<void> {
+  await app.register(multipart, { limits: { fileSize: MAX_FILE_BYTES + 1, files: 2, fields: 16, fieldSize: 1000 } });
+  registerSignedDownload(app);
   const readers = officeOnly(app);
   const writers = [app.authenticate, requirePermission('bookings.manage')];
   const approvers = [app.authenticate, requirePermission('bookings.approve')];
@@ -377,9 +383,10 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       const stages = await tx.select({ name: quotationStages.name, bps: quotationStages.bps }).from(quotationStages).where(eq(quotationStages.quotationId, q.id)).orderBy(asc(quotationStages.lineNo));
       const negotiatedValue = await assertNegotiatedBooking(tx, q.id, body);
       const agreementValuePaise = negotiatedValue ?? body.agreementValuePaise ?? tier!.taxablePaise;
-      // Signing the contract now is the approvers' step, at the accepted tier's value unless the owner agrees otherwise.
+      // Older clients can still send an execution date. Do not create any records on that path.
       if (body.agreementDate) {
         await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier, unitId: null, agreementValuePaise, gstBps: q.gstBps }, actor);
+        throw signedCopyRequired();
       }
       const clientPartyId = await resolveClient(tx, body.client, actor, audit);
       let projectId: string;
@@ -405,7 +412,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
           tier: body.tier,
           channelPartnerId: partnerId ?? null,
           bookingDate: body.bookingDate,
-          agreementDate: body.agreementDate ?? null,
+          agreementDate: null,
           agreementValuePaise,
           gstBps: q.gstBps,
           tokenAmountPaise: body.tokenAmountPaise ?? null,
@@ -419,23 +426,27 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     return reply.status(201).send(await getBooking(app.db, id));
   });
 
-  app.post('/api/bookings/:id/agreement', { preHandler: approvers }, async (req) => {
+  const execute = async (req: FastifyRequest, signed: Awaited<ReturnType<typeof readSignedCopy>> | null) => {
     const { id } = idParams.parse(req.params);
-    const { agreementDate } = agreementSchema.parse(req.body);
+    const agreementDate = signed?.agreementDate ?? agreementSchema.parse(req.body).agreementDate;
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
       const b = await lockBooking(tx, id);
       if (b.stage !== 'pre_booking') throw new DomainError('INVALID_TRANSITION', 409, b.stage === 'booked' ? 'The agreement is already executed' : 'The booking is cancelled');
       if (agreementDate < b.bookingDate) throw new DomainError('BAD_DATE', 422, 'The agreement cannot be dated before the booking');
       await assertAgreementApproval(tx, b, actor);
+      if (b.kind === 'turnkey' && !signed) throw signedCopyRequired();
+      const proof = signed ? await retainSignedCopy(tx, b, actor.id, signed) : {};
       await tx.update(bookings).set({ stage: 'booked', agreementDate, holdUntil: null, updatedAt: new Date() }).where(eq(bookings.id, id));
       if (b.unitId) await tx.update(units).set({ status: 'booked', updatedAt: new Date() }).where(eq(units.id, b.unitId));
       await makeEligible(tx, id);
       if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Agreement executed for ${b.bookingNo}`, actor.id, { type: 'booking', id });
-      await writeAudit(tx, { actor, ...audit, action: 'agreement', entity: 'bookings', entityId: id, before: { stage: b.stage }, after: { stage: 'booked', agreementDate } });
+      await writeAudit(tx, { actor, ...audit, action: 'agreement', entity: 'bookings', entityId: id, before: { stage: b.stage }, after: { stage: 'booked', agreementDate, ...proof } });
     });
     return getBooking(app.db, id);
-  });
+  };
+  app.post('/api/bookings/:id/agreement', { preHandler: approvers }, req => execute(req, null));
+  app.post('/api/bookings/:id/signed-agreement', { preHandler: approvers }, async req => execute(req, await readSignedCopy(app, req)));
 
   app.post('/api/bookings/:id/hold', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);

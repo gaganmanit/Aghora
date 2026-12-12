@@ -24,6 +24,7 @@ import { docSettings, useSettings, type DocSettings } from '../../masterData';
 import { AgreementDetails, AgreementPreview, PriceItems, Sections } from './AgreementFields';
 import { agreementsKey } from './AgreementsPage';
 import { fieldErrors } from './form';
+import { SignedDownloadButton } from './SignedAgreement';
 import { readPreview } from './TierChoice';
 import { AGREEMENTS_PATH, SALES_ROOT, sqft, type QuoteDetail } from './types';
 
@@ -104,7 +105,10 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
       return null;
     }
   })();
-  const ready = !!shown.draft && !changed && !shown.stale && !previous && canPrint(current, view) && (record.editable || !!current.booking);
+  const signed = !previous && record.signedCopyOnFile && current.booking;
+  const printable = (state:RecordData) => !state.signedCopyOnFile && !state.stale && !!state.draft && canPrint(state.currentQuote,state.draft)
+    && (state.editable || state.currentQuote.booking?.stage === 'pre_booking');
+  const ready = !changed && !previous && printable(record);
   const changes = changed || !record.draft || record.stale;
   const save = useMutation({
     mutationFn: (next: AgreementDraft) =>
@@ -136,7 +140,7 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
         if (!latest.draft || latest.revision !== shown.revision || (!previous && latest.basis !== record.basis)) {
           throw new ApiError(409, 'AGREEMENT_CONFLICT', 'The agreement or quotation changed. Reload to review the latest revision.');
         }
-        if (ready && (latest.stale || !canPrint(latest.currentQuote, latest.draft) || (!latest.editable && !latest.currentQuote.booking))) {
+        if ((ready && !printable(latest)) || (!previous && latest.signedCopyOnFile)) {
           throw new ApiError(409, 'AGREEMENT_CHANGED', 'The approval or package changed. Reopen the agreement before printing.');
         }
         const source =
@@ -198,7 +202,7 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
         meta={
           <>
             <span className="font-medium text-slate-800">{quote.lead.name}</span> · {quote.docNo ?? 'Draft quotation'} v{quote.version} ·{' '}
-            {sqft(quote.builtUpSqft)} · {shown.revision ? 'Revision ' + shown.revision : 'New agreement'}
+            {sqft(quote.builtUpSqft)} · {shown.revision ? 'Revision ' + shown.revision : signed ? 'Signed copy' : noContract ? 'No saved revision' : 'New agreement'}
             {changed && <span className="text-amber-700">Unsaved changes</span>}
           </>
         }
@@ -207,7 +211,8 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
             <Link to={AGREEMENTS_PATH} className="px-2 text-sm font-medium text-blue-700 hover:underline">
               All agreements
             </Link>
-            {shown.draft && !changed && (!shown.stale || frozen) && (
+            {signed && <SignedDownloadButton bookingId={signed.id} bookingNo={signed.bookingNo}/>}
+            {!signed && shown.draft && !changed && (!shown.stale || frozen) && (
               <Button variant="secondary" icon={Download} disabled={busy} loading={download.isPending} onClick={() => download.mutate()}>
                 {ready ? 'PDF for signing' : 'Download draft PDF'}
               </Button>
@@ -244,8 +249,15 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
         >
           This copy uses the original quotation values.
         </Callout>
+      ) : signed ? (
+        <Callout title={signed.stage==='cancelled' ? 'Cancelled booking · Signed copy retained' : 'Signed copy on file'}>
+          The original PDF is on file with the signature details.{' '}
+          <Link className="underline" to="/bookings/$id" params={{id:signed.id}}>View booking {signed.bookingNo}</Link>
+        </Callout>
       ) : noContract ? (
-        <Callout>No agreement was saved for this closed quotation.</Callout>
+        <Callout>No editor revision was saved for this quotation.{' '}
+          {current.booking && <Link className="underline" to="/bookings/$id" params={{id:current.booking.id}}>View booking {current.booking.bookingNo}</Link>}
+        </Callout>
       ) : frozen ? (
         <Callout title="Read-only agreement">
           This quotation is closed for negotiation.{' '}

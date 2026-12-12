@@ -1,6 +1,6 @@
 import type { AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
 import { salesInvoices } from './bills.js';
 import { users } from './identity.js';
@@ -464,3 +464,27 @@ export const constructionAgreements = pgTable(
     check('construction_agreements_taxable_check', sql`${t.taxablePaise} > 0 and ${t.taxablePaise} <= 10000000000000`),
   ],
 );
+
+const fileBytes = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
+
+/** Scanned contract. Immutable, including after a booking cancellation. */
+export const signedConstructionAgreements = pgTable('signed_construction_agreements', {
+  bookingId: uuid('booking_id').primaryKey().references(() => bookings.id),
+  quotationId: uuid('quotation_id').notNull().references(() => quotations.id),
+  quotationVersion: integer('quotation_version').notNull(),
+  agreementRevision: integer('agreement_revision').notNull(),
+  tier: text('tier', { enum: QUOTE_TIERS }).notNull(),
+  taxablePaise: money('taxable_paise'),
+  clientSigner: text('client_signer').notNull(),
+  aghoraSigner: text('aghora_signer').notNull(),
+  clientSignedOn: date('client_signed_on').notNull(),
+  aghoraSignedOn: date('aghora_signed_on').notNull(),
+  recordedBy: uuid('recorded_by').notNull().references(() => users.id),
+  recorderName: text('recorder_name').notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  pdf: fileBytes('pdf').notNull(),
+  bytes: integer('bytes').notNull(),
+  sha256: text('sha256').notNull().unique('signed_construction_agreements_digest_unique'),
+}, t => [
+  check('signed_construction_agreements_digest_check', sql`${t.sha256} = encode(sha256(${t.pdf}), 'hex')`),
+]);

@@ -49,6 +49,7 @@ import {
 } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { CashBankSelect } from './CashBankSelect';
+import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
 
@@ -135,7 +136,7 @@ function BookingView({ b }: { b: BookingDetail }) {
             )}
             {pre && canApprove && (
               <Button icon={FileSignature} onClick={() => setModal('agreement')}>
-                Execute agreement
+                {b.kind === 'turnkey' ? 'Record signed agreement' : 'Execute agreement'}
               </Button>
             )}
           </>
@@ -249,6 +250,7 @@ function BookingView({ b }: { b: BookingDetail }) {
         </div>
 
         <div className="min-w-0 space-y-5">
+          {b.kind === 'turnkey' && <SignedAgreementCard booking={b} />}
           <Card flush>
             <DetailList
               columns={2}
@@ -295,10 +297,13 @@ function BookingView({ b }: { b: BookingDetail }) {
         </div>
       </div>
 
-      {modal === 'agreement' && (
+      {modal === 'agreement' && b.kind === 'turnkey' && (
+        <SignedAgreementDialog booking={b} onClose={() => setModal(null)} onDone={() => done('Signed agreement recorded')} />
+      )}
+      {modal === 'agreement' && b.kind === 'unit' && (
         <DateDialog
           title="Execute the agreement?"
-          description={b.kind === 'unit' ? `Unit ${b.unit?.unitNo} moves from held to booked.` : 'The construction agreement is signed; the project is under contract.'}
+          description={`Unit ${b.unit?.unitNo} moves from held to booked.`}
           label="Agreement date"
           min={b.bookingDate}
           confirm="Execute agreement"

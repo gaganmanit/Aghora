@@ -151,7 +151,9 @@ export async function getQuotation(db: DbOrTx, id: string) {
     .from(quotations)
     .where(and(eq(quotations.leadId, q.leadId), ne(quotations.status, 'cancelled'), q.docNo ? eq(quotations.docNo, q.docNo) : sql`false`, gt(quotations.version, q.version)))
     .limit(1);
-  const [booking] = await db.select({ id: bookings.id, bookingNo: bookings.bookingNo, stage: bookings.stage }).from(bookings).where(eq(bookings.quotationId, id)).limit(1);
+  const [booking] = await db.select({ id: bookings.id, bookingNo: bookings.bookingNo, stage: bookings.stage }).from(bookings)
+    .where(eq(bookings.quotationId, id))
+    .orderBy(sql`${bookings.stage} = 'cancelled'`, desc(bookings.createdAt), desc(bookings.id)).limit(1);
   return {
     ...q,
     plotAreaSqft: areaOut(q.plotAreaSqft),
