@@ -16,7 +16,7 @@ export async function loadContractor(db: DbOrTx, id: string, opts: { allowInacti
 }
 
 /**
- * Ledger balance (debit − credit, paise) of chart account `code` per party, over all journal
+ * Ledger balance (debit − credit, paise) of the system account `code` (its system key) per party, over all journal
  * lines (reversals included, so cancelled documents net out).
  */
 export async function partyBalances(db: DbOrTx, code: string, partyIds: string[]): Promise<Map<string, number>> {
@@ -25,7 +25,7 @@ export async function partyBalances(db: DbOrTx, code: string, partyIds: string[]
     .select({ partyId: journalLines.partyId, bal: sql<string>`sum(${journalLines.debitPaise} - ${journalLines.creditPaise})::text` })
     .from(journalLines)
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(and(eq(accounts.code, code), inArray(journalLines.partyId, partyIds)))
+    .where(and(eq(accounts.systemKey, code), inArray(journalLines.partyId, partyIds)))
     .groupBy(journalLines.partyId);
   return new Map(rows.map((r) => [r.partyId!, Number(r.bal)]));
 }

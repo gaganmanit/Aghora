@@ -138,7 +138,7 @@ export async function cashForecast(db: DbOrTx, f: { today: string; projectId?: s
     .select({ net })
     .from(journalLines)
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(and(eq(accounts.code, '2120'), f.projectId ? eq(journalLines.projectId, f.projectId) : undefined));
+    .where(and(eq(accounts.systemKey, '2120'), f.projectId ? eq(journalLines.projectId, f.projectId) : undefined));
   const bills = await openBills(db, f.projectId);
   const invoices = await openInvoices(db, f.projectId);
   const poRows = await db

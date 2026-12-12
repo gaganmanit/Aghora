@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, isNull } from 'drizzle-orm';
 import { fyOf } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { todayIst } from '../approvals/workflow.js';
 import { attendance } from '../db/schema/labour.js';
 import { createWageSheet } from './wages.js';
@@ -35,7 +35,7 @@ beforeAll(async () => {
   ramesh = await labourer('Ramesh', 70_000);
   suresh = await labourer('Suresh', 60_000);
   mahesh = await labourer('Mahesh', 65_000);
-  for (const code of ['1150', '2120', '5200']) w.A[code] = (await accountByCode(w.db, code)).id;
+  for (const code of ['1150', '2120', '5200']) w.A[code] = (await systemAccount(w.db, code)).id;
   await w.db
     .update(projects)
     .set({ geofenceLat: SITE.lat, geofenceLng: SITE.lng, geofenceRadiusM: 200 })

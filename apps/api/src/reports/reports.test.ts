@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { parties } from '../db/schema/masters.js';
 import { attachReceipt, billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 import { utilise } from './gst-summary.js';
@@ -71,7 +71,7 @@ async function voucher(body: Record<string, unknown>) {
  */
 beforeAll(async () => {
   w = await billWorld();
-  siteExpenses = (await accountByCode(w.db, '5500')).id;
+  siteExpenses = (await systemAccount(w.db, '5500')).id;
   const cementLine = (extra: Record<string, unknown> = {}) => ({ ...cement(extra), accountId: w.A['5100'] });
 
   const sales = await post(w.accountant, '/api/sales-invoices', {

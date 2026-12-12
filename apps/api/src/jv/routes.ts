@@ -24,7 +24,7 @@ import {
   type JvCreate,
   type TrancheInput,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import type { Actor } from '../accounting/posting.js';
 import {
@@ -429,7 +429,7 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
       if (body.amountPaise > left) throw new DomainError('TRANCHE_EXCEEDED', 422, `Only ${left / 100} rupees of this tranche is left to pay`);
       await assertCashBank(tx, body.cashBankAccountId);
       const owners = await tx.select({ name: jvLandowners.name }).from(jvLandowners).where(eq(jvLandowners.agreementId, t.agreementId)).orderBy(asc(jvLandowners.lineNo));
-      const ledger = await accountByCode(tx, t.kind === 'deposit' ? JV_DEPOSIT_ACCOUNT : JV_ADVANCE_ACCOUNT);
+      const ledger = await systemAccount(tx, t.kind === 'deposit' ? JV_DEPOSIT_ACCOUNT : JV_ADVANCE_ACCOUNT);
       const v = await createVoucher(
         tx,
         {

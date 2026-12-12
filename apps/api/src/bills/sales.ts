@@ -7,7 +7,7 @@ import {
   type SalesInvoiceCreate,
   type SalesInvoicePatch,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import {
   attachmentsOf,
@@ -263,7 +263,7 @@ export async function updateSalesInvoice(
  * whichever side balances the entry. Zero amounts are left out.
  */
 export async function invoiceJournalLines(db: DbOrTx, invoice: SalesInvoiceDetail): Promise<PostLine[]> {
-  const id = async (code: string) => (await accountByCode(db, code)).id;
+  const id = async (code: string) => (await systemAccount(db, code)).id;
   const out: PostLine[] = [
     { accountId: await id('1130'), partyId: invoice.partyId, debitPaise: invoice.totalPaise },
     { accountId: await id('4100'), projectId: invoice.projectId, creditPaise: invoice.taxablePaise },

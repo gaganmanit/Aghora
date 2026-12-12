@@ -12,7 +12,7 @@ import {
   trimQty,
   type StockIssue,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
@@ -87,8 +87,8 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
         sourceId: id,
         prefix: STOCK_ENTRY_PREFIX,
         lines: [
-          { accountId: (await accountByCode(tx, MATERIALS_ACCOUNT)).id, projectId: input.projectId, debitPaise: value },
-          { accountId: (await accountByCode(tx, SITE_STOCK_ACCOUNT)).id, projectId: input.projectId, creditPaise: value },
+          { accountId: (await systemAccount(tx, MATERIALS_ACCOUNT)).id, projectId: input.projectId, debitPaise: value },
+          { accountId: (await systemAccount(tx, SITE_STOCK_ACCOUNT)).id, projectId: input.projectId, creditPaise: value },
         ],
       },
       actor,

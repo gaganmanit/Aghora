@@ -5,7 +5,7 @@ import type { Db, Tx } from './client.js';
 import { CHART_OF_ACCOUNTS, seed } from './seed.js';
 import { accounts, journalEntries, journalLines } from './schema/accounting.js';
 import { users } from './schema/identity.js';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { getSetting, setSetting } from '../masters/settings.js';
 import { verifyPassword } from '../auth/password.js';
 
@@ -54,7 +54,7 @@ async function insertEntry(
     })
     .returning();
   for (const l of lines) {
-    const acc = await accountByCode(tx, l.code);
+    const acc = await systemAccount(tx, l.code);
     await tx.insert(journalLines).values({
       entryId: entry!.id,
       accountId: acc.id,
@@ -173,9 +173,9 @@ describe('seed', () => {
     expect(await db.select().from(users)).toHaveLength(1);
   });
 
-  it('accountByCode returns the account and throws for an unknown code', async () => {
-    expect((await accountByCode(db, '1110')).name).toBe('Cash in Hand');
-    await expect(accountByCode(db, '9999')).rejects.toThrow(/9999/);
+  it('systemAccount returns the account and throws for an unknown code', async () => {
+    expect((await systemAccount(db, '1110')).name).toBe('Cash in Hand');
+    await expect(systemAccount(db, '9999')).rejects.toThrow(/9999/);
   });
 });
 

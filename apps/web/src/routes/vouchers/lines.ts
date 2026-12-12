@@ -80,7 +80,7 @@ export function counterAccount(kind: SimpleKind, v: SimpleValues, accounts: Acco
   const party = parties.find((p) => p.id === v.partyId);
   if (!party) return undefined;
   const code = partyAccountCode(kind, party.type, v.advance && advanceApplies(kind, party.type));
-  return code ? accounts.find((a) => a.code === code) : undefined;
+  return code ? accounts.find((a) => a.systemKey === code) : undefined;
 }
 
 /** Exactly one cash/bank line (credit for a payment, debit for a receipt) and one line on `target`. */

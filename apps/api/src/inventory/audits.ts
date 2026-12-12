@@ -19,7 +19,7 @@ import {
   type StockAuditCount,
   type StockAuditCreate,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import { postEntry, reverseEntry, type PostLine } from '../accounting/posting.js';
 import {
@@ -327,8 +327,8 @@ registerDocType<AuditDoc>(DOC_TYPE, {
     let entryId: string | null = null;
     if (shortage + excess > 0) {
       const [p] = await tx.select({ code: projects.code }).from(projects).where(eq(projects.id, a!.projectId));
-      const variance = (await accountByCode(tx, STOCK_VARIANCE_ACCOUNT)).id;
-      const stock = (await accountByCode(tx, SITE_STOCK_ACCOUNT)).id;
+      const variance = (await systemAccount(tx, STOCK_VARIANCE_ACCOUNT)).id;
+      const stock = (await systemAccount(tx, SITE_STOCK_ACCOUNT)).id;
       const lines_: PostLine[] = [];
       if (shortage > 0) lines_.push({ accountId: variance, projectId: a!.projectId, debitPaise: shortage }, { accountId: stock, projectId: a!.projectId, creditPaise: shortage });
       if (excess > 0) lines_.push({ accountId: stock, projectId: a!.projectId, debitPaise: excess }, { accountId: variance, projectId: a!.projectId, creditPaise: excess });

@@ -33,7 +33,7 @@ export async function prepareDatabase(
 ): Promise<{ ownerCreated: boolean; userCount: number }> {
   await runMigrations(db);
   log.info('Database migrations applied');
-  const { ownerCreated } = await seed(db, seedOpts);
+  const { ownerCreated } = await seed(db, { log, ...seedOpts });
   if (ownerCreated) log.info('First owner created from SEED_OWNER_PHONE');
   const result = await db.execute<{ n: number }>(sql`select count(*)::int as n from users`);
   const userCount = result.rows[0]!.n;

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { raBillAmounts } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { postEntry } from '../accounting/posting.js';
 import { measurementBooks } from '../db/schema/contracts.js';
 import { auditLog } from '../db/schema/documents.js';
@@ -48,8 +48,8 @@ async function payAdvance(contractorId: string, paise: number) {
         sourceId: randomUUID(),
         prefix: 'PV',
         lines: [
-          { accountId: (await accountByCode(tx, '1140')).id, partyId: contractorId, debitPaise: paise },
-          { accountId: (await accountByCode(tx, '1110')).id, creditPaise: paise },
+          { accountId: (await systemAccount(tx, '1140')).id, partyId: contractorId, debitPaise: paise },
+          { accountId: (await systemAccount(tx, '1110')).id, creditPaise: paise },
         ],
       },
       { id: w.owner.id, role: 'owner' },

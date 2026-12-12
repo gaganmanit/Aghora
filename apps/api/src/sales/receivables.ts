@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ageReceivables, AGING_BUCKETS, CLIENT_ADVANCES_ACCOUNT, CLIENT_DEBTORS_ACCOUNT, dateSchema, type AgingBucket, type LedgerMove } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { journalEntries, journalLines } from '../db/schema/accounting.js';
@@ -31,8 +31,8 @@ export interface ClientAging extends Record<AgingBucket, number> {
  * 90+ days); with the advance held on 2160. Clients with nothing open and no advance are left out.
  */
 export async function receivablesAging(db: DbOrTx, asOf = todayIst()) {
-  const debtors = await accountByCode(db, CLIENT_DEBTORS_ACCOUNT);
-  const advances = await accountByCode(db, CLIENT_ADVANCES_ACCOUNT);
+  const debtors = await systemAccount(db, CLIENT_DEBTORS_ACCOUNT);
+  const advances = await systemAccount(db, CLIENT_ADVANCES_ACCOUNT);
   const rows = await db
     .select({ accountId: journalLines.accountId, partyId: journalLines.partyId, date: journalEntries.date, debitPaise: journalLines.debitPaise, creditPaise: journalLines.creditPaise })
     .from(journalLines)

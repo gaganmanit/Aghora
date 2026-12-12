@@ -15,7 +15,7 @@ async function contractorLedger(db: DbOrTx, code: string): Promise<number> {
     .from(journalLines)
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
     .innerJoin(parties, eq(parties.id, journalLines.partyId))
-    .where(and(eq(accounts.code, code), eq(parties.type, 'contractor')));
+    .where(and(eq(accounts.systemKey, code), eq(parties.type, 'contractor')));
   return Number(r?.v ?? 0);
 }
 

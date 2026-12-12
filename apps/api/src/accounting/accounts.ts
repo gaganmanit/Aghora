@@ -7,10 +7,15 @@ import type { DbOrTx } from '../db/client.js';
 import { accounts, type Account } from '../db/schema/accounting.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 
-/** Account by its chart code (e.g. '1110'); throws if no such account. */
-export async function accountByCode(db: DbOrTx, code: string): Promise<Account> {
-  const [row] = await db.select().from(accounts).where(eq(accounts.code, code));
-  if (!row) throw new Error(`Account not found: ${code}`);
+/**
+ * A system account by its key: the seed's canonical code (e.g. '2170' Goods Received Not
+ * Billed). Usually equal to the account's code, but not always: if a user's ledger already
+ * held the code, the seed put the system account on another one (see seedChartOfAccounts).
+ * Throws if the chart has no such system account.
+ */
+export async function systemAccount(db: DbOrTx, key: string): Promise<Account> {
+  const [row] = await db.select().from(accounts).where(eq(accounts.systemKey, key));
+  if (!row) throw new Error(`System account not found: ${key}`);
   return row;
 }
 

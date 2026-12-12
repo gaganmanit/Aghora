@@ -20,12 +20,12 @@ const forbidden = () => new DomainError('FORBIDDEN', 403, 'You do not have permi
 
 /** Next free ledger code under a group account (3100 -> 3101, 3102, ...). */
 async function nextLedgerCode(tx: DbOrTx, groupCode: string): Promise<string> {
-  const [group] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.code, groupCode));
+  const [group] = await tx.select({ id: accounts.id, code: accounts.code }).from(accounts).where(eq(accounts.systemKey, groupCode));
   if (!group) throw new Error(`Account group not found: ${groupCode}`);
   const children = await tx.select({ code: accounts.code }).from(accounts).where(eq(accounts.parentId, group.id));
-  const max = children.reduce((m, c) => Math.max(m, Number(c.code)), Number(groupCode));
+  const max = children.reduce((m, c) => Math.max(m, Number(c.code)), Number(group.code));
   const next = max + 1;
-  if (next >= Number(groupCode) + 100) throw new DomainError('LEDGER_CODES_EXHAUSTED', 409, 'No free ledger code left');
+  if (next >= Number(group.code) + 100) throw new DomainError('LEDGER_CODES_EXHAUSTED', 409, 'No free ledger code left');
   return String(next);
 }
 
@@ -34,7 +34,7 @@ async function createPartnerLedgers(tx: DbOrTx, party: { id: string; name: strin
   // Serialise code allocation so two partners created at once cannot pick the same code.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('partner-ledger-codes'))`);
   for (const [groupCode, suffix] of [['3100', 'Capital'], ['3200', 'Current']] as const) {
-    const [group] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.code, groupCode));
+    const [group] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.systemKey, groupCode));
     await tx.insert(accounts).values({
       code: await nextLedgerCode(tx, groupCode),
       name: `${party.name} ${suffix}`,
@@ -129,7 +129,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
       }
       if (before.type === 'partner' && after!.name !== before.name) {
         for (const [groupCode, suffix] of [['3100', 'Capital'], ['3200', 'Current']] as const) {
-          const [group] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.code, groupCode));
+          const [group] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.systemKey, groupCode));
           await tx
             .update(accounts)
             .set({ name: `${after!.name} ${suffix}` })

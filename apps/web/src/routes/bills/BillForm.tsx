@@ -211,7 +211,7 @@ function BillFormInner({
   } = useForm<BillFormValues>({ resolver, defaultValues: initialValues(bill, settings) });
   const { fields, append, remove, replace } = useFieldArray({ control, name: 'lines' });
   const values = useWatch({ control }) as BillFormValues;
-  const grni = accounts.find((a) => a.code === GRNI_CODE);
+  const grni = accounts.find((a) => a.systemKey === GRNI_CODE);
 
   // Against a purchase order: the vendor's issued orders, and what each line has received but not billed.
   const isVendor = parties.find((p) => p.id === values.partyId)?.type === 'vendor';

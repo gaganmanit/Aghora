@@ -8,7 +8,7 @@ import type { Db } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
 import { auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
-import { accountByCode } from './accounts.js';
+import { systemAccount } from './accounts.js';
 import { postEntry } from './posting.js';
 
 const OWNER = { phone: '9800000001', password: 'owner-pass-1' };
@@ -34,7 +34,7 @@ beforeAll(async () => {
   });
   expect(res.statusCode).toBe(201);
   supervisorToken = (await login('9800000031', 'user-pass-123')).json().accessToken;
-  bankGroup = (await accountByCode(db, '1120')).id;
+  bankGroup = (await systemAccount(db, '1120')).id;
 });
 
 afterAll(async () => {
@@ -88,8 +88,8 @@ describe('POST /api/accounts', () => {
 
   it('the new ledger can be posted to', async () => {
     const [owner] = await db.select().from(users);
-    const bank = await accountByCode(db, '1121');
-    const cash = await accountByCode(db, '1110');
+    const [bank] = await db.select().from(accounts).where(eq(accounts.code, '1121'));
+    const cash = await systemAccount(db, '1110');
     const r = await withTx(db, (tx) =>
       postEntry(
         tx,
@@ -100,7 +100,7 @@ describe('POST /api/accounts', () => {
           sourceId: randomUUID(),
           prefix: 'CV',
           lines: [
-            { accountId: bank.id, debitPaise: 10_000 },
+            { accountId: bank!.id, debitPaise: 10_000 },
             { accountId: cash.id, creditPaise: 10_000 },
           ],
         },
@@ -120,14 +120,14 @@ describe('POST /api/accounts', () => {
     const unknown = await as(ownerToken, 'POST', '/api/accounts', { ...sbi(), code: '1122', parentId: randomUUID() });
     expect(unknown.statusCode).toBe(422);
     expect(unknown.json().code).toBe('UNKNOWN_REFERENCE');
-    const cash = await accountByCode(db, '1110');
+    const cash = await systemAccount(db, '1110');
     const notGroup = await as(ownerToken, 'POST', '/api/accounts', { ...sbi(), code: '1122', parentId: cash.id });
     expect(notGroup.statusCode).toBe(422);
     expect(notGroup.json().code).toBe('PARENT_NOT_GROUP');
   });
 
   it('a project-cost code (5100-5699) always requires a project', async () => {
-    const expenses = await accountByCode(db, '5000');
+    const expenses = await systemAccount(db, '5000');
     const res = await as(ownerToken, 'POST', '/api/accounts', {
       code: '5650',
       name: 'Scaffolding Hire',
@@ -139,7 +139,7 @@ describe('POST /api/accounts', () => {
   });
 
   it('accepts a control party type list; rejects bad input with 400', async () => {
-    const liabilities = await accountByCode(db, '2100');
+    const liabilities = await systemAccount(db, '2100');
     const ok = await as(ownerToken, 'POST', '/api/accounts', {
       code: '2180',
       name: 'Security Deposits from Contractors',

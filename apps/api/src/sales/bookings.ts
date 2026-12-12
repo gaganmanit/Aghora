@@ -25,7 +25,7 @@ import {
   type PaymentStage,
   type QuoteTier,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import type { Actor } from '../accounting/posting.js';
 import { todayIst } from '../approvals/workflow.js';
@@ -462,7 +462,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
       await assertCashBank(tx, body.cashBankAccountId);
       const [client] = await tx.select({ name: parties.name }).from(parties).where(eq(parties.id, b.clientPartyId));
-      const credit = await accountByCode(tx, body.kind === 'token' ? CLIENT_ADVANCES_ACCOUNT : CLIENT_DEBTORS_ACCOUNT);
+      const credit = await systemAccount(tx, body.kind === 'token' ? CLIENT_ADVANCES_ACCOUNT : CLIENT_DEBTORS_ACCOUNT);
       const v = await createVoucher(
         tx,
         {
@@ -505,8 +505,8 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
           narration: `Advance of ${client!.name} adjusted against demands of ${b.bookingNo}`,
           projectId: b.projectId,
           lines: [
-            { accountId: (await accountByCode(tx, CLIENT_ADVANCES_ACCOUNT)).id, partyId: b.clientPartyId, projectId: b.projectId, debitPaise: body.amountPaise },
-            { accountId: (await accountByCode(tx, CLIENT_DEBTORS_ACCOUNT)).id, partyId: b.clientPartyId, projectId: b.projectId, creditPaise: body.amountPaise },
+            { accountId: (await systemAccount(tx, CLIENT_ADVANCES_ACCOUNT)).id, partyId: b.clientPartyId, projectId: b.projectId, debitPaise: body.amountPaise },
+            { accountId: (await systemAccount(tx, CLIENT_DEBTORS_ACCOUNT)).id, partyId: b.clientPartyId, projectId: b.projectId, creditPaise: body.amountPaise },
           ],
         },
         actor,

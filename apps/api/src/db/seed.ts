@@ -1,6 +1,7 @@
 import { hashPassword } from '../auth/password.js';
 import { settingValue } from '../masters/settings.js';
-import type { Db } from './client.js';
+import { eq } from 'drizzle-orm';
+import type { Db, DbOrTx } from './client.js';
 import { accounts, type AccountKind } from './schema/accounting.js';
 import { users } from './schema/identity.js';
 import { settings } from './schema/masters.js';
@@ -149,11 +150,121 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
 export interface SeedOptions {
   ownerPhone?: string;
   ownerPassword?: string;
+  /** Where to report a system account put on another code because its own was taken. */
+  log?: { warn(msg: string): void };
+}
+
+/** A system account the seed could not put on its canonical code. */
+export interface RelocatedAccount {
+  systemKey: string;
+  code: string;
+  takenBy: { code: string; name: string };
+}
+
+type AccountValues = {
+  name: string;
+  kind: AccountKind;
+  parentId: string | null;
+  isGroup: boolean;
+  controlPartyType: string | null;
+  requiresProject: boolean;
+  isCashBank: boolean;
+};
+
+/** Same ledger in all but letter case and spacing of its name. */
+function sameDefinition(row: typeof accounts.$inferSelect, v: AccountValues): boolean {
+  const norm = (x: string) => x.trim().replace(/\s+/g, ' ').toLowerCase();
+  return (
+    norm(row.name) === norm(v.name) &&
+    row.kind === v.kind &&
+    row.parentId === v.parentId &&
+    row.isGroup === v.isGroup &&
+    (row.controlPartyType ?? null) === v.controlPartyType &&
+    row.requiresProject === v.requiresProject &&
+    row.isCashBank === v.isCashBank &&
+    row.partyId === null
+  );
 }
 
 /**
- * Idempotent; safe on every API start. Upserts the chart of accounts by code (name,
- * kind, parent and flags are reset to the seed values; `active` is left alone), inserts
+ * The first free code after `code` with the same first digit (so the kind and any code-range
+ * report still place it), searching up to x999 and then from x001.
+ */
+function nextFreeCode(code: string, taken: ReadonlySet<string>): string {
+  const n = Number(code);
+  const base = Math.floor(n / 1000) * 1000;
+  for (let c = n + 1; c <= base + 999; c++) if (!taken.has(String(c))) return String(c);
+  for (let c = base + 1; c < n; c++) if (!taken.has(String(c))) return String(c);
+  throw new Error(`No free account code left in ${base}-${base + 999} for system account ${code}`);
+}
+
+/**
+ * The chart of accounts. A system account is found by its `system_key` (the canonical code
+ * from CHART_OF_ACCOUNTS) and only that row is ever updated. A ledger that someone else
+ * created is never renamed or retyped: if a system account's canonical code is free it is
+ * inserted there; if the ledger on that code is identical to the seed's definition it is
+ * adopted as the system account; otherwise the system account goes on the next free code
+ * and a warning names both.
+ */
+export async function seedChartOfAccounts(tx: DbOrTx, log?: { warn(msg: string): void }): Promise<RelocatedAccount[]> {
+  const relocated: RelocatedAccount[] = [];
+  const existing = await tx.select().from(accounts);
+  const bySystemKey = new Map(existing.filter((r) => r.systemKey).map((r) => [r.systemKey!, r]));
+  const byCode = new Map(existing.map((r) => [r.code, r]));
+  const takenCodes = new Set(existing.map((r) => r.code));
+  const idByKey = new Map<string, string>();
+
+  for (const a of CHART_OF_ACCOUNTS) {
+    const kind = KIND_BY_FIRST_DIGIT[a.code[0]!];
+    if (!kind) throw new Error(`No account kind for code ${a.code}`);
+    const parentId = a.parent ? idByKey.get(a.parent) : null;
+    if (parentId === undefined) throw new Error(`Parent ${a.parent} of ${a.code} not seeded yet`);
+    const values: AccountValues = {
+      name: a.name,
+      kind,
+      parentId,
+      isGroup: a.group ?? false,
+      controlPartyType: a.controlPartyType ?? null,
+      requiresProject: a.requiresProject ?? false,
+      isCashBank: a.cashBank ?? false,
+    };
+
+    const own = bySystemKey.get(a.code);
+    if (own) {
+      // The seed's own account: keep its definition current, never its code.
+      await tx.update(accounts).set(values).where(eq(accounts.id, own.id));
+      idByKey.set(a.code, own.id);
+      continue;
+    }
+
+    const onCode = byCode.get(a.code);
+    if (onCode && onCode.systemKey === null && sameDefinition(onCode, values)) {
+      await tx.update(accounts).set({ systemKey: a.code }).where(eq(accounts.id, onCode.id));
+      idByKey.set(a.code, onCode.id);
+      continue;
+    }
+
+    const code = onCode ? nextFreeCode(a.code, takenCodes) : a.code;
+    const [row] = await tx
+      .insert(accounts)
+      .values({ code, systemKey: a.code, ...values })
+      .returning({ id: accounts.id });
+    takenCodes.add(code);
+    idByKey.set(a.code, row!.id);
+    if (onCode) {
+      relocated.push({ systemKey: a.code, code, takenBy: { code: onCode.code, name: onCode.name } });
+      log?.warn(
+        `Chart of accounts: code ${a.code} is already used by the ledger "${onCode.name}", which is left as it is. ` +
+          `The system account "${a.name}" was created on code ${code} instead.`,
+      );
+    }
+  }
+  return relocated;
+}
+
+/**
+ * Idempotent; safe on every API start. Seeds the chart of accounts (see seedChartOfAccounts:
+ * only the seed's own accounts are updated, other ledgers are never touched), inserts
  * settings that are missing (existing values are kept), adds the starter QA checklists whose
  * codes are missing (edited ones are kept), and creates the first owner
  * only if there are no users and a phone + password were given (options, else env
@@ -171,28 +282,7 @@ export async function seed(db: Db, opts: SeedOptions = {}): Promise<{ ownerCreat
   const passwordHash = ownerPassword && noUsersYet ? await hashPassword(ownerPassword) : null;
 
   return db.transaction(async (tx) => {
-    const idByCode = new Map<string, string>();
-    for (const a of CHART_OF_ACCOUNTS) {
-      const kind = KIND_BY_FIRST_DIGIT[a.code[0]!];
-      if (!kind) throw new Error(`No account kind for code ${a.code}`);
-      const parentId = a.parent ? idByCode.get(a.parent) : null;
-      if (parentId === undefined) throw new Error(`Parent ${a.parent} of ${a.code} not seeded yet`);
-      const values = {
-        name: a.name,
-        kind,
-        parentId,
-        isGroup: a.group ?? false,
-        controlPartyType: a.controlPartyType ?? null,
-        requiresProject: a.requiresProject ?? false,
-        isCashBank: a.cashBank ?? false,
-      };
-      const [row] = await tx
-        .insert(accounts)
-        .values({ code: a.code, ...values })
-        .onConflictDoUpdate({ target: accounts.code, set: values })
-        .returning({ id: accounts.id });
-      idByCode.set(a.code, row!.id);
-    }
+    await seedChartOfAccounts(tx, opts.log);
 
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
       await tx

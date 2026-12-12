@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { fyOf } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { projects } from '../db/schema/masters.js';
 import { leadActivities } from '../db/schema/sales.js';
 import { addDays } from './common.js';
@@ -15,7 +15,7 @@ const FY = fyOf(today);
 
 beforeAll(async () => {
   w = await billWorld();
-  for (const code of ['1400', '1410', '2160', '2400', '5710']) w.A[code] = (await accountByCode(w.db, code)).id;
+  for (const code of ['1400', '1410', '2160', '2400', '5710']) w.A[code] = (await systemAccount(w.db, code)).id;
   const [p] = await w.db
     .insert(projects)
     .values({ code: 'GV-1', name: 'Green Valley Phase 1', type: 'development', siteAddress: 'Kolar Road, Bhopal', stateCode: '23' })

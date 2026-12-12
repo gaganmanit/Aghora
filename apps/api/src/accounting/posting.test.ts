@@ -10,7 +10,7 @@ import { auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
-import { accountByCode } from './accounts.js';
+import { systemAccount } from './accounts.js';
 import { postEntry, reverseEntry, type PostEntryInput, type PostLine } from './posting.js';
 
 const OWNER = { phone: '9800000001', password: 'owner-pass-1' };
@@ -38,7 +38,7 @@ beforeAll(async () => {
   const [owner] = await db.select().from(users);
   actor = { id: owner!.id, role: 'owner' };
   for (const code of ['1110', '1120', '1130', '2110', '4100', '4200', '5100', '5800']) {
-    A[code] = (await accountByCode(db, code)).id;
+    A[code] = (await systemAccount(db, code)).id;
   }
   const [v] = await db.insert(parties).values({ type: 'vendor', name: 'Shree Cement' }).returning();
   const [c] = await db.insert(parties).values({ type: 'client', name: 'Mr Verma' }).returning();

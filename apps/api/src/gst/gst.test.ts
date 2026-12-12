@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { notifications } from '../db/schema/alerts.js';
 import { parties } from '../db/schema/masters.js';
 import { vouchers } from '../db/schema/vouchers.js';
@@ -74,7 +74,7 @@ function file2b(period = '112026', b2b?: unknown[]) {
 
 beforeAll(async () => {
   w = await billWorld();
-  for (const code of ['2160', '2130', '2131', '1450']) w.A[code] = (await accountByCode(w.db, code)).id;
+  for (const code of ['2160', '2130', '2131', '1450']) w.A[code] = (await systemAccount(w.db, code)).id;
   const [p] = await w.db.insert(parties).values({ type: 'contractor', name: 'Shiv Contractors', gstin: '23AAAAB0000A1Z5', stateCode: '23' }).returning({ id: parties.id });
   otherContractor = p!.id;
   await bill(w.contractorId, 'INV-12', '2026-11-10', 35_000, '10'); // matched

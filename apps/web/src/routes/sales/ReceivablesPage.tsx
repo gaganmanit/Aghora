@@ -20,7 +20,7 @@ export function ReceivablesPage() {
   const [asOf, setAsOf] = useState(todayIst());
   const [q, setQ] = useState('');
   const r = useQuery({ queryKey: [...RECEIVABLES_KEY, asOf], queryFn: () => api<Receivables>(`/api/sales/receivables?asOf=${asOf}`), placeholderData: (p) => p });
-  const debtors = useAccounts().data?.find((a) => a.code === CLIENT_DEBTORS_ACCOUNT);
+  const debtors = useAccounts().data?.find((a) => a.systemKey === CLIENT_DEBTORS_ACCOUNT);
   const rows = (r.data?.clients ?? []).filter((c) => matches(q, c.name, c.phone, ...c.bookingNos));
   const t = r.data?.totals;
   const overdue60 = t ? t.d61_90 + t.d90_plus : 0;

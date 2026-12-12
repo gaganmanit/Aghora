@@ -130,7 +130,7 @@ function VoucherDialog({ line, onClose }: { line: StatementLine; onClose: () => 
   const accounts = (useAccounts().data ?? []).filter((a) => !a.isGroup && !a.isCashBank && a.active);
   const parties = useParties().data ?? [];
   const projects = useProjects().data ?? [];
-  const guess = accounts.find((a) => a.code === (line.amountPaise < 0 ? '5850' : '4900'))?.id ?? '';
+  const guess = accounts.find((a) => a.systemKey === (line.amountPaise < 0 ? '5850' : '4900'))?.id ?? '';
   const [accountId, setAccountId] = useState(guess);
   const [partyId, setPartyId] = useState('');
   const [projectId, setProjectId] = useState('');

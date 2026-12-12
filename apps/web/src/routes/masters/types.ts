@@ -37,6 +37,8 @@ export interface Project {
 export interface Account {
   id: string;
   code: string;
+  /** The seed's canonical code for a system account (find system accounts by this, not by `code`); null for other ledgers. */
+  systemKey: string | null;
   name: string;
   kind: string;
   parentId: string | null;

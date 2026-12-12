@@ -6,7 +6,7 @@ import { seed } from '../db/seed.js';
 import type { Db } from '../db/client.js';
 import { numberSeries } from '../db/schema/accounting.js';
 import { users } from '../db/schema/identity.js';
-import { accountByCode } from './accounts.js';
+import { systemAccount } from './accounts.js';
 import { nextNumber } from './numbering.js';
 import { postEntry, type PostEntryInput } from './posting.js';
 
@@ -22,8 +22,8 @@ beforeAll(async () => {
   await seed(db, { ownerPhone: '9800000001', ownerPassword: 'owner-pass-1' });
   const [owner] = await db.select().from(users);
   actor = { id: owner!.id, role: 'owner' };
-  cash = (await accountByCode(db, '1110')).id;
-  office = (await accountByCode(db, '5800')).id;
+  cash = (await systemAccount(db, '1110')).id;
+  office = (await systemAccount(db, '5800')).id;
 });
 
 afterAll(async () => {

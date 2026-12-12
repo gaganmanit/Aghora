@@ -35,7 +35,7 @@ import {
   type CustodianType,
   type DocStatus,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import { postEntry, reverseEntry, type Actor } from '../accounting/posting.js';
 import {
@@ -293,8 +293,8 @@ export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, au
             sourceId: row.id,
             prefix: STOCK_ENTRY_PREFIX,
             lines: [
-              { accountId: (await accountByCode(tx, debit)).id, projectId: input.projectId, debitPaise: cost },
-              { accountId: (await accountByCode(tx, SITE_STOCK_ACCOUNT)).id, projectId: input.projectId, creditPaise: cost },
+              { accountId: (await systemAccount(tx, debit)).id, projectId: input.projectId, debitPaise: cost },
+              { accountId: (await systemAccount(tx, SITE_STOCK_ACCOUNT)).id, projectId: input.projectId, creditPaise: cost },
             ],
           },
           actor,
@@ -478,8 +478,8 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
             sourceId: doc.id,
             prefix: STOCK_ENTRY_PREFIX,
             lines: [
-              { accountId: (await accountByCode(tx, ASSET_LOSS_ACCOUNT)).id, projectId: w!.projectId, debitPaise: value },
-              { accountId: (await accountByCode(tx, assetAccount(a.category))).id, projectId: w!.projectId, creditPaise: value },
+              { accountId: (await systemAccount(tx, ASSET_LOSS_ACCOUNT)).id, projectId: w!.projectId, debitPaise: value },
+              { accountId: (await systemAccount(tx, assetAccount(a.category))).id, projectId: w!.projectId, creditPaise: value },
             ],
           },
           actor,

@@ -18,7 +18,7 @@ import {
   type WastageCreate,
   type WastagePatch,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import { postEntry, reverseEntry } from '../accounting/posting.js';
 import {
@@ -238,8 +238,8 @@ registerDocType<WastageDoc>(DOC_TYPE, {
           sourceId: w!.id,
           prefix: STOCK_ENTRY_PREFIX,
           lines: [
-            { accountId: (await accountByCode(tx, WASTAGE_ACCOUNT)).id, projectId: w!.projectId, debitPaise: out.valuePaise },
-            { accountId: (await accountByCode(tx, SITE_STOCK_ACCOUNT)).id, projectId: w!.projectId, creditPaise: out.valuePaise },
+            { accountId: (await systemAccount(tx, WASTAGE_ACCOUNT)).id, projectId: w!.projectId, debitPaise: out.valuePaise },
+            { accountId: (await systemAccount(tx, SITE_STOCK_ACCOUNT)).id, projectId: w!.projectId, creditPaise: out.valuePaise },
           ],
         },
         actor,

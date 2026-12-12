@@ -24,6 +24,13 @@ export const accounts = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     code: text('code').notNull().unique(),
+    /**
+     * Set on the accounts the seed owns: the seed's canonical code for the role (e.g. '2170'
+     * for Goods Received Not Billed). Code that posts to a system account finds it by this
+     * key, never by `code`: when the canonical code was already taken by a user's ledger,
+     * the seed put the system account on the next free code instead of overwriting it.
+     */
+    systemKey: text('system_key').unique(),
     name: text('name').notNull(),
     kind: text('kind', { enum: ACCOUNT_KINDS }).notNull(),
     parentId: uuid('parent_id').references((): AnyPgColumn => accounts.id),

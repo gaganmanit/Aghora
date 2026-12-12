@@ -17,7 +17,7 @@ import {
   type GrnCreate,
   type GrnPatch,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
 import {
@@ -319,8 +319,8 @@ export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: Audit
         sourceId: g.id,
         prefix: STOCK_ENTRY_PREFIX,
         lines: [
-          { accountId: (await accountByCode(tx, SITE_STOCK_ACCOUNT)).id, projectId: g.projectId, debitPaise: total },
-          { accountId: (await accountByCode(tx, GOODS_RECEIVED_NOT_BILLED_ACCOUNT)).id, projectId: g.projectId, partyId: g.vendorId, creditPaise: total },
+          { accountId: (await systemAccount(tx, SITE_STOCK_ACCOUNT)).id, projectId: g.projectId, debitPaise: total },
+          { accountId: (await systemAccount(tx, GOODS_RECEIVED_NOT_BILLED_ACCOUNT)).id, projectId: g.projectId, partyId: g.vendorId, creditPaise: total },
         ],
       },
       actor,

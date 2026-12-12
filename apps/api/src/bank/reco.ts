@@ -24,7 +24,7 @@ export async function bankAccounts(db: DbOrTx) {
     .select({ id: accounts.id, code: accounts.code, name: accounts.name, active: accounts.active })
     .from(accounts)
     .innerJoin(parent, eq(parent.id, accounts.parentId))
-    .where(and(eq(parent.code, BANK_GROUP_CODE), eq(accounts.isGroup, false), eq(accounts.isCashBank, true)))
+    .where(and(eq(parent.systemKey, BANK_GROUP_CODE), eq(accounts.isGroup, false), eq(accounts.isCashBank, true)))
     .orderBy(asc(accounts.code));
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
@@ -60,7 +60,7 @@ async function assertBankAccount(db: DbOrTx, accountId: string) {
     .select({ id: accounts.id, name: accounts.name })
     .from(accounts)
     .innerJoin(parent, eq(parent.id, accounts.parentId))
-    .where(and(eq(accounts.id, accountId), eq(parent.code, BANK_GROUP_CODE), eq(accounts.isGroup, false)));
+    .where(and(eq(accounts.id, accountId), eq(parent.systemKey, BANK_GROUP_CODE), eq(accounts.isGroup, false)));
   if (!row) throw new DomainError('NOT_A_BANK_ACCOUNT', 422, 'Choose a bank ledger (an account under 1120 Bank Accounts)');
   return row;
 }

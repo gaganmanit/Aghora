@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { splitInclusive, taxOn, voucherCreateSchema } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import type { Actor } from '../accounting/posting.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import { companyStateCode } from '../bills/common.js';
@@ -130,7 +130,7 @@ async function taxLines(tx: Tx, t: { cgstPaise: number; sgstPaise: number; igstP
   const out: Array<{ accountId: string; debitPaise?: number; creditPaise?: number }> = [];
   for (const head of ['cgst', 'sgst', 'igst'] as const) {
     const v = t[`${head}Paise`];
-    if (v > 0) out.push({ accountId: (await accountByCode(tx, OUTPUT[head])).id, [side === 'debit' ? 'debitPaise' : 'creditPaise']: v });
+    if (v > 0) out.push({ accountId: (await systemAccount(tx, OUTPUT[head])).id, [side === 'debit' ? 'debitPaise' : 'creditPaise']: v });
   }
   return out;
 }
@@ -202,7 +202,7 @@ export async function markAdvance(
         date: receipt.date,
         narration: `GST on advance from ${party.name} (receipt ${receipt.docNo}): ${input.gstBps / 100}% on ${(split.taxablePaise / 100).toFixed(2)}`,
         projectId: receipt.projectId,
-        lines: [{ accountId: (await accountByCode(tx, GST_ON_ADVANCES_ACCOUNT)).id, debitPaise: tax }, ...(await taxLines(tx, split, 'credit'))],
+        lines: [{ accountId: (await systemAccount(tx, GST_ON_ADVANCES_ACCOUNT)).id, debitPaise: tax }, ...(await taxLines(tx, split, 'credit'))],
       }),
       actor,
       audit,
@@ -268,7 +268,7 @@ export async function adjustAdvance(tx: Tx, id: string, input: { salesInvoiceId:
         date: input.date,
         narration: `GST on advance from ${party?.name ?? 'client'} set off against invoice ${inv.docNo}`,
         projectId: adv.projectId,
-        lines: [...(await taxLines(tx, tax, 'debit')), { accountId: (await accountByCode(tx, GST_ON_ADVANCES_ACCOUNT)).id, creditPaise: total }],
+        lines: [...(await taxLines(tx, tax, 'debit')), { accountId: (await systemAccount(tx, GST_ON_ADVANCES_ACCOUNT)).id, creditPaise: total }],
       }),
       actor,
       audit,

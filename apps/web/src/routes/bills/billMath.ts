@@ -60,6 +60,6 @@ export function billFormAmounts(
 
 /** Ledgers a bill line may post to: active expense ledgers and the fixed-asset ledgers under 1200 (the API's rule). */
 export function billLineAccounts(accounts: Account[]): Account[] {
-  const fixedAssets = accounts.find((a) => a.code === '1200');
+  const fixedAssets = accounts.find((a) => a.systemKey === '1200');
   return accounts.filter((a) => !a.isGroup && a.active && (a.kind === 'expense' || (fixedAssets !== undefined && a.parentId === fixedAssets.id)));
 }

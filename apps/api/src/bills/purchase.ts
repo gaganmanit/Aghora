@@ -11,7 +11,7 @@ import {
   type PurchaseBillPatch,
   type TdsSection,
 } from '@aghora/shared';
-import { accountByCode, requiresProject } from '../accounting/accounts.js';
+import { systemAccount, requiresProject } from '../accounting/accounts.js';
 import { postEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import {
   attachmentsOf,
@@ -69,7 +69,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
   const accountById = new Map(
     (await db.select().from(accounts).where(inArray(accounts.id, accountIds))).map((a) => [a.id, a]),
   );
-  const fixedAssets = await accountByCode(db, '1200');
+  const fixedAssets = await systemAccount(db, '1200');
   await checkPoLink(db, input, party.id);
   input.lines.forEach((l, i) => {
     const account = accountById.get(l.accountId);
@@ -436,7 +436,7 @@ export async function updatePurchaseBill(
  * whichever side balances the entry. Zero amounts are left out.
  */
 export async function billJournalLines(db: DbOrTx, bill: PurchaseBillDetail): Promise<PostLine[]> {
-  const id = async (code: string) => (await accountByCode(db, code)).id;
+  const id = async (code: string) => (await systemAccount(db, code)).id;
   const out: PostLine[] = [];
   const itc = { cgst: 0, sgst: 0, igst: 0 };
   for (const l of bill.lines) {

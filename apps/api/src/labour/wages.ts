@@ -1,6 +1,6 @@
 import { and, asc, between, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { WAGE_SHEET_PREFIX, wageAmount, type DocStatus, type WageSheetCreate } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
 import {
   attachmentsOf,
@@ -226,7 +226,7 @@ export async function labourBalance(db: DbOrTx, partyId: string): Promise<Labour
   const isReversal = sql`${journalEntries.reversalOf} is not null`;
   const rows = await db
     .select({
-      code: accounts.code,
+      code: accounts.systemKey,
       debit: sum(sql`case when not (${isReversal}) then ${journalLines.debitPaise} else 0 end`),
       credit: sum(sql`case when not (${isReversal}) then ${journalLines.creditPaise} else 0 end`),
       reversedDebit: sum(sql`case when ${isReversal} then ${journalLines.debitPaise} else 0 end`),
@@ -235,8 +235,8 @@ export async function labourBalance(db: DbOrTx, partyId: string): Promise<Labour
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(and(eq(journalLines.partyId, partyId), inArray(accounts.code, ['2120', '1150'])))
-    .groupBy(accounts.code);
+    .where(and(eq(journalLines.partyId, partyId), inArray(accounts.systemKey, ['2120', '1150'])))
+    .groupBy(accounts.systemKey);
   const zero = { debit: 0, credit: 0, reversedDebit: 0, reversedCredit: 0 };
   const payable = rows.find((r) => r.code === '2120') ?? zero;
   const advances = rows.find((r) => r.code === '1150') ?? zero;
@@ -277,8 +277,8 @@ registerDocType<WageSheetDoc>(DOC_TYPE, {
   // Cr 2120 Wages Payable for each labourer.
   async post(tx, doc, actor) {
     const sheet = await getWageSheet(tx, doc.id);
-    const wages = await accountByCode(tx, '5200');
-    const payable = await accountByCode(tx, '2120');
+    const wages = await systemAccount(tx, '5200');
+    const payable = await systemAccount(tx, '2120');
     return postEntry(
       tx,
       {

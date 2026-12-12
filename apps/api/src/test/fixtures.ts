@@ -8,7 +8,7 @@ import { seed } from '../db/seed.js';
 import type { Db } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { accounts, journalLines } from '../db/schema/accounting.js';
 import { setSetting } from '../masters/settings.js';
 
@@ -61,7 +61,7 @@ export async function voucherWorld() {
 
   const A: Record<string, string> = {};
   for (const code of ['1110', '1130', '1160', '2110', '4100', '4200', '5100', '5800', '5850']) {
-    A[code] = (await accountByCode(db, code)).id;
+    A[code] = (await systemAccount(db, code)).id;
   }
 
   return {
@@ -178,7 +178,7 @@ export async function billWorld() {
     .values({ code: 'P-2', name: 'Sharma Villa', type: 'turnkey', siteAddress: 'Indore', stateCode: '23' })
     .returning({ id: projects.id });
   for (const code of ['1000', '1170', '1171', '1172', '1200', '1210', '2130', '2131', '2132', '2140', '5000', '5900']) {
-    w.A[code] = (await accountByCode(w.db, code)).id;
+    w.A[code] = (await systemAccount(w.db, code)).id;
   }
   return {
     ...w,

@@ -22,7 +22,7 @@ import {
   type RaBillPatch,
   type TdsSection,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, reverseEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import {
   assertCanRead,
@@ -436,7 +436,7 @@ export async function updateRaBill(tx: Tx, id: string, patch: RaBillPatch, actor
  * on whichever side balances.
  */
 export async function raJournalLines(db: DbOrTx, b: RaBillDetail): Promise<PostLine[]> {
-  const id = async (code: string) => (await accountByCode(db, code)).id;
+  const id = async (code: string) => (await systemAccount(db, code)).id;
   const party = b.contractorId;
   const project = b.projectId;
   const gst = b.cgstPaise + b.sgstPaise + b.igstPaise;

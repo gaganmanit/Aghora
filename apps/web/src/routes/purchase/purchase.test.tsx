@@ -247,7 +247,7 @@ describe('Purchase order form', () => {
 
 describe('Bill against a purchase order', () => {
   it('fills the lines from what was received and not billed, booked to goods received not billed', async () => {
-    const grni: Account = { ...ACCOUNTS.creditors, id: newId(), code: '2170', name: 'Goods Received Not Billed', controlPartyType: null };
+    const grni: Account = { ...ACCOUNTS.creditors, id: newId(), code: '2170', systemKey: '2170', name: 'Goods Received Not Billed', controlPartyType: null };
     const poId = newId();
     const poLineId = newId();
     const order = { id: poId, docNo: 'PO/26-27/00001', vendorId: PARTIES.vendor.id, projectId: PROJECT.id, projectCode: PROJECT.code, placeOfSupply: '23', totalPaise: 8968000, status: 'posted', receiptStatus: 'partial' } as unknown as PoSummary;

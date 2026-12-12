@@ -17,7 +17,7 @@ import {
   type StockTransferCreate,
   type StockTransferPatch,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import { postEntry, reverseEntry, type PostLine } from '../accounting/posting.js';
 import {
@@ -241,7 +241,7 @@ registerDocType<TransferDoc>(DOC_TYPE, {
     if (total > 0) {
       const ps = await tx.select({ id: projects.id, code: projects.code }).from(projects).where(inArray(projects.id, [t!.fromProjectId, t!.toProjectId]));
       const code = (id: string) => ps.find((p) => p.id === id)!.code;
-      const stock = (await accountByCode(tx, SITE_STOCK_ACCOUNT)).id;
+      const stock = (await systemAccount(tx, SITE_STOCK_ACCOUNT)).id;
       const lines_: PostLine[] = [
         { accountId: stock, projectId: t!.toProjectId, debitPaise: total },
         { accountId: stock, projectId: t!.fromProjectId, creditPaise: total },

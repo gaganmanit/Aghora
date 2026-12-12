@@ -10,7 +10,7 @@ import {
   roundDiv,
   TDS_PAYABLE_ACCOUNT,
 } from '@aghora/shared';
-import { accountByCode } from '../accounting/accounts.js';
+import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, reverseEntry, type Actor } from '../accounting/posting.js';
 import { todayIst } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
@@ -162,9 +162,9 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
       if (partner!.status !== 'posted') throw new DomainError('KYC_PENDING', 422, `${partner!.name}'s KYC is not verified yet`);
       const [b] = await tx.select({ bookingNo: bookings.bookingNo, projectId: bookings.projectId }).from(bookings).where(eq(bookings.id, c.bookingId));
       const lines = [
-        { accountId: (await accountByCode(tx, COMMISSION_EXPENSE_ACCOUNT)).id, projectId: b!.projectId, debitPaise: c.amountPaise },
-        { accountId: (await accountByCode(tx, COMMISSION_PAYABLE_ACCOUNT)).id, creditPaise: c.netPaise },
-        ...(c.tdsPaise > 0 ? [{ accountId: (await accountByCode(tx, TDS_PAYABLE_ACCOUNT)).id, creditPaise: c.tdsPaise }] : []),
+        { accountId: (await systemAccount(tx, COMMISSION_EXPENSE_ACCOUNT)).id, projectId: b!.projectId, debitPaise: c.amountPaise },
+        { accountId: (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id, creditPaise: c.netPaise },
+        ...(c.tdsPaise > 0 ? [{ accountId: (await systemAccount(tx, TDS_PAYABLE_ACCOUNT)).id, creditPaise: c.tdsPaise }] : []),
       ];
       const posted = await postEntry(
         tx,
@@ -201,7 +201,7 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
           narration: `Commission to ${partner!.name} on booking ${b!.bookingNo} (net of TDS)`,
           projectId: b!.projectId,
           lines: [
-            { accountId: (await accountByCode(tx, COMMISSION_PAYABLE_ACCOUNT)).id, debitPaise: c.netPaise },
+            { accountId: (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id, debitPaise: c.netPaise },
             { accountId: body.cashBankAccountId, creditPaise: c.netPaise },
           ],
         },

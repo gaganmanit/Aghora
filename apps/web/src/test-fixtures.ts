@@ -7,7 +7,7 @@ let n = 0;
 const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
 
 function account(code: string, name: string, extra: Partial<Account> = {}): Account {
-  return { id: uuid(), code, name, kind: 'asset', parentId: null, isGroup: false, controlPartyType: null, requiresProject: false, isCashBank: false, partyId: null, active: true, ...extra };
+  return { id: uuid(), code, systemKey: code, name, kind: 'asset', parentId: null, isGroup: false, controlPartyType: null, requiresProject: false, isCashBank: false, partyId: null, active: true, ...extra };
 }
 
 const fixedAssets = account('1200', 'Fixed Assets', { isGroup: true });
@@ -15,7 +15,7 @@ const fixedAssets = account('1200', 'Fixed Assets', { isGroup: true });
 export const ACCOUNTS = {
   assets: account('1000', 'Assets', { isGroup: true }),
   cash: account('1110', 'Cash in Hand', { isCashBank: true }),
-  bank: account('1121', 'HDFC Bank', { isCashBank: true }),
+  bank: account('1121', 'HDFC Bank', { isCashBank: true, systemKey: null }),
   debtors: account('1130', 'Sundry Debtors', { controlPartyType: 'client' }),
   labourAdv: account('1150', 'Labour Advances', { controlPartyType: 'labour' }),
   creditors: account('2110', 'Sundry Creditors', { controlPartyType: 'vendor,contractor', kind: 'liability' }),
