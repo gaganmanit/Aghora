@@ -46,6 +46,7 @@ import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { advanceRecovered } from './work-orders.js';
+import { recoveriesByIds, recoveriesOnLiveBills, reopenRaBillRecoveries, settleRaBillRecoveries } from '../inventory/recoveries.js';
 
 const DOC_TYPE = 'ra_bill';
 const OPEN_BILL_INDEX = 'ra_bills_one_open_per_wo';
@@ -69,6 +70,28 @@ interface PreparedRa {
   mbIds: string[];
   /** What the advance recovery may not exceed, for the form. */
   advance: { agreedPaise: number; outstandingPaise: number; onLedgerPaise: number; defaultPaise: number };
+}
+
+/**
+ * Deduction lines that point at a site recovery (wastage or a lost tool, from stream B's
+ * contractor_recoveries): the recovery must be this contractor's (RECOVERY_OTHER_CONTRACTOR),
+ * open (RECOVERY_NOT_OPEN), on no other live RA bill (RECOVERY_ON_OTHER_BILL) and on the bill once
+ * (DUPLICATE_RECOVERY). The line deducts it in full: kind and amount come from the recovery.
+ */
+async function linkRecoveries(db: DbOrTx, input: RaBillCreate['deductions'], contractorId: string, billId?: string) {
+  const ids = input.flatMap((d) => (d.recoveryId ? [d.recoveryId] : []));
+  if (new Set(ids).size !== ids.length) throw new DomainError('DUPLICATE_RECOVERY', 422, 'A recovery is on this bill twice');
+  const recs = await recoveriesByIds(db, ids);
+  const held = await recoveriesOnLiveBills(db, ids, billId);
+  if (held[0]) throw new DomainError('RECOVERY_ON_OTHER_BILL', 409, `${recs.get(held[0].recoveryId!)?.sourceNo ?? 'A recovery'} is already on RA bill ${held[0].raSeq} of this contractor`);
+  return input.map((d) => {
+    if (!d.recoveryId) return { ...d, recoveryId: null };
+    const r = recs.get(d.recoveryId);
+    if (!r) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown recovery');
+    if (r.contractorId !== contractorId) throw new DomainError('RECOVERY_OTHER_CONTRACTOR', 422, `${r.sourceNo} is recoverable from another contractor`);
+    if (r.status !== 'open') throw new DomainError('RECOVERY_NOT_OPEN', 409, `${r.sourceNo} is already ${r.status}; take it off the bill`);
+    return { kind: r.sourceType === 'wastage' ? ('wastage' as const) : ('other' as const), reason: d.reason, amountPaise: r.amountPaise, recoveryId: r.id };
+  });
 }
 
 /**
@@ -144,7 +167,8 @@ async function prepareRa(db: DbOrTx, input: RaBillCreate, opts: { billId?: strin
   if (advance > onLedger) {
     throw new DomainError('ADVANCE_NOT_PAID', 422, `The contractor's advance ledger (1140) shows only ₹${(onLedger / 100).toLocaleString('en-IN')} paid`);
   }
-  const deductionsPaise = input.deductions.reduce((s, d) => s + d.amountPaise, 0);
+  const deductions = await linkRecoveries(db, input.deductions, wo.contractorId, opts.billId);
+  const deductionsPaise = deductions.reduce((s, d) => s + d.amountPaise, 0);
   const { lines: tax, totals } = raBillAmounts(lineInputs, {
     interState,
     gstRegistered,
@@ -191,7 +215,7 @@ async function prepareRa(db: DbOrTx, input: RaBillCreate, opts: { billId?: strin
       thisQty: milliToQty(thisBy.get(i.id)!),
       ...tax[n]!,
     })),
-    deductions: input.deductions.map((d, n) => ({ lineNo: n + 1, kind: d.kind, reason: d.reason, amountPaise: d.amountPaise })),
+    deductions: deductions.map((d, n) => ({ lineNo: n + 1, kind: d.kind, reason: d.reason, amountPaise: d.amountPaise, recoveryId: d.recoveryId ?? null })),
     mbIds,
     advance: { agreedPaise: wo.advancePaise, outstandingPaise: outstanding, onLedgerPaise: onLedger, defaultPaise },
   };
@@ -299,7 +323,7 @@ export async function getRaBill(db: DbOrTx, id: string) {
     contractor: contractor!,
     site: site!,
     lines,
-    deductions: deductions.map((d) => ({ lineNo: d.lineNo, kind: d.kind, reason: d.reason, amountPaise: d.amountPaise })),
+    deductions: deductions.map((d) => ({ lineNo: d.lineNo, kind: d.kind, reason: d.reason, amountPaise: d.amountPaise, recoveryId: d.recoveryId })),
     measurements,
     cumulativeGrossPaise: h.previousGrossPaise + h.grossPaise,
     attachments: await attachmentsOf(db, DOC_TYPE, id),
@@ -381,7 +405,7 @@ function asInput(b: RaBillDetail): RaBillCreate {
     billDate: b.billDate,
     contractorBillNo: b.contractorBillNo,
     advanceRecoveryPaise: b.advanceRecoveryPaise,
-    deductions: b.deductions.map((d) => ({ kind: d.kind, reason: d.reason, amountPaise: d.amountPaise })),
+    deductions: b.deductions.map((d) => ({ kind: d.kind, reason: d.reason, amountPaise: d.amountPaise, recoveryId: d.recoveryId })),
     notes: b.notes,
   };
 }
@@ -407,7 +431,8 @@ export async function updateRaBill(tx: Tx, id: string, patch: RaBillPatch, actor
  * Journal lines of an RA bill: Dr 5300 Sub-contractor Charges (project) with the GST input
  * credit beside it (Dr 1170/1171/1172) when the project allows ITC, else the GST is part of the
  * cost; Cr 2110 the contractor (net payable), Cr 2150 retention, Cr 2140 TDS (all tagged with
- * the contractor), Cr 1140 the advance recovered, Cr 5310 recoveries (project); 5900 round off
+ * the contractor), Cr 1140 the advance recovered, Cr 5310 recoveries (the bill's project, or for a
+ * site recovery the project that bore the wastage); 5900 round off
  * on whichever side balances.
  */
 export async function raJournalLines(db: DbOrTx, b: RaBillDetail): Promise<PostLine[]> {
@@ -427,7 +452,17 @@ export async function raJournalLines(db: DbOrTx, b: RaBillDetail): Promise<PostL
   if (b.retentionPaise > 0) out.push({ accountId: await id(RETENTION_PAYABLE_ACCOUNT), partyId: party, projectId: project, creditPaise: b.retentionPaise });
   if (b.tdsPaise > 0) out.push({ accountId: await id('2140'), partyId: party, creditPaise: b.tdsPaise });
   if (b.advanceRecoveryPaise > 0) out.push({ accountId: await id(CONTRACTOR_ADVANCES_ACCOUNT), partyId: party, projectId: project, creditPaise: b.advanceRecoveryPaise });
-  if (b.deductionsPaise > 0) out.push({ accountId: await id(CONTRACTOR_RECOVERIES_ACCOUNT), partyId: party, projectId: project, creditPaise: b.deductionsPaise });
+  if (b.deductionsPaise > 0) {
+    // A site recovery is credited to the project that bore the wastage or the lost tool.
+    const recs = await recoveriesByIds(db, b.deductions.flatMap((d) => (d.recoveryId ? [d.recoveryId] : [])));
+    const byProject = new Map<string, number>();
+    for (const d of b.deductions) {
+      const p = (d.recoveryId && recs.get(d.recoveryId)?.projectId) || project;
+      byProject.set(p, (byProject.get(p) ?? 0) + d.amountPaise);
+    }
+    const recoveries = await id(CONTRACTOR_RECOVERIES_ACCOUNT);
+    for (const [p, amount] of byProject) out.push({ accountId: recoveries, partyId: party, projectId: p, creditPaise: amount });
+  }
   return out;
 }
 
@@ -461,9 +496,10 @@ registerDocType<RaDoc>(DOC_TYPE, {
     await tx.update(raBills).set({ ...p.header, updatedAt: new Date() }).where(eq(raBills.id, doc.id));
     await writeChildren(tx, doc.id, p);
   },
+  /** Posts the bill and marks the site recoveries it deducts as recovered (same transaction). */
   async post(tx, doc, actor) {
     const b = await getRaBill(tx, doc.id);
-    return postEntry(
+    const posted = await postEntry(
       tx,
       {
         date: b.billDate,
@@ -475,6 +511,9 @@ registerDocType<RaDoc>(DOC_TYPE, {
       },
       actor,
     );
+    const recoveryIds = b.deductions.flatMap((d) => (d.recoveryId ? [d.recoveryId] : []));
+    await settleRaBillRecoveries(tx, { id: b.id, docNo: posted.entryNo, billDate: b.billDate, recoveryIds }, actor);
+    return posted;
   },
   /**
    * Cancel reverses the posting, only on the latest bill of the work order (later bills carry
@@ -489,6 +528,8 @@ registerDocType<RaDoc>(DOC_TYPE, {
     if (later) throw new DomainError('LATER_RA_BILL_EXISTS', 409, 'A later RA bill exists on this work order; cancel that one first');
     if (!doc.journalEntryId) throw new Error(`Posted RA bill ${doc.id} has no journal entry`);
     await reverseEntry(tx, doc.journalEntryId, { date: todayIst() < doc.date ? doc.date : todayIst(), reason }, actor);
+    // The deduction is reversed with the entry, so the site recoveries it settled are open again.
+    await reopenRaBillRecoveries(tx, doc.id, actor);
   },
   /** A discarded or cancelled bill lets go of its measurement sheets, so they can be billed again. */
   async onCancelled(tx, doc) {

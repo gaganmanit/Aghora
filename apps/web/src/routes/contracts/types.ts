@@ -358,7 +358,28 @@ export interface RaDeduction {
   kind: RaDeductionKind;
   reason: string;
   amountPaise: number;
+  /** The site recovery (wastage or a lost tool) this line deducts, if any. */
+  recoveryId: string | null;
 }
+
+/** GET /api/wastage/recoverable?contractorId=: the contractor's open site recoveries, oldest first. */
+export interface Recoverable {
+  contractorId: string;
+  totalPaise: number;
+  recoveries: Array<{
+    id: string;
+    projectId: string;
+    projectCode: string;
+    sourceType: 'wastage' | 'asset_writeoff';
+    sourceNo: string;
+    description: string;
+    amountPaise: number;
+    createdAt: string;
+    /** A draft or pending RA bill that already deducts it. */
+    heldBy: { raBillId: string; raSeq: number; status: string } | null;
+  }>;
+}
+export const recoverableKey = (contractorId: string) => ['wastage', 'recoverable', contractorId] as const;
 
 export interface RaAmounts {
   grossPaise: number;
@@ -415,6 +436,7 @@ export interface RaDetail extends RaSummary, RaAmounts {
 
 /** GET /api/work-orders/:id/ra-preview: the bill as it would be made today. */
 export interface RaPreview extends RaAmounts {
+  contractorId: string;
   interState: boolean;
   gstRegistered: boolean;
   itcEligible: boolean;

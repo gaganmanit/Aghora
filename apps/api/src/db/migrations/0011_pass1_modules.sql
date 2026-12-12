@@ -186,6 +186,7 @@ CREATE TABLE "ra_bill_deductions" (
 	"kind" text NOT NULL,
 	"reason" text NOT NULL,
 	"amount_paise" bigint NOT NULL,
+	"recovery_id" uuid,
 	CONSTRAINT "ra_bill_deductions_line_unique" UNIQUE("ra_bill_id","line_no"),
 	CONSTRAINT "ra_bill_deductions_kind_check" CHECK ("ra_bill_deductions"."kind" in ('wastage', 'excess_material', 'penalty', 'other')),
 	CONSTRAINT "ra_bill_deductions_amount_check" CHECK ("ra_bill_deductions"."amount_paise" > 0)
@@ -1417,6 +1418,7 @@ ALTER TABLE "measurement_books" ADD CONSTRAINT "measurement_books_created_by_use
 ALTER TABLE "measurement_lines" ADD CONSTRAINT "measurement_lines_mb_id_measurement_books_id_fk" FOREIGN KEY ("mb_id") REFERENCES "public"."measurement_books"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "measurement_lines" ADD CONSTRAINT "measurement_lines_wo_item_id_work_order_items_id_fk" FOREIGN KEY ("wo_item_id") REFERENCES "public"."work_order_items"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ra_bill_deductions" ADD CONSTRAINT "ra_bill_deductions_ra_bill_id_ra_bills_id_fk" FOREIGN KEY ("ra_bill_id") REFERENCES "public"."ra_bills"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ra_bill_deductions" ADD CONSTRAINT "ra_bill_deductions_recovery_id_contractor_recoveries_id_fk" FOREIGN KEY ("recovery_id") REFERENCES "public"."contractor_recoveries"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ra_bill_lines" ADD CONSTRAINT "ra_bill_lines_ra_bill_id_ra_bills_id_fk" FOREIGN KEY ("ra_bill_id") REFERENCES "public"."ra_bills"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ra_bill_lines" ADD CONSTRAINT "ra_bill_lines_wo_item_id_work_order_items_id_fk" FOREIGN KEY ("wo_item_id") REFERENCES "public"."work_order_items"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ra_bills" ADD CONSTRAINT "ra_bills_work_order_id_work_orders_id_fk" FOREIGN KEY ("work_order_id") REFERENCES "public"."work_orders"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -1599,6 +1601,7 @@ CREATE INDEX "measurement_books_wo_idx" ON "measurement_books" USING btree ("wor
 CREATE INDEX "measurement_books_status_idx" ON "measurement_books" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "measurement_books_ra_idx" ON "measurement_books" USING btree ("ra_bill_id");--> statement-breakpoint
 CREATE INDEX "measurement_lines_item_idx" ON "measurement_lines" USING btree ("wo_item_id");--> statement-breakpoint
+CREATE INDEX "ra_bill_deductions_recovery_idx" ON "ra_bill_deductions" USING btree ("recovery_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "ra_bills_one_open_per_wo" ON "ra_bills" USING btree ("work_order_id") WHERE "ra_bills"."status" in ('draft', 'submitted', 'verified');--> statement-breakpoint
 CREATE INDEX "ra_bills_status_idx" ON "ra_bills" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "ra_bills_contractor_idx" ON "ra_bills" USING btree ("contractor_id");--> statement-breakpoint

@@ -1,6 +1,6 @@
 {
-  "id": "04080434-e59e-4335-ba0d-d2e350255535",
-  "prevId": "c6329840-7620-457f-9028-8873bc03cd07",
+  "id": "4ae9c34e-eadb-460e-a4ed-c97184fc053a",
+  "prevId": "3f04271d-7d84-4306-8dc8-64a535285da7",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3120,9 +3120,31 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "recovery_id": {
+          "name": "recovery_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "ra_bill_deductions_recovery_idx": {
+          "name": "ra_bill_deductions_recovery_idx",
+          "columns": [
+            {
+              "expression": "recovery_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {
         "ra_bill_deductions_ra_bill_id_ra_bills_id_fk": {
           "name": "ra_bill_deductions_ra_bill_id_ra_bills_id_fk",
@@ -3131,6 +3153,19 @@
             "ra_bill_id"
           ],
           "tableTo": "ra_bills",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "ra_bill_deductions_recovery_id_contractor_recoveries_id_fk": {
+          "name": "ra_bill_deductions_recovery_id_contractor_recoveries_id_fk",
+          "tableFrom": "ra_bill_deductions",
+          "columnsFrom": [
+            "recovery_id"
+          ],
+          "tableTo": "contractor_recoveries",
           "columnsTo": [
             "id"
           ],

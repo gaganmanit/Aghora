@@ -18,6 +18,7 @@ import {
 import { journalEntries } from './accounting.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
+import { contractorRecoveries } from './inventory.js';
 import { items } from './procurement.js';
 import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
 
@@ -413,9 +414,12 @@ export const raBillDeductions = pgTable(
     kind: text('kind', { enum: ['wastage', 'excess_material', 'penalty', 'other'] }).notNull(),
     reason: text('reason').notNull(),
     amountPaise: money('amount_paise'),
+    /** The site's contractor recovery (wastage or lost tool) this line deducts; null for a line typed by hand. */
+    recoveryId: uuid('recovery_id').references(() => contractorRecoveries.id),
   },
   (t) => [
     unique('ra_bill_deductions_line_unique').on(t.raBillId, t.lineNo),
+    index('ra_bill_deductions_recovery_idx').on(t.recoveryId),
     check('ra_bill_deductions_kind_check', sql`${t.kind} in ('wastage', 'excess_material', 'penalty', 'other')`),
     check('ra_bill_deductions_amount_check', sql`${t.amountPaise} > 0`),
   ],

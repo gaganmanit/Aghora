@@ -343,6 +343,11 @@ export const raDeductionSchema = z
     kind: z.enum(RA_DEDUCTION_KINDS),
     reason: text(300),
     amountPaise: z.number().int().min(1).max(MAX_LINE_PAISE),
+    /**
+     * An open contractor recovery from site stock (GET /api/wastage/recoverable): the line then
+     * deducts that recovery in full (kind and amount follow it) and posting the bill marks it recovered.
+     */
+    recoveryId: uuid.nullish(),
   })
   .strict();
 export type RaDeduction = z.infer<typeof raDeductionSchema>;

@@ -1,7 +1,7 @@
 import { formatINR, RA_DEDUCTION_KINDS, RA_DEDUCTION_LABEL, raBillAmounts, type RaDeductionKind } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Calculator, Plus, Ruler, Send, Trash2 } from 'lucide-react';
+import { Calculator, PackageX, Plus, Ruler, Send, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -11,6 +11,7 @@ import {
   Button,
   Callout,
   Card,
+  Checkbox,
   DataTable,
   EmptyState,
   Field,
@@ -30,17 +31,20 @@ import {
 import { bpsLabel } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { qtyUnit } from './parts';
-import { CONTRACT_KEYS, MEASUREMENTS_PATH, raKey, woKey, type RaAmounts, type RaDetail, type RaLine, type RaPreview, type WoSummary } from './types';
+import { CONTRACT_KEYS, MEASUREMENTS_PATH, raKey, recoverableKey, woKey, type RaAmounts, type RaDetail, type RaLine, type RaPreview, type Recoverable, type WoSummary } from './types';
 
 interface DeductionValues {
   key: number;
   kind: RaDeductionKind;
   reason: string;
   amountPaise: number | null;
+  /** A site recovery deducted in full: kind and amount are the recovery's. */
+  recoveryId?: string;
 }
 
 /** What the totals and lines need, from a preview (new bill) or the bill itself (editing). */
 interface Basis {
+  contractorId: string;
   lines: Array<Omit<RaLine, 'measureType'>>;
   interState: boolean;
   gstRegistered: boolean;
@@ -222,6 +226,7 @@ export function RaBillForm({ ra, workOrderId: initialWo, onSaved, onCancel }: { 
 
   const basis: Basis | null = ra
     ? {
+        contractorId: ra.contractorId,
         lines: ra.lines,
         interState: ra.interState,
         gstRegistered: ra.gstRegistered,
@@ -304,6 +309,7 @@ function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail
       kind: d.kind,
       reason: d.reason,
       amountPaise: d.amountPaise,
+      ...(d.recoveryId ? { recoveryId: d.recoveryId } : {}),
     })),
   );
   const [tried, setTried] = useState(false);
@@ -350,6 +356,7 @@ function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail
           kind: d.kind,
           reason: d.reason.trim(),
           amountPaise: d.amountPaise!,
+          ...(d.recoveryId ? { recoveryId: d.recoveryId } : {}),
         })),
         notes: notes.trim() || null,
       };
@@ -371,7 +378,12 @@ function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail
     },
     onSuccess: async (saved, submit) => {
       qc.setQueryData(raKey(saved.id), saved);
-      await Promise.all([...CONTRACT_KEYS.map((k) => qc.invalidateQueries({ queryKey: k })), qc.invalidateQueries({ queryKey: woKey(woId) }), qc.invalidateQueries({ queryKey: ['ra-preview'] })]);
+      await Promise.all([
+        ...CONTRACT_KEYS.map((k) => qc.invalidateQueries({ queryKey: k })),
+        qc.invalidateQueries({ queryKey: woKey(woId) }),
+        qc.invalidateQueries({ queryKey: ['ra-preview'] }),
+        qc.invalidateQueries({ queryKey: ['wastage'] }),
+      ]);
       toast.success(submit ? `RA bill submitted` : ra ? 'Bill saved' : 'RA bill drafted');
       onSaved(saved);
     },
@@ -443,9 +455,10 @@ function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail
                     const e: { reason?: string; amount?: string } = tried ? dErr(d) : {};
                     return (
                       <li key={d.key} className="grid gap-2 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200/70 sm:grid-cols-[11rem_minmax(0,1fr)_9rem_2.25rem] sm:items-end">
-                        <Field compact label="Kind">
+                        <Field compact label="Kind" hint={d.recoveryId ? 'From site stock' : undefined}>
                           <Select
                             value={d.kind}
+                            disabled={!!d.recoveryId}
                             onChange={(ev) =>
                               setD(d.key, {
                                 kind: ev.target.value as RaDeductionKind,
@@ -469,7 +482,7 @@ function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail
                           />
                         </Field>
                         <Field compact label="Amount" error={e.amount}>
-                          <MoneyInput value={d.amountPaise} invalid={!!e.amount} onChange={(p) => setD(d.key, { amountPaise: p })} />
+                          <MoneyInput value={d.amountPaise} invalid={!!e.amount} disabled={!!d.recoveryId} onChange={(p) => setD(d.key, { amountPaise: p })} />
                         </Field>
                         <IconButton icon={Trash2} label={`Remove deduction ${n + 1}`} onClick={() => setDeductions((ds) => ds.filter((x) => x.key !== d.key))} />
                       </li>
@@ -477,6 +490,27 @@ function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail
                   })}
                 </ul>
               )}
+              <SiteRecoveries
+                contractorId={basis.contractorId}
+                billId={ra?.id}
+                chosen={new Set(deductions.flatMap((d) => (d.recoveryId ? [d.recoveryId] : [])))}
+                onToggle={(r, on) =>
+                  setDeductions((ds) =>
+                    on
+                      ? [
+                          ...ds,
+                          {
+                            key: ++dkey,
+                            kind: r.sourceType === 'wastage' ? 'wastage' : 'other',
+                            reason: `${r.sourceNo}: ${r.description}`.slice(0, 300),
+                            amountPaise: r.amountPaise,
+                            recoveryId: r.id,
+                          },
+                        ]
+                      : ds.filter((d) => d.recoveryId !== r.id),
+                  )
+                }
+              />
               <Button
                 variant="secondary"
                 icon={Plus}
@@ -534,5 +568,65 @@ function Terms({ ra, woId, billDate, basis, onSaved, onCancel }: { ra?: RaDetail
         </div>
       </StickyBar>
     </form>
+  );
+}
+
+/**
+ * The contractor's open site recoveries (wastage and lost tools charged to them, GET
+ * /api/wastage/recoverable), each offered as a deduction line. Approving the bill marks the
+ * ticked ones recovered; one already on another RA bill is shown but cannot be ticked.
+ */
+function SiteRecoveries({
+  contractorId,
+  billId,
+  chosen,
+  onToggle,
+}: {
+  contractorId: string;
+  billId?: string;
+  chosen: Set<string>;
+  onToggle: (r: Recoverable['recoveries'][number], on: boolean) => void;
+}) {
+  const q = useQuery({
+    queryKey: recoverableKey(contractorId),
+    queryFn: () => api<Recoverable>(`/api/wastage/recoverable?contractorId=${contractorId}`),
+    enabled: !!contractorId,
+  });
+  if (q.error) return <ErrorBanner error={q.error} />;
+  const rows = q.data?.recoveries ?? [];
+  if (rows.length === 0) return null;
+  return (
+    <div className="rounded-lg ring-1 ring-amber-200 bg-amber-50/60 p-3">
+      <p className="flex items-center gap-2 text-sm font-medium text-slate-800">
+        <PackageX className="size-4 text-amber-700" aria-hidden="true" />
+        Recoverable from site stock · {formatINR(q.data!.totalPaise)}
+      </p>
+      <p className="mt-0.5 text-label text-slate-500">Wastage and lost tools charged to this contractor. Tick to deduct one in full on this bill.</p>
+      <ul className="mt-2 divide-y divide-amber-200/70">
+        {rows.map((r) => {
+          const elsewhere = r.heldBy && r.heldBy.raBillId !== billId ? r.heldBy : null;
+          return (
+            <li key={r.id} className="flex items-start gap-3 py-1">
+              <Checkbox
+                className="min-w-0 flex-1"
+                checked={chosen.has(r.id)}
+                disabled={!!elsewhere}
+                onChange={(e) => onToggle(r, e.target.checked)}
+                label={
+                  <span className="flex flex-wrap items-center gap-x-2">
+                    {r.sourceNo}
+                    <Badge tone="slate" size="sm">
+                      {r.projectCode}
+                    </Badge>
+                  </span>
+                }
+                description={elsewhere ? `${r.description} · on RA bill ${elsewhere.raSeq} (${elsewhere.status})` : r.description}
+              />
+              <span className="pt-2 text-sm font-semibold text-slate-900 tabular-nums md:pt-1.5">{formatINR(r.amountPaise)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

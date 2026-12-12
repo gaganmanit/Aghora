@@ -25,6 +25,8 @@ function asUser(role: Parameters<typeof user>[0]) {
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
     http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key))),
     http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+    http.get('/api/wastage/recoverable', ({ request }) => HttpResponse.json({ contractorId: new URL(request.url).searchParams.get('contractorId'), totalPaise: 0, recoveries: [] })),
   );
   return me;
 }
@@ -256,6 +258,98 @@ describe('RA bill', () => {
     });
     // Lands on the submitted bill.
     expect(await screen.findByRole('heading', { name: /RA bill 2/ })).toBeTruthy();
+  });
+
+  it("offers the contractor's recoverable site wastage as deduction lines, in full", async () => {
+    const me = asUser('accountant');
+    const wasteId = newId();
+    const calls: unknown[] = [];
+    const draft = {
+      ...preview,
+      id: 'ra-1',
+      docNo: null,
+      raSeq: 2,
+      woNo: wo.docNo,
+      woTitle: wo.title,
+      woDate: wo.woDate,
+      woValuePaise: 145_000_000,
+      contractorName: wo.contractorName,
+      contractModel: wo.contractModel,
+      projectCode: PROJECT.code,
+      projectName: PROJECT.name,
+      deductionsPaise: 200_000,
+      netPayablePaise: 6_496_380,
+      lines: preview.lines.map((l) => ({ ...l, measureType: 'volume' })),
+      deductions: [{ lineNo: 1, kind: 'wastage', reason: 'WS/26-27/00003: 5 bag Cement OPC 53, handling', amountPaise: 200_000, recoveryId: wasteId }],
+      cumulativeGrossPaise: preview.previousGrossPaise + preview.grossPaise,
+      journalEntryId: null,
+      contractor: wo.contractor,
+      site: { code: PROJECT.code, name: PROJECT.name, siteAddress: null, stateCode: '23' },
+      status: 'draft',
+      createdBy: me.id,
+      createdByName: me.name,
+      createdAt: `${today}T05:00:00Z`,
+      attachments: [],
+      history: [],
+    };
+    server.use(
+      http.get('/api/work-orders', () => HttpResponse.json([wo])),
+      http.get(`/api/work-orders/${woId}/ra-preview`, () => HttpResponse.json(preview)),
+      http.get('/api/wastage/recoverable', ({ request }) => {
+        expect(new URL(request.url).searchParams.get('contractorId')).toBe(contractorId);
+        return HttpResponse.json({
+          contractorId,
+          totalPaise: 350_000,
+          recoveries: [
+            { id: wasteId, projectId: PROJECT.id, projectCode: PROJECT.code, sourceType: 'wastage', sourceNo: 'WS/26-27/00003', description: '5 bag Cement OPC 53, handling', amountPaise: 200_000, createdAt: `${today}T05:00:00Z`, heldBy: null },
+            { id: newId(), projectId: PROJECT.id, projectCode: PROJECT.code, sourceType: 'asset_writeoff', sourceNo: 'AW/26-27/00001', description: '1 × Spade lost', amountPaise: 150_000, createdAt: `${today}T05:00:00Z`, heldBy: { raBillId: newId(), raSeq: 4, status: 'draft' } },
+          ],
+        });
+      }),
+      http.post('/api/ra-bills', async ({ request }) => {
+        calls.push(await request.json());
+        return HttpResponse.json(draft, { status: 201 });
+      }),
+      http.get('/api/ra-bills/ra-1', () => HttpResponse.json(draft)),
+    );
+    renderApp(`/ra-bills/new?workOrderId=${woId}`);
+
+    const waste = await screen.findByRole('checkbox', { name: /WS\/26-27\/00003/ });
+    expect(screen.getByText(/Recoverable from site stock/)).toBeTruthy();
+    // The lost spade is already on another RA bill.
+    expect((screen.getByRole('checkbox', { name: /AW\/26-27\/00001/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/on RA bill 4 \(draft\)/)).toBeTruthy();
+
+    await userEvent.click(waste);
+    expect((screen.getByLabelText('Reason') as HTMLInputElement).value).toBe('WS/26-27/00003: 5 bag Cement OPC 53, handling');
+    expect((screen.getByLabelText(/^Amount/) as HTMLInputElement).disabled).toBe(true);
+    await waitFor(() => expect(total('Net payable')).toBe('₹64,963.80'));
+
+    await userEvent.click(screen.getByRole('button', { name: /Save draft/ }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toMatchObject({ deductions: [{ kind: 'wastage', reason: 'WS/26-27/00003: 5 bag Cement OPC 53, handling', amountPaise: 200_000, recoveryId: wasteId }] });
+  });
+
+  it('takes a ticked recovery off the bill when it is unticked', async () => {
+    asUser('accountant');
+    server.use(
+      http.get('/api/work-orders', () => HttpResponse.json([wo])),
+      http.get(`/api/work-orders/${woId}/ra-preview`, () => HttpResponse.json(preview)),
+      http.get('/api/wastage/recoverable', () =>
+        HttpResponse.json({
+          contractorId,
+          totalPaise: 200_000,
+          recoveries: [{ id: newId(), projectId: PROJECT.id, projectCode: PROJECT.code, sourceType: 'wastage', sourceNo: 'WS/26-27/00003', description: 'Cement', amountPaise: 200_000, createdAt: `${today}T05:00:00Z`, heldBy: null }],
+        }),
+      ),
+    );
+    renderApp(`/ra-bills/new?workOrderId=${woId}`);
+    const waste = await screen.findByRole('checkbox', { name: /WS\/26-27\/00003/ });
+    await userEvent.click(waste);
+    expect(screen.getByLabelText('Reason')).toBeTruthy();
+    await userEvent.click(waste);
+    expect(screen.queryByLabelText('Reason')).toBeNull();
+    expect(total('Net payable')).toBe('₹66,963.80');
   });
 
   it('will not recover more advance than is still outstanding', async () => {

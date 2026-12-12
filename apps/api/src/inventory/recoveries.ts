@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify';
-import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, notInArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { RECOVERY_STATUSES, recoveryRecoverSchema, recoveryWaiveSchema, type RecoverySource } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
+import { raBillDeductions, raBills } from '../db/schema/contracts.js';
 import { contractorRecoveries } from '../db/schema/inventory.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
@@ -45,6 +46,67 @@ export async function voidRecovery(tx: Tx, sourceType: RecoverySource, sourceId:
   const now = new Date();
   await tx.update(contractorRecoveries).set({ status: 'waived', waiveReason: reason, settledBy: actor.id, settledAt: now }).where(eq(contractorRecoveries.id, r.id));
   await writeAudit(tx, { actor, action: 'waive', entity: 'contractor_recoveries', entityId: r.id, before: { status: r.status }, after: { status: 'waived', waiveReason: reason } });
+}
+
+// --- RA bill deductions (stream A's RA bills deduct these) --------------------------------------
+//
+// Accounting, decided at the merge: the wastage (or write-off) approval already charged the
+// project (Dr 5610 / 5640, Cr stock or the asset) and posts nothing for the contractor. The RA
+// bill's deduction is the only entry for the recovery: Cr 5310 Recoveries from Contractors
+// (tagged with the recovery's project) against a smaller contractor payable. Marking a recovery
+// recovered posts nothing, so nothing is counted twice; cancelling the RA bill reverses its
+// entry and opens the recovery again.
+
+/** Live (not cancelled, not yet posted) RA bills that hold each of these recoveries as a deduction line. */
+export async function recoveriesOnLiveBills(db: DbOrTx, recoveryIds: string[], exceptBillId?: string) {
+  if (recoveryIds.length === 0) return [];
+  return db
+    .select({ recoveryId: raBillDeductions.recoveryId, raBillId: raBills.id, raSeq: raBills.raSeq, status: raBills.status })
+    .from(raBillDeductions)
+    .innerJoin(raBills, eq(raBills.id, raBillDeductions.raBillId))
+    .where(
+      and(
+        inArray(raBillDeductions.recoveryId, recoveryIds),
+        notInArray(raBills.status, ['cancelled', 'posted']),
+        exceptBillId ? ne(raBills.id, exceptBillId) : undefined,
+      ),
+    );
+}
+
+/** The recoveries an RA bill's deduction lines point at, by id. */
+export async function recoveriesByIds(db: DbOrTx, ids: string[]) {
+  if (ids.length === 0) return new Map<string, typeof contractorRecoveries.$inferSelect>();
+  const rows = await db.select().from(contractorRecoveries).where(inArray(contractorRecoveries.id, ids));
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+/**
+ * Marks the recoveries an RA bill deducts as recovered, in the bill's posting transaction:
+ * each must still be open (RECOVERY_NOT_OPEN otherwise, and the approval fails).
+ */
+export async function settleRaBillRecoveries(tx: Tx, bill: { id: string; docNo: string; billDate: string; recoveryIds: string[] }, actor: { id: string; role: string }) {
+  if (bill.recoveryIds.length === 0) return;
+  const rows = await tx.select().from(contractorRecoveries).where(inArray(contractorRecoveries.id, bill.recoveryIds)).for('update');
+  for (const r of rows) {
+    if (r.status !== 'open') throw new DomainError('RECOVERY_NOT_OPEN', 409, `${r.sourceNo} is already ${r.status}; take it off the bill`);
+    const set = { status: 'recovered' as const, raBillRef: bill.docNo, raBillId: bill.id, recoveredOn: bill.billDate, settledBy: actor.id, settledAt: new Date() };
+    await tx.update(contractorRecoveries).set(set).where(eq(contractorRecoveries.id, r.id));
+    await writeAudit(tx, { actor, action: 'recover', entity: 'contractor_recoveries', entityId: r.id, before: { status: r.status }, after: set });
+  }
+}
+
+/** A posted RA bill was cancelled (its entry reversed): what it recovered is open again. */
+export async function reopenRaBillRecoveries(tx: Tx, raBillId: string, actor: { id: string; role: string }) {
+  const rows = await tx
+    .select()
+    .from(contractorRecoveries)
+    .where(and(eq(contractorRecoveries.raBillId, raBillId), eq(contractorRecoveries.status, 'recovered')))
+    .for('update');
+  for (const r of rows) {
+    const set = { status: 'open' as const, raBillRef: null, raBillId: null, recoveredOn: null, settledBy: null, settledAt: null };
+    await tx.update(contractorRecoveries).set(set).where(eq(contractorRecoveries.id, r.id));
+    await writeAudit(tx, { actor, action: 'reopen', entity: 'contractor_recoveries', entityId: r.id, before: { status: r.status, raBillRef: r.raBillRef }, after: set });
+  }
 }
 
 export async function listRecoveries(db: DbOrTx, f: { contractorId?: string; projectId?: string; status?: (typeof RECOVERY_STATUSES)[number] }) {
@@ -99,16 +161,23 @@ export async function recoveryRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Contract for RA bills (stream A). GET /api/wastage/recoverable?contractorId=<uuid>[&projectId=<uuid>]
    * (owner/manager/accountant) → { contractorId, totalPaise, recoveries: [{ id, contractorId, contractorName,
-   * projectId, projectCode, sourceType, sourceId, sourceNo, description, amountPaise, status: 'open', createdAt }] },
-   * oldest first. The RA bill deducts what it chooses, then, once the bill is approved, calls
-   * POST /api/wastage/recoveries/:id/recover { raBillRef, raBillId?, recoveredOn } (owner or accountant,
-   * permission recoveries.settle) for each one. A recovery already settled or waived answers 409 RECOVERY_NOT_OPEN; nothing is posted
+   * projectId, projectCode, sourceType, sourceId, sourceNo, description, amountPaise, status: 'open', createdAt,
+   * heldBy: { raBillId, raSeq, status } | null }] }, oldest first (heldBy: a draft or pending RA bill already
+   * deducts it). The RA bill form offers these as deduction lines (recoveryId on the line); posting the
+   * bill marks them recovered in the same transaction (settleRaBillRecoveries) and cancelling it opens
+   * them again. POST /api/wastage/recoveries/:id/recover { raBillRef, raBillId?, recoveredOn } (owner or
+   * accountant, permission recoveries.settle) stays for a recovery settled outside the RA bill flow. A recovery already settled or waived answers 409 RECOVERY_NOT_OPEN; nothing is posted
    * here, the deduction is the RA bill's own entry. The owner can waive one with { reason } instead.
    */
   app.get('/api/wastage/recoverable', { preHandler: office }, async (req) => {
     const q = recoverableQuery.parse(req.query);
     const rows = (await listRecoveries(app.db, { ...q, status: 'open' })).reverse();
-    return { contractorId: q.contractorId, totalPaise: rows.reduce((s, r) => s + r.amountPaise, 0), recoveries: rows };
+    const held = new Map((await recoveriesOnLiveBills(app.db, rows.map((r) => r.id))).map((h) => [h.recoveryId!, { raBillId: h.raBillId, raSeq: h.raSeq, status: h.status }]));
+    return {
+      contractorId: q.contractorId,
+      totalPaise: rows.reduce((s, r) => s + r.amountPaise, 0),
+      recoveries: rows.map((r) => ({ ...r, heldBy: held.get(r.id) ?? null })),
+    };
   });
 
   app.post('/api/wastage/recoveries/:id/recover', { preHandler: [app.authenticate, requirePermission('recoveries.settle')] }, async (req) => {
