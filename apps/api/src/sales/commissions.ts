@@ -23,6 +23,7 @@ import { vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { createVoucher } from '../vouchers/service.js';
+import { assertChecker, partnerMakers } from './partners.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -160,7 +161,11 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
       }
       const [partner] = await tx.select().from(channelPartners).where(eq(channelPartners.id, c.channelPartnerId));
       if (partner!.status !== 'posted') throw new DomainError('KYC_PENDING', 422, `${partner!.name}'s KYC is not verified yet`);
-      const [b] = await tx.select({ bookingNo: bookings.bookingNo, projectId: bookings.projectId }).from(bookings).where(eq(bookings.id, c.bookingId));
+      const [b] = await tx.select({ bookingNo: bookings.bookingNo, projectId: bookings.projectId, createdBy: bookings.createdBy }).from(bookings).where(eq(bookings.id, c.bookingId));
+      // Maker-checker: whoever entered the partner (or its terms) or the booking does not approve the payout.
+      const makers = await partnerMakers(tx, c.channelPartnerId);
+      makers.add(b!.createdBy);
+      await assertChecker(tx, makers, actor, 'Someone other than the person who entered this partner or booking approves the commission');
       const lines = [
         { accountId: (await systemAccount(tx, COMMISSION_EXPENSE_ACCOUNT)).id, projectId: b!.projectId, debitPaise: c.amountPaise },
         { accountId: (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id, creditPaise: c.netPaise },

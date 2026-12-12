@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
-import { asc, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { channelPartnerCreateSchema, channelPartnerPatchSchema } from '@aghora/shared';
+import { bpsPct, channelPartnerCreateSchema, channelPartnerPatchSchema } from '@aghora/shared';
 import { attachmentsOf, hasAttachment, historyOf, registerDocType, transition, type DocSummary, type WorkflowDoc } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
+import type { Actor } from '../accounting/posting.js';
 import type { DbOrTx } from '../db/client.js';
-import { approvalActions } from '../db/schema/documents.js';
+import { approvalActions, auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { bookings, channelPartners, commissions, leads, units } from '../db/schema/sales.js';
@@ -97,6 +98,49 @@ export async function getPartner(db: DbOrTx, id: string) {
   };
 }
 
+/**
+ * Who set up the partner's terms: the creator, and anyone who edited the partner since KYC was
+ * last verified. None of them may verify the KYC or approve the partner's commission (maker-checker);
+ * the owner may when `approval.owner_self_approve` is on.
+ */
+export async function partnerMakers(tx: DbOrTx, partnerId: string): Promise<Set<string>> {
+  const [p] = await tx.select({ createdBy: channelPartners.createdBy }).from(channelPartners).where(eq(channelPartners.id, partnerId));
+  const [lastVerify] = await tx
+    .select({ at: sql<Date | null>`max(${approvalActions.at})` })
+    .from(approvalActions)
+    .where(and(eq(approvalActions.docType, DOC_TYPE), eq(approvalActions.docId, partnerId), eq(approvalActions.action, 'verify_kyc')));
+  const editors = await tx
+    .selectDistinct({ actorId: auditLog.actorId })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.entity, 'channel_partners'),
+        eq(auditLog.entityId, partnerId),
+        inArray(auditLog.action, ['create', 'update']),
+        lastVerify?.at ? gt(auditLog.at, new Date(lastVerify.at)) : undefined,
+      ),
+    );
+  const out = new Set<string>(p ? [p.createdBy] : []);
+  for (const e of editors) if (e.actorId) out.add(e.actorId);
+  return out;
+}
+
+/** Throws SELF_APPROVAL unless `actor` is outside `makers` (or is the owner allowed to self-approve). */
+export async function assertChecker(tx: DbOrTx, makers: Set<string>, actor: Actor, message: string): Promise<void> {
+  if (!makers.has(actor.id)) return;
+  if (actor.role === 'owner' && (await getSetting<boolean>(tx, 'approval.owner_self_approve')) === true) return;
+  throw new DomainError('SELF_APPROVAL', 403, message);
+}
+
+/** A partner's own rate above `sales.max_commission_bps` is for the owner to set. */
+async function assertCommissionCap(tx: DbOrTx, bps: number | null | undefined, actor: Actor): Promise<void> {
+  if (bps == null || actor.role === 'owner') return;
+  const max = await getSetting<number | null>(tx, 'sales.max_commission_bps');
+  if (max != null && bps > max) {
+    throw new DomainError('COMMISSION_ABOVE_LIMIT', 403, `Commission above ${bpsPct(max)} needs the owner`);
+  }
+}
+
 type PartnerDoc = WorkflowDoc;
 const docColumns = { id: channelPartners.id, status: channelPartners.status, date: sql<string>`${channelPartners.createdAt}::date::text`, createdBy: channelPartners.createdBy };
 
@@ -136,6 +180,7 @@ export async function partnerRoutes(app: FastifyInstance): Promise<void> {
     const body = channelPartnerCreateSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const created = await app.db.transaction(async (tx) => {
+      await assertCommissionCap(tx, body.commissionBps, actor);
       const [row] = await tx
         .insert(channelPartners)
         .values({ ...body, firmName: body.firmName ?? null, email: body.email ?? null, pan: body.pan ?? null, gstin: body.gstin ?? null, reraNo: body.reraNo ?? null, address: body.address ?? null, bank: body.bank ?? null, commissionBps: body.commissionBps ?? null, createdBy: actor.id })
@@ -153,8 +198,9 @@ export async function partnerRoutes(app: FastifyInstance): Promise<void> {
     return app.db.transaction(async (tx) => {
       const [before] = await tx.select().from(channelPartners).where(eq(channelPartners.id, id)).for('update');
       if (!before) throw notFound('Channel partner');
-      // Bank or PAN changes after KYC need KYC again.
-      const kycFields = ['pan', 'bank', 'gstin'] as const;
+      if ('commissionBps' in patch && patch.commissionBps !== before.commissionBps) await assertCommissionCap(tx, patch.commissionBps, actor);
+      // Bank, PAN or commission rate changes after KYC need a second person to verify again.
+      const kycFields = ['pan', 'bank', 'gstin', 'commissionBps'] as const;
       const touchesKyc = kycFields.some((k) => k in patch && JSON.stringify(patch[k] ?? null) !== JSON.stringify(before[k] ?? null));
       const reopen = before.status === 'posted' && touchesKyc;
       await tx
@@ -162,7 +208,7 @@ export async function partnerRoutes(app: FastifyInstance): Promise<void> {
         .set({ ...patch, ...(reopen ? { status: 'draft' as const, kycVerifiedAt: null, kycVerifiedBy: null } : {}), updatedAt: new Date() })
         .where(eq(channelPartners.id, id));
       if (reopen) {
-        await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'reopen', fromStatus: 'posted', toStatus: 'draft', actorId: actor.id, comment: 'PAN, GSTIN or bank details changed' });
+        await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'reopen', fromStatus: 'posted', toStatus: 'draft', actorId: actor.id, comment: 'PAN, GSTIN, bank details or commission rate changed' });
       }
       await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'channel_partners', entityId: id, before, after: patch });
       return getPartner(tx, id);
@@ -176,6 +222,7 @@ export async function partnerRoutes(app: FastifyInstance): Promise<void> {
       const [p] = await tx.select().from(channelPartners).where(eq(channelPartners.id, id)).for('update');
       if (!p) throw notFound('Channel partner');
       if (p.status !== 'draft') throw new DomainError('INVALID_TRANSITION', 409, 'KYC is already verified');
+      await assertChecker(tx, await partnerMakers(tx, id), actor, 'Someone other than the person who entered or edited this partner verifies the KYC');
       if (!p.pan) throw new DomainError('PAN_REQUIRED', 422, 'Enter the partner’s PAN before verifying KYC');
       if (!(await hasAttachment(tx, DOC_TYPE, id))) throw new DomainError('ATTACHMENT_REQUIRED', 422, 'Attach the PAN card or KYC papers first');
       await tx.update(channelPartners).set({ status: 'posted', kycVerifiedAt: new Date(), kycVerifiedBy: actor.id, updatedAt: new Date() }).where(eq(channelPartners.id, id));

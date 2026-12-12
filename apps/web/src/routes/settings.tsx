@@ -162,6 +162,12 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => pct(v as number),
     toValue: (d) => toBps(String(d)),
   },
+  'sales.max_commission_bps': {
+    label: 'Highest partner commission (%)',
+    hint: 'A partner’s own rate above this needs the owner.',
+    toDraft: (v) => pct(v as number),
+    toValue: (d) => toBps(String(d)),
+  },
   'sales.commission_tds_bps': {
     label: 'TDS on commission (%)',
     hint: 'Section 194H. Confirm with the CA.',
@@ -247,6 +253,7 @@ const SECTIONS: Section[] = [
       'sales.manager_discount_limit_bps',
       'sales.quote_validity_days',
       'sales.commission_bps',
+      'sales.max_commission_bps',
       'sales.commission_tds_bps',
       'sales.hold_days',
       'jv.expiry_alert_days',
@@ -300,6 +307,7 @@ const HALF = new Set<Key>([
   'sales.quote_validity_days',
   'sales.manager_discount_limit_bps',
   'sales.commission_bps',
+  'sales.max_commission_bps',
   'sales.commission_tds_bps',
   'sales.hold_days',
   'jv.expiry_alert_days',

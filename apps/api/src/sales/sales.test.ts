@@ -473,6 +473,37 @@ describe('unit sales, channel partners and commission', () => {
     const gst = await ok(await go(w.accountant, 'POST', '/api/bookings', { ...body, agreementValuePaise: 396_000_000, gstBps: 1200 }), 201);
     await fails(await go(w.manager, 'POST', `/api/bookings/${gst.id}/agreement`, { agreementDate: today }), 403, 'OWNER_APPROVAL_REQUIRED');
   });
+
+  it('maker-checker on partner terms: the person who entered a partner or its booking neither verifies its KYC nor approves its commission', async () => {
+    // A rate above the 3% ceiling is for the owner.
+    const xyz = { name: 'Rohit Verma', firmName: 'XYZ Realty', phone: '9826088888', pan: 'ABCPV1234L' };
+    await fails(await go(w.manager, 'POST', '/api/channel-partners', { ...xyz, commissionBps: 500 }), 403, 'COMMISSION_ABOVE_LIMIT');
+    const p = await ok(await go(w.manager, 'POST', '/api/channel-partners', { ...xyz, commissionBps: 300 }), 201);
+    const up = await upload(w.app, w.manager, { docType: 'channel_partner', docId: p.id }, { filename: 'pan.jpg', content: SAMPLE.jpeg, contentType: 'image/jpeg' });
+    expect(up.statusCode, up.body).toBe(201);
+    await fails(await go(w.manager, 'POST', `/api/channel-partners/${p.id}/verify-kyc`), 403, 'SELF_APPROVAL');
+    expect(await ok(await go(w.owner, 'POST', `/api/channel-partners/${p.id}/verify-kyc`))).toMatchObject({ status: 'posted' });
+
+    // Changing the rate reopens KYC, and the person who changed it cannot verify it again.
+    await fails(await go(w.accountant, 'PATCH', `/api/channel-partners/${p.id}`, { commissionBps: 450 }), 403, 'COMMISSION_ABOVE_LIMIT');
+    const changed = await ok(await go(w.owner, 'PATCH', `/api/channel-partners/${p.id}`, { commissionBps: 250 }));
+    expect(changed.status).toBe('draft');
+    expect(await ok(await go(w.manager, 'PATCH', `/api/channel-partners/${p.id}`, { reraNo: 'MP-RERA-A-9999' }))).toMatchObject({ status: 'draft' });
+    await fails(await go(w.manager, 'POST', `/api/channel-partners/${p.id}/verify-kyc`), 403, 'SELF_APPROVAL');
+    expect(await ok(await go(w.owner, 'POST', `/api/channel-partners/${p.id}/verify-kyc`))).toMatchObject({ status: 'posted' });
+
+    // The manager books a unit through the partner: someone else approves the commission.
+    await ok(await go(w.manager, 'POST', '/api/units', { projectId: devProjectId, unitNo: 'A-301', unitType: '2BHK', block: 'A', floor: '3', areaSqft: '1000', ratePaise: 350_000 }), 201);
+    const unit = (await ok(await go(w.accountant, 'GET', `/api/units?projectId=${devProjectId}`))).find((u: { unitNo: string }) => u.unitNo === 'A-301');
+    const b = await ok(
+      await go(w.manager, 'POST', '/api/bookings', { unitId: unit.id, client: { name: 'Kiran Patel' }, channelPartnerId: p.id, bookingDate: today, agreementValuePaise: 350_000_000, gstBps: 500, stages: [{ name: 'All', bps: 10000 }] }),
+      201,
+    );
+    expect(b.commission).toMatchObject({ bps: 250, amountPaise: 8_750_000 });
+    await ok(await go(w.manager, 'POST', `/api/bookings/${b.id}/agreement`, { agreementDate: today }));
+    await fails(await go(w.manager, 'POST', `/api/commissions/${b.commission.id}/approve`, { date: today }), 403, 'SELF_APPROVAL');
+    expect(await ok(await go(w.owner, 'POST', `/api/commissions/${b.commission.id}/approve`, { date: today }))).toMatchObject({ status: 'approved' });
+  });
 });
 
 /** Attaches a slip (receipt/payment vouchers need one), then submit → verify → approve. */

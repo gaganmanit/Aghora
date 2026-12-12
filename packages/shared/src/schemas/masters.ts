@@ -161,6 +161,8 @@ export const SETTING_SCHEMAS = {
   "sales.commission_bps": z.number().int().min(0).max(10000),
   /** TDS deducted on commission (section 194H, bps). CA to confirm the rate. */
   "sales.commission_tds_bps": z.number().int().min(0).max(10000),
+  /** The highest commission a partner may be given (bps); above it only the owner sets the rate. */
+  "sales.max_commission_bps": z.number().int().min(0).max(10000),
   /** Days a pre-booking holds a unit before the hold expires. */
   "sales.hold_days": z.number().int().min(1).max(365),
   /** JV approvals expiring within this many days are flagged. */

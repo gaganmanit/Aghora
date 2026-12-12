@@ -141,6 +141,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'sales.commission_bps': 100,
   /** TDS under section 194H on commission; CA to confirm the rate. */
   'sales.commission_tds_bps': 200,
+  /** A partner's own commission rate above 3% needs the owner. */
+  'sales.max_commission_bps': 300,
   'sales.hold_days': 15,
   'jv.expiry_alert_days': 60,
   'dashboard.default_design': 'classic',
