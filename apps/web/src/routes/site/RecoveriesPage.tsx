@@ -7,7 +7,6 @@ import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, Callout, DataTable, Dialog, Field, formatDate, Input, Money, PageHeader, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
-import { todayIst } from '../../workflow';
 import { useContractors } from './parts';
 import { StockControlTabs, StockFigures } from './StockControlTabs';
 import type { RecoveryRow } from './types';
@@ -156,13 +155,12 @@ export function RecoveriesPage() {
 
 function SettleDialog({ r, kind, onClose }: { r: RecoveryRow; kind: 'recover' | 'waive'; onClose: () => void }) {
   const qc = useQueryClient();
-  const [raBillRef, setRef] = useState('');
-  const [recoveredOn, setOn] = useState(todayIst());
+  const [voucherNo, setVoucherNo] = useState('');
   const [reason, setReason] = useState('');
   const run = useMutation({
     mutationFn: () =>
       kind === 'recover'
-        ? api(`/api/wastage/recoveries/${r.id}/recover`, { method: 'POST', body: { raBillRef: raBillRef.trim(), recoveredOn } })
+        ? api(`/api/wastage/recoveries/${r.id}/recover`, { method: 'POST', body: { voucherNo: voucherNo.trim().toUpperCase() } })
         : api(`/api/wastage/recoveries/${r.id}/waive`, { method: 'POST', body: { reason: reason.trim() } }),
     onSuccess: async () => {
       await Promise.all([qc.invalidateQueries({ queryKey: KEY }), qc.invalidateQueries({ queryKey: ['inventory'] }), qc.invalidateQueries({ queryKey: ['doc'] })]);
@@ -170,7 +168,7 @@ function SettleDialog({ r, kind, onClose }: { r: RecoveryRow; kind: 'recover' | 
       onClose();
     },
   });
-  const ready = kind === 'recover' ? raBillRef.trim().length > 0 : reason.trim().length > 0;
+  const ready = kind === 'recover' ? voucherNo.trim().length > 0 : reason.trim().length > 0;
   return (
     <Dialog
       title={kind === 'recover' ? 'Mark as recovered' : 'Waive this recovery'}
@@ -192,11 +190,9 @@ function SettleDialog({ r, kind, onClose }: { r: RecoveryRow; kind: 'recover' | 
       <div className="space-y-4">
         {kind === 'recover' ? (
           <>
-            <Field label="RA bill number" hint="The contractor’s running bill this was deducted in">
-              <Input value={raBillRef} maxLength={60} placeholder="e.g. RA-3" onChange={(e) => setRef(e.target.value)} />
-            </Field>
-            <Field label="Deducted on">
-              <Input type="date" value={recoveredOn} max={todayIst()} onChange={(e) => setOn(e.target.value)} />
+            <Callout tone="info">Deductions made in an RA bill are marked recovered when the bill is approved. Use this only for money recovered outside a bill.</Callout>
+            <Field label="Receipt or journal voucher no." hint="The posted voucher that credits 5310 Recoveries from Contractors for this site">
+              <Input value={voucherNo} maxLength={40} className="font-mono uppercase placeholder:font-sans placeholder:normal-case" placeholder="e.g. RV/26-27/00012" onChange={(e) => setVoucherNo(e.target.value)} />
             </Field>
           </>
         ) : (

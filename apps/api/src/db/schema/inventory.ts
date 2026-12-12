@@ -19,7 +19,7 @@ import { purchaseBills } from './bills.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { items, purchaseOrders } from './procurement.js';
-import { DOC_STATUSES } from './vouchers.js';
+import { DOC_STATUSES, vouchers } from './vouchers.js';
 
 const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
 const qty = (name: string) => numeric(name, { precision: 14, scale: 3 });
@@ -218,6 +218,8 @@ export const contractorRecoveries = pgTable(
     status: text('status', { enum: RECOVERY_STATUSES }).notNull().default('open'),
     raBillRef: text('ra_bill_ref'),
     raBillId: uuid('ra_bill_id'),
+    /** Settled outside an RA bill: the posted receipt or journal voucher that credits 5310. */
+    voucherId: uuid('voucher_id').references(() => vouchers.id),
     recoveredOn: date('recovered_on'),
     waiveReason: text('waive_reason'),
     settledBy: uuid('settled_by').references(() => users.id),

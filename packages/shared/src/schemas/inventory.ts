@@ -160,9 +160,11 @@ export const wastagePatchSchema = z
 export type WastagePatch = z.infer<typeof wastagePatchSchema>;
 
 /** Marks a recovery as deducted in an RA bill (stream A's RA bill, or a reference typed by hand). */
-export const recoveryRecoverSchema = z
-  .object({ raBillRef: text(60), raBillId: uuid.nullish(), recoveredOn: dateSchema })
-  .strict();
+/**
+ * A recovery settled outside an RA bill: the posted receipt (cash from the contractor) or journal
+ * (set off against what we owe them) that credits 5310 Recoveries from Contractors for the site.
+ */
+export const recoveryRecoverSchema = z.object({ voucherNo: text(40) }).strict();
 export type RecoveryRecover = z.infer<typeof recoveryRecoverSchema>;
 
 export const recoveryWaiveSchema = z.object({ reason: text(500) }).strict();

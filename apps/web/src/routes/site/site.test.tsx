@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -205,5 +205,31 @@ describe('Site asset', () => {
     renderApp(`/assets/${a.id}`);
     expect(await screen.findByText('Capitalised in the register; cost expensed in the books')).toBeTruthy();
     expect(screen.queryByText('Capitalised (1210 Plant & Machinery)')).toBeNull();
+  });
+});
+
+describe('Contractor recoveries', () => {
+  it('settles a recovery outside an RA bill only against a posted voucher number', async () => {
+    const rec = {
+      id: newId(), contractorId: newId(), contractorName: 'Ram Civil Works', projectId: PROJECT.id, projectCode: PROJECT.code, sourceType: 'wastage' as const,
+      sourceId: newId(), sourceNo: 'WS/26-27/00001', description: 'Cement bags burst', amountPaise: 2000_00, status: 'open' as const, raBillRef: null, recoveredOn: null,
+      waiveReason: null, settledByName: null, settledAt: null, createdAt: NOW,
+    };
+    let sent: unknown = null;
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('accountant'))),
+      http.get('/api/wastage/recoveries', () => HttpResponse.json([rec])),
+      http.post(`/api/wastage/recoveries/${rec.id}/recover`, async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json({ ...rec, status: 'recovered' });
+      }),
+    );
+    renderApp('/stock-control/recoveries');
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Mark recovered' }))[0]!);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByLabelText(/RA bill number/)).toBeNull();
+    await userEvent.type(within(dialog).getByLabelText(/Receipt or journal voucher no\./), 'rv/26-27/00012');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark recovered' }));
+    await waitFor(() => expect(sent).toEqual({ voucherNo: 'RV/26-27/00012' }));
   });
 });

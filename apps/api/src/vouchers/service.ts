@@ -256,7 +256,7 @@ export type VoucherDoc = WorkflowDoc & Pick<Voucher, 'type' | 'narration'>;
 export interface VoucherGuard {
   beforeSubmit?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
   beforeApprove?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
-  beforeCancel?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
+  beforeCancel?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[], actor: Actor): Promise<void>;
 }
 const voucherGuards: VoucherGuard[] = [];
 export function registerVoucherGuard(guard: VoucherGuard): void {
@@ -303,9 +303,9 @@ registerDocType<VoucherDoc>(DOC_TYPE, {
     for (const g of voucherGuards) await g.beforeApprove?.(tx, doc, lines);
   },
 
-  async beforeCancel(tx, doc) {
+  async beforeCancel(tx, doc, actor) {
     const lines = await linesOf(tx, doc.id);
-    for (const g of voucherGuards) await g.beforeCancel?.(tx, doc, lines);
+    for (const g of voucherGuards) await g.beforeCancel?.(tx, doc, lines, actor);
   },
 
   async post(tx, doc, actor) {

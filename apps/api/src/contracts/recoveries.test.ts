@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { systemAccount } from '../accounting/accounts.js';
 import { contractorRecoveries } from '../db/schema/inventory.js';
 import { stockMovements } from '../db/schema/procurement.js';
 import { billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
@@ -24,6 +25,22 @@ const ok = (res: { statusCode: number; body: string }, status = 200) => {
 };
 const code = (res: { statusCode: number; body: string }) => JSON.parse(res.body).code as string;
 const act = (u: Signed, path: string, id: string, action: string, comment?: string) => call(w.app, u, 'POST', `/api/${path}/${id}/${action}`, comment ? { comment } : {});
+/** A posted journal setting the recovery off against what we owe the contractor: Dr 2110 (the contractor), Cr 5310 (the site). */
+async function setOffJournal(amountPaise: number, projectId: string): Promise<string> {
+  const v = ok(
+    await call(w.app, w.accountant, 'POST', '/api/vouchers', {
+      type: 'journal', date: '2026-12-08', narration: 'Wastage set off against the contractor',
+      lines: [
+        { accountId: (await systemAccount(w.db, '2110')).id, partyId: w.contractorId, projectId, debitPaise: amountPaise },
+        { accountId: (await systemAccount(w.db, '5310')).id, projectId, creditPaise: amountPaise },
+      ],
+    }),
+    201,
+  );
+  for (const [u, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) ok(await call(w.app, u, 'POST', `/api/vouchers/${v.id}/${action}`, {}));
+  return ok(await call(w.app, w.accountant, 'GET', `/api/vouchers/${v.id}`)).docNo;
+}
+
 const photo = async (u: Signed, docType: string, docId: string) =>
   ok(await upload(w.app, u, { docType, docId }, { filename: 'site.jpg', content: SAMPLE.jpeg, contentType: 'image/jpeg' }), 201);
 
@@ -160,7 +177,8 @@ describe('RA bill deductions from site recoveries', () => {
   it('refuses a recovery already on another live bill, and one settled since it was put on a draft', async () => {
     const a = ok(await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: woId, billDate: '2026-12-08', deductions: [{ kind: 'wastage', reason: 'Cement', amountPaise: 1, recoveryId: recs.here!.id }] }), 201);
     // Settled outside the bill (B's own endpoint) while the bill is a draft: submit re-checks.
-    ok(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${recs.here!.id}/recover`, { raBillRef: 'Cash', recoveredOn: '2026-12-08' }));
+    const jv = await setOffJournal(recs.here!.amountPaise, recs.here!.projectId);
+    ok(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${recs.here!.id}/recover`, { voucherNo: jv }));
     expect(code(await act(w.accountant, 'ra-bills', a.id, 'submit'))).toBe('RECOVERY_NOT_OPEN');
     ok(await call(w.app, w.accountant, 'PATCH', `/api/ra-bills/${a.id}`, { deductions: [{ kind: 'wastage', reason: 'Cement', amountPaise: 1, recoveryId: recs.there!.id }] }));
     // A bill on another order of the same contractor cannot take it while this draft holds it.

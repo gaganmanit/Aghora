@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, ne, notInArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { RECOVERY_STATUSES, recoveryRecoverSchema, recoveryWaiveSchema, type RecoverySource } from '@aghora/shared';
+import { CONTRACTOR_RECOVERIES_ACCOUNT, formatINR, RECOVERY_STATUSES, recoveryRecoverSchema, recoveryWaiveSchema, type RecoverySource } from '@aghora/shared';
+import { systemAccount } from '../accounting/accounts.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -9,7 +10,9 @@ import { users } from '../db/schema/identity.js';
 import { raBillDeductions, raBills } from '../db/schema/contracts.js';
 import { contractorRecoveries } from '../db/schema/inventory.js';
 import { parties, projects } from '../db/schema/masters.js';
+import { vouchers, voucherLines } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
+import { registerVoucherGuard } from '../vouchers/service.js';
 import { idParams } from './common.js';
 
 const listQuery = z.object({
@@ -94,6 +97,45 @@ export async function settleRaBillRecoveries(tx: Tx, bill: { id: string; docNo: 
     await writeAudit(tx, { actor, action: 'recover', entity: 'contractor_recoveries', entityId: r.id, before: { status: r.status }, after: set });
   }
 }
+
+/**
+ * The voucher a recovery is settled by outside an RA bill: posted, a receipt or a journal, with a
+ * credit to 5310 Recoveries from Contractors on the recovery's site that still covers it after
+ * the other recoveries settled by the same voucher. If the voucher names parties, the contractor
+ * must be one of them.
+ */
+async function settlingVoucher(tx: Tx, voucherNo: string, r: typeof contractorRecoveries.$inferSelect) {
+  const [v] = await tx.select().from(vouchers).where(eq(vouchers.docNo, voucherNo));
+  if (!v) throw new DomainError('UNKNOWN_VOUCHER', 422, `No voucher ${voucherNo}`);
+  if (v.status !== 'posted') throw new DomainError('VOUCHER_NOT_POSTED', 422, `${voucherNo} is not posted`);
+  if (v.type !== 'receipt' && v.type !== 'journal') throw new DomainError('WRONG_VOUCHER', 422, 'Settle a recovery with the receipt or journal voucher that credits 5310 Recoveries from Contractors');
+  const lines = await tx.select().from(voucherLines).where(eq(voucherLines.voucherId, v.id));
+  const parties = new Set(lines.map((l) => l.partyId).filter((p): p is string => !!p));
+  if (parties.size > 0 && !parties.has(r.contractorId)) throw new DomainError('WRONG_PARTY', 422, `${voucherNo} is not with this contractor`);
+  const recoveries = await systemAccount(tx, CONTRACTOR_RECOVERIES_ACCOUNT);
+  const credited = lines.filter((l) => l.accountId === recoveries.id && l.projectId === r.projectId).reduce((s, l) => s + l.creditPaise - l.debitPaise, 0);
+  const [used] = await tx
+    .select({ total: sql<string>`coalesce(sum(${contractorRecoveries.amountPaise}), 0)::text` })
+    .from(contractorRecoveries)
+    .where(and(eq(contractorRecoveries.voucherId, v.id), eq(contractorRecoveries.projectId, r.projectId), eq(contractorRecoveries.status, 'recovered')));
+  const left = credited - Number(used?.total ?? 0);
+  if (left < r.amountPaise) {
+    throw new DomainError('VOUCHER_SHORT', 422, `${voucherNo} credits ${formatINR(Math.max(left, 0))} to 5310 Recoveries from Contractors for this site that is not yet matched; ${formatINR(r.amountPaise)} is needed`);
+  }
+  return v;
+}
+
+/** Cancelling a voucher that settled recoveries reverses its 5310 credit: they are open again. */
+registerVoucherGuard({
+  async beforeCancel(tx, doc, _lines, actor) {
+    const rows = await tx.select().from(contractorRecoveries).where(and(eq(contractorRecoveries.voucherId, doc.id), eq(contractorRecoveries.status, 'recovered'))).for('update');
+    for (const r of rows) {
+      const set = { status: 'open' as const, raBillRef: null, voucherId: null, recoveredOn: null, settledBy: null, settledAt: null };
+      await tx.update(contractorRecoveries).set(set).where(eq(contractorRecoveries.id, r.id));
+      await writeAudit(tx, { actor, action: 'reopen', entity: 'contractor_recoveries', entityId: r.id, before: { status: r.status, raBillRef: r.raBillRef }, after: set });
+    }
+  },
+});
 
 /** A posted RA bill was cancelled (its entry reversed): what it recovered is open again. */
 export async function reopenRaBillRecoveries(tx: Tx, raBillId: string, actor: { id: string; role: string }) {
@@ -187,9 +229,10 @@ export async function recoveryRoutes(app: FastifyInstance): Promise<void> {
       const [r] = await tx.select().from(contractorRecoveries).where(eq(contractorRecoveries.id, id)).for('update');
       if (!r) throw new DomainError('NOT_FOUND', 404, 'Recovery not found');
       if (r.status !== 'open') throw new DomainError('RECOVERY_NOT_OPEN', 409, `This recovery is already ${r.status}`);
+      const v = await settlingVoucher(tx, body.voucherNo.trim().toUpperCase(), r);
       const [after] = await tx
         .update(contractorRecoveries)
-        .set({ status: 'recovered', raBillRef: body.raBillRef, raBillId: body.raBillId ?? null, recoveredOn: body.recoveredOn, settledBy: req.user.id, settledAt: new Date() })
+        .set({ status: 'recovered', raBillRef: v.docNo, raBillId: null, voucherId: v.id, recoveredOn: v.date, settledBy: req.user.id, settledAt: new Date() })
         .where(eq(contractorRecoveries.id, id))
         .returning();
       await writeAudit(tx, { ...auditContext(req), action: 'recover', entity: 'contractor_recoveries', entityId: id, before: { status: r.status }, after });

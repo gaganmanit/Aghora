@@ -5,7 +5,8 @@ import { stockMovements } from '../db/schema/procurement.js';
 import { siteAssetEvents } from '../db/schema/inventory.js';
 import { setSetting } from '../masters/settings.js';
 import { stockBalance } from '../procurement/stock.js';
-import { billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
+import { systemAccount } from '../accounting/accounts.js';
+import { attachReceipt, billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 
 let w: BillWorld;
 let cement: string;
@@ -32,6 +33,22 @@ async function receive(projectId: string, itemId: string, qty: string, unitCostP
 async function balance(projectId: string, itemId: string) {
   const b = await stockBalance(w.db, projectId, itemId);
   return { qty: Number(b.qtyMilli) / 1000, valuePaise: b.valuePaise };
+}
+
+/** A posted receipt from the contractor: Dr 1110 Cash, Cr 5310 Recoveries from Contractors (the site). */
+async function recoveryReceipt(amountPaise: number): Promise<{ id: string; docNo: string }> {
+  const recoveries = (await systemAccount(w.db, '5310')).id;
+  const cash = (await systemAccount(w.db, '1110')).id;
+  const v = ok(
+    await call(w.app, w.accountant, 'POST', '/api/vouchers', {
+      type: 'receipt', date: '2026-12-10', narration: 'Cement wastage recovered in cash',
+      lines: [{ accountId: cash, debitPaise: amountPaise }, { accountId: recoveries, projectId: w.projectId, creditPaise: amountPaise }],
+    }),
+    201,
+  );
+  await attachReceipt(w, v.id);
+  for (const [u, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) ok(await call(w.app, u, 'POST', `/api/vouchers/${v.id}/${action}`, {}));
+  return ok(await call(w.app, w.accountant, 'GET', `/api/vouchers/${v.id}`));
 }
 
 const photo = (u: Signed, docType: string, docId: string) => upload(w.app, u, { docType, docId }, { filename: 'site.jpg', content: SAMPLE.jpeg, contentType: 'image/jpeg' });
@@ -102,7 +119,7 @@ describe('wastage', () => {
     expect((await call(w.app, w.supervisor, 'POST', '/api/wastage', { projectId: w.otherProjectId, wastageDate: '2026-12-05', itemId: cement, qty: '1', reason: 'handling', note: 'x' })).statusCode).toBe(403);
   });
 
-  it('lists the contractor recovery for RA bills and marks it recovered with the RA bill reference', async () => {
+  it('lists the contractor recovery for RA bills; outside a bill it is settled only by a posted voucher crediting 5310', async () => {
     const r = ok(await call(w.app, w.accountant, 'GET', `/api/wastage/recoverable?contractorId=${w.contractorId}`));
     expect(r.totalPaise).toBe(2000_00);
     expect(r.recoveries).toHaveLength(1);
@@ -110,10 +127,21 @@ describe('wastage', () => {
     expect(rec).toMatchObject({ sourceType: 'wastage', sourceId: wastageId, status: 'open', projectId: w.projectId });
     // Supervisors cannot read recoveries; managers cannot settle them.
     expect((await call(w.app, w.supervisor, 'GET', `/api/wastage/recoverable?contractorId=${w.contractorId}`)).statusCode).toBe(403);
-    expect((await call(w.app, w.manager, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { raBillRef: 'RA-3', recoveredOn: '2026-12-10' })).statusCode).toBe(403);
-    const done = ok(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { raBillRef: 'RA-3', recoveredOn: '2026-12-10' }));
-    expect(done).toMatchObject({ status: 'recovered', raBillRef: 'RA-3' });
-    expect(code(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { raBillRef: 'RA-4', recoveredOn: '2026-12-10' }))).toBe('RECOVERY_NOT_OPEN');
+    expect((await call(w.app, w.manager, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { voucherNo: 'RV/26-27/00001' })).statusCode).toBe(403);
+    // A free-text reference no longer settles it: the books must show the money.
+    expect((await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { raBillRef: 'RA-3', recoveredOn: '2026-12-10' })).statusCode).toBe(400);
+    expect(code(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { voucherNo: 'RV/26-27/99999' }))).toBe('UNKNOWN_VOUCHER');
+    const short = await recoveryReceipt(1500_00);
+    expect(code(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { voucherNo: short.docNo }))).toBe('VOUCHER_SHORT');
+    const cash = await recoveryReceipt(2000_00);
+    const done = ok(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { voucherNo: cash.docNo }));
+    expect(done).toMatchObject({ status: 'recovered', raBillRef: cash.docNo, voucherId: cash.id, recoveredOn: '2026-12-10' });
+    expect(code(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { voucherNo: cash.docNo }))).toBe('RECOVERY_NOT_OPEN');
+    // Cancelling the receipt reverses the 5310 credit, so the recovery is open again; settle it once more.
+    ok(await call(w.app, w.owner, 'POST', `/api/vouchers/${cash.id}/cancel`, { comment: 'Cheque bounced' }));
+    expect(ok(await call(w.app, w.accountant, 'GET', `/api/wastage/recoverable?contractorId=${w.contractorId}`)).totalPaise).toBe(2000_00);
+    const again = await recoveryReceipt(2000_00);
+    ok(await call(w.app, w.accountant, 'POST', `/api/wastage/recoveries/${rec.id}/recover`, { voucherNo: again.docNo }));
     expect(ok(await call(w.app, w.accountant, 'GET', `/api/wastage/recoverable?contractorId=${w.contractorId}`)).totalPaise).toBe(0);
     // Once recovered, the wastage can no longer be cancelled.
     expect(code(await call(w.app, w.owner, 'POST', `/api/wastage/${wastageId}/cancel`, { comment: 'Logged twice' }))).toBe('RECOVERY_SETTLED');
