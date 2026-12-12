@@ -1,6 +1,6 @@
 import { can, LEAD_SOURCE_LABEL, LEAD_STAGE_LABEL, LEAD_STAGES, OPEN_LEAD_STAGES, TIER_LABEL, type LeadStage } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { BellRing, Building2, CalendarClock, Columns3, FileText, Handshake, Home, List, Plus, Target, UsersRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
@@ -15,6 +15,7 @@ import { compactINR, LEADS_KEY, LEADS_PATH, sqft, type LeadRow } from './types';
 
 type Tab = 'open' | LeadStage | 'all';
 type View = 'list' | 'board';
+const STAGE_TABS: readonly Tab[] = ['open', ...LEAD_STAGES, 'all'];
 
 /** The CRM section's two screens: leads and follow-ups. */
 export function CrmTabs() {
@@ -35,7 +36,13 @@ const dueTone = (date: string | null, today: string) => (!date ? 'text-slate-400
 export function LeadsPage() {
   const me = useMe().data;
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('open');
+  const { tab: param } = useSearch({ strict: false }) as { tab?: unknown };
+  const linkedTab = STAGE_TABS.find(stage => stage === param);
+  const [selection, setSelection] = useState<{ source: Tab | undefined; tab: Tab }>({ source: linkedTab, tab: linkedTab ?? 'open' });
+  // Back and new dashboard links change the stage. Other URL changes keep the user's choice.
+  if (selection.source !== linkedTab) setSelection({ source: linkedTab, tab: linkedTab ?? 'open' });
+  const { tab } = selection;
+  const setTab = (tab: Tab) => setSelection({ source: linkedTab, tab });
   const [view, setView] = useState<View>('list');
   const [path, setPath] = useState('');
   const [q, setQ] = useState('');
@@ -124,7 +131,15 @@ export function LeadsPage() {
           sub={s ? `${s.followUps.dueToday} due today` : undefined}
           to={`${LEADS_PATH}/follow-ups`}
         />
-        <StatCard label="Quotes with clients" icon={FileText} tone="amber" loading={!s} value={s ? compactINR(s.quotes.sentOpenValuePaise) : ''} sub={s ? `${s.quotes.sentOpen} open · ${s.quotes.awaitingApproval} awaiting approval` : undefined} to="/quotations" />
+        <StatCard
+          label="Quotes with clients"
+          icon={FileText}
+          tone="amber"
+          loading={!s}
+          value={s ? compactINR(s.quotes.sentOpenValuePaise) : ''}
+          sub={s ? `Smart estimate · ${s.quotes.sentOpen} open · ${s.quotes.awaitingApproval} awaiting approval` : undefined}
+          to="/quotations"
+        />
         <StatCard
           label="Conversion"
           icon={Handshake}

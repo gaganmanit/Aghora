@@ -4,7 +4,7 @@ import { fyOf } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { projects } from '../db/schema/masters.js';
-import { leadActivities } from '../db/schema/sales.js';
+import { commissions, leadActivities } from '../db/schema/sales.js';
 import { addDays } from './common.js';
 import { uploadSignedAgreement } from './agreementFixture.js';
 import { billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
@@ -454,7 +454,15 @@ describe('unit sales, channel partners and commission', () => {
         ],
       }),
     );
+    const commissionRow = async () => (await w.db.select().from(commissions).where(eq(commissions.id, c.id)))[0]!;
+    const commissionReport = async () => (await ok(await go(w.manager, 'GET', '/api/sales/summary'))).commission;
+    expect(await commissionReport()).toMatchObject({ payablePaise: 3_920_000, paidPaise: 0 });
     await postVoucher(paid.voucherId, false);
+    // The dashboard can reflect the posted voucher without changing its source commission.
+    const unsynced = await commissionRow();
+    expect(unsynced.status).toBe('approved');
+    expect(await commissionReport()).toMatchObject({ payablePaise: 0, paidPaise: 3_920_000 });
+    expect(await commissionRow()).toEqual(unsynced);
     const [after] = await ok(await go(w.accountant, 'GET', `/api/commissions?channelPartnerId=${partnerId}`));
     expect(after.status).toBe('paid');
     const partner = await ok(await go(w.accountant, 'GET', `/api/channel-partners/${partnerId}`));

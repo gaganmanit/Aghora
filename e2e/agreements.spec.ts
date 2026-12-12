@@ -23,7 +23,11 @@ test('negotiates products, services and sections and records a checked copy afte
   const client = 'Agreement client ' + run;
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const errors: string[] = [];
+  const agreementWrites: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  page.on('request', request => {
+    if (request.method() === 'PUT' && /\/api\/quotations\/[^/]+\/agreement$/.test(new URL(request.url()).pathname)) agreementWrites.push(request.method());
+  });
   await page.goto('/login');
   await page.getByLabel('Phone number').fill(process.env.E2E_OWNER_PHONE ?? '9800000001');
   await page.getByLabel('Password').fill(process.env.E2E_OWNER_PASSWORD ?? 'owner-pass-123');
@@ -45,7 +49,22 @@ test('negotiates products, services and sections and records a checked copy afte
   await button('Save draft').click();
   await button('Send for approval').waitFor();
   const quotationPath = new URL(page.url()).pathname;
+  const loadingAgreement = page.waitForResponse(response => response.url().endsWith(quotationPath + '/agreement') && response.request().method() === 'GET');
   await page.getByRole('link', { name: 'Agreement', exact: true }).click();
+  const agreementSource = await (await loadingAgreement).json();
+  const premiumWording = agreementSource.currentQuote.tiers.find((tier: { tier: string }) => tier.tier === 'premium').specs as { label: string; value: string }[];
+  const checkWording = async (width = 390) => {
+    const comparison = page.getByRole('region', { name: 'Package wording for upgrade 1', exact: true });
+    await expect(comparison.getByText('Premium', { exact: true })).toBeVisible();
+    await expect(comparison.getByText('₹80.00 per sq ft before GST', { exact: true })).toBeVisible();
+    const rows = comparison.locator('dl').last().locator(':scope > div');
+    await expect(rows).toHaveCount(premiumWording.length);
+    for (let i = 0; i < premiumWording.length; i++) {
+      await expect(rows.nth(i).locator('dt')).toHaveText(premiumWording[i]!.label);
+      await expect(rows.nth(i).locator('dd')).toHaveText(premiumWording[i]!.value);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  };
   await expect(page).toHaveURL(new RegExp(quotationPath + '/agreement$'));
   await button('Add upgrade').click();
   const upgrade = page.getByRole('region', { name: 'Upgrade 1', exact: true });
@@ -53,6 +72,13 @@ test('negotiates products, services and sections and records a checked copy afte
   await upgrade.getByLabel('Quantity').fill('200');
   await upgrade.getByLabel('Unit price', { exact: true }).fill('150');
   await upgrade.getByLabel('Included per unit').fill('80');
+  await upgrade.getByText('Compare package wording', { exact: true }).click();
+  await checkWording();
+  const wording = page.getByRole('region', { name: 'Package wording for upgrade 1', exact: true });
+  await wording.evaluate(el => { el.scrollIntoView(); window.scrollBy(0, -110); });
+  await page.screenshot({ path: info.outputPath('upgrade-wording-mobile.png') });
+  await expect(upgrade.getByLabel('Included per unit')).toHaveValue('80.00');
+  expect(agreementWrites).toEqual([]);
   await button('Add service').click();
   const service = page.getByRole('region', { name: 'Service 2', exact: true });
   await service.getByLabel('Description').fill('Landscape design');
@@ -118,6 +144,22 @@ test('negotiates products, services and sections and records a checked copy afte
   });
   await page.reload();
   await expect(page.getByLabel('Agreement total')).toContainText('₹40,35,600.00');
+  const restoredUpgrade = page.getByRole('region', { name: 'Upgrade 1', exact: true });
+  await restoredUpgrade.getByText('Compare package wording', { exact: true }).click();
+  await checkWording();
+  await expect(button('Save agreement')).toBeDisabled();
+  expect(agreementWrites).toEqual(['PUT']);
+  await page.getByRole('tab', { name: 'History', exact: true }).click();
+  await button('View revision 1').click();
+  await page.getByText('Compare package wording', { exact: true }).click();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await checkWording(1440);
+  await wording.evaluate(el => { el.scrollIntoView(); window.scrollBy(0, -145); });
+  await page.screenshot({ path: info.outputPath('upgrade-wording-history.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByLabel('Included per unit')).toHaveCount(0);
+  expect(agreementWrites).toEqual(['PUT']);
+  await button('Back to latest revision').click();
   await page.getByRole('tab', { name: 'Sections', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Project and negotiated scope/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Kitchen design/ })).toBeVisible();
@@ -159,6 +201,9 @@ test('negotiates products, services and sections and records a checked copy afte
     expect(pdfText).toContain(text);
   }
   expect(pdfText).not.toContain('DRAFT');
+  expect(pdfText).not.toContain('Compare package wording');
+  expect(pdfText).not.toContain('The allowance is entered separately');
+  expect(pdfText).not.toContain('Negotiated included allowance');
   await page.getByRole('link', { name: 'Back to quotation', exact: true }).click();
   await button('Convert to booking').click();
   const booking = page.getByRole('dialog');

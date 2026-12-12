@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import { ClassicDashboard } from '../routes/dashboard';
 import { Pass01Dashboard } from './Pass01Dashboard';
+import { SalesFollowUp } from './SalesFollowUp';
 import { ProjectPerformance } from './ProjectPerformance';
 
 /**
@@ -52,6 +53,14 @@ export const DESIGNS: readonly DashboardDesign[] = [
     sources: 'docs/research/dashboards/pass-02.md',
     thumbnail: '/dashboard-designs/project-performance.svg',
     component: ProjectPerformance,
+  },
+  {
+    id: 'sales-follow-up', name: 'Sales follow-up', pass: 3,
+    description: 'Overdue calls and visits, today’s tasks, lead stages and company sales figures.',
+    highlights: ['Personal and team follow-ups', 'Lead counts and win rate', 'Open quotes, accepted prices, bookings and receivables'],
+    sources: 'docs/research/dashboards/pass-03.md',
+    thumbnail: '/dashboard-designs/sales-follow-up.svg',
+    component: SalesFollowUp,
   },
 ];
 

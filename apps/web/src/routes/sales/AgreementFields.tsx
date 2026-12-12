@@ -2,6 +2,7 @@ import {
   AGREEMENT_ITEM_LABEL,
   agreementLinePaise,
   formatINR,
+  TIER_LABEL,
   type AgreementDraft,
   type AgreementField,
   type AgreementItem,
@@ -11,6 +12,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { MoneyInput } from '../../components/MoneyInput';
 import { Button, Card, Field, Input, Select, Textarea } from '../../components/ui';
 import { areaText } from './form';
+import type { QuoteDetail, QuoteTierLine } from './types';
 
 type EditorProps = {
   draft: AgreementDraft;
@@ -33,7 +35,34 @@ function lineBreakdown(item: AgreementItem) {
   }
 }
 
-export function PriceItems({ draft, update, errors }: EditorProps) {
+interface PackageWording {
+  quote: Pick<QuoteDetail, 'docNo' | 'version'>;
+  tier: Pick<QuoteTierLine, 'tier' | 'specs'>;
+}
+
+/** Read-only quotation reference. Free text never supplies an allowance or changes the draft. */
+function PackageWordingComparison({ wording, item, index }: { wording: PackageWording; item: Pick<AgreementItem, 'allowancePaise' | 'unit'>; index: number }) {
+  const allowance = Number.isSafeInteger(item.allowancePaise) && item.allowancePaise >= 0 ? formatINR(item.allowancePaise) : '—';
+  return <details className="mt-3 min-w-0 basis-full rounded-lg border border-slate-200 bg-slate-50/60 print:hidden">
+    <summary className="min-h-11 cursor-pointer rounded-lg px-3 py-2.5 text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-500">Compare package wording</summary>
+    <section aria-label={`Package wording for upgrade ${index + 1}`} className="min-w-0 space-y-3 border-t border-slate-200 p-3 text-sm">
+      <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <div className="min-w-0"><dt className="text-label text-slate-500">Quotation</dt><dd className="font-medium text-slate-800 wrap-anywhere">{wording.quote.docNo ?? 'Draft quotation'} · Version {wording.quote.version}</dd></div>
+        <div className="min-w-0"><dt className="text-label text-slate-500">Package</dt><dd className="font-medium text-slate-800">{TIER_LABEL[wording.tier.tier]}</dd></div>
+        <div className="min-w-0 sm:col-span-2"><dt className="text-label text-slate-500">Negotiated included allowance</dt><dd className="font-medium text-slate-800 wrap-anywhere">{allowance} per {item.unit || 'unit'} before GST</dd></div>
+      </dl>
+      <p className="text-slate-600">The allowance is entered separately from the package wording.</p>
+      {wording.tier.specs.length ? <dl className="space-y-3 border-t border-slate-200 pt-3">
+        {wording.tier.specs.map((spec, i) => <div key={i} className="grid min-w-0 gap-1 sm:grid-cols-[minmax(0,8rem)_minmax(0,1fr)]">
+          <dt className="font-medium whitespace-pre-wrap text-slate-700 wrap-anywhere">{spec.label}</dt>
+          <dd className="min-w-0 whitespace-pre-wrap text-slate-700 wrap-anywhere">{spec.value}</dd>
+        </div>)}
+      </dl> : <p className="text-slate-600">No specification wording recorded for this package.</p>}
+    </section>
+  </details>;
+}
+
+export function PriceItems({ draft, update, errors, wording }: EditorProps & { wording: PackageWording }) {
   const { items } = draft;
   const pendingFocus = useRef<number | null>(null);
   // Focus in the same commit. Delayed focus can steal the first keystroke from a price input.
@@ -125,6 +154,7 @@ export function PriceItems({ draft, update, errors }: EditorProps) {
                 </Field>
               )}
             </div>
+            {item.kind === 'upgrade' && <PackageWordingComparison wording={wording} item={item} index={i} />}
           </section>
         );
       })}
@@ -301,7 +331,7 @@ export function AgreementDetails({ draft, update, errors }: EditorProps) {
   );
 }
 
-export function AgreementPreview({ draft }: Pick<EditorProps, 'draft'>) {
+export function AgreementPreview({ draft, wording }: Pick<EditorProps, 'draft'> & { wording: PackageWording }) {
   return (
     <Card title="Home Construction Agreement" bodyClassName="space-y-5 text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">
       {detailGroups.map(([group, fields]) => (
@@ -334,6 +364,7 @@ export function AgreementPreview({ draft }: Pick<EditorProps, 'draft'>) {
                 </p>
               </div>
               <strong>{lineBreakdown(item)}</strong>
+              {item.kind === 'upgrade' && <PackageWordingComparison wording={wording} item={item} index={i} />}
             </div>
           ))}
         </div>

@@ -96,6 +96,7 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
   const quote = frozen && shown.draft ? { ...current, ...shown.quoteSnapshot, docNo: shown.quoteSnapshot.docNo ?? current.docNo } : current;
   const view = previous?.draft ?? draft;
   const tier = quote.tiers.find((t) => t.tier === view.tier)!;
+  const wording = { quote, tier };
   const valid = agreementDraftSchema.safeParse(draft);
   const errors = tried ? fieldErrors(valid.error) : {};
   const amounts = (() => {
@@ -305,12 +306,12 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
                       {tier.extrasPaise > 0 && ' + ' + formatINR(tier.extrasPaise) + ' in quoted extras'}
                     </div>
                   </Card>
-                  <PriceItems {...props} />
+                  <PriceItems {...props} wording={wording} />
                 </>
               )}
               {tab === 'sections' && <Sections {...props} />}
               {tab === 'details' && <AgreementDetails {...props} />}
-              {tab === 'preview' && <AgreementPreview draft={view} />}
+              {tab === 'preview' && <AgreementPreview draft={view} wording={wording} />}
               {tab === 'history' && (
                 <Card
                   title="Saved revisions"

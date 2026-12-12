@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, eq, gte, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { LEAD_STAGES, OPEN_LEAD_STAGES, type LeadStage } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
@@ -24,17 +24,33 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
     .from(leadFollowUps)
     .where(eq(leadFollowUps.status, 'open'));
 
-  // Approved quotations that went to clients; versions superseded by a newer one are not counted twice.
-  const sentRows = await db
-    .select({ id: quotations.id, outcome: quotations.outcome, acceptedTier: quotations.acceptedTier })
+  // Keep accepted totals unchanged. Open client work also needs a live lead, current
+  // validity and the same live-version test as getQuotation, including draft revisions.
+  const open = and(
+    isNull(quotations.outcome),
+    gte(quotations.validUntil, today),
+    inArray(leads.stage, OPEN_LEAD_STAGES),
+    sql`not exists (select 1 from quotations n
+      where n.lead_id = ${quotations.leadId} and n.doc_no = ${quotations.docNo}
+        and n.version > ${quotations.version} and n.status <> 'cancelled')`,
+  );
+  const won = eq(quotations.outcome, 'accepted');
+  // Exactly one price per document. Aggregate in PostgreSQL so large histories
+  // never expand into a query parameter and a tier-array scan per quotation.
+  const [sent] = await db
+    .select({
+      sentOpen: sql<number>`count(*) filter (where ${quotations.outcome} is null)::int`,
+      sentOpenValuePaise: sql<number>`coalesce(sum(${quotationTiers.totalPaise}) filter (where ${quotations.outcome} is null), 0)`.mapWith(Number),
+      won: sql<number>`count(*) filter (where ${won})::int`,
+      wonValuePaise: sql<number>`coalesce(sum(${quotationTiers.totalPaise}) filter (where ${won}), 0)`.mapWith(Number),
+    })
     .from(quotations)
-    .where(and(eq(quotations.status, 'posted'), sql`${quotations.sentAt} is not null`, sql`${quotations.outcome} is distinct from 'superseded'`));
-  const tiers = sentRows.length
-    ? await db.select({ quotationId: quotationTiers.quotationId, tier: quotationTiers.tier, totalPaise: quotationTiers.totalPaise }).from(quotationTiers).where(inArray(quotationTiers.quotationId, sentRows.map((r) => r.id)))
-    : [];
-  const valueOf = (id: string, tier: string) => tiers.find((t) => t.quotationId === id && t.tier === tier)?.totalPaise ?? 0;
-  const open = sentRows.filter((r) => !r.outcome);
-  const won = sentRows.filter((r) => r.outcome === 'accepted');
+    .innerJoin(leads, eq(leads.id, quotations.leadId))
+    .leftJoin(quotationTiers, and(
+      eq(quotationTiers.quotationId, quotations.id),
+      sql`${quotationTiers.tier} = case when ${won} then ${quotations.acceptedTier} else 'smart' end`,
+    ))
+    .where(and(eq(quotations.status, 'posted'), isNotNull(quotations.sentAt), or(open, won)));
   const [awaiting] = await db.select({ n: sql<number>`count(*)::int` }).from(quotations).where(eq(quotations.status, 'submitted'));
 
   const closed = leadsByStage.won + leadsByStage.lost;
@@ -42,7 +58,7 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
   const [bk] = await db
     .select({ n: sql<number>`count(*)::int`, value: sql<number>`coalesce(sum(${bookings.agreementValuePaise}), 0)::bigint`.mapWith(Number) })
     .from(bookings)
-    .where(and(ne(bookings.stage, 'cancelled'), gte(bookings.bookingDate, month)));
+    .where(and(ne(bookings.stage, 'cancelled'), gte(bookings.bookingDate, month), lte(bookings.bookingDate, today)));
   const [pre] = await db.select({ n: sql<number>`count(*)::int` }).from(bookings).where(eq(bookings.stage, 'pre_booking'));
   const [holds] = await db
     .select({ n: sql<number>`count(*)::int` })
@@ -60,10 +76,7 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
     followUps: { overdue: fu?.overdue ?? 0, dueToday: fu?.today ?? 0 },
     quotes: {
       awaitingApproval: awaiting?.n ?? 0,
-      sentOpen: open.length,
-      sentOpenValuePaise: open.reduce((s, r) => s + valueOf(r.id, 'smart'), 0),
-      won: won.length,
-      wonValuePaise: won.reduce((s, r) => s + valueOf(r.id, r.acceptedTier!), 0),
+      ...sent!,
     },
     /** Won leads as a share of leads closed (won + lost), in basis points; null before any closes. */
     conversionBps: closed === 0 ? null : Math.round((leadsByStage.won * 10000) / closed),
@@ -75,5 +88,6 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
 }
 
 export async function salesSummaryRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/sales/summary', { preHandler: officeOnly(app) }, async () => salesSummary(app.db));
+  app.get('/api/sales/summary', { preHandler: officeOnly(app) }, async () =>
+    app.db.transaction(tx => salesSummary(tx), { isolationLevel: 'repeatable read', accessMode: 'read only' }));
 }

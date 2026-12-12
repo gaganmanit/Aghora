@@ -278,12 +278,21 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
 
 /** Approved-unpaid (net) and eligible commission totals, for the sales summary. */
 export async function commissionTotals(db: DbOrTx) {
-  await syncCommissionPayments(db);
+  // Mirror the settlement rules in syncCommissionPayments without writing on a dashboard read.
+  const effectiveStatus = sql<string>`case
+    when ${commissions.status} = 'approved' and ${vouchers.status} = 'posted' then 'paid'
+    when ${commissions.status} in ('approved', 'paid') and ${vouchers.status} = 'cancelled' then 'approved'
+    else ${commissions.status} end`;
   const rows = await db
-    .select({ status: commissions.status, amount: sql<number>`sum(${commissions.amountPaise})::bigint`.mapWith(Number), net: sql<number>`sum(${commissions.netPaise})::bigint`.mapWith(Number) })
+    .select({
+      status: effectiveStatus,
+      amount: sql<number>`sum(${commissions.amountPaise})::bigint`.mapWith(Number),
+      net: sql<number>`sum(${commissions.netPaise})::bigint`.mapWith(Number),
+    })
     .from(commissions)
+    .leftJoin(vouchers, eq(vouchers.id, commissions.voucherId))
     .where(inArray(commissions.status, ['accrued', 'eligible', 'approved', 'paid']))
-    .groupBy(commissions.status);
+    .groupBy(effectiveStatus);
   const of = (s: string) => rows.find((r) => r.status === s);
   return {
     accruedPaise: of('accrued')?.amount ?? 0,
