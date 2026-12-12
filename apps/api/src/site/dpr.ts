@@ -53,12 +53,20 @@ const hindranceParams = z.object({ id: z.string().uuid() });
 const contextParams = z.object({ id: z.string().uuid(), date: dateSchema });
 const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
 const actionBody = z.object({ comment: z.string().max(500).optional() }).strict();
+const submitRevisionHeader = z.string()
+  .regex(/^"[^"]+"$/, 'Use a double-quoted report revision.')
+  .transform(value => value.slice(1, -1))
+  .pipe(z.string().datetime());
+
 const listQuery = z.object({
   projectId: z.string().uuid().optional(),
   status: z.enum(DOC_STATUSES).optional(),
   from: dateSchema.optional(),
   to: dateSchema.optional(),
 });
+
+// Versions must advance at the millisecond precision returned to browser editors.
+const nextDprRevision = () => sql`greatest(clock_timestamp(), ${dailyReports.updatedAt} + interval '1 millisecond')`;
 
 const reportExists = (date: string) => new DomainError('DPR_EXISTS', 409, `This site already has a daily report for ${date}`);
 
@@ -451,10 +459,15 @@ export async function updateDpr(tx: Tx, id: string, patch: DprPatch, user: AuthU
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} report cannot be edited`);
   if (locked.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the writer can edit a draft report');
+  assertProjectAccess(user, locked.projectId);
+  const { expectedUpdatedAt, ...changes } = patch;
+  if (!expectedUpdatedAt || Date.parse(expectedUpdatedAt) !== locked.updatedAt.getTime()) {
+    throw new DomainError('DPR_CHANGED', 409, 'This daily report changed since you opened it. Check the saved report before editing again.');
+  }
   const before = await getDpr(tx, id);
-  const merged = dprCreateSchema.parse({ ...asInput(before), ...patch });
+  const merged = dprCreateSchema.parse({ ...asInput(before), ...changes });
   const p = await prepareDpr(tx, merged, user);
-  await tx.update(dailyReports).set({ ...p.header, updatedAt: new Date() }).where(eq(dailyReports.id, id));
+  await tx.update(dailyReports).set({ ...p.header, updatedAt: nextDprRevision() }).where(eq(dailyReports.id, id));
   await writeChildren(tx, id, p);
   const after = await getDpr(tx, id);
   await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'update', entity: 'daily_reports', entityId: id, before: snapshot(before), after: snapshot(after) });
@@ -463,19 +476,20 @@ export async function updateDpr(tx: Tx, id: string, patch: DprPatch, user: AuthU
 
 /** Marks a blocker resolved (the office, or a supervisor on the site). */
 export async function resolveHindrance(tx: Tx, hindranceId: string, note: string | null, user: AuthUser, audit: AuditInfo = {}) {
-  const [h] = await tx
-    .select({ h: dprHindrances, projectId: dailyReports.projectId, status: dailyReports.status })
-    .from(dprHindrances)
-    .innerJoin(dailyReports, eq(dailyReports.id, dprHindrances.dprId))
-    .where(eq(dprHindrances.id, hindranceId))
-    .for('update');
+  // Draft editing locks the report before replacing its sections. Resolve in the same order.
+  const [reference] = await tx.select({ dprId: dprHindrances.dprId }).from(dprHindrances).where(eq(dprHindrances.id, hindranceId));
+  if (!reference) throw new DomainError('HINDRANCE_NOT_FOUND', 404, 'Blocker not found');
+  const [report] = await tx.select({ projectId: dailyReports.projectId, status: dailyReports.status }).from(dailyReports).where(eq(dailyReports.id, reference.dprId)).for('update');
+  if (!report) throw new DomainError('HINDRANCE_NOT_FOUND', 404, 'Blocker not found');
+  assertProjectAccess(user, report.projectId);
+  if (report.status === 'cancelled') throw new DomainError('INVALID_TRANSITION', 409, 'The report was discarded');
+  const [h] = await tx.select().from(dprHindrances).where(and(eq(dprHindrances.id, hindranceId), eq(dprHindrances.dprId, reference.dprId))).for('update');
   if (!h) throw new DomainError('HINDRANCE_NOT_FOUND', 404, 'Blocker not found');
-  assertProjectAccess(user, h.projectId);
-  if (h.status === 'cancelled') throw new DomainError('INVALID_TRANSITION', 409, 'The report was discarded');
-  if (h.h.status === 'resolved') throw new DomainError('INVALID_TRANSITION', 409, 'This blocker is already resolved');
+  if (h.status === 'resolved') throw new DomainError('INVALID_TRANSITION', 409, 'This blocker is already resolved');
   await tx.update(dprHindrances).set({ status: 'resolved', resolvedAt: new Date(), resolvedBy: user.id, resolutionNote: note }).where(eq(dprHindrances.id, hindranceId));
+  await tx.update(dailyReports).set({ updatedAt: nextDprRevision() }).where(eq(dailyReports.id, reference.dprId));
   await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'resolve', entity: 'dpr_hindrances', entityId: hindranceId, before: { status: 'open' }, after: { status: 'resolved', note } });
-  return h.h.dprId;
+  return reference.dprId;
 }
 
 /** Blockers still open on a site, oldest first (carried into the next report). */
@@ -509,6 +523,7 @@ const docColumns = {
 
 registerDocType<DprDoc>(DOC_TYPE, {
   table: dailyReports as never,
+  nextRevision: nextDprRevision,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(dailyReports).where(eq(dailyReports.id, id));
     return r ? { ...r, journalEntryId: null } : null;
@@ -608,7 +623,8 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /** What the form starts from for a site and day: the existing report, attendance, deliveries, issues, open blockers. */
-  app.get('/api/projects/:id/dpr-context/:date', { preHandler: app.authenticate }, async (req) => {
+  app.get('/api/projects/:id/dpr-context/:date', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const { id, date } = contextParams.parse(req.params);
     assertProjectAccess(req.user, id);
     const [existing] = await app.db
@@ -644,14 +660,17 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.get('/api/dpr/:id', { preHandler: app.authenticate }, async (req) => {
+  app.get('/api/dpr/:id', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
-    const def = getDocType(DOC_TYPE);
-    const doc = await def.load(app.db, id);
-    if (!doc) throw docNotFound();
-    assertCanRead(def, req.user, doc);
-    const d = await getDpr(app.db, id);
-    return req.user.role === 'supervisor' ? d : withPeople(app.db, d);
+    return app.db.transaction(async tx => {
+      const def = getDocType(DOC_TYPE);
+      const doc = await def.load(tx, id);
+      if (!doc) throw docNotFound();
+      assertCanRead(def, req.user, doc);
+      const d = await getDpr(tx, id);
+      return req.user.role === 'supervisor' ? d : withPeople(tx, d);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   app.post('/api/dpr', { preHandler: writers }, async (req, reply) => {
@@ -674,20 +693,33 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
     const { note } = hindranceResolveSchema.parse(req.body ?? {});
     if (req.user.role === 'accountant') throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
     const { audit } = actorAndAudit(req);
-    const dprId = await app.db.transaction((tx) => resolveHindrance(tx, id, note ?? null, req.user, audit));
-    const d = await getDpr(app.db, dprId);
-    return req.user.role === 'supervisor' ? d : withPeople(app.db, d);
+    return app.db.transaction(async tx => {
+      const dprId = await resolveHindrance(tx, id, note ?? null, req.user, audit);
+      const d = await getDpr(tx, dprId);
+      return req.user.role === 'supervisor' ? d : withPeople(tx, d);
+    });
   });
 
   app.post('/api/dpr/:id/:action', { preHandler: app.authenticate }, async (req) => {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
+    const expectedRevision = action === 'submit' && req.headers['if-match'] !== undefined
+      ? submitRevisionHeader.parse(req.headers['if-match']) : undefined;
     const { actor, audit } = actorAndAudit(req);
     const def = getDocType(DOC_TYPE);
     const doc = await def.load(app.db, id);
     if (!doc) throw docNotFound();
     assertCanRead(def, req.user, doc);
     return app.db.transaction(async (tx) => {
+      if (expectedRevision !== undefined) {
+        const [locked] = await tx.select().from(dailyReports).where(eq(dailyReports.id, id)).for('update');
+        if (!locked) throw docNotFound();
+        assertCanRead(def, req.user, locked);
+        // Other states and writers retain the workflow's existing authoritative refusal.
+        if (locked.status === 'draft' && locked.createdBy === actor.id && Date.parse(expectedRevision) !== locked.updatedAt.getTime()) {
+          throw new DomainError('DPR_CHANGED', 409, 'This daily report changed before submission. Check the saved report before submitting again.');
+        }
+      }
       await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
       const d = await getDpr(tx, id);
       return req.user.role === 'supervisor' ? d : withPeople(tx, d);

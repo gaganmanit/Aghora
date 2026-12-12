@@ -1,8 +1,8 @@
 import { can, HINDRANCE_LABEL } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Boxes, CircleAlert, CircleCheck, ClipboardList, HardHat, Pencil, Scale, Truck, Wrench } from 'lucide-react';
-import { useId, useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useId, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, FileCapture } from '../../components/Attachments';
 import { CommentDialog } from '../../components/CommentDialog';
@@ -22,21 +22,49 @@ const dprStatusOf = (s: string) => (s === 'posted' ? 'reviewed' : s);
 
 /** One daily report: people, work, material and the contractor alignment, blockers (resolvable), photos, review and history. */
 export function DprDetailPage({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const [denial, setDenial] = useState<{ id: string; error: ApiError } | null>(null);
+  const deniedError = denial?.id === id ? denial.error : null;
   const q = useQuery({
     queryKey: dprKey(id),
-    queryFn: () => api<DprDetail>(`/api/dpr/${id}`),
+    enabled: !deniedError,
+    queryFn: async () => {
+      const report = await api<DprDetail>(`/api/dpr/${id}`);
+      if (report.id !== id) throw new ApiError(502, 'DPR_ID_MISMATCH', 'The requested report could not be confirmed.');
+      return report;
+    },
   });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={DPR_PATH} backLabel="Daily reports" />;
-  if (!q.data || !me) return <DocPageSkeleton />;
-  return <DprView d={q.data} />;
+  const sameReport = q.data?.id === id ? q.data : undefined;
+  const hardDenial = q.error instanceof ApiError && [401, 403, 404].includes(q.error.status) ? q.error : null;
+  useEffect(() => {
+    if (!hardDenial) return;
+    // A later transient error must not revive data denied by the server.
+    setDenial({ id, error: hardDenial });
+    qc.removeQueries({ queryKey: dprKey(id), exact: true });
+  }, [id, hardDenial, qc]);
+  if (deniedError) return <DocLoadError error={deniedError} backTo={DPR_PATH} backLabel="Daily reports" />;
+  if (q.error && (!sameReport || hardDenial)) return <DocLoadError error={q.error} backTo={DPR_PATH} backLabel="Daily reports" />;
+  if (q.data && !sameReport) return <DocLoadError error={new ApiError(502, 'DPR_ID_MISMATCH', 'The requested report could not be confirmed.')} backTo={DPR_PATH} backLabel="Daily reports" />;
+  if (!sameReport || !me) return <DocPageSkeleton />;
+  return (
+    <div>
+      {q.error && (
+        <Callout tone="warning" role="alert" title="Could not refresh this report" className="mb-5" action={<Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch({ cancelRefetch: false })}>Retry report check</Button>}>
+          The last loaded report remains open. Retry checks the saved report without saving your entries.
+        </Callout>
+      )}
+      <DprView key={id} d={sameReport} />
+    </div>
+  );
 }
 
 function DprView({ d }: { d: DprDetail }) {
   const me = useMe().data!;
   const qc = useQueryClient();
   const fileInputId = useId();
-  const [editing, setEditing] = useState(false);
+  // Pin the edit session to the version it opened; a refresh must not silently rebase local work.
+  const [editing, setEditing] = useState<DprDetail | null>(null);
   const [resolving, setResolving] = useState<DprHindrance | null>(null);
   const isDraft = d.status === 'draft';
   const mine = d.createdBy === me.id;
@@ -46,6 +74,12 @@ function DprView({ d }: { d: DprDetail }) {
   const workflow = useWorkflowActions({
     docType: 'dpr',
     doc: d,
+    submitRevision: d.updatedAt,
+    onError: error => {
+      if (error instanceof ApiError && error.code === 'DPR_CHANGED') {
+        void qc.invalidateQueries({ queryKey: dprKey(d.id), exact: true });
+      }
+    },
     attachmentInputId: fileInputId,
     // A reviewed report stays on record; the server refuses to cancel it.
     only: ['submit', 'verify', 'approve', 'reject', 'discard'],
@@ -80,8 +114,13 @@ function DprView({ d }: { d: DprDetail }) {
   if (editing) {
     return (
       <div className="mx-auto max-w-3xl">
-        <PageHeader eyebrow={<BackLink to={DPR_PATH}>Daily reports</BackLink>} title={`Edit report: ${d.projectCode}, ${formatDate(d.reportDate)}`} />
-        <DprForm dpr={d} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
+        <PageHeader eyebrow={<BackLink to={DPR_PATH}>Daily reports</BackLink>} title={`Edit report: ${editing.projectCode}, ${formatDate(editing.reportDate)}`} />
+        {(d.updatedAt !== editing.updatedAt || d.status !== editing.status || d.docNo !== editing.docNo) && (
+          <Callout tone="warning" role="alert" title="The saved report has changed" className="mb-5">
+            Your entries and photos remain in the editor, based on the version you opened. Check the saved report before continuing.
+          </Callout>
+        )}
+        <DprForm dpr={editing} onSaved={() => setEditing(null)} onCancel={() => setEditing(null)} />
       </div>
     );
   }
@@ -166,7 +205,7 @@ function DprView({ d }: { d: DprDetail }) {
         actions={
           <>
             {isDraft && mine && (
-              <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
+              <Button variant="secondary" icon={Pencil} onClick={() => setEditing(d)}>
                 Edit draft
               </Button>
             )}

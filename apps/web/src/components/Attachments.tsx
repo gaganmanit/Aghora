@@ -95,10 +95,11 @@ export function AttachmentList({ files, empty = 'No files attached.' }: { files:
 }
 
 /** POST /api/files: the docType and docId fields go before the file, so the server checks them first. */
-export function uploadAttachment(docType: DocType, docId: string, file: File): Promise<Attachment> {
+export function uploadAttachment(docType: DocType, docId: string, file: File, requestId?: string): Promise<Attachment> {
   const form = new FormData();
   form.append('docType', docType);
   form.append('docId', docId);
+  if (requestId) form.append('requestId', requestId);
   form.append('file', file);
   return api<Attachment>('/api/files', { method: 'POST', body: form });
 }

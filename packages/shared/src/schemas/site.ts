@@ -140,11 +140,11 @@ const dprFields = {
 export const dprCreateSchema = z.object(dprFields).strict();
 export type DprCreate = z.infer<typeof dprCreateSchema>;
 export const dprPatchSchema = z
-  .object(dprFields)
+  .object({ ...dprFields, expectedUpdatedAt: z.string().datetime().optional() })
   .omit({ projectId: true, reportDate: true })
   .partial()
   .strict()
-  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+  .refine((p) => Object.keys(p).some((key) => key !== "expectedUpdatedAt"), "Nothing to update");
 export type DprPatch = z.infer<typeof dprPatchSchema>;
 
 export const hindranceResolveSchema = z.object({ note: text(300).nullish() }).strict();

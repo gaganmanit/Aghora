@@ -2,13 +2,16 @@ import { HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type Hin
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Boxes, ClipboardList, HardHat, Minus, Plus, Send, Trash2, TriangleAlert, Truck } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { api, apiBlob, ApiError } from '../../api';
+import { useMe } from '../../auth';
+import { identicalPhoto, initialResolutions, reportBody, resolutionState, sameReport, type DprBody } from './dprRecovery';
 import { AttachmentList, uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { PhotoPicker } from '../../components/PhotoPicker';
+import { PhotoPicker, usePreviews } from '../../components/PhotoPicker';
 import { Button, Callout, Card, cn, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
+import type { Project } from '../masters/types';
 import { todayIst } from '../../workflow';
 import { useContractors, useNorms } from '../contracts/parts';
 import { fmtQty, qtyUnit } from '../contracts/parts';
@@ -24,6 +27,7 @@ interface Crew {
   contractorId: string;
   trade: string;
   headcount: number;
+  note: string | null;
 }
 interface Work {
   key: number;
@@ -41,6 +45,7 @@ interface Mat {
   itemId: string;
   qty: string;
   contractorId: string;
+  note: string | null;
 }
 interface Block {
   key: number;
@@ -58,62 +63,52 @@ interface Block {
  * material issues split by contractor, machinery, blockers and site photos. Saved as a draft
  * any time; submitted for the manager's review.
  */
-export function DprForm({ dpr, projectId: initialProject, onSaved, onCancel }: { dpr?: DprDetail; projectId?: string; onSaved: (d: DprDetail) => void; onCancel?: () => void }) {
+export function DprForm({ dpr: observedDpr, projectId: initialProject, onSaved, onCancel }: { dpr?: DprDetail; projectId?: string; onSaved: (d: DprDetail) => void; onCancel?: () => void }) {
+  const [dpr] = useState(observedDpr);
   const projects = useProjects();
-  const rows = (projects.data ?? []).filter((p) => p.status === 'active');
+  const me = useMe();
+  const rows = (projects.data ?? []).filter(p => p.status === 'active');
   const [chosen, setChosen] = useState(dpr?.projectId ?? initialProject ?? '');
-  const projectId = dpr?.projectId ?? (rows.some((p) => p.id === chosen) ? chosen : (rows[0]?.id ?? ''));
+  const projectId = dpr?.projectId ?? (chosen || rows[0]?.id || '');
   const [date, setDate] = useState(dpr?.reportDate ?? todayIst());
+  const [locked, setLocked] = useState(false);
+  const [opened, setOpened] = useState<{ key: string; context: DprContext; project?: Project } | null>(null);
+  const key = `${projectId}-${date}`;
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
-  const ctx = useQuery({
-    queryKey: dprContextKey(projectId, date),
-    queryFn: () => api<DprContext>(`/api/projects/${projectId}/dpr-context/${date}`),
-    enabled: !!projectId && validDate,
-  });
-
-  if (projects.error) return <ErrorBanner error={projects.error} />;
-  if (!projects.data) return <LoadingState />;
-  return (
-    <div className="space-y-5">
-      {!dpr && (
-        <Card title="Site and day">
-          <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
-            <Field label="Site">
-              <Select className="min-h-11 md:text-[15px]" value={projectId} onChange={(e) => setChosen(e.target.value)}>
-                {rows.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {projectLabel(p)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Date">
-              <Input type="date" inputSize="lg" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
-            </Field>
-          </div>
-        </Card>
-      )}
-      <ErrorBanner error={ctx.error} />
-      {!dpr && ctx.data?.existing && (
-        <Callout
-          tone="info"
-          title="This day already has a report"
-          action={
-            <Link to="/dpr/$id" params={{ id: ctx.data.existing.id }} className="text-sm font-semibold text-blue-700 hover:underline">
-              Open it
-            </Link>
-          }
-        >
-          <p>One report per site and day. Open it to add to it.</p>
-        </Callout>
-      )}
-      {projectId && validDate && !ctx.data && !ctx.error && <LoadingState />}
-      {ctx.data && (dpr || !ctx.data.existing) && <Report key={`${projectId}-${date}`} dpr={dpr} projectId={projectId} date={date} ctx={ctx.data} onSaved={onSaved} onCancel={onCancel} />}
-    </div>
-  );
+  const ctx = useQuery({ queryKey: dprContextKey(projectId, date), queryFn: () => api<DprContext>(`/api/projects/${projectId}/dpr-context/${date}`), enabled: !!projectId && validDate });
+  const validContext = ctx.data?.projectId === projectId && ctx.data.date === date ? ctx.data : undefined;
+  useEffect(() => { if (!chosen && projectId) setChosen(projectId); }, [chosen, projectId]);
+  useEffect(() => {
+    if (opened?.key !== key && validContext && (dpr || !validContext.existing)) setOpened({ key, context: validContext, project: projects.data?.find(p => p.id === projectId) });
+  }, [opened?.key, key, validContext, dpr, projects.data, projectId]);
+  const current = opened?.key === key ? opened : null;
+  const available = !!projects.data?.some(p => p.id === projectId && p.status === 'active');
+  const choices = current?.project && !rows.some(p => p.id === projectId) ? [...rows, current.project] : rows;
+  if (!current && projects.error) return <ErrorBanner error={projects.error} />;
+  if (!projects.data || !me.data) return <LoadingState />;
+  return <div className="space-y-5">
+    {!dpr && <Card title="Site and day"><div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+      <Field label="Site"><Select value={projectId} disabled={locked} className="min-h-11 md:text-[15px]" onChange={e => { if (!locked) setChosen(e.target.value); }}>
+        {choices.map(p => <option key={p.id} value={p.id}>{projectLabel(p)}{p.status !== 'active' || !available && p.id === projectId ? ' (not available)' : ''}</option>)}
+      </Select></Field>
+      <Field label="Date"><Input type="date" inputSize="lg" value={date} disabled={locked} max={todayIst()} onChange={e => { if (!locked) setDate(e.target.value); }} /></Field>
+    </div></Card>}
+    {!current && <ErrorBanner error={ctx.error} />}
+    {!current && !dpr && validContext?.existing && <Callout tone="info" title="This day already has a report"
+      action={<Link to="/dpr/$id" params={{ id: validContext.existing.id }} className="font-semibold text-blue-700 underline">Open it</Link>}>
+      One report per site and day. Open it to add to it.
+    </Callout>}
+    {!current && projectId && validDate && !ctx.error && !validContext?.existing && <LoadingState />}
+    {current && <Report key={key} dpr={dpr} observedDpr={observedDpr} projectId={projectId} date={date} ownerId={me.data.id}
+      ctx={validContext ?? current.context} contextError={ctx.error || (!validContext && !ctx.isPending ? new Error('Site and day could not be confirmed.') : null)}
+      projectError={projects.error} projectAvailable={available} onLock={setLocked} onSaved={onSaved} onCancel={onCancel} />}
+  </div>;
 }
 
-function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDetail; projectId: string; date: string; ctx: DprContext; onSaved: (d: DprDetail) => void; onCancel?: () => void }) {
+function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectError, projectAvailable, ownerId, onLock, onSaved, onCancel }: {
+  dpr?: DprDetail; observedDpr?: DprDetail; projectId: string; date: string; ctx: DprContext; contextError: unknown; projectError: unknown; projectAvailable: boolean;
+  ownerId: string; onLock: (locked: boolean) => void; onSaved: (d: DprDetail) => void; onCancel?: () => void;
+}) {
   const qc = useQueryClient();
   const contractors = (useContractors().data ?? []).filter((c) => c.active && c.model);
   const norms = (useNorms().data ?? []).filter((n) => n.active);
@@ -127,6 +122,7 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
         contractorId: m.contractorId ?? '',
         trade: m.trade,
         headcount: m.headcount,
+        note: m.note ?? null,
       })),
   );
   const [work, setWork] = useState<Work[]>(() =>
@@ -150,6 +146,7 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
       itemId: m.itemId,
       qty: m.qty,
       contractorId: m.contractorId ?? '',
+      note: m.note ?? null,
     })),
   );
   const [blocks, setBlocks] = useState<Block[]>(() =>
@@ -164,7 +161,25 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
   const [machinery, setMachinery] = useState(dpr?.machinery ?? '');
   const [notes, setNotes] = useState(dpr?.notes ?? '');
   const [photos, setPhotos] = useState<File[]>([]);
-  const [draft, setDraft] = useState<{ id: string; uploaded: number } | null>(dpr ? { id: dpr.id, uploaded: 0 } : null);
+  type Saved = { id: string; uploaded: number; revision: string | null; ids: string[]; expected: DprBody; resolutions: ReturnType<typeof resolutionState> };
+  const [draft, setDraft] = useState<Saved | null>(() => dpr ? { id: dpr.id, uploaded: 0, revision: dpr.updatedAt, ids: dpr.attachments.map(file => file.id), expected: reportBody(dpr), resolutions: resolutionState(dpr) } : null);
+  const savedRef = useRef(draft);
+  const putSaved = (next: Saved) => { savedRef.current = next; setDraft(next); };
+  const [reason, setReason] = useState<'needed' | 'ready' | 'photos' | 'changed' | 'blocked' | null>(null);
+  const [review, setReview] = useState<{ report: DprDetail; saved: Saved } | null>(null);
+  const [unsavedReady, setUnsavedReady] = useState(false);
+  const [candidateId, setCandidateId] = useState<string | null>(null);
+  const stage = useRef<'create' | 'patch' | 'upload' | 'submit' | 'read'>('create');
+  const pendingFile = useRef<File | null>(null);
+  // Keep the key for the lifetime of this selection, including a retry while the original upload is still in flight.
+  const uploadKeys = useRef(new WeakMap<File, string>());
+  const busy = useRef(false), mounted = useRef(true);
+  const [openingOwner] = useState(ownerId);
+  const remote = useQuery({ queryKey: dprKey(draft?.id ?? ''), queryFn: () => api<DprDetail>(`/api/dpr/${draft!.id}`), enabled: false });
+  const latest = useRef({ ctx, contextError, projectError, projectAvailable, ownerId, observedDpr });
+  latest.current = { ctx, contextError, projectError, projectAvailable, ownerId, observedDpr };
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const previews = usePreviews(photos);
   const [tried, setTried] = useState(false);
 
   const woItem = new Map(ctx.woItems.map((i) => [i.id, i]));
@@ -213,13 +228,14 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
   const hasPhoto = photos.length > 0 || (dpr?.attachments.length ?? 0) > 0;
   const empty = work.length === 0 && blocks.length === 0;
 
-  const body = () => ({
+  const body = (): DprBody => ({
     weather,
     weatherNote: weatherNote.trim() || null,
     manpower: crews.map((c) => ({
       contractorId: c.contractorId,
       trade: c.trade.trim(),
       headcount: c.headcount,
+      note: c.note,
     })),
     machinery: machinery.trim() || null,
     work: work.map((w) => ({
@@ -236,6 +252,7 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
       itemId: m.itemId,
       qty: m.qty.trim(),
       contractorId: m.contractorId || null,
+      note: m.note,
     })),
     hindrances: blocks.map((b) => ({
       category: b.category,
@@ -245,49 +262,145 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
     notes: notes.trim() || null,
   });
 
-  const save = useMutation({
-    mutationFn: async (submit: boolean) => {
-      let id = draft?.id;
-      let uploaded = draft?.uploaded ?? 0;
-      if (id)
-        await api<DprDetail>(`/api/dpr/${id}`, {
-          method: 'PATCH',
-          body: body(),
-        });
-      else
-        id = (
-          await api<DprDetail>('/api/dpr', {
-            method: 'POST',
-            body: { projectId, reportDate: date, ...body() },
-          })
-        ).id;
-      setDraft({ id, uploaded });
-      for (const f of photos.slice(uploaded)) {
-        await uploadAttachment('dpr', id, f);
-        uploaded += 1;
-        setDraft({ id, uploaded });
+  const [initialBody] = useState(() => JSON.stringify(body()));
+  const dirty = JSON.stringify(body()) !== initialBody || photos.length > 0 || !!draft;
+  useEffect(() => { onLock(dirty || busy.current); return () => onLock(false); }, [dirty, onLock]);
+  const accessProblem = () => {
+    const v = latest.current, known = savedRef.current;
+    if (v.ownerId !== openingOwner || !v.projectAvailable || v.projectError || v.contextError || v.ctx.projectId !== projectId || v.ctx.date !== date) return true;
+    if (v.observedDpr && known && (v.observedDpr.id !== known.id || v.observedDpr.projectId !== projectId || v.observedDpr.reportDate !== date || v.observedDpr.status !== 'draft')) return true;
+    if (v.ctx.existing && (!known || v.ctx.existing.id !== known.id || v.ctx.existing.status !== 'draft')) return true;
+    if (known) {
+      const state = qc.getQueryState<DprDetail>(dprKey(known.id));
+      const data = state?.data;
+      if (state?.error || data && (data.id !== known.id || data.projectId !== projectId || data.reportDate !== date || data.status !== 'draft' || data.updatedAt !== known.revision)) return true;
+    }
+    return false;
+  };
+  const blocked = accessProblem();
+  const ensureWritable = () => { if (!mounted.current || accessProblem()) throw new ApiError(409, 'REPORT_REVIEW_REQUIRED', 'Check the saved report and site before continuing.'); };
+  const check = useMutation({
+    networkMode: 'always',
+    mutationFn: async () => {
+      const known = savedRef.current;
+      const cacheBefore = known ? qc.getQueryData<DprDetail>(dprKey(known.id))?.updatedAt : undefined;
+      const [permitted, freshContext, fresh] = await Promise.all([
+        api<Project[]>('/api/projects'), api<DprContext>(`/api/projects/${projectId}/dpr-context/${date}`),
+        known ? api<DprDetail>(`/api/dpr/${known.id}`) : Promise.resolve(null),
+      ]);
+      if (freshContext.projectId !== projectId || freshContext.date !== date) throw new Error('Site and day could not be confirmed.');
+      if (!known || !fresh) {
+        const allowed = permitted.some(p => p.id === projectId && p.status === 'active') && ownerId === openingOwner;
+        const unsaved = allowed && freshContext.existing === null;
+        return { permitted, freshContext, fresh: null, next: null, outcome: unsaved ? 'ready' as const : 'blocked' as const, unsaved, candidateId: allowed ? freshContext.existing?.id ?? null : null };
       }
-      const saved = submit
-        ? await api<DprDetail>(`/api/dpr/${id}/submit`, {
-            method: 'POST',
-            body: {},
-          })
-        : await api<DprDetail>(`/api/dpr/${id}`);
+      if (fresh.id !== known.id || fresh.projectId !== projectId || fresh.reportDate !== date || fresh.createdBy !== openingOwner || typeof fresh.updatedAt !== 'string') throw new Error('Saved report identity could not be confirmed.');
+      let outcome: 'ready' | 'blocked' | 'changed' | 'photos' = 'ready';
+      let next = { ...known, revision: fresh.updatedAt };
+      if (!permitted.some(p => p.id === projectId && p.status === 'active') || !freshContext.existing || freshContext.existing.id !== known.id || freshContext.existing.status !== 'draft' || ownerId !== openingOwner) outcome = 'blocked';
+      else if (fresh.status !== 'draft' || !sameReport(fresh, known.expected) || JSON.stringify(resolutionState(fresh)) !== JSON.stringify(known.resolutions)) outcome = 'changed';
+      else {
+        const ids = new Set(fresh.attachments.map(file => file.id));
+        const unknown = fresh.attachments.filter(file => !known.ids.includes(file.id));
+        if (known.ids.some(id => !ids.has(id))) outcome = 'photos';
+        else if (unknown.length) {
+          if (unknown.length !== 1 || stage.current !== 'upload' || !pendingFile.current || unknown[0]!.uploadedBy !== openingOwner) outcome = 'photos';
+          else {
+            try {
+              const blob = await apiBlob(`/api/files/${unknown[0]!.id}`);
+              if (await identicalPhoto(pendingFile.current, blob)) next = { ...next, uploaded: known.uploaded + 1, ids: [...known.ids, unknown[0]!.id] };
+              else outcome = 'photos';
+            } catch { outcome = 'photos'; }
+          }
+        }
+      }
+      const cacheAfter = qc.getQueryData<DprDetail>(dprKey(known.id))?.updatedAt;
+      if (cacheAfter !== cacheBefore && cacheAfter !== fresh.updatedAt) outcome = 'changed';
+      return { permitted, freshContext, fresh, next, outcome, unsaved: false, candidateId: known.id };
+    },
+    onMutate: () => { setReason('needed'); setReview(null); setUnsavedReady(false); setCandidateId(null); },
+    onSuccess: result => {
+      if (!mounted.current) return;
+      setUnsavedReady(result.unsaved); setCandidateId(result.candidateId);
+      qc.setQueryData(['projects'], result.permitted); qc.setQueryData(dprContextKey(projectId, date), result.freshContext);
+      if (result.fresh && result.next) {
+        const cached = qc.getQueryData<DprDetail>(dprKey(result.fresh.id));
+        if (!cached || cached.updatedAt === savedRef.current?.revision || cached.updatedAt === result.fresh.updatedAt) qc.setQueryData(dprKey(result.fresh.id), result.fresh);
+        setReview({ report: result.fresh, saved: result.next });
+      }
+      setReason(result.outcome);
+    },
+    onSettled: () => { busy.current = false; },
+  });
+  const save = useMutation({
+    networkMode: 'always',
+    mutationFn: async (submit: boolean) => {
+      ensureWritable();
+      const input = body();
+      let known = savedRef.current;
+      if (known) {
+        if (!known.revision) throw new ApiError(409, 'REPORT_REVIEW_REQUIRED', 'Check the saved report before saving again.');
+        stage.current = 'patch';
+        const response = await api<DprDetail>(`/api/dpr/${known.id}`, { method: 'PATCH', body: { ...input, expectedUpdatedAt: known.revision } });
+        if (response.id !== known.id || !response.updatedAt) throw new Error('The updated report could not be confirmed.');
+        known = { ...known, expected: Array.isArray(response.work) ? reportBody(response) : input, resolutions: Array.isArray(response.hindrances) ? resolutionState(response) : known.resolutions, revision: response.updatedAt };
+        putSaved(known); qc.setQueryData(dprKey(known.id), response);
+        if (Array.isArray(response.attachments)) {
+          const ids = response.attachments.map(file => file.id);
+          if (ids.length !== known.ids.length || ids.some(id => !known!.ids.includes(id))) {
+            // An interrupted upload can commit after the status check. Reconcile it before sending any file again.
+            if (pendingFile.current) stage.current = 'upload';
+            throw new ApiError(409, 'PHOTO_REVIEW_REQUIRED', 'Check the saved photos before continuing.');
+          }
+        }
+      } else {
+        stage.current = 'create';
+        const response = await api<DprDetail>('/api/dpr', { method: 'POST', body: { projectId, reportDate: date, ...input } });
+        known = { id: response.id, uploaded: 0, revision: response.updatedAt ?? null, ids: (response.attachments ?? []).map(file => file.id), expected: Array.isArray(response.work) ? reportBody(response) : input, resolutions: Array.isArray(response.hindrances) ? resolutionState(response) : initialResolutions(input) };
+        putSaved(known);
+        if (response.projectId === projectId && response.reportDate === date) qc.setQueryData(dprKey(known.id), response);
+      }
+      for (const file of photos.slice(known.uploaded)) {
+        ensureWritable(); stage.current = 'upload'; pendingFile.current = file;
+        const requestId = uploadKeys.current.get(file) ?? crypto.randomUUID();
+        uploadKeys.current.set(file, requestId);
+        const accepted = await uploadAttachment('dpr', known.id, file, requestId);
+        known = { ...known, uploaded: known.uploaded + 1, ids: [...known.ids, accepted.id] };
+        putSaved(known); pendingFile.current = null;
+      }
+      ensureWritable(); stage.current = submit ? 'submit' : 'read';
+      const saved = submit ? await api<DprDetail>(`/api/dpr/${known.id}/submit`, { method: 'POST', headers: known.revision ? { 'if-match': JSON.stringify(known.revision) } : undefined, body: {} }) : await api<DprDetail>(`/api/dpr/${known.id}`);
+      if (saved.id !== known.id) throw new Error('Saved report identity could not be confirmed.');
+      if (!submit && known.revision && (saved.status !== 'draft' || saved.updatedAt !== known.revision || !sameReport(saved, known.expected) || JSON.stringify(resolutionState(saved)) !== JSON.stringify(known.resolutions))) {
+        throw new ApiError(409, 'DPR_CHANGED', 'The saved report changed. Review it before continuing.');
+      }
+      if (saved.updatedAt) putSaved({ ...known, revision: saved.updatedAt });
       return { saved, submit };
+    },
+    onError: error => {
+      if (!mounted.current) return;
+      if (stage.current === 'upload' && error instanceof ApiError && [413, 415, 422].includes(error.status)) pendingFile.current = null;
+      const validation = error instanceof ApiError && error.status === 422 && ['create', 'patch'].includes(stage.current);
+      setReason(validation ? null : error instanceof ApiError && error.code === 'DPR_CHANGED' ? 'changed' : 'needed'); setReview(null); setUnsavedReady(false);
     },
     onSuccess: async ({ saved, submit }) => {
       qc.setQueryData(dprKey(saved.id), saved);
       await Promise.all([qc.invalidateQueries({ queryKey: DPR_LISTS_KEY }), qc.invalidateQueries({ queryKey: DPR_SUMMARY_KEY }), qc.invalidateQueries({ queryKey: ['dpr-context'] })]);
       toast.success(submit ? `Report ${saved.docNo ?? ''} sent for review` : 'Draft saved');
-      onSaved(saved);
+      if (mounted.current) onSaved(saved);
     },
+    onSettled: () => { busy.current = false; },
   });
   const go = (submit: boolean) => {
     setTried(true);
-    if (invalid) return;
-    if (submit && (empty || !hasPhoto)) return;
-    save.mutate(submit);
+    if (busy.current || reason || blocked || invalid || submit && (empty || !hasPhoto)) return;
+    busy.current = true; save.mutate(submit);
   };
+  const notice = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!reason && !blocked) return;
+    notice.current?.focus({ preventScroll: true }); notice.current?.scrollIntoView?.({ block: 'start' });
+  }, [reason, blocked, check.status]);
 
   const setW = (key: number, p: Partial<Work>) => setWork((ws) => ws.map((w) => (w.key === key ? { ...w, ...p } : w)));
   const pickWoItem = (key: number, id: string) => {
@@ -308,6 +421,16 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
     );
   };
 
+  const canContinue = reason === 'ready' && !projectError && !contextError && projectAvailable && ownerId === openingOwner && (
+    unsavedReady && !savedRef.current && !ctx.existing ||
+    !!review && !remote.error && ctx.existing?.id === review.saved.id && ctx.existing.status === 'draft' && remote.data?.updatedAt === review.saved.revision && remote.data.status === 'draft'
+  );
+  const recoveryTitle = check.isError ? 'Could not check this report'
+    : canContinue ? (unsavedReady ? 'No saved report for this day' : 'Draft checked')
+    : reason === 'photos' ? 'Photo upload needs review'
+    : reason === 'changed' ? 'Saved report changed'
+    : blocked || reason === 'blocked' ? 'Check the report and site'
+    : 'Report save not confirmed';
   return (
     <form
       noValidate
@@ -317,6 +440,26 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
         go(true);
       }}
     >
+      {(reason || blocked) && <section ref={notice} tabIndex={-1} aria-label="Daily report recovery" className="scroll-mt-20 space-y-3 outline-none">
+        <Callout tone={canContinue ? 'info' : 'warning'} role="alert" title={recoveryTitle}
+          action={<div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={check.isPending} disabled={save.isPending} onClick={() => { if (!busy.current) { busy.current = true; check.mutate(); } }}>Check saved report</Button>
+            {canContinue && <Button onClick={() => {
+              if (busy.current) return;
+              if (unsavedReady && !savedRef.current && !ctx.existing) { if (accessProblem()) return; }
+              else if (review) { if (review.saved.uploaded > (savedRef.current?.uploaded ?? 0)) pendingFile.current = null; putSaved(review.saved); }
+              else return;
+              setReason(null); setReview(null); setUnsavedReady(false); save.reset(); check.reset();
+            }}>{unsavedReady ? 'Continue editing' : 'Continue saved report'}</Button>}
+            {(review?.report.id || draft?.id || candidateId) && <a href={`/dpr/${review?.report.id ?? draft?.id ?? candidateId}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center font-semibold text-blue-700 underline">Open saved report</a>}
+          </div>}>
+          {canContinue
+            ? 'Continue to review your entries and photos. Choose Save draft or Submit when ready.'
+            : 'Your entries and photos stay in this open form. Check the saved report before trying again.'}
+        </Callout>
+        {photos.length > 0 && <div className="flex flex-wrap gap-3 text-sm">{previews.map((url, index) => <a key={url} href={url} download={photos[index]?.name} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">Save photo {index + 1}</a>)}</div>}
+      </section>}
+      <fieldset disabled={save.isPending || check.isPending} className="space-y-5">
       <Card title="Weather">
         <div role="radiogroup" aria-label="Weather" className="grid grid-cols-4 gap-2 sm:grid-cols-7">
           {WEATHER.map((w) => {
@@ -415,6 +558,7 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
                 contractorId: cs[cs.length - 1]?.contractorId ?? '',
                 trade: '',
                 headcount: 1,
+                note: null,
               },
             ])
           }
@@ -601,6 +745,7 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
                   itemId: left?.itemId ?? '',
                   qty: left ? String(Number(rest.toFixed(3))) : '',
                   contractorId: '',
+                  note: null,
                 },
               ]);
             }}
@@ -718,7 +863,7 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
             <AttachmentList files={dpr.attachments} />
           </div>
         )}
-        <PhotoPicker photos={photos} onChange={setPhotos} uploaded={draft?.uploaded ?? 0} invalid={tried && !hasPhoto} />
+        <fieldset disabled={!!reason || blocked || !!pendingFile.current}><PhotoPicker photos={photos} onChange={setPhotos} uploaded={draft?.uploaded ?? 0} invalid={tried && !hasPhoto} /></fieldset>
         {tried && !hasPhoto && (
           <p role="alert" className="mt-2 flex items-center gap-1.5 text-label font-medium text-red-700">
             <TriangleAlert className="size-4" aria-hidden="true" /> Take a photo before submitting (a draft can be saved without one).
@@ -730,7 +875,8 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
         <Textarea rows={2} aria-label="Notes" maxLength={2000} value={notes} placeholder="Anything else the office should know" onChange={(e) => setNotes(e.target.value)} />
       </Card>
 
-      <ErrorBanner error={save.error} />
+      </fieldset>
+      {!reason && !blocked && <ErrorBanner error={save.error} />}
       <StickyBar>
         <div className="flex items-center gap-2 sm:gap-3">
           <p className="mr-auto hidden text-sm whitespace-nowrap text-slate-500 sm:block">
@@ -743,10 +889,10 @@ function Report({ dpr, projectId, date, ctx, onSaved, onCancel }: { dpr?: DprDet
             </Button>
           )}
           <span className="flex-1 sm:hidden" />
-          <Button variant="secondary" disabled={save.isPending} loading={save.isPending && save.variables === false} onClick={() => go(false)}>
+          <Button variant="secondary" disabled={save.isPending || check.isPending || !!reason || blocked} loading={save.isPending && save.variables === false} onClick={() => go(false)}>
             Save draft
           </Button>
-          <Button type="submit" icon={Send} disabled={save.isPending} loading={save.isPending && save.variables === true}>
+          <Button type="submit" icon={Send} disabled={save.isPending || check.isPending || !!reason || blocked} loading={save.isPending && save.variables === true}>
             Submit
           </Button>
         </div>

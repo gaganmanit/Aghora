@@ -115,9 +115,17 @@ test('verified phone measurements become retained RA bills with previous quantit
     const ledger = (code: string) => '/api/reports/ledger?' + new URLSearchParams({ accountId: account(code).id, ...(code === '2140' ? { partyId: contractor.id } : { projectId: project.id }), from: today, to: today });
     const retainedLedger = '/api/reports/ledger?' + new URLSearchParams({ accountId: retainedAccount.id, projectId: project.id, partyId: contractor.id, from: today, to: today });
     expect((await call(api, retainedLedger)).rows).toHaveLength(0);
-    await accountant.getByRole('button', { name: 'Submit', exact: true }).click();
+    // A different session may still read a draft until the prior transition commits.
+    const transition = async (actor: Page, label: string, action: string, status: string) => {
+      const response = actor.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/ra-bills/' + bill.id + '/' + action));
+      await actor.getByRole('button', { name: label, exact: true }).click();
+      const result = await response;
+      expect(result.status()).toBe(200);
+      expect(await result.json()).toMatchObject({ id: bill.id, status });
+    };
+    await transition(accountant, 'Submit', 'submit', 'submitted');
     await manager.goto('/ra-bills/' + bill.id);
-    await manager.getByRole('button', { name: 'Verify', exact: true }).click();
+    await transition(manager, 'Verify', 'verify', 'verified');
     expect((await call(api, retainedLedger)).rows).toHaveLength(0);
     // A new quality failure can arrive after the office has verified the bill.
     const template = (await call(api, '/api/qa-templates')).find((t: { code: string }) => t.code === 'BRICK');

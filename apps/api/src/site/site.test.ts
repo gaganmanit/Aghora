@@ -200,9 +200,9 @@ describe('daily progress report', () => {
   it('needs a photo and no more material than was issued', async () => {
     expect(code(await call(w.app, w.supervisor, 'POST', `/api/dpr/${dpr.id}/submit`, {}))).toBe('PHOTO_REQUIRED');
     ok(await photo(w.supervisor, 'dpr', dpr.id), 201);
-    ok(await call(w.app, w.supervisor, 'PATCH', `/api/dpr/${dpr.id}`, { materials: [{ itemId: cement, qty: '25', contractorId: contractor }] }));
+    dpr = ok(await call(w.app, w.supervisor, 'PATCH', `/api/dpr/${dpr.id}`, { expectedUpdatedAt: dpr.updatedAt, materials: [{ itemId: cement, qty: '25', contractorId: contractor }] }));
     expect(code(await call(w.app, w.supervisor, 'POST', `/api/dpr/${dpr.id}/submit`, {}))).toBe('MATERIAL_NOT_ISSUED');
-    ok(await call(w.app, w.supervisor, 'PATCH', `/api/dpr/${dpr.id}`, { materials: [{ itemId: cement, qty: '16', contractorId: contractor }] }));
+    dpr = ok(await call(w.app, w.supervisor, 'PATCH', `/api/dpr/${dpr.id}`, { expectedUpdatedAt: dpr.updatedAt, materials: [{ itemId: cement, qty: '16', contractorId: contractor }] }));
   });
 
   it('submits with direct labour from attendance and the alignment stored', async () => {

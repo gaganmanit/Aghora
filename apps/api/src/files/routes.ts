@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import multipart, { type MultipartFile, type MultipartValue } from '@fastify/multipart';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { can, DOC_CREATE_PERMISSION, DOC_TYPES } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
@@ -18,7 +19,7 @@ import { DiskStorage, detectFileType, newStorageKey, type Storage } from './stor
 
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 
-const uploadFields = z.object({ docType: z.enum(DOC_TYPES), docId: z.string().uuid() });
+const uploadFields = z.object({ docType: z.enum(DOC_TYPES), docId: z.string().uuid(), requestId: z.string().uuid().optional() });
 const idParams = z.object({ id: z.string().uuid() });
 
 const fileNotFound = () => new DomainError('FILE_NOT_FOUND', 404, 'File not found');
@@ -73,6 +74,7 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
     const fields = uploadFields.parse({
       docType: fieldValue(part.fields, 'docType'),
       docId: fieldValue(part.fields, 'docId'),
+      requestId: fieldValue(part.fields, 'requestId'),
     });
     if (!isRegisteredDocType(fields.docType)) {
       throw new DomainError('UNKNOWN_DOC_TYPE', 400, `Documents of type ${fields.docType} do not take attachments yet`);
@@ -101,11 +103,25 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
       throw err;
     }
     const mime = detectFileType(bytes);
-    if (!mime) throw new DomainError('UNSUPPORTED_FILE', 415, 'Only JPEG, PNG, WebP and PDF files can be attached');
+    const filename = cleanFilename(part.filename);
+    const digest = fields.requestId ? createHash('sha256').update(bytes).digest('hex') : null;
 
     const created = await app.db.transaction(async (tx) => {
       // Locked and checked again so the document cannot be submitted while the file is being attached.
       const doc = assertMayAttach(await def.loadForUpdate(tx, fields.docId));
+      if (fields.requestId) {
+        const [existing] = await tx.select().from(attachments).where(and(
+          eq(attachments.docType, fields.docType), eq(attachments.docId, doc.id),
+          eq(attachments.uploadedBy, req.user.id), eq(attachments.requestId, fields.requestId),
+        ));
+        if (existing) {
+          if (existing.filename !== filename || existing.requestSha256 !== digest) {
+            throw new DomainError('UPLOAD_REQUEST_CHANGED', 409, 'This upload request already saved a different file.');
+          }
+          return { row: existing, replayed: true };
+        }
+      }
+      if (!mime) throw new DomainError('UNSUPPORTED_FILE', 415, 'Only JPEG, PNG, WebP and PDF files can be attached');
       const storageKey = newStorageKey();
       await storage.put(storageKey, Readable.from([bytes]));
       const [row] = await tx
@@ -113,17 +129,20 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
         .values({
           docType: fields.docType,
           docId: doc.id,
-          filename: cleanFilename(part.filename),
+          filename,
+          requestId: fields.requestId ?? null,
+          requestSha256: digest,
           mime,
           size: bytes.length,
           storageKey,
           uploadedBy: req.user.id,
         })
         .returning();
-      await writeAudit(tx, { ...auditContext(req), action: 'upload', entity: 'attachments', entityId: row!.id, after: row });
-      return row!;
+      const { requestId: _requestId, requestSha256: _requestSha256, ...auditRow } = row!;
+      await writeAudit(tx, { ...auditContext(req), action: 'upload', entity: 'attachments', entityId: row!.id, after: auditRow });
+      return { row: row!, replayed: false };
     });
-    return reply.status(201).send(attachmentDto(created));
+    return reply.status(created.replayed ? 200 : 201).send(attachmentDto(created.row));
   });
 
   app.get('/api/files/:id', { preHandler: app.authenticate }, async (req, reply) => {
