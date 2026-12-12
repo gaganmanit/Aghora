@@ -1,0 +1,439 @@
+import { sql } from 'drizzle-orm';
+import { bigint, boolean, check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { journalEntries } from './accounting.js';
+import { salesInvoices } from './bills.js';
+import { users } from './identity.js';
+import { parties, projects } from './masters.js';
+import { DOC_STATUSES, vouchers } from './vouchers.js';
+
+const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
+const area = (name: string) => numeric(name, { precision: 14, scale: 3 });
+const created = () => ({
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => users.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+const statusCheck = (name: string, col: unknown) => check(name, sql`${col} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`);
+
+export const QUOTE_TIERS = ['essential', 'smart', 'premium'] as const;
+export const LEAD_STAGES = ['new', 'contacted', 'site_visit', 'quoted', 'negotiation', 'won', 'lost'] as const;
+export const LEAD_SOURCES = ['walk_in', 'referral', 'website', 'social', 'channel_partner', 'hoarding', 'phone', 'other'] as const;
+export const SALE_PATHS = ['turnkey', 'unit'] as const;
+export const UNIT_STATUSES = ['available', 'held', 'booked', 'sold'] as const;
+export const BOOKING_STAGES = ['pre_booking', 'booked', 'cancelled'] as const;
+export const COMMISSION_STATUSES = ['accrued', 'eligible', 'approved', 'paid', 'cancelled'] as const;
+
+/** One spec row of a tier's sheet: what is shown and printed. */
+export type SpecRow = { label: string; value: string };
+
+/** The rate card: list rate per sq ft and the specification sheet of each tier (seeded; owner edits). */
+export const quoteTiers = pgTable(
+  'quote_tiers',
+  {
+    tier: text('tier', { enum: QUOTE_TIERS }).primaryKey(),
+    label: text('label').notNull(),
+    tagline: text('tagline'),
+    ratePaise: money('rate_paise'),
+    specs: jsonb('specs').$type<SpecRow[]>().notNull(),
+    updatedBy: uuid('updated_by').references(() => users.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('quote_tiers_tier_check', sql`${t.tier} in ('essential', 'smart', 'premium')`), check('quote_tiers_rate_check', sql`${t.ratePaise} > 0`)],
+);
+
+/**
+ * Channel partners (brokers). Workflow status: draft while KYC papers are collected, posted
+ * once KYC is verified (by an owner or manager through its own route).
+ */
+export const channelPartners = pgTable(
+  'channel_partners',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    firmName: text('firm_name'),
+    phone: text('phone').notNull(),
+    email: text('email'),
+    pan: text('pan'),
+    gstin: text('gstin'),
+    reraNo: text('rera_no'),
+    address: text('address'),
+    bank: jsonb('bank'),
+    commissionBps: integer('commission_bps'),
+    active: boolean('active').notNull().default(true),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    /** Unused (workflow tables carry one); partners are not numbered. */
+    docNo: text('doc_no'),
+    kycVerifiedAt: timestamp('kyc_verified_at', { withTimezone: true }),
+    kycVerifiedBy: uuid('kyc_verified_by').references(() => users.id),
+    ...created(),
+  },
+  (t) => [
+    statusCheck('channel_partners_status_check', t.status),
+    check('channel_partners_commission_check', sql`${t.commissionBps} is null or (${t.commissionBps} >= 0 and ${t.commissionBps} <= 10000)`),
+    check('channel_partners_kyc_check', sql`(${t.status} = 'posted') = (${t.kycVerifiedAt} is not null)`),
+  ],
+);
+
+export const leads = pgTable(
+  'leads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    leadNo: text('lead_no').notNull().unique(),
+    name: text('name').notNull(),
+    phone: text('phone').notNull(),
+    email: text('email'),
+    location: text('location'),
+    source: text('source', { enum: LEAD_SOURCES }).notNull(),
+    channelPartnerId: uuid('channel_partner_id').references(() => channelPartners.id),
+    path: text('path', { enum: SALE_PATHS }).notNull().default('turnkey'),
+    plotAreaSqft: area('plot_area_sqft'),
+    plotDimensions: text('plot_dimensions'),
+    budgetPaise: bigint('budget_paise', { mode: 'number' }),
+    tierInterest: text('tier_interest', { enum: QUOTE_TIERS }),
+    projectId: uuid('project_id').references(() => projects.id),
+    assignedTo: uuid('assigned_to').references(() => users.id),
+    stage: text('stage', { enum: LEAD_STAGES }).notNull().default('new'),
+    stageChangedAt: timestamp('stage_changed_at', { withTimezone: true }).notNull().defaultNow(),
+    lostReason: text('lost_reason'),
+    notes: text('notes'),
+    ...created(),
+  },
+  (t) => [
+    check('leads_stage_check', sql`${t.stage} in ('new', 'contacted', 'site_visit', 'quoted', 'negotiation', 'won', 'lost')`),
+    check('leads_source_check', sql`${t.source} in ('walk_in', 'referral', 'website', 'social', 'channel_partner', 'hoarding', 'phone', 'other')`),
+    check('leads_path_check', sql`${t.path} in ('turnkey', 'unit')`),
+    check('leads_lost_reason_check', sql`${t.stage} <> 'lost' or ${t.lostReason} is not null`),
+    check('leads_partner_check', sql`${t.source} <> 'channel_partner' or ${t.channelPartnerId} is not null`),
+    index('leads_stage_idx').on(t.stage),
+    index('leads_phone_idx').on(t.phone),
+  ],
+);
+
+/** Append-only log of what happened with a lead (calls, visits, stage moves, quotes, bookings). */
+export const leadActivities = pgTable(
+  'lead_activities',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id),
+    kind: text('kind').notNull(),
+    body: text('body').notNull(),
+    /** A linked record (quotation, booking, follow-up). */
+    refType: text('ref_type'),
+    refId: uuid('ref_id'),
+    by: uuid('by')
+      .notNull()
+      .references(() => users.id),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('lead_activities_lead_idx').on(t.leadId, t.at)],
+);
+
+export const leadFollowUps = pgTable(
+  'lead_follow_ups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id),
+    dueDate: date('due_date').notNull(),
+    purpose: text('purpose').notNull(),
+    assignedTo: uuid('assigned_to').references(() => users.id),
+    status: text('status', { enum: ['open', 'done', 'cancelled'] }).notNull().default('open'),
+    outcome: text('outcome'),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    doneBy: uuid('done_by').references(() => users.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('lead_follow_ups_status_check', sql`${t.status} in ('open', 'done', 'cancelled')`),
+    check('lead_follow_ups_done_check', sql`(${t.status} = 'open') = (${t.doneAt} is null)`),
+    index('lead_follow_ups_due_idx').on(t.status, t.dueDate),
+    index('lead_follow_ups_lead_idx').on(t.leadId),
+  ],
+);
+
+/**
+ * A three-tier quotation for a lead. Approval (status posted) clears it to send and gives it
+ * its QT number; a revision is a new row (version + 1) with the same number, and approving it
+ * supersedes the one before.
+ */
+export const quotations = pgTable(
+  'quotations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no'),
+    version: integer('version').notNull().default(1),
+    parentId: uuid('parent_id'),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id),
+    quoteDate: date('quote_date').notNull(),
+    validUntil: date('valid_until').notNull(),
+    plotAreaSqft: area('plot_area_sqft'),
+    plotDimensions: text('plot_dimensions'),
+    facing: text('facing'),
+    siteLocation: text('site_location'),
+    builtUpSqft: area('built_up_sqft').notNull(),
+    gstBps: integer('gst_bps').notNull(),
+    /** Deepest discount of a quoted rate off the rate card (bps), for the approval rule. */
+    discountBps: integer('discount_bps').notNull().default(0),
+    terms: text('terms'),
+    notes: text('notes'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    sentBy: uuid('sent_by').references(() => users.id),
+    outcome: text('outcome', { enum: ['accepted', 'declined', 'superseded'] }),
+    acceptedTier: text('accepted_tier', { enum: QUOTE_TIERS }),
+    outcomeAt: timestamp('outcome_at', { withTimezone: true }),
+    outcomeBy: uuid('outcome_by').references(() => users.id),
+    outcomeNote: text('outcome_note'),
+    ...created(),
+  },
+  (t) => [
+    statusCheck('quotations_status_check', t.status),
+    unique('quotations_doc_version_unique').on(t.docNo, t.version),
+    check('quotations_posted_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
+    check('quotations_accepted_check', sql`(${t.outcome} = 'accepted') = (${t.acceptedTier} is not null)`),
+    check('quotations_outcome_check', sql`${t.outcome} is null or ${t.status} in ('posted', 'cancelled')`),
+    index('quotations_lead_idx').on(t.leadId),
+    index('quotations_status_idx').on(t.status),
+  ],
+);
+
+export const quotationFloors = pgTable(
+  'quotation_floors',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    quotationId: uuid('quotation_id')
+      .notNull()
+      .references(() => quotations.id),
+    lineNo: integer('line_no').notNull(),
+    name: text('name').notNull(),
+    areaSqft: area('area_sqft').notNull(),
+  },
+  (t) => [unique('quotation_floors_line_unique').on(t.quotationId, t.lineNo)],
+);
+
+/** Each tier's price on the quotation, with the rate card's spec sheet as it stood (a snapshot). */
+export const quotationTiers = pgTable(
+  'quotation_tiers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    quotationId: uuid('quotation_id')
+      .notNull()
+      .references(() => quotations.id),
+    tier: text('tier', { enum: QUOTE_TIERS }).notNull(),
+    label: text('label').notNull(),
+    tagline: text('tagline'),
+    listRatePaise: money('list_rate_paise'),
+    ratePaise: money('rate_paise'),
+    specs: jsonb('specs').$type<SpecRow[]>().notNull(),
+    constructionPaise: money('construction_paise'),
+    extrasPaise: money('extras_paise'),
+    taxablePaise: money('taxable_paise'),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    roundOffPaise: bigint('round_off_paise', { mode: 'number' }).notNull(),
+    totalPaise: money('total_paise'),
+  },
+  (t) => [unique('quotation_tiers_tier_unique').on(t.quotationId, t.tier), check('quotation_tiers_rate_check', sql`${t.ratePaise} > 0`)],
+);
+
+export const quotationExtras = pgTable(
+  'quotation_extras',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    quotationId: uuid('quotation_id')
+      .notNull()
+      .references(() => quotations.id),
+    lineNo: integer('line_no').notNull(),
+    description: text('description').notNull(),
+    qty: area('qty').notNull(),
+    unit: text('unit').notNull(),
+    ratePaise: money('rate_paise'),
+    amountPaise: money('amount_paise'),
+  },
+  (t) => [unique('quotation_extras_line_unique').on(t.quotationId, t.lineNo)],
+);
+
+export const quotationStages = pgTable(
+  'quotation_stages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    quotationId: uuid('quotation_id')
+      .notNull()
+      .references(() => quotations.id),
+    lineNo: integer('line_no').notNull(),
+    name: text('name').notNull(),
+    bps: integer('bps').notNull(),
+  },
+  (t) => [unique('quotation_stages_line_unique').on(t.quotationId, t.lineNo), check('quotation_stages_bps_check', sql`${t.bps} > 0 and ${t.bps} <= 10000`)],
+);
+
+/** Saleable units of a development project. */
+export const units = pgTable(
+  'units',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    unitNo: text('unit_no').notNull(),
+    unitType: text('unit_type').notNull(),
+    block: text('block'),
+    floor: text('floor'),
+    areaSqft: area('area_sqft').notNull(),
+    carpetAreaSqft: area('carpet_area_sqft'),
+    ratePaise: money('rate_paise'),
+    otherChargesPaise: money('other_charges_paise').default(0),
+    facing: text('facing'),
+    notes: text('notes'),
+    status: text('status', { enum: UNIT_STATUSES }).notNull().default('available'),
+    /** The live booking (pre-booking or booked) holding the unit. */
+    bookingId: uuid('booking_id'),
+    ...created(),
+  },
+  (t) => [
+    unique('units_project_no_unique').on(t.projectId, t.unitNo),
+    check('units_status_check', sql`${t.status} in ('available', 'held', 'booked', 'sold')`),
+    check('units_booking_check', sql`(${t.status} = 'available') = (${t.bookingId} is null)`),
+    check('units_rate_check', sql`${t.ratePaise} > 0 and ${t.otherChargesPaise} >= 0`),
+    index('units_project_idx').on(t.projectId),
+  ],
+);
+
+/**
+ * A sale: a turnkey construction contract (kind turnkey, from a won lead and its accepted quote)
+ * or a unit in a development (kind unit). pre_booking: token / EOI, scope or unit held until
+ * hold_until; booked: agreement executed. Money moves only through vouchers and sales invoices.
+ */
+export const bookings = pgTable(
+  'bookings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingNo: text('booking_no').notNull().unique(),
+    kind: text('kind', { enum: SALE_PATHS }).notNull(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    unitId: uuid('unit_id').references(() => units.id),
+    clientPartyId: uuid('client_party_id')
+      .notNull()
+      .references(() => parties.id),
+    leadId: uuid('lead_id').references(() => leads.id),
+    quotationId: uuid('quotation_id').references(() => quotations.id),
+    tier: text('tier', { enum: QUOTE_TIERS }),
+    channelPartnerId: uuid('channel_partner_id').references(() => channelPartners.id),
+    stage: text('stage', { enum: BOOKING_STAGES }).notNull().default('pre_booking'),
+    bookingDate: date('booking_date').notNull(),
+    holdUntil: date('hold_until'),
+    agreementDate: date('agreement_date'),
+    agreementValuePaise: money('agreement_value_paise'),
+    gstBps: integer('gst_bps').notNull(),
+    tokenAmountPaise: bigint('token_amount_paise', { mode: 'number' }),
+    /** Unit sales: the sale deed registration. */
+    registeredOn: date('registered_on'),
+    notes: text('notes'),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    cancelReason: text('cancel_reason'),
+    ...created(),
+  },
+  (t) => [
+    check('bookings_kind_check', sql`${t.kind} in ('turnkey', 'unit')`),
+    check('bookings_stage_check', sql`${t.stage} in ('pre_booking', 'booked', 'cancelled')`),
+    check('bookings_unit_check', sql`(${t.kind} = 'unit') = (${t.unitId} is not null)`),
+    check('bookings_agreement_check', sql`${t.stage} <> 'booked' or ${t.agreementDate} is not null`),
+    check('bookings_cancel_check', sql`(${t.stage} = 'cancelled') = (${t.cancelledAt} is not null)`),
+    check('bookings_value_check', sql`${t.agreementValuePaise} > 0`),
+    index('bookings_project_idx').on(t.projectId),
+    index('bookings_client_idx').on(t.clientPartyId),
+  ],
+);
+
+/** The booking's payment schedule; a demand raises a sales invoice for the stage. */
+export const bookingStages = pgTable(
+  'booking_stages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id')
+      .notNull()
+      .references(() => bookings.id),
+    lineNo: integer('line_no').notNull(),
+    name: text('name').notNull(),
+    bps: integer('bps').notNull(),
+    /** This stage's part of the agreement value, before GST. */
+    amountPaise: money('amount_paise'),
+    salesInvoiceId: uuid('sales_invoice_id').references(() => salesInvoices.id),
+    demandedAt: timestamp('demanded_at', { withTimezone: true }),
+    dueDate: date('due_date'),
+  },
+  (t) => [
+    unique('booking_stages_line_unique').on(t.bookingId, t.lineNo),
+    check('booking_stages_bps_check', sql`${t.bps} > 0 and ${t.bps} <= 10000`),
+    check('booking_stages_demand_check', sql`(${t.salesInvoiceId} is null) = (${t.demandedAt} is null)`),
+  ],
+);
+
+/** Vouchers raised from a booking: token and stage receipts, and advance adjustments. */
+export const bookingReceipts = pgTable(
+  'booking_receipts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id')
+      .notNull()
+      .references(() => bookings.id),
+    voucherId: uuid('voucher_id')
+      .notNull()
+      .unique()
+      .references(() => vouchers.id),
+    kind: text('kind', { enum: ['token', 'payment', 'advance_adjustment'] }).notNull(),
+    amountPaise: money('amount_paise'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('booking_receipts_kind_check', sql`${t.kind} in ('token', 'payment', 'advance_adjustment')`), index('booking_receipts_booking_idx').on(t.bookingId)],
+);
+
+/** Channel partner commission on one booking (one row per booking). */
+export const commissions = pgTable(
+  'commissions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id')
+      .notNull()
+      .unique()
+      .references(() => bookings.id),
+    channelPartnerId: uuid('channel_partner_id')
+      .notNull()
+      .references(() => channelPartners.id),
+    basePaise: money('base_paise'),
+    bps: integer('bps').notNull(),
+    amountPaise: money('amount_paise'),
+    tdsBps: integer('tds_bps').notNull().default(0),
+    tdsPaise: money('tds_paise').default(0),
+    netPaise: money('net_paise'),
+    status: text('status', { enum: COMMISSION_STATUSES }).notNull().default('accrued'),
+    journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
+    entryNo: text('entry_no'),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    approvedBy: uuid('approved_by').references(() => users.id),
+    voucherId: uuid('voucher_id').references(() => vouchers.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('commissions_status_check', sql`${t.status} in ('accrued', 'eligible', 'approved', 'paid', 'cancelled')`),
+    check('commissions_net_check', sql`${t.netPaise} = ${t.amountPaise} - ${t.tdsPaise} and ${t.tdsPaise} >= 0`),
+    check('commissions_posted_check', sql`(${t.status} in ('approved', 'paid')) = (${t.journalEntryId} is not null) or ${t.status} = 'cancelled'`),
+    index('commissions_partner_idx').on(t.channelPartnerId),
+  ],
+);

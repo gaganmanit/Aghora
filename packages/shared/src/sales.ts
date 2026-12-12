@@ -1,0 +1,438 @@
+import { roundDiv } from "./money";
+
+/**
+ * Sales, quotations, bookings and JV land: constants and the money maths the API and the web
+ * share. Areas are decimal strings in square feet (up to 3 decimals, like quantities); money is
+ * integer paise; rates and shares are basis points (100 = 1%).
+ */
+
+// --- tiers -------------------------------------------------------------------------------------
+
+/** The three construction tiers, cheapest first. Never "Budget" or "Platinum". */
+export const QUOTE_TIERS = ["essential", "smart", "premium"] as const;
+export type QuoteTier = (typeof QUOTE_TIERS)[number];
+export const TIER_LABEL: Record<QuoteTier, string> = { essential: "Essential", smart: "Smart", premium: "Premium" };
+
+/** The rows of every tier's specification sheet, in print order. */
+export const SPEC_KEYS = [
+  "structure",
+  "brick",
+  "cement",
+  "steel",
+  "flooring",
+  "sanitary",
+  "electrical",
+  "paint",
+  "doors_windows",
+] as const;
+export type SpecKey = (typeof SPEC_KEYS)[number];
+export const SPEC_LABEL: Record<SpecKey, string> = {
+  structure: "Structure",
+  brick: "Walls (brick work)",
+  cement: "Cement",
+  steel: "Steel",
+  flooring: "Flooring tiles",
+  sanitary: "Sanitary and CP fittings",
+  electrical: "Electrical",
+  paint: "Paint",
+  doors_windows: "Doors and windows",
+};
+
+/** Client rate card printed 11 Dec 2026 (Gaggan): per sq ft of built-up area, before GST. */
+export const DEFAULT_TIER_RATES_PAISE: Record<QuoteTier, number> = { essential: 145_000, smart: 155_000, premium: 170_000 };
+
+/**
+ * Starting specification sheets. Editable on the rate card; these are first-draft wordings for
+ * the owner to correct, not commitments. Tiles carry a rupee allowance per sq ft.
+ */
+export const DEFAULT_TIER_SPECS: Record<QuoteTier, Record<SpecKey, string>> = {
+  essential: {
+    structure: "RCC framed structure, M20 concrete, to the structural drawings",
+    brick: "Fly-ash bricks: 9 in outer walls, 4.5 in partition walls",
+    cement: "PPC cement (UltraTech, ACC or equal)",
+    steel: "Fe 500 TMT bars, ISI marked",
+    flooring: "Vitrified tiles, allowance ₹45 per sq ft",
+    sanitary: "Parryware or Hindware sanitary ware, standard CP fittings",
+    electrical: "ISI FR copper wiring, Anchor Roma or equal modular switches",
+    paint: "Inside: putty and tractor emulsion; outside: weather-proof exterior emulsion",
+    doors_windows: "Main door: sal wood frame with flush shutter; aluminium sliding windows",
+  },
+  smart: {
+    structure: "RCC framed structure, M25 concrete, design checked by a structural engineer",
+    brick: "First-class red clay bricks: 9 in outer walls, 4.5 in partition walls",
+    cement: "OPC 53 / PPC cement (UltraTech or ACC)",
+    steel: "Fe 500D TMT bars (Jindal Panther, Kamdhenu or equal)",
+    flooring: "Vitrified tiles, allowance ₹65 per sq ft",
+    sanitary: "Cera or Hindware Italian sanitary ware, Jaquar Continental CP fittings",
+    electrical: "Havells FRLS copper wiring, Legrand or Havells modular switches",
+    paint: "Inside: putty and premium emulsion (Asian Paints Apcolite); outside: Apex Ultima",
+    doors_windows: "Main door: teak frame, laminated flush doors; UPVC sliding windows",
+  },
+  premium: {
+    structure: "RCC framed structure, M25 concrete, earthquake-resistant detailing, soil test included",
+    brick: "AAC blocks or first-class red bricks with RCC bands",
+    cement: "OPC 53 cement (UltraTech or ACC), ready-mix for slabs",
+    steel: "Fe 550D TMT bars (Tata Tiscon or JSW Neosteel)",
+    flooring: "Large-format vitrified or granite, allowance ₹100 per sq ft",
+    sanitary: "Jaquar or Kohler sanitary ware and CP fittings, concealed cisterns",
+    electrical: "Finolex FRLS copper wiring, Schneider or Legrand premium modular switches",
+    paint: "Inside: putty and luxury emulsion (Asian Paints Royale); outside: Apex Ultima Protek",
+    doors_windows: "Main door: teak frame and teak panel door; UPVC windows with mosquito mesh",
+  },
+};
+
+// --- CRM ---------------------------------------------------------------------------------------
+
+export const LEAD_STAGES = ["new", "contacted", "site_visit", "quoted", "negotiation", "won", "lost"] as const;
+export type LeadStage = (typeof LEAD_STAGES)[number];
+export const LEAD_STAGE_LABEL: Record<LeadStage, string> = {
+  new: "New",
+  contacted: "Contacted",
+  site_visit: "Site visit",
+  quoted: "Quoted",
+  negotiation: "Negotiation",
+  won: "Won",
+  lost: "Lost",
+};
+/** Stages a lead is still being worked in. */
+export const OPEN_LEAD_STAGES: readonly LeadStage[] = ["new", "contacted", "site_visit", "quoted", "negotiation"];
+
+export const LEAD_SOURCES = ["walk_in", "referral", "website", "social", "channel_partner", "hoarding", "phone", "other"] as const;
+export type LeadSource = (typeof LEAD_SOURCES)[number];
+export const LEAD_SOURCE_LABEL: Record<LeadSource, string> = {
+  walk_in: "Walk-in",
+  referral: "Referral",
+  website: "Website",
+  social: "Social media",
+  channel_partner: "Channel partner",
+  hoarding: "Hoarding / banner",
+  phone: "Phone enquiry",
+  other: "Other",
+};
+
+/** Turnkey: build on the client's own plot. Unit: buy a unit in one of our developments. */
+export const SALE_PATHS = ["turnkey", "unit"] as const;
+export type SalePath = (typeof SALE_PATHS)[number];
+
+export const ACTIVITY_KINDS = ["note", "call", "whatsapp", "meeting", "site_visit", "email", "stage", "quote", "follow_up", "booking"] as const;
+export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+/** Kinds a person logs by hand (the rest are written by the system). */
+export const MANUAL_ACTIVITY_KINDS = ["note", "call", "whatsapp", "meeting", "site_visit", "email"] as const;
+
+export const FOLLOW_UP_STATUSES = ["open", "done", "cancelled"] as const;
+export type FollowUpStatus = (typeof FOLLOW_UP_STATUSES)[number];
+
+// --- quotations --------------------------------------------------------------------------------
+
+/** What happened to an approved quotation with the client. */
+export const QUOTE_OUTCOMES = ["accepted", "declined", "superseded"] as const;
+export type QuoteOutcome = (typeof QUOTE_OUTCOMES)[number];
+
+export const QUOTATION_PREFIX = "QT";
+export const LEAD_PREFIX = "LD";
+export const BOOKING_PREFIX = "BK";
+/** Journal entries that book channel partner commission. */
+export const COMMISSION_PREFIX = "CM";
+export const JV_AGREEMENT_PREFIX = "JVL";
+/** Sign-off number of a JV approval (checklist item) once the owner signs. */
+export const JV_SIGNOFF_PREFIX = "JVC";
+
+/** A payment stage: a name and its share in basis points; a schedule totals 10000 (100%). */
+export interface PaymentStage {
+  name: string;
+  bps: number;
+}
+
+/**
+ * Default construction-linked schedule. The rate card of 11 Dec 2026 lists the first eight
+ * (90% in all); "Handover" carries the last 10% so the schedule totals 100%. Owner to confirm.
+ */
+export const DEFAULT_PAYMENT_STAGES: readonly PaymentStage[] = [
+  { name: "Advance", bps: 1000 },
+  { name: "Plinth", bps: 500 },
+  { name: "Slab", bps: 1500 },
+  { name: "Brick work and plaster", bps: 1500 },
+  { name: "Electrical", bps: 1500 },
+  { name: "Tiles", bps: 1000 },
+  { name: "Kitchen and bathroom", bps: 1000 },
+  { name: "Painting, doors and windows", bps: 1000 },
+  { name: "Handover", bps: 1000 },
+];
+
+const AREA_RE = /^(\d{1,9})(?:\.(\d{1,3}))?$/;
+
+/** "1234.5" sq ft → 1234500n (thousandths). Throws on anything else. */
+export function areaToMilli(area: string): bigint {
+  const m = AREA_RE.exec(area.trim());
+  if (!m) throw new RangeError(`invalid area: "${area}"`);
+  return BigInt(m[1]!) * 1000n + BigInt((m[2] ?? "").padEnd(3, "0"));
+}
+
+/** Sum of areas, exactly, as a decimal string with 3 places. */
+export function sumAreas(areas: readonly string[]): string {
+  const t = areas.reduce((s, a) => s + areaToMilli(a), 0n);
+  return `${t / 1000n}.${String(t % 1000n).padStart(3, "0")}`;
+}
+
+/** Area (thousandths of a sq ft) × rate per sq ft, in paise, rounded half up. */
+export function areaValuePaise(area: string, ratePaise: number): number {
+  return roundDiv(areaToMilli(area) * BigInt(ratePaise), 1000n);
+}
+
+/** GST on a taxable value at `gstBps`, split CGST/SGST (intra-state, each half rounded) or IGST. */
+export function gstOn(taxablePaise: number, gstBps: number, interState = false): { cgstPaise: number; sgstPaise: number; igstPaise: number; gstPaise: number } {
+  const t = BigInt(taxablePaise);
+  if (interState) {
+    const igst = roundDiv(t * BigInt(gstBps), 10000n);
+    return { cgstPaise: 0, sgstPaise: 0, igstPaise: igst, gstPaise: igst };
+  }
+  const half = roundDiv(t * BigInt(gstBps), 20000n);
+  return { cgstPaise: half, sgstPaise: half, igstPaise: 0, gstPaise: 2 * half };
+}
+
+export interface ExtraLineInput {
+  qty: string;
+  ratePaise: number;
+}
+
+export interface TierAmounts {
+  /** Built-up area × rate. */
+  constructionPaise: number;
+  /** Add-ons and extras (the same for every tier). */
+  extrasPaise: number;
+  /** Before GST, after any lump-sum discount. */
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  gstPaise: number;
+  /** Rounded to the rupee. */
+  roundOffPaise: number;
+  totalPaise: number;
+}
+
+/** qty (up to 3 decimals) × rate in paise. */
+export function extraLinePaise(l: ExtraLineInput): number {
+  return areaValuePaise(l.qty, l.ratePaise);
+}
+
+/** One tier's price: area × rate + extras, GST (intra-state; construction is taxed where the site is), rounded to the rupee. */
+export function tierAmounts(input: { builtUpSqft: string; ratePaise: number; extras: readonly ExtraLineInput[]; gstBps: number }): TierAmounts {
+  const constructionPaise = areaValuePaise(input.builtUpSqft, input.ratePaise);
+  const extrasPaise = input.extras.reduce((s, l) => s + extraLinePaise(l), 0);
+  const taxablePaise = constructionPaise + extrasPaise;
+  const g = gstOn(taxablePaise, input.gstBps);
+  const raw = taxablePaise + g.gstPaise;
+  const totalPaise = roundDiv(BigInt(raw), 100n) * 100;
+  return { constructionPaise, extrasPaise, taxablePaise, cgstPaise: g.cgstPaise, sgstPaise: g.sgstPaise, gstPaise: g.gstPaise, roundOffPaise: totalPaise - raw, totalPaise };
+}
+
+/** How far a quoted rate is below the list rate, in basis points (0 when at or above list). */
+export function discountBps(listRatePaise: number, quotedRatePaise: number): number {
+  if (listRatePaise <= 0 || quotedRatePaise >= listRatePaise) return 0;
+  return roundDiv(BigInt(listRatePaise - quotedRatePaise) * 10000n, BigInt(listRatePaise));
+}
+
+/**
+ * Splits an amount across stages by their shares; every stage is rounded down to the rupee
+ * except the last, which takes the remainder, so the parts always add up to the whole.
+ */
+export function splitByStages(totalPaise: number, stages: readonly Pick<PaymentStage, "bps">[]): number[] {
+  if (stages.length === 0) return [];
+  const out: number[] = [];
+  let used = 0;
+  stages.forEach((s, i) => {
+    if (i === stages.length - 1) {
+      out.push(totalPaise - used);
+      return;
+    }
+    const exact = (BigInt(totalPaise) * BigInt(s.bps)) / 10000n;
+    const rupees = Number(exact / 100n) * 100;
+    out.push(rupees);
+    used += rupees;
+  });
+  return out;
+}
+
+export const stagesTotalBps = (stages: readonly Pick<PaymentStage, "bps">[]) => stages.reduce((s, x) => s + x.bps, 0);
+
+/** A basis-point share as a percentage label: 1500 → "15%", 250 → "2.5%". */
+export const bpsPct = (bps: number) => `${Number((bps / 100).toFixed(2))}%`;
+
+/** Square feet as a short label: "1,234.5 sq ft". */
+export function formatSqft(area: string | number): string {
+  const n = typeof area === "number" ? area : Number(area);
+  return `${n.toLocaleString("en-IN", { maximumFractionDigits: 3 })} sq ft`;
+}
+
+/** Square feet in one acre (land parcels are spoken of in acres). */
+export const SQFT_PER_ACRE = 43_560;
+
+// --- units and bookings ------------------------------------------------------------------------
+
+export const UNIT_STATUSES = ["available", "held", "booked", "sold"] as const;
+export type UnitStatus = (typeof UNIT_STATUSES)[number];
+export const UNIT_STATUS_LABEL: Record<UnitStatus, string> = { available: "Available", held: "Held (token)", booked: "Booked", sold: "Sold" };
+
+/** pre_booking: token / EOI received, scope or unit held; booked: agreement executed. */
+export const BOOKING_STAGES = ["pre_booking", "booked", "cancelled"] as const;
+export type BookingStage = (typeof BOOKING_STAGES)[number];
+export const BOOKING_STAGE_LABEL: Record<BookingStage, string> = { pre_booking: "Pre-booking", booked: "Booked", cancelled: "Cancelled" };
+
+export const BOOKING_RECEIPT_KINDS = ["token", "payment", "advance_adjustment"] as const;
+export type BookingReceiptKind = (typeof BOOKING_RECEIPT_KINDS)[number];
+
+/**
+ * Channel partner commission: accrued (tagged on a pre-booking), eligible (agreement executed),
+ * approved (booked to the ledger), paid (payment voucher posted), cancelled (booking cancelled first).
+ */
+export const COMMISSION_STATUSES = ["accrued", "eligible", "approved", "paid", "cancelled"] as const;
+export type CommissionStatus = (typeof COMMISSION_STATUSES)[number];
+
+/** Chart codes the sales and JV postings use. */
+export const CLIENT_DEBTORS_ACCOUNT = "1130";
+export const CLIENT_ADVANCES_ACCOUNT = "2160";
+export const TDS_PAYABLE_ACCOUNT = "2140";
+export const JV_DEPOSIT_ACCOUNT = "1400";
+export const JV_ADVANCE_ACCOUNT = "1410";
+export const COMMISSION_PAYABLE_ACCOUNT = "2400";
+export const COMMISSION_EXPENSE_ACCOUNT = "5710";
+
+/** Receivables aging buckets by days since the invoice date. */
+export const AGING_BUCKETS = ["d0_30", "d31_60", "d61_90", "d90_plus"] as const;
+export type AgingBucket = (typeof AGING_BUCKETS)[number];
+export const AGING_LABEL: Record<AgingBucket, string> = { d0_30: "0–30 days", d31_60: "31–60 days", d61_90: "61–90 days", d90_plus: "90+ days" };
+
+export function agingBucket(days: number): AgingBucket {
+  if (days <= 30) return "d0_30";
+  if (days <= 60) return "d31_60";
+  if (days <= 90) return "d61_90";
+  return "d90_plus";
+}
+
+/** Whole days from `from` to `to` (ISO dates). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+export interface LedgerMove {
+  date: string;
+  debitPaise: number;
+  creditPaise: number;
+}
+
+/**
+ * Open debits of a debtor after first-in-first-out settlement: every credit clears the oldest
+ * debits first. Returns what is left of each debit (in date order) and any unapplied credit.
+ */
+export function openItemsFifo(moves: readonly LedgerMove[]): { open: Array<{ date: string; amountPaise: number }>; unappliedPaise: number } {
+  const sorted = [...moves].sort((a, b) => a.date.localeCompare(b.date));
+  const debits = sorted.filter((m) => m.debitPaise > 0).map((m) => ({ date: m.date, amountPaise: m.debitPaise }));
+  let credit = sorted.reduce((s, m) => s + m.creditPaise, 0);
+  for (const d of debits) {
+    if (credit <= 0) break;
+    const take = Math.min(credit, d.amountPaise);
+    d.amountPaise -= take;
+    credit -= take;
+  }
+  return { open: debits.filter((d) => d.amountPaise > 0), unappliedPaise: credit };
+}
+
+/** Aged totals of a debtor's open items as at `asOf`. */
+export function ageReceivables(moves: readonly LedgerMove[], asOf: string): Record<AgingBucket, number> & { totalPaise: number; unappliedPaise: number; oldestDate: string | null } {
+  const { open, unappliedPaise } = openItemsFifo(moves);
+  const out = { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, totalPaise: 0, unappliedPaise, oldestDate: open[0]?.date ?? null };
+  for (const o of open) {
+    out[agingBucket(Math.max(0, daysBetween(o.date, asOf)))] += o.amountPaise;
+    out.totalPaise += o.amountPaise;
+  }
+  return out;
+}
+
+// --- JV land -----------------------------------------------------------------------------------
+
+export const JV_STATUSES = ["negotiation", "active", "closed", "terminated"] as const;
+export type JvStatus = (typeof JV_STATUSES)[number];
+export const JV_STATUS_LABEL: Record<JvStatus, string> = { negotiation: "Negotiation", active: "Active", closed: "Closed", terminated: "Terminated" };
+
+/** Area share: the landowner gets part of the built area; revenue share: part of the sale proceeds. */
+export const JV_SHARE_MODELS = ["area", "revenue"] as const;
+export type JvShareModel = (typeof JV_SHARE_MODELS)[number];
+
+/** deposit: refundable security deposit (1400); advance: adjustable land advance (1410). */
+export const TRANCHE_KINDS = ["deposit", "advance"] as const;
+export type TrancheKind = (typeof TRANCHE_KINDS)[number];
+
+export const JV_APPROVAL_KINDS = [
+  "title_search",
+  "land_records",
+  "encumbrance",
+  "demarcation",
+  "landowner_kyc",
+  "jv_agreement",
+  "diversion",
+  "tncp_layout",
+  "rera",
+  "building_permission",
+  "other",
+] as const;
+export type JvApprovalKind = (typeof JV_APPROVAL_KINDS)[number];
+export const JV_APPROVAL_LABEL: Record<JvApprovalKind, string> = {
+  title_search: "Title search report",
+  land_records: "Khasra / khatauni (B-1, P-II) records",
+  encumbrance: "Encumbrance certificate",
+  demarcation: "Physical demarcation",
+  landowner_kyc: "Landowner KYC",
+  jv_agreement: "JV agreement execution",
+  diversion: "Land diversion (SDM order)",
+  tncp_layout: "T&CP layout approval",
+  rera: "RERA registration",
+  building_permission: "Building permission",
+  other: "Other",
+};
+/** The checklist a new JV starts with (the master prompt's due-diligence stages plus statutory approvals). */
+export const DEFAULT_JV_APPROVALS: readonly JvApprovalKind[] = [
+  "title_search",
+  "land_records",
+  "encumbrance",
+  "demarcation",
+  "landowner_kyc",
+  "jv_agreement",
+  "diversion",
+  "tncp_layout",
+  "rera",
+  "building_permission",
+];
+
+/** Where an approval stands with the authority (separate from the internal sign-off). */
+export const AUTHORITY_STATUSES = ["not_started", "applied", "granted", "refused", "not_required"] as const;
+export type AuthorityStatus = (typeof AUTHORITY_STATUSES)[number];
+export const AUTHORITY_STATUS_LABEL: Record<AuthorityStatus, string> = {
+  not_started: "Not started",
+  applied: "Applied",
+  granted: "Granted",
+  refused: "Refused",
+  not_required: "Not required",
+};
+
+/** A tranche as the schedule shows it. */
+export const TRANCHE_STATES = ["scheduled", "due", "overdue", "part_paid", "paid"] as const;
+export type TrancheState = (typeof TRANCHE_STATES)[number];
+
+/** A tranche's state on `today` from its due date, amount and what is paid (posted vouchers). */
+export function trancheState(t: { dueDate: string | null; amountPaise: number; paidPaise: number }, today: string, dueSoonDays = 30): TrancheState {
+  if (t.paidPaise >= t.amountPaise) return "paid";
+  if (t.dueDate && t.dueDate < today) return "overdue";
+  if (t.paidPaise > 0) return "part_paid";
+  if (t.dueDate && daysBetween(today, t.dueDate) <= dueSoonDays) return "due";
+  return "scheduled";
+}
+
+/** Terms printed on a proposal unless the quotation has its own. */
+export const DEFAULT_QUOTE_TERMS = [
+  "Rates are per sq ft of built-up area measured on the approved drawings, excluding GST, which is charged extra at the prevailing rate.",
+  "Payments are due within 7 days of each stage demand. Work on the next stage starts once the previous demand is paid.",
+  "Building permission, plan approval fees, electricity and water connection charges and any government levies are paid by the client.",
+  "Items outside the chosen tier's specification, and changes made after work starts, are charged as extra work at agreed rates.",
+  "Construction time is counted from the plinth stage and excludes delays from late payments, client changes or force majeure.",
+  "This quotation is valid until the date shown. A civil labour contract or construction agreement will be signed on booking.",
+].join("\n");

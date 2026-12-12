@@ -4,6 +4,8 @@ import type { Db } from './client.js';
 import { accounts, type AccountKind } from './schema/accounting.js';
 import { users } from './schema/identity.js';
 import { settings } from './schema/masters.js';
+import { quoteTiers } from './schema/sales.js';
+import { DEFAULT_PAYMENT_STAGES, DEFAULT_TIER_RATES_PAISE, DEFAULT_TIER_SPECS, QUOTE_TIERS, SPEC_KEYS, SPEC_LABEL, TIER_LABEL } from '@aghora/shared';
 
 interface SeedAccount {
   code: string;
@@ -40,6 +42,9 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '1200', name: 'Fixed Assets', parent: '1000', group: true },
   { code: '1210', name: 'Plant & Machinery', parent: '1200' },
   { code: '1220', name: 'Tools & Equipment', parent: '1200' },
+  /** JV land: refundable security deposits and adjustable land advances paid to landowners. */
+  { code: '1400', name: 'JV Land Refundable Deposits', parent: '1100' },
+  { code: '1410', name: 'JV Land Advances', parent: '1100' },
 
   { code: '2000', name: 'Liabilities', parent: null, group: true },
   { code: '2100', name: 'Current Liabilities', parent: '2000', group: true },
@@ -53,6 +58,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '2160', name: 'Client Advances', parent: '2100', controlPartyType: 'client' },
   /** GRN value at PO rates until the supplier's bill arrives (the bill debits it); per project. */
   { code: '2170', name: 'Goods Received Not Billed', parent: '2100', requiresProject: true },
+  /** Approved channel partner commission (net of TDS) until paid. */
+  { code: '2400', name: 'Channel Partner Commission Payable', parent: '2100' },
 
   { code: '3000', name: "Partners' Funds", parent: null, group: true },
   { code: '3100', name: "Partners' Capital", parent: '3000', group: true },
@@ -69,6 +76,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '5400', name: 'Machinery & Tool Hire', parent: '5000', requiresProject: true },
   { code: '5500', name: 'Site Expenses', parent: '5000', requiresProject: true },
   { code: '5600', name: 'Transport & Freight', parent: '5000', requiresProject: true },
+  /** Channel partner brokerage on bookings (outside stream C's 4300-4399 band: the range table gives C no expense codes). */
+  { code: '5710', name: 'Brokerage & Commission', parent: '5000', requiresProject: true },
   { code: '5800', name: 'Office & Admin', parent: '5000' },
   { code: '5850', name: 'Bank Charges', parent: '5000' },
   { code: '5900', name: 'Round Off', parent: '5000' },
@@ -99,6 +108,20 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'po.owner_approval_threshold_paise': 10_000_000,
   'grn.over_receipt_tolerance_pct': 5,
   'match.tolerance_pct': 1,
+  /** Turnkey construction (works contract) at 18%; CA to confirm. */
+  'sales.gst_bps': 1800,
+  /** Residential units in our developments; CA to confirm the rate and the land abatement. */
+  'sales.unit_gst_bps': 500,
+  'sales.quote_validity_days': 30,
+  /** Managers approve quotations discounted up to 3% off the rate card; deeper discounts go to the owner. */
+  'sales.manager_discount_limit_bps': 300,
+  'sales.payment_stages': DEFAULT_PAYMENT_STAGES,
+  /** Channel partner commission: 1% of the agreement value. */
+  'sales.commission_bps': 100,
+  /** TDS under section 194H on commission; CA to confirm the rate. */
+  'sales.commission_tds_bps': 200,
+  'sales.hold_days': 15,
+  'jv.expiry_alert_days': 60,
 };
 
 export interface SeedOptions {
@@ -153,6 +176,19 @@ export async function seed(db: Db, opts: SeedOptions = {}): Promise<{ ownerCreat
         .insert(settings)
         .values({ key, value: settingValue(value) })
         .onConflictDoNothing({ target: settings.key });
+    }
+
+    // The tier rate card starts from the printed client rates; edits on the rate card are kept.
+    for (const tier of QUOTE_TIERS) {
+      await tx
+        .insert(quoteTiers)
+        .values({
+          tier,
+          label: TIER_LABEL[tier],
+          ratePaise: DEFAULT_TIER_RATES_PAISE[tier],
+          specs: SPEC_KEYS.map((k) => ({ label: SPEC_LABEL[k], value: DEFAULT_TIER_SPECS[tier][k] })),
+        })
+        .onConflictDoNothing({ target: quoteTiers.tier });
     }
 
     if (!ownerPhone || !passwordHash) return { ownerCreated: false };

@@ -48,6 +48,8 @@ export interface WorkflowDoc {
   journalEntryId: string | null;
   /** The document total, for rules that depend on it (purchase order approval limit). */
   amountPaise?: number;
+  /** Extra facts a type's rules judge by (e.g. a quotation's discount and the managers' limit). */
+  rules?: Partial<TransitionContext>;
 }
 
 /** What a read-access rule may look at: a loaded document or an inbox summary. */
@@ -63,6 +65,10 @@ export interface DocSummary {
   projectId: string | null;
   createdBy: string;
   createdAt: Date;
+  /** Extra facts for the type's rules (as on WorkflowDoc). */
+  rules?: Partial<TransitionContext>;
+  /** The pending step is the owner's whoever made it (e.g. a quotation over the managers' discount limit). */
+  ownerStep?: boolean;
 }
 
 export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
@@ -251,6 +257,7 @@ export async function transition(
     creatorRole: await roleOf(tx, doc.createdBy),
     ownerSelfApprove: (await getSetting<boolean>(tx, 'approval.owner_self_approve')) === true,
     ...(await amountRules(tx, doc)),
+    ...doc.rules,
   });
   if (!check.ok) {
     const messages = {
@@ -387,7 +394,7 @@ export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]>
       const creatorRole = roleById.get(d.createdBy)!;
       const isCreator = d.createdBy === user.id;
       if (user.role === 'manager' && isCreator) return false;
-      if (user.role === 'owner' && d.status === 'submitted' && creatorRole !== 'manager' && !ownerVerifiesAll) {
+      if (user.role === 'owner' && d.status === 'submitted' && creatorRole !== 'manager' && !ownerVerifiesAll && !d.ownerStep) {
         return false;
       }
       const action = pendingAction(d.docType, d.status);
@@ -399,6 +406,7 @@ export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]>
         ownerSelfApprove,
         amountPaise: d.amountPaise,
         ownerApprovalThresholdPaise: threshold,
+        ...d.rules,
       }).ok;
     })
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.getTime() - b.createdAt.getTime());
