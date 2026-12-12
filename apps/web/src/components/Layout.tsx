@@ -2,6 +2,7 @@ import { can, fyOf, type Role } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
+  Calculator,
   CalendarDays,
   ChevronDown,
   ChevronRight,
@@ -9,12 +10,15 @@ import {
   CircleUserRound,
   Ellipsis,
   ClipboardList,
+  FileSignature,
   FileText,
   HardHat,
   LogOut,
+  NotebookPen,
   PackageCheck,
   Plus,
   ReceiptIndianRupee,
+  Ruler,
   ShoppingCart,
   ReceiptText,
   X,
@@ -67,14 +71,25 @@ export function createItems(role: Role): MenuItem[] {
     if (items.length > 0) items.push({ type: 'separator' });
     items.push(...purchase);
   }
-  if (can(role, 'attendance.mark')) {
+  const contracts: MenuItem[] = [];
+  if (can(role, 'contracts.manage')) contracts.push({ label: 'Work order', description: 'Scope and rates for a contractor', icon: FileSignature, to: '/work-orders/new' });
+  if (can(role, 'mb.record')) contracts.push({ label: 'Measurement', description: 'Work done, by L × B × H', icon: Ruler, to: '/measurements/new' });
+  if (can(role, 'ra_bills.create')) contracts.push({ label: 'RA bill', description: 'Running bill from measurements', icon: Calculator, to: '/ra-bills/new' });
+  if (contracts.length > 0) {
     if (items.length > 0) items.push({ type: 'separator' });
-    items.push({ label: 'Mark attendance', description: "Today's labour at site", icon: HardHat, to: '/labour' });
+    items.push(...contracts);
+  }
+  const site: MenuItem[] = [];
+  if (can(role, 'attendance.mark')) site.push({ label: 'Mark attendance', description: "Today's labour at site", icon: HardHat, to: '/labour' });
+  if (can(role, 'dpr.create')) site.push({ label: 'Daily report', description: "Today's progress at site", icon: NotebookPen, to: '/dpr/new' });
+  if (site.length > 0) {
+    if (items.length > 0) items.push({ type: 'separator' });
+    items.push(...site);
   }
   return items;
 }
 
-const SEGMENT_LABEL: Record<string, string> = { new: 'New', 'wage-sheets': 'Wage sheets', balances: 'Balances', print: 'Print' };
+const SEGMENT_LABEL: Record<string, string> = { new: 'New', 'wage-sheets': 'Wage sheets', balances: 'Balances', print: 'Print', tasks: 'Tasks', norms: 'Material norms' };
 
 /** Breadcrumb trail for the top bar: section, then any sub-page. */
 function useCrumbs(): { label: string; to?: string }[] {

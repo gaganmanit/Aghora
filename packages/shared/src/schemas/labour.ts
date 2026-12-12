@@ -30,6 +30,8 @@ export const attendanceEntrySchema = z
     partyId: z.string().uuid(),
     status: z.enum(ATTENDANCE_STATUSES),
     otHours: otHoursSchema.default("0.0"),
+    /** The project task / BOQ activity the labourer worked on (labour cost by task). */
+    taskId: z.string().uuid().nullish(),
   })
   .strict();
 

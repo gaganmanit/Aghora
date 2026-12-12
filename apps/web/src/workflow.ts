@@ -10,6 +10,11 @@ export const DOC_API_PATH: Record<DocType, string> = {
   purchase_order: '/api/purchase-orders',
   grn: '/api/grns',
   vendor_verification: '/api/vendor-verifications',
+  work_order: '/api/work-orders',
+  measurement: '/api/measurements',
+  ra_bill: '/api/ra-bills',
+  dpr: '/api/dpr',
+  attendance_day: '/api/attendance-days',
 };
 
 export const DOC_LABEL: Record<DocType, string> = {
@@ -21,6 +26,11 @@ export const DOC_LABEL: Record<DocType, string> = {
   purchase_order: 'Purchase order',
   grn: 'Delivery (GRN)',
   vendor_verification: 'Vendor visit',
+  work_order: 'Work order',
+  measurement: 'Measurement',
+  ra_bill: 'RA bill',
+  dpr: 'Daily report',
+  attendance_day: 'Attendance day',
 };
 
 /** Screen that shows one document of each type (a route with an `$id` param). */
@@ -33,6 +43,11 @@ export const DOC_DETAIL_ROUTE: Record<DocType, string> = {
   purchase_order: '/purchase-orders/$id',
   grn: '/deliveries/$id',
   vendor_verification: '/vendors',
+  work_order: '/work-orders/$id',
+  measurement: '/measurements/$id',
+  ra_bill: '/ra-bills/$id',
+  dpr: '/dpr/$id',
+  attendance_day: '/labour',
 };
 
 export const ACTION_LABEL: Record<Action, string> = {

@@ -5,6 +5,7 @@ import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { attendance } from '../db/schema/labour.js';
+import { projectTasks } from '../db/schema/site.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 
@@ -54,10 +55,22 @@ async function loadLabourers(db: DbOrTx, partyIds: string[]): Promise<Map<string
   return new Map(rows.map((r) => [r.id, r.name]));
 }
 
+/** Tasks named on a marking: the project's own, active ones (422 BAD_TASK). */
+async function assertTasks(db: DbOrTx, projectId: string, ids: ReadonlyArray<string | null | undefined>): Promise<void> {
+  const wanted = [...new Set(ids.filter((x): x is string => !!x))];
+  if (wanted.length === 0) return;
+  const rows = await db.select().from(projectTasks).where(inArray(projectTasks.id, wanted));
+  for (const id of wanted) {
+    const t = rows.find((r) => r.id === id);
+    if (!t || t.projectId !== projectId) throw new DomainError('BAD_TASK', 422, 'The task must be one of this project\'s tasks');
+    if (!t.active) throw new DomainError('BAD_TASK', 422, `Task ${t.name} is closed`);
+  }
+}
+
 export interface MarkResult {
   projectId: string;
   date: string;
-  entries: Array<{ partyId: string; status: AttendanceStatus; otHours: string; outsideGeofence: boolean }>;
+  entries: Array<{ partyId: string; status: AttendanceStatus; otHours: string; taskId: string | null; outsideGeofence: boolean }>;
   /** Labourers whose marking was made outside the project's geofence. */
   outsideGeofence: string[];
   /** Distance from the site in metres, when the project has a geofence and a position was given. */
@@ -87,6 +100,7 @@ export async function markAttendance(
 
   const partyIds = input.entries.map((e) => e.partyId);
   const names = await loadLabourers(tx, partyIds);
+  await assertTasks(tx, projectId, input.entries.map((e) => e.taskId));
 
   const existing = await tx
     .select()
@@ -116,6 +130,7 @@ export async function markAttendance(
     date,
     status: e.status,
     otHours: e.otHours,
+    taskId: e.taskId ?? null,
     lat: input.lat ?? null,
     lng: input.lng ?? null,
     outsideGeofence: outside,
@@ -132,6 +147,7 @@ export async function markAttendance(
       set: {
         status: sql`excluded.status`,
         otHours: sql`excluded.ot_hours`,
+        taskId: sql`excluded.task_id`,
         lat: sql`excluded.lat`,
         lng: sql`excluded.lng`,
         outsideGeofence: sql`excluded.outside_geofence`,
@@ -149,6 +165,7 @@ export async function markAttendance(
     partyId: e.partyId,
     status: e.status,
     otHours: e.otHours,
+    taskId: e.taskId ?? null,
     outsideGeofence: outside,
   }));
   await writeAudit(tx, {
@@ -157,7 +174,7 @@ export async function markAttendance(
     action: 'mark',
     entity: 'attendance',
     entityId: `${projectId}/${date}`,
-    before: existing.map((r) => ({ partyId: r.partyId, status: r.status, otHours: r.otHours })),
+    before: existing.map((r) => ({ partyId: r.partyId, status: r.status, otHours: r.otHours, taskId: r.taskId })),
     after: { entries, lat: input.lat ?? null, lng: input.lng ?? null, distanceM },
   });
   return {
@@ -172,6 +189,7 @@ export async function markAttendance(
 interface GridCell {
   status: AttendanceStatus;
   otHours: string;
+  taskId: string | null;
   outsideGeofence: boolean;
   /** Held by a wage sheet: no longer editable. */
   locked: boolean;
@@ -203,6 +221,7 @@ export async function attendanceGrid(db: DbOrTx, projectId: string, from: string
       date: attendance.date,
       status: attendance.status,
       otHours: attendance.otHours,
+      taskId: attendance.taskId,
       outsideGeofence: attendance.outsideGeofence,
       markedBy: attendance.markedBy,
       markedAt: attendance.markedAt,
@@ -223,6 +242,7 @@ export async function attendanceGrid(db: DbOrTx, projectId: string, from: string
     l.days[r.date] = {
       status: r.status,
       otHours: r.otHours,
+      taskId: r.taskId,
       outsideGeofence: r.outsideGeofence,
       locked: r.wageSheetId !== null,
       markedBy: r.markedBy,

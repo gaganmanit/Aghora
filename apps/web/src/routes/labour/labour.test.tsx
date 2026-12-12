@@ -30,9 +30,14 @@ function asUser(role: Parameters<typeof user>[0]) {
   return me;
 }
 
+const slab = { id: newId(), projectId: PROJECT.id, code: 'A-SLAB2', name: 'Block A slab shuttering', active: true, createdAt: '2026-12-01T05:00:00Z', labourDays: '12.5', lastWorked: today };
+const plaster = { id: newId(), projectId: PROJECT.id, code: null, name: 'Internal plaster', active: true, createdAt: '2026-12-01T05:00:00Z', labourDays: '0.0', lastWorked: null };
+
 /** Ramesh and Suresh are free; Mahesh's attendance today is already on a wage sheet. */
-function labourHandlers(puts: unknown[]) {
+function labourHandlers(puts: unknown[], tasks: unknown[] = []) {
   server.use(
+    http.get(`/api/projects/${PROJECT.id}/tasks`, () => HttpResponse.json(tasks)),
+    http.get(`/api/projects/${PROJECT.id}/attendance/:date/day`, () => HttpResponse.json({ day: null })),
     http.get('/api/parties', () => HttpResponse.json([ramesh, suresh, mahesh])),
     http.get(`/api/projects/${PROJECT.id}/attendance`, () =>
       HttpResponse.json({
@@ -70,8 +75,8 @@ describe('Attendance', () => {
     const body = puts[0] as { entries: { partyId: string; status: string; otHours: string }[] };
     expect(body.entries.sort((a, b) => a.partyId.localeCompare(b.partyId))).toEqual(
       [
-        { partyId: ramesh.id, status: 'P', otHours: '0.0' },
-        { partyId: suresh.id, status: 'P', otHours: '0.0' },
+        { partyId: ramesh.id, status: 'P', otHours: '0.0', taskId: null },
+        { partyId: suresh.id, status: 'P', otHours: '0.0', taskId: null },
       ].sort((a, b) => a.partyId.localeCompare(b.partyId)),
     );
     expect(await screen.findByText(`Attendance saved for ${formatDate(today)}.`)).toBeTruthy();
@@ -103,8 +108,37 @@ describe('Attendance', () => {
     await userEvent.click(screen.getByRole('button', { name: /Save attendance/ }));
     await waitFor(() => expect(puts).toHaveLength(1));
     const entries = (puts[0] as { entries: { partyId: string; status: string; otHours: string }[] }).entries;
-    expect(entries.find((e) => e.partyId === ramesh.id)).toEqual({ partyId: ramesh.id, status: 'P', otHours: '1.5' });
-    expect(entries.find((e) => e.partyId === suresh.id)).toEqual({ partyId: suresh.id, status: 'A', otHours: '0.0' });
+    expect(entries.find((e) => e.partyId === ramesh.id)).toEqual({ partyId: ramesh.id, status: 'P', otHours: '1.5', taskId: null });
+    expect(entries.find((e) => e.partyId === suresh.id)).toEqual({ partyId: suresh.id, status: 'A', otHours: '0.0', taskId: null });
+  });
+
+  it('books a day to a site task, one by one or everyone marked at once', async () => {
+    asUser('supervisor');
+    const puts: unknown[] = [];
+    labourHandlers(puts, [slab, plaster]);
+    renderApp('/labour');
+    await userEvent.click(await screen.findByRole('button', { name: 'Ramesh present' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Suresh half day' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Book everyone marked to a task' }), slab.id);
+    // Mahesh's day is on a wage sheet: its task cannot change.
+    expect((screen.getByRole('combobox', { name: 'Mahesh task' }) as HTMLSelectElement).disabled).toBe(true);
+    // An absent day carries no task.
+    await userEvent.click(screen.getByRole('button', { name: 'Suresh absent' }));
+    expect(screen.queryByRole('combobox', { name: 'Suresh task' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Suresh half day' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Suresh task' }), plaster.id);
+    await userEvent.click(screen.getByRole('button', { name: /Save attendance/ }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    const entries = (puts[0] as { entries: { partyId: string; taskId: string | null }[] }).entries;
+    expect(entries.find((e) => e.partyId === ramesh.id)?.taskId).toBe(slab.id);
+    expect(entries.find((e) => e.partyId === suresh.id)?.taskId).toBe(plaster.id);
+  });
+
+  it('offers the group photo of the day to whoever marks attendance', async () => {
+    asUser('supervisor');
+    labourHandlers([]);
+    renderApp('/labour');
+    expect(await screen.findByText('Take the group photo')).toBeTruthy();
   });
 
   it('shows a supervisor no rupee amounts or office tabs', async () => {

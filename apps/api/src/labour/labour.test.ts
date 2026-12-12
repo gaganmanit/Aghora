@@ -97,9 +97,9 @@ describe('attendance', () => {
     );
     expect(res).toMatchObject({ projectId: w.projectId, date: day(1), outsideGeofence: [], distanceM: 0 });
     expect(res.entries).toEqual([
-      { partyId: ramesh, status: 'P', otHours: '2.0', outsideGeofence: false },
-      { partyId: suresh, status: 'H', otHours: '0.0', outsideGeofence: false },
-      { partyId: mahesh, status: 'A', otHours: '0.0', outsideGeofence: false },
+      { partyId: ramesh, status: 'P', otHours: '2.0', taskId: null, outsideGeofence: false },
+      { partyId: suresh, status: 'H', otHours: '0.0', taskId: null, outsideGeofence: false },
+      { partyId: mahesh, status: 'A', otHours: '0.0', taskId: null, outsideGeofence: false },
     ]);
     const rows = await w.db.select().from(attendance).where(eq(attendance.date, day(1)));
     expect(rows).toHaveLength(3);

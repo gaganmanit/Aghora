@@ -1,0 +1,17 @@
+import type { FastifyInstance } from 'fastify';
+import { contractorRoutes } from './contractors.js';
+import { measurementRoutes } from './measurements.js';
+import { raBillRoutes } from './ra-bills.js';
+import { rateCardRoutes } from './rate-cards.js';
+import { contractSummaryRoutes } from './summary.js';
+import { workOrderRoutes } from './work-orders.js';
+
+/** Contractors (M8): contractors, norms and rate cards, work orders, measurement book, RA bills, KPIs. */
+export async function contractRoutes(app: FastifyInstance): Promise<void> {
+  await app.register(contractorRoutes);
+  await app.register(rateCardRoutes);
+  await app.register(contractSummaryRoutes);
+  await app.register(raBillRoutes);
+  await app.register(workOrderRoutes);
+  await app.register(measurementRoutes);
+}

@@ -77,6 +77,8 @@ const DONE: Record<Action, string> = {
   discard: 'discarded',
 };
 const NEGATIVE = new Set<Action>(['reject', 'cancel', 'discard']);
+/** Documents that post no journal entry: cancelling them reverses nothing. */
+const NO_POSTING = new Set<DocType>(['indent', 'purchase_order', 'work_order', 'measurement', 'dpr']);
 
 /** Words for a step's confirm dialog, to ask for a comment (e.g. approving a bill that does not match its order). */
 export interface StepDialog {
@@ -125,8 +127,7 @@ export function useWorkflowActions({ docType, doc, only, awaitingMe, attachmentI
       api(actionUrl(docType, doc.id, action), { method: 'POST', body: comment ? { comment } : {} }),
     onSuccess: async (_data, { action }) => {
       setDialog(null);
-      // Indents and purchase orders post no entry, so cancelling reverses nothing.
-      const done = action === 'cancel' && (docType === 'indent' || docType === 'purchase_order') ? 'cancelled' : DONE[action];
+      const done = action === 'cancel' && NO_POSTING.has(docType) ? 'cancelled' : DONE[action];
       toast.success(`${DOC_LABEL[docType]} ${done}`);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['docs'] }),

@@ -41,6 +41,20 @@ import { SsoPage } from './routes/sso';
 import { UsersPage } from './routes/users';
 import { VoucherDetailPage } from './routes/vouchers/VoucherDetailPage';
 import { VouchersPage } from './routes/vouchers/VouchersPage';
+import { ContractorDetailPage } from './routes/contracts/ContractorDetailPage';
+import { ContractorsPage } from './routes/contracts/ContractorsPage';
+import { MbDetailPage } from './routes/contracts/MbDetailPage';
+import { MeasurementsPage, NewMeasurementPage } from './routes/contracts/MeasurementsPage';
+import { NormsPage } from './routes/contracts/NormsPage';
+import { RaBillDetailPage } from './routes/contracts/RaBillDetailPage';
+import { RaBillPrintPage } from './routes/contracts/RaBillPrintPage';
+import { NewRaBillPage, RaBillsPage } from './routes/contracts/RaBillsPage';
+import { WoDetailPage } from './routes/contracts/WoDetailPage';
+import { NewWorkOrderPage, WorkOrdersPage } from './routes/contracts/WorkOrdersPage';
+import { WoPrintPage } from './routes/contracts/WoPrintPage';
+import { DprDetailPage } from './routes/site/DprDetailPage';
+import { DprListPage, NewDprPage } from './routes/site/DprListPage';
+import { TasksPage } from './routes/site/TasksPage';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -88,6 +102,11 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/deliveries': GrnsPage,
   '/stock': StockPage,
   '/vendors': VendorsPage,
+  '/contractors': ContractorsPage,
+  '/work-orders': WorkOrdersPage,
+  '/measurements': MeasurementsPage,
+  '/ra-bills': RaBillsPage,
+  '/dpr': DprListPage,
   '/items': ItemsPage,
   '/masters': MastersPage,
   '/users': UsersPage,
@@ -288,6 +307,128 @@ const wageSheetDetailRoute = createRoute({
 
 const balancesRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/balances', beforeLoad: guardOffice, component: BalancesPage });
 
+// --- Contracts (stream A): contractors, work orders, measurement book, RA bills ---------------
+
+const normsRoute = createRoute({ getParentRoute: () => appRoute, path: '/contractors/norms', beforeLoad: guardSection('/contractors'), component: NormsPage });
+
+const contractorDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/contractors/$id',
+  beforeLoad: guardSection('/contractors'),
+  component: function ContractorDetailRoute() {
+    const { id } = contractorDetailRoute.useParams();
+    return <ContractorDetailPage key={id} id={id} />;
+  },
+});
+
+const newWoRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/work-orders/new',
+  beforeLoad: guardSection('/contractors'),
+  validateSearch: uuidSearch('contractorId') as (s: Record<string, unknown>) => { contractorId?: string },
+  component: function NewWoRoute() {
+    const { contractorId } = newWoRoute.useSearch();
+    return <NewWorkOrderPage key={contractorId ?? ''} contractorId={contractorId} />;
+  },
+});
+
+const woDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/work-orders/$id',
+  beforeLoad: guardSection('/work-orders'),
+  component: function WoDetailRoute() {
+    const { id } = woDetailRoute.useParams();
+    return <WoDetailPage key={id} id={id} />;
+  },
+});
+
+const woPrintRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/work-orders/$id/print',
+  beforeLoad: guardSection('/contractors'),
+  component: function WoPrintRoute() {
+    const { id } = woPrintRoute.useParams();
+    return <WoPrintPage key={id} id={id} />;
+  },
+});
+
+const newMbRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/measurements/new',
+  beforeLoad: guardSection('/measurements'),
+  validateSearch: uuidSearch('workOrderId') as (s: Record<string, unknown>) => { workOrderId?: string },
+  component: function NewMbRoute() {
+    const { workOrderId } = newMbRoute.useSearch();
+    return <NewMeasurementPage key={workOrderId ?? ''} workOrderId={workOrderId} />;
+  },
+});
+
+const mbDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/measurements/$id',
+  beforeLoad: guardSection('/measurements'),
+  component: function MbDetailRoute() {
+    const { id } = mbDetailRoute.useParams();
+    return <MbDetailPage key={id} id={id} />;
+  },
+});
+
+const newRaRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/ra-bills/new',
+  beforeLoad: guardSection('/ra-bills'),
+  validateSearch: uuidSearch('workOrderId') as (s: Record<string, unknown>) => { workOrderId?: string },
+  component: function NewRaRoute() {
+    const { workOrderId } = newRaRoute.useSearch();
+    return <NewRaBillPage key={workOrderId ?? ''} workOrderId={workOrderId} />;
+  },
+});
+
+const raDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/ra-bills/$id',
+  beforeLoad: guardSection('/ra-bills'),
+  component: function RaDetailRoute() {
+    const { id } = raDetailRoute.useParams();
+    return <RaBillDetailPage key={id} id={id} />;
+  },
+});
+
+const raPrintRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/ra-bills/$id/print',
+  beforeLoad: guardSection('/ra-bills'),
+  component: function RaPrintRoute() {
+    const { id } = raPrintRoute.useParams();
+    return <RaBillPrintPage key={id} id={id} />;
+  },
+});
+
+// --- Site (stream A): daily reports and attendance tasks --------------------------------------
+
+const newDprRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/dpr/new',
+  beforeLoad: guardSection('/dpr'),
+  validateSearch: uuidSearch('projectId') as (s: Record<string, unknown>) => { projectId?: string },
+  component: function NewDprRoute() {
+    const { projectId } = newDprRoute.useSearch();
+    return <NewDprPage key={projectId ?? ''} projectId={projectId} />;
+  },
+});
+
+const dprDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/dpr/$id',
+  beforeLoad: guardSection('/dpr'),
+  component: function DprDetailRoute() {
+    const { id } = dprDetailRoute.useParams();
+    return <DprDetailPage key={id} id={id} />;
+  },
+});
+
+const tasksRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/tasks', beforeLoad: guardSection('/labour'), component: TasksPage });
+
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
 
@@ -317,6 +458,19 @@ const routeTree = rootRoute.addChildren([
     grnDetailRoute,
     vendorDetailRoute,
     itemDetailRoute,
+    normsRoute,
+    contractorDetailRoute,
+    newWoRoute,
+    woDetailRoute,
+    woPrintRoute,
+    newMbRoute,
+    mbDetailRoute,
+    newRaRoute,
+    raDetailRoute,
+    raPrintRoute,
+    newDprRoute,
+    dprDetailRoute,
+    tasksRoute,
     notFoundRoute,
   ]),
 ]);

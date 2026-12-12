@@ -66,6 +66,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '5100', name: 'Materials', parent: '5000', requiresProject: true },
   { code: '5200', name: 'Direct Labour Wages', parent: '5000', requiresProject: true },
   { code: '5300', name: 'Sub-contractor Charges', parent: '5000', requiresProject: true },
+  /** Material wastage, excess material and penalties recovered from contractors on RA bills (credit balance). */
+  { code: '5310', name: 'Recoveries from Contractors', parent: '5000', requiresProject: true },
   { code: '5400', name: 'Machinery & Tool Hire', parent: '5000', requiresProject: true },
   { code: '5500', name: 'Site Expenses', parent: '5000', requiresProject: true },
   { code: '5600', name: 'Transport & Freight', parent: '5000', requiresProject: true },

@@ -21,6 +21,18 @@ export const PERMISSIONS = {
   /** Record a delivery at site (GRN) and material issued to work. */
   "grn.create": ["owner", "manager", "supervisor"],
   "stock.issue": ["owner", "manager", "supervisor"],
+  /** Contractor profiles, rate cards and work-order drafts. Approval is the workflow's (owner). */
+  "contracts.manage": ["owner", "manager", "accountant"],
+  /** Record measurements in the measurement book (verification is an owner's or manager's). */
+  "mb.record": ["owner", "manager", "supervisor"],
+  /** Build RA bills from verified measurements. */
+  "ra_bills.create": ["owner", "manager", "accountant"],
+  /** Write the daily progress report of a site (review is an owner's or manager's). */
+  "dpr.create": ["owner", "manager", "supervisor"],
+  /** Material norms (consumption per unit of work) used by the daily alignment. */
+  "norms.manage": ["owner", "manager"],
+  /** A project's task list that attendance is tagged to. */
+  "tasks.manage": ["owner", "manager", "supervisor"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -41,6 +53,11 @@ export const DOC_TYPES = [
   "purchase_order",
   "grn",
   "vendor_verification",
+  "work_order",
+  "measurement",
+  "ra_bill",
+  "dpr",
+  "attendance_day",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -54,6 +71,11 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   purchase_order: "purchase.manage",
   grn: "grn.create",
   vendor_verification: "vendors.verify",
+  work_order: "contracts.manage",
+  measurement: "mb.record",
+  ra_bill: "ra_bills.create",
+  dpr: "dpr.create",
+  attendance_day: "attendance.mark",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
@@ -235,7 +257,13 @@ function checkDraftOnly(role: Role, action: Action, c: TransitionContext): Trans
 export function checkDocTransition(docType: DocType, role: Role, action: Action, c: TransitionContext): TransitionCheck {
   switch (docType) {
     case "indent":
+    case "measurement":
+    case "dpr":
+      // One check by an owner or manager who did not make it: verify-and-lock (measurement), review (DPR).
       return checkIndent(role, action, c);
+    case "attendance_day":
+      // Not a workflow document: it only holds the day's group photo.
+      return deny("INVALID_TRANSITION");
     case "purchase_order":
       return checkPurchaseOrder(role, action, c);
     case "grn":
@@ -252,7 +280,7 @@ export function canDocTransition(docType: DocType, role: Role, action: Action, c
 
 /** The step a document waiting in `status` needs next (for the approval inbox), if any. */
 export function pendingAction(docType: DocType, status: DocStatus): Action | undefined {
-  if (docType === "grn" || docType === "vendor_verification") return undefined;
-  if (docType === "indent") return status === "submitted" ? "approve" : undefined;
+  if (docType === "grn" || docType === "vendor_verification" || docType === "attendance_day") return undefined;
+  if (docType === "indent" || docType === "measurement" || docType === "dpr") return status === "submitted" ? "approve" : undefined;
   return status === "submitted" ? "verify" : status === "verified" ? "approve" : undefined;
 }

@@ -12,3 +12,5 @@ export * from "./labour";
 export * from "./schemas/labour";
 export * from "./words";
 export * from "./schemas/procurement";
+export * from "./schemas/contracts";
+export * from "./schemas/site";
