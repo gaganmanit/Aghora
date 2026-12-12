@@ -23,7 +23,8 @@
 | `d17eb24` | Office cancellation during delivery or billing. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49017958335) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49017962907) checks passed. |
 | `a18c92d` | Asset transfers, check-ins and the equipment link readiness fix. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49019567244) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49019571785) checks passed. |
 | `0c49dc9` | Loss reports and reversals across equipment transfers. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49021019523) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49021024100) checks passed. |
-| Equipment event dates | Migrations 0025 to 0029 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `6cee899` | Equipment dates, transfers and historical corrections. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49021831923) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49021835705) checks passed. |
+| Contractor recoveries | Migrations 0025 to 0029 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -283,6 +284,18 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** All 1,377 tests passed across shared (200), API (738) and web (439). Chromium passed 43 scenarios, WebKit passed 20 and the previous-release comparison passed. Both production builds, typechecks, strict compilation of eight browser specifications, ShellCheck, route and retention tests passed. All 671 non-document files matched the verification copy.
 
+## Contractor recoveries and voucher credit
+
+**What failed.** The API accepted two ₹600 recoveries against one ₹1,000 voucher. A separate run closed a recovery using a receipt that another operator had just cancelled. The register also missed valid credit when a line inherited its project from the voucher. These were isolated fixtures. [Product comparisons](../research/erp-crm/pass-02.md#contractor-recoveries-and-voucher-credit).
+
+**Accounting checks.** [Settlement](../../apps/api/src/inventory/recoveries.ts) now takes the voucher lock before the recovery lock, in the same order as cancellation. It checks the posted status and remaining credit under both locks. The project follows the same line override and header fallback as the journal. [Ten API tests](../../apps/api/src/inventory/recoveryConcurrency.test.ts) include both commit orders, a shared budget, independent receipts, repeated settlement, project splits and reversals. One ₹600 amount stayed open when the receipt could cover only one. A ₹1,200 receipt cleared both. Cancellation restored the open amounts and reversed the journal once.
+
+**Interrupted work.** An uncertain reply locks the entered voucher or waiver reason. **Check status** reads the saved record and compares the contractor, site, source and amount. A different settlement shows its actual reference. An open record permits a deliberate retry. A refusal hides cached details. The [13 form checks](../../apps/web/src/routes/site/ContractorRecovery.test.tsx) also cover a failed lookup and a refresh of the billing deductions. Unsent text is kept only while the dialog remains open.
+
+**Browser verification.** A [synthetic receipt](../../e2e/contractor-recovery.spec.ts) settled a ₹75 tool loss, the response was interrupted and the office confirmed the result with one write. Cancelling the receipt reopened the amount. The owner then waived it once on a phone. The previous `6cee899` client lost the reply and showed the posted reference in the updated mobile list after reload with no replay. Reviewed the [phone](pass-02/contractor-recovery-390.png) and [desktop](pass-02/contractor-recovery-1440.png) confirmations. Independent review found no remaining blocker in the changed flow.
+
+**Verification.** All 1,400 tests passed across shared (200), API (748) and web (452). Chromium passed 44 scenarios, WebKit passed 21 and the previous-release comparison passed. Both production builds, typechecks, strict compilation of nine browser specifications, ShellCheck, route and retention tests passed. All 674 non-document files matched the verification copy.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -292,10 +305,10 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 1 · Quotation | Premium, Smart, saved draft, stale export, revised terms, signing version, pricing review, competing saves and version-specific reprints | Include the retained-browser refresh requirement in release checks |
 | 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and recovery of both turnkey and unit bookings, concurrent holds and cancellation history | Include refresh and active booking review in release checks |
 | 3 · JV land | Parcel and scheduler, payment recovery, checklist and closure races, separate approvals, reversals and linked ledgers | Recheck legacy drafts and open tabs on release |
-| 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits | Check rounding, locked periods and detailed sales and tax reversals |
+| 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits, voucher credit allocation and reversal | Check rounding, locked periods and detailed sales and tax reversals |
 | 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments, cancellation during linked saves and recovery after a lost receipt | Check edits to a saved order in two tabs and recovery when the creation response itself is lost |
 | 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent item codes, duplicate mappings, date-aware rate selection and issue checks | Verify prior-period pricing requirements before adding rate history |
-| 7 · Stock and assets | Count adjustments, transfers, interrupted check-ins, assignment permissions, direct equipment links, photo recovery, pending write-offs, reversals and event dates | Check wastage and contractor recoveries |
+| 7 · Stock and assets | Count adjustments, transfers, interrupted check-ins, assignment permissions, direct equipment links, photo recovery, pending write-offs, reversals, event dates and voucher settlements | Check wastage permissions and draft continuity |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
 | 9 · Direct labour | Phone recovery, concurrent operators, wage locking, approval, cash payment, duplicate rejection and reversal | Verify geofence, dated-rate changes and longer disconnected site work |
 | 10 · Site reporting | Daily report, task and photograph | Check failed uploads, offline recovery and assignment changes |

@@ -420,6 +420,7 @@ export interface RecoveryRow {
   description: string;
   amountPaise: number;
   status: 'open' | 'recovered' | 'waived';
+  raBillId?: string | null;
   raBillRef: string | null;
   recoveredOn: string | null;
   waiveReason: string | null;

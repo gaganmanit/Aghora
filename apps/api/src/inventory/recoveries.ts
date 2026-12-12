@@ -104,16 +104,20 @@ export async function settleRaBillRecoveries(tx: Tx, bill: { id: string; docNo: 
  * the other recoveries settled by the same voucher. If the voucher names parties, the contractor
  * must be one of them.
  */
-async function settlingVoucher(tx: Tx, voucherNo: string, r: typeof contractorRecoveries.$inferSelect) {
-  const [v] = await tx.select().from(vouchers).where(eq(vouchers.docNo, voucherNo));
-  if (!v) throw new DomainError('UNKNOWN_VOUCHER', 422, `No voucher ${voucherNo}`);
+async function assertVoucherCredit(tx: Tx, v: typeof vouchers.$inferSelect, r: typeof contractorRecoveries.$inferSelect) {
+  // The caller locks voucher then recovery. The credit budget and posted status stay
+  // stable until settlement commits, in the same lock order used by voucher cancellation.
+  const voucherNo = v.docNo!;
   if (v.status !== 'posted') throw new DomainError('VOUCHER_NOT_POSTED', 422, `${voucherNo} is not posted`);
   if (v.type !== 'receipt' && v.type !== 'journal') throw new DomainError('WRONG_VOUCHER', 422, 'Settle a recovery with the receipt or journal voucher that credits 5310 Recoveries from Contractors');
   const lines = await tx.select().from(voucherLines).where(eq(voucherLines.voucherId, v.id));
   const parties = new Set(lines.map((l) => l.partyId).filter((p): p is string => !!p));
   if (parties.size > 0 && !parties.has(r.contractorId)) throw new DomainError('WRONG_PARTY', 422, `${voucherNo} is not with this contractor`);
   const recoveries = await systemAccount(tx, CONTRACTOR_RECOVERIES_ACCOUNT);
-  const credited = lines.filter((l) => l.accountId === recoveries.id && l.projectId === r.projectId).reduce((s, l) => s + l.creditPaise - l.debitPaise, 0);
+  // Use the project recorded in the journal. A line can override the header.
+  const credited = lines
+    .filter((l) => l.accountId === recoveries.id && (l.projectId ?? v.projectId) === r.projectId)
+    .reduce((s, l) => s + l.creditPaise - l.debitPaise, 0);
   const [used] = await tx
     .select({ total: sql<string>`coalesce(sum(${contractorRecoveries.amountPaise}), 0)::text` })
     .from(contractorRecoveries)
@@ -122,7 +126,6 @@ async function settlingVoucher(tx: Tx, voucherNo: string, r: typeof contractorRe
   if (left < r.amountPaise) {
     throw new DomainError('VOUCHER_SHORT', 422, `${voucherNo} credits ${formatINR(Math.max(left, 0))} to 5310 Recoveries from Contractors for this site that is not yet matched; ${formatINR(r.amountPaise)} is needed`);
   }
-  return v;
 }
 
 /** Cancelling a voucher that settled recoveries reverses its 5310 credit: they are open again. */
@@ -190,8 +193,8 @@ export async function listRecoveries(db: DbOrTx, f: { contractorId?: string; pro
  * Contractor recoveries (the contract with RA billing):
  *  - GET /api/wastage/recoverable?contractorId=&projectId= → { contractorId, totalPaise, recoveries[] }:
  *    the open recoveries an RA bill should deduct (wastage and lost tools), oldest first.
- *  - POST /api/wastage/recoveries/:id/recover { raBillRef, raBillId?, recoveredOn } marks one
- *    deducted (recoveries.settle: owner, accountant); 409 RECOVERY_NOT_OPEN if it is not open.
+ *  - POST /api/wastage/recoveries/:id/recover { voucherNo } closes an open recovery against
+ *    a posted receipt or journal. Owners and accountants receive 409 if it is already closed.
  *  - POST /api/wastage/recoveries/:id/waive { reason } (owner) lets the contractor off.
  *  - GET /api/wastage/recoveries?status=&contractorId=&projectId= lists all, for the office.
  */
@@ -207,9 +210,9 @@ export async function recoveryRoutes(app: FastifyInstance): Promise<void> {
    * heldBy: { raBillId, raSeq, status } | null }] }, oldest first (heldBy: a draft or pending RA bill already
    * deducts it). The RA bill form offers these as deduction lines (recoveryId on the line); posting the
    * bill marks them recovered in the same transaction (settleRaBillRecoveries) and cancelling it opens
-   * them again. POST /api/wastage/recoveries/:id/recover { raBillRef, raBillId?, recoveredOn } (owner or
-   * accountant, permission recoveries.settle) stays for a recovery settled outside the RA bill flow. A recovery already settled or waived answers 409 RECOVERY_NOT_OPEN; nothing is posted
-   * here, the deduction is the RA bill's own entry. The owner can waive one with { reason } instead.
+   * them again. POST /api/wastage/recoveries/:id/recover { voucherNo } uses existing posted credit
+   * for an external settlement. No new journal is posted here. The owner can waive an
+   * open recovery with { reason }.
    */
   app.get('/api/wastage/recoverable', { preHandler: office }, async (req) => {
     const q = recoverableQuery.parse(req.query);
@@ -226,10 +229,18 @@ export async function recoveryRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const body = recoveryRecoverSchema.parse(req.body);
     return app.db.transaction(async (tx) => {
+      // Preserve missing/closed recovery errors before looking up its settlement voucher.
+      // Recheck the row after locking; this first read does not authorize any mutation.
+      const [reference] = await tx.select({ status: contractorRecoveries.status }).from(contractorRecoveries).where(eq(contractorRecoveries.id, id));
+      if (!reference) throw new DomainError('NOT_FOUND', 404, 'Recovery not found');
+      if (reference.status !== 'open') throw new DomainError('RECOVERY_NOT_OPEN', 409, `This recovery is already ${reference.status}`);
+      const voucherNo = body.voucherNo.trim().toUpperCase();
+      const [v] = await tx.select().from(vouchers).where(eq(vouchers.docNo, voucherNo)).for('update');
+      if (!v) throw new DomainError('UNKNOWN_VOUCHER', 422, `No voucher ${voucherNo}`);
       const [r] = await tx.select().from(contractorRecoveries).where(eq(contractorRecoveries.id, id)).for('update');
       if (!r) throw new DomainError('NOT_FOUND', 404, 'Recovery not found');
       if (r.status !== 'open') throw new DomainError('RECOVERY_NOT_OPEN', 409, `This recovery is already ${r.status}`);
-      const v = await settlingVoucher(tx, body.voucherNo.trim().toUpperCase(), r);
+      await assertVoucherCredit(tx, v, r);
       const [after] = await tx
         .update(contractorRecoveries)
         .set({ status: 'recovered', raBillRef: v.docNo, raBillId: null, voucherId: v.id, recoveredOn: v.date, settledBy: req.user.id, settledAt: new Date() })
