@@ -239,3 +239,13 @@ The synthetic register accepted a future change of holder immediately. It also a
 | [Dynamics 365 vendor payment reversal](https://learn.microsoft.com/en-us/dynamics365/finance/accounts-payable/reverse-vendor-payment) | A payment reversal undoes its application to the original invoice. | If the cancellation commits first, no recovery may use the reversed voucher. In the other order, verify that the recovery reopens and there is one journal reversal. |
 
 The synthetic site tests reproduced both competing credit allocations and a closed recovery linked to a cancelled voucher. The existing form also invited another submission after a lost reply. Preserve the typed voucher or waiver reason in the open dialog and let the user check the exact saved record. Display the actual settlement reference when another operator acted. Recheck open deductions for RA billing. Aghora still settles each recovery in full.
+
+## Two editors of a saved purchase order
+
+| Source | Observed behaviour | Aghora decision and regression |
+| --- | --- | --- |
+| [Business Central purchase order updates](https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/api-reference/v2.0/api/dynamics_purchaseorder_update) | A purchase order update carries the version of the record it was based on. A mismatch prevents the update. Omitted properties generally retain their values. | Send the timestamp that was visible when the editor opened. Check it after the parent indent and order locks. An unrelated change in another tab cannot silently replace all lines. |
+| [Microsoft Dataverse optimistic concurrency](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/optimistic-concurrency) | A missing row version and a mismatched version are both errors for conditional writes. | Older Aghora tabs omit the version. Return a conflict that explains how to recover, including when the order is still a draft. A fast edit must always advance the timestamp at browser precision. |
+| [ERPNext purchase order versioning](https://docs.frappe.io/erpnext/document-versioning) | The purchase order example records changes and links previous versions in the version log. | Preserve the existing audit trail. An unsuccessful save must write no audit change. Let staff compare their current form with a freshly read order before choosing whether to use it. |
+
+Two tabs could each send a full replacement of the same draft. The second could silently undo the first tab’s negotiated changes. A separate issue appeared when merely opening an existing order with empty terms or delivery date. The editor filled both from new-order defaults. Keep intentional blanks on saved drafts. New orders keep their normal defaults.

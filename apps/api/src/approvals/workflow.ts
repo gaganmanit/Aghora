@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, getTableName, inArray } from 'drizzle-orm';
+import { and, asc, eq, getTableName, inArray, type SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import {
   checkDocTransition,
@@ -73,6 +73,8 @@ export interface DocSummary {
 
 export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
   table: WorkflowTable;
+  /** Documents using updatedAt for edit conflicts can advance it in the database after workflow hooks. */
+  nextRevision?: () => SQL;
   /** The document, without locking (reads, access checks). */
   load(db: DbOrTx, id: string): Promise<D | null>;
   /** The document with its row locked FOR UPDATE until the transaction ends. */
@@ -275,7 +277,7 @@ export async function transition(
 
   const note = comment?.trim() || null;
   const result: TransitionResult = { docId: doc.id, from: doc.status, to: check.to };
-  const set: Record<string, unknown> = { status: check.to, updatedAt: new Date() };
+  const set: Record<string, unknown> = { status: check.to, updatedAt: def.nextRevision?.() ?? new Date() };
 
   switch (action) {
     case 'submit':

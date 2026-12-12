@@ -237,11 +237,12 @@ export const poCreateSchema = z
   .refine((p) => !p.expectedDate || p.expectedDate >= p.poDate, { path: ["expectedDate"], message: "Expected date cannot be before the order date" });
 export type PoCreate = z.infer<typeof poCreateSchema>;
 
+// Older clients can reach the API's actionable version conflict instead of a schema error.
 export const poPatchSchema = z
-  .object(poFields)
+  .object({ ...poFields, expectedUpdatedAt: z.string().datetime() })
   .partial()
   .strict()
-  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+  .refine((p) => Object.keys(p).some((key) => key !== "expectedUpdatedAt"), "Nothing to update");
 export type PoPatch = z.infer<typeof poPatchSchema>;
 
 export const poShortCloseSchema = z.object({ reason: text(500) }).strict();

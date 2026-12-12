@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClock, CalendarDays, CircleSlash, Clock3, FolderKanban, MapPin, PackageCheck, Pencil, Printer, ReceiptIndianRupee, Truck, UserRound } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { CommentDialog } from '../../components/CommentDialog';
 import { DocHistory } from '../../components/DocHistory';
@@ -46,9 +46,15 @@ const lineTax = (l: PoLine) => (l.cgstPaise ?? 0) + (l.sgstPaise ?? 0) + (l.igst
 export function PoDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: poKey(id), queryFn: () => api<PoDetail>(`/api/purchase-orders/${id}`) });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={PURCHASE_ORDERS_PATH} backLabel="All orders" />;
+  if (q.error && (!q.data || (q.error instanceof ApiError && [401, 403, 404].includes(q.error.status)))) return <DocLoadError error={q.error} backTo={PURCHASE_ORDERS_PATH} backLabel="All orders" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <PoView po={q.data} />;
+  return <>
+    {q.error && <Callout tone="warning" className="mb-5" title="Could not refresh this purchase order"
+      action={<Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>Check order again</Button>}>
+      Your open order entries are kept.
+    </Callout>}
+    <PoView key={q.data.id} po={q.data} />
+  </>;
 }
 
 function PoView({ po }: { po: PoDetail }) {

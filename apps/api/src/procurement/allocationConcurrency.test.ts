@@ -129,7 +129,7 @@ describe('Reviewed indent allocation', () => {
     }
     const res = await blockedByParent(ind.id, () => {
       if (change === 'GRN reversal') return go(w.owner, 'POST', '/api/grns/' + grn.id + '/cancel', { reason: 'Fictional delivery reversal', date });
-      if (change === 'edit' || change === 'remove') return go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { lines: [change === 'edit' ? line(ind.lines[0].id, '60') : { itemId, qty: '60', ratePaise: 10000, gstBps: 1800 }] });
+      if (change === 'edit' || change === 'remove') return go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { expectedUpdatedAt: po.updatedAt, lines: [change === 'edit' ? line(ind.lines[0].id, '60') : { itemId, qty: '60', ratePaise: 10000, gstBps: 1800 }] });
       return go(change === 'discard' ? w.accountant : w.manager, 'POST', '/api/purchase-orders/' + po.id + '/' + change, change === 'cancel' ? { comment: 'Fictional cancellation' } : change === 'short-close' ? { reason: 'Fictional short close' } : {});
     });
     read(res);
@@ -138,8 +138,8 @@ describe('Reviewed indent allocation', () => {
   it('rejects a stale draft edit without replacing the saved lines', async () => {
     const ind = await indent();
     const po = read(await create([line(ind.lines[0].id, '10', '0')]), 201);
-    read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { lines: [line(ind.lines[0].id, '20', '10.000')] }));
-    const stale = read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { lines: [line(ind.lines[0].id, '30', '10')] }), 409);
+    const edited = read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { expectedUpdatedAt: po.updatedAt, lines: [line(ind.lines[0].id, '20', '10.000')] }));
+    const stale = read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { expectedUpdatedAt: edited.updatedAt, lines: [line(ind.lines[0].id, '30', '10')] }), 409);
     expect(stale.code).toBe('INDENT_ALLOCATION_CHANGED');
     expect(read(await go(w.accountant, 'GET', '/api/purchase-orders/' + po.id)).lines[0].qty).toBe('20.000');
     expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('20.000');
@@ -157,13 +157,13 @@ describe('Reviewed indent allocation', () => {
     const b = await indent();
     const po = read(await create([line(a.lines[0].id, '10')]), 201);
     const res = await blockedByParent(a.id,
-      () => go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { notes: 'Retain after reviewing the moved order' }),
+      () => go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { expectedUpdatedAt: po.updatedAt, notes: 'Retain after reviewing the moved order' }),
       tx => tx.update(purchaseOrderLines).set({ indentLineId: b.lines[0].id }).where(eq(purchaseOrderLines.poId, po.id)));
     expect(read(res, 409).code).toBe('INDENT_ALLOCATION_CHANGED');
     const current = read(await go(w.accountant, 'GET', '/api/purchase-orders/' + po.id));
     expect(current.notes).toBeNull();
     expect(current.lines[0].indentLineId).toBe(b.lines[0].id);
-    read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { notes: 'Reviewed the moved order' }));
+    read(await go(w.accountant, 'PATCH', '/api/purchase-orders/' + po.id, { expectedUpdatedAt: current.updatedAt, notes: 'Reviewed the moved order' }));
     expect((await getIndent(a.id)).lines[0].orderedQty).toBe('0.000');
     expect((await getIndent(b.id)).lines[0].orderedQty).toBe('10.000');
   });
@@ -189,5 +189,90 @@ describe('Reviewed indent allocation', () => {
     const ind = await indent();
     for (const value of ['-1', '0.0001', '', 'NaN']) read(await create([line(ind.lines[0].id, '1', value)]), 400);
     read(await go(w.accountant, 'POST', '/api/purchase-orders', { vendorId: w.vendorId, projectId: w.projectId, poDate: date, lines: [{ itemId, qty: '1', ratePaise: 10000, gstBps: 1800, expectedOrderedQty: '0' }] }), 400);
+  });
+});
+
+describe('Saved purchase order revisions', () => {
+  const order = async () => {
+    const ind = await indent();
+    const draft = read(await create([line(ind.lines[0].id, '10')]), 201);
+    return { ind, id: draft.id as string, stamp: draft.updatedAt as string, path: '/api/purchase-orders/' + draft.id };
+  };
+  const edits = async (id: string) => {
+    const result = await w.db.execute<{ n: number }>(sql`select count(*)::int as n from audit_log where entity='purchase_orders' and entity_id=${id} and action='update'`);
+    return result.rows[0]!.n;
+  };
+  it('refuses a versionless legacy edit and preserves the saved lines', async () => {
+    const { id, path, stamp } = await order();
+    const before = read(await go(w.accountant, 'GET', path));
+    expect(read(await go(w.accountant, 'PATCH', path, { notes: 'Earlier browser' }), 409).code).toBe('PO_DRAFT_CHANGED');
+    expect(read(await go(w.accountant, 'GET', path))).toMatchObject({ notes: null, updatedAt: stamp, lines: before.lines });
+    expect(await edits(id)).toBe(0);
+  });
+  it('does not replace revised terms or ordered quantities with a stale full-form save', async () => {
+    const { id, path, stamp, ind } = await order();
+    const first = read(await go(w.accountant, 'PATCH', path, {
+      expectedUpdatedAt: stamp, terms: 'Revised supplier terms', lines: [line(ind.lines[0].id, '25')],
+    }));
+    const outdated = await go(w.accountant, 'PATCH', path, {
+      expectedUpdatedAt: stamp, terms: 'Earlier offer', lines: [line(ind.lines[0].id, '80')],
+    });
+    expect(read(outdated, 409).code).toBe('PO_DRAFT_CHANGED');
+    expect(read(await go(w.accountant, 'GET', path))).toMatchObject({ terms: 'Revised supplier terms', updatedAt: first.updatedAt, lines: first.lines });
+    expect((await getIndent(ind.id)).lines[0].orderedQty).toBe('25.000');
+    expect(await edits(id)).toBe(1);
+    const next = read(await go(w.accountant, 'PATCH', path, { expectedUpdatedAt: first.updatedAt, notes: 'Reviewed quote' }));
+    expect(next.terms).toBe(first.terms);
+    expect(next.lines[0].qty).toBe('25.000');
+    expect(await edits(id)).toBe(2);
+  });
+  it('allows only one competing save of the same version and audits it once', async () => {
+    const { id, path, stamp } = await order();
+    const responses = await Promise.all(['Earlier supplier discussion', 'Later discussion'].map(notes =>
+      go(w.accountant, 'PATCH', path, { expectedUpdatedAt: stamp, notes })));
+    expect(responses.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    const winner = read(responses.find(r => r.statusCode === 200)!);
+    expect(read(responses.find(r => r.statusCode === 409)!, 409).code).toBe('PO_DRAFT_CHANGED');
+    expect(read(await go(w.accountant, 'GET', path))).toMatchObject({ notes: winner.notes, updatedAt: winner.updatedAt });
+    expect(await edits(id)).toBe(1);
+  });
+  it('rechecks the reviewed version after waiting for the parent lock', async () => {
+    const { id, path, stamp, ind } = await order();
+    const result = await blockedByParent(ind.id,
+      () => go(w.accountant, 'PATCH', path, { expectedUpdatedAt: stamp, notes: 'Waiting editor' }),
+      tx => tx.update(purchaseOrders).set({ notes: 'Earlier save', updatedAt: new Date(Date.parse(stamp) + 1) }).where(eq(purchaseOrders.id, id)));
+    expect(read(result, 409).code).toBe('PO_DRAFT_CHANGED');
+    expect(read(await go(w.accountant, 'GET', path)).notes).toBe('Earlier save');
+    expect(await edits(id)).toBe(0);
+  });
+  it('advances the revision even if the prior timestamp is ahead of the server clock', async () => {
+    const { id, path } = await order();
+    const nextMinute = new Date(Date.now() + 60000);
+    await w.db.update(purchaseOrders).set({ updatedAt: nextMinute }).where(eq(purchaseOrders.id, id));
+    const updated = read(await go(w.accountant, 'PATCH', path, { expectedUpdatedAt: nextMinute.toISOString(), notes: 'Clock correction' }));
+    expect(Date.parse(updated.updatedAt)).toBeGreaterThan(nextMinute.valueOf());
+  });
+  it('advances every revision when a submitted order is verified and returned for changes', async () => {
+    const { id, path } = await order();
+    const original = new Date(Date.now() + 60000);
+    await w.db.update(purchaseOrders).set({ updatedAt: original }).where(eq(purchaseOrders.id, id));
+    let previous = original.valueOf();
+    for (const [actor, step] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'reject']] as const) {
+      read(await go(actor, 'POST', path + '/' + step, step === 'reject' ? { comment: 'Review supplier terms' } : {}));
+      const revised = read(await go(w.accountant, 'GET', path));
+      expect(Date.parse(revised.updatedAt), step).toBeGreaterThan(previous);
+      previous = Date.parse(revised.updatedAt);
+    }
+    expect(read(await go(w.accountant, 'PATCH', path, { expectedUpdatedAt: original.toISOString(), notes: 'Before submission' }), 409).code).toBe('PO_DRAFT_CHANGED');
+    read(await go(w.accountant, 'PATCH', path, { expectedUpdatedAt: new Date(previous).toISOString(), notes: 'After review' }));
+    expect(await edits(id)).toBe(1);
+  });
+  it('keeps the creator and draft guards authoritative for old and current clients', async () => {
+    const { path, stamp } = await order();
+    for (const body of [{ notes: 'Changed' }, { notes: 'Changed', expectedUpdatedAt: stamp }]) {
+      expect(read(await go(w.manager, 'PATCH', path, body), 403).code).toBe('FORBIDDEN');
+    }
+    read(await go(w.accountant, 'POST', path + '/submit', {}));
+    expect(read(await go(w.accountant, 'PATCH', path, { notes: 'Draft from before submission', expectedUpdatedAt: stamp }), 409).code).toBe('NOT_EDITABLE');
   });
 });

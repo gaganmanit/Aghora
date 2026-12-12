@@ -752,7 +752,7 @@ describe('remaining procurement', () => {
       orders.push(await issuedPo([line], { vendor: supplier, expectedDate }));
     }
     const draft = await draftPo([line], { vendor: supplier });
-    ok(await call(w.app, w.accountant, 'PATCH', '/api/purchase-orders/' + draft.id, { expectedDate: null }));
+    ok(await call(w.app, w.accountant, 'PATCH', '/api/purchase-orders/' + draft.id, { expectedUpdatedAt: draft.updatedAt, expectedDate: null }));
     for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) {
       ok(await call(w.app, user, 'POST', '/api/purchase-orders/' + draft.id + '/' + action, {}));
     }

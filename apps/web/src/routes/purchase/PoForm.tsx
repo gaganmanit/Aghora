@@ -10,6 +10,7 @@ import { Button, Callout, Card, Field, formatDate, IconButton, Input, LoadingSta
 import { bpsLabel, docSettings, projectLabel, useProjects, useSettings } from '../../masterData';
 import { refreshProcurement } from './refresh';
 import { IndentAllocationReview } from './IndentAllocationReview';
+import { PoDraftReview } from './PoDraftReview';
 import { stateLabel } from '../../states';
 import { shiftDays, todayIst } from '../../workflow';
 import type { Project } from '../masters/types';
@@ -149,7 +150,7 @@ export function preferredVendor(itemIds: string[], rates: VendorItem[], orderDat
 }
 
 function Inner({
-  po,
+  po: currentPo,
   indent,
   currentIndent,
   vendors,
@@ -172,6 +173,25 @@ function Inner({
   onCancel?: () => void;
 }) {
   const qc = useQueryClient();
+  // This form continues to edit the document and revision that were opened, even
+  // while its parent receives newer data from another tab or a background read.
+  const [po] = useState(currentPo);
+  const [revision, setRevision] = useState(po?.updatedAt ?? '');
+  const [draftReview, setDraftReview] = useState(!!po && (po.status !== 'draft' || !po.updatedAt));
+  const observedPo = useRef(currentPo);
+  const identityChanged = !!po && currentPo?.id !== po.id;
+  const [deniedRead, setDeniedRead] = useState<ApiError | null>(null);
+  const [sourceEpoch, setSourceEpoch] = useState(0);
+  const incomingChange = !!po && currentPo !== observedPo.current &&
+    (!currentPo || currentPo.id !== po.id || currentPo.updatedAt !== revision || currentPo.status !== 'draft');
+  useEffect(() => {
+    if (observedPo.current === currentPo) return;
+    observedPo.current = currentPo;
+    if (po && (!currentPo || currentPo.id !== po.id || currentPo.updatedAt !== revision || currentPo.status !== 'draft')) {
+      setDraftReview(true);
+      setSourceEpoch(epoch => epoch + 1);
+    }
+  }, [currentPo, po, revision]);
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const openingDate = po?.poDate ?? todayIst();
   const rateOn = (vendorId: string, itemId: string, date: string) => vendors.some(v => v.id === vendorId && v.active)
@@ -209,8 +229,8 @@ function Inner({
   const [projectId, setProjectId] = useState(init.projectId);
   const [poDate, setPoDate] = useState(openingDate);
   const rateOf = (vendorId: string, itemId: string) => rateOn(vendorId, itemId, poDate);
-  const [expectedDate, setExpectedDate] = useState(po?.expectedDate ?? shiftDays(todayIst(), 7));
-  const [terms, setTerms] = useState(po?.terms ?? DEFAULT_TERMS);
+  const [expectedDate, setExpectedDate] = useState(po ? (po.expectedDate ?? '') : shiftDays(todayIst(), 7));
+  const [terms, setTerms] = useState(po ? (po.terms ?? '') : DEFAULT_TERMS);
   const [notes, setNotes] = useState(po?.notes ?? '');
   const [lines, setLines] = useState<LineValues[]>(init.lines.length ? init.lines : [blank()]);
   const [tried, setTried] = useState(false);
@@ -296,9 +316,38 @@ function Inner({
     return !current || current.qty !== line.qty || current.orderedQty !== line.orderedQty;
   }));
   const allocationBlocked = reviewRequired || checkAllocation.isPending || withdrawn;
+  const checkSaved = useMutation({
+    networkMode: 'always',
+    mutationFn: async () => {
+      const epoch = sourceEpoch;
+      const latest = Math.max(Date.parse(revision) || 0, currentPo?.id === po!.id ? Date.parse(currentPo.updatedAt) || 0 : 0);
+      const fresh = await api<PoDetail>(`/api/purchase-orders/${po!.id}`);
+      if (fresh.id !== po!.id || typeof fresh.updatedAt !== 'string' || !Number.isFinite(Date.parse(fresh.updatedAt)) ||
+          Date.parse(fresh.updatedAt) < latest || !Array.isArray(fresh.lines) || !fresh.lines.length) {
+        throw new Error('The saved order could not be confirmed.');
+      }
+      return { fresh, epoch };
+    },
+    onError: error => {
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        setDeniedRead(error);
+        qc.getQueryCache().find({ queryKey: poKey(po!.id) })?.setState({ status: 'error', error });
+      }
+    },
+  });
+  const draftNotice = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!draftReview) return;
+    draftNotice.current?.focus({ preventScroll: true });
+    draftNotice.current?.scrollIntoView?.({ block: 'start' });
+  }, [draftReview, checkSaved.status]);
+  const reviewCurrent = checkSaved.data?.fresh.status === 'draft' && checkSaved.data.epoch === sourceEpoch &&
+    !identityChanged && !incomingChange;
+  const draftBlocked = !!po && (draftReview || incomingChange || identityChanged || !!deniedRead || checkSaved.isPending || !revision);
   const save = useMutation({
     mutationFn: () => {
       const body = {
+        ...(po ? { expectedUpdatedAt: revision } : {}),
         vendorId,
         projectId,
         poDate,
@@ -318,6 +367,8 @@ function Inner({
       return po ? api<PoDetail>(`/api/purchase-orders/${po.id}`, { method: 'PATCH', body }) : api<PoDetail>('/api/purchase-orders', { method: 'POST', body });
     },
     onError: error => {
+      if (po && (!(error instanceof ApiError) || error.status >= 500 || error.status === 408 ||
+        ['PO_DRAFT_CHANGED', 'NOT_EDITABLE'].includes(error.code) || [401, 403, 404].includes(error.status))) setDraftReview(true);
       if (!po && indent && error instanceof ApiError && ['INDENT_ALLOCATION_CHANGED', 'BAD_INDENT_LINE'].includes(error.code)) {
         setReviewRequired(true);
         checkAllocation.mutate();
@@ -330,6 +381,8 @@ function Inner({
     },
   });
 
+  if (deniedRead) return <div className="space-y-3"><ErrorBanner error={deniedRead} />{onCancel && <Button variant="secondary" onClick={onCancel}>Close</Button>}</div>;
+
   return (
     <form
       noValidate
@@ -337,14 +390,47 @@ function Inner({
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
-        if (!invalid && !allocationBlocked && !save.isPending) save.mutate();
+        if (!invalid && !allocationBlocked && !draftBlocked && !save.isPending) save.mutate();
       }}
     >
       {changed && !withdrawn && !reviewRequired && <Callout tone="warning" title="The linked indent has changed">
         Your entries are kept. Review the quantities and approval before saving.
         <Link to="/indents/$id" params={{ id: allocation.id }} target="_blank" rel="noopener noreferrer" className="ml-1 font-medium underline">Open the indent</Link>
       </Callout>}
-      {!reviewRequired && <ErrorBanner error={save.error} />}
+      {!reviewRequired && !draftReview && <ErrorBanner error={save.error} />}
+      {po && (draftReview || incomingChange) && <section ref={draftNotice} tabIndex={-1} aria-label="Saved order review" className="scroll-mt-20 space-y-3 outline-none">
+        <Callout role="alert" tone="warning" title={save.error && (!(save.error instanceof ApiError) || save.error.status >= 500 || save.error.status === 408) ? 'Save response not confirmed' : 'Saved order changed'}
+          action={<Button variant="secondary" loading={checkSaved.isPending} onClick={() => checkSaved.mutate()}>Check saved order</Button>}>
+          Your entered order is kept. Check the saved copy before saving again.
+          <a href={`/purchase-orders/${po.id}`} target="_blank" rel="noopener noreferrer" className="ml-1 font-medium underline">Open saved order</a>
+        </Callout>
+        {checkSaved.isPending && <p role="status" className="text-sm text-slate-600">Checking saved order…</p>}
+        {checkSaved.isError && <Callout role="alert" tone="warning" title="Could not check the saved order">Your entries are kept. Check again before saving.</Callout>}
+        {checkSaved.isSuccess && checkSaved.data.epoch !== sourceEpoch &&
+          <Callout role="alert" tone="warning" title="A newer version is available">Check the saved order again to see the latest changes.</Callout>}
+        {reviewCurrent && checkSaved.data?.fresh.updatedAt === revision && (
+          <Callout role="status" tone="info" title="The saved order is unchanged"
+            action={<Button variant="secondary" onClick={() => {
+              setDraftReview(false);
+              checkSaved.reset();
+              save.reset();
+            }}>Keep my changes</Button>}>
+            Continue editing with your entries intact. Save when you’re ready.
+          </Callout>
+        )}
+        {checkSaved.isSuccess && checkSaved.data && <PoDraftReview saved={checkSaved.data.fresh}
+          entered={{ vendor: vendor?.name ?? vendorId, site: project ? projectLabel(project) : projectId, poDate, expectedDate: expectedDate || null, terms, notes, lines }}
+          canAdopt={reviewCurrent}
+          onAdopt={() => {
+            if (!reviewCurrent) return;
+            const { fresh } = checkSaved.data;
+            setVendorId(fresh.vendorId); setProjectId(fresh.projectId); setPoDate(fresh.poDate);
+            setExpectedDate(fresh.expectedDate ?? ''); setTerms(fresh.terms ?? ''); setNotes(fresh.notes ?? '');
+            setLines(fresh.lines.map(line => ({ key: nextKey++, itemId: line.itemId, description: line.description, qty: fmtQty(line.qty), ratePaise: line.ratePaise ?? null, gstBps: String(line.gstBps), indentLineId: line.indentLineId, usesAgreedRate: false, usesAgreedGst: false })));
+            setRevision(fresh.updatedAt); observedPo.current = currentPo; setDraftReview(false); setTried(false);
+            qc.setQueryData(poKey(po.id), fresh); checkSaved.reset(); save.reset();
+          }} />}
+      </section>}
       {reviewRequired && <section ref={allocationNotice} tabIndex={-1} className="scroll-mt-20 space-y-3 outline-none" aria-label="Indent allocation review">
         <Callout tone="warning" title="Indent allocation changed">Your entered order is kept. Review the latest allocation before saving again.</Callout>
         {checkAllocation.isPending && <Callout role="status">Checking current indent quantities…</Callout>}
@@ -548,7 +634,7 @@ function Inner({
               Cancel
             </Button>
           )}
-          <Button type="submit" disabled={allocationBlocked} loading={save.isPending}>
+          <Button type="submit" disabled={allocationBlocked || draftBlocked} loading={save.isPending}>
             {save.isPending ? 'Saving…' : 'Save draft'}
           </Button>
         </div>

@@ -24,7 +24,8 @@
 | `a18c92d` | Asset transfers, check-ins and the equipment link readiness fix. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49019567244) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49019571785) checks passed. |
 | `0c49dc9` | Loss reports and reversals across equipment transfers. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49021019523) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49021024100) checks passed. |
 | `6cee899` | Equipment dates, transfers and historical corrections. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49021831923) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49021835705) checks passed. |
-| Contractor recoveries | Migrations 0025 to 0029 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
+| `651ca5a` | Shared voucher credit, cancellation and mobile settlement recovery. [Push](https://github.com/gaganmanit/Aghora/actions/runs/49022776442) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49022780713) checks passed. |
+| Saved purchase order revisions | Migrations 0025 to 0029 have only been tested on isolated databases. The last verified production revision is `099f73c`. Later work still requires release authorisation. No merge to main. |
 
 No original client data, contract, signature image, credential or private browser session was used as a fixture. All customer names, projects and proof files below are synthetic.
 
@@ -296,6 +297,18 @@ Duplicate approval and reversal requests returned 409. The final payable account
 
 **Verification.** All 1,400 tests passed across shared (200), API (748) and web (452). Chromium passed 44 scenarios, WebKit passed 21 and the previous-release comparison passed. Both production builds, typechecks, strict compilation of nine browser specifications, ShellCheck, route and retention tests passed. All 674 non-document files matched the verification copy.
 
+## Two editors of a saved purchase order
+
+**What failed.** Two tabs could each replace all the lines of a draft. The last save silently discarded the first editor’s changes. A saved order with no delivery date or terms also acquired defaults on opening. [Product comparisons](../research/erp-crm/pass-02.md#two-editors-of-a-saved-purchase-order).
+
+**Revision checks.** [Draft edits](../../apps/api/src/procurement/purchase-orders.ts) verify the revision under lock. A missing or stale revision leaves the order and audit trail intact. A review exposed a clock issue when a workflow transition immediately followed an edit. Order edits and transitions now advance the saved revision by at least one millisecond, even when the application clock lags. The change is specific to purchase orders.
+
+**On screen.** [The editor](../../apps/web/src/routes/purchase/PoForm.tsx) preserves blank fields and keeps unsaved terms, rates, taxes and quantities visible during a conflict. **Check saved order** reads a fresh copy. **Use saved order** replaces the form only after the editor chooses it. If a lost reply left the saved revision unchanged, **Keep my changes** allows a deliberate retry. Neither action submits a write.
+
+**Browser evidence.** [Two isolated editors](../../e2e/order-draft.spec.ts) negotiated different terms and quantities of 12 and 15. The check and comparison sent no update. The previous `651ca5a` editor received a conflict and kept the entered work. Reopening the current build allowed a fresh edit. Reviewed the [phone](pass-02/order-draft-390.png) and [desktop](pass-02/order-draft-1440.png) views.
+
+**Verification.** All 1,429 tests passed across shared (205), API (755) and web (469). Chromium passed 45 scenarios, WebKit passed 22 and the previous-release comparison passed. Both production builds, typechecks, strict compilation of ten browser specifications, ShellCheck, route and retention checks passed. All 678 non-document files matched the verification copy.
+
 ## Module checklist
 
 Passing an existing browser scenario is baseline evidence. Each module still needs the deeper review in the plan before the pass can close.
@@ -306,7 +319,7 @@ Passing an existing browser scenario is baseline evidence. Each module still nee
 | 2 · CRM and sales | Negotiated pre-booking, commercial checks, duplicate execution, immutable signed copy, unit booking, replacement demands and recovery of both turnkey and unit bookings, concurrent holds and cancellation history | Include refresh and active booking review in release checks |
 | 3 · JV land | Parcel and scheduler, payment recovery, checklist and closure races, separate approvals, reversals and linked ledgers | Recheck legacy drafts and open tabs on release |
 | 4 · Accounts and tax | Invoice, receipt, bank, GST, trial balance, labour posting, same-day running balances, payment reversals, linked JV payments and concurrent and backdated retention limits, voucher credit allocation and reversal | Check rounding, locked periods and detailed sales and tax reversals |
-| 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments, cancellation during linked saves and recovery after a lost receipt | Check edits to a saved order in two tabs and recovery when the creation response itself is lost |
+| 5 · Procurement | Partial and refused deliveries, short-close, replacement drafts, competing saves, stock, cumulative bill matching, reversals and outstanding commitments, cancellation during linked saves and recovery after a lost receipt and simultaneous order revisions | Check delivery recovery when the creation response itself is lost |
 | 6 · Vendors and items | Physical visit recovery, revisions, inactive suppliers, items and rates, concurrent item codes, duplicate mappings, date-aware rate selection and issue checks | Verify prior-period pricing requirements before adding rate history |
 | 7 · Stock and assets | Count adjustments, transfers, interrupted check-ins, assignment permissions, direct equipment links, photo recovery, pending write-offs, reversals, event dates and voucher settlements | Check wastage permissions and draft continuity |
 | 8 · Civil labour contracts | Approved work order, phone measurement, verification, cumulative quantities, RA posting, retention, cancellation and named inspection holds | Verify linked site deductions and assess measurement-level allocation |
