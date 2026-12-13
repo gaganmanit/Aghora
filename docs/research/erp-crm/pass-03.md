@@ -1,6 +1,6 @@
 # Pass 3 · Connecting changes to their original records
 
-Research opened on 13 December 2026. This pass is in progress.
+Research opened on 13 December 2026. See [Pass 3 verification](../../reviews/pass-03.md) for the results.
 
 ## Invoices reversed in another month
 
@@ -101,3 +101,21 @@ The reproduction replaced two structural checks with a finishing check in the ma
 [Google Drive file creation](https://developers.google.com/workspace/drive/api/guides/create-file) documents reserving a file identity before the upload so a lost response can be retried safely. [Procore document versions](https://v2.support.procore.com/product-manuals/documents-company/tutorials/upload-a-new-version-of-a-file-in-the-company-level-documents-tool) let staff decide whether a matching filename is a new version. Identical titles or filenames are insufficient grounds to merge two intentional filings.
 
 Six simultaneous deliveries of one upload previously created six documents. Give one initial upload a creator-scoped identity, retain a private fingerprint for comparison and show the current authorized record after renewal. A hidden file and a missing one should look alike. After an interrupted upload, confirm before retrying, retain the original key and require a matching file on reload. Check that a retry adds no file, version, audit event or expiry reminder. See [filing tests](../../../apps/api/src/dms/createRequest.test.ts) and [browser coverage](../../../e2e/document-retry.spec.ts).
+
+## Dated cash and outstanding work
+
+[Business Central cash flow](https://learn.microsoft.com/en-us/dynamics365/business-central/finance-cash-flow-overview) draws from cash accounts, open receivables and purchasing commitments. [Dynamics 365 Finance](https://learn.microsoft.com/en-us/dynamics365/finance/cash-bank-management/cash-flow-forecasting) distinguishes liquidity accounts from the payment timing used for purchasing and sales. These examples support a distinction between money already posted to a dated account and money still expected. Neither supplies project splits for an unassigned payment.
+
+The previous opening included future entries. A selected project could also start from the entire company balance. [Cash timing tests](../../../apps/api/src/analytics/cashTiming.test.ts) reproduce both conditions and vary the dates of receipts, payments, reversals, non-cash credits and wages. Load one consistent ledger view, start from entries through today in India, place dated future cash in its own period, and estimate only the outstanding remainder. Keep a project label only for money attributable to that project. Compare the [weekly table and individual movements](../../../e2e/cash-timing.spec.ts) to the paise after a failed request and a project change.
+
+## Who can still act on a notification
+
+[Business Central approvals](https://learn.microsoft.com/en-us/dynamics365/business-central/across-how-use-approval-workflows) offer both a review list and a notification link to an individual record. These must stay consistent when the recipient changes sites or roles. [GitLab's pagination guide](https://docs.gitlab.com/development/database/pagination_performance_guidelines/) explains why timestamps alone lose a stable order. Its [keyset guide](https://docs.gitlab.com/development/database/keyset_pagination/) describes a cursor built from ordered fields. That addresses ordering only. Every request must also recheck access.
+
+With 65 notifications in one transaction, filtering by the last timestamp skipped the remaining 35. A former supervisor could see the old site's decision and escalation. A former accountant could see a GST hold note. Verify [the original delivery stays intact](../../../apps/api/src/alerts/notificationPages.test.ts) while list, count and both read actions exclude inaccessible rows. Also test a role change in an open page, a failed second page, a newer arrival, a deleted boundary row, microseconds, and legacy clients that only send a date. Compare the surfaced record to the notification target.
+
+## Filing evidence when a write fails
+
+[Frappe's private attachment guide](https://docs.frappe.io/framework/help/how-do-i-control-who-can-see-uploaded-files-and-attachments) ties file access to the parent record and describes uploader exceptions. Aghora rechecks current document access even for the uploader. Access checks alone cannot protect a file stored without a parent. [Node's filesystem reference](https://nodejs.org/api/fs.html#fspromiseslinkexistingpath-newpath) describes publishing a second name for a file via a hard link. This is a local storage mechanism. It provides no database transaction guarantee.
+
+In Aghora a failed audit write could leave bytes on disk without the record. Run [storage failure tests](../../../apps/api/src/dms/storageRollback.test.ts) for the first document, an additional version and a normal attachment. Check database rows, history, actual stored bytes, a failed stream, a competing writer and a lost commit reply. Publish complete files under new keys only after metadata and audit work succeeds. Never infer from an interrupted reply that a stored file can be deleted.

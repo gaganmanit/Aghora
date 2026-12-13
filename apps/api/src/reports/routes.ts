@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { dateSchema } from '@aghora/shared';
+import { dateSchema, monthSchema } from '@aghora/shared';
 import { requirePermission } from '../auth/guard.js';
 import { daybook, type DaybookEntry } from './daybook.js';
 import { gstSummary, type GstSummary } from './gst-summary.js';
@@ -15,8 +15,6 @@ const DAY_MS = 86_400_000;
 
 const uuid = z.string().uuid();
 const format = z.enum(['json', 'csv']).default('json');
-const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Month must be YYYY-MM')
-  .refine((month) => dateSchema.safeParse(`${month}-01`).success, 'Month must be a valid calendar month');
 
 const ordered = (v: { from: string; to: string }, ctx: z.RefinementCtx) => {
   if (v.from > v.to) ctx.addIssue({ code: 'custom', path: ['from'], message: 'from must not be after to' });

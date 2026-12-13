@@ -59,7 +59,13 @@ beforeEach(() => {
 
 describe('Notification bell and centre', () => {
   it('shows the unread count, lists the latest, marks all read and opens the exact record', async () => {
-    server.use(record('/api/notifications/read-all'), record('/api/notifications/:id/read'), http.get('/api/dms/tree', () => HttpResponse.json(DMS_TREE)), http.get('/api/dms/documents', () => HttpResponse.json(DMS_DOCS)));
+    const linked = { ...DMS_DOCS[0]!, id: NOTIFICATIONS.items[0]!.entityId, title: "Workmen's compensation policy" };
+    server.use(
+      record('/api/notifications/read-all'), record('/api/notifications/:id/read'),
+      http.get('/api/dms/tree', () => HttpResponse.json(DMS_TREE)),
+      http.get('/api/dms/documents', () => HttpResponse.json(DMS_DOCS)),
+      http.get('/api/dms/documents/' + linked.id, () => HttpResponse.json({ ...linked, versions: [] })),
+    );
     renderApp('/settings');
     const bell = await screen.findByRole('button', { name: `Notifications, ${NOTIFICATIONS.unreadCount} unread` });
     await userEvent.click(bell);
@@ -75,7 +81,7 @@ describe('Notification bell and centre', () => {
     await userEvent.click(within(panel).getByText(first.title));
     await waitFor(() => expect(posts.map((p) => p.url)).toContain(`/api/notifications/${first.id}/read`));
     expect(first.link).toMatch(/^\/documents\?doc=/);
-    await waitFor(() => expect(window.location.pathname === '/documents' || screen.queryByRole('heading', { name: 'Documents' })).toBeTruthy());
+    expect(await screen.findByRole('dialog', { name: linked.title })).toBeTruthy();
   });
 
   it('has a full page with All and Unread, open to every role', async () => {

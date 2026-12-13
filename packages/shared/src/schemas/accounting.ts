@@ -34,9 +34,6 @@ export const accountCreateSchema = z
   });
 export type AccountCreate = z.infer<typeof accountCreateSchema>;
 
-/** A month as "YYYY-MM" (period lock routes). */
-export const monthSchema = z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/, "Month must be YYYY-MM");
-
 /** A calendar date as "YYYY-MM-DD". */
 export const dateSchema = z.string().refine((d) => {
   try {
@@ -46,3 +43,7 @@ export const dateSchema = z.string().refine((d) => {
     return false;
   }
 }, "Date must be a real date as YYYY-MM-DD");
+
+/** Calendar months must also be usable as ledger dates. */
+export const monthSchema = z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/, "Month must be YYYY-MM")
+  .refine((month) => dateSchema.safeParse(`${month}-01`).success, "Month must be a valid calendar month");

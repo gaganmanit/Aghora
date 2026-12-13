@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename } from 'node:fs/promises';
+import { link, mkdir, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -37,8 +37,17 @@ export class DiskStorage implements Storage {
     const path = this.pathOf(key);
     await mkdir(dirname(path), { recursive: true });
     const partial = `${path}.part`;
-    await pipeline(stream, createWriteStream(partial, { flags: 'wx' }));
-    await rename(partial, path);
+    const output = createWriteStream(partial, { flags: 'wx' });
+    let ownsPartial = false;
+    output.once('open', () => { ownsPartial = true; });
+    try {
+      await pipeline(stream, output);
+      // A same-directory hard link publishes complete bytes atomically and refuses an existing key.
+      await link(partial, path);
+    } finally {
+      // A failed exclusive open owns nothing. Never remove a final key: its commit may be uncertain.
+      if (ownsPartial) await unlink(partial);
+    }
   }
 
   async get(key: string): Promise<Readable> {

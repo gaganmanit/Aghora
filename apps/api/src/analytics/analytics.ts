@@ -1,6 +1,6 @@
 import { documentScope, ticketScope } from '../dms/visibility.js';
-import { and, asc, between, eq, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm';
-import { BUDGET_HEADS, DOC_TYPES, fyOf, fyRange, type BudgetHead, type DocStatus } from '@aghora/shared';
+import { and, asc, eq, inArray, isNotNull, lte, sql } from 'drizzle-orm';
+import { BUDGET_HEADS, DOC_TYPES, type BudgetHead, type DocStatus } from '@aghora/shared';
 import { getDocType, isRegisteredDocType, mayRead, todayIst } from '../approvals/workflow.js';
 import type { AuthUser } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
@@ -13,9 +13,11 @@ import { projects } from '../db/schema/masters.js';
 import { deliveryValuePaise } from '../procurement/deliveryValue.js';
 import { purchaseOrders } from '../db/schema/procurement.js';
 import { parties } from '../db/schema/masters.js';
+import { DomainError } from '../errors.js';
 import { docLabel } from '../alerts/notifications.js';
 import { gstMonthSummary } from '../gst/routes.js';
 import { daysBetween, openBills, openInvoices, plusDays } from './outstanding.js';
+import { addCash, datedCash, wageEstimates } from './cashLedger.js';
 
 const net = sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::bigint`.mapWith(Number);
 
@@ -81,41 +83,31 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
 
 /** Money into and out of cash and bank ledgers per month (contra transfers left out). */
 export async function cashFlowByMonth(db: DbOrTx, f: { from: string; to: string; projectId?: string }) {
-  const rows = await db
-    .select({
-      month: sql<string>`to_char(${journalEntries.date}, 'YYYY-MM')`,
-      inflow: sql<number>`coalesce(sum(${journalLines.debitPaise}), 0)::bigint`.mapWith(Number),
-      outflow: sql<number>`coalesce(sum(${journalLines.creditPaise}), 0)::bigint`.mapWith(Number),
-    })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
-    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(
-      and(
-        eq(accounts.isCashBank, true),
-        between(journalEntries.date, f.from, f.to),
-        ne(journalEntries.sourceType, 'contra_voucher'),
-        f.projectId ? sql`exists (select 1 from journal_lines pl where pl.entry_id = ${journalEntries.id} and pl.project_id = ${f.projectId})` : undefined,
-      ),
-    )
-    .groupBy(sql`1`)
-    .orderBy(sql`1`);
+  const rows = await datedCash(db, f);
   // Every month in the range, zero-filled.
+  // Compare month numbers so the boundaries work with leading zeroes and December 9999.
+  const monthIndex = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;
+  const end = monthIndex(f.to);
   const months: string[] = [];
-  for (let m = f.from.slice(0, 7); m <= f.to.slice(0, 7); ) {
-    months.push(m);
-    const [y, mm] = m.split('-').map(Number) as [number, number];
-    m = mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, '0')}`;
+  for (let index = monthIndex(f.from); index <= end; index++) {
+    months.push(`${String(Math.floor(index / 12)).padStart(4, '0')}-${String(index % 12 + 1).padStart(2, '0')}`);
   }
-  const by = new Map(rows.map((r) => [r.month, r]));
+  const by = new Map<string, { inflow: number; outflow: number }>();
+  for (const row of rows) {
+    const month = row.date.slice(0, 7);
+    const totals = by.get(month) ?? { inflow: 0, outflow: 0 };
+    if (row.paise > 0) totals.inflow = addCash(totals.inflow, row.paise);
+    else totals.outflow = addCash(totals.outflow, -row.paise);
+    by.set(month, totals);
+  }
   const out = months.map((month) => {
     const r = by.get(month);
-    return { month, inflowPaise: r?.inflow ?? 0, outflowPaise: r?.outflow ?? 0, netPaise: (r?.inflow ?? 0) - (r?.outflow ?? 0) };
+    return { month, inflowPaise: r?.inflow ?? 0, outflowPaise: r?.outflow ?? 0, netPaise: addCash(r?.inflow ?? 0, -(r?.outflow ?? 0)) };
   });
   return {
     months: out,
-    inflowPaise: out.reduce((s, m) => s + m.inflowPaise, 0),
-    outflowPaise: out.reduce((s, m) => s + m.outflowPaise, 0),
+    inflowPaise: out.reduce((s, m) => addCash(s, m.inflowPaise), 0),
+    outflowPaise: out.reduce((s, m) => addCash(s, m.outflowPaise), 0),
   };
 }
 
@@ -123,19 +115,19 @@ export async function cashFlowByMonth(db: DbOrTx, f: { from: string; to: string;
  * A 12-week cash forecast from what is known: opening cash and bank, unpaid sales invoices
  * (receipts) and unpaid purchase bills (payments) on their due dates, wages payable now, and
  * issued purchase orders' undelivered value on the expected date plus the vendor's credit
- * days. Anything already overdue falls in the first week.
+ * days. Known future cash postings are dated separately from residual estimates.
+ * Project scope reports attributed movement, not funds owned by that project.
+ * Anything already overdue falls in the first week.
  */
 export async function cashForecast(db: DbOrTx, f: { today: string; projectId?: string }) {
-  const [cash] = await db
-    .select({ net })
-    .from(journalLines)
-    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(and(eq(accounts.isCashBank, true), eq(accounts.isGroup, false)));
-  const [wages] = await db
-    .select({ net })
-    .from(journalLines)
-    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(and(eq(accounts.systemKey, '2120'), f.projectId ? eq(journalLines.projectId, f.projectId) : undefined));
+  if ('$client' in db) return db.transaction((tx) => cashForecastSnapshot(tx, f), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  return cashForecastSnapshot(db, f);
+}
+
+async function cashForecastSnapshot(db: DbOrTx, f: { today: string; projectId?: string }) {
+  const cash = await datedCash(db, { projectId: f.projectId });
+  const openingPaise = cash.filter((c) => c.date <= f.today).reduce((n, c) => addCash(n, c.paise), 0);
+  const wages = await wageEstimates(db, f);
   const bills = await openBills(db, f.projectId);
   const invoices = await openInvoices(db, f.projectId);
   const poRows = await db
@@ -152,13 +144,14 @@ export async function cashForecast(db: DbOrTx, f: { today: string; projectId?: s
     .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))
     .where(and(eq(purchaseOrders.status, 'posted'), inArray(purchaseOrders.receiptStatus, ['open', 'partial']), f.projectId ? eq(purchaseOrders.projectId, f.projectId) : undefined));
 
-  type Flow = { kind: 'receipt' | 'payment'; source: string; ref: string; party: string; due: string; paise: number; link: string | null };
+  type Flow = { basis: 'posted' | 'estimate'; kind: 'receipt' | 'payment'; source: string; ref: string; party: string; due: string; paise: number; link: string | null };
   const flows: Flow[] = [
-    ...invoices.map((i) => ({ kind: 'receipt' as const, source: 'Sales invoice', ref: i.docNo ?? '', party: i.partyName, due: i.dueDate, paise: i.outstandingPaise, link: `/invoices/${i.id}` })),
-    ...bills.map((b) => ({ kind: 'payment' as const, source: 'Purchase bill', ref: b.docNo ?? '', party: b.partyName, due: b.dueDate, paise: b.outstandingPaise, link: `/bills/${b.id}` })),
+    ...invoices.map((i) => ({ basis: 'estimate' as const, kind: 'receipt' as const, source: 'Sales invoice', ref: i.docNo ?? '', party: i.partyName, due: i.dueDate, paise: i.outstandingPaise, link: `/invoices/${i.id}` })),
+    ...bills.map((b) => ({ basis: 'estimate' as const, kind: 'payment' as const, source: 'Purchase bill', ref: b.docNo ?? '', party: b.partyName, due: b.dueDate, paise: b.outstandingPaise, link: `/bills/${b.id}` })),
     ...poRows
       .filter((p) => p.remaining > 0)
       .map((p) => ({
+        basis: 'estimate' as const,
         kind: 'payment' as const,
         source: 'Purchase order (to be delivered)',
         ref: p.docNo ?? '',
@@ -168,25 +161,39 @@ export async function cashForecast(db: DbOrTx, f: { today: string; projectId?: s
         link: `/purchase-orders/${p.id}`,
       })),
   ];
-  const wagesDue = Math.max(0, -(wages?.net ?? 0));
-  if (wagesDue > 0) flows.push({ kind: 'payment', source: 'Wages payable', ref: '2120', party: 'Labour', due: f.today, paise: wagesDue, link: '/labour/balances' });
+  for (const wage of wages) flows.push({ basis: 'estimate', kind: 'payment', source: 'Wages payable', ref: '2120', party: 'Labour', due: wage.due, paise: wage.paise, link: '/labour/balances' });
+  for (const movement of cash.filter((c) => c.date > f.today && c.paise !== 0)) flows.push({
+    basis: 'posted', kind: movement.paise > 0 ? 'receipt' : 'payment',
+    source: movement.paise > 0 ? 'Posted cash receipt' : 'Posted cash payment',
+    ref: movement.ref, party: '', due: movement.date, paise: Math.abs(movement.paise), link: null,
+  });
 
-  const weeks = Array.from({ length: 12 }, (_, i) => ({ weekStart: plusDays(f.today, i * 7), receiptsPaise: 0, paymentsPaise: 0, closingPaise: 0 }));
-  let later = { receiptsPaise: 0, paymentsPaise: 0 };
+  const emptyBucket = () => ({ receiptsPaise: 0, paymentsPaise: 0, postedReceiptsPaise: 0, postedPaymentsPaise: 0, estimatedReceiptsPaise: 0, estimatedPaymentsPaise: 0 });
+  const weeks = Array.from({ length: 12 }, (_, i) => ({ weekStart: plusDays(f.today, i * 7), ...emptyBucket(), closingPaise: 0 }));
+  const later = emptyBucket();
   for (const fl of flows) {
     const idx = Math.max(0, Math.floor(daysBetween(f.today, fl.due) / 7));
     const bucket = idx < 12 ? weeks[idx]! : later;
-    if (fl.kind === 'receipt') bucket.receiptsPaise += fl.paise;
-    else bucket.paymentsPaise += fl.paise;
+    if (fl.kind === 'receipt') {
+      bucket.receiptsPaise = addCash(bucket.receiptsPaise, fl.paise);
+      const key = fl.basis === 'posted' ? 'postedReceiptsPaise' : 'estimatedReceiptsPaise';
+      bucket[key] = addCash(bucket[key], fl.paise);
+    } else {
+      bucket.paymentsPaise = addCash(bucket.paymentsPaise, fl.paise);
+      const key = fl.basis === 'posted' ? 'postedPaymentsPaise' : 'estimatedPaymentsPaise';
+      bucket[key] = addCash(bucket[key], fl.paise);
+    }
   }
-  let running = cash?.net ?? 0;
+  let running = openingPaise;
   for (const w of weeks) {
-    running += w.receiptsPaise - w.paymentsPaise;
+    running = addCash(addCash(running, w.receiptsPaise), -w.paymentsPaise);
     w.closingPaise = running;
   }
-  const overdue = (k: Flow['kind']) => flows.filter((x) => x.kind === k && x.due < f.today).reduce((s, x) => s + x.paise, 0);
+  const overdue = (k: Flow['kind']) => flows.filter((x) => x.kind === k && x.due < f.today).reduce((s, x) => addCash(s, x.paise), 0);
   return {
-    openingPaise: cash?.net ?? 0,
+    asOf: f.today,
+    scope: { kind: f.projectId ? 'project' as const : 'company' as const, projectId: f.projectId ?? null },
+    openingPaise,
     weeks,
     later,
     overdueReceivablesPaise: overdue('receipt'),
@@ -244,7 +251,6 @@ export async function governance(db: DbOrTx, today: string, userId: string) {
   };
 }
 
-/** Everything the Analytics page shows, for a period and optionally one project. */
 /**
  * The GST return month the page shows: the month the period ends in, except that a month still
  * running (today's) gives way to the month before it, the return actually being prepared and filed.
@@ -257,16 +263,23 @@ export function gstReturnMonth(to: string, today: string): string {
 }
 
 export async function analytics(db: DbOrTx, user: AuthUser, q: { from?: string; to?: string; projectId?: string; gstPeriod?: string }) {
+  if ('$client' in db) return db.transaction((tx) => analyticsSnapshot(tx, user, q), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  return analyticsSnapshot(db, user, q);
+}
+
+async function analyticsSnapshot(db: DbOrTx, user: AuthUser, q: { from?: string; to?: string; projectId?: string; gstPeriod?: string }) {
   const today = todayIst();
   const to = q.to ?? today;
-  const from = q.from ?? fyRange(fyOf(to)).from;
-  const [cashflow, forecast, budgets, approvals, gov, gst] = await Promise.all([
-    cashFlowByMonth(db, { from, to, projectId: q.projectId }),
-    cashForecast(db, { today, projectId: q.projectId }),
-    budgetVsActual(db, { projectId: q.projectId, to }),
-    pendingApprovals(db, user, today),
-    governance(db, today, user.id),
-    gstMonthSummary(db, q.gstPeriod ?? gstReturnMonth(to, today)),
-  ]);
+  // Do not round-trip through the two-digit financial year on a historical report.
+  const startYear = Number(to.slice(0, 4)) - (to.slice(5, 7) < '04' ? 1 : 0);
+  const from = q.from ?? `${String(startYear).padStart(4, '0')}-04-01`;
+  if (from > to) throw new DomainError('INVALID_DATE_RANGE', 400, 'From must be on or before To.');
+  // A snapshot uses one PostgreSQL connection; do not queue concurrent queries on it.
+  const cashflow = await cashFlowByMonth(db, { from, to, projectId: q.projectId });
+  const forecast = await cashForecast(db, { today, projectId: q.projectId });
+  const budgets = await budgetVsActual(db, { projectId: q.projectId, to });
+  const approvals = await pendingApprovals(db, user, today);
+  const gov = await governance(db, today, user.id);
+  const gst = await gstMonthSummary(db, q.gstPeriod ?? gstReturnMonth(to, today));
   return { from, to, projectId: q.projectId ?? null, today, cashflow, forecast, budgets, approvals, governance: gov, gst };
 }

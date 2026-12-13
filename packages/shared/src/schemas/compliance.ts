@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { DATE_FORMATS } from "../bankcsv";
-import { dateSchema } from "./accounting";
+import { dateSchema, monthSchema } from "./accounting";
 
 const uuid = z.string().uuid();
 const paise = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 /** A GST return period, YYYY-MM. */
-export const periodSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Period must be YYYY-MM");
+export const periodSchema = monthSchema;
 
 // --- GSTR-2B reconciliation --------------------------------------------------------------------
 

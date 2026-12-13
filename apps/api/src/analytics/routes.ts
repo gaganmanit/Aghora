@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { dateSchema, projectBudgetSchema } from '@aghora/shared';
+import { dateSchema, periodSchema, projectBudgetSchema } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { todayIst } from '../approvals/workflow.js';
@@ -16,7 +16,7 @@ const analyticsQuery = z
     to: dateSchema.optional(),
     projectId: z.string().uuid().optional(),
     /** The GST return month to show (YYYY-MM); by default the last finished month in the period. */
-    gstPeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM').optional(),
+    gstPeriod: periodSchema.optional(),
   })
   .refine((q) => !q.from || !q.to || q.from <= q.to, { message: 'From must be on or before To', path: ['from'] });
 const idParams = z.object({ id: z.string().uuid() });

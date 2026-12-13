@@ -14,7 +14,18 @@ export interface BudgetRow {
   budgetUpdatedAt: string | null;
 }
 
+interface CashPeriod {
+  receiptsPaise: number;
+  paymentsPaise: number;
+  // Older servers expose combined amounts only.
+  postedReceiptsPaise?: number;
+  postedPaymentsPaise?: number;
+  estimatedReceiptsPaise?: number;
+  estimatedPaymentsPaise?: number;
+}
+
 export interface Flow {
+  basis?: 'posted' | 'estimate';
   kind: 'receipt' | 'payment';
   source: string;
   ref: string;
@@ -31,9 +42,11 @@ export interface Analytics {
   today: string;
   cashflow: { months: Array<{ month: string; inflowPaise: number; outflowPaise: number; netPaise: number }>; inflowPaise: number; outflowPaise: number };
   forecast: {
+    asOf?: string;
+    scope?: { kind: 'company' | 'project'; projectId: string | null };
     openingPaise: number;
-    weeks: Array<{ weekStart: string; receiptsPaise: number; paymentsPaise: number; closingPaise: number }>;
-    later: { receiptsPaise: number; paymentsPaise: number };
+    weeks: Array<CashPeriod & { weekStart: string; closingPaise: number }>;
+    later: CashPeriod;
     overdueReceivablesPaise: number;
     overduePayablesPaise: number;
     lowestClosingPaise: number;

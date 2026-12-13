@@ -317,7 +317,6 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
         ? meta.allowedRoles.length === 0 ? ['manager', 'accountant', 'supervisor'] : [...new Set<Role>([...meta.allowedRoles, 'supervisor'])]
         : [...new Set(meta.allowedRoles)];
       const storageKey = newStorageKey();
-      await storage.put(storageKey, Readable.from([bytes]));
       const [doc] = await tx
         .insert(dmsDocuments)
         .values({
@@ -339,6 +338,8 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
         .values({ documentId: doc!.id, version: 1, filename, mime, size: bytes.length, storageKey, uploadedBy: req.user.id })
         .returning();
       await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'dms_documents', entityId: doc!.id, after: { ...publicDocument(doc!), version: v } });
+      // Avoid publishing a file if any ordinary database write or audit insert fails.
+      await storage.put(storageKey, Readable.from([bytes]));
       return publicDocument(doc!, true);
     });
     return reply.status(201).send(created);
@@ -366,7 +367,6 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
       if (locked.archivedAt) throw new DomainError('ARCHIVED', 409, 'Restore the document before adding a version');
       assertRevision(locked.updatedAt, expectedRevision);
       const storageKey = newStorageKey();
-      await storage.put(storageKey, Readable.from([bytes]));
       const version = locked.currentVersion + 1;
       const [row] = await tx
         .insert(dmsVersions)
@@ -378,6 +378,7 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
         ...(expiryDate === undefined ? {} : { before: { currentVersion: locked.currentVersion, expiryDate: locked.expiryDate } }),
         after: expiryDate === undefined ? row : { ...row, expiryDate },
       });
+      await storage.put(storageKey, Readable.from([bytes]));
       return row!;
     });
     return reply.status(201).send(v);

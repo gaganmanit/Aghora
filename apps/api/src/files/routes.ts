@@ -123,7 +123,6 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
       }
       if (!mime) throw new DomainError('UNSUPPORTED_FILE', 415, 'Only JPEG, PNG, WebP and PDF files can be attached');
       const storageKey = newStorageKey();
-      await storage.put(storageKey, Readable.from([bytes]));
       const [row] = await tx
         .insert(attachments)
         .values({
@@ -140,6 +139,7 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
         .returning();
       const { requestId: _requestId, requestSha256: _requestSha256, ...auditRow } = row!;
       await writeAudit(tx, { ...auditContext(req), action: 'upload', entity: 'attachments', entityId: row!.id, after: auditRow });
+      await storage.put(storageKey, Readable.from([bytes]));
       return { row: row!, replayed: false };
     });
     return reply.status(created.replayed ? 200 : 201).send(attachmentDto(created.row));

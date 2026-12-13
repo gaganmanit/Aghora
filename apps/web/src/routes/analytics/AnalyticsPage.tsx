@@ -1,9 +1,10 @@
-import { BUDGET_HEAD_LABEL, can, dateSchema, fyOf, fyRange } from '@aghora/shared';
+import { BUDGET_HEAD_LABEL, can, dateSchema, formatINR, fyOf, fyRange } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowDownLeft, ArrowUpRight, BadgePercent, ClipboardCheck, Info, Pencil, Scale, Siren, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
+import { CashBreakdown } from './CashBreakdown';
 import { useMe } from '../../auth';
 import { bpsPct, ColumnChart, compactRupees, Legend, Meter, useSearchParam } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -152,7 +153,11 @@ export function AnalyticsPage() {
   const r = range(preset, custom);
   const qs = new URLSearchParams({ from: r.from, to: r.to, ...(projectId ? { projectId } : {}) });
   const q = useQuery({ queryKey: ['analytics', qs.toString()], queryFn: () => api<Analytics>(`/api/analytics?${qs}`) });
-  const a = q.data;
+  const scope = q.data?.forecast.scope;
+  const mismatch = scope && (scope.kind !== (projectId ? 'project' : 'company') || scope.projectId !== (projectId || null));
+  const error = mismatch ? new ApiError(409, 'CASH_SCOPE_CHANGED', 'The forecast does not match the selected project. Refresh analytics.') : q.error;
+  const a = error ? undefined : q.data;
+  const openingLabel = scope?.kind === 'project' ? 'Project net cash' : projectId ? 'Company cash & bank' : 'Cash & bank today';
   const loading = q.isPending;
   const canBudget = !!me && can(me.role, 'budgets.manage');
   const net = a ? a.cashflow.inflowPaise - a.cashflow.outflowPaise : 0;
@@ -189,13 +194,17 @@ export function AnalyticsPage() {
           </div>
         }
       />
-      <ErrorBanner error={q.error} />
-      <div className="space-y-5">
+      {error ? (
+        <div className="space-y-3">
+          <ErrorBanner error={error} />
+          <Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>Retry analytics</Button>
+        </div>
+      ) : <div className="space-y-5">
         <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-5">
           <StatCard label="Money in" value={kpiRupees(a?.cashflow.inflowPaise ?? 0)} sub="Receipts into cash and bank" icon={ArrowDownLeft} tone="green" loading={loading} />
           <StatCard label="Money out" value={kpiRupees(a?.cashflow.outflowPaise ?? 0)} sub="Payments from cash and bank" icon={ArrowUpRight} tone="red" loading={loading} />
           <StatCard label="Net cash flow" value={kpiRupees(net)} sub={net >= 0 ? 'More in than out' : 'More out than in'} icon={net >= 0 ? TrendingUp : TrendingDown} tone={net >= 0 ? 'green' : 'amber'} loading={loading} />
-          <StatCard label="Cash & bank today" value={kpiRupees(a?.forecast.openingPaise ?? 0)} sub={a ? `Lowest in 12 weeks: ${compactRupees(a.forecast.lowestClosingPaise)}` : undefined} icon={Wallet} tone="blue" loading={loading} />
+          <StatCard label={openingLabel} value={kpiRupees(a?.forecast.openingPaise ?? 0)} sub={a ? `Lowest weekly close · ${compactRupees(a.forecast.lowestClosingPaise)}` : undefined} icon={Wallet} tone="blue" loading={loading} />
           <StatCard
             label="Pending approvals"
             value={a?.approvals.count ?? 0}
@@ -214,21 +223,26 @@ export function AnalyticsPage() {
           </Card>
           <Card
             title="Cash forecast, next 12 weeks"
-            description="From cash today, invoices and bills on their due dates, open purchase orders and wages payable."
+            description={scope?.kind === 'project'
+              ? 'Net cash assigned to this project through today, plus dated entries and estimates. Shared amounts without a clear project are excluded.'
+              : scope ? 'Cash and bank through today, plus future posted entries and estimates for outstanding invoices, bills, orders and wages.'
+              : projectId ? 'The opening balance covers the company. Expected movements reflect the selected project.'
+              : 'Opening cash, outstanding invoices, bills, orders and wages.'}
           >
             {loading || !a ? (
               <Skeleton className="h-[240px] w-full" />
             ) : (
               <>
-                <ForecastChart weeks={a.forecast.weeks} opening={a.forecast.openingPaise} />
+                <ForecastChart weeks={a.forecast.weeks} opening={a.forecast.openingPaise} openingLabel={openingLabel} />
+                <CashBreakdown key={qs.toString() + a.today} forecast={a.forecast} />
                 <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 text-sm">
                   <div>
                     <dt className="text-label text-slate-500">Overdue from clients</dt>
-                    <dd className="font-semibold text-slate-900 tabular-nums">{formatRupees(a.forecast.overdueReceivablesPaise)}</dd>
+                    <dd className="wrap-anywhere font-semibold text-slate-900 tabular-nums">{formatINR(a.forecast.overdueReceivablesPaise)}</dd>
                   </div>
                   <div>
                     <dt className="text-label text-slate-500">Overdue to suppliers</dt>
-                    <dd className="font-semibold text-slate-900 tabular-nums">{formatRupees(a.forecast.overduePayablesPaise)}</dd>
+                    <dd className="wrap-anywhere font-semibold text-slate-900 tabular-nums">{formatINR(a.forecast.overduePayablesPaise)}</dd>
                   </div>
                 </dl>
               </>
@@ -237,10 +251,11 @@ export function AnalyticsPage() {
         </div>
 
         {a && a.forecast.upcoming.length > 0 && (
-          <Card title="Due in the next 30 days" description="Expected receipts and payments, overdue first." flush>
+          <Card title="Cash movements over the next 30 days" description="Overdue estimates first, followed by dated receipts and payments." flush>
             <ul className="divide-y divide-slate-100">
               {a.forecast.upcoming.slice(0, 8).map((f, i) => {
-                const overdue = f.due < a.today;
+                const overdue = f.basis !== 'posted' && f.due < a.today;
+                const timing = f.basis === 'posted' ? 'Posted for' : overdue ? 'Overdue since' : f.basis === 'estimate' ? 'Estimated for' : 'Due';
                 const body = (
                   <>
                     <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', f.kind === 'receipt' ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600')}>
@@ -248,13 +263,13 @@ export function AnalyticsPage() {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium text-slate-900">{f.party}</span>
-                      <span className="block truncate text-label text-slate-500">
+                      <span className="block wrap-anywhere text-label text-slate-500">
                         {f.source} {f.ref}
                       </span>
                     </span>
-                    <span className="text-right">
-                      <span className={cn('block text-sm font-semibold tabular-nums', f.kind === 'receipt' ? 'text-emerald-700' : 'text-slate-900')}>{formatRupees(f.paise)}</span>
-                      <span className={cn('block text-micro', overdue ? 'font-semibold text-red-700' : 'text-slate-500')}>{overdue ? `Overdue since ${formatDate(f.due)}` : `Due ${formatDate(f.due)}`}</span>
+                    <span className="max-w-[52%] text-right wrap-anywhere">
+                      <span className={cn('block text-sm font-semibold tabular-nums', f.kind === 'receipt' ? 'text-emerald-700' : 'text-slate-900')}>{formatINR(f.paise)}</span>
+                      <span className={cn('block text-micro', overdue ? 'font-semibold text-red-700' : 'text-slate-500')}>{timing} {formatDate(f.due)}</span>
                     </span>
                   </>
                 );
@@ -328,10 +343,10 @@ export function AnalyticsPage() {
         <ModuleTiles />
         <p className="flex items-center gap-1.5 text-label text-slate-400">
           <Info className="size-3.5" aria-hidden="true" />
-          Figures come from approved entries only; drafts and documents waiting for approval are not counted.
+          Figures use approved entries. Estimates include the remaining value of open purchase orders.
         </p>
-      </div>
-      {editing && <BudgetDialog row={editing} onClose={() => setEditing(null)} />}
+      </div>}
+      {editing && !error && <BudgetDialog row={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }

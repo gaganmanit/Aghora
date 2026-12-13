@@ -1,4 +1,4 @@
-# Pass 3 · In progress
+# Pass 3 · Full product verification
 
 [Pass 2](pass-02.md#production-verification) is live at `040134e`. Pass 3 is development work. No additional release has been approved or deployed.
 
@@ -9,7 +9,7 @@ The [initial investigation](../research/erp-crm/pass-03.md#invoices-reversed-in-
 - The first route run had three failures for missing data, permission and date handling. The old browser view lacked the section. A review also reproduced HTTP 500 for year zero. The shared report month check now returns a validation error for that input.
 - 47 report, GST and sales API tests passed, including seven dedicated journal comparisons. All 15 report UI tests passed. Three typechecks, strict browser-spec compilation and API and web builds passed.
 - [Browser regression](../../e2e/invoice-period.spec.ts) passed in Chromium and WebKit. An explicit isolated fixture and exact fictional company registration are required for the test. It checked the dates, positive and negative CGST and SGST, two downloaded CSV rows and no mutations while reporting. [November desktop](pass-03/invoice-period-1440.png) and [December phone](pass-03/invoice-period-390.png) were inspected.
-- This comparison covers sales invoice movements only. Purchase and contractor bill comparisons remain open.
+- The first comparison covered sales invoices. [Purchase and contractor bill comparisons](#supplier-and-contractor-input-tax) followed.
 
 ## Sales follow-up and negotiated allowances
 
@@ -38,7 +38,7 @@ The fourth dashboard choice is **Sales follow-up**. The [research](../research/d
 
 The isolated suite passed 129 API tests across sales, reporting, GST and sales invoices and 150 web tests across sales and dashboards. Some existing interface fixtures still log missing mock handlers for unrelated shell requests. The three typechecks, strict compilation of both new browser specs and both production builds passed. Chromium and WebKit each completed the agreement, invoice comparison and dashboard workflows. The dashboard test includes 320 and 390 pixel checks, personal choice and restoration, pagination, a direct lead, Back, a stage drill-down and recovery. The 732 non-document files in the checkout matched the verified copy.
 
-Pass 3 remains open. The dashboard and comparison changes are independent development work. Remaining checks include other modules, old clients, full-suite release verification and independent review of the complete pass.
+At this checkpoint the dashboard and comparison were ready for cross-module and previous-client checks.
 
 ## Save draft during an update
 
@@ -49,7 +49,7 @@ Pass 3 remains open. The dashboard and comparison changes are independent develo
 - [Phone](pass-03/update-notice-390.png) and [desktop](pass-03/update-notice-1440.png) checks ran from the new build with a different verified worker queued locally. The Save draft button received the centre-point hit in both cases. A width change updated the scroll offset. Dismissing the message restored the offset and retained the local note without a write.
 - The separate transition from the exact live Pass 2 web files to the new build passed three Chromium and two WebKit scenarios. Both sets of proposal PDFs parsed. The prior app still uses its original notification during its first update. Staff can dismiss it before saving.
 - All 188 selected web tests across components, contracts, dashboards and sales passed, as did three typechecks, both builds and the three additional agreement, invoice and dashboard workflows on each engine. Checked 734 non-document files against the verification copy.
-- This remains a development checkpoint. The [supplier and contractor comparison](../research/erp-crm/pass-03.md#supplier-and-contractor-cancellation-dates) is under investigation.
+- [Supplier and contractor research](../research/erp-crm/pass-03.md#supplier-and-contractor-cancellation-dates) informed the next comparison.
 
 ## Supplier and contractor input tax
 
@@ -110,7 +110,7 @@ The [branch check](https://github.com/gaganmanit/Aghora/actions/runs/49048227367
 - Migration 0033 adds request identities for new issues. [API checks](../../apps/api/src/procurement/stockIssueRequest.test.ts) covered six concurrent requests, normalized quantities, altered payloads, different users and projects, exhausted stock, a locked period and supervisor visibility. Repeated delivery of one request produced a single stock movement, journal and audit record. No historic issues or units were changed.
 - Review reproduced a disabled retry after a failed site refresh followed by a missing movement. The client now rechecks site and balance and refreshes the open movement list. The [retry view](pass-03/stock-retry-390.png) allows the same request again only after checking for a saved issue. A lost success response can be resolved even after stock runs out. Fourteen [component tests](../../apps/web/src/routes/purchase/StockIssueRecovery.test.tsx) include an offline first check, operator change and correction after validation. One pending issue per operator survives reload in the same tab. Closing the tab or using a pre-key client does not provide that recovery.
 
-The local checkpoint passed 1,916 tests (216 shared, 994 API, 706 web), API and web typechecks and builds, and strict typechecking of the two added browser files. Overlapping local web runs exhausted available memory. They were stopped and the complete web suite passed with two workers. The browser test now waits for the initial intercepted request because recovery is available even before a request leaves the page. Chromium and WebKit each passed both interrupted stock issues, the open JV form and the lost JV payment response. The isolated upgrade from `040134e` to `index-5UJjp78n.js` passed both Premium PDF widths in both browsers and the waiting-worker draft check in Chromium. Pass 3 remains in development.
+The local checkpoint passed 1,916 tests (216 shared, 994 API, 706 web), API and web typechecks and builds, and strict typechecking of the two added browser files. Overlapping local web runs exhausted available memory. They were stopped and the complete web suite passed with two workers. The browser test now waits for the initial intercepted request because recovery is available even before a request leaves the page. Chromium and WebKit each passed both interrupted stock issues, the open JV form and the lost JV payment response. The isolated upgrade from `040134e` to `index-5UJjp78n.js` passed both Premium PDF widths in both browsers and the waiting-worker draft check in Chromium. The next checkpoint covered site requests and first filings.
 
 GitHub verified `aa2c72b` in the [branch run](https://github.com/gaganmanit/Aghora/actions/runs/49050786695) and [draft PR run](https://github.com/gaganmanit/Aghora/actions/runs/49050790650). Both passed the tests and image builds. The branch run counted the same 1,916 passing tests.
 
@@ -127,8 +127,61 @@ GitHub verified `aa2c72b` in the [branch run](https://github.com/gaganmanit/Agho
 
 ## First document filing
 
-- A dropped reply created a second document. Six concurrent deliveries produced six records. [Initial upload tests](../../apps/api/src/dms/createRequest.test.ts) now cover one file, version, audit and reminder, including after subsequent edits and renewal. The creator and current access are checked under lock. A private fingerprint prevents substitution. A confirmed lookup opens the current document. Independent review noted a separate storage problem if a later database operation fails after a successful file write. That remains open for this pass.
+- A dropped reply created a second document. Six concurrent deliveries produced six records. [Initial upload tests](../../apps/api/src/dms/createRequest.test.ts) now cover one file, version, audit and reminder, including after subsequent edits and renewal. The creator and current access are checked under lock. A private fingerprint prevents substitution. A confirmed lookup opens the current document. Independent review noted a separate storage problem if a later database operation fails after a successful file write. The [storage correction](#attachment-storage) follows below.
 - [Recovery on a phone](pass-03/document-check-390.png) shows the check beside the interruption. A 390px browser test found the action below the visible part of the dialog and a second generic message telling users to retry. The action is now alongside the specific recovery instruction. Both browser engines sent native multipart bodies. The test interrupts fetch before it sends or after the server acknowledges receipt. Playwright's reconstructed WebKit multipart request had dropped the file and received 415, so the test now leaves encoding to the browser. The [saved file](pass-03/document-saved-1440.png) remained at version one.
 - Migrations 0034 and 0035 add optional paired request fields for documents and indents. Tests migrated existing rows without replacing their attachments or quantities. New clients can recover one interrupted creation per operator and form in the same browser tab. A reload keeps the request and metadata. Document bytes stay in memory only. A retry after reload requires the same file, including its digest. These protections cannot identify a second intentional request in another tab or assign an identity to a legacy upload.
 
 For this checkpoint, 2,009 local tests passed (216 shared, 1,053 API, 740 web). The candidate includes 95 API test files. New failing specifications for future cash and notification access were isolated from this checkpoint. Shared, API, web and changed browser file types passed, as did API and web builds. Six isolated [site](../../e2e/site-review.spec.ts) and [filing](../../e2e/document-retry.spec.ts) journeys passed in each of Chromium and WebKit. Upgrading the retained `040134e` client to `index-DzbdB9t1.js` preserved Premium downloads at 390 and 1440 with no quotation write in both engines. Chromium kept the unsaved note across a waiting service worker. No deployment was made.
+
+GitHub ran [the branch](https://github.com/gaganmanit/Aghora/actions/runs/49053243012) and [the draft PR](https://github.com/gaganmanit/Aghora/actions/runs/49053247001) at [ce65ec1](https://github.com/gaganmanit/Aghora/commit/ce65ec16ac9b96536d567ec274fe83817d8d9b73). Tests and container builds succeeded on both. The branch log confirmed the same 2,009 tests.
+
+## Attachment storage
+
+An audit failure left a file without its database record. Six failing scenarios covered documents, later versions and routine attachments. Both upload paths now finish ordinary database and audit work before storing the file. [Disk storage](../../apps/api/src/files/storage.ts) writes to an exclusive partial file, publishes the completed bytes under a new name and removes only its own partial file.
+
+All 16 [regressions](../../apps/api/src/dms/storageRollback.test.ts) passed, including interrupted streams, concurrent writers, an occupied final key and lost commit acknowledgements. Independent review found a test tied to one local PostgreSQL socket. The retained tests now use the standard disposable fixture database. Local connection checks remain in the private runner.
+
+A disk and a database can still disagree if the process fails after publication and before commit. A future maintenance report could identify unreferenced files for human review. There was no historical cleanup or deletion after an uncertain commit. The storage directory must support hard links within a directory.
+
+## Notification access and paging
+
+- After site reassignment a supervisor could still read an old indent decision and an escalation. An independent review found a second case. A former accountant retained a GST hold notice containing the supplier note despite losing access to GST. Two more messages exposed office-only bank and tax details to a manager moved to a site role. The [visibility rules](../../apps/api/src/alerts/visibility.ts) now apply to the list, count and both read actions. Reassignment tests keep the original messages unread and restore them only when access returns. All examples used synthetic data. These tests establish no instance of actual customer data access.
+- The old boundary skipped 35 of 65 records created together. [API tests](../../apps/api/src/alerts/notificationPages.test.ts) reach every record once, even across a new arrival, a deleted row and timestamps separated by less than a millisecond. A date-only client can still request older entries. Complete traversal of timestamp ties requires the new cursor on both sides.
+- Switching accounts during a read-all attempt could mark 68 messages on the wrong account. The client confirms the operator before sending, and the server checks that identity again. [UI tests](../../apps/web/src/routes/alerts/NotificationPages.test.tsx) cover the open bell, list, unread filter, retry controls and denial followed by a temporary failure. Review found an identity check that bypassed the shared account state. Three further failures reproduced an account denial followed by a 503 and changes of role or site under the same user ID. The shared account check now hides stale notifications across both views. Recovery requires a fresh identity and a successful list request. The existing deep-link test now confirms the title of the exact document that opens.
+- [Browser checks](../../e2e/inbox-pages.spec.ts) used a controlled list response in a local company. A simulated interruption on the second page left the first 30 visible. Retry and Show older then surfaced all 65 unique records, with zero writes. Compare the [phone](pass-03/inbox-pages-390.png) and [desktop](pass-03/inbox-pages-1440.png). The server tests above used PostgreSQL directly.
+
+## Cash by date and project
+
+- The original example opened at ₹1,062.50 instead of ₹1,002.50. A project view included other projects. A concurrent settlement changed one estimate from ₹100 to ₹40 halfway through a read. A [single read-only snapshot](../../apps/api/src/analytics/analytics.ts) now gives the opening, historical cash and estimates one consistent basis. Twenty [cash timing tests](../../apps/api/src/analytics/cashTiming.test.ts) include dates 14, 83 and 84 days out, transfers, reversals, outstanding wages, bank entries and non-cash reductions.
+- A project shows attributable net movement. For each cash line its explicit project takes precedence. A line without a project can inherit one only when the journal identifies a single project. A mixed or unassigned payment can reduce company dues while an attributed project estimate stays open. Compound entries use net external movement per journal. An internal transfer does not create an inflow. Future postings are shown separately from remaining estimates.
+- The [browser example](../../e2e/cash-timing.spec.ts) survived an initial 503 without displaying a zero balance. Week three started from ₹1,000 and closed at ₹1,075.05 with ₹50.05 posted and ₹25 estimated. Day 84 appears after week twelve. The first screenshot showed a rounded ₹50 on the individual receipt. A failing regression led to exact paise in both places and a wrapping receipt reference. Checked 320, [390](pass-03/cash-week-390.png) and [1440](pass-03/cash-week-1440.png) pixels, then switched to the company view.
+- [Calendar regressions](../../apps/api/src/analytics/calendar.test.ts) cover an omitted start in January 2000 that incorrectly produced April 2099, a start beyond an implicit end, leading zeroes, the last four-digit December and three invalid GST requests that returned 500. Month iteration now uses a numeric index. The [shared check](../../packages/shared/src/calendarMonth.test.ts) used by period locks, GST, reports and analytics requires a month valid for ledger dates. Dates, postings and balances already stored are unchanged.
+
+## Coverage across the product
+
+| Module | Behaviour exercised in this pass |
+| --- | --- |
+| 1 · Quotations and agreements | Compared the upgrade allowance with the approved package. Checked a saved revision and both Premium PDFs across an update. |
+| 2 · Sales and bookings | Retained the Sales follow-up dashboard, corrected stale lead and booking totals and rechecked commissions after cancellations. |
+| 3 · Joint ventures | Preserved paid tranche classification during competing edits and recovered an interrupted payment. |
+| 4 · Accounts and GST | Traced invoice, supplier and contractor cancellations across months. Rechecked old GSTR-2B decisions, holds and changes to imported evidence. |
+| 5 · Procurement | Preserved competing material requests and recovered a lost initial save without submitting unseen quantities. |
+| 6 · Vendors and items | Protected units already used in purchasing and stock. Rechecked supplier rates and 15 vendor verification cases including stale profiles and retained evidence. |
+| 7 · Stock and assets | Recovered pre- and post-commit stock issues. Rechecked 20 custody, 20 write-off and 29 event-date cases, including transfer away and back. |
+| 8 · Civil contracts | Traced contractor input tax to the posting and reversal. Tested eight quality-gate cases and eleven recovery reservations against approval changes. |
+| 9 · Direct labour | Preserved the wage basis and task splits after changes to overtime and payroll state. |
+| 10 · Site reporting | Compared direct labour and site attendance without counting one person twice. Kept draft notes through a tab change. |
+| 11 · Quality and handover | Retained the original failed checks through retirement and reinspection, with separate holds and sign-off evidence. |
+| 12 · Documents and escalation | Recovered interrupted filings, protected committed bytes, restricted reassigned messages, checked reminders and paged tied alerts. |
+| 13 · Analytics | Reconciled attributed and company cash, dated settlements, residual estimates and project budgets. Verified a fourth retained dashboard choice under Settings. |
+
+## Final local verification
+
+- The clean, unseeded test run passed **2,091 tests**, comprising 226 shared, 1,102 API and 763 web tests. The suite now covers 345 additional cases compared with the Pass 2 build. Shared, API and web typechecks passed, along with the API and web production builds and strict checks on the new browser tests.
+- Both Chromium and WebKit completed 20 isolated scenarios each. They covered agreements, dashboards, cash, notifications, channel partners, JV, purchase requests, stock, wage and site snapshots, inspections, document uploads, GST reconciliation and invoice and input comparisons. The tests used fictional records, with controlled responses for failures, stale views and tied notifications. No customer was asked to approve or sign anything.
+- Five upgrade checks used the retained Pass 2 `index-BcVoB_Vy.js` and the new `index-DVzIpUPC.js`. Chromium and WebKit switched at 390 and 1,440 pixels. Both versions produced readable Premium PDFs and the tests detected no quotation write. Chromium alone checked that the waiting service worker left an unsaved note intact. ShellCheck, deployment script syntax, isolated asset retention and Caddy route checks passed.
+- Vite still warns about large chunks. The main JavaScript file measured 2,009.74 kB before transfer compression and 539.13 kB with gzip. Phone tests ran in local browsers. Field performance on a slow connection and an installed Android device remains unmeasured.
+
+## Release status
+
+This revision is the candidate for the two GitHub runs on `release-1`. The branch run and draft pull request must both pass tests and image builds. Deployment is separate. Only `040134e` has been verified live. Migrations 0033 through 0035 were exercised in disposable databases. A production release requires the owner's authorization for this revision, verified encrypted backups of the database and files, retained rollback images and post-deployment checks. Main remains unmerged.

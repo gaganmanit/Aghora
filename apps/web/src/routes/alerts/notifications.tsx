@@ -1,9 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
 import { Bell, BellOff, CheckCheck, CircleCheck, ClipboardCheck, FileClock, Landmark, ReceiptIndianRupee, Siren, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { api, ApiError, type SessionUser } from '../../api';
+import { meQuery, useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, cn, CountBadge, EmptyState, PageHeader, SegmentedTabs, Skeleton } from '../../components/ui';
 import { useOverlay } from '../../components/ui/useOverlay';
@@ -24,6 +25,7 @@ interface NotificationList {
   items: Notification[];
   hasMore: boolean;
   unreadCount: number;
+  nextCursor?: string | null;
 }
 
 export const NOTIFICATIONS_KEY = ['notifications'] as const;
@@ -66,14 +68,60 @@ export function splitLink(link: string): { to: string; search: Record<string, st
   return { to: u.pathname, search: Object.fromEntries(u.searchParams.entries()) };
 }
 
+// A definitive read loss keeps cached rows concealed through later transient failures,
+// including panel remounts. A successful fresh response is the only way to recover.
+interface ReadPrivacyStore { deniedAt: Map<string, number>; listeners: Set<() => void>; revision: number }
+const concealedReads = new WeakMap<QueryClient, ReadPrivacyStore>();
+function useReadPrivacy(scope: string, read: { error: unknown; errorUpdatedAt: number; dataUpdatedAt: number }) {
+  const qc = useQueryClient();
+  let existing = concealedReads.get(qc);
+  if (!existing) { existing = { deniedAt: new Map(), listeners: new Set(), revision: 0 }; concealedReads.set(qc, existing); }
+  const store = existing;
+  useSyncExternalStore(listener => { store.listeners.add(listener); return () => { store.listeners.delete(listener); }; }, () => store.revision, () => 0);
+  const denied = read.error instanceof ApiError && [401, 403, 404].includes(read.error.status);
+  const deniedAt = Math.max(store.deniedAt.get(scope) ?? 0, denied ? read.errorUpdatedAt : 0);
+  useEffect(() => {
+    if (denied && deniedAt > (store.deniedAt.get(scope) ?? 0)) {
+      store.deniedAt.set(scope, deniedAt); store.revision++;
+      for (const listener of store.listeners) listener();
+    }
+  }, [store, scope, deniedAt, denied]);
+  // Keep the watermark even after recovery: another surface with older cached
+  // data needs its own successful fresh read before it can disclose those rows.
+  // A fresh identity alone cannot vouch for cached rows from before access was lost.
+  const threshold = Math.max(deniedAt, store.deniedAt.get('notification-identity') ?? 0);
+  return denied || !!threshold && read.dataUpdatedAt <= threshold;
+}
+
+const inboxScope = (user: SessionUser) => [user.id, user.role, ...[...user.projectIds].sort()].join(':');
+
+function useNotificationActor() {
+  const me = useMe();
+  const hidden = useReadPrivacy('notification-identity', me);
+  return {
+    id: me.data?.id, scope: me.data && inboxScope(me.data), enabled: !!me.data && !hidden, error: me.error,
+    hidden, checking: me.isFetching, check: me.refetch,
+  };
+}
+
 function useMarkRead() {
   const qc = useQueryClient();
+  const actor = useNotificationActor();
   const one = useMutation({
+    retry: false,
     mutationFn: (id: string) => api(`/api/notifications/${id}/read`, { method: 'POST' }),
     onSettled: () => qc.invalidateQueries({ queryKey: NOTIFICATIONS_KEY }),
   });
   const all = useMutation({
-    mutationFn: () => api('/api/notifications/read-all', { method: 'POST' }),
+    retry: false, networkMode: 'always',
+    mutationFn: async (expectedOperatorId: string | undefined) => {
+      // Use the shared identity query so a denial reaches the bell and every open list.
+      const fresh = await qc.fetchQuery({ ...meQuery, staleTime: 0, networkMode: 'always' });
+      if (!actor.enabled || !expectedOperatorId || fresh.id !== expectedOperatorId || inboxScope(fresh) !== actor.scope) {
+        throw new ApiError(409, 'NOTIFICATION_OPERATOR_CHANGED', 'The account changed. Refresh notifications before marking them read.');
+      }
+      return api('/api/notifications/read-all', { method: 'POST', body: { expectedOperatorId } });
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: NOTIFICATIONS_KEY }),
   });
   return { one, all };
@@ -126,59 +174,43 @@ function useOpenNotification(after?: () => void) {
 
 function Panel({ onClose }: { onClose: () => void }) {
   const ref = useOverlay(onClose);
-  const list = useQuery({ queryKey: [...NOTIFICATIONS_KEY, 'list', 'latest'], queryFn: () => api<NotificationList>('/api/notifications?limit=8') });
+  const actor = useNotificationActor();
+  const list = useQuery({ queryKey: [...NOTIFICATIONS_KEY, 'list', 'latest', actor.scope], enabled: actor.enabled, retry: false, refetchOnWindowFocus: 'always', queryFn: () => api<NotificationList>('/api/notifications?limit=8') });
+  const hidden = useReadPrivacy(`feed:${actor.id}`, list) || !actor.enabled;
   const { all } = useMarkRead();
   const open = useOpenNotification(onClose);
-  const unread = list.data?.unreadCount ?? 0;
+  const unread = hidden ? undefined : list.data?.unreadCount;
+  const items = hidden ? [] : list.data?.items ?? [];
   return (
-    <div
-      ref={ref}
-      role="dialog"
-      aria-label="Notifications"
-      tabIndex={-1}
-      className="absolute top-full right-0 z-50 mt-2 w-[380px] animate-pop-in overflow-hidden rounded-xl border border-slate-200 bg-white shadow-pop focus:outline-none"
-    >
+    <div ref={ref} role="dialog" aria-label="Notifications" tabIndex={-1} className="absolute top-full right-0 z-50 mt-2 w-[min(380px,calc(100vw-2rem))] animate-pop-in overflow-hidden rounded-xl border border-slate-200 bg-white shadow-pop focus:outline-none">
       <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
-        <p className="text-sm font-semibold text-slate-900">
-          Notifications{unread > 0 && <span className="ml-1.5 font-normal text-slate-500">{unread} unread</span>}
-        </p>
-        <Button size="sm" variant="ghost" icon={CheckCheck} disabled={unread === 0} loading={all.isPending} onClick={() => all.mutate()}>
-          Mark all read
-        </Button>
+        <p className="text-sm font-semibold text-slate-900">Notifications{unread !== undefined && unread > 0 && <span className="ml-1.5 font-normal text-slate-500">{unread} unread</span>}</p>
+        <Button size="sm" variant="ghost" icon={CheckCheck} disabled={hidden || !unread || list.isError} loading={all.isPending} onClick={() => all.mutate(actor.id)}>Mark all read</Button>
       </div>
       <div className="max-h-[420px] overflow-y-auto">
+        <ErrorBanner error={actor.error ?? list.error ?? all.error} />
+        {actor.hidden ? (
+          <Button variant="secondary" loading={actor.checking} onClick={() => { all.reset(); void actor.check(); }}>Retry account check</Button>
+        ) : (list.isError || hidden && actor.enabled) && <div className="p-3"><Button variant="secondary" loading={list.isFetching} onClick={() => void list.refetch()}>Retry notifications</Button></div>}
         {list.isPending ? (
-          <div className="space-y-3 p-4">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="flex gap-3">
-                <Skeleton className="size-8 rounded-lg" />
-                <div className="flex-1 space-y-1.5">
-                  <Skeleton className="h-4 w-3/4" />
-                  <Skeleton className="h-3 w-1/2" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (list.data?.items.length ?? 0) === 0 ? (
+          <div className="space-y-3 p-4">{[0, 1, 2].map(i => <Skeleton key={i} className="h-10 w-full" />)}</div>
+        ) : items.length > 0 ? (
+          <ul className="divide-y divide-slate-100">{items.map(n => <NotificationRow key={n.id} n={n} onOpen={open} compact />)}</ul>
+        ) : list.isSuccess && !hidden ? (
           <EmptyState compact icon={BellOff} title="No notifications" description="Approvals, escalations and expiring documents will show up here." />
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {list.data!.items.map((n) => (
-              <NotificationRow key={n.id} n={n} onOpen={open} compact />
-            ))}
-          </ul>
-        )}
+        ) : null}
       </div>
-      <Link to="/notifications" onClick={onClose} className="block border-t border-slate-200 bg-slate-50/70 px-4 py-2.5 text-center text-sm font-medium text-blue-600 hover:text-blue-700">
-        See all notifications
-      </Link>
+      <Link to="/notifications" onClick={onClose} className="block border-t border-slate-200 bg-slate-50/70 px-4 py-2.5 text-center text-sm font-medium text-blue-600 hover:text-blue-700">See all notifications</Link>
     </div>
   );
 }
 
 /** Bell with the unread count (polled each minute): a dropdown on desktop, the full page on phones. */
 export function NotificationBell({ mobile = false }: { mobile?: boolean }) {
-  const count = useQuery({ ...unreadCountQuery, refetchInterval: 60_000, retry: false }).data?.count ?? 0;
+  const actor = useNotificationActor();
+  const countRead = useQuery({ ...unreadCountQuery, queryKey: [...unreadCountQuery.queryKey, actor.scope], enabled: actor.enabled, refetchInterval: 60_000, refetchOnWindowFocus: 'always', retry: false });
+  const hideCount = useReadPrivacy(`feed:${actor.id}`, countRead) || !actor.enabled;
+  const count = hideCount ? 0 : countRead.data?.count ?? 0;
   const [open, setOpen] = useState(false);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const button = useRef<HTMLButtonElement>(null);
@@ -234,72 +266,56 @@ export function NotificationBell({ mobile = false }: { mobile?: boolean }) {
 type Filter = 'all' | 'unread';
 
 /** Every notification of the signed-in user, newest first, with paging and mark read. */
+type PageBoundary = { cursor: string } | { before: string } | null;
 export function NotificationsPage() {
+  const actor = useNotificationActor();
   const [filter, setFilter] = useState<Filter>('all');
-  const [pages, setPages] = useState<string[]>([]);
-  const first = useQuery({ queryKey: [...NOTIFICATIONS_KEY, 'list', filter], queryFn: () => api<NotificationList>(`/api/notifications?filter=${filter}&limit=30`) });
-  const more = useQuery({
-    queryKey: [...NOTIFICATIONS_KEY, 'list', filter, 'older', pages],
-    enabled: pages.length > 0,
-    queryFn: async () => {
-      const out: Notification[] = [];
-      for (const before of pages) out.push(...(await api<NotificationList>(`/api/notifications?filter=${filter}&limit=30&before=${encodeURIComponent(before)}`)).items);
-      return out;
+  const list = useInfiniteQuery({
+    queryKey: [...NOTIFICATIONS_KEY, 'list', 'pages', actor.scope, filter],
+    enabled: actor.enabled, retry: false, refetchOnWindowFocus: 'always', initialPageParam: null as PageBoundary,
+    queryFn: ({ pageParam }) => {
+      const boundary = pageParam && ('cursor' in pageParam ? `&cursor=${encodeURIComponent(pageParam.cursor)}` : `&before=${encodeURIComponent(pageParam.before)}`);
+      return api<NotificationList>(`/api/notifications?filter=${filter}&limit=30${boundary || ''}`);
+    },
+    getNextPageParam: (last, _pages, _param, params): PageBoundary | undefined => {
+      if (!last.hasMore) return undefined;
+      const next = last.nextCursor !== undefined
+        ? last.nextCursor ? { cursor: last.nextCursor } : undefined
+        : last.items.length ? { before: last.items[last.items.length - 1]!.createdAt } : undefined;
+      // A legacy or broken response must never trap the operator in a paging loop.
+      return next && !params.some(param => JSON.stringify(param) === JSON.stringify(next)) ? next : undefined;
     },
   });
+  const hidden = useReadPrivacy(`feed:${actor.id}`, list) || !actor.enabled;
   const { all } = useMarkRead();
   const open = useOpenNotification();
-  const items = [...(first.data?.items ?? []), ...(more.data ?? [])];
-  const unread = first.data?.unreadCount ?? 0;
-  const hasMore = pages.length === 0 ? first.data?.hasMore : (more.data?.length ?? 0) >= pages.length * 30;
+  const unique = new Map<string, Notification>();
+  if (!hidden) for (const page of list.data?.pages ?? []) for (const item of page.items) if (!unique.has(item.id)) unique.set(item.id, item);
+  const items = [...unique.values()];
+  const unread = hidden ? undefined : list.data?.pages[0]?.unreadCount;
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader
-        title="Notifications"
-        description="Approval requests and decisions, escalations and document expiries."
-        actions={
-          <Button variant="secondary" icon={CheckCheck} disabled={unread === 0} loading={all.isPending} onClick={() => all.mutate()}>
-            Mark all read
-          </Button>
-        }
-      />
-      <SegmentedTabs
-        label="Show"
-        className="mb-4"
-        value={filter}
-        onChange={(f) => {
-          setFilter(f);
-          setPages([]);
-        }}
-        tabs={[
-          { id: 'all', label: 'All' },
-          { id: 'unread', label: 'Unread', count: unread },
-        ]}
-      />
-      <ErrorBanner error={first.error} />
+      <PageHeader title="Notifications" description="Approval requests and decisions, escalations and document expiries." actions={
+        <Button variant="secondary" icon={CheckCheck} disabled={hidden || !unread || list.isError} loading={all.isPending} onClick={() => all.mutate(actor.id)}>Mark all read</Button>
+      } />
+      <SegmentedTabs label="Show" className="mb-4" value={filter} onChange={setFilter} tabs={[{ id: 'all', label: 'All' }, { id: 'unread', label: 'Unread', count: unread }]} />
+      <ErrorBanner error={actor.error ?? list.error ?? all.error} />
+      {actor.hidden ? (
+        <Button variant="secondary" loading={actor.checking} onClick={() => { all.reset(); void actor.check(); }}>Retry account check</Button>
+      ) : (hidden && actor.enabled || list.isError && !list.isFetchNextPageError) && <div className="mb-3"><Button variant="secondary" loading={list.isFetching} onClick={() => void list.refetch()}>Retry notifications</Button></div>}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card" aria-label="Notification list">
-        {first.isPending ? (
-          <div className="space-y-4 p-5">
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-10 w-full" />
-            ))}
-          </div>
-        ) : items.length === 0 ? (
+        {list.isPending ? (
+          <div className="space-y-4 p-5">{[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-full" />)}</div>
+        ) : items.length > 0 ? (
+          <ul className="divide-y divide-slate-100">{items.map(n => <NotificationRow key={n.id} n={n} onOpen={open} />)}</ul>
+        ) : list.isSuccess && !hidden ? (
           <EmptyState icon={BellOff} title={filter === 'unread' ? 'You have read everything' : 'No notifications yet'} description="Approvals, escalations and document expiries will show up here." />
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {items.map((n) => (
-              <NotificationRow key={n.id} n={n} onOpen={open} />
-            ))}
-          </ul>
-        )}
-        {hasMore && items.length > 0 && (
-          <div className="border-t border-slate-100 p-3 text-center">
-            <Button variant="ghost" loading={more.isFetching} onClick={() => setPages((p) => [...p, items[items.length - 1]!.createdAt])}>
-              Show older
-            </Button>
-          </div>
-        )}
+        ) : null}
+        {list.isFetchNextPageError && !hidden ? (
+          <div className="border-t border-slate-100 p-3 text-center"><Button variant="secondary" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>Retry older notifications</Button></div>
+        ) : list.hasNextPage && items.length > 0 && !list.isError ? (
+          <div className="border-t border-slate-100 p-3 text-center"><Button variant="ghost" loading={list.isFetching} onClick={() => void list.fetchNextPage()}>Show older</Button></div>
+        ) : null}
       </section>
     </div>
   );

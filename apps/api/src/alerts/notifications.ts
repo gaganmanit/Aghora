@@ -1,4 +1,4 @@
-import { notificationScope } from '../dms/visibility.js';
+import { notificationScope } from './visibility.js';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -191,13 +191,18 @@ async function onWorkflowStep(tx: DbOrTx, e: TransitionEvent): Promise<void> {
 
 onTransition(onWorkflowStep);
 
+// Preserve the database microseconds. JavaScript Date truncates them, and
+// a single notification batch can contain dozens of identical timestamps.
+const cursor = z.string().max(72).transform(value => value.split('~'))
+  .pipe(z.tuple([z.string().datetime({ precision: 6 }).refine(value => /^[0-9]{4}-/.test(value) && !value.startsWith('0000-')), z.string().uuid()]));
 const listQuery = z.object({
   filter: z.enum(['all', 'unread']).default('all'),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   /** Older than this time (paging), ISO timestamp. */
   before: z.string().datetime({ offset: true }).optional(),
+  cursor: cursor.optional(),
   kind: z.string().max(40).optional(),
-});
+}).refine(q => !q.cursor || !q.before, 'Use one page boundary.');
 const idParams = z.object({ id: z.string().uuid() });
 
 export async function unreadCount(db: DbOrTx, userId: string): Promise<number> {
@@ -226,6 +231,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
         entityId: notifications.entityId,
         readAt: notifications.readAt,
         createdAt: notifications.createdAt,
+        position: sql<string>`to_char(${notifications.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
       .from(notifications)
       .where(
@@ -233,12 +239,19 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
           eq(notifications.userId, req.user.id), notificationScope(req.user.id),
           q.filter === 'unread' ? isNull(notifications.readAt) : undefined,
           q.before ? lt(notifications.createdAt, new Date(q.before)) : undefined,
+          q.cursor ? sql`(${notifications.createdAt}, ${notifications.id}) < (${q.cursor[0]}::timestamptz, ${q.cursor[1]}::uuid)` : undefined,
           q.kind ? eq(notifications.kind, q.kind) : undefined,
         ),
       )
-      .orderBy(desc(notifications.createdAt))
+      .orderBy(desc(notifications.createdAt), desc(notifications.id))
       .limit(q.limit + 1);
-    return { items: rows.slice(0, q.limit), hasMore: rows.length > q.limit, unreadCount: await unreadCount(app.db, req.user.id) };
+    const last = rows.length > q.limit ? rows[q.limit - 1] : undefined;
+    return {
+      items: rows.slice(0, q.limit).map(({ position: _position, ...row }) => row),
+      hasMore: !!last,
+      nextCursor: last ? last.position + '~' + last.id : null,
+      unreadCount: await unreadCount(app.db, req.user.id),
+    };
   });
 
   app.get('/api/notifications/unread-count', signedIn, async (req) => ({ count: await unreadCount(app.db, req.user.id) }));
@@ -254,12 +267,17 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     return { ...row, unreadCount: await unreadCount(app.db, req.user.id) };
   });
 
+  const markAll = z.object({ expectedOperatorId: z.string().uuid().optional() }).strict();
   app.post('/api/notifications/read-all', signedIn, async (req) => {
+    const { expectedOperatorId } = markAll.parse(req.body ?? {});
+    if (expectedOperatorId && expectedOperatorId.toLowerCase() !== req.user.id) {
+      throw new DomainError('NOTIFICATION_OPERATOR_CHANGED', 409, 'The signed-in account changed. Review the notifications before marking them read.');
+    }
     const done = await app.db
       .update(notifications)
       .set({ readAt: new Date() })
       .where(and(eq(notifications.userId, req.user.id), notificationScope(req.user.id), isNull(notifications.readAt)))
       .returning({ id: notifications.id });
-    return { marked: done.length, unreadCount: 0 };
+    return { marked: done.length, unreadCount: await unreadCount(app.db, req.user.id) };
   });
 }

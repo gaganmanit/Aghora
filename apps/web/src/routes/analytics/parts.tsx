@@ -11,7 +11,7 @@ import { ModuleTilesCard, useModuleSummaries } from '../../dashboards/modules';
 import type { Analytics, BudgetRow } from './types';
 
 /** 12-week closing cash as an area line, with a zero line when it dips below; hover reads a week. */
-export function ForecastChart({ weeks, opening }: { weeks: Analytics['forecast']['weeks']; opening: number }) {
+export function ForecastChart({ weeks, opening, openingLabel = 'Cash and bank today' }: { openingLabel?: string; weeks: Analytics['forecast']['weeks']; opening: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const w = 600;
   const h = 200;
@@ -52,7 +52,7 @@ export function ForecastChart({ weeks, opening }: { weeks: Analytics['forecast']
       {hover !== null && (
         <div className="pointer-events-none absolute top-2 left-2 rounded-lg bg-slate-900 px-3 py-2 text-xs text-white shadow-pop">
           {hover === 0 ? (
-            <p className="font-semibold">Cash and bank today: {formatRupees(opening)}</p>
+            <p className="font-semibold">{openingLabel} · {formatRupees(opening)}</p>
           ) : (
             <>
               <p className="font-semibold">Week of {formatDate(weeks[hover - 1]!.weekStart)}</p>
