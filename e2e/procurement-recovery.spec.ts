@@ -55,7 +55,11 @@ test('reorders only undelivered indent quantities after a partial rejected deliv
     const indent = await call(api, '/api/indents', {
       projectId: project.id, requiredBy: today, note: 'Fictional cement needed for the full site', lines: [{ itemId: item.id, qty: '100' }],
     });
-    for (const action of ['submit', 'approve']) await call(api, '/api/indents/' + indent.id + '/' + action, {}, 200);
+    const submitted = await api.post('/api/indents/' + indent.id + '/submit', {
+      data: {}, headers: { 'if-match': JSON.stringify(indent.updatedAt) },
+    });
+    expect(submitted.status(), await submitted.text()).toBe(200);
+    await call(api, '/api/indents/' + indent.id + '/approve', {}, 200);
     const approvedIndent = await call(api, '/api/indents/' + indent.id);
     const indentLine = approvedIndent.lines[0];
     const order = await call(api, '/api/purchase-orders', {

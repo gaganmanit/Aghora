@@ -83,17 +83,18 @@ describe('Indent form', () => {
     server.use(
       http.post('/api/indents', async ({ request }) => {
         creates += 1;
-        bodies.push(await request.json());
-        return HttpResponse.json({ id, docNo: null, status: 'draft', lines: [] }, { status: 201 });
+        const body = await request.json() as Record<string, unknown>;
+        bodies.push(body);
+        return HttpResponse.json({ id, requestId: body.requestId, createdBy: DEFAULT_USER.id, updatedAt: NOW, docNo: null, status: 'draft', lines: [] }, { status: 201 });
       }),
       http.patch(`/api/indents/${id}`, async ({ request }) => {
         bodies.push(await request.json());
-        return HttpResponse.json({ id, docNo: null, status: 'draft', lines: [] });
+        return HttpResponse.json({ id, createdBy: DEFAULT_USER.id, updatedAt: NOW, docNo: null, status: 'draft', lines: [] });
       }),
       http.post(`/api/indents/${id}/submit`, () => {
         submits += 1;
         if (submits === 1) return HttpResponse.json({ error: { code: 'BOOM', message: 'Network hiccup' } }, { status: 500 });
-        return HttpResponse.json({ id, docNo: 'IND/26-27/00001', status: 'submitted', lines: [] });
+        return HttpResponse.json({ id, createdBy: DEFAULT_USER.id, updatedAt: NOW, docNo: 'IND/26-27/00001', status: 'submitted', lines: [] });
       }),
     );
     const onSaved = vi.fn();
@@ -113,6 +114,8 @@ describe('Indent form', () => {
     expect(creates).toBe(1);
     expect(bodies).toHaveLength(2);
     expect(bodies[0]).toEqual({
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      expectedOperatorId: DEFAULT_USER.id,
       projectId: PROJECT.id,
       requiredBy: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       note: null,

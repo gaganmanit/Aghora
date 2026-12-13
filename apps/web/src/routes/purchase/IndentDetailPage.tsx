@@ -2,12 +2,12 @@ import { can } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClock, FolderKanban, Pencil, ShoppingCart, StickyNote, UserRound } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
-import { BackLink, Button, buttonClass, Card, DataTable, DetailList, DocPageSkeleton, formatDate, PageHeader, type Column } from '../../components/ui';
+import { BackLink, Button, buttonClass, Callout, Card, DataTable, DetailList, DocPageSkeleton, formatDate, PageHeader, type Column } from '../../components/ui';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { todayIst } from '../../workflow';
 import { IndentForm } from './IndentForm';
@@ -21,14 +21,36 @@ const indentStatusOf = (s: string) => (s === 'posted' ? 'approved' : s);
 
 /** One indent: the items asked for and how much of each is on order, linked orders, history. */
 export function IndentDetailPage({ id }: { id: string }) {
-  const q = useQuery({ queryKey: indentKey(id), queryFn: () => api<IndentDetail>(`/api/indents/${id}`) });
+  const qc = useQueryClient();
+  const [denial, setDenial] = useState<{ id: string; error: ApiError }>();
+  const denied = id === denial?.id ? denial.error : null;
+  const q = useQuery({
+    queryKey: indentKey(id), enabled: !denied, refetchOnWindowFocus: 'always',
+    queryFn: async () => {
+      const saved = await api<IndentDetail>(`/api/indents/${id}`);
+      if (saved.id !== id) throw new ApiError(502, 'INDENT_ID_MISMATCH', 'The requested indent could not be verified.');
+      return saved;
+    },
+  });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={INDENTS_PATH} backLabel="All indents" />;
+  const rejected = q.error instanceof ApiError && [401, 403, 404].includes(q.error.status) ? q.error : null;
+  useEffect(() => {
+    if (!rejected) return;
+    setDenial({ id, error: rejected });
+    qc.removeQueries({ queryKey: indentKey(id), exact: true });
+  }, [rejected, qc, id]);
+  if (denied || rejected || (q.error && !q.data)) return <DocLoadError error={denied ?? q.error} backTo={INDENTS_PATH} backLabel="All indents" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <IndentView i={q.data} />;
+  return <>
+    {q.error && <Callout tone="warning" title="Could not refresh this indent" className="mb-5"
+      action={<Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>Check indent again</Button>}>
+      Your entries are still here. Check the saved copy before continuing.
+    </Callout>}
+    <IndentView key={id} i={q.data} unavailable={!!q.error} />
+  </>;
 }
 
-function IndentView({ i }: { i: IndentDetail }) {
+function IndentView({ i, unavailable }: { i: IndentDetail; unavailable: boolean }) {
   const me = useMe().data!;
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -38,6 +60,7 @@ function IndentView({ i }: { i: IndentDetail }) {
     docType: 'indent',
     onDone: () => { void refreshProcurement(qc); },
     doc: i,
+    submitRevision: i.updatedAt,
     labels: { approve: 'Approve', cancel: 'Cancel indent' },
     // An indent with orders against it cannot be cancelled (the server refuses).
     only: i.orders.some((o) => o.status !== 'cancelled') ? ['submit', 'approve', 'reject', 'discard'] : undefined,
@@ -52,7 +75,7 @@ function IndentView({ i }: { i: IndentDetail }) {
     return (
       <div>
         <PageHeader eyebrow={<BackLink to={INDENTS_PATH}>All indents</BackLink>} title="Edit indent" />
-        <IndentForm indent={i} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
+        <IndentForm indent={i} detailUnavailable={unavailable} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
       </div>
     );
   }
@@ -99,7 +122,7 @@ function IndentView({ i }: { i: IndentDetail }) {
           </>
         }
         actions={
-          (isDraft && isCreator) || workflow.buttons || mayOrder ? (
+          !unavailable && ((isDraft && isCreator) || workflow.buttons || mayOrder) ? (
             <>
               {isDraft && isCreator && (
                 <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>

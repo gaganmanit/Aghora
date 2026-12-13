@@ -131,14 +131,20 @@ export async function listInspections(db: DbOrTx, f: z.infer<typeof listQuery> &
   return rows.map((r) => ({ ...r, open: r.result === 'fail' && r.resolvedBy === null && (r.status === 'submitted' || r.status === 'posted') }));
 }
 
-/** Starts an inspection from an active checklist (a copy of its checks); a re-inspection takes the failed one's place and milestone. */
+function recordedChecks(db: DbOrTx, inspectionId: string) {
+  return db.select({ lineNo: qaInspectionItems.lineNo, text: qaInspectionItems.text, critical: qaInspectionItems.critical, hint: qaInspectionItems.hint })
+    .from(qaInspectionItems).where(eq(qaInspectionItems.inspectionId, inspectionId)).orderBy(asc(qaInspectionItems.lineNo));
+}
+
+/** Fresh inspections copy the active template. Re-inspections repeat the failed inspection's recorded checks and identity, even after template retirement. */
 export async function createInspection(tx: Tx, input: QaInspectionCreate, user: AuthUser, audit: AuditInfo = {}) {
   await activeProject(tx, input.projectId, user);
   const [t] = await tx.select().from(qaTemplates).where(eq(qaTemplates.id, input.templateId));
   if (!t) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown checklist');
-  if (!t.active) throw new DomainError('TEMPLATE_INACTIVE', 422, `${t.name} is retired`);
+  if (!t.active && !input.reinspectionOf) throw new DomainError('TEMPLATE_INACTIVE', 422, `${t.name} is retired`);
   if (input.inspectionDate > todayIst()) throw new DomainError('BAD_DATE', 422, 'An inspection cannot be dated in the future');
   let milestone = input.milestone ?? null;
+  let source: typeof qaInspections.$inferSelect | undefined;
   if (input.reinspectionOf) {
     const [o] = await tx.select().from(qaInspections).where(eq(qaInspections.id, input.reinspectionOf));
     if (!o || o.projectId !== input.projectId) throw new DomainError('BAD_REINSPECTION', 422, 'The inspection being re-checked is not on this project');
@@ -148,15 +154,18 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
     if (normalizeMilestone(milestone ?? '') !== normalizeMilestone(o.milestone ?? '')) {
       throw new DomainError('BAD_REINSPECTION', 422, 'A re-inspection must check the original milestone');
     }
+    source = o;
   }
-  const checks = await tx.select().from(qaTemplateItems).where(eq(qaTemplateItems.templateId, t.id)).orderBy(asc(qaTemplateItems.lineNo));
+  const checks = source ? await recordedChecks(tx, source.id)
+    : await tx.select().from(qaTemplateItems).where(eq(qaTemplateItems.templateId, t.id)).orderBy(asc(qaTemplateItems.lineNo));
+  if (source && !checks.length) throw new DomainError('BAD_REINSPECTION', 422, 'The original inspection has no recorded checks to repeat');
   const [row] = await tx
     .insert(qaInspections)
     .values({
       projectId: input.projectId,
       templateId: t.id,
-      templateName: t.name,
-      stage: t.stage,
+      templateName: source?.templateName ?? t.name,
+      stage: source?.stage ?? t.stage,
       inspectionDate: input.inspectionDate,
       location: input.location,
       milestone,
@@ -173,7 +182,7 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
 }
 
 /** Revalidate older saved inspections as well as new requests before clearing a hold. */
-async function assertReinspectionIdentity(db: DbOrTx, q: Pick<typeof qaInspections.$inferSelect, 'id' | 'projectId' | 'templateId' | 'milestone' | 'reinspectionOf'>) {
+async function assertReinspectionIdentity(db: DbOrTx, q: Pick<typeof qaInspections.$inferSelect, 'id' | 'projectId' | 'templateId' | 'templateName' | 'stage' | 'milestone' | 'reinspectionOf'>) {
   if (!q.reinspectionOf) return;
   const [o] = await db.select().from(qaInspections).where(eq(qaInspections.id, q.reinspectionOf));
   if (!o || o.projectId !== q.projectId || o.templateId !== q.templateId || normalizeMilestone(o.milestone ?? '') !== normalizeMilestone(q.milestone ?? '')) {
@@ -181,6 +190,11 @@ async function assertReinspectionIdentity(db: DbOrTx, q: Pick<typeof qaInspectio
   }
   if (o.result !== 'fail' || o.status !== 'posted' || (o.resolvedBy && o.resolvedBy !== q.id)) {
     throw new DomainError('BAD_REINSPECTION', 422, 'The original failed inspection must still be signed off and open');
+  }
+  const originalChecks = await recordedChecks(db, o.id);
+  const currentChecks = await recordedChecks(db, q.id);
+  if (q.templateName !== o.templateName || q.stage !== o.stage || !originalChecks.length || JSON.stringify(originalChecks) !== JSON.stringify(currentChecks)) {
+    throw new DomainError('BAD_REINSPECTION', 422, 'These checks differ from the original inspection. Send this re-inspection back if needed, then discard it and start a new re-inspection from the original.');
   }
 }
 

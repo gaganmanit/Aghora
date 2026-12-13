@@ -25,6 +25,7 @@ import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from '../files/storage.js';
 import { documentViewers } from './visibility.js';
+import { assertDocumentOperator, documentRequestFields, documentRequestMissing, findDocumentRequest, publicDocument } from './createRequest.js';
 import { notify } from '../alerts/notifications.js';
 import { registerEscalationSource, registerEvaluatorStep, resolveEscalation } from '../alerts/escalations.js';
 import { dateText } from '../alerts/text.js';
@@ -75,14 +76,17 @@ function cleanFilename(name: string | undefined): string {
   return base.replace(/[\u0000-\u001f\u007f"]/g, '').trim().slice(0, 200) || 'file';
 }
 
-async function readFile(app: FastifyInstance, part: MultipartFile) {
-  let bytes: Buffer;
+async function readBytes(app: FastifyInstance, part: MultipartFile): Promise<Buffer> {
   try {
-    bytes = await part.toBuffer();
+    return await part.toBuffer();
   } catch (err) {
     if (err instanceof app.multipartErrors.RequestFileTooLargeError) throw new DomainError('FILE_TOO_LARGE', 413, 'Files can be at most 25 MB');
     throw err;
   }
+}
+
+async function readFile(app: FastifyInstance, part: MultipartFile) {
+  const bytes = await readBytes(app, part);
   const mime = detectFileType(bytes);
   if (!mime) throw new DomainError('UNSUPPORTED_FILE', 415, 'Only PDF, JPEG, PNG and WebP files can be stored');
   return { bytes, mime };
@@ -100,6 +104,9 @@ const listQuery = z.object({
   archived: z.enum(['0', '1']).default('0'),
 });
 const idParams = z.object({ id: z.string().uuid() });
+const requestUuid = z.string().uuid().transform(value => value.toLowerCase());
+const requestParams = z.object({ requestId: requestUuid }).strict();
+const requestQuery = z.object({ expectedOperatorId: requestUuid.optional() }).strict();
 const revisionHeader = z.string()
   .regex(/^"[^"]+"$/, 'Use a double-quoted document revision.')
   .transform(value => value.slice(1, -1))
@@ -252,31 +259,63 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
-  /** multipart: field `meta` (JSON of the document's details) before the file. */
+  app.get('/api/dms/documents/requests/:requestId', uploaders, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { requestId } = requestParams.parse(req.params);
+    const { expectedOperatorId } = requestQuery.parse(req.query);
+    assertDocumentOperator(req.user, expectedOperatorId);
+    return app.db.transaction(async (tx) => {
+      const doc = await findDocumentRequest(tx, requestId, req.user.id);
+      const viewer = await currentEditor(tx, req.user);
+      if (!doc || !canView(viewer, doc)) throw documentRequestMissing();
+      return publicDocument(doc, true);
+    });
+  });
+
+  /** multipart: `meta`, optional requestId and expectedOperatorId fields before the file. */
   app.post('/api/dms/documents', uploaders, async (req, reply) => {
     const part = await req.file();
     if (!part) throw new DomainError('FILE_REQUIRED', 400, 'Attach a file');
+    const requestId = requestUuid.optional().parse(fieldValue(part.fields, 'requestId'));
+    const expectedOperatorId = requestUuid.optional().parse(fieldValue(part.fields, 'expectedOperatorId'));
+    assertDocumentOperator(req.user, expectedOperatorId);
     let raw: unknown;
     try {
       raw = JSON.parse(fieldValue(part.fields, 'meta') ?? '{}');
     } catch {
       throw new DomainError('BAD_REQUEST', 400, 'meta must be JSON');
     }
-    const meta = dmsDocumentCreateSchema.parse(raw);
-    if (req.user.role === 'supervisor') {
+    const parsed = dmsDocumentCreateSchema.parse(raw);
+    const meta = { ...parsed, projectId: parsed.projectId?.toLowerCase() ?? null, partyId: parsed.partyId?.toLowerCase() ?? null };
+    if (!requestId && req.user.role === 'supervisor') {
       if (meta.category !== 'project' || !meta.projectId || !req.user.projectIds.includes(meta.projectId)) {
         throw new DomainError('PROJECT_FORBIDDEN', 403, 'Site supervisors add documents to their own projects only');
       }
-      if (meta.allowedRoles.length === 0) meta.allowedRoles = ['manager', 'accountant', 'supervisor'];
-      else if (!meta.allowedRoles.includes('supervisor')) meta.allowedRoles.push('supervisor');
     }
-    await checkLinks(app.db, meta);
-    const { bytes, mime } = await readFile(app, part);
+    if (!requestId) await checkLinks(app.db, meta);
+    const bytes = await readBytes(app, part);
+    const mime = detectFileType(bytes);
+    if (!requestId && !mime) throw new DomainError('UNSUPPORTED_FILE', 415, 'Only PDF, JPEG, PNG and WebP files can be stored');
+    const filename = cleanFilename(part.filename);
+    const request = documentRequestFields(requestId, meta, filename, bytes, mime, req.user.id);
     const created = await app.db.transaction(async (tx) => {
+      const previous = requestId ? await findDocumentRequest(tx, requestId, req.user.id) : null;
       const editor = await currentEditor(tx, req.user);
-      if (editor.role === 'supervisor' && (!meta.projectId || !editor.projectIds.includes(meta.projectId))) {
+      if (previous) {
+        if (!canView(editor, previous)) throw documentRequestMissing();
+        if (previous.requestFingerprint !== request.requestFingerprint) {
+          throw new DomainError('DOCUMENT_REQUEST_CHANGED', 409, 'This upload request was saved with different details. Check its saved document before continuing.');
+        }
+        return publicDocument(previous, true);
+      }
+      if (editor.role === 'supervisor' && (meta.category !== 'project' || !meta.projectId || !editor.projectIds.includes(meta.projectId))) {
         throw new DomainError('PROJECT_FORBIDDEN', 403, 'Site supervisors add documents to their own projects only');
       }
+      if (!mime) throw new DomainError('UNSUPPORTED_FILE', 415, 'Only PDF, JPEG, PNG and WebP files can be stored');
+      await checkLinks(tx, meta);
+      const allowedRoles: Role[] = editor.role === 'supervisor'
+        ? meta.allowedRoles.length === 0 ? ['manager', 'accountant', 'supervisor'] : [...new Set<Role>([...meta.allowedRoles, 'supervisor'])]
+        : [...new Set(meta.allowedRoles)];
       const storageKey = newStorageKey();
       await storage.put(storageKey, Readable.from([bytes]));
       const [doc] = await tx
@@ -290,16 +329,17 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
           description: meta.description ?? null,
           tags: [...new Set(meta.tags)],
           expiryDate: meta.expiryDate ?? null,
-          allowedRoles: [...new Set(meta.allowedRoles)],
+          allowedRoles,
           createdBy: req.user.id,
+          ...request,
         })
         .returning();
       const [v] = await tx
         .insert(dmsVersions)
-        .values({ documentId: doc!.id, version: 1, filename: cleanFilename(part.filename), mime, size: bytes.length, storageKey, uploadedBy: req.user.id })
+        .values({ documentId: doc!.id, version: 1, filename, mime, size: bytes.length, storageKey, uploadedBy: req.user.id })
         .returning();
-      await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'dms_documents', entityId: doc!.id, after: { ...doc, version: v } });
-      return doc!;
+      await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'dms_documents', entityId: doc!.id, after: { ...publicDocument(doc!), version: v } });
+      return publicDocument(doc!, true);
     });
     return reply.status(201).send(created);
   });
@@ -370,8 +410,8 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
         .where(eq(dmsDocuments.id, id))
         .returning();
       if (archived || after!.expiryDate !== locked.expiryDate) await resolveEscalation(tx, 'dms_document', id, archived ? 'Document archived' : 'Expiry date changed');
-      await writeAudit(tx, { ...auditContext(req), action: archived === true ? 'archive' : archived === false ? 'restore' : 'update', entity: 'dms_documents', entityId: id, before: locked, after });
-      return after;
+      await writeAudit(tx, { ...auditContext(req), action: archived === true ? 'archive' : archived === false ? 'restore' : 'update', entity: 'dms_documents', entityId: id, before: publicDocument(locked), after: publicDocument(after!) });
+      return publicDocument(after!);
     });
   });
 

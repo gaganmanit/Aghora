@@ -30,6 +30,8 @@ import {
 import { AccessPicker, CATEGORY_ICON, ExpiryBadge, FileIcon, placeLabel, Preview, ROLE_LABEL, UploadDialog } from './parts';
 import { DMS_KEY, fileSize, type DmsDoc, type DmsTree, type DmsVersion, type Place } from './types';
 
+import { readDocumentUpload } from './documentUploadRecovery';
+
 type Detail = DmsDoc & { versions: DmsVersion[] };
 
 function TreeButton({
@@ -673,6 +675,13 @@ export function DocumentsPage() {
   const [expiry, setExpiry] = useState<Expiry>('');
   const [archived, setArchived] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [, refreshRecovery] = useState(0);
+  useEffect(() => { setUploading(false); }, [me?.id]);
+  let hasPendingUpload = false, uploadRecoveryError: unknown = null;
+  if (me) {
+    try { hasPendingUpload = !!readDocumentUpload(me.id); }
+    catch (error) { uploadRecoveryError = error; }
+  }
   const tree = useQuery({ retry: false, queryKey: [...DMS_KEY, 'tree'], queryFn: () => api<DmsTree>('/api/dms/tree') });
   const params = new URLSearchParams();
   if (place.category) params.set('category', place.category);
@@ -772,6 +781,7 @@ export function DocumentsPage() {
         }
       />
       <div className="space-y-5">
+        {canUpload && (hasPendingUpload || !!uploadRecoveryError) && <Callout tone="warning" title="Upload needs confirmation" action={<Button variant="secondary" onClick={() => setUploading(true)}>Review saved upload</Button>}>Check your saved request before uploading this file again.</Callout>}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4">
           <StatCard
             className="col-span-2 sm:col-span-1"
@@ -924,7 +934,8 @@ export function DocumentsPage() {
       {uploading && (
         <UploadDialog
           place={place}
-          onClose={() => setUploading(false)}
+          onClose={() => { setUploading(false); refreshRecovery(value => value + 1); }}
+          onPending={() => refreshRecovery(value => value + 1)}
           onSaved={(id) => {
             setUploading(false);
             open(id);

@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { todayIst } from '../approvals/workflow.js';
 import { parties } from '../db/schema/masters.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
+import { writeIndent } from '../test/indent.js';
 
 let w: BillWorld;
 let itemId: string;
@@ -19,7 +20,7 @@ beforeAll(async () => {
 afterAll(async () => { await w?.ctx.close(); });
 async function indent(qty: string) {
   const row = read(await go(w.supervisor, 'POST', '/api/indents', { projectId: w.projectId, requiredBy: date, lines: [{ itemId, qty }] }), 201);
-  read(await go(w.supervisor, 'POST', '/api/indents/' + row.id + '/submit', {}));
+  read(await writeIndent(w, row));
   return read(await go(w.manager, 'POST', '/api/indents/' + row.id + '/approve', {}));
 }
 async function order(indentLineId: string, qty: string, stage: 'draft' | 'submitted' | 'verified' | 'posted' = 'posted') {

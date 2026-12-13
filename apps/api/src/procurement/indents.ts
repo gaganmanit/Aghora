@@ -36,11 +36,30 @@ import { indentLines, indents, items, purchaseOrderLines, purchaseOrders } from 
 import { DomainError } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, sumQty, type AuditInfo } from './common.js';
 import { orderedByIndentLine } from './indentAllocation.js';
+import { assertIndentOperator, currentIndentOperator, findIndentRequest, indentRequestFields, indentRequestMissing, visibleIndentProject } from './indentRequest.js';
 
 const DOC_TYPE = 'indent';
 const idParams = z.object({ id: z.string().uuid() });
 const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
 const actionBody = z.object({ comment: z.string().max(500).optional() }).strict();
+const requestUuid = z.string().uuid().transform(value => value.toLowerCase());
+const creationSchema = indentCreateSchema.extend({ requestId: requestUuid.optional(), expectedOperatorId: requestUuid.optional() }).strict().superRefine((body, ctx) => {
+  if ((body.requestId === undefined) !== (body.expectedOperatorId === undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['requestId'], message: 'Give requestId and expectedOperatorId together.' });
+  }
+});
+const requestParams = z.object({ requestId: requestUuid }).strict();
+const requestQuery = z.object({ expectedOperatorId: requestUuid }).strict();
+const revisionHeader = z.string()
+  .regex(/^"[^"]+"$/, 'Use a double-quoted indent revision.')
+  .transform(value => value.slice(1, -1))
+  .pipe(z.string().datetime());
+const nextIndentRevision = () => sql`greatest(clock_timestamp(), ${indents.updatedAt} + interval '1 millisecond')`;
+function assertRevision(current: Date, header: string | undefined) {
+  if (header === undefined || Date.parse(revisionHeader.parse(header)) !== current.getTime()) {
+    throw new DomainError('INDENT_CHANGED', 409, 'Review the saved indent before continuing. Keep a copy of your entries if you need to reload.');
+  }
+}
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
 
 /** How much of an approved indent is on purchase orders. */
@@ -147,11 +166,11 @@ export async function listIndents(db: DbOrTx, f: { status?: DocStatus; projectId
   });
 }
 
-export async function createIndent(tx: Tx, input: IndentCreate, user: AuthUser, audit: AuditInfo = {}) {
+export async function createIndent(tx: Tx, input: IndentCreate, user: AuthUser, audit: AuditInfo = {}, request?: ReturnType<typeof indentRequestFields>) {
   await checkIndent(tx, input, user);
   const [row] = await tx
     .insert(indents)
-    .values({ projectId: input.projectId, requiredBy: input.requiredBy, note: input.note ?? null, createdBy: user.id })
+    .values({ projectId: input.projectId, requiredBy: input.requiredBy, note: input.note ?? null, createdBy: user.id, ...request })
     .returning({ id: indents.id });
   await writeLines(tx, row!.id, input);
   const after = await getIndent(tx, row!.id);
@@ -160,11 +179,13 @@ export async function createIndent(tx: Tx, input: IndentCreate, user: AuthUser, 
 }
 
 /** Edits a draft indent (its creator only); `lines` replaces all lines. */
-export async function updateIndent(tx: Tx, id: string, patch: IndentPatch, user: AuthUser, audit: AuditInfo = {}) {
+export async function updateIndent(tx: Tx, id: string, patch: IndentPatch, user: AuthUser, revision: string | undefined, audit: AuditInfo = {}) {
   const [locked] = await tx.select().from(indents).where(eq(indents.id, id)).for('update');
   if (!locked) throw docNotFound();
+  assertProjectAccess(user, locked.projectId);
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} indent cannot be edited`);
   if (locked.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft indent');
+  assertRevision(locked.updatedAt, revision);
   const before = await getIndent(tx, id);
   const merged = indentCreateSchema.parse({
     projectId: before.projectId,
@@ -174,7 +195,7 @@ export async function updateIndent(tx: Tx, id: string, patch: IndentPatch, user:
     ...patch,
   });
   await checkIndent(tx, merged, user, before.lines.map((l) => l.itemId));
-  await tx.update(indents).set({ projectId: merged.projectId, requiredBy: merged.requiredBy, note: merged.note ?? null, updatedAt: new Date() }).where(eq(indents.id, id));
+  await tx.update(indents).set({ projectId: merged.projectId, requiredBy: merged.requiredBy, note: merged.note ?? null, updatedAt: nextIndentRevision() }).where(eq(indents.id, id));
   await writeLines(tx, id, merged);
   const after = await getIndent(tx, id);
   await writeAudit(tx, { actor: user, ...audit, action: 'update', entity: 'indents', entityId: id, before, after });
@@ -194,6 +215,7 @@ const docColumns = {
 
 registerDocType<IndentDoc>(DOC_TYPE, {
   table: indents as never,
+  nextRevision: nextIndentRevision,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(indents).where(eq(indents.id, id));
     return r ? { ...r, journalEntryId: null } : null;
@@ -251,17 +273,48 @@ export async function indentRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/indents/:id', { preHandler: app.authenticate }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const def = getDocType(DOC_TYPE);
-    const doc = await def.load(app.db, id);
-    if (!doc) throw docNotFound();
-    assertCanRead(def, req.user, doc);
-    return view(req.user, await getIndent(app.db, id));
+    // The site, revision and line quantities must describe one saved request.
+    return app.db.transaction(async (tx) => {
+      const detail = await getIndent(tx, id);
+      assertCanRead(getDocType(DOC_TYPE), req.user, detail);
+      return req.user.role === 'supervisor' ? detail : withPeople(tx, detail);
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  app.get('/api/indents/requests/:requestId', { preHandler: writers }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { requestId } = requestParams.parse(req.params);
+    const { expectedOperatorId } = requestQuery.parse(req.query);
+    assertIndentOperator(req.user, expectedOperatorId);
+    const current = await app.db.transaction(async tx => {
+      const saved = await findIndentRequest(tx, req.user.id, requestId);
+      const actor = await currentIndentOperator(tx, req.user);
+      if (!saved || !visibleIndentProject(actor, saved.projectId)) throw indentRequestMissing();
+      return { ...await getIndent(tx, saved.id), requestId };
+    });
+    return view(req.user, current);
   });
 
   app.post('/api/indents', { preHandler: writers }, async (req, reply) => {
-    const body = indentCreateSchema.parse(req.body);
+    const { requestId, expectedOperatorId, ...parsed } = creationSchema.parse(req.body);
+    assertIndentOperator(req.user, expectedOperatorId);
+    const body: IndentCreate = { ...parsed, projectId: parsed.projectId.toLowerCase(), lines: parsed.lines.map(line => ({ ...line, itemId: line.itemId.toLowerCase() })) };
     const { audit } = actorAndAudit(req);
-    const created = await app.db.transaction((tx) => createIndent(tx, body, req.user, audit));
+    const created = await app.db.transaction(async tx => {
+      const saved = requestId ? await findIndentRequest(tx, req.user.id, requestId) : null;
+      const actor = await currentIndentOperator(tx, req.user);
+      const fields = indentRequestFields(body, actor.id, requestId);
+      if (saved) {
+        if (!visibleIndentProject(actor, saved.projectId)) throw indentRequestMissing();
+        assertProjectAccess(actor, body.projectId);
+        if (saved.requestFingerprint !== fields.requestFingerprint) {
+          throw new DomainError('INDENT_REQUEST_CHANGED', 409, 'This indent request was saved with different details. Review the saved indent before starting another request.');
+        }
+        return { ...await getIndent(tx, saved.id), requestId: requestId!, replayed: true };
+      }
+      const detail = await createIndent(tx, body, actor, audit, fields);
+      return { ...detail, ...(requestId ? { requestId } : {}) };
+    });
     return reply.status(201).send(await view(req.user, created));
   });
 
@@ -269,7 +322,7 @@ export async function indentRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const patch = indentPatchSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    return view(req.user, await app.db.transaction((tx) => updateIndent(tx, id, patch, req.user, audit)));
+    return view(req.user, await app.db.transaction((tx) => updateIndent(tx, id, patch, req.user, req.headers['if-match'], audit)));
   });
 
   app.post('/api/indents/:id/:action', { preHandler: app.authenticate }, async (req) => {
@@ -277,10 +330,14 @@ export async function indentRoutes(app: FastifyInstance): Promise<void> {
     const body = actionBody.parse(req.body ?? {});
     const { actor, audit } = actorAndAudit(req);
     const def = getDocType(DOC_TYPE);
-    const doc = await def.load(app.db, id);
-    if (!doc) throw docNotFound();
-    assertCanRead(def, req.user, doc);
     return app.db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(indents).where(eq(indents.id, id)).for('update');
+      if (!locked) throw docNotFound();
+      assertCanRead(def, req.user, locked);
+      if (action === 'submit' && locked.status === 'draft') {
+        if (locked.createdBy !== req.user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can submit a draft indent');
+        assertRevision(locked.updatedAt, req.headers['if-match']);
+      }
       await transition(tx, DOC_TYPE, id, action, actor as Actor, body.comment, { audit });
       return req.user.role === 'supervisor' ? getIndent(tx, id) : withPeople(tx, await getIndent(tx, id));
     });

@@ -109,6 +109,7 @@ describe('Inspection checksheet', () => {
     expect(screen.queryByLabelText('Site')).toBeNull();
     expect(screen.queryByLabelText('Checklist')).toBeNull();
     expect(screen.getByText(/Same site, checklist and milestone as/)).toBeTruthy();
+    expect(screen.getByText('The recorded checks, critical flags and hints are reused, even if the checklist was changed or retired.')).toBeTruthy();
     expect(screen.queryByText(/frees its milestone/)).toBeNull();
     const location = screen.getByLabelText(/^Where/);
     await userEvent.clear(location);
@@ -270,5 +271,54 @@ describe('Handover', () => {
     expect(screen.getByText('Applied; due in January')).toBeTruthy();
     expect(screen.getByText('Waterproofing of terrace')).toBeTruthy();
     expect(screen.queryByText('DRAFT – not issued')).toBeNull();
+  });
+});
+
+
+describe('Reinspection checklist snapshots', () => {
+  it.each(['wording', 'critical flag', 'hint', 'stage', 'name'])('retains entries and blocks a legacy draft after %s drift', async changed => {
+    const supervisor = { ...user('supervisor', ME), projectIds: [PROJECT.id] };
+    const original = inspection({ docNo: 'QI/26-27/RECHECK', status: 'posted', result: 'fail', open: true, outcome: 'fail' });
+    const draft = inspection({ templateId: original.templateId, reinspectionOf: original.id, reinspectionOfNo: original.docNo });
+    if (changed === 'wording') draft.items[0]!.text = 'Fictional replacement check';
+    if (changed === 'critical flag') draft.items[0]!.critical = false;
+    if (changed === 'hint') draft.items[0]!.hint = 'Fictional different tolerance';
+    if (changed === 'stage') draft.stage = 'finishing';
+    if (changed === 'name') draft.templateName = 'Fictional replacement checklist';
+    const writes: string[] = [];
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(supervisor)),
+      http.get(`/api/qa-inspections/${original.id}`, () => HttpResponse.json(original)),
+      http.get(`/api/qa-inspections/${draft.id}`, () => HttpResponse.json(draft)),
+      http.patch(`/api/qa-inspections/${draft.id}`, () => { writes.push('patch'); return HttpResponse.json(draft); }),
+      http.post(`/api/qa-inspections/${draft.id}/submit`, () => { writes.push('submit'); return HttpResponse.json(draft); }),
+    );
+    renderApp(`/quality/${draft.id}`);
+    expect(await screen.findByText('This draft has different checks')).toBeTruthy();
+    await userEvent.click(screen.getAllByRole('radio', { name: 'Fail' })[0]!);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Check 1 remark' }), 'Fictional retained repair observation');
+    expect(screen.getByRole('textbox', { name: 'Check 1 remark' })).toHaveProperty('value', 'Fictional retained repair observation');
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Send for sign-off' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveProperty('disabled', false);
+    expect(screen.getByRole('link', { name: 'Open original inspection' }).getAttribute('href')).toBe('/quality/' + original.id);
+    expect(writes).toEqual([]);
+  });
+
+  it('withholds sign-off for a submitted incompatible checklist but leaves manager send-back available', async () => {
+    const manager = user('manager');
+    const original = inspection({ docNo: 'QI/26-27/RECHECK', status: 'posted', result: 'fail', open: true, outcome: 'fail' });
+    const submitted = inspection({ templateId: original.templateId, reinspectionOf: original.id, reinspectionOfNo: original.docNo, status: 'submitted', result: 'pass', outcome: 'pass', docNo: 'QI/26-27/LEGACY', createdByRole: 'supervisor' });
+    submitted.items = submitted.items.slice(1);
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(manager)),
+      http.get(`/api/qa-inspections/${original.id}`, () => HttpResponse.json(original)),
+      http.get(`/api/qa-inspections/${submitted.id}`, () => HttpResponse.json(submitted)),
+    );
+    renderApp(`/quality/${submitted.id}`);
+    expect(await screen.findByText('This re-inspection has different checks')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send back' })).toHaveProperty('disabled', false);
+    expect(screen.getByRole('link', { name: 'Open original inspection' }).getAttribute('href')).toBe('/quality/' + original.id);
   });
 });

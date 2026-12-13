@@ -5,6 +5,7 @@ import type { Tx } from '../db/client.js';
 import { parties } from '../db/schema/masters.js';
 import { indents, purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
+import { writeIndent } from '../test/indent.js';
 
 let w: BillWorld;
 let itemId: string;
@@ -20,7 +21,7 @@ beforeAll(async () => {
 afterAll(async () => { await w?.ctx.close(); });
 async function indent(qty = '100') {
   const v = read(await go(w.supervisor, 'POST', '/api/indents', { projectId: w.projectId, requiredBy: date, lines: [{ itemId, qty }] }), 201);
-  read(await go(w.supervisor, 'POST', '/api/indents/' + v.id + '/submit', {}));
+  read(await writeIndent(w, v));
   return read(await go(w.manager, 'POST', '/api/indents/' + v.id + '/approve', {}));
 }
 const line = (id: string, qty: string, observed?: string) => ({ itemId, qty, ratePaise: 10000, gstBps: 1800, indentLineId: id, ...(observed !== undefined ? { expectedOrderedQty: observed } : {}) });

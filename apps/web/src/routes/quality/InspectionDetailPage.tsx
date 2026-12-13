@@ -16,6 +16,14 @@ import { docKey, listKey, QUALITY_PATH, type InspectionDetail, type InspectionIt
 
 const STEPS = { submit: 'Checked and sent for sign-off', approve: 'Signed off', reject: 'Sent back to the inspector', cancel: 'Cancelled', discard: 'Discarded' };
 
+/** Compare recorded checklist metadata only; each re-inspection makes its own judgements. */
+function sameRecordedChecklist(a: InspectionDetail, b: InspectionDetail) {
+  return a.templateName === b.templateName && a.stage === b.stage && a.items.length === b.items.length && a.items.every((item, index) => {
+    const other = b.items[index];
+    return !!other && item.lineNo === other.lineNo && item.text === other.text && item.critical === other.critical && item.hint === other.hint;
+  });
+}
+
 export function InspectionDetailPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: docKey('qa_inspection', id), queryFn: () => api<InspectionDetail>(`/api/qa-inspections/${id}`) });
   const me = useMe().data;
@@ -76,7 +84,8 @@ function Checksheet({ r }: { r: InspectionDetail }) {
   });
   const source = original.data;
   const wrongMilestone = !!source && normalizeMilestone(source.milestone ?? '') !== normalizeMilestone(r.milestone ?? '');
-  const wrongIdentity = !!source && (source.projectId !== r.projectId || source.templateId !== r.templateId);
+  const wrongIdentity = !!source && (source.id !== r.reinspectionOf || source.projectId !== r.projectId || source.templateId !== r.templateId);
+  const wrongChecks = !!source && !sameRecordedChecklist(source, r);
   const sourcePending = !!r.reinspectionOf && !source;
   const itemMarks = () => r.items.map((i) => ({ lineNo: i.lineNo, result: marks[i.lineNo]!.result, remark: marks[i.lineNo]!.remark.trim() || null }));
   const restore = useMutation({
@@ -85,7 +94,7 @@ function Checksheet({ r }: { r: InspectionDetail }) {
     }),
     onSuccess: (saved) => qc.setQueryData(docKey('qa_inspection', r.id), saved),
   });
-  const identityBlocked = sourcePending || wrongMilestone || wrongIdentity || restore.isPending;
+  const identityBlocked = sourcePending || original.isError || wrongMilestone || wrongIdentity || wrongChecks || restore.isPending;
 
   const save = useMutation({
     mutationFn: async (submit: boolean) => {
@@ -140,7 +149,14 @@ function Checksheet({ r }: { r: InspectionDetail }) {
           Start a re-inspection from the original inspection to use the correct site and checklist.
         </Callout>
       )}
-      {wrongMilestone && !wrongIdentity && (
+      {wrongChecks && !wrongIdentity && (
+        <Callout tone="warning" role="alert" className="mb-5" title="This draft has different checks" action={
+          <Link to="/quality/$id" params={{ id: r.reinspectionOf! }} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open original inspection</Link>
+        }>
+          Your entries and photos remain here. These checks differ from the original inspection. Discard this draft, then start a re-inspection from the original to repeat its recorded checks. The quality hold remains.
+        </Callout>
+      )}
+      {wrongMilestone && !wrongIdentity && !wrongChecks && (
         <Callout tone="warning" className="mb-5" title="Restore this draft’s original milestone" action={
           <Button variant="secondary" size="sm" loading={restore.isPending} onClick={() => restore.mutate()}>Restore original milestone</Button>
         }>
@@ -296,9 +312,21 @@ function InspectionView({ r }: { r: InspectionDetail }) {
   const [reinspecting, setReinspecting] = useState(false);
   const qc = useQueryClient();
   const fails = r.items.filter((i) => i.result === 'fail');
+  const needsOriginal = r.status === 'submitted' && !!r.reinspectionOf;
+  const original = useQuery({
+    queryKey: docKey('qa_inspection', r.reinspectionOf ?? ''),
+    queryFn: () => api<InspectionDetail>(`/api/qa-inspections/${r.reinspectionOf}`),
+    enabled: needsOriginal,
+  });
+  const source = original.data;
+  const differentOriginal = !!source && (source.id !== r.reinspectionOf || source.projectId !== r.projectId || source.templateId !== r.templateId
+    || normalizeMilestone(source.milestone ?? '') !== normalizeMilestone(r.milestone ?? '') || !sameRecordedChecklist(source, r));
+  const sourceClosed = !!source && (source.status !== 'posted' || source.result !== 'fail' || !!source.resolvedBy && source.resolvedBy !== r.id);
+  const originalBlocked = needsOriginal && (!source || original.isError || differentOriginal || sourceClosed);
   const { buttons, feedback } = useWorkflowActions({
     docType: 'qa_inspection',
     doc: r,
+    only: originalBlocked ? ['reject', 'cancel', 'discard'] : undefined,
     labels: { approve: r.result === 'fail' ? 'Sign off as failed' : 'Sign off', reject: 'Send back' },
     dialogs: {
       approve: {
@@ -335,6 +363,16 @@ function InspectionView({ r }: { r: InspectionDetail }) {
         }
       />
       {feedback && <div className="-mt-2 mb-5">{feedback}</div>}
+      {needsOriginal && original.isPending && <p role="status" className="mb-4 text-sm text-slate-600">Checking the original inspection…</p>}
+      {needsOriginal && original.error && <Callout tone="warning" className="mb-5" title="Original inspection could not be checked" action={
+        <Button variant="secondary" onClick={() => void original.refetch()}>Retry original inspection</Button>
+      }>Sign-off is held until the original inspection can be checked. This report remains available for review.</Callout>}
+      {needsOriginal && differentOriginal && <Callout tone="warning" role="alert" className="mb-5" title="This re-inspection has different checks" action={
+        <Link to="/quality/$id" params={{ id: r.reinspectionOf! }} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open original inspection</Link>
+      }>The recorded checklist or scope differs from the original. Send this report back to the inspector. They can review it, discard it and start a correct re-inspection. The quality hold remains.</Callout>}
+      {needsOriginal && sourceClosed && !differentOriginal && <Callout tone="warning" className="mb-5" title="Original inspection is no longer open">
+        Sign-off is held because the original failure is no longer signed off and open. Review its history before continuing.
+      </Callout>}
       {r.open && (
         <Callout tone="danger" icon={ShieldAlert} className="mb-5" title={`Failed: ${fails.length} ${fails.length === 1 ? 'check needs' : 'checks need'} rework`}>
           {r.milestone ? `Milestone “${r.milestone}” cannot be billed while any failed inspection remains open. Each needs a passing re-inspection and sign-off.` : 'Rework the failed checks, then re-inspect.'}

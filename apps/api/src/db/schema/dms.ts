@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, date, index, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 
@@ -21,6 +21,9 @@ export const dmsDocuments = pgTable(
     allowedRoles: text('allowed_roles').array().notNull().default(sql`'{}'::text[]`),
     currentVersion: integer('current_version').notNull().default(1),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
+    /** The creator's initial upload intent remains stable after later metadata or file changes. */
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -31,6 +34,8 @@ export const dmsDocuments = pgTable(
     check('dms_documents_category_check', sql`${t.category} in ('project', 'jv_land', 'client', 'vendor', 'contractor', 'statutory', 'company')`),
     check('dms_documents_project_check', sql`${t.category} <> 'project' or ${t.projectId} is not null`),
     check('dms_documents_party_check', sql`${t.category} not in ('client', 'vendor', 'contractor') or ${t.partyId} is not null`),
+    check('dms_documents_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[a-f0-9]{64}$')`),
+    uniqueIndex('dms_documents_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     index('dms_documents_category_idx').on(t.category),
     index('dms_documents_project_idx').on(t.projectId),
     index('dms_documents_party_idx').on(t.partyId),

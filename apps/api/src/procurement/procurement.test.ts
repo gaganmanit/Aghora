@@ -6,6 +6,7 @@ import { parties } from '../db/schema/masters.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
 import { setSetting } from '../masters/settings.js';
 import { billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
+import { writeIndent } from '../test/indent.js';
 import { seedStarterItems, STARTER_ITEMS } from './items.js';
 
 let w: BillWorld;
@@ -266,16 +267,16 @@ describe('indents', () => {
       201,
     );
     expect(ind).toMatchObject({ docNo: null, status: 'draft' });
-    const sub = ok(await call(w.app, w.supervisor, 'POST', `/api/indents/${ind.id}/submit`, {}));
+    const sub = ok(await writeIndent(w, ind));
     expect(sub.status).toBe('submitted');
     expect(sub.docNo).toMatch(/^IND\/\d\d-\d\d\/00001$/);
     expect((await call(w.app, w.supervisor, 'POST', `/api/indents/${ind.id}/approve`, {})).statusCode).toBe(403);
     expect(ok(await call(w.app, w.manager, 'GET', '/api/approvals/inbox')).find((d: { id: string }) => d.id === ind.id)).toMatchObject({ docType: 'indent' });
     expect(code(await call(w.app, w.manager, 'POST', `/api/indents/${ind.id}/reject`, {}))).toBe('COMMENT_REQUIRED');
-    ok(await call(w.app, w.manager, 'POST', `/api/indents/${ind.id}/reject`, { comment: 'Say how much sand exactly' }));
-    ok(await call(w.app, w.supervisor, 'PATCH', `/api/indents/${ind.id}`, { lines: [{ itemId: cement, qty: '120' }, { itemId: sand, qty: '350' }] }));
+    const returned = ok(await call(w.app, w.manager, 'POST', `/api/indents/${ind.id}/reject`, { comment: 'Say how much sand exactly' }));
+    const edited = ok(await writeIndent(w, returned, { lines: [{ itemId: cement, qty: '120' }, { itemId: sand, qty: '350' }] }));
     // Resubmitting keeps its number.
-    expect(ok(await call(w.app, w.supervisor, 'POST', `/api/indents/${ind.id}/submit`, {})).docNo).toBe(sub.docNo);
+    expect(ok(await writeIndent(w, edited)).docNo).toBe(sub.docNo);
     const approved = ok(await call(w.app, w.manager, 'POST', `/api/indents/${ind.id}/approve`, {}));
     expect(approved).toMatchObject({ status: 'posted', docNo: sub.docNo, orderStatus: 'none' });
 
@@ -573,7 +574,7 @@ describe('dashboard procurement figures', () => {
     const open = await issuedPo([{ itemId: cement, qty: '10', ratePaise: 38000, gstBps: 1800 }], { expectedDate: '2026-12-09' });
     await issuedPo([{ itemId: cement, qty: '10', ratePaise: 38000, gstBps: 1800 }], { expectedDate: '2026-12-01' });
     const ind = ok(await call(w.app, w.supervisor, 'POST', '/api/indents', { projectId: w.projectId, requiredBy: '2026-12-12', lines: [{ itemId: steel, qty: '50' }] }), 201);
-    ok(await call(w.app, w.supervisor, 'POST', `/api/indents/${ind.id}/submit`, {}));
+    ok(await writeIndent(w, ind));
     const s = ok(await call(w.app, w.owner, 'GET', '/api/dashboard/summary?date=2026-12-08')).procurement;
     expect(s.dueThisWeek.count).toBeGreaterThanOrEqual(1);
     expect(s.overduePos.count).toBeGreaterThanOrEqual(1);
@@ -724,7 +725,7 @@ describe('remaining procurement', () => {
     const draft = ok(await call(w.app, w.supervisor, 'POST', '/api/indents', {
       projectId: w.projectId, requiredBy: '2026-12-10', lines: [{ itemId: aggregate, qty: '100.501' }, { itemId: cement, qty: '1' }],
     }), 201);
-    ok(await call(w.app, w.supervisor, 'POST', '/api/indents/' + draft.id + '/submit', {}));
+    ok(await writeIndent(w, draft));
     expect(await n()).toBe(before);
     const approved = ok(await call(w.app, w.manager, 'POST', '/api/indents/' + draft.id + '/approve', {}));
     expect(await n()).toBe(before + 1);

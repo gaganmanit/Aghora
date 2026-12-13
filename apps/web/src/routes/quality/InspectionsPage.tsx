@@ -213,6 +213,7 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
         {reinspect && (
           <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
             <p>Same site, checklist and milestone as {reinspect.docNo}.</p>
+            <p className="mt-1">The recorded checks, critical flags and hints are reused, even if the checklist was changed or retired.</p>
             <p className="mt-1 font-medium text-slate-900">{reinspect.projectCode} · {reinspect.templateName}</p>
           </div>
         )}

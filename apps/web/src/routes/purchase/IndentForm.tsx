@@ -1,11 +1,14 @@
+import { can } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Send, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError, fetchMe } from '../../api';
+import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Card, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
+import { Button, Card, Field, formatDate, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
+import { IndentRecovery, useIndentCreation } from './IndentRecovery';
 import { useItems } from './parts';
 import { refreshProcurement } from './refresh';
 import { CATEGORY_LABEL, fmtQty, indentKey, type IndentDetail, type Item } from './types';
@@ -25,21 +28,36 @@ const blank = (): LineValues => ({ key: nextKey++, itemId: '', qty: '', note: ''
  * Raise or edit an indent, phone first: the site, the date it is needed by, and items with
  * big quantity boxes. "Submit" saves and sends it for approval in one go.
  */
-export function IndentForm({ indent, onSaved, onCancel }: { indent?: IndentDetail; onSaved: (i: IndentDetail) => void; onCancel?: () => void }) {
+export function IndentForm({ indent, onSaved, onCancel, detailUnavailable }: { indent?: IndentDetail; detailUnavailable?: boolean; onSaved: (i: IndentDetail) => void; onCancel?: () => void }) {
   const projects = useProjects();
   const items = useItems();
-  if (projects.error || items.error) return <ErrorBanner error={projects.error ?? items.error} />;
-  if (!projects.data || !items.data) return <LoadingState />;
-  return <Inner indent={indent} projects={projects.data} items={items.data} onSaved={onSaved} onCancel={onCancel} />;
+  const me = useMe();
+  const error = projects.error ?? items.error ?? me.error;
+  if (!projects.data || !items.data || !me.data) return error ? <ErrorBanner error={error} /> : <LoadingState />;
+  return (
+    <>
+      {error && <div className="mb-4 space-y-2">
+        <ErrorBanner error={error} />
+        <Button variant="secondary" loading={projects.isFetching || items.isFetching || me.isFetching}
+          onClick={() => { void projects.refetch(); void items.refetch(); void me.refetch(); }}>Check lists again</Button>
+      </div>}
+      <Inner key={JSON.stringify([me.data.id, indent?.id])} indent={indent} operatorId={me.data.id} unavailable={!!error || !!detailUnavailable}
+        projects={projects.data} items={items.data} onSaved={onSaved} onCancel={onCancel} />
+    </>
+  );
 }
 
 function Inner({
+  operatorId,
+  unavailable,
   indent,
   projects,
   items,
   onSaved,
   onCancel,
 }: {
+  operatorId: string;
+  unavailable: boolean;
   indent?: IndentDetail;
   projects: { id: string; code: string; name: string; status: string }[];
   items: Item[];
@@ -68,36 +86,108 @@ function Inner({
   };
   const invalid = Object.values(headErr).some(Boolean) || lines.some((l) => Object.values(lineErr(l)).some(Boolean));
 
-  // A draft created by an earlier attempt whose submit failed: retries update it, not add another.
-  const created = useRef<string | null>(null);
+  const [base, setBase] = useState(indent);
+  const [actorId] = useState(operatorId);
+  const creation = useIndentCreation(actorId, !indent);
+  const started = useRef(false);
+  const [needsReview, setNeedsReview] = useState(false);
+  const [reviewed, setReviewed] = useState<IndentDetail>();
+  const stale = !!(indent && base && (indent.status !== 'draft' || Date.parse(indent.updatedAt) > Date.parse(base.updatedAt)));
+  const blocked = unavailable || needsReview || stale || actorId !== operatorId;
+  const checkOperator = async () => {
+    const current = await fetchMe();
+    if (current.id !== actorId || !can(current.role, 'indents.create')) {
+      throw new ApiError(409, 'INDENT_OPERATOR_CHANGED', 'Return to the original account to continue this indent.');
+    }
+  };
+  const verify = (copy: IndentDetail, expectedId?: string) => {
+    if (!copy.id || (expectedId && copy.id !== expectedId) || copy.createdBy !== actorId || !Number.isFinite(Date.parse(copy.updatedAt))) {
+      throw new ApiError(409, 'INDENT_CHANGED', 'The saved indent could not be verified. Check the original request.');
+    }
+  };
+  const review = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      if (!base) return;
+      await checkOperator();
+      const latest = await api<IndentDetail>(`/api/indents/${base.id}`);
+      verify(latest, base.id);
+      if (Date.parse(latest.updatedAt) < Date.parse(base.updatedAt)) {
+        throw new ApiError(409, 'INDENT_CHANGED', 'This copy is older. Check the saved indent again.');
+      }
+      setReviewed(latest);
+      qc.setQueryData(indentKey(latest.id), latest);
+    },
+    onMutate: () => setReviewed(undefined),
+  });
   const save = useMutation({
+    retry: false,
     mutationFn: async (submit: boolean) => {
+      await checkOperator();
       const body = {
         projectId,
         requiredBy,
         note: note.trim() || null,
         lines: lines.map((l) => ({ itemId: l.itemId, qty: l.qty.trim(), note: l.note.trim() || null })),
       };
-      const existing = indent?.id ?? created.current;
-      let saved = existing
-        ? await api<IndentDetail>(`/api/indents/${existing}`, { method: 'PATCH', body })
-        : await api<IndentDetail>('/api/indents', { method: 'POST', body });
-      created.current = saved.id;
-      if (submit) saved = await api<IndentDetail>(`/api/indents/${saved.id}/submit`, { method: 'POST', body: {} });
+      let saved = base
+        ? await api<IndentDetail>(`/api/indents/${base.id}`, { method: 'PATCH', headers: { 'if-match': JSON.stringify(base.updatedAt) }, body })
+        : await creation.create(body);
+      verify(saved, base?.id);
+      // A duplicate initial request can resolve to a newer copy. Open it for review.
+      if ('replayed' in saved && saved.replayed) return { saved, submit: false, recovered: true };
+      if (saved.status !== 'draft') throw new ApiError(409, 'INDENT_CHANGED', 'Check the status of the saved indent.');
+      // Keep the acknowledged identity and revision even when submission fails.
+      setBase(saved);
+      if (submit) {
+        const result = await api<IndentDetail>(`/api/indents/${saved.id}/submit`, {
+          method: 'POST', headers: { 'if-match': JSON.stringify(saved.updatedAt) }, body: {},
+        });
+        verify(result, saved.id);
+        if (result.status !== 'submitted') throw new ApiError(409, 'INDENT_CHANGED', 'Check the status of the saved indent.');
+        saved = result;
+      }
       return { saved, submit };
     },
-    onSuccess: async ({ saved, submit }) => {
+    onSuccess: async ({ saved, submit, recovered }) => {
       qc.setQueryData(indentKey(saved.id), saved);
       await Promise.all([refreshProcurement(qc), qc.invalidateQueries({ queryKey: ['approvals'] })]);
-      toast.success(submit ? `Indent ${saved.docNo ?? ''} sent for approval` : 'Draft saved');
+      toast.success(recovered ? 'Saved indent found' : submit ? `Indent ${saved.docNo ?? ''} sent for approval` : 'Draft saved');
       onSaved(saved);
     },
+    onError: error => {
+      if (error instanceof ApiError && ['INDENT_CHANGED', 'NOT_EDITABLE', 'INVALID_TRANSITION'].includes(error.code)) {
+        setNeedsReview(true);
+        setReviewed(undefined);
+      }
+    },
+    onSettled: () => { started.current = false; },
   });
   const go = (submit: boolean) => {
+    if (blocked || started.current || review.isPending) return;
     setTried(true);
-    if (!invalid) save.mutate(submit);
+    if (!invalid) {
+      started.current = true;
+      save.mutate(submit);
+    }
+  };
+  const adopt = (copy: IndentDetail, keepNote: boolean) => {
+    setProjectId(copy.projectId);
+    setRequiredBy(copy.requiredBy);
+    if (!keepNote) setNote(copy.note ?? '');
+    setLines(copy.lines.map(l => ({ key: nextKey++, itemId: l.itemId, qty: fmtQty(l.qty), note: l.note ?? '' })));
+    setBase(copy);
+    setNeedsReview(false);
+    setReviewed(undefined);
+    setTried(false);
+    review.reset();
+    save.reset();
   };
   const setLine = (key: number, patch: Partial<LineValues>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+
+  if (creation.pending) {
+    return <IndentRecovery actor={actorId} checkOperator={checkOperator} onSaved={onSaved} error={save.error} />;
+  }
 
   return (
     <form
@@ -108,7 +198,39 @@ function Inner({
         go(true);
       }}
     >
-      <ErrorBanner error={save.error} />
+      {!needsReview && <ErrorBanner error={save.error} />}
+      {actorId !== operatorId && <p role="alert">Return to the original account to continue this indent.</p>}
+      {base && (needsReview || stale) && operatorId === actorId && (
+        <Card title="The saved indent changed" description="Your entries are still below. Review the latest copy before saving.">
+          <Button variant="secondary" loading={review.isPending} disabled={unavailable} onClick={() => review.mutate()}>Review saved indent</Button>
+          <ErrorBanner error={review.error} />
+          {reviewed && (
+            <div className="mt-3 space-y-2 text-sm wrap-anywhere">
+              <p className="font-semibold">{reviewed.projectCode} {reviewed.projectName} · Needed by {formatDate(reviewed.requiredBy)}</p>
+              <ol className="list-decimal space-y-1 pl-5">{reviewed.lines.map(l => (
+                <li key={l.id}>{l.itemName} · {fmtQty(l.qty)} {l.uom}{l.note && ' · ' + l.note}</li>
+              ))}</ol>
+              <p>{reviewed.note || 'No saved note'}</p>
+              {reviewed.status !== 'draft' ? (
+                <p>This indent is already {reviewed.status}. Copy any entries you need before closing.</p>
+              ) : indent && Date.parse(indent.updatedAt) > Date.parse(reviewed.updatedAt) ? (
+                <p>A newer copy is available. Review the saved indent again.</p>
+              ) : (
+                <>
+                  <p>Using this copy replaces the site, date and items below. Review the result before saving.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {note.trim() && (reviewed.note ?? '') !== note.trim() && (
+                      <Button variant="secondary" className="max-w-full whitespace-normal" disabled={unavailable} onClick={() => adopt(reviewed, true)}>Use saved indent and keep my note</Button>
+                    )}
+                    <Button variant="secondary" disabled={unavailable} onClick={() => adopt(reviewed, false)}>Use saved indent</Button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+      <fieldset disabled={save.isPending} className="min-w-0 space-y-5">
       <Card title="Where and when">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Site" error={tried ? headErr.projectId : undefined}>
@@ -191,17 +313,18 @@ function Inner({
         <Textarea rows={3} aria-label="Note" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Slab casting on Monday" />
       </Card>
 
+      </fieldset>
       <StickyBar>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1 sm:gap-3">
           {onCancel && (
-            <Button variant="ghost" className="mr-auto" onClick={onCancel}>
+            <Button variant="ghost" disabled={save.isPending} className="mr-auto max-sm:px-2" onClick={onCancel}>
               Cancel
             </Button>
           )}
-          <Button variant="secondary" className={onCancel ? '' : 'ml-auto'} disabled={save.isPending} loading={save.isPending && save.variables === false} onClick={() => go(false)}>
+          <Button variant="secondary" className={onCancel ? 'max-sm:px-2' : 'ml-auto'} disabled={save.isPending || blocked} loading={save.isPending && save.variables === false} onClick={() => go(false)}>
             Save draft
           </Button>
-          <Button type="submit" icon={Send} disabled={save.isPending} loading={save.isPending && save.variables === true}>
+          <Button type="submit" className="max-sm:px-2" icon={Send} disabled={save.isPending || blocked} loading={save.isPending && save.variables === true}>
             Submit
           </Button>
         </div>

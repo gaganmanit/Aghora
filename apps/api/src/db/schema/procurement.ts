@@ -124,6 +124,9 @@ export const indents = pgTable(
       .references(() => projects.id),
     requiredBy: date('required_by').notNull(),
     note: text('note'),
+    /** Immutable identity of an optional operator-keyed initial creation request. */
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
     status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
     createdBy: uuid('created_by')
       .notNull()
@@ -136,6 +139,8 @@ export const indents = pgTable(
     check('indents_numbered_check', sql`${t.status} in ('draft', 'cancelled') or ${t.docNo} is not null`),
     index('indents_status_idx').on(t.status),
     index('indents_project_idx').on(t.projectId),
+    check('indents_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[a-f0-9]{64}$')`),
+    uniqueIndex('indents_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
   ],
 );
 
