@@ -2,6 +2,7 @@ import {
   BOOKING_STAGE_LABEL,
   LEAD_STAGE_LABEL,
   LEAD_STAGES,
+  QUOTE_TIERS,
   TIER_LABEL,
   UNIT_STATUS_LABEL,
   type BookingStage,
@@ -11,12 +12,13 @@ import {
   type UnitStatus,
 } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Check } from 'lucide-react';
+import { Check, Star } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { api } from '../../api';
 import { Badge, cn, type BadgeTone } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import {
+  compactINR,
   PARTNERS_KEY,
   quoteDisplayStatus,
   SUMMARY_KEY,
@@ -138,6 +140,31 @@ export const tierStyle = (t: QuoteTier) => TIER_STYLE[t];
 
 export function TierChip({ tier, className }: { tier: QuoteTier; className?: string }) {
   return <span className={cn('inline-flex items-center rounded-md px-1.5 py-0.5 text-micro font-semibold tracking-wide uppercase ring-1 ring-inset', TIER_STYLE[tier].chip, className)}>{TIER_LABEL[tier]}</span>;
+}
+
+/**
+ * A quotation's offered tiers as small tiles, cheapest first: the accepted one green, the
+ * recommended one starred while no tier is accepted. Tiers not offered are left out.
+ */
+export function OfferedTierTiles({ tiers, acceptedTier, recommendedTier, compact }: { tiers: Partial<Record<QuoteTier, number>>; acceptedTier: QuoteTier | null; recommendedTier: QuoteTier; compact?: boolean }) {
+  const offered = QUOTE_TIERS.filter((t) => tiers[t] !== undefined);
+  return (
+    <div className={cn('grid', compact ? 'gap-1.5' : 'gap-2', offered.length === 1 ? 'grid-cols-1 sm:max-w-[50%]' : offered.length === 2 ? 'grid-cols-2' : 'grid-cols-3')}>
+      {offered.map((t) => {
+        const isAccepted = acceptedTier === t;
+        const isRec = !acceptedTier && recommendedTier === t && offered.length > 1;
+        return (
+          <div key={t} className={cn('rounded-lg border', compact ? 'px-2 py-1' : 'px-2.5 py-1.5', isAccepted ? 'border-emerald-300 bg-emerald-50' : isRec ? 'border-blue-300 bg-blue-50/60' : 'border-slate-200 bg-slate-50/60')}>
+            <span className="flex items-center gap-1">
+              <TierChip tier={t} className={compact ? 'px-1 py-0 text-[10px]' : undefined} />
+              {isRec && <Star className="size-3 fill-blue-600 text-blue-600" aria-label="Recommended" />}
+            </span>
+            <p className={cn('font-semibold text-slate-900 tabular-nums', compact ? 'mt-0.5 text-sm' : 'mt-1 text-sm')}>{compactINR(tiers[t]!)}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 /** The pipeline as a stepper: done stages ticked, the current one ringed; lost shows its own end. */

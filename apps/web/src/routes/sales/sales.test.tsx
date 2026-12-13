@@ -64,8 +64,8 @@ describe('Payment stages', () => {
 });
 
 describe('Quotation form', () => {
-  it('prices all three tiers from the rate card and will not save until the stages total 100%', async () => {
-    const l = lead();
+  it('prices all three tiers from the rate card when the lead has no preference, and will not save until the stages total 100%', async () => {
+    const l = lead({ tierInterest: null });
     const bodies: Record<string, unknown>[] = [];
     const saved = vi.fn();
     server.use(
@@ -115,10 +115,69 @@ describe('Quotation form', () => {
         { tier: 'smart', ratePaise: 147_250 },
         { tier: 'premium', ratePaise: 170_000 },
       ],
+      recommendedTier: 'smart',
     });
     const stages = body.stages as { name: string; bps: number }[];
     expect(stages.reduce((s, x) => s + x.bps, 0)).toBe(10_000);
     expect(stages[0]).toEqual({ name: 'Advance', bps: 1000 });
+  });
+
+  it('offers only the tier the lead likes, recommended, and lets the maker add tiers and move the recommendation', async () => {
+    const l = lead({ tierInterest: 'premium' });
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.get('/api/leads', () => HttpResponse.json([l])),
+      http.post('/api/quotations', async ({ request }) => {
+        bodies.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ id: newId() }, { status: 201 });
+      }),
+    );
+    renderWithQuery(<QuotationForm leadId={l.id} onSaved={vi.fn()} />);
+    await userEvent.type(await screen.findByLabelText('Floor 1 area'), '1200');
+    await userEvent.type(screen.getByLabelText('Floor 2 area'), '1000');
+    const offer = (t: string) => screen.getByRole('checkbox', { name: `Offer ${t}` }) as HTMLInputElement;
+    expect([offer('Essential').checked, offer('Smart').checked, offer('Premium').checked]).toEqual([false, false, true]);
+    // The only tier offered cannot be unticked; tiers not offered have no rate box.
+    expect(offer('Premium').disabled).toBe(true);
+    expect(screen.queryByLabelText('Smart rate per sq ft')).toBeNull();
+    // 2,200 sq ft x ₹1,700 = ₹37,40,000 + 18% = ₹44,13,200, headline and schedule on Premium.
+    expect(screen.getByText(/amounts shown for the recommended Premium tier/)).toBeTruthy();
+    expect(screen.getAllByText('₹44,13,200.00').length).toBeGreaterThan(0);
+    expect((screen.getByRole('radio', { name: 'Recommend Premium' }) as HTMLInputElement).checked).toBe(true);
+
+    // Offer Smart as well and recommend it: the footer total follows.
+    await userEvent.click(offer('Smart'));
+    await userEvent.click(screen.getByRole('radio', { name: 'Recommend Smart' }));
+    expect(screen.getByText(/amounts shown for the recommended Smart tier/)).toBeTruthy();
+    expect(screen.getByText(/Smart \(recommended\)/)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ tiers: [{ tier: 'smart', ratePaise: 155_000 }, { tier: 'premium', ratePaise: 170_000 }], recommendedTier: 'smart' });
+
+    // Dropping the recommended tier moves the recommendation to one still offered.
+    await userEvent.click(offer('Smart'));
+    expect((screen.getByRole('radio', { name: 'Recommend Premium' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('says what is wrong instead of silently not saving (a blank floor name)', async () => {
+    const posted = vi.fn();
+    const l = lead();
+    server.use(
+      http.get('/api/leads', () => HttpResponse.json([l])),
+      http.post('/api/quotations', () => {
+        posted();
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    renderWithQuery(<QuotationForm leadId={l.id} onSaved={vi.fn()} />);
+    await userEvent.type(await screen.findByLabelText('Floor 1 area'), '1200');
+    await userEvent.type(screen.getByLabelText('Floor 2 area'), '1000');
+    await userEvent.clear(screen.getByLabelText('Floor 1 name'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(screen.getByText('Name the floor')).toBeTruthy();
+    expect(posted).not.toHaveBeenCalled();
+    // The approver note box stops at the 1,000 characters the server accepts.
+    expect(screen.getByLabelText('Note for the approver').getAttribute('maxlength')).toBe('1000');
   });
 
   it('asks for the lead and a floor area before saving', async () => {
@@ -364,43 +423,74 @@ describe('JV parcel page', () => {
 });
 
 describe('Client proposal', () => {
-  it('prints cover, all three tiers side by side, specifications, the stage split and the standard terms', async () => {
+  const tierLine = (tier: QuoteTierLine['tier'], label: string, ratePaise: number): QuoteTierLine => {
+    const constructionPaise = ratePaise * 2000;
+    const tax = Math.round(constructionPaise * 0.09);
+    return {
+      tier, label, tagline: null, listRatePaise: ratePaise, ratePaise, specs: [{ label: 'Cement', value: `${label} cement` }],
+      constructionPaise, extrasPaise: 0, taxablePaise: constructionPaise, cgstPaise: tax, sgstPaise: tax, roundOffPaise: 0, totalPaise: constructionPaise + 2 * tax,
+    };
+  };
+  const sentQuote = (id: string, over: Partial<QuoteDetail> = {}): QuoteDetail => ({
+    id, docNo: 'QT/26-27/00007', version: 1, parentId: null, leadId: newId(), quoteDate: '2026-12-12', validUntil: '2099-01-11', plotAreaSqft: '1500.000',
+    plotDimensions: '30 x 50', facing: 'East', siteLocation: 'Kolar Road, Bhopal', builtUpSqft: '2000.000', gstBps: 1800, discountBps: 0, terms: null, notes: null,
+    status: 'posted', sentAt: NOW, outcome: null, acceptedTier: null, recommendedTier: 'premium', outcomeAt: null, outcomeNote: null, createdAt: NOW, createdBy: newId(),
+    lead: { id: newId(), leadNo: 'LD/26-27/00001', name: 'Ravi Sharma', phone: '9826012345', email: null, location: 'Kolar Road', stage: 'quoted', channelPartnerId: null },
+    floors: [{ name: 'Ground floor', areaSqft: '1000.000' }, { name: 'First floor', areaSqft: '1000.000' }],
+    tiers: [tierLine('smart', 'Smart', 155_000), tierLine('premium', 'Premium', 170_000)],
+    extras: [], stages: [...DEFAULT_PAYMENT_STAGES], versions: [], superseded: false, newerVersionId: null, booking: null, attachments: [], history: [],
+    ...over,
+  });
+
+  it('the detail shows only the offered tiers, the recommended one marked, its schedule, and downloads the PDF', async () => {
     const id = newId();
-    const tierLine = (tier: QuoteTierLine['tier'], label: string, ratePaise: number): QuoteTierLine => {
-      const constructionPaise = ratePaise * 2000;
-      const tax = Math.round(constructionPaise * 0.09);
-      return {
-        tier, label, tagline: null, listRatePaise: ratePaise, ratePaise, specs: [{ label: 'Cement', value: `${label} cement` }],
-        constructionPaise, extrasPaise: 0, taxablePaise: constructionPaise, cgstPaise: tax, sgstPaise: tax, roundOffPaise: 0, totalPaise: constructionPaise + 2 * tax,
-      };
-    };
-    const quote: QuoteDetail = {
-      id, docNo: 'QT/26-27/00007', version: 1, parentId: null, leadId: newId(), quoteDate: '2026-12-12', validUntil: '2027-01-11', plotAreaSqft: '1500.000',
-      plotDimensions: '30 x 50', facing: 'East', siteLocation: 'Kolar Road, Bhopal', builtUpSqft: '2000.000', gstBps: 1800, discountBps: 0, terms: null, notes: null,
-      status: 'posted', sentAt: NOW, outcome: null, acceptedTier: null, outcomeAt: null, outcomeNote: null, createdAt: NOW, createdBy: newId(),
-      lead: { id: newId(), leadNo: 'LD/26-27/00001', name: 'Ravi Sharma', phone: '9826012345', email: null, location: 'Kolar Road', stage: 'quoted', channelPartnerId: null },
-      floors: [{ name: 'Ground floor', areaSqft: '1000.000' }, { name: 'First floor', areaSqft: '1000.000' }],
-      tiers: [tierLine('essential', 'Essential', 145_000), tierLine('smart', 'Smart', 155_000), tierLine('premium', 'Premium', 170_000)],
-      extras: [], stages: [...DEFAULT_PAYMENT_STAGES], versions: [], superseded: false, newerVersionId: null, booking: null, attachments: [], history: [],
-    };
+    const quote = sentQuote(id);
+    const pdfCalls = vi.fn();
     server.use(
       http.get('/api/me', () => HttpResponse.json(user('manager'))),
       http.get(`/api/quotations/${id}`, () => HttpResponse.json(quote)),
+      http.get(`/api/quotations/${id}/pdf`, () => {
+        pdfCalls();
+        return new HttpResponse('%PDF-1.7', {
+          headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="Aghora-Buildcon-Proposal-QT-26-27-00007-Ravi-Sharma.pdf"' },
+        });
+      }),
     );
+    const created = vi.fn(() => 'blob:proposal');
+    Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() });
+    renderApp(`/quotations/${id}`);
+    const prices = await screen.findByRole('region', { name: 'Tier prices' });
+    expect(prices.textContent).toContain('Smart');
+    expect(prices.textContent).toContain('Premium');
+    expect(prices.textContent).not.toContain('Essential');
+    expect(prices.textContent).toContain('Recommended');
+    // Premium ₹34,00,000 before GST: advance 10% is ₹3,40,000.
+    expect(screen.getByText('Amounts for the Premium tier (recommended), before GST.')).toBeTruthy();
+    expect(screen.getAllByText('₹3,40,000.00').length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
+    await waitFor(() => expect(pdfCalls).toHaveBeenCalled());
+    await waitFor(() => expect(created).toHaveBeenCalled());
+
+    // Acceptance offers the offered tiers only and starts on the recommended one.
+    await userEvent.click(screen.getByRole('button', { name: 'Record acceptance' }));
+    const dialog = await screen.findByRole('dialog');
+    const radios = within(dialog).getAllByRole('radio');
+    expect(radios.map((r) => r.textContent?.replace(/₹.*/, ''))).toEqual(['Smart', 'PremiumRecommended']);
+    expect(within(dialog).getByRole('radio', { name: /Premium/ }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('the proposal page shows the server PDF inline', async () => {
+    const id = newId();
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('accountant'))),
+      http.get(`/api/quotations/${id}`, () => HttpResponse.json(sentQuote(id))),
+      http.get(`/api/quotations/${id}/pdf`, () => new HttpResponse('%PDF-1.7', { headers: { 'content-type': 'application/pdf' } })),
+    );
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:proposal'), revokeObjectURL: vi.fn() });
     renderApp(`/quotations/${id}/print`);
-    const doc = await screen.findByRole('article', { name: 'Construction proposal' });
-    const cover = within(doc).getByRole('region', { name: 'Cover' });
-    expect(cover.textContent).toContain('Ravi Sharma');
-    expect(cover.textContent).toContain('QT/26-27/00007');
-    // ₹1,450 × 2,000 sq ft = ₹29,00,000 + 18% = ₹34,22,000; Smart ₹36,58,000; Premium ₹40,12,000.
-    for (const total of ['₹34,22,000', '₹36,58,000', '₹40,12,000']) expect(doc.textContent).toContain(total);
-    expect(doc.textContent).toContain('Smart cement');
-    // Advance 10% of the Smart contract value (₹31,00,000) is ₹3,10,000.
-    expect(doc.textContent).toContain('₹3,10,000.00');
-    const terms = within(doc).getByRole('region', { name: 'Payment stages and terms' });
-    expect(within(terms).getByRole('heading', { name: 'Terms' })).toBeTruthy();
-    expect(terms.textContent).toContain('civil labour contract');
-    expect(doc.textContent).not.toMatch(/theka/i);
+    const frame = await screen.findByTitle('Construction proposal');
+    expect(frame.getAttribute('src')).toBe('blob:proposal');
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeTruthy();
   });
 });
 
@@ -417,7 +507,7 @@ describe('Converting a won lead', () => {
     const quote: QuoteDetail = {
       id, docNo: 'QT/26-27/00008', version: 1, parentId: null, leadId, quoteDate: '2026-12-12', validUntil: '2027-01-11', plotAreaSqft: '1500.000',
       plotDimensions: '30 x 50', facing: 'East', siteLocation: 'Kolar Road, Bhopal', builtUpSqft: '2000.000', gstBps: 1800, discountBps: 0, terms: null, notes: null,
-      status: 'posted', sentAt: NOW, outcome: 'accepted', acceptedTier: 'smart', outcomeAt: NOW, outcomeNote: null, createdAt: NOW, createdBy: newId(),
+      status: 'posted', sentAt: NOW, outcome: 'accepted', acceptedTier: 'smart', recommendedTier: 'smart', outcomeAt: NOW, outcomeNote: null, createdAt: NOW, createdBy: newId(),
       lead: { id: leadId, leadNo: 'LD/26-27/00001', name: 'Ravi Sharma', phone: '9826012345', email: null, location: 'Kolar Road', stage: 'won', channelPartnerId: null },
       floors: [{ name: 'Ground floor', areaSqft: '2000.000' }], tiers: [smart], extras: [], stages: [...DEFAULT_PAYMENT_STAGES], versions: [], superseded: false,
       newerVersionId: null, booking: null, attachments: [], history: [],

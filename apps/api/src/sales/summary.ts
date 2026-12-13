@@ -26,7 +26,7 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
 
   // Approved quotations that went to clients; versions superseded by a newer one are not counted twice.
   const sentRows = await db
-    .select({ id: quotations.id, outcome: quotations.outcome, acceptedTier: quotations.acceptedTier })
+    .select({ id: quotations.id, outcome: quotations.outcome, acceptedTier: quotations.acceptedTier, recommendedTier: quotations.recommendedTier })
     .from(quotations)
     .where(and(eq(quotations.status, 'posted'), sql`${quotations.sentAt} is not null`, sql`${quotations.outcome} is distinct from 'superseded'`));
   const tiers = sentRows.length
@@ -61,7 +61,7 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
     quotes: {
       awaitingApproval: awaiting?.n ?? 0,
       sentOpen: open.length,
-      sentOpenValuePaise: open.reduce((s, r) => s + valueOf(r.id, 'smart'), 0),
+      sentOpenValuePaise: open.reduce((s, r) => s + valueOf(r.id, r.recommendedTier), 0),
       won: won.length,
       wonValuePaise: won.reduce((s, r) => s + valueOf(r.id, r.acceptedTier!), 0),
     },

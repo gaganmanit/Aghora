@@ -3,6 +3,7 @@ import {
   bpsPct,
   DEFAULT_PAYMENT_STAGES,
   DEFAULT_QUOTE_TERMS,
+  defaultRecommendedTier,
   discountBps,
   extraLinePaise,
   formatINR,
@@ -16,7 +17,7 @@ import {
   type QuoteTier,
 } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, MapPin, Plus, ScrollText, Trash2 } from 'lucide-react';
+import { Layers, MapPin, Plus, ScrollText, Star, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -45,10 +46,15 @@ interface ExtraDraft {
 }
 const FLOOR_NAMES = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Terrace room'];
 
+/** The tiers a new quotation starts with: the lead's tier of interest, else all three. */
+export const initialOffer = (interest: QuoteTier | null | undefined): QuoteTier[] => (interest ? [interest] : [...QUOTE_TIERS]);
+
 /**
- * Quotation entry: the plot, built-up area floor by floor, all three tiers priced side by side
- * from the rate card (a quoted rate below list is a discount), extras common to every tier, the
- * payment schedule (must total 100%), validity and terms. Saves a draft.
+ * Quotation entry: the plot, built-up area floor by floor, the tiers to offer (one, two or all
+ * three, starting from the lead's tier of interest) and the one recommended, each offered tier
+ * priced from the rate card (a quoted rate below list is a discount), extras common to every
+ * tier, the payment schedule (must total 100%; amounts for the recommended tier), validity and
+ * terms. Saves a draft.
  */
 export function QuotationForm({ quote, leadId, onSaved, onCancel }: { quote?: QuoteDetail; leadId?: string; onSaved: (q: QuoteDetail) => void; onCancel?: () => void }) {
   const tiers = useTiers();
@@ -96,6 +102,9 @@ function Inner({
   const [floors, setFloors] = useState<FloorDraft[]>(
     quote ? quote.floors.map((f) => ({ key: nextKey++, name: f.name, area: String(Number(f.areaSqft)) })) : [{ key: nextKey++, name: 'Ground floor', area: '' }, { key: nextKey++, name: 'First floor', area: '' }],
   );
+  const [offered, setOffered] = useState<QuoteTier[]>(() => (quote ? quote.tiers.map((t) => t.tier) : initialOffer(lead?.tierInterest)));
+  const [offerTouched, setOfferTouched] = useState(false);
+  const [recommended, setRecommended] = useState<QuoteTier>(() => quote?.recommendedTier ?? defaultRecommendedTier(quote ? quote.tiers.map((t) => t.tier) : initialOffer(lead?.tierInterest)));
   const [rates, setRates] = useState<Record<QuoteTier, number | null>>(() => Object.fromEntries(QUOTE_TIERS.map((t) => [t, quote?.tiers.find((x) => x.tier === t)?.ratePaise ?? listRate(t)])) as Record<QuoteTier, number | null>);
   const [extras, setExtras] = useState<ExtraDraft[]>(quote ? quote.extras.map((e) => ({ key: nextKey++, description: e.description, qty: String(Number(e.qty)), unit: e.unit, ratePaise: e.ratePaise })) : []);
   const [stages, setStages] = useState(toDrafts(quote?.stages ?? defaultStages));
@@ -110,7 +119,21 @@ function Inner({
       if (!plotArea && l.plotAreaSqft) setPlotArea(String(Number(l.plotAreaSqft)));
       if (!plotDimensions && l.plotDimensions) setDims(l.plotDimensions);
       if (!siteLocation && l.location) setSite(l.location);
+      if (!offerTouched) {
+        const start = initialOffer(l.tierInterest);
+        setOffered(start);
+        setRecommended(defaultRecommendedTier(start));
+      }
     }
+  };
+
+  const toggleOffer = (t: QuoteTier, on: boolean) => {
+    setOfferTouched(true);
+    const next = QUOTE_TIERS.filter((x) => (x === t ? on : offered.includes(x)));
+    if (next.length === 0) return;
+    setOffered(next);
+    if (!next.includes(recommended)) setRecommended(defaultRecommendedTier(next));
+    if (on && !next.includes(recommended)) setRecommended(t);
   };
 
   const goodFloors = floors.filter((f) => AREA_OK.test(areaText(f.area)) && Number(areaText(f.area)) > 0);
@@ -123,7 +146,8 @@ function Inner({
   };
   const priced = Object.fromEntries(QUOTE_TIERS.map((t) => [t, tierAmounts({ builtUpSqft: builtUp, ratePaise: goodRate(t), extras: goodExtras, gstBps })])) as Record<QuoteTier, ReturnType<typeof tierAmounts>>;
   const discounts = Object.fromEntries(QUOTE_TIERS.map((t) => [t, goodRate(t) ? discountBps(listRate(t), goodRate(t)) : 0])) as Record<QuoteTier, number>;
-  const maxDiscount = Math.max(...Object.values(discounts));
+  // Only offered tiers count towards the discount the approver sees.
+  const maxDiscount = Math.max(0, ...offered.map((t) => discounts[t]));
 
   const body = {
     leadId,
@@ -134,7 +158,8 @@ function Inner({
     facing: orNull(facing),
     siteLocation: orNull(siteLocation),
     floors: floors.map((f) => ({ name: f.name.trim(), areaSqft: areaText(f.area) })),
-    tiers: QUOTE_TIERS.map((t) => ({ tier: t, ratePaise: rates[t] ?? 0 })),
+    tiers: offered.map((t) => ({ tier: t, ratePaise: rates[t] ?? 0 })),
+    recommendedTier: recommended,
     extras: extras.map((e) => ({ description: e.description.trim(), qty: areaText(e.qty), unit: e.unit.trim(), ratePaise: e.ratePaise ?? 0 })),
     stages: fromDrafts(stages),
     terms: orNull(terms),
@@ -143,6 +168,9 @@ function Inner({
   const parsed = quotationCreateSchema.safeParse(body);
   const errors = tried ? fieldErrors(parsed.error) : {};
   const stageProblem = stagesProblem(stages);
+  // Problems with no box of their own on the form, so a failed save never goes silent.
+  const SHOWN = /^(leadId|tiers|quoteDate|validUntil|siteLocation|plotAreaSqft|plotDimensions|floors\.\d+\.(name|areaSqft)|tiers\.\d+\.ratePaise|extras\.\d+\.\w+|stages(\..*)?|notes|terms)$/;
+  const unshown = Object.entries(errors).filter(([k]) => !SHOWN.test(k));
 
   const save = useMutation({
     mutationFn: () => {
@@ -170,6 +198,15 @@ function Inner({
       }}
     >
       <ErrorBanner error={save.error} />
+      {unshown.length > 0 && (
+        <Callout tone="danger" title="Fix these before saving">
+          <ul className="list-disc pl-5">
+            {unshown.map(([k, m]) => (
+              <li key={k}>{m}</li>
+            ))}
+          </ul>
+        </Callout>
+      )}
 
       <Card title="Client and plot" description="Whose house, where it stands and how long the prices hold.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -218,7 +255,10 @@ function Inner({
             const bad = tried && !(AREA_OK.test(areaText(f.area)) && Number(areaText(f.area)) > 0);
             return (
               <li key={f.key} className="grid grid-cols-[minmax(0,1fr)_7rem_auto] items-start gap-2 px-4 py-3 md:grid-cols-[minmax(0,1fr)_9rem_auto] md:gap-3 md:px-5">
-                <Input aria-label={`Floor ${i + 1} name`} value={f.name} maxLength={40} onChange={(e) => setFloor(f.key, { name: e.target.value })} />
+                <div>
+                  <Input aria-label={`Floor ${i + 1} name`} value={f.name} maxLength={40} aria-invalid={!!errors[`floors.${i}.name`]} onChange={(e) => setFloor(f.key, { name: e.target.value })} />
+                  {errors[`floors.${i}.name`] && <p className="mt-1 text-label font-medium text-red-700">Name the floor</p>}
+                </div>
                 <div>
                   <div className="relative">
                     <Input aria-label={`Floor ${i + 1} area`} inputMode="decimal" className="pr-12 text-right tabular-nums" value={f.area} aria-invalid={bad} onChange={(e) => setFloor(f.key, { area: e.target.value })} />
@@ -244,57 +284,101 @@ function Inner({
         <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 id="q-tiers-h" className="text-base font-semibold text-slate-900">
-              Tier prices
+              Tiers to offer
             </h2>
-            <p className="text-label text-slate-500">Rates per sq ft before GST. List rates come from the rate card; quote lower to give a discount.</p>
+            <p className="text-label text-slate-500">
+              Tick each tier this client should see and mark the one you recommend. Rates per sq ft before GST; quote below list to give a discount.
+            </p>
           </div>
           <span className="text-label text-slate-500">GST {bpsPct(gstBps)} on every tier</span>
         </div>
-        <div className="grid gap-4 md:grid-cols-3">
+        {errors.tiers && (
+          <p role="alert" className="mb-2 text-label font-medium text-red-700">
+            {errors.tiers}
+          </p>
+        )}
+        <div role="radiogroup" aria-label="Recommended tier" className="grid gap-4 md:grid-cols-3">
           {QUOTE_TIERS.map((t) => {
+            const on = offered.includes(t);
             const a = priced[t];
             const st = tierStyle(t);
             const d = discounts[t];
             const over = d > 0 && (limit == null || d > limit);
+            const isRec = on && recommended === t;
+            const idx = offered.indexOf(t);
+            const onlyOne = on && offered.length === 1;
             return (
-              <div key={t} className={cn('overflow-hidden rounded-xl border bg-white shadow-card', t === 'smart' ? 'border-blue-300 ring-1 ring-blue-200' : 'border-slate-200')}>
-                <div className={cn('flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3', st.head)}>
-                  <TierChip tier={t} />
+              <div
+                key={t}
+                className={cn(
+                  'overflow-hidden rounded-xl border bg-white shadow-card transition-colors',
+                  isRec ? 'border-blue-400 ring-2 ring-blue-200' : on ? 'border-slate-300' : 'border-dashed border-slate-300 bg-slate-50/60 shadow-none',
+                )}
+              >
+                <div className={cn('flex items-center justify-between gap-2 border-b px-4 py-2.5', on ? cn('border-slate-200', st.head) : 'border-transparent')}>
+                  <label className={cn('flex min-h-11 items-center gap-2.5 md:min-h-9', onlyOne ? 'cursor-not-allowed' : 'cursor-pointer')} title={onlyOne ? 'A quotation offers at least one tier' : undefined}>
+                    <input
+                      type="checkbox"
+                      className="size-4 shrink-0 cursor-pointer rounded border-slate-300 accent-blue-600 disabled:cursor-not-allowed"
+                      aria-label={`Offer ${TIER_LABEL[t]}`}
+                      checked={on}
+                      disabled={onlyOne}
+                      onChange={(e) => toggleOffer(t, e.target.checked)}
+                    />
+                    <TierChip tier={t} className={on ? undefined : 'opacity-70'} />
+                  </label>
                   <span className="text-label text-slate-500 tabular-nums">List {formatINR(listRate(t)).replace(/\.00$/, '')}/sq ft</span>
                 </div>
-                <div className="space-y-3 p-4">
-                  <Field compact label="Quoted rate per sq ft" error={errors[`tiers.${QUOTE_TIERS.indexOf(t)}.ratePaise`] ? 'Enter the rate' : undefined} hint={d > 0 ? `${bpsPct(d)} below list${over ? ' · owner approves' : ''}` : 'At list rate'}>
-                    <MoneyInput align="right" aria-label={`${TIER_LABEL[t]} rate per sq ft`} value={rates[t]} onChange={(v) => setRates((r) => ({ ...r, [t]: v }))} />
-                  </Field>
-                  <dl className="space-y-1 text-sm tabular-nums">
-                    <div className="flex justify-between text-slate-600">
-                      <dt>Construction</dt>
-                      <dd>{formatINR(a.constructionPaise)}</dd>
-                    </div>
-                    {a.extrasPaise > 0 && (
+                {on ? (
+                  <div className="space-y-3 p-4">
+                    <Field compact label="Quoted rate per sq ft" error={errors[`tiers.${idx}.ratePaise`] ? 'Enter the rate' : undefined} hint={d > 0 ? `${bpsPct(d)} below list${over ? ' · owner approves' : ''}` : 'At list rate'}>
+                      <MoneyInput align="right" aria-label={`${TIER_LABEL[t]} rate per sq ft`} value={rates[t]} onChange={(v) => setRates((r) => ({ ...r, [t]: v }))} />
+                    </Field>
+                    <dl className="space-y-1 text-sm tabular-nums">
                       <div className="flex justify-between text-slate-600">
-                        <dt>Extras</dt>
-                        <dd>{formatINR(a.extrasPaise)}</dd>
+                        <dt>Construction</dt>
+                        <dd>{formatINR(a.constructionPaise)}</dd>
                       </div>
-                    )}
-                    <div className="flex justify-between text-slate-600">
-                      <dt>GST</dt>
-                      <dd>{formatINR(a.gstPaise)}</dd>
-                    </div>
-                    <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold text-slate-900">
-                      <dt>Total</dt>
-                      <dd>{formatINR(a.totalPaise)}</dd>
-                    </div>
-                  </dl>
-                </div>
+                      {a.extrasPaise > 0 && (
+                        <div className="flex justify-between text-slate-600">
+                          <dt>Extras</dt>
+                          <dd>{formatINR(a.extrasPaise)}</dd>
+                        </div>
+                      )}
+                      <div className="flex justify-between text-slate-600">
+                        <dt>GST</dt>
+                        <dd>{formatINR(a.gstPaise)}</dd>
+                      </div>
+                      <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold text-slate-900">
+                        <dt>Total</dt>
+                        <dd>{formatINR(a.totalPaise)}</dd>
+                      </div>
+                    </dl>
+                    <label
+                      className={cn(
+                        'flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors md:min-h-9',
+                        isRec ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 text-slate-700 hover:bg-slate-50',
+                      )}
+                    >
+                      <input type="radio" name="recommended-tier" className="sr-only" aria-label={`Recommend ${TIER_LABEL[t]}`} checked={isRec} onChange={() => setRecommended(t)} />
+                      <Star className={cn('size-4', isRec && 'fill-current')} aria-hidden="true" />
+                      {isRec ? 'Recommended' : 'Recommend this tier'}
+                    </label>
+                  </div>
+                ) : (
+                  <p className="px-4 pt-1 pb-4 text-sm text-slate-500">Not offered. Tick to price it for this client.</p>
+                )}
               </div>
             );
           })}
         </div>
+        {lead?.tierInterest && !offered.includes(lead.tierInterest) && (
+          <p className="mt-2 text-label text-amber-800">The lead said they like {TIER_LABEL[lead.tierInterest]}, which is not offered.</p>
+        )}
         {maxDiscount > 0 && (limit == null || maxDiscount > limit) && (
           <Callout tone="info" title="Owner approval needed" className="mt-3">
             <p>
-              The deepest discount is {bpsPct(maxDiscount)}
+              The deepest discount on an offered tier is {bpsPct(maxDiscount)}
               {limit == null ? '; every discounted quotation goes to the owner.' : `, above the ${bpsPct(limit)} managers may approve, so only the owner can approve it.`}
             </p>
           </Callout>
@@ -339,25 +423,34 @@ function Inner({
         </div>
       </Card>
 
-      <Card title={<span className="flex items-center gap-2"><Layers className="size-4 text-slate-400" aria-hidden="true" />Payment schedule</span>} description="Construction-linked stages; amounts shown for the Smart tier before GST.">
-        <StagesEditor value={stages} onChange={setStages} amountPaise={priced.smart.taxablePaise || undefined} defaults={defaultStages} showError={tried} />
+      <Card title={<span className="flex items-center gap-2"><Layers className="size-4 text-slate-400" aria-hidden="true" />Payment schedule</span>} description={`Construction-linked stages; amounts shown for the recommended ${TIER_LABEL[recommended]} tier before GST.`}>
+        <StagesEditor value={stages} onChange={setStages} amountPaise={priced[recommended].taxablePaise || undefined} defaults={defaultStages} showError={tried} />
       </Card>
 
       <div className="grid gap-5 md:grid-cols-2">
         <Card title={<span className="flex items-center gap-2"><ScrollText className="size-4 text-slate-400" aria-hidden="true" />Terms</span>} description="Printed on the proposal, one per line.">
-          <Textarea rows={7} maxLength={4000} value={terms} onChange={(e) => setTerms(e.target.value)} />
+          <Textarea rows={7} maxLength={4000} aria-label="Terms" value={terms} aria-invalid={!!errors.terms} onChange={(e) => setTerms(e.target.value)} />
+          {errors.terms && <p role="alert" className="mt-1.5 text-label font-medium text-red-700">{errors.terms}</p>}
         </Card>
         <Card title="Note for the approver" description="Why the discount, what the client asked. Not printed.">
-          <Textarea rows={7} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <Textarea rows={7} maxLength={1000} aria-label="Note for the approver" value={notes} aria-invalid={!!errors.notes} onChange={(e) => setNotes(e.target.value)} />
+          {errors.notes ? (
+            <p role="alert" className="mt-1.5 text-label font-medium text-red-700">{errors.notes}</p>
+          ) : (
+            <p className="mt-1.5 text-right text-label text-slate-400 tabular-nums">{notes.length.toLocaleString('en-IN')} / 1,000</p>
+          )}
         </Card>
       </div>
 
       <StickyBar>
         <div className="flex flex-wrap items-center gap-3">
           <p className="mr-auto min-w-0 text-sm text-slate-500">
-            <span className="hidden sm:inline">Smart tier </span>
-            <span className="font-semibold text-slate-900 tabular-nums">{formatINR(priced.smart.totalPaise)}</span>
-            <span className="ml-2 hidden text-label italic lg:inline">{priced.smart.totalPaise > 0 ? amountInWords(priced.smart.totalPaise) : ''}</span>
+            <span className="hidden sm:inline">
+              {TIER_LABEL[recommended]}
+              {offered.length > 1 ? ' (recommended)' : ''}{' '}
+            </span>
+            <span className="font-semibold text-slate-900 tabular-nums">{formatINR(priced[recommended].totalPaise)}</span>
+            <span className="ml-2 hidden text-label italic xl:inline">{priced[recommended].totalPaise > 0 ? amountInWords(priced[recommended].totalPaise) : ''}</span>
           </p>
           {onCancel && (
             <Button variant="secondary" onClick={onCancel}>

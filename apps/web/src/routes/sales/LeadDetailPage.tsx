@@ -1,4 +1,4 @@
-import { can, LEAD_SOURCE_LABEL, LEAD_STAGE_LABEL, OPEN_LEAD_STAGES, TIER_LABEL, QUOTE_TIERS, type ActivityKind, type LeadStage } from '@aghora/shared';
+import { can, LEAD_SOURCE_LABEL, LEAD_STAGE_LABEL, OPEN_LEAD_STAGES, TIER_LABEL, type ActivityKind, type LeadStage } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
@@ -63,7 +63,7 @@ import { formatIstDateTime, todayIst } from '../../workflow';
 import { ConvertDrawer } from './ConvertDrawer';
 import { DoneDialog } from './FollowUpsPage';
 import { LeadForm } from './LeadForm';
-import { BookingStageBadge, LeadStageBadge, QuoteStatusBadge, StageStepper, TierChip, usePeople } from './parts';
+import { BookingStageBadge, LeadStageBadge, OfferedTierTiles, QuoteStatusBadge, StageStepper, usePeople } from './parts';
 import { compactINR, LEADS_PATH, leadKey, quoteKey, SALES_ROOT, sqft, type FollowUp, type LeadDetail, type QuoteDetail } from './types';
 
 const ACTIVITY: Record<ActivityKind, { icon: LucideIcon; tone: string; label: string }> = {
@@ -201,7 +201,7 @@ function LeadView({ lead }: { lead: LeadDetail }) {
         <Callout tone="success" title={`${TIER_LABEL[accepted.acceptedTier!]} tier accepted`} className="mb-5">
           <p>
             {accepted.docNo}
-            {accepted.version > 1 ? ` v${accepted.version}` : ''} for {formatRupees(accepted.tiers[accepted.acceptedTier!])} incl. GST. Convert it to open the project and the payment schedule.
+            {accepted.version > 1 ? ` v${accepted.version}` : ''} for {formatRupees(accepted.tiers[accepted.acceptedTier!] ?? 0)} incl. GST. Convert it to open the project and the payment schedule.
           </p>
         </Callout>
       )}
@@ -243,7 +243,7 @@ function LeadView({ lead }: { lead: LeadDetail }) {
               }
             >
               {lead.quotations.length === 0 ? (
-                <EmptyState icon={FileText} title="No quotation yet" description="Price the house in all three tiers from the rate card." className="py-8" />
+                <EmptyState icon={FileText} title="No quotation yet" description="Price the house from the rate card in the tiers the client wants." className="py-8" />
               ) : (
                 <ul className="divide-y divide-slate-100">
                   {lead.quotations.map((q) => (
@@ -259,13 +259,8 @@ function LeadView({ lead }: { lead: LeadDetail }) {
                           </span>
                           <QuoteStatusBadge quote={q} size="sm" />
                         </div>
-                        <div className="mt-2 grid grid-cols-3 gap-2">
-                          {QUOTE_TIERS.map((t) => (
-                            <div key={t} className={cn('rounded-lg border px-2.5 py-1.5', q.acceptedTier === t ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50/60')}>
-                              <TierChip tier={t} />
-                              <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">{compactINR(q.tiers[t])}</p>
-                            </div>
-                          ))}
+                        <div className="mt-2">
+                          <OfferedTierTiles tiers={q.tiers} acceptedTier={q.acceptedTier} recommendedTier={q.recommendedTier} />
                         </div>
                       </Link>
                     </li>

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { auditLog } from '../db/schema/documents.js';
 import { fyOf } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { systemAccount } from '../accounting/accounts.js';
@@ -547,3 +548,92 @@ async function postVoucher(id: string, attach = true) {
     await ok(await go(user, 'POST', `/api/vouchers/${id}/${action}`, {}));
   }
 }
+
+describe('offered tiers and the recommended tier', () => {
+  const only = (...ts: Array<[string, number]>) => ts.map(([tier, ratePaise]) => ({ tier, ratePaise }));
+  let leadId: string;
+
+  beforeAll(async () => {
+    const lead = await ok(await go(w.accountant, 'POST', '/api/leads', newLead({ name: 'Premium Only', phone: '9893077777', tierInterest: 'premium' })), 201);
+    leadId = lead.id;
+  });
+
+  it('a quotation can offer only Premium; only that tier is priced and shown', async () => {
+    const q = await ok(await go(w.accountant, 'POST', '/api/quotations', quote(leadId, { tiers: only(['premium', 170_000]), recommendedTier: 'premium' })), 201);
+    expect(q.tiers.map((t: { tier: string }) => t.tier)).toEqual(['premium']);
+    expect(q.recommendedTier).toBe('premium');
+    const list = await ok(await go(w.accountant, 'GET', `/api/quotations?leadId=${leadId}`));
+    expect(Object.keys(list[0].tiers)).toEqual(['premium']);
+    expect(list[0].recommendedTier).toBe('premium');
+  });
+
+  it('Smart and Premium, Smart recommended by default; the recommendation must be offered', async () => {
+    const q = await ok(await go(w.accountant, 'POST', '/api/quotations', quote(leadId, { tiers: only(['premium', 170_000], ['smart', 155_000]) })), 201);
+    expect(q.tiers.map((t: { tier: string }) => t.tier)).toEqual(['smart', 'premium']);
+    expect(q.recommendedTier).toBe('smart');
+    const two = await ok(await go(w.accountant, 'POST', '/api/quotations', quote(leadId, { tiers: only(['essential', 145_000], ['premium', 170_000]) })), 201);
+    expect(two.recommendedTier).toBe('premium');
+    const bad = await go(w.accountant, 'POST', '/api/quotations', quote(leadId, { tiers: only(['premium', 170_000]), recommendedTier: 'smart' }));
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body).toContain('Recommend one of the tiers you offer');
+    expect((await go(w.accountant, 'POST', '/api/quotations', quote(leadId, { tiers: [] }))).statusCode).toBe(400);
+    // Dropping the recommended tier from a draft moves the recommendation to one still offered.
+    const patched = await ok(await go(w.accountant, 'PATCH', `/api/quotations/${q.id}`, { tiers: only(['premium', 170_000]) }));
+    expect(patched.tiers.map((t: { tier: string }) => t.tier)).toEqual(['premium']);
+    expect(patched.recommendedTier).toBe('premium');
+  });
+
+  it('the discount rule looks at offered tiers only; the approval amount is the recommended total', async () => {
+    const lead = await ok(await go(w.accountant, 'POST', '/api/leads', newLead({ name: 'Discount Check', phone: '9893088888' })), 201);
+    // Premium at list; Smart 5% off but not offered: no discount, a manager may approve.
+    const q = await ok(await go(w.accountant, 'POST', '/api/quotations', quote(lead.id, { tiers: only(['premium', 170_000]) })), 201);
+    expect(q.discountBps).toBe(0);
+    await ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/submit`, {}));
+    const inbox = await ok(await go(w.manager, 'GET', '/api/approvals/inbox'));
+    const item = JSON.stringify(inbox).includes(q.id);
+    expect(item).toBe(true);
+    const premium = q.tiers[0];
+    const pending = await ok(await go(w.manager, 'GET', `/api/quotations/${q.id}`));
+    expect(pending.recommendedTier).toBe('premium');
+    expect(JSON.stringify(inbox)).toContain(String(premium.totalPaise));
+    const approved = await ok(await go(w.manager, 'POST', `/api/quotations/${q.id}/approve`, {}));
+    expect(approved.status).toBe('posted');
+    // Revising keeps what was offered and recommended.
+    const v2 = await ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/revise`), 201);
+    expect(v2.tiers.map((t: { tier: string }) => t.tier)).toEqual(['premium']);
+    expect(v2.recommendedTier).toBe('premium');
+  });
+
+  it('only an offered tier can be accepted, and the sales summary values open quotes at the recommended tier', async () => {
+    const lead = await ok(await go(w.accountant, 'POST', '/api/leads', newLead({ name: 'Accept Check', phone: '9893099999' })), 201);
+    const q = await ok(await go(w.accountant, 'POST', '/api/quotations', quote(lead.id, { tiers: only(['smart', 155_000], ['premium', 170_000]), recommendedTier: 'premium' })), 201);
+    await approveQuote(q.id, w.manager);
+    const before = (await ok(await go(w.accountant, 'GET', '/api/sales/summary'))).quotes.sentOpenValuePaise;
+    await ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/send`, {}));
+    const after = (await ok(await go(w.accountant, 'GET', '/api/sales/summary'))).quotes.sentOpenValuePaise;
+    expect(after - before).toBe(q.tiers.find((t: { tier: string }) => t.tier === 'premium').totalPaise);
+    await fails(await go(w.accountant, 'POST', `/api/quotations/${q.id}/accept`, { tier: 'essential' }), 422, 'TIER_NOT_OFFERED');
+    const accepted = await ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/accept`, { tier: 'premium' }));
+    expect(accepted).toMatchObject({ outcome: 'accepted', acceptedTier: 'premium' });
+  });
+
+  it('the proposal PDF: office roles download it (audited), supervisors cannot; a draft is watermarked', async () => {
+    const lead = await ok(await go(w.accountant, 'POST', '/api/leads', newLead({ name: 'Pdf Client', phone: '9893012121' })), 201);
+    const q = await ok(await go(w.accountant, 'POST', '/api/quotations', quote(lead.id, { tiers: only(['smart', 152_000], ['premium', 170_000]), recommendedTier: 'premium' })), 201);
+    for (const u of [w.owner, w.manager, w.accountant]) {
+      const res = await go(u, 'GET', `/api/quotations/${q.id}/pdf`);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.headers['content-type']).toBe('application/pdf');
+      expect(res.headers['content-disposition']).toBe('attachment; filename="Aghora-Buildcon-Proposal-Draft-Pdf-Client.pdf"');
+      expect(res.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+      expect((res.rawPayload.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    }
+    expect((await go(w.supervisor, 'GET', `/api/quotations/${q.id}/pdf`)).statusCode).toBe(403);
+    const audits = await w.db.select().from(auditLog).where(and(eq(auditLog.entityId, q.id), eq(auditLog.action, 'download_pdf')));
+    expect(audits).toHaveLength(3);
+    const approved = await approveQuote(q.id, w.manager);
+    const res = await go(w.accountant, 'GET', `/api/quotations/${q.id}/pdf`);
+    expect(res.headers['content-disposition']).toBe(`attachment; filename="Aghora-Buildcon-Proposal-QT-${FY}-${approved.docNo.split('/')[2]}-Pdf-Client.pdf"`);
+  });
+});
+

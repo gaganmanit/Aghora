@@ -187,7 +187,12 @@ export const quotations = pgTable(
     siteLocation: text('site_location'),
     builtUpSqft: area('built_up_sqft').notNull(),
     gstBps: integer('gst_bps').notNull(),
-    /** Deepest discount of a quoted rate off the rate card (bps), for the approval rule. */
+    /**
+     * The tier the proposal leads with: its total heads the quotation, the approval inbox and
+     * the payment schedule. Always one of the offered tiers (the quotation_tiers rows).
+     */
+    recommendedTier: text('recommended_tier', { enum: QUOTE_TIERS }).notNull().default('smart'),
+    /** Deepest discount of an offered tier's quoted rate off the rate card (bps), for the approval rule. */
     discountBps: integer('discount_bps').notNull().default(0),
     terms: text('terms'),
     notes: text('notes'),
@@ -207,6 +212,7 @@ export const quotations = pgTable(
     check('quotations_posted_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
     check('quotations_accepted_check', sql`(${t.outcome} = 'accepted') = (${t.acceptedTier} is not null)`),
     check('quotations_outcome_check', sql`${t.outcome} is null or ${t.status} in ('posted', 'cancelled')`),
+    check('quotations_recommended_tier_check', sql`${t.recommendedTier} in ('essential', 'smart', 'premium')`),
     index('quotations_lead_idx').on(t.leadId),
     index('quotations_status_idx').on(t.status),
   ],
@@ -226,7 +232,10 @@ export const quotationFloors = pgTable(
   (t) => [unique('quotation_floors_line_unique').on(t.quotationId, t.lineNo)],
 );
 
-/** Each tier's price on the quotation, with the rate card's spec sheet as it stood (a snapshot). */
+/**
+ * Each tier offered on the quotation (one, two or all three) with its price and the rate card's
+ * spec sheet as it stood (a snapshot). A tier with no row here was not offered.
+ */
 export const quotationTiers = pgTable(
   'quotation_tiers',
   {

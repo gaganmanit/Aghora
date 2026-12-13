@@ -9,7 +9,7 @@ import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { buttonClass, Checkbox, cn, DataTable, formatDate, PageHeader, SearchInput, TableToolbar, Tabs, type Column } from '../../components/ui';
 import { todayIst } from '../../workflow';
-import { QuoteStatusBadge, TierChip } from './parts';
+import { OfferedTierTiles, QuoteStatusBadge } from './parts';
 import { compactINR, quoteDisplayStatus, QUOTES_KEY, RATE_CARD_PATH, sqft, type QuoteDisplayStatus, type QuoteRow } from './types';
 
 type Tab = '' | 'draft' | 'awaiting' | 'client' | 'accepted' | 'closed';
@@ -80,8 +80,20 @@ export function QuotationsPage() {
         hideOnSmall: t !== 'smart',
         cell: (r) => (
           <span className={cn('whitespace-nowrap', r.acceptedTier === t ? 'font-semibold text-emerald-700' : 'text-slate-700')}>
-            {compactINR(r.tiers[t])}
-            {r.acceptedTier === t && <span className="block text-micro font-medium">Accepted</span>}
+            {r.tiers[t] === undefined ? (
+              <span className="text-slate-300" title="Not offered">
+                —
+              </span>
+            ) : (
+              <>
+                {compactINR(r.tiers[t])}
+                {r.acceptedTier === t ? (
+                  <span className="block text-micro font-medium">Accepted</span>
+                ) : (
+                  !r.acceptedTier && r.recommendedTier === t && Object.keys(r.tiers).length > 1 && <span className="block text-micro font-medium text-blue-700">Recommended</span>
+                )}
+              </>
+            )}
           </span>
         ),
       }),
@@ -134,7 +146,7 @@ export function QuotationsPage() {
             : {
                 icon: FileSpreadsheet,
                 title: 'No quotations yet',
-                description: me && can(me.role, 'quotes.create') ? 'Open a lead and choose New quotation to price their house in all three tiers.' : undefined,
+                description: me && can(me.role, 'quotes.create') ? 'Open a lead and choose New quotation to price their house in the tiers you offer.' : undefined,
               }
         }
         mobileCard={(r) => (
@@ -149,14 +161,7 @@ export function QuotationsPage() {
               </div>
               <QuoteStatusBadge quote={r} size="sm" />
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {QUOTE_TIERS.map((t) => (
-                <div key={t} className={cn('rounded-md border px-2 py-1', r.acceptedTier === t ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50/70')}>
-                  <TierChip tier={t} className="px-1 py-0 text-[10px]" />
-                  <p className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums">{compactINR(r.tiers[t])}</p>
-                </div>
-              ))}
-            </div>
+            <OfferedTierTiles tiers={r.tiers} acceptedTier={r.acceptedTier} recommendedTier={r.recommendedTier} compact />
           </div>
         )}
       />

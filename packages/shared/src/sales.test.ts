@@ -5,6 +5,7 @@ import {
   areaValuePaise,
   checkDocTransition,
   DEFAULT_PAYMENT_STAGES,
+  defaultRecommendedTier,
   discountBps,
   gstOn,
   openItemsFifo,
@@ -63,7 +64,7 @@ describe("quotation maths", () => {
     expect(bad.error?.issues[0]?.message).toBe("Stages must total 100% (now 90%)");
   });
 
-  it("a quotation must price all three tiers once and be valid from its date", () => {
+  it("a quotation prices each offered tier once and is valid from its date", () => {
     const base = {
       leadId: "0193a0b4-0000-7000-8000-000000000001",
       quoteDate: "2026-12-12",
@@ -80,6 +81,38 @@ describe("quotation maths", () => {
     expect(r.success).toBe(false);
     const msgs = r.error!.issues.map((i) => i.message);
     expect(msgs).toContain("Each tier once");
+  });
+
+  const quote = (tiers: Array<{ tier: string; ratePaise: number }>, recommendedTier?: string) => ({
+    leadId: "0193a0b4-0000-7000-8000-000000000001",
+    quoteDate: "2026-12-12",
+    validUntil: "2027-01-11",
+    floors: [{ name: "Ground", areaSqft: "1200" }],
+    tiers,
+    ...(recommendedTier ? { recommendedTier } : {}),
+    stages: DEFAULT_PAYMENT_STAGES,
+  });
+
+  it("a quotation may offer one, two or all three tiers", () => {
+    const one = quotationCreateSchema.safeParse(quote([{ tier: "premium", ratePaise: 170_000 }], "premium"));
+    expect(one.success).toBe(true);
+    const two = quotationCreateSchema.safeParse(quote([{ tier: "smart", ratePaise: 155_000 }, { tier: "premium", ratePaise: 170_000 }], "smart"));
+    expect(two.success).toBe(true);
+    const none = quotationCreateSchema.safeParse(quote([]));
+    expect(none.success).toBe(false);
+    expect(none.error!.issues.map((i) => i.message)).toContain("Offer at least one tier");
+  });
+
+  it("the recommended tier must be one the quotation offers", () => {
+    const r = quotationCreateSchema.safeParse(quote([{ tier: "premium", ratePaise: 170_000 }], "smart"));
+    expect(r.success).toBe(false);
+    expect(r.error!.issues).toContainEqual(expect.objectContaining({ path: ["recommendedTier"], message: "Recommend one of the tiers you offer" }));
+  });
+
+  it("without a recommendation, Smart is recommended when offered, else the dearest offered tier", () => {
+    expect(defaultRecommendedTier(["essential", "smart", "premium"])).toBe("smart");
+    expect(defaultRecommendedTier(["essential", "premium"])).toBe("premium");
+    expect(defaultRecommendedTier(["essential"])).toBe("essential");
   });
 });
 

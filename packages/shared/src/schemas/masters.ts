@@ -125,6 +125,9 @@ export const SETTING_SCHEMAS = {
   "company.address": z.string().trim().max(500),
   "company.state_code": stateCode,
   "company.gstin": gstinSchema.nullable(),
+  /** The office phone and email printed on client proposals; null: left off. */
+  "company.phone": z.string().trim().regex(/^[+\d][\d\s-]{7,19}$/, "Enter a phone number").nullable(),
+  "company.email": z.string().trim().toLowerCase().email("Enter a valid email").max(150).nullable(),
   "gst.rates": z.array(z.number().int().min(0).max(10000)).min(1).max(30),
   "approval.owner_self_approve": z.boolean(),
   "labour.hours_per_day": z.number().positive().max(24),

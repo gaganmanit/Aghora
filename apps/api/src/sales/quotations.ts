@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   ACTIONS,
   DOC_STATUSES,
+  defaultRecommendedTier,
   discountBps,
   extraLinePaise,
   fyOf,
@@ -43,6 +44,7 @@ import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
 import { advanceLead, logActivity } from './leads.js';
+import { proposalFilename, renderProposalPdf } from './proposal-pdf.js';
 
 const DOC_TYPE = 'quotation';
 const idParams = z.object({ id: z.string().uuid() });
@@ -61,21 +63,26 @@ interface Prepared {
 type Input = Omit<QuotationCreate, 'leadId'>;
 
 /**
- * Prices a quotation from today's rate card: built-up area = the floors' areas; each tier's
- * list rate and spec sheet come from the rate card (snapshotted), its quoted rate from the
- * input; extras are the same for every tier; GST at setting `sales.gst_bps`. The discount is
- * the deepest cut of a quoted rate below its list rate.
+ * Prices a quotation from today's rate card: built-up area = the floors' areas; each offered
+ * tier's list rate and spec sheet come from the rate card (snapshotted), its quoted rate from
+ * the input; tiers not offered are not priced. Extras are the same for every tier; GST at
+ * setting `sales.gst_bps`. The discount is the deepest cut of an offered tier's quoted rate
+ * below its list rate. The recommended tier must be one of those offered.
  */
 async function prepare(db: DbOrTx, leadId: string, input: Input): Promise<Prepared> {
   const [lead] = await db.select({ path: leads.path, stage: leads.stage }).from(leads).where(eq(leads.id, leadId));
   if (!lead) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown lead');
-  if (lead.path !== 'turnkey') throw new DomainError('LEAD_NOT_TURNKEY', 422, 'Three-tier quotations are for turnkey construction leads');
+  if (lead.path !== 'turnkey') throw new DomainError('LEAD_NOT_TURNKEY', 422, 'Tier quotations are for turnkey construction leads; a unit buyer is booked against the unit');
   if (lead.stage === 'lost') throw new DomainError('LEAD_CLOSED', 409, 'The lead is lost; reopen it first');
   const card = new Map((await db.select().from(quoteTiers)).map((t) => [t.tier, t]));
   const gstBps = await getSetting<number>(db, 'sales.gst_bps');
   const builtUpSqft = sumAreas(input.floors.map((f) => f.areaSqft));
   const extras = input.extras ?? [];
-  const tiers = QUOTE_TIERS.map((tier) => {
+  const offered = QUOTE_TIERS.filter((tier) => input.tiers.some((t) => t.tier === tier));
+  if (offered.length === 0) throw new DomainError('NO_TIER_OFFERED', 422, 'Offer at least one tier');
+  const recommendedTier = input.recommendedTier ?? defaultRecommendedTier(offered);
+  if (!offered.includes(recommendedTier)) throw new DomainError('TIER_NOT_OFFERED', 422, 'Recommend one of the tiers you offer');
+  const tiers = offered.map((tier) => {
     const list = card.get(tier);
     if (!list) throw new Error(`Rate card tier missing: ${tier}`);
     const quoted = input.tiers.find((t) => t.tier === tier)!;
@@ -106,6 +113,7 @@ async function prepare(db: DbOrTx, leadId: string, input: Input): Promise<Prepar
       siteLocation: input.siteLocation ?? null,
       builtUpSqft,
       gstBps,
+      recommendedTier,
       discountBps: Math.max(...tiers.map((t) => discountBps(t.listRatePaise, t.ratePaise))),
       terms: input.terms ?? null,
       notes: input.notes ?? null,
@@ -127,7 +135,7 @@ async function saveChildren(tx: Tx, id: string, p: Prepared): Promise<void> {
 
 const tierOrder = sql`array_position(array['essential','smart','premium']::text[], ${quotationTiers.tier})`;
 
-/** A quotation with the lead, floors, the three tiers, extras, stages, versions, files and history. */
+/** A quotation with the lead, floors, the offered tiers (cheapest first), extras, stages, versions, files and history. */
 export async function getQuotation(db: DbOrTx, id: string) {
   const [q] = await db.select().from(quotations).where(eq(quotations.id, id));
   if (!q) throw docNotFound();
@@ -182,6 +190,7 @@ function asInput(q: QuotationDetail): Input {
     siteLocation: q.siteLocation,
     floors: q.floors,
     tiers: q.tiers.map((t) => ({ tier: t.tier, ratePaise: t.ratePaise })),
+    recommendedTier: q.recommendedTier,
     extras: q.extras.map((e) => ({ description: e.description, qty: e.qty, unit: e.unit, ratePaise: e.ratePaise })),
     stages: q.stages,
     terms: q.terms,
@@ -194,7 +203,7 @@ const snapshot = (q: QuotationDetail) => {
   return rest;
 };
 
-/** Quotations newest first, each with its three tier totals. */
+/** Quotations newest first, each with the totals of the tiers it offers. */
 export async function listQuotations(db: DbOrTx, f: { status?: DocStatus; leadId?: string }) {
   const conds: Array<SQL | undefined> = [f.status ? eq(quotations.status, f.status) : undefined, f.leadId ? eq(quotations.leadId, f.leadId) : undefined];
   const rows = await db
@@ -205,6 +214,7 @@ export async function listQuotations(db: DbOrTx, f: { status?: DocStatus; leadId
       status: quotations.status,
       outcome: quotations.outcome,
       acceptedTier: quotations.acceptedTier,
+      recommendedTier: quotations.recommendedTier,
       leadId: quotations.leadId,
       leadNo: leads.leadNo,
       leadName: leads.name,
@@ -231,7 +241,9 @@ export async function listQuotations(db: DbOrTx, f: { status?: DocStatus; leadId
   return rows.map((r) => ({
     ...r,
     builtUpSqft: areaOut(r.builtUpSqft)!,
-    tiers: Object.fromEntries(totals.filter((t) => t.quotationId === r.id).map((t) => [t.tier, t.totalPaise])) as Record<QuoteTier, number>,
+    tiers: Object.fromEntries(
+      QUOTE_TIERS.flatMap((tier) => totals.filter((t) => t.quotationId === r.id && t.tier === tier).map((t) => [t.tier, t.totalPaise])),
+    ) as Partial<Record<QuoteTier, number>>,
   }));
 }
 
@@ -255,7 +267,13 @@ export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch,
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} quotation cannot be edited`);
   if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft quotation');
   const before = await getQuotation(tx, id);
-  const merged = quotationCreateSchema.parse({ leadId: locked.leadId, ...asInput(before), ...patch });
+  const current = asInput(before);
+  // Offering a different set of tiers without naming a recommendation: keep the current one if
+  // it is still offered, else fall back to the default for the new set.
+  if (patch.tiers && patch.recommendedTier === undefined && !patch.tiers.some((t) => t.tier === current.recommendedTier)) {
+    current.recommendedTier = defaultRecommendedTier(patch.tiers.map((t) => t.tier));
+  }
+  const merged = quotationCreateSchema.parse({ leadId: locked.leadId, ...current, ...patch });
   const { leadId, ...rest } = merged;
   const p = await prepare(tx, leadId, rest);
   await tx.update(quotations).set({ ...p.header, updatedAt: new Date() }).where(eq(quotations.id, id));
@@ -272,7 +290,10 @@ function assertOpen(q: QuotationDetail, what: string): void {
   if (q.outcome) throw new DomainError('QUOTE_CLOSED', 409, `This quotation is already ${q.outcome}`);
 }
 
-const smartTotal = sql<number>`(select t.total_paise from quotation_tiers t where t.quotation_id = "quotations"."id" and t.tier = 'smart')`.mapWith(Number);
+/** The recommended tier's total: the amount the approval inbox shows for a quotation. */
+const recommendedTotal = sql<number>`(select t.total_paise from quotation_tiers t where t.quotation_id = "quotations"."id" and t.tier = "quotations"."recommended_tier")`.mapWith(Number);
+/** "Smart and Premium", in tier order. */
+const offeredLabels = sql<string>`(select string_agg(t.label, ' and ' order by array_position(array['essential','smart','premium']::text[], t.tier)) from quotation_tiers t where t.quotation_id = "quotations"."id")`;
 
 type QuoteDoc = WorkflowDoc & { leadId: string; quoteDate: string; docNo: string | null; version: number; validUntil: string };
 
@@ -290,7 +311,7 @@ async function loadDoc(db: DbOrTx, id: string, lock: boolean): Promise<QuoteDoc 
       docNo: quotations.docNo,
       version: quotations.version,
       discount: quotations.discountBps,
-      amountPaise: smartTotal,
+      amountPaise: recommendedTotal,
     })
     .from(quotations)
     .where(eq(quotations.id, id));
@@ -340,8 +361,8 @@ registerDocType<QuoteDoc>(DOC_TYPE, {
         id: quotations.id,
         status: quotations.status,
         date: quotations.quoteDate,
-        amountPaise: smartTotal,
-        narration: sql<string>`${leads.name} || ' · three-tier quotation'`,
+        amountPaise: recommendedTotal,
+        narration: sql<string>`${leads.name} || ' · quotation, ' || ${offeredLabels}`,
         createdBy: quotations.createdBy,
         createdAt: quotations.createdAt,
         discount: quotations.discountBps,
@@ -359,7 +380,7 @@ registerDocType<QuoteDoc>(DOC_TYPE, {
 });
 
 /**
- * Quotations: quotes.create drafts and revises; an owner or manager approves (deeper discounts:
+ * Quotations: quotes.create drafts and revises, offering one, two or all three tiers with one recommended; an owner or manager approves (deeper discounts:
  * the owner); then sent, accepted (one tier) or declined. Office roles read.
  */
 export async function quotationRoutes(app: FastifyInstance): Promise<void> {
@@ -369,6 +390,28 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/quotations', { preHandler: readers }, async (req) => listQuotations(app.db, listQuery.parse(req.query)));
 
   app.get('/api/quotations/:id', { preHandler: readers }, async (req) => withPeople(app.db, await getQuotation(app.db, idParams.parse(req.params).id)));
+
+  /** The client proposal as a designed A4 PDF (a draft is watermarked); every download is audited. */
+  app.get('/api/quotations/:id/pdf', { preHandler: readers }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const q = await getQuotation(app.db, id);
+    const company = {
+      name: await getSetting<string>(app.db, 'company.name'),
+      address: await getSetting<string | null>(app.db, 'company.address'),
+      gstin: await getSetting<string | null>(app.db, 'company.gstin'),
+      phone: (await getSetting<string | null>(app.db, 'company.phone').catch(() => null)) ?? null,
+      email: (await getSetting<string | null>(app.db, 'company.email').catch(() => null)) ?? null,
+    };
+    const pdf = await renderProposalPdf(q, company, { today: todayIst() });
+    const filename = proposalFilename(q, company.name);
+    const { actor, audit } = actorAndAudit(req);
+    await writeAudit(app.db, { actor, ...audit, action: 'download_pdf', entity: 'quotations', entityId: id, after: { filename, status: q.status, version: q.version } });
+    return reply
+      .header('content-type', 'application/pdf')
+      .header('content-disposition', `attachment; filename="${filename}"`)
+      .header('cache-control', 'no-store')
+      .send(pdf);
+  });
 
   app.post('/api/quotations', { preHandler: writers }, async (req, reply) => {
     const body = quotationCreateSchema.parse(req.body);
@@ -425,6 +468,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
       const q = await getQuotation(tx, id);
       assertOpen(q, 'accepted');
+      if (!q.tiers.some((t) => t.tier === tier)) throw new DomainError('TIER_NOT_OFFERED', 422, `This quotation does not offer the ${TIER_LABEL[tier]} tier`);
       if (q.validUntil < todayIst()) throw new DomainError('QUOTE_EXPIRED', 422, 'This quotation has expired; revise it with a new validity date');
       await tx
         .update(quotations)

@@ -112,6 +112,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'company.address': '',
   'company.state_code': '23',
   'company.gstin': null,
+  'company.phone': null,
+  'company.email': null,
   'gst.rates': [0, 100, 150, 500, 1200, 1800, 2800, 4000],
   'approval.owner_self_approve': true,
   'labour.hours_per_day': 8,

@@ -174,6 +174,7 @@ export async function getLead(db: DbOrTx, id: string) {
       status: quotations.status,
       outcome: quotations.outcome,
       acceptedTier: quotations.acceptedTier,
+      recommendedTier: quotations.recommendedTier,
       quoteDate: quotations.quoteDate,
       validUntil: quotations.validUntil,
       sentAt: quotations.sentAt,

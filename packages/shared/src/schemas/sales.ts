@@ -126,20 +126,32 @@ const quotationFields = {
   facing: text(30).nullish(),
   siteLocation: text(300).nullish(),
   floors: z.array(quoteFloorSchema).min(1, "Add the built-up area of at least one floor").max(10),
-  /** The quoted rate of each tier (the list rate comes from the rate card). */
+  /**
+   * The tiers offered to the client, one, two or all three, each at its quoted rate (the list
+   * rate comes from the rate card). Only these are priced, printed and can be accepted.
+   */
   tiers: z
     .array(z.object({ tier: z.enum(QUOTE_TIERS), ratePaise: z.number().int().min(100).max(100_000_000) }).strict())
-    .length(3, "Price all three tiers")
-    .refine((t) => new Set(t.map((x) => x.tier)).size === 3, "Each tier once"),
+    .min(1, "Offer at least one tier")
+    .max(3)
+    .refine((t) => new Set(t.map((x) => x.tier)).size === t.length, "Each tier once"),
+  /** The tier the proposal leads with (headline total, payment schedule); default: see defaultRecommendedTier. */
+  recommendedTier: z.enum(QUOTE_TIERS).nullish(),
   extras: z.array(quoteExtraSchema).max(30).default([]),
   stages: paymentStagesSchema,
   terms: text(4000).nullish(),
   notes: text(1000).nullish(),
 };
 
-function quoteRules(q: { quoteDate?: string; validUntil?: string }, ctx: z.RefinementCtx): void {
+function quoteRules(
+  q: { quoteDate?: string; validUntil?: string; tiers?: Array<{ tier: string }>; recommendedTier?: string | null },
+  ctx: z.RefinementCtx,
+): void {
   if (q.quoteDate && q.validUntil && q.validUntil < q.quoteDate) {
     ctx.addIssue({ code: "custom", path: ["validUntil"], message: "Valid-until cannot be before the quotation date" });
+  }
+  if (q.recommendedTier && q.tiers && !q.tiers.some((t) => t.tier === q.recommendedTier)) {
+    ctx.addIssue({ code: "custom", path: ["recommendedTier"], message: "Recommend one of the tiers you offer" });
   }
 }
 

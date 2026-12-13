@@ -49,6 +49,18 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => String(v ?? ''),
     toValue: (d) => String(d).trim() || null,
   },
+  'company.phone': {
+    label: 'Office phone',
+    hint: 'Printed on client proposals; leave blank to leave it off',
+    toDraft: (v) => String(v ?? ''),
+    toValue: (d) => String(d).trim() || null,
+  },
+  'company.email': {
+    label: 'Office email',
+    hint: 'Printed on client proposals; leave blank to leave it off',
+    toDraft: (v) => String(v ?? ''),
+    toValue: (d) => String(d).trim() || null,
+  },
   'gst.rates': {
     label: 'GST rates (%)',
     hint: 'Comma separated, e.g. 0, 5, 12, 18, 28',
@@ -217,9 +229,9 @@ const SECTIONS: Section[] = [
   {
     id: 'company',
     title: 'Company',
-    description: 'Your business details as printed on tax invoices.',
+    description: 'Your business details as printed on tax invoices and client proposals.',
     icon: Building2,
-    keys: ['company.name', 'company.gstin', 'company.state_code', 'company.address'],
+    keys: ['company.name', 'company.gstin', 'company.state_code', 'company.phone', 'company.email', 'company.address'],
   },
   {
     id: 'tax',
@@ -292,6 +304,8 @@ const SECTIONS: Section[] = [
 const HALF = new Set<Key>([
   'company.gstin',
   'company.state_code',
+  'company.phone',
+  'company.email',
   'labour.hours_per_day',
   'labour.ot_multiplier',
   'grn.over_receipt_tolerance_pct',
@@ -344,7 +358,7 @@ function SettingField({ settingKey, draft, problem, onChange }: { settingKey: Ke
         ) : (
           <Input
             aria-invalid={!!problem}
-            inputMode={HALF.has(settingKey) && settingKey !== 'company.gstin' ? 'decimal' : undefined}
+            inputMode={settingKey === 'company.phone' ? 'tel' : settingKey === 'company.email' ? 'email' : HALF.has(settingKey) && settingKey !== 'company.gstin' ? 'decimal' : undefined}
             value={draft}
             onChange={(e) => onChange(e.target.value)}
           />

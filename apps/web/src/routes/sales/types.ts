@@ -111,7 +111,8 @@ export interface Activity {
   byName: string | null;
 }
 
-export type TierTotals = Record<QuoteTier, number>;
+/** Totals of the tiers a quotation offers (a tier it does not offer has no entry). */
+export type TierTotals = Partial<Record<QuoteTier, number>>;
 
 export interface LeadDetail extends LeadRow {
   followUps: FollowUp[];
@@ -123,6 +124,7 @@ export interface LeadDetail extends LeadRow {
     status: DocStatus;
     outcome: QuoteOutcome | null;
     acceptedTier: QuoteTier | null;
+    recommendedTier: QuoteTier;
     quoteDate: string;
     validUntil: string;
     sentAt: string | null;
@@ -154,6 +156,7 @@ export interface QuoteRow {
   status: DocStatus;
   outcome: QuoteOutcome | null;
   acceptedTier: QuoteTier | null;
+  recommendedTier: QuoteTier;
   leadId: string;
   leadNo: string;
   leadName: string;
@@ -214,6 +217,9 @@ export interface QuoteDetail extends DocCreator {
   sentAt: string | null;
   outcome: QuoteOutcome | null;
   acceptedTier: QuoteTier | null;
+  updatedAt?: string;
+  /** The tier the proposal leads with; always one of `tiers`. */
+  recommendedTier: QuoteTier;
   outcomeAt: string | null;
   outcomeNote: string | null;
   createdAt: string;

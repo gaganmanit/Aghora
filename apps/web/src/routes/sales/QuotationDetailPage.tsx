@@ -1,9 +1,9 @@
-import { bpsPct, can, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL, type QuoteTier } from '@aghora/shared';
+import { bpsPct, can, formatINR, splitByStages, TIER_LABEL, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarClock, CalendarDays, Check, CircleX, Compass, CopyPlus, Handshake, MapPin, Pencil, Printer, Ruler, Send, ThumbsUp, UserRound } from 'lucide-react';
+import { CalendarClock, CalendarDays, Check, CircleX, Compass, CopyPlus, Download, Handshake, MapPin, Pencil, Ruler, Send, Share2, Star, ThumbsUp, UserRound } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError, apiDownload } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -11,7 +11,6 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import {
   BackLink,
   Button,
-  buttonClass,
   Callout,
   Card,
   cn,
@@ -48,7 +47,11 @@ export function NewQuotationPage({ leadId }: { leadId?: string }) {
   const navigate = useNavigate();
   return (
     <div>
-      <PageHeader eyebrow={<BackLink to={leadId ? `/leads/${leadId}` : QUOTATIONS_PATH}>{leadId ? 'Back to the lead' : 'All quotations'}</BackLink>} title="New quotation" description="All three tiers are priced on the same built-up area; the client picks one." />
+      <PageHeader
+        eyebrow={<BackLink to={leadId ? `/leads/${leadId}` : QUOTATIONS_PATH}>{leadId ? 'Back to the lead' : 'All quotations'}</BackLink>}
+        title="New quotation"
+        description="Offer one, two or all three tiers on the same built-up area and mark the one you recommend; the client picks one."
+      />
       <QuotationForm leadId={leadId} onSaved={(q) => void navigate({ to: '/quotations/$id', params: { id: q.id } })} onCancel={() => window.history.back()} />
     </div>
   );
@@ -75,7 +78,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
 
   const workflow = useWorkflowActions({
     docType: 'quotation',
-    doc: { ...quote, amountPaise: quote.tiers.find((t) => t.tier === 'smart')?.totalPaise, rules: { discountBps: quote.discountBps, discountLimitBps: limit ?? null } },
+    doc: { ...quote, amountPaise: quote.tiers.find((t) => t.tier === quote.recommendedTier)?.totalPaise, rules: { discountBps: quote.discountBps, discountLimitBps: limit ?? null } },
     only: quote.booking ? ['submit', 'approve', 'reject', 'discard'] : undefined,
     labels: { submit: 'Send for approval', cancel: 'Withdraw' },
     dialogs: { cancel: { title: 'Withdraw this quotation?', description: 'It stays on record as cancelled; the client should be told.', label: 'Reason', confirm: 'Withdraw', comment: true } },
@@ -105,8 +108,10 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
   }
 
   const title = quote.docNo ? `Quotation ${quote.docNo}${quote.version > 1 ? ` v${quote.version}` : ''}` : 'Draft quotation';
-  const scheduleTier: QuoteTier = accepted ?? 'smart';
-  const scheduleTaxable = quote.tiers.find((t) => t.tier === scheduleTier)!.taxablePaise;
+  const scheduleTier: QuoteTier = accepted ?? quote.recommendedTier;
+  const scheduleTaxable = (quote.tiers.find((t) => t.tier === scheduleTier) ?? quote.tiers[0]!).taxablePaise;
+  const many = quote.tiers.length > 1;
+  const cols = quote.tiers.length === 1 ? 'md:grid-cols-2' : quote.tiers.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3';
   const parts = splitByStages(scheduleTaxable, quote.stages);
   const specLabels = [...new Set(quote.tiers.flatMap((t) => t.specs.map((s) => s.label)))];
 
@@ -134,10 +139,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                 Edit draft
               </Button>
             )}
-            <Link to="/quotations/$id/print" params={{ id: quote.id }} className={buttonClass({ variant: 'secondary' })}>
-              <Printer className="size-4" aria-hidden="true" />
-              {quote.status === 'posted' ? 'Proposal' : 'Preview'}
-            </Link>
+            <ProposalPdfButtons quote={quote} />
             {canQuote && quote.status === 'posted' && !quote.superseded && quote.outcome !== 'accepted' && (
               <Button variant="secondary" icon={CopyPlus} loading={revise.isPending} onClick={() => revise.mutate()}>
                 Revise
@@ -221,12 +223,13 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
-          <section aria-label="Tier prices" className="grid gap-4 md:grid-cols-3">
+          <section aria-label="Tier prices" className={cn('grid gap-4', cols)}>
             {quote.tiers.map((t) => {
               const st = tierStyle(t.tier);
               const isAccepted = accepted === t.tier;
+              const isRec = !accepted && many && quote.recommendedTier === t.tier;
               return (
-                <div key={t.tier} className={cn('overflow-hidden rounded-xl border bg-white shadow-card', isAccepted ? 'border-emerald-400 ring-2 ring-emerald-200' : t.tier === 'smart' ? 'border-blue-300' : 'border-slate-200')}>
+                <div key={t.tier} className={cn('overflow-hidden rounded-xl border bg-white shadow-card', isAccepted ? 'border-emerald-400 ring-2 ring-emerald-200' : isRec ? 'border-blue-400 ring-2 ring-blue-200' : 'border-slate-200')}>
                   <div className={cn('min-h-[4.75rem] border-b border-slate-200 px-4 py-3', isAccepted ? 'bg-emerald-50' : st.head)}>
                     <div className="flex items-center justify-between gap-2">
                       <TierChip tier={t.tier} />
@@ -234,6 +237,12 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                         <span className="inline-flex items-center gap-1 text-label font-semibold text-emerald-700">
                           <Check className="size-3.5" aria-hidden="true" />
                           Accepted
+                        </span>
+                      )}
+                      {isRec && (
+                        <span className="inline-flex items-center gap-1 text-label font-semibold text-blue-700">
+                          <Star className="size-3.5 fill-current" aria-hidden="true" />
+                          Recommended
                         </span>
                       )}
                     </div>
@@ -271,17 +280,17 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
             })}
           </section>
 
-          <Card flush title="Specifications" description="What each tier includes, as quoted.">
+          <Card flush title="Specifications" description={many ? 'What each offered tier includes, as quoted.' : `What ${TIER_LABEL[quote.tiers[0]!.tier]} includes, as quoted.`}>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] border-collapse text-sm">
+              <table className={cn('w-full border-collapse text-sm', many && 'min-w-[640px]')}>
                 <thead>
                   <tr className="bg-slate-50 text-left">
                     <th scope="col" className="w-40 px-4 py-2.5 text-micro font-semibold tracking-wide text-slate-500 uppercase md:px-5">
                       Item
                     </th>
-                    {QUOTE_TIERS.map((t) => (
-                      <th key={t} scope="col" className="px-3 py-2.5">
-                        <TierChip tier={t} />
+                    {quote.tiers.map((t) => (
+                      <th key={t.tier} scope="col" className="px-3 py-2.5">
+                        <TierChip tier={t.tier} />
                       </th>
                     ))}
                   </tr>
@@ -292,9 +301,9 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                       <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-700 md:px-5">
                         {label}
                       </th>
-                      {QUOTE_TIERS.map((t) => (
-                        <td key={t} className={cn('px-3 py-2.5 text-slate-700', accepted === t && 'bg-emerald-50/50')}>
-                          {quote.tiers.find((x) => x.tier === t)?.specs.find((s) => s.label === label)?.value ?? '—'}
+                      {quote.tiers.map((t) => (
+                        <td key={t.tier} className={cn('px-3 py-2.5 text-slate-700', accepted === t.tier ? 'bg-emerald-50/50' : many && !accepted && quote.recommendedTier === t.tier && 'bg-blue-50/40')}>
+                          {t.specs.find((s) => s.label === label)?.value ?? '—'}
                         </td>
                       ))}
                     </tr>
@@ -305,7 +314,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
           </Card>
 
           {quote.extras.length > 0 && (
-            <Card flush title="Extras" description="Included in every tier.">
+            <Card flush title="Extras" description={many ? 'Included in every tier offered.' : 'Included in the price.'}>
               <table className="w-full text-sm">
                 <tbody className="divide-y divide-slate-100">
                   {quote.extras.map((x, i) => (
@@ -322,7 +331,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
             </Card>
           )}
 
-          <Card flush title="Payment schedule" description={`Amounts for the ${TIER_LABEL[scheduleTier]} tier, before GST.`}>
+          <Card flush title="Payment schedule" description={`Amounts for the ${TIER_LABEL[scheduleTier]} tier${accepted ? ' the client accepted' : many ? ' (recommended)' : ''}, before GST.`}>
             <ol className="divide-y divide-slate-100 text-sm">
               {quote.stages.map((s, i) => (
                 <li key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 md:px-5">
@@ -388,7 +397,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
 }
 
 function AcceptDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose: () => void; onDone: (q: QuoteDetail) => Promise<void> }) {
-  const [tier, setTier] = useState<QuoteTier>('smart');
+  const [tier, setTier] = useState<QuoteTier>(quote.tiers.some((t) => t.tier === quote.recommendedTier) ? quote.recommendedTier : quote.tiers[0]!.tier);
   const [note, setNote] = useState('');
   const accept = useMutation({
     mutationFn: () => api<QuoteDetail>(`/api/quotations/${quote.id}/accept`, { method: 'POST', body: { tier, note: note.trim() || null } }),
@@ -417,7 +426,7 @@ function AcceptDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose:
     >
       <div className="space-y-4">
         <ErrorBanner error={accept.error} />
-        <div role="radiogroup" aria-label="Tier" className="grid gap-2 sm:grid-cols-3">
+        <div role="radiogroup" aria-label="Tier" className={cn('grid gap-2', quote.tiers.length === 3 ? 'sm:grid-cols-3' : quote.tiers.length === 2 ? 'sm:grid-cols-2' : '')}>
           {quote.tiers.map((t) => (
             <button
               key={t.tier}
@@ -427,7 +436,10 @@ function AcceptDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose:
               onClick={() => setTier(t.tier)}
               className={cn('rounded-lg border p-3 text-left transition-colors', tier === t.tier ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-200 hover:bg-slate-50')}
             >
-              <TierChip tier={t.tier} />
+              <span className="flex items-center justify-between gap-2">
+                <TierChip tier={t.tier} />
+                {quote.tiers.length > 1 && quote.recommendedTier === t.tier && <span className="text-micro font-medium text-blue-700">Recommended</span>}
+              </span>
               <p className="mt-1.5 font-semibold text-slate-900 tabular-nums">{formatINR(t.totalPaise).replace(/\.00$/, '')}</p>
             </button>
           ))}
@@ -474,5 +486,58 @@ function DeclineDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose
         </Field>
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Download the client proposal as the server's designed PDF, and share it (WhatsApp, mail…)
+ * through the phone's share sheet where the browser can share files.
+ */
+export function ProposalPdfButtons({ quote }: { quote: QuoteDetail }) {
+  const fetchPdf = async () => {
+    const { blob, filename } = await apiDownload(`/api/quotations/${quote.id}/pdf`);
+    return { blob, filename: filename ?? `Proposal-${quote.docNo?.replace(/\W+/g, '-') ?? 'draft'}.pdf` };
+  };
+  const onError = (e: unknown) => toast.error('Could not make the PDF', e instanceof ApiError ? e.message : 'Check your connection and try again.');
+  const download = useMutation({
+    mutationFn: async () => {
+      const { blob, filename } = await fetchPdf();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+    onError,
+  });
+  const canShareFiles = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File([''], 'x.pdf', { type: 'application/pdf' })] });
+  const share = useMutation({
+    mutationFn: async () => {
+      const { blob, filename } = await fetchPdf();
+      const file = new File([blob], filename, { type: 'application/pdf' });
+      try {
+        await navigator.share({ files: [file], title: `Construction proposal for ${quote.lead.name}` });
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return;
+        throw e;
+      }
+    },
+    onError,
+  });
+  const draft = quote.status !== 'posted';
+  return (
+    <>
+      <Button variant="secondary" icon={Download} loading={download.isPending} title={draft ? 'Marked DRAFT until approved' : undefined} onClick={() => download.mutate()}>
+        {draft ? 'Preview PDF' : 'Download PDF'}
+      </Button>
+      {canShareFiles && !draft && (
+        <Button variant="secondary" icon={Share2} loading={share.isPending} onClick={() => share.mutate()}>
+          Share
+        </Button>
+      )}
+    </>
   );
 }

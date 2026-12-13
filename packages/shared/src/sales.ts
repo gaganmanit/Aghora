@@ -14,6 +14,18 @@ export const QUOTE_TIERS = ["essential", "smart", "premium"] as const;
 export type QuoteTier = (typeof QUOTE_TIERS)[number];
 export const TIER_LABEL: Record<QuoteTier, string> = { essential: "Essential", smart: "Smart", premium: "Premium" };
 
+/**
+ * The tier a quotation leads with when the maker has not picked one: Smart when it is offered
+ * (the middle option most clients take), otherwise the dearest tier offered.
+ */
+export function defaultRecommendedTier(offered: readonly QuoteTier[]): QuoteTier {
+  if (offered.includes("smart")) return "smart";
+  const sorted = QUOTE_TIERS.filter((t) => offered.includes(t));
+  const last = sorted[sorted.length - 1];
+  if (!last) throw new Error("A quotation offers at least one tier");
+  return last;
+}
+
 /** The rows of every tier's specification sheet, in print order. */
 export const SPEC_KEYS = [
   "structure",
