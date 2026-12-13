@@ -20,7 +20,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { CommentDialog } from '../../components/CommentDialog';
 import { DocHistory } from '../../components/DocHistory';
@@ -61,20 +61,63 @@ const woStatusOf = (s: string) => (s === 'posted' ? 'issued' : s);
 
 /** One work order: approval, scope lines with measured/billed progress, milestones, sheets, bills and history. */
 export function WoDetailPage({ id }: { id: string }) {
-  const q = useQuery({
-    queryKey: woKey(id),
-    queryFn: () => api<WoDetail>(`/api/work-orders/${id}`),
-  });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={WORK_ORDERS_PATH} backLabel="All work orders" />;
-  if (!q.data || !me) return <DocPageSkeleton />;
-  return <WoView wo={q.data} />;
+  if (!me?.active) return <DocPageSkeleton />;
+  const sites = me.role === 'supervisor' ? [...me.projectIds].sort() : null;
+  return <OrderReview key={JSON.stringify([id, me.id, me.role, sites])} id={id} sites={sites} />;
 }
 
-function WoView({ wo }: { wo: WoDetail }) {
+function OrderReview({ id, sites }: { id: string; sites: string[] | null }) {
+  const [editing, setEditing] = useState<WoDetail | null>(null);
+  const [notice, setNotice] = useState<ApiError | null>(null);
+  const q = useQuery({
+    queryKey: woKey(id),
+    refetchOnMount: 'always',
+    queryFn: async () => {
+      const row = await api<WoDetail>(`/api/work-orders/${id}`, { cache: 'no-store' });
+      if (row.id !== id || !row.updatedAt) throw new ApiError(409, 'WO_CHANGED', 'Check the work order again before continuing.');
+      if (sites && (!sites.includes(row.projectId) || row.status !== 'posted' || row.valuePaise !== undefined)) {
+        throw new ApiError(403, 'WO_ACCESS_CHANGED', 'This work order is outside your current site assignment.');
+      }
+      return row;
+    },
+    retry: false,
+  });
+  const onConflict = (error: unknown) => {
+    if (!(error instanceof ApiError)) return;
+    if (error.code === 'WO_CHANGED') {
+      setNotice(error);
+      void q.refetch();
+    } else if ([401, 403, 404].includes(error.status) || error.code === 'WO_OPERATOR_CHANGED') setNotice(error);
+  };
+  const denied = notice && notice.code !== 'WO_CHANGED';
+  // Keep the editor mounted on read failure. It conceals local values until the original operator rechecks access.
+  if (denied || (q.error && !editing))
+    return <DocLoadError error={denied ? notice : q.error} backTo={WORK_ORDERS_PATH} backLabel="All work orders" />;
+  if (editing) {
+    return (
+      <div>
+        <PageHeader eyebrow={<BackLink to={WORK_ORDERS_PATH}>All work orders</BackLink>} title="Edit work order" description="Changes replace the draft's details, scope lines and milestones." />
+        <WoForm wo={editing} currentWo={q.data} readError={q.error} onSaved={() => setEditing(null)} onCancel={() => setEditing(null)} />
+      </div>
+    );
+  }
+  if (!q.data || !q.isFetchedAfterMount) return <DocPageSkeleton />;
+  if (sites && (!sites.includes(q.data.projectId) || q.data.status !== 'posted' || q.data.valuePaise !== undefined))
+    return <DocLoadError error={new ApiError(403, 'WO_ACCESS_CHANGED', 'Check your site assignment and open the work order again.')} backTo={WORK_ORDERS_PATH} backLabel="All work orders" />;
+  // A new version closes all old approval, closure and milestone dialogs. The editor above keeps its own basis.
+  return <>
+    {notice && <Callout title="Work order changed" role="alert" tone="warning">
+      Check the current scope, rates and terms before continuing. No decision was submitted on the new version.
+    </Callout>}
+    <WoView key={q.data.updatedAt} wo={q.data} edit={() => setEditing(q.data)} onConflict={onConflict} />
+  </>;
+}
+
+function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onConflict: (error: unknown) => void }) {
   const me = useMe().data!;
   const qc = useQueryClient();
-  const [editing, setEditing] = useState(false);
+  const reviewHeaders = { 'if-match': JSON.stringify(wo.updatedAt), 'x-expected-operator-id': me.id };
   const [closing, setClosing] = useState(false);
   const [achieving, setAchieving] = useState<Milestone | null>(null);
   const office = me.role !== 'supervisor';
@@ -84,6 +127,8 @@ function WoView({ wo }: { wo: WoDetail }) {
   const isDraft = wo.status === 'draft';
   const workflow = useWorkflowActions({
     docType: 'work_order',
+    reviewHeaders,
+    onError: onConflict,
     doc: { ...wo, amountPaise: wo.valuePaise },
     only: wo.measurements.length > 0 || (wo.raBills?.length ?? 0) > 0 ? ['submit', 'verify', 'approve', 'reject', 'discard'] : undefined,
     labels: { approve: 'Approve and issue', cancel: 'Cancel order' },
@@ -113,9 +158,10 @@ function WoView({ wo }: { wo: WoDetail }) {
   const close = useMutation({
     mutationFn: (reason: string) =>
       api<WoDetail>(`/api/work-orders/${wo.id}/close`, {
-        method: 'POST',
+        method: 'POST', headers: reviewHeaders,
         body: { reason },
       }),
+    onError: onConflict,
     onSuccess: async (saved) => {
       qc.setQueryData(woKey(wo.id), saved);
       await refresh();
@@ -123,15 +169,6 @@ function WoView({ wo }: { wo: WoDetail }) {
       toast.success(`Work order ${wo.docNo} closed`);
     },
   });
-
-  if (editing) {
-    return (
-      <div>
-        <PageHeader eyebrow={<BackLink to={WORK_ORDERS_PATH}>All work orders</BackLink>} title="Edit work order" description="Changes replace the draft's details, scope lines and milestones." />
-        <WoForm wo={wo} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
-      </div>
-    );
-  }
 
   const mayClose = open && (me.role === 'owner' || me.role === 'manager');
   const mayMeasure = open && can(me.role, 'mb.record');
@@ -214,7 +251,7 @@ function WoView({ wo }: { wo: WoDetail }) {
         actions={
           <>
             {isDraft && wo.createdBy === me.id && office && (
-              <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
+              <Button variant="secondary" icon={Pencil} onClick={edit}>
                 Edit draft
               </Button>
             )}
@@ -531,21 +568,29 @@ function WoView({ wo }: { wo: WoDetail }) {
           <ErrorBanner error={close.error} />
         </CommentDialog>
       )}
-      {achieving && <AchieveDialog wo={wo} milestone={achieving} onClose={() => setAchieving(null)} onDone={refresh} />}
+      {achieving && <AchieveDialog wo={wo} reviewHeaders={reviewHeaders} onConflict={onConflict} milestone={achieving} onClose={() => setAchieving(null)} onDone={refresh} />}
     </div>
   );
 }
 
-function AchieveDialog({ wo, milestone, onClose, onDone }: { wo: WoDetail; milestone: Milestone; onClose: () => void; onDone: () => Promise<unknown> }) {
+function AchieveDialog({ wo, milestone, onClose, onDone, reviewHeaders, onConflict }: {
+  wo: WoDetail;
+  milestone: Milestone;
+  onClose: () => void;
+  onDone: () => Promise<unknown>;
+  reviewHeaders: Record<string, string>;
+  onConflict: (error: unknown) => void;
+}) {
   const qc = useQueryClient();
   const [date, setDate] = useState(todayIst());
   const [note, setNote] = useState('');
   const save = useMutation({
     mutationFn: () =>
       api<WoDetail>(`/api/work-orders/${wo.id}/milestones/${milestone.id}/achieve`, {
-        method: 'POST',
+        method: 'POST', headers: reviewHeaders,
         body: { achievedOn: date, note: note.trim() || null },
       }),
+    onError: onConflict,
     onSuccess: async (saved) => {
       qc.setQueryData(woKey(wo.id), saved);
       await onDone();

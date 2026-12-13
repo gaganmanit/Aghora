@@ -63,10 +63,15 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
   }
   const needsReview = !!negotiated && (agreement.stale || negotiated.tier !== tier.tier || agreedValue === null);
   const replacing = quote.booking?.stage === 'cancelled';
-  const [client, setClient] = useState<ClientDraft>(clientDraft({ mode: replacing ? 'existing' : 'new', name: lead.name, phone: lead.phone, address: negotiated?.details.clientAddress || lead.location || '' }));
-  const [code, setCode] = useState(replacing ? '' : codeFor(lead.name));
-  const [projectName, setProjectName] = useState(`${lead.name.trim().split(/\s+/).at(-1)} Residence`);
-  const [siteAddress, setSite] = useState(negotiated?.details.site || quote.siteLocation || lead.location || '');
+  // These are initial suggestions from the accepted document, never a live CRM rebase.
+  const acceptedClient = quote.documentContacts?.client ?? lead;
+  const contactsDiffer = !!quote.documentContacts && (['name', 'phone', 'email', 'location'] as const).some(field => acceptedClient[field] !== lead[field]);
+  const contactLine = (contact: Pick<QuoteDetail['lead'], 'name' | 'phone' | 'email' | 'location'>) =>
+    [contact.name, contact.phone, contact.email ?? 'Email not recorded', contact.location ?? 'Location not recorded'].join(' · ');
+  const [client, setClient] = useState<ClientDraft>(clientDraft({ mode: replacing ? 'existing' : 'new', name: acceptedClient.name, phone: acceptedClient.phone, address: negotiated?.details.clientAddress || acceptedClient.location || '' }));
+  const [code, setCode] = useState(replacing ? '' : codeFor(acceptedClient.name));
+  const [projectName, setProjectName] = useState(`${acceptedClient.name.trim().split(/\s+/).at(-1)} Residence`);
+  const [siteAddress, setSite] = useState(negotiated?.details.site || quote.siteLocation || acceptedClient.location || '');
   const [stateCode, setState] = useState('23');
   const [bookingDate, setBookingDate] = useState(todayIst());
   const me = useMe().data;
@@ -145,7 +150,7 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
     <Drawer
       width="lg"
       title="Convert to a booking"
-      description={`${TIER_LABEL[tier.tier]} tier of ${quote.docNo}${quote.version > 1 ? ` v${quote.version}` : ''}, accepted by ${lead.name}.`}
+      description={`${TIER_LABEL[tier.tier]} tier of ${quote.docNo}${quote.version > 1 ? ` v${quote.version}` : ''}, accepted by ${acceptedClient.name}.`}
       onClose={close}
       footer={
         <>
@@ -215,6 +220,14 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
                 <Link to="/quotations/$id/agreement" params={{ id: quote.id }} className="font-medium underline">{needsReview ? 'Review agreement' : 'View agreement'}</Link>
               </Callout>
             )}
+            {contactsDiffer && <Callout title="Approved quotation contacts">
+              <p>Initial suggestions use the saved quotation contacts. Current CRM details differ.</p>
+              <dl className="mt-2 space-y-2 text-sm [overflow-wrap:anywhere]">
+                <div><dt className="font-medium">Quotation v{quote.version}</dt><dd>{contactLine(acceptedClient)}</dd></div>
+                <div><dt className="font-medium">Current CRM</dt><dd>{contactLine(lead)}</dd></div>
+              </dl>
+              <p className="mt-2">Review the booking client and project details before saving.</p>
+            </Callout>}
             <FormSection title="Client" icon={UserRound} description="Becomes a client in Masters; the stage demands are invoiced to them.">
               <ClientFields value={client} onChange={setClient} errors={errors} />
             </FormSection>

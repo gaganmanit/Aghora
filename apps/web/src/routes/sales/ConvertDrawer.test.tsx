@@ -190,3 +190,91 @@ describe('Interrupted quotation conversion', () => {
     expect(posted[1]).toMatchObject({ project: { code: 'NEW-625' } });
   });
 });
+
+const approvedContact = { name: 'Fictional Approved Buyer', phone: '9811111111', email: null, location: 'Approved client location' };
+const currentContact = { name: 'Fictional Current Contact', phone: '9822222222', email: 'current@example.com', location: 'Current CRM location' };
+function contactQuote(patch: Partial<typeof quote> = {}) {
+  return sampleQuotation({ ...quote, lead: { ...quote.lead, ...currentContact }, siteLocation: null,
+    documentContacts: { client: approvedContact, company: { companyName: 'Aghora Buildcon', companyAddress: 'Fictional office', companyGstin: null } }, ...patch });
+}
+function contactHandlers(current = contactQuote(), agreement: object = noNegotiation) {
+  server.use(http.get(`/api/quotations/${quote.id}`, () => HttpResponse.json(current)),
+    http.get(`/api/leads/${quote.leadId}`, () => HttpResponse.json({ ...current.lead, followUps: [], activities: [], quotations: [], bookings: [] })),
+    http.get(`/api/quotations/${quote.id}/agreement`, () => HttpResponse.json(agreement)));
+}
+
+describe('Approved customer suggestions for conversion', () => {
+  it('uses the exact issued contact for acceptance and initial client/project fields while distinguishing current CRM details', async () => {
+    contactHandlers(); const { dialog } = await openConversion(), d = within(dialog);
+    expect(d.getByText(/accepted by Fictional Approved Buyer/)).toBeTruthy();
+    expect(d.getByLabelText(/Name as on the agreement/)).toHaveProperty('value', approvedContact.name);
+    expect(d.getByLabelText('Phone')).toHaveProperty('value', approvedContact.phone);
+    expect(d.getByLabelText('Address')).toHaveProperty('value', approvedContact.location);
+    expect(d.getByLabelText(/Project code/)).toHaveProperty('value', 'TK-BUYER');
+    expect(d.getByLabelText(/Project name/)).toHaveProperty('value', 'Buyer Residence');
+    expect(d.getByLabelText(/Site address/)).toHaveProperty('value', approvedContact.location);
+    expect(d.getByText('Approved quotation contacts')).toBeTruthy();
+    expect(d.getByText(/Fictional Current Contact/)).toBeTruthy();
+    await userEvent.click(d.getByRole('button', { name: 'Create booking' }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ quotationId: quote.id, client: { name: approvedContact.name, phone: approvedContact.phone, address: approvedContact.location },
+      project: { code: 'TK-BUYER', name: 'Buyer Residence', siteAddress: approvedContact.location }, agreementDate: null });
+  });
+
+  it('preserves a captured null location without falling back to a later CRM address', async () => {
+    const current = contactQuote(); current.documentContacts!.client = { ...approvedContact, location: null };
+    contactHandlers(current); const { dialog } = await openConversion(), d = within(dialog);
+    expect(d.getByLabelText('Address')).toHaveProperty('value', '');
+    expect(d.getByLabelText(/Site address/)).toHaveProperty('value', '');
+    expect(d.getByLabelText('Phone')).toHaveProperty('value', approvedContact.phone);
+    expect(d.getByLabelText(/Name as on the agreement/)).toHaveProperty('value', approvedContact.name);
+  });
+
+  it('keeps explicitly negotiated client and site addresses and all quoted payment amounts', async () => {
+    contactHandlers(contactQuote(), negotiation); const { dialog, value } = await openConversion(), d = within(dialog);
+    expect(d.getByLabelText(/Name as on the agreement/)).toHaveProperty('value', approvedContact.name);
+    expect(d.getByLabelText('Address')).toHaveProperty('value', '12 Lake Road');
+    expect(d.getByLabelText(/Site address/)).toHaveProperty('value', 'Negotiated project site');
+    expect(value).toHaveProperty('value', ((base + 1000000) / 100).toFixed(2));
+    await userEvent.click(d.getByRole('button', { name: 'Create booking' }));await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ agreementRevision: 3, agreementValuePaise: base + 1000000, client: { name: approvedContact.name, address: '12 Lake Road' }, project: { siteAddress: 'Negotiated project site' } });
+  });
+
+  it('retains deliberate name, phone, project and site edits through an interrupted submission and explicit booking lookup', async () => {
+    contactHandlers(); const { dialog } = await openConversion(), d = within(dialog);
+    for (const [label, value] of [['Name as on the agreement', 'Fictional reviewed booking name'], ['Phone', '9833333333'], ['Project code', 'REVIEWED-BOOKING'], ['Project name', 'Reviewed residence'], ['Site address', 'Reviewed site']]) {
+      const input = d.getByLabelText(new RegExp(label!));await userEvent.clear(input);await userEvent.type(input, value!);
+    }
+    server.use(http.post(`/api/leads/${quote.leadId}/convert`, async ({ request }) => { posted.push(await request.json() as Record<string, unknown>);return new HttpResponse(null, { status: 503 }); }),
+      http.get(`/api/quotations/${quote.id}`, () => HttpResponse.json(contactQuote({ lead: { ...quote.lead, name: 'Another current CRM contact' } }))));
+    await userEvent.click(d.getByRole('button', { name: 'Create booking' }));await d.findByText('No active booking found');
+    expect(d.getByLabelText(/Name as on the agreement/)).toHaveProperty('value', 'Fictional reviewed booking name');
+    expect(d.getByLabelText('Phone')).toHaveProperty('value', '9833333333');expect(d.getByLabelText(/Project code/)).toHaveProperty('value', 'REVIEWED-BOOKING');
+    expect(d.getByLabelText(/Project name/)).toHaveProperty('value', 'Reviewed residence');expect(d.getByLabelText(/Site address/)).toHaveProperty('value', 'Reviewed site');
+    expect(d.getByText(/accepted by Fictional Approved Buyer/)).toBeTruthy();expect(posted).toHaveLength(1);
+  });
+
+  it('preserves deliberate existing-client selection instead of replacing it with a contact suggestion', async () => {
+    const partyId = '00000000-0000-4000-8000-000000000099';contactHandlers();server.use(http.get('/api/parties', () => HttpResponse.json([{ id: partyId, type: 'client', active: true, name: 'Fictional existing accounting client' }])));
+    const { dialog } = await openConversion(), d = within(dialog);
+    await userEvent.click(d.getByRole('tab', { name: 'Existing client' }));await userEvent.selectOptions(d.getByRole('combobox', { name: 'Client' }), partyId);
+    await userEvent.click(d.getByRole('button', { name: 'Create booking' }));await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ client: { partyId }, project: { code: 'TK-BUYER' }, agreementDate: null });expect(d.getByText(/accepted by Fictional Approved Buyer/)).toBeTruthy();
+  });
+
+  it('keeps rebooking in existing-client mode with an empty project code and approved customer description', async () => {
+    contactHandlers(contactQuote({ booking: { id: '00000000-0000-4000-8000-000000000098', bookingNo: 'FIC-CANCELLED', stage: 'cancelled' } }));
+    const { dialog } = await openConversion(), d = within(dialog);
+    expect(d.getByRole('tab', { name: 'Existing client' }).getAttribute('aria-selected')).toBe('true');
+    expect(d.getByLabelText(/Project code/)).toHaveProperty('value', '');expect(d.getByLabelText(/Project name/)).toHaveProperty('value', 'Buyer Residence');
+    expect(d.getByText('New pre-booking')).toBeTruthy();expect(d.getByText(/accepted by Fictional Approved Buyer/)).toBeTruthy();expect(posted).toHaveLength(0);
+  });
+
+  it('keeps legacy no-snapshot suggestions from the current lead without asserting historic contacts', async () => {
+    contactHandlers(contactQuote({ documentContacts: null })); const { dialog } = await openConversion(), d = within(dialog);
+    expect(d.getByLabelText(/Name as on the agreement/)).toHaveProperty('value', currentContact.name);
+    expect(d.getByLabelText('Phone')).toHaveProperty('value', currentContact.phone);expect(d.getByLabelText('Address')).toHaveProperty('value', currentContact.location);
+    expect(d.getByLabelText(/Site address/)).toHaveProperty('value', currentContact.location);
+    expect(d.getByText(/accepted by Fictional Current Contact/)).toBeTruthy();expect(d.queryByText('Approved quotation contacts')).toBeNull();
+  });
+});

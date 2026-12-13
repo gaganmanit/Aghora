@@ -1,9 +1,9 @@
 import { can, LEAD_SOURCE_LABEL, LEAD_STAGE_LABEL, LEAD_STAGES, OPEN_LEAD_STAGES, TIER_LABEL, type LeadStage } from '@aghora/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { BellRing, Building2, CalendarClock, Columns3, FileText, Handshake, Home, List, Plus, Target, UsersRound } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -34,7 +34,13 @@ const dueTone = (date: string | null, today: string) => (!date ? 'text-slate-400
 
 /** Leads: KPIs, stage tabs or a pipeline board, search, and the new-lead drawer. */
 export function LeadsPage() {
-  const me = useMe().data;
+  const qc = useQueryClient();
+  const session = useMe();
+  const me = session.data;
+  const [openingAccount] = useState(me?.id);
+  const [denied, setDenied] = useState(false);
+  const forbidden = !me?.active || me.role === 'supervisor' || !!(openingAccount && openingAccount !== me.id);
+  const isDenied = (error: unknown) => error instanceof ApiError && ([401, 403].includes(error.status) || error.code === 'LEAD_OPERATOR_CHANGED');
   const navigate = useNavigate();
   const { tab: param } = useSearch({ strict: false }) as { tab?: unknown };
   const linkedTab = STAGE_TABS.find(stage => stage === param);
@@ -47,10 +53,19 @@ export function LeadsPage() {
   const [path, setPath] = useState('');
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
-  const list = useQuery({ queryKey: LEADS_KEY, queryFn: () => api<LeadRow[]>('/api/leads') });
+  const list = useQuery({ queryKey: LEADS_KEY, queryFn: () => api<LeadRow[]>('/api/leads', { cache: 'no-store' }),
+    enabled: !denied && !forbidden, retry: false });
+  const hide = denied || (me && forbidden) || isDenied(list.error) || isDenied(session.error);
+  useEffect(() => {
+    if (hide) {
+      setDenied(true);
+      qc.removeQueries({ queryKey: LEADS_KEY });
+    }
+  }, [hide, qc]);
   const summary = useSalesSummary();
   const today = todayIst();
-  const canCreate = !!me && can(me.role, 'crm.manage');
+  if (hide || !me) return <ErrorBanner error={new ApiError(403, 'LEADS_UNAVAILABLE', 'Lead access changed. Sign in with an authorised office account to open leads.')} />;
+  const canCreate = can(me.role, 'crm.manage');
 
   const filtered = (list.data ?? []).filter((l) => (!path || l.path === path) && matches(q, l.name, l.phone, l.leadNo, l.location, l.channelPartnerName));
   const inTab = (l: LeadRow, t: Tab) => (t === 'all' ? true : t === 'open' ? OPEN_LEAD_STAGES.includes(l.stage) : l.stage === t);
@@ -214,7 +229,9 @@ export function LeadsPage() {
         <Board leads={filtered} loading={list.isPending} />
       )}
 
-      {creating && <LeadForm onClose={() => setCreating(false)} onSaved={(l) => void navigate({ to: '/leads/$id', params: { id: l.id } })} />}
+      {creating && canCreate && <LeadForm existingLeads={list.data} readFailed={list.isError}
+        checkSaved={async () => (await list.refetch()).isSuccess} onDenied={() => setDenied(true)}
+        onClose={() => setCreating(false)} onSaved={(l) => void navigate({ to: '/leads/$id', params: { id: l.id } })} />}
     </div>
   );
 }

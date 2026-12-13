@@ -7,6 +7,8 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { setTokens } from '../../api';
+import { ME_KEY } from '../../auth';
+import { LEADS_KEY } from './types';
 import { makeRouter } from '../../router';
 import { newId, SETTINGS, user } from '../../test-fixtures';
 import { renderApp, testQueryClient } from '../../test-utils';
@@ -49,6 +51,7 @@ function openLeads() {
   const router = makeRouter(qc, history);
   render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
   return {
+    qc,
     go: (search: Record<string, unknown>) => act(async () => { await router.navigate({ to: '.', search: search as never }); }),
     back: () => act(async () => { history.back(); }),
   };
@@ -102,4 +105,26 @@ it('identifies the Smart estimate alongside both quotation counts', async () => 
   const card = await screen.findByRole('link', { name: /Quotes with clients.*Smart estimate/ });
   expect(card.textContent).toContain('₹1.5 L');
   expect(card.textContent).toContain('3 open · 2 awaiting approval');
+});
+
+it('hides the whole contact register after a denied refresh even if the next read fails offline', async () => {
+  const { qc } = openLeads();
+  await screen.findByRole('link', { name: 'House Quoted' });
+  let status = 403;
+  server.use(http.get('/api/leads', () => new HttpResponse(null, { status })));
+  await act(async () => { await qc.invalidateQueries({ queryKey: LEADS_KEY }); });
+  await waitFor(() => expect(screen.queryByText('House Quoted')).toBeNull());
+  expect(qc.getQueryData(LEADS_KEY)).toBeUndefined();
+  status = 503;
+  await act(async () => { await qc.invalidateQueries({ queryKey: LEADS_KEY }); });
+  expect(screen.queryByText('House Quoted')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New lead' })).toBeNull();
+});
+
+it('hides the list immediately on losing office access', async () => {
+  const { qc } = openLeads();
+  await screen.findByRole('link', { name: 'House Quoted' });
+  await act(async () => { qc.setQueryData(ME_KEY, { ...qc.getQueryData<object>(ME_KEY), role: 'supervisor' }); });
+  await waitFor(() => expect(screen.queryByText('House Quoted')).toBeNull());
+  expect(qc.getQueryData(LEADS_KEY)).toBeUndefined();
 });

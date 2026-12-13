@@ -15,8 +15,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
 import { Download, Save } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, type SessionUser } from '../../api';
-import { meQuery, useMe } from '../../auth';
+import { api, ApiError, getTokens, type SessionUser } from '../../api';
+import { ME_KEY, meQuery, useMe } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, Callout, Card, DocPageSkeleton, Field, Input, PageHeader, Select, Tabs, toast } from '../../components/ui';
@@ -235,19 +235,29 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
       window.scrollTo({ top: 0 });
     },
   });
+  const exportMounted = useRef(true), exportEpoch = useRef(0);
+  const actorIdentity = (actor: SessionUser | undefined) => JSON.stringify(actor ? [actor.id, actor.active, actor.role, [...actor.projectIds].sort()] : null);
+  const exportContext = JSON.stringify([actorIdentity(operator), hidden, blocked, agreementIdentity(initial), previous?.revision, changed]);
+  const exportPrevious = useRef(exportContext);
+  if (exportPrevious.current !== exportContext) { exportPrevious.current = exportContext; exportEpoch.current++; }
+  useEffect(() => { exportMounted.current = true; return () => { exportMounted.current = false; exportEpoch.current++; }; }, []);
   const download = useMutation({
     mutationFn: async () => {
-      try {
+      const epoch = exportEpoch.current, token = getTokens()?.accessToken;
+      const openingActor = actorIdentity(qc.getQueryData<SessionUser>(ME_KEY));
+      const changedAccess = () => new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', 'The account or agreement access changed. Check the agreement before downloading.');
+      const guard = () => {
+        if (!exportMounted.current || epoch !== exportEpoch.current || token !== getTokens()?.accessToken || actorIdentity(qc.getQueryData<SessionUser>(ME_KEY)) !== openingActor) throw changedAccess();
         assertCurrent();
-        // Loading a retired or slow module can outlast the original permission or revision.
-        const renderer = await import('./pdf/agreementPdf').catch(() => {
-          throw new ApiError(0, 'PDF_MODULE', 'PDF tools could not load. Reload the agreement and retry.');
-        });
-        assertCurrent();
-        const activeOperator = await api<SessionUser>('/api/me');
-        if (activeOperator.role === 'supervisor') throw officeAccessRemoved;
-        if (activeOperator.id !== operatorId) throw new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', 'The signed-in account changed. Reopen the agreement before continuing.');
-        const latest = await getAgreement(id, previous?.revision);
+      };
+      const confirmOperator = async () => {
+        guard();
+        const active = await api<SessionUser>('/api/me');
+        guard();
+        if (!active.active || active.role === 'supervisor') throw officeAccessRemoved;
+        if (active.id !== operatorId || actorIdentity(active) !== openingActor) throw changedAccess();
+      };
+      const validate = (latest: RecordData) => {
         if (!correctAgreement(latest, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed.');
         if (!latest.draft || latest.revision !== shown.revision || (!previous && latest.basis !== record.basis)) {
           throw new ApiError(409, 'AGREEMENT_CONFLICT', 'The agreement or quotation changed. Reload to review the latest revision.');
@@ -255,18 +265,33 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
         if ((ready && !printable(latest)) || (!previous && latest.signedCopyOnFile)) {
           throw new ApiError(409, 'AGREEMENT_CHANGED', 'The approval or package changed. Reopen the agreement before printing.');
         }
-        const source =
-          previous || !latest.editable
-            ? { ...latest.currentQuote, ...latest.quoteSnapshot, docNo: latest.quoteSnapshot.docNo ?? latest.currentQuote.docNo }
-            : latest.currentQuote;
-        const pdf = await renderer.buildAgreementPdf(source, latest.draft, latest.revision, ready);
+      };
+      try {
+        guard();
+        const renderer = await import('./pdf/agreementPdf').catch(() => {
+          throw new ApiError(0, 'PDF_MODULE', 'PDF tools could not load. Reload the agreement and retry.');
+        });
+        guard(); await confirmOperator();
+        const latest = await getAgreement(id, previous?.revision);
+        guard(); validate(latest);
+        const source = previous || !latest.editable
+          ? { ...latest.currentQuote, ...latest.quoteSnapshot, docNo: latest.quoteSnapshot.docNo ?? latest.currentQuote.docNo }
+          : latest.currentQuote;
+        const pdf = await renderer.buildAgreementPdf(source, latest.draft!, latest.revision, ready);
+        // Rendering may take long enough for withdrawal, execution or an account switch.
+        guard(); await confirmOperator();
+        const final = await getAgreement(id, previous?.revision);
+        guard(); validate(final);
+        if (agreementIdentity(final) !== agreementIdentity(latest)) {
+          throw new ApiError(409, 'AGREEMENT_CHANGED', 'The saved agreement changed during PDF preparation. Check its current revision before downloading.');
+        }
         await pdf.save(renderer.agreementPdfFilename(source, latest.revision), { returnPromise: true });
       } catch (error) {
         if (error instanceof ApiError) throw error;
         throw new ApiError(0, 'AGREEMENT_PDF', 'Could not load or save the agreement PDF. Check your connection and retry.');
       }
     },
-    onError: failed,
+    onError: error => { if (exportMounted.current) failed(error); },
   });
   const check = useMutation({
     mutationFn: onCheck,

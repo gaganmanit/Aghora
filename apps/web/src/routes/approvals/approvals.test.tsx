@@ -55,6 +55,16 @@ beforeEach(() => {
 const card = async (name: RegExp) => within(await screen.findByRole('listitem', { name }));
 
 describe('Approvals inbox', () => {
+  it('requires scope and rate review before approving or rejecting a work order', async () => {
+    const order: InboxItem = { ...bill, id: newId(), docType: 'work_order', narration: 'Ceiling plaster' };
+    server.use(http.get('/api/approvals/inbox', () => HttpResponse.json([order, bill])));
+    renderApp('/approvals');
+    const row = await card(/Work order Ceiling plaster/);
+    expect(row.getByRole('link', { name: 'Review work order' }).getAttribute('href')).toBe('/work-orders/' + order.id);
+    expect(row.queryByRole('button', { name: /approve|reject|verify/i })).toBeNull();
+    expect(await (await card(/Purchase bill Shree Traders/)).findByRole('button', { name: 'Approve' })).toBeTruthy();
+  });
+
   it('routes a submitted repair to its evidence and reviewed version before any decision', async () => {
     const repair: InboxItem = { ...voucher, id: newId(), docType: 'rectification', status: 'submitted',
       amountPaise: 0, narration: 'Landing tile repair' };

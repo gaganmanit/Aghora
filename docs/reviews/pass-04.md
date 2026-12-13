@@ -1,6 +1,6 @@
-# Pass 4 · Verified local build
+# Pass 4 · Verified release branch
 
-[Pass 3](pass-03.md#production-verification) is live. The four Pass 4 checkpoints cover all 13 modules on the release branch. Production approval for Pass 3 covers that version alone. [Workflow research](../research/erp-crm/pass-04.md) and [ten dashboard references](../research/dashboards/pass-04.md) record the sources, examples and proposed tests.
+[Pass 4 is live](#production-verification). The four checkpoints cover all 13 modules. [Pass 3](pass-03.md#production-verification) was the previous production version. [Workflow research](../research/erp-crm/pass-04.md) and [ten dashboard references](../research/dashboards/pass-04.md) record the sources, examples and proposed tests.
 
 ## Quotations and agreements
 
@@ -148,4 +148,12 @@ Review also caught a disabled account retaining its worklist and the module tile
 
 ## Release status
 
-Local verification is complete. Both GitHub jobs on each of the push and pull request runs must succeed on the final release revision. Production still served the approved Pass 3 client with a healthy database at 12:08 IST on 13 December. Pass 4 requires separate authorisation, encrypted database and upload backups, rollback preparation and live checks.
+[cfd2f44](https://github.com/gaganmanit/Aghora/commit/cfd2f4452b3218b5aec5cf59cd89883bba7c82e0) passed the test and docker-images jobs in both the [push](https://github.com/gaganmanit/Aghora/actions/runs/49077739594) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49077744143) runs. The push log confirmed all 2,442 tests. Pass 5 started on this revision. Main remains unmerged. Production served Pass 3 until the owner specifically approved Pass 4. That permission covers cfd2f44 alone.
+
+## Production verification
+
+- On 13 December at 12:30 IST the ERP API and web services switched to cfd2f44. A clean Git archive and the frozen dependency set produced the images. The deployment verified the image IDs, previous checkout and site state. Both previous images were retained for rollback.
+- The database and uploads were backed up separately with encryption. Before rollout the database dump was read through pg_restore and the upload archive was parsed, both in memory. No signing key or backup decryption key was moved to the server.
+- The original database container remained in place. The API, web and database services reported healthy. The database had 38 migrations, two signed-copy controls and eight unique request indexes.
+- The deployed script is `index-CxDoyksW.js`. The public app and both PDF modules matched the checked files for this and the previous release. The worker, application routes, SSO availability and redirect passed. Signed-out Chromium at 1,440 pixels and WebKit at 390 pixels reached the owner login. No credentials were entered or private production records opened.
+- Before and after deployment the previous public client and the exact server-built candidate each generated readable Premium quotation PDFs on a disposable company. All five checks passed on each run, including the pending update with a local note. This verifies the built assets and upgrade path on isolated data, separate from public production health checks.

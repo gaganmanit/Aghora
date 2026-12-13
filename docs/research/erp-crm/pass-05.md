@@ -1,0 +1,33 @@
+# Pass 5 · Document identity and work in progress
+
+Research started on 13 December 2026 against [Pass 4](../../reviews/pass-04.md). The examples establish product behaviour. The proposed checks below follow from Aghora's code and the owner's workflow.
+
+## From an approved quotation to the signing copy
+
+- [Zoho CRM quote conversion](https://help.zoho.com/portal/en/kb/crm/manage-inventory/quotes/articles/create-quotes) maps quote fields to the next document. Its [standard quote fields](https://help.zoho.com/portal/en/kb/crm/manage-inventory/quotes/articles/standard-fields-quotes) include contact addresses. A conversion test must therefore look beyond totals and line items.
+- In [Buildertrend proposal approval](https://buildertrend.com/help-article/how-to-approve-a-proposal/) the client finishes the approval after signing and can retrieve the signed proposal in Approvals. Aghora requires a separate agreement and evidence of both parties' signatures. A proposal alone cannot establish that.
+- Aghora already freezes the quotation print contact on issue. The agreement builder uses the editable CRM entry. Approve for customer A, edit the lead to B, negotiate an extra product and check that the agreement and PDF still identify A. Test null contact fields, legacy records without a snapshot and historical revisions. Do not rewrite signed documents. Change accounts while a PDF is being prepared and ensure it cannot be handed to a different operator.
+
+## Lead contacts, tasks and their owners
+
+- [Dynamics 365 lead creation](https://learn.microsoft.com/en-us/dynamics365/sales/create-edit-lead-sales) supports existing customers and reused contact information. [Dynamics lead detection](https://learn.microsoft.com/en-us/dynamics365/sales/enable-duplicate-lead-detection) can suggest similar entries. [Pipedrive duplicate detection](https://support.pipedrive.com/en/article/how-does-the-merge-duplicates-feature-identify-duplicates-in-pipedrive) combines matching names with contact or organisation details. Two people may share a number, and the same person can commission two houses. An exact phone or email match can help an operator review past enquiries. A match alone must never merge leads or confirm that a previous save succeeded.
+- [HubSpot task completion](https://knowledge.hubspot.com/tasks/complete-tasks) offers rescheduling separately from completion. [Task creation](https://knowledge.hubspot.com/tasks/create-tasks) specifies the owner and offers follow-up reminders. These examples inform the distinction between a completed call and the next task. Aghora's own access rules determine which assignees qualify.
+- Aghora's contact form posts all values even if only the notes changed. Test two open forms, a changed owner or phone, retained unsaved notes and deliberate review. Follow-up completion locks the task first, while recording a loss locks the lead first. Exercise both commit orders, a successor on a closed lead and inactive or site-only assignees. A failure must preserve the original task, outcome and activity history. Keep previously scheduled tasks visible for deliberate resolution.
+
+## Work orders used for contractor instructions
+
+[Procore's subcontract view](https://v2.support.procore.com/product-manuals/commitments-project/tutorials/view-a-subcontract) distinguishes original and revised scope, exposes changes and their authors, and tracks approved and pending amounts. Its [change order editing guide](https://support.procore.com/products/online/user-guide/project-level/change-orders/tutorials/edit-a-change-order) explains why the sequence of approvals matters when revising earlier work. These examples do not establish how either product handles simultaneous browser tabs.
+
+Aghora currently checks work-order status under a lock. A document can return to the same status with different quantities and rates. Test a rejected, edited and reverified order against an old approval dialog. The original comment must not authorise revised work, consume a number or create an issuance event. Test stale full-draft edits, an operator change and printing from a tab opened before cancellation. Clients should review the latest version before deciding again.
+
+## Concurrent updates and installed releases
+
+[PostgreSQL row locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS) distinguish an update that preserves the key from one that prevents a foreign key reference. The initial lead fix reproduced a new cycle when changing an operator's access while a lead was assigned to an owner. Exercise both the foreign key write and two concurrent reductions in active owners. Preserve last-owner protection.
+
+The built entry grew to 2,103.87 kB. The candidate worker rejected it at the 2 MiB threshold. [Vite build options](https://vite.dev/config/build-options.html#build-rolldownoptions) expose [Rolldown code splitting](https://rolldown.rs/in-depth/manual-code-splitting). Group shared React and TanStack dependencies while keeping PDF generation lazy. Test the resulting HTML, JS content type, cache headers, individual file sizes and presence in the worker. Repeat the previous-to-current client upgrade with an unsaved quotation note. Keep the existing worker activation and API exclusions.
+
+## Verified work at order closure
+
+[Procore's subcontract invoice workflow](https://v2.support.procore.com/product-manuals/invoicing-project/tutorials/create-an-invoice-on-behalf-of-an-invoice-contact/) shows how completed work on each schedule line contributes to a period claim. [Autodesk Build payment application fields](https://help.autodesk.com/cloudhelp/ENG/Build-Cost/files/setup-cost/manage-documents-in-cost/variables/Cost_Payment_Application_Variables.html) distinguish previous and current quantities, amounts earned, retention, payments and the remaining contract balance. These are different stages. Neither source defines when Aghora should close an order.
+
+The current [closure check](../../../apps/api/src/contracts/work-orders.ts) permits closure after a measurement has been verified but before it is billed. The [running account bill](../../../apps/api/src/contracts/ra-bills.ts) requires an open order, so that work then has no route to a new bill. A discarded draft or cancelled bill can also release verified work. Propose checking for verified sheets outside any bill while holding the order lock. Preserve the existing priority of pending sheets and open bills. Test a concurrent verification, a cancelled or discarded bill, the fully billed control and unchanged audit history on refusal. Never silently write off a measurement or mark it paid. Reversals made after closure need separate treatment.

@@ -208,6 +208,7 @@ export interface Milestone {
 }
 
 export interface WoDetail extends WoSummary {
+  updatedAt: string;
   contractor: {
     name: string;
     gstin: string | null;

@@ -1,8 +1,9 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { aliasedTable, and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   activityCreateSchema,
+  can,
   followUpCreateSchema,
   followUpDoneSchema,
   fyOf,
@@ -32,6 +33,35 @@ import { bookings, channelPartners, leadActivities, leadFollowUps, leads, quotat
 import { DomainError } from '../errors.js';
 import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from './common.js';
 
+// Previous clients send neither header. New clients pin both values when a form opens.
+const leadRevision = z.string().regex(/^"[^"]+"$/).transform(value => value.slice(1, -1)).pipe(z.string().datetime());
+export const nextLeadRevision = () => sql`greatest(clock_timestamp(), ${leads.updatedAt} + interval '1 millisecond')`;
+
+function checkLeadWrite(req: FastifyRequest, current?: Date) {
+  const operator = req.headers['x-expected-operator-id'];
+  const revision = req.headers['if-match'];
+  if (operator === undefined && revision === undefined) return;
+  const expectedActor = z.string().uuid().parse(operator);
+  if (expectedActor.toLowerCase() !== req.user.id) {
+    throw new DomainError('LEAD_OPERATOR_CHANGED', 409, 'Return to the original account to review this lead.');
+  }
+  if (!current) {
+    z.undefined().parse(revision);
+    return;
+  }
+  if (Date.parse(leadRevision.parse(revision)) !== current.getTime()) {
+    throw new DomainError('LEAD_CHANGED', 409, 'This lead changed. Review the latest details before saving.');
+  }
+}
+
+/** Existing CRM writes take the lead first, then retain current authority before task locks or effects. */
+async function currentCrmActor(tx: Tx, opening: Actor): Promise<Actor> {
+  const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, opening.id)).for('share');
+  if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+  if (!can(current.role, 'crm.manage')) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to change CRM records.');
+  return { id: opening.id, role: current.role };
+}
+
 const idParams = z.object({ id: z.string().uuid() });
 const listQuery = z.object({ stage: z.enum(LEAD_STAGES).optional(), path: z.enum(SALE_PATHS).optional() });
 const followUpQuery = z.object({
@@ -59,7 +89,7 @@ export async function advanceLead(tx: Tx, leadId: string, stage: LeadStage, acto
   const [lead] = await tx.select({ stage: leads.stage }).from(leads).where(eq(leads.id, leadId)).for('update');
   if (!lead || lead.stage === 'won' || lead.stage === 'lost') return;
   if (LEAD_STAGES.indexOf(stage) <= LEAD_STAGES.indexOf(lead.stage)) return;
-  await tx.update(leads).set({ stage, stageChangedAt: new Date(), updatedAt: new Date() }).where(eq(leads.id, leadId));
+  await tx.update(leads).set({ stage, stageChangedAt: new Date(), updatedAt: nextLeadRevision() }).where(eq(leads.id, leadId));
   await logActivity(tx, leadId, 'stage', `${LEAD_STAGE_LABEL[lead.stage]} → ${LEAD_STAGE_LABEL[stage]}: ${why}`, actor.id);
 }
 
@@ -245,6 +275,20 @@ async function addFollowUp(tx: Tx, leadId: string, f: FollowUpCreate, actor: Act
   return row!.id;
 }
 
+/** Follow-up actions share lead -> current user -> task ordering with lead closure. */
+async function lockFollowUp(tx: Tx, id: string, opening: Actor) {
+  const [reference] = await tx.select({ leadId: leadFollowUps.leadId }).from(leadFollowUps).where(eq(leadFollowUps.id, id));
+  if (!reference) throw notFound('Follow-up');
+  const [lead] = await tx.select({ stage: leads.stage }).from(leads).where(eq(leads.id, reference.leadId)).for('update');
+  if (!lead) throw notFound('Lead');
+  const actor = await currentCrmActor(tx, opening);
+  const [followUp] = await tx.select().from(leadFollowUps).where(eq(leadFollowUps.id, id)).for('update');
+  if (!followUp) throw notFound('Follow-up');
+  if (followUp.leadId !== reference.leadId) throw new DomainError('FOLLOW_UP_CHANGED', 409, 'The follow-up changed. Check its current lead before retrying.');
+  if (followUp.status !== 'open') throw new DomainError('FOLLOW_UP_CLOSED', 409, 'This follow-up is already closed');
+  return { lead, followUp, actor };
+}
+
 /** Open follow-ups by due date (overdue = before today, IST) or closed ones, with the lead. */
 export async function listFollowUps(db: DbOrTx, view: z.infer<typeof followUpQuery>['view'], today = todayIst(), leadId?: string) {
   const dueCond: SQL | undefined =
@@ -293,18 +337,21 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/leads/:id', { preHandler: readers }, async (req) => getLead(app.db, idParams.parse(req.params).id));
 
   app.post('/api/leads', { preHandler: writers }, async (req, reply) => {
+    checkLeadWrite(req);
     const body = leadCreateSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
-    return reply.status(201).send(await app.db.transaction((tx) => createLead(tx, body, actor, audit)));
+    return reply.status(201).send(await app.db.transaction(async tx => createLead(tx, body, await currentCrmActor(tx, actor), audit)));
   });
 
   app.patch('/api/leads/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = leadPatchSchema.parse(req.body);
-    const { actor, audit } = actorAndAudit(req);
+    const { actor: opening, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
       const [before] = await tx.select().from(leads).where(eq(leads.id, id)).for('update');
       if (!before) throw notFound('Lead');
+      const actor = await currentCrmActor(tx, opening);
+      checkLeadWrite(req, before.updatedAt);
       const merged = leadCreateSchema.parse({
         ...Object.fromEntries(Object.entries(before).filter(([k]) => k in leadCreateSchema.innerType().shape)),
         ...patch,
@@ -312,7 +359,7 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
       await assertRefs(tx, merged);
       await tx
         .update(leads)
-        .set({ ...merged, email: merged.email ?? null, updatedAt: new Date() })
+        .set({ ...merged, email: merged.email ?? null, updatedAt: nextLeadRevision() })
         .where(eq(leads.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'leads', entityId: id, before, after: merged });
       return getLead(tx, id);
@@ -322,16 +369,18 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/leads/:id/stage', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const { stage, reason } = leadStageSchema.parse(req.body);
-    const { actor, audit } = actorAndAudit(req);
+    const { actor: opening, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
       const [lead] = await tx.select().from(leads).where(eq(leads.id, id)).for('update');
       if (!lead) throw notFound('Lead');
+      const actor = await currentCrmActor(tx, opening);
+      checkLeadWrite(req, lead.updatedAt);
       if (lead.stage === 'won') throw new DomainError('LEAD_WON', 409, 'This lead is won; its booking carries it from here');
       if (stage === 'won') throw new DomainError('WON_NEEDS_BOOKING', 422, 'A lead is won by booking it: convert it or book a unit');
       if (stage === lead.stage) throw new DomainError('SAME_STAGE', 409, `The lead is already ${LEAD_STAGE_LABEL[stage]}`);
       await tx
         .update(leads)
-        .set({ stage, lostReason: stage === 'lost' ? reason! : null, stageChangedAt: new Date(), updatedAt: new Date() })
+        .set({ stage, lostReason: stage === 'lost' ? reason! : null, stageChangedAt: new Date(), updatedAt: nextLeadRevision() })
         .where(eq(leads.id, id));
       if (stage === 'lost') {
         await tx.update(leadFollowUps).set({ status: 'cancelled', doneAt: new Date(), doneBy: actor.id, outcome: 'Lead lost' }).where(and(eq(leadFollowUps.leadId, id), eq(leadFollowUps.status, 'open')));
@@ -346,13 +395,14 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/leads/:id/activities', { preHandler: writers }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
     const body = activityCreateSchema.parse(req.body);
-    const { actor } = actorAndAudit(req);
+    const { actor: opening } = actorAndAudit(req);
     return reply.status(201).send(
       await app.db.transaction(async (tx) => {
         const [lead] = await tx.select({ stage: leads.stage }).from(leads).where(eq(leads.id, id)).for('update');
         if (!lead) throw notFound('Lead');
+        const actor = await currentCrmActor(tx, opening);
         await logActivity(tx, id, body.kind, body.body, actor.id);
-        await tx.update(leads).set({ updatedAt: new Date() }).where(eq(leads.id, id));
+        await tx.update(leads).set({ updatedAt: nextLeadRevision() }).where(eq(leads.id, id));
         // Logging a site visit on a lead still at new / contacted moves it to Site visit.
         if (body.kind === 'site_visit') await advanceLead(tx, id, 'site_visit', actor, 'site visit logged');
         else if (lead.stage === 'new' && (body.kind === 'call' || body.kind === 'whatsapp' || body.kind === 'meeting')) await advanceLead(tx, id, 'contacted', actor, `${body.kind === 'whatsapp' ? 'WhatsApp' : body.kind} logged`);
@@ -364,15 +414,16 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/leads/:id/follow-ups', { preHandler: writers }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
     const body = followUpCreateSchema.parse(req.body);
-    const { actor } = actorAndAudit(req);
+    const { actor: opening } = actorAndAudit(req);
     return reply.status(201).send(
       await app.db.transaction(async (tx) => {
         const [lead] = await tx.select({ stage: leads.stage }).from(leads).where(eq(leads.id, id)).for('update');
         if (!lead) throw notFound('Lead');
+        const actor = await currentCrmActor(tx, opening);
         if (!OPEN_LEAD_STAGES.includes(lead.stage)) throw new DomainError('LEAD_CLOSED', 409, 'Follow-ups are for leads still being worked');
         if (body.assignedTo) await assertRefs(tx, { assignedTo: body.assignedTo });
         await addFollowUp(tx, id, body, actor);
-        await tx.update(leads).set({ updatedAt: new Date() }).where(eq(leads.id, id));
+        await tx.update(leads).set({ updatedAt: nextLeadRevision() }).where(eq(leads.id, id));
         return getLead(tx, id);
       }),
     );
@@ -386,26 +437,26 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/follow-ups/:id/done', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const body = followUpDoneSchema.parse(req.body ?? {});
-    const { actor } = actorAndAudit(req);
+    const { actor: opening } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
-      const [f] = await tx.select().from(leadFollowUps).where(eq(leadFollowUps.id, id)).for('update');
-      if (!f) throw notFound('Follow-up');
-      if (f.status !== 'open') throw new DomainError('FOLLOW_UP_CLOSED', 409, 'This follow-up is already closed');
+      const { lead, followUp: f, actor } = await lockFollowUp(tx, id, opening);
+      if (body.next) {
+        if (!OPEN_LEAD_STAGES.includes(lead.stage)) throw new DomainError('LEAD_CLOSED', 409, 'Follow-ups are for leads still being worked');
+        if (body.next.assignedTo) await assertRefs(tx, { assignedTo: body.next.assignedTo });
+      }
       await tx.update(leadFollowUps).set({ status: 'done', outcome: body.outcome ?? null, doneAt: new Date(), doneBy: actor.id }).where(eq(leadFollowUps.id, id));
       await logActivity(tx, f.leadId, 'follow_up', `Follow-up done: ${f.purpose}${body.outcome ? ` — ${body.outcome}` : ''}`, actor.id, { type: 'follow_up', id });
       if (body.next) await addFollowUp(tx, f.leadId, body.next, actor);
-      await tx.update(leads).set({ updatedAt: new Date() }).where(eq(leads.id, f.leadId));
+      await tx.update(leads).set({ updatedAt: nextLeadRevision() }).where(eq(leads.id, f.leadId));
       return getLead(tx, f.leadId);
     });
   });
 
   app.post('/api/follow-ups/:id/cancel', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const { actor } = actorAndAudit(req);
+    const { actor: opening } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
-      const [f] = await tx.select().from(leadFollowUps).where(eq(leadFollowUps.id, id)).for('update');
-      if (!f) throw notFound('Follow-up');
-      if (f.status !== 'open') throw new DomainError('FOLLOW_UP_CLOSED', 409, 'This follow-up is already closed');
+      const { followUp: f, actor } = await lockFollowUp(tx, id, opening);
       await tx.update(leadFollowUps).set({ status: 'cancelled', doneAt: new Date(), doneBy: actor.id }).where(eq(leadFollowUps.id, id));
       await logActivity(tx, f.leadId, 'follow_up', `Follow-up cancelled: ${f.purpose}`, actor.id, { type: 'follow_up', id });
       return getLead(tx, f.leadId);

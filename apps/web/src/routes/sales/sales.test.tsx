@@ -307,6 +307,7 @@ describe('Quotation form', () => {
 });
 
 describe('Lead form', () => {
+  beforeEach(() => { server.use(http.get('/api/me', () => HttpResponse.json(user('accountant')))); });
   it('requires a name and phone, and a channel partner when the lead came through one', async () => {
     const posted = vi.fn();
     server.use(

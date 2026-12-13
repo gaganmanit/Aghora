@@ -13,7 +13,7 @@ import { PROJECT, SETTINGS, user } from '../../test-fixtures';
 import { testQueryClient } from '../../test-utils';
 import { sampleQuotation } from './pdf/quotationPdf.fixture';
 
-const pdf = vi.hoisted(() => ({ build: vi.fn(() => ({ save: vi.fn() })) }));
+const pdf = vi.hoisted(() => { const save=vi.fn(); return { save, build:vi.fn<(...args: unknown[]) => {save:typeof save} | Promise<{save:typeof save}>>(()=>({save})) }; });
 vi.mock('./pdf/agreementPdf', () => ({ buildAgreementPdf: pdf.build, agreementPdfFilename: () => 'fictional.pdf' }));
 const server = setupServer();
 const quote = sampleQuotation({ acceptedTier: 'premium' });
@@ -28,6 +28,7 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
 afterEach(() => { server.resetHandlers(); vi.restoreAllMocks(); pdf.build.mockClear(); });
 beforeEach(() => {
+  pdf.save.mockReset(); pdf.build.mockReset(); pdf.build.mockImplementation(()=>({save:pdf.save}));
   vi.spyOn(window, 'confirm').mockReturnValue(false);
   localStorage.clear(); setTokens({ accessToken: 't', refreshToken: 'r' }); read = undefined; writes = [];
   state = { editable: true, stale: false, revision: 3, basis: 'original-basis', savedAt: '2026-12-12T10:00:00Z', savedBy: 'Fictional owner', draft: defaultAgreement('premium'), history: [], currentQuote: quote, quoteSnapshot: quote };
@@ -237,3 +238,25 @@ it('blocks PDF export after a transient failure and enables it only after an unc
   await userEvent.click(screen.getByRole('button', { name: 'PDF for signing' }));
   await waitFor(() => expect(pdf.build).toHaveBeenCalledTimes(1));
 });
+
+async function heldAgreementBuild() {
+ let release!:(value:{save:typeof pdf.save})=>void;
+ pdf.build.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+ const view=open();await userEvent.click(await screen.findByRole('button',{name:'PDF for signing'}));await waitFor(()=>expect(pdf.build).toHaveBeenCalledTimes(1));
+ return {...view,release:()=>release({save:pdf.save})};
+}
+it.each(['account','role','inactive','token'] as const)('does not save an in-flight agreement PDF after %s changes during rendering',async change=>{
+ const held=await heldAgreementBuild();
+ await act(async()=>{if(change==='token')setTokens({accessToken:'other-session',refreshToken:'other-refresh'});else qc.setQueryData(ME_KEY,change==='account'?user('manager'):change==='role'?{...owner,role:'supervisor'}:{...owner,active:false});});
+ await act(async()=>held.release());await waitFor(()=>expect(screen.queryByText('Downloading…')).toBeNull());expect(pdf.save).not.toHaveBeenCalled();expect(writes).toHaveLength(0);
+});
+it.each(['withdrawn','superseded','revision','signed','cancelledBooking'] as const)('rechecks server authority before saving a rendered signing PDF after %s',async change=>{
+ const held=await heldAgreementBuild();state=change==='withdrawn'?{...state,currentQuote:{...quote,status:'cancelled'}}:change==='superseded'?{...state,currentQuote:{...quote,superseded:true}}:change==='revision'?{...state,revision:4}:change==='signed'?{...state,signedCopyOnFile:true}:{...state,editable:false,currentQuote:{...quote,booking:{id:quote.id,bookingNo:'FIC-CANCELLED',stage:'cancelled'}}};
+ await act(async()=>held.release());await screen.findByRole('button',{name:'Check agreement'});expect(pdf.save).not.toHaveBeenCalled();expect(writes).toHaveLength(0);
+});
+it('blocks an old agreement response after an account change while the download GET is still waiting',async()=>{
+ open();await screen.findByRole('button',{name:'PDF for signing'});let release!:()=>void,entered!:()=>void;const pending=new Promise<void>(r=>{release=r;}),ready=new Promise<void>(r=>{entered=r;});server.use(http.get('/api'+path,async()=>{entered();await pending;return HttpResponse.json(state);}));
+ await userEvent.click(screen.getByRole('button',{name:'PDF for signing'}));await ready;await act(async()=>qc.setQueryData(ME_KEY,user('manager')));await act(async()=>release());await waitFor(()=>expect(screen.queryByRole('button',{name:'PDF for signing'})).toBeNull());expect(pdf.build).not.toHaveBeenCalled();expect(pdf.save).not.toHaveBeenCalled();
+});
+it('never downloads a rendered agreement after its editor unmounts',async()=>{const held=await heldAgreementBuild();held.unmount();await act(async()=>held.release());expect(pdf.save).not.toHaveBeenCalled();});
+it('saves the exact unchanged signing PDF after successful final checks without writing a new revision',async()=>{open();await userEvent.click(await screen.findByRole('button',{name:'PDF for signing'}));await waitFor(()=>expect(pdf.save).toHaveBeenCalledTimes(1));expect(pdf.build.mock.calls[0]!.slice(1)).toEqual([state.draft,3,true]);expect(writes).toHaveLength(0);});

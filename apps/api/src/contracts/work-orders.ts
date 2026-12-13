@@ -1,8 +1,9 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
+  can,
   CONTRACTOR_ADVANCES_ACCOUNT,
   DOC_STATUSES,
   fyOf,
@@ -23,7 +24,6 @@ import type { Actor } from '../accounting/posting.js';
 import {
   attachmentsOf,
   docNotFound,
-  getDocType,
   historyOf,
   registerDocType,
   todayIst,
@@ -33,7 +33,7 @@ import {
   type WorkflowDoc,
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
-import { assertProjectAccess, requireRole, requirePermission, type AuthUser } from '../auth/guard.js';
+import { assertProjectAccess, projectIdsOf, requireRole, requirePermission, type AuthUser } from '../auth/guard.js';
 import { assertQualityGate, qualityGateForMilestones } from '../quality/gate.js';
 import { assertGstRates } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -52,6 +52,7 @@ import {
 } from '../db/schema/contracts.js';
 import { approvalActions } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
+import { users } from '../db/schema/identity.js';
 import { dailyReports, dprWork } from '../db/schema/site.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, forbidden, loadContractor, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
@@ -67,6 +68,69 @@ const listQuery = z.object({
   projectId: z.string().uuid().optional(),
   open: z.enum(['true']).optional(),
 });
+
+interface WoExpectation {
+  revision?: string;
+  operatorId?: string;
+}
+const revisionHeader = z
+  .string()
+  .max(128)
+  .regex(/^"[^"]+"$/, 'Use a double-quoted work-order revision.')
+  .transform((value) => value.slice(1, -1))
+  .pipe(z.string().datetime({ offset: true }));
+function writeExpectation(headers: FastifyRequest['headers'], creating = false): WoExpectation {
+  const revision = headers['if-match'] === undefined ? undefined : revisionHeader.parse(headers['if-match']);
+  const operatorId =
+    headers['x-expected-operator-id'] === undefined
+      ? undefined
+      : z
+          .string()
+          .uuid()
+          .transform((value) => value.toLowerCase())
+          .parse(headers['x-expected-operator-id']);
+  if (creating && revision !== undefined) throw new DomainError('VALIDATION', 400, 'A new work order has no earlier revision.');
+  if (!creating && (revision === undefined) !== (operatorId === undefined))
+    throw new DomainError('WO_PRECONDITION_REQUIRED', 400, 'Give the work-order revision and original operator together.');
+  return { revision, operatorId };
+}
+function assertOperator(user: AuthUser, expected?: string) {
+  if (expected && expected !== user.id.toLowerCase())
+    throw new DomainError('WO_OPERATOR_CHANGED', 409, 'Return to the account that opened this work order and check it before continuing.');
+}
+/** Re-read authority after the order lock: a queued write cannot retain a revoked role. */
+async function currentWoActor(
+  tx: Tx,
+  user: AuthUser,
+  expected: string | undefined,
+  kind: 'manage' | 'office' | 'approve',
+): Promise<AuthUser> {
+  assertOperator(user, expected);
+  const [current] = await tx
+    .select({ id: users.id, role: users.role, active: users.active })
+    .from(users)
+    .where(eq(users.id, user.id))
+    .for('share');
+  if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+  const allowed =
+    kind === 'manage'
+      ? can(current.role, 'contracts.manage')
+      : kind === 'approve'
+        ? current.role === 'owner' || current.role === 'manager'
+        : current.role !== 'supervisor';
+  if (!allowed) throw forbidden();
+  return { id: current.id, role: current.role, projectIds: await projectIdsOf(tx, current.id) };
+}
+async function lockedWoActor(tx: Tx, id: string, user: AuthUser, expected: WoExpectation, kind: 'manage' | 'office' | 'approve') {
+  assertOperator(user, expected.operatorId);
+  const [locked] = await tx.select({ updatedAt: workOrders.updatedAt }).from(workOrders).where(eq(workOrders.id, id)).for('update');
+  if (!locked) throw docNotFound();
+  const actor = await currentWoActor(tx, user, expected.operatorId, kind);
+  if (expected.revision !== undefined && Date.parse(expected.revision) !== locked.updatedAt.getTime())
+    throw new DomainError('WO_CHANGED', 409, 'This work order changed. Check its current scope, rates and terms before continuing.');
+  return actor;
+}
+const nextWoRevision = () => sql`greatest(clock_timestamp(), ${workOrders.updatedAt} + interval '1 millisecond')`;
 
 interface PreparedWo {
   header: Omit<typeof workOrders.$inferInsert, 'id' | 'createdBy' | 'status'>;
@@ -145,7 +209,7 @@ async function prepareWo(db: DbOrTx, input: WoCreate, keepItems: string[] = []):
 }
 
 async function saveWo(tx: Tx, id: string, p: PreparedWo) {
-  await tx.update(workOrders).set({ ...p.header, updatedAt: new Date() }).where(eq(workOrders.id, id));
+  await tx.update(workOrders).set({ ...p.header, updatedAt: nextWoRevision() }).where(eq(workOrders.id, id));
   await tx.delete(workOrderItems).where(eq(workOrderItems.workOrderId, id));
   await tx.insert(workOrderItems).values(p.items.map((i) => ({ ...i, workOrderId: id })));
   await tx.delete(workOrderMilestones).where(eq(workOrderMilestones.workOrderId, id));
@@ -440,7 +504,7 @@ export async function closeWorkOrder(tx: Tx, id: string, reason: string, actor: 
     .where(and(eq(raBills.workOrderId, id), inArray(raBills.status, ['draft', 'submitted', 'verified'])))
     .limit(1);
   if (ra) throw new DomainError('OPEN_RA_BILL', 409, 'An RA bill on this order is still open');
-  await tx.update(workOrders).set({ workStatus: 'closed', closeReason: reason, closedAt: new Date(), updatedAt: new Date() }).where(eq(workOrders.id, id));
+  await tx.update(workOrders).set({ workStatus: 'closed', closeReason: reason, closedAt: new Date(), updatedAt: nextWoRevision() }).where(eq(workOrders.id, id));
   await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'close', fromStatus: 'posted', toStatus: 'posted', actorId: actor.id, comment: reason });
   await writeAudit(tx, { actor, ...audit, action: 'close', entity: 'work_orders', entityId: id, before: { workStatus: 'open' }, after: { workStatus: 'closed', reason } });
 }
@@ -459,12 +523,14 @@ export async function achieveMilestone(tx: Tx, woId: string, milestoneId: string
     .update(workOrderMilestones)
     .set({ status: 'achieved', achievedOn: input.achievedOn, achievedBy: actor.id, note: input.note ?? null })
     .where(eq(workOrderMilestones.id, milestoneId));
+  await tx.update(workOrders).set({updatedAt:nextWoRevision()}).where(eq(workOrders.id,woId));
   await writeAudit(tx, { actor, ...audit, action: 'milestone_achieved', entity: 'work_orders', entityId: woId, before: { milestone: m }, after: { milestoneId, ...input } });
 }
 
-type WoDoc = WorkflowDoc & { woDate: string; contractorId: string };
+type WoDoc = WorkflowDoc & { woDate: string; contractorId: string; updatedAt:Date };
 
 const docColumns = {
+  updatedAt:workOrders.updatedAt,
   id: workOrders.id,
   status: workOrders.status,
   date: workOrders.woDate,
@@ -476,6 +542,7 @@ const docColumns = {
 
 registerDocType<WoDoc>(DOC_TYPE, {
   table: workOrders as never,
+  nextRevision:nextWoRevision,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(workOrders).where(eq(workOrders.id, id));
     return r ? { ...r, journalEntryId: null } : null;
@@ -561,44 +628,73 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
     return listWorkOrders(app.db, f);
   });
 
-  app.get('/api/work-orders/:id', { preHandler: app.authenticate }, async (req) => {
+  app.get('/api/work-orders/:id', { preHandler: app.authenticate }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
-    const wo = await getWorkOrder(app.db, id);
-    if (req.user.role === 'supervisor') return supervisorView(req.user, wo);
-    return withPeople(app.db, wo);
+    reply.header('cache-control', 'no-store');
+    return app.db.transaction(
+      async (tx) => {
+        const wo = await getWorkOrder(tx, id);
+        if (req.user.role === 'supervisor') return supervisorView(req.user, wo);
+        return withPeople(tx, wo);
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   });
 
   app.get('/api/work-orders/:id/quality-holds', { preHandler: office }, async (req) => {
     const { id } = idParams.parse(req.params);
     const [wo] = await app.db.select({ projectId: workOrders.projectId }).from(workOrders).where(eq(workOrders.id, id));
     if (!wo) throw docNotFound();
-    const stages = await app.db.select({ name: workOrderMilestones.name }).from(workOrderMilestones)
+    const stages = await app.db
+      .select({ name: workOrderMilestones.name })
+      .from(workOrderMilestones)
       .where(eq(workOrderMilestones.workOrderId, id));
-    const gate = await qualityGateForMilestones(app.db, wo.projectId, stages.map((s) => s.name));
-    return { failures: gate.failures.map(({ inspectionId, docNo, milestone, location, inspectionDate }) => ({
-      inspectionId, docNo, milestone: milestone!, location, inspectionDate,
-    })) };
+    const gate = await qualityGateForMilestones(
+      app.db,
+      wo.projectId,
+      stages.map((s) => s.name),
+    );
+    return {
+      failures: gate.failures.map(({ inspectionId, docNo, milestone, location, inspectionDate }) => ({
+        inspectionId,
+        docNo,
+        milestone: milestone!,
+        location,
+        inspectionDate,
+      })),
+    };
   });
 
   app.post('/api/work-orders', { preHandler: writers }, async (req, reply) => {
     const body = woCreateSchema.parse(req.body);
-    const { actor, audit } = actorAndAudit(req);
-    const created = await app.db.transaction((tx) => createWorkOrder(tx, body, actor, audit));
+    const expected = writeExpectation(req.headers, true),
+      { audit } = actorAndAudit(req);
+    assertOperator(req.user, expected.operatorId);
+    const created = await app.db.transaction(async (tx) => {
+      const actor = await currentWoActor(tx, req.user, expected.operatorId, 'manage');
+      return createWorkOrder(tx, body, actor, audit);
+    });
     return reply.status(201).send(await withPeople(app.db, created));
   });
 
   app.patch('/api/work-orders/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = woPatchSchema.parse(req.body);
-    const { actor, audit } = actorAndAudit(req);
-    return withPeople(app.db, await app.db.transaction((tx) => updateWorkOrder(tx, id, patch, actor, audit)));
+    const expected = writeExpectation(req.headers),
+      { audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      const actor = await lockedWoActor(tx, id, req.user, expected, 'manage');
+      return withPeople(tx, await updateWorkOrder(tx, id, patch, actor, audit));
+    });
   });
 
   app.post('/api/work-orders/:id/close', { preHandler: approvers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const { reason } = woCloseSchema.parse(req.body);
-    const { actor, audit } = actorAndAudit(req);
+    const expected = writeExpectation(req.headers),
+      { audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
+      const actor = await lockedWoActor(tx, id, req.user, expected, 'approve');
       await closeWorkOrder(tx, id, reason, actor, audit);
       return withPeople(tx, await getWorkOrder(tx, id));
     });
@@ -607,8 +703,10 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/work-orders/:id/milestones/:milestoneId/achieve', { preHandler: approvers }, async (req) => {
     const { id, milestoneId } = milestoneParams.parse(req.params);
     const body = milestoneAchieveSchema.parse(req.body);
-    const { actor, audit } = actorAndAudit(req);
+    const expected = writeExpectation(req.headers),
+      { audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
+      const actor = await lockedWoActor(tx, id, req.user, expected, 'approve');
       await achieveMilestone(tx, id, milestoneId, body, actor, audit);
       return withPeople(tx, await getWorkOrder(tx, id));
     });
@@ -617,9 +715,10 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/work-orders/:id/:action', { preHandler: office }, async (req) => {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
-    const { actor, audit } = actorAndAudit(req);
-    if (!(await getDocType(DOC_TYPE).load(app.db, id))) throw docNotFound();
+    const expected = writeExpectation(req.headers),
+      { audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
+      const actor = await lockedWoActor(tx, id, req.user, expected, 'office');
       await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
       return withPeople(tx, await getWorkOrder(tx, id));
     });

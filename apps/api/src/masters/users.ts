@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { projectIdsOf, requirePermission } from '../auth/guard.js';
@@ -120,13 +120,17 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const passwordHash = newPassword ? await hashPassword(newPassword) : undefined;
     try {
       return await app.db.transaction(async (tx) => {
-        // Lock the active owners first so two concurrent demotions cannot both pass the check.
+        // Serialize owner reductions in a stable order while permitting foreign-key KEY SHARE checks.
         const activeOwners = await tx
           .select({ id: users.id })
           .from(users)
           .where(and(eq(users.role, 'owner'), eq(users.active, true)))
-          .for('update');
-        const [before] = await tx.select().from(users).where(eq(users.id, id)).for('update');
+          .orderBy(asc(users.id))
+          .for('no key update');
+        if (!activeOwners.some((owner) => owner.id === req.user.id)) {
+          throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to manage users.');
+        }
+        const [before] = await tx.select().from(users).where(eq(users.id, id)).for('no key update');
         if (!before) throw userNotFound();
 
         const losesOwner =

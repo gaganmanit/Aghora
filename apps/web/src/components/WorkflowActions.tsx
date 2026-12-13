@@ -101,6 +101,8 @@ interface WorkflowProps {
   only?: readonly Action[];
   /** Conditional submission on routes that check the displayed document revision. */
   submitRevision?: string;
+  /** All decisions on a version-bound detail view require the reviewed version and operator. */
+  reviewHeaders?: Record<string, string>;
   /** The server's inbox lists this document for the user (the inbox page, whose items carry no creator role). */
   awaitingMe?: boolean;
   /** File input to point at when submit fails for want of an attachment. */
@@ -120,7 +122,7 @@ interface WorkflowProps {
  * and cancel for a reason, discard for a confirmation). `buttons` is null when the user has
  * nothing to do.
  */
-export function useWorkflowActions({ docType, doc, only, submitRevision, awaitingMe, attachmentInputId, attachmentHint, onDone, onError, size = 'md', dialogs, labels }: WorkflowProps): {
+export function useWorkflowActions({ docType, doc, only, submitRevision, reviewHeaders, awaitingMe, attachmentInputId, attachmentHint, onDone, onError, size = 'md', dialogs, labels }: WorkflowProps): {
   buttons: ReactNode;
   feedback: ReactNode;
 } {
@@ -132,7 +134,7 @@ export function useWorkflowActions({ docType, doc, only, submitRevision, awaitin
     mutationFn: ({ action, comment }: { action: Action; comment?: string }) =>
       api(actionUrl(docType, doc.id, action), {
         method: 'POST',
-        headers: action === 'submit' && submitRevision ? { 'if-match': JSON.stringify(submitRevision) } : undefined,
+        headers: reviewHeaders ?? (action === 'submit' && submitRevision ? { 'if-match': JSON.stringify(submitRevision) } : undefined),
         body: comment ? { comment } : {},
       }),
     onError: (error, { action }) => onError?.(error, action),

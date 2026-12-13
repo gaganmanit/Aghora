@@ -17,13 +17,15 @@ const revisionQuery = z.object({ revision: z.coerce.number().int().positive().op
 
 /** The commercial document preserved with each saved negotiation, without internal notes. */
 export function agreementQuoteSnapshot(q: QuotationDetail) {
+  // Issued customer contacts belong to this approved quotation version. CRM stays operational.
+  const client = q.documentContacts?.client ?? q.lead;
   return {
     id: q.id, leadId: q.leadId, docNo: q.docNo, version: q.version,
     quoteDate: q.quoteDate, validUntil: q.validUntil,
     plotAreaSqft: q.plotAreaSqft, plotDimensions: q.plotDimensions, facing: q.facing,
     siteLocation: q.siteLocation, builtUpSqft: q.builtUpSqft, gstBps: q.gstBps,
     discountBps: q.discountBps, terms: q.terms,
-    lead: { id: q.lead.id, name: q.lead.name, phone: q.lead.phone, email: q.lead.email, location: q.lead.location },
+    lead: { id: q.lead.id, name: client.name, phone: client.phone, email: client.email, location: client.location },
     floors: q.floors, tiers: q.tiers, extras: q.extras, stages: q.stages,
   };
 }

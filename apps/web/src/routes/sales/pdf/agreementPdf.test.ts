@@ -16,8 +16,8 @@ function sampleAgreement(): AgreementDraft {
   return draft;
 }
 
-async function readAgreement(draft = sampleAgreement(), forSigning = true) {
-  const pdf = await buildAgreementPdf(sampleQuotation(), draft, 3, forSigning);
+async function readAgreement(draft = sampleAgreement(), forSigning = true, quote = sampleQuotation()) {
+  const pdf = await buildAgreementPdf(quote, draft, 3, forSigning);
   const bytes = new Uint8Array(pdf.output('arraybuffer'));
   const task = getDocument({ data: bytes.slice(), useSystemFonts: false });
   const parsed = await task.promise;
@@ -99,4 +99,10 @@ describe('Negotiated construction agreement PDF', () => {
   it('creates stable portable filenames for a quotation and revision', () => {
     expect(agreementPdfFilename(sampleQuotation(), 3)).toBe('Aghora-Buildcon-Agreement-QT-26-27-00007-v2-r3.pdf');
   });
+});
+
+it('prints the approved customer contact snapshot instead of later CRM contacts, preserving explicit nulls',async()=>{
+ const base=sampleQuotation(),client={name:'Fictional approved agreement buyer',phone:'9811111111',email:null,location:null};
+ const quote=sampleQuotation({lead:{...base.lead,name:'Fictional later CRM person',phone:'9822222222',email:'later@example.com',location:'Later CRM site'},documentContacts:{client,company:{companyName:'Aghora Buildcon',companyAddress:'Fictional office',companyGstin:null}}});
+ const {text}=await readAgreement(sampleAgreement(),true,quote);expect(text).toContain(client.name);expect(text).toContain(client.phone);expect(text).not.toContain('Fictional later CRM person');expect(text).not.toContain('9822222222');expect(text).not.toContain('later@example.com');
 });

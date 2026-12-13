@@ -1,11 +1,16 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
+import { ME_KEY } from '../../auth';
+import { makeRouter } from '../../router';
+import { woKey } from './types';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { renderApp } from '../../test-utils';
+import { renderApp, testQueryClient } from '../../test-utils';
 import { todayIst } from '../../workflow';
 
 const today = todayIst();
@@ -413,6 +418,117 @@ describe('Work order approval', () => {
     ],
   };
 
+  const revision = '2026-12-12T05:33:00.000Z';
+  const url = '/api/work-orders/' + pending.id;
+  const pinned = (req: Request, actor: string, at = pending.updatedAt) => {
+    expect(req.headers.get('if-match')).toBe(JSON.stringify(at));
+    expect(req.headers.get('x-expected-operator-id')).toBe(actor);
+  };
+  const openOrder = () => {
+    const client = testQueryClient();
+    const router = makeRouter(client, createMemoryHistory({ initialEntries: ['/work-orders/' + pending.id] }));
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    return client;
+  };
+
+  it('drops old approval wording when a different verified revision is displayed', async () => {
+    const owner = asUser('owner');
+    let order = pending;
+    const sent: Request[] = [];
+    server.use(
+      http.get(url, () => HttpResponse.json(order)),
+      http.post(url + '/approve', ({ request }) => { sent.push(request); return HttpResponse.json(order); }),
+    );
+    const qc = openOrder();
+    const approve = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Approve and issue' }));
+      return within(await screen.findByRole('dialog', { name: 'Approve with changed rates?' }));
+    };
+    const first = await approve();
+    await userEvent.type(first.getByLabelText('Why are these rates accepted?'), 'First rate');
+    order = { ...pending, title: 'Changed scope', updatedAt: revision, valuePaise: 53910000 };
+    await act(async () => { await qc.invalidateQueries({ queryKey: woKey(pending.id) }); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sent).toHaveLength(0);
+    const second = await approve();
+    const reason = second.getByLabelText('Why are these rates accepted?');
+    expect(reason).toHaveProperty('value', '');
+    await userEvent.type(reason, 'Second rate');
+    await userEvent.click(second.getByRole('button', { name: 'Approve and issue' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    pinned(sent[0]!, owner.id, revision);
+    expect(await sent[0]!.json()).toEqual({ comment: 'Second rate' });
+  });
+
+  it('sends both guards on approval without an override and refreshes on a conflict', async () => {
+    const owner = asUser('owner');
+    const sent: Request[] = [];
+    server.use(
+      http.get(url, () => HttpResponse.json({ ...pending, hasRateOverride: false,
+        ...(sent.length ? { updatedAt: revision, title: 'Revised ceiling scope' } : {}) })),
+      http.post(url + '/approve', ({ request }) => {
+        sent.push(request);
+        return HttpResponse.json({ code: 'WO_CHANGED', message: 'This work order changed.' }, { status: 409 });
+      }),
+    );
+    openOrder();
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve and issue' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    pinned(sent[0]!, owner.id);
+    expect(await screen.findByText('Revised ceiling scope')).toBeTruthy();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('drops an issued order when the supervisor moves sites and checks again on return', async () => {
+    const me = asUser('supervisor');
+    me.projectIds = [plasterWo.projectId];
+    let reads = 0;
+    const site = { ...plasterWo, id: pending.id };
+    server.use(http.get(url, () => {
+      reads++;
+      return HttpResponse.json({ ...site, title: reads === 1 ? 'First site scope' : 'Current site scope' });
+    }));
+    const qc = openOrder();
+    await screen.findByText('First site scope');
+    await act(async () => { qc.setQueryData(ME_KEY, { ...me, projectIds: [newId()] }); });
+    await waitFor(() => expect(screen.queryByText('First site scope')).toBeNull());
+    expect(screen.queryByText('Current site scope')).toBeNull();
+    await act(async () => { qc.setQueryData(ME_KEY, { ...me, projectIds: [plasterWo.projectId] }); });
+    expect(await screen.findByText('Current site scope')).toBeTruthy();
+    expect(reads).toBeGreaterThan(1);
+  });
+
+  it('does not allow an account switch to submit an open approval', async () => {
+    asUser('owner');
+    server.use(http.get(url, () => HttpResponse.json(pending)));
+    const qc = openOrder();
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve and issue' }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Why are these rates accepted?'), 'Original operator');
+    await act(async () => { qc.setQueryData(ME_KEY, user('owner')); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it.each(['close', 'milestone'])('pins the reviewed order on %s', async kind => {
+    const me = asUser('manager');
+    const sent: Request[] = [];
+    const milestone = { id: newId(), lineNo: 1, name: 'Kitchen plaster', status: 'pending', shareBps: null, dueDate: null, achievedOn: null, note: null };
+    const order = { ...pending, status: 'posted', docNo: 'WO/26-27/00007', milestones: [milestone] };
+    server.use(
+      http.get(url, () => HttpResponse.json(order)),
+      http.post(url + (kind === 'close' ? '/close' : '/milestones/' + milestone.id + '/achieve'), ({ request }) => {
+        sent.push(request); return HttpResponse.json(order);
+      }),
+    );
+    openOrder();
+    await userEvent.click(await screen.findByRole('button', { name: kind === 'close' ? 'Close order' : 'Mark done' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    if (kind === 'close') await userEvent.type(dialog.getByLabelText('Reason'), 'Plaster finished');
+    await userEvent.click(dialog.getByRole('button', { name: kind === 'close' ? 'Close order' : 'Mark achieved' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    pinned(sent[0]!, me.id);
+  });
+
   it('identifies work order retention as deductions on bills, since releases are recorded against the project and party', async () => {
     asUser('accountant');
     const posted = { ...pending, status: 'posted', docNo: 'WO/26-27/00009', issuedAt: '2026-12-10T12:00:00Z', retentionHeldPaise: 18000 };
@@ -482,7 +598,7 @@ describe('Work order quality holds', () => {
   });
 
   it('does not request office-only billing holds on a supervisor work order', async () => {
-    asUser('supervisor');
+    asUser('supervisor').projectIds = [order.projectId];
     let reads = 0;
     server.use(http.get(path + '/quality-holds', () => { reads++; return HttpResponse.json(held); }));
     renderApp('/work-orders/' + order.id);

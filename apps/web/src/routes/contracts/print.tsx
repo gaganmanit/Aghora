@@ -22,6 +22,9 @@ export function PrintSheet({
   hint,
   watermark,
   settings: s,
+  onPrint,
+  printing,
+  printDisabled,
   children,
 }: {
   label: string;
@@ -32,6 +35,10 @@ export function PrintSheet({
   hint: string;
   watermark: string | null;
   settings: Settings;
+  /** Optional freshness check for callers that verify their current document before printing. */
+  onPrint?: () => void;
+  printing?: boolean;
+  printDisabled?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -41,7 +48,7 @@ export function PrintSheet({
           <BackLink to={back}>{backLabel}</BackLink>
           <p className="mt-1 text-sm text-slate-500">{hint}</p>
         </div>
-        <Button icon={Printer} onClick={() => window.print()}>
+        <Button icon={Printer} onClick={onPrint ?? (() => window.print())} loading={printing} disabled={printDisabled}>
           Print
         </Button>
       </div>

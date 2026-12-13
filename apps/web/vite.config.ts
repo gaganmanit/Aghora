@@ -37,6 +37,19 @@ export default defineConfig({
       },
     }),
   ],
+  // Keep the app entry below Workbox's 2 MiB limit. Only shared UI dependencies
+  // belong here. PDF generation and fonts must stay lazy for the first screen.
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'framework', test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|@tanstack|use-sync-external-store)[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
     proxy: { '/api': process.env.VITE_API_PROXY ?? 'http://localhost:3000' },
   },

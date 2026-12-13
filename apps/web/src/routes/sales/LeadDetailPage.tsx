@@ -31,9 +31,9 @@ import {
   Flag,
   Receipt,
 } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
-import { useMe } from '../../auth';
+import { useEffect, useState } from 'react';
+import { api, ApiError } from '../../api';
+import { ME_KEY, useMe, type SessionUser } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import {
@@ -64,7 +64,7 @@ import { ConvertDrawer } from './ConvertDrawer';
 import { DoneDialog } from './FollowUpsPage';
 import { LeadForm } from './LeadForm';
 import { BookingStageBadge, LeadStageBadge, QuoteStatusBadge, StageStepper, TierChip, usePeople } from './parts';
-import { bookingBlockReason, compactINR, LEADS_PATH, leadKey, quoteKey, SALES_ROOT, sqft, type FollowUp, type LeadDetail, type QuoteDetail } from './types';
+import { bookingBlockReason, compactINR, LEADS_KEY, LEADS_PATH, leadKey, quoteKey, SALES_ROOT, sqft, type FollowUp, type LeadDetail, type QuoteDetail } from './types';
 
 const ACTIVITY: Record<ActivityKind, { icon: LucideIcon; tone: string; label: string }> = {
   note: { icon: NotebookPen, tone: 'bg-slate-100 text-slate-600 ring-slate-200', label: 'Note' },
@@ -81,18 +81,56 @@ const ACTIVITY: Record<ActivityKind, { icon: LucideIcon; tone: string; label: st
 const LOGGABLE: ActivityKind[] = ['call', 'whatsapp', 'meeting', 'site_visit', 'email', 'note'];
 
 export function LeadDetailPage({ id }: { id: string }) {
-  const q = useQuery({ queryKey: leadKey(id), queryFn: () => api<LeadDetail>(`/api/leads/${id}`) });
-  const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={LEADS_PATH} backLabel="All leads" />;
-  if (!q.data || !me) return <DocPageSkeleton />;
-  return <LeadView key={q.data.id} lead={q.data} />;
+  return <LeadAccess key={id} id={id} />;
 }
 
-function LeadView({ lead }: { lead: LeadDetail }) {
+const deniedLead = (error: unknown): error is ApiError => error instanceof ApiError &&
+  ([401, 403, 404].includes(error.status) || error.code === 'LEAD_OPERATOR_CHANGED');
+
+function LeadAccess({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const session = useMe();
+  const me = session.data;
+  const [operator, setOperator] = useState(me?.id);
+  const [denied, setDenied] = useState<ApiError | null>(null);
+  const switched = me && operator && me.id !== operator;
+  const allowed = !!me && me.active && me.role !== 'supervisor' && !switched && !denied;
+  const q = useQuery({
+    queryKey: leadKey(id), enabled: allowed, retry: false,
+    queryFn: async () => {
+      const row = await api<LeadDetail>(`/api/leads/${id}`, { cache: 'no-store' });
+      if (row.id !== id) throw new ApiError(409, 'WRONG_LEAD', 'The server returned a different lead. Check again.');
+      return row;
+    },
+  });
+  const blocked = denied || (deniedLead(q.error) && q.error) || (deniedLead(session.error) && session.error);
+  useEffect(() => {
+    if (!operator && me) setOperator(me.id);
+    if (blocked || (me && !allowed)) {
+      setDenied(blocked || new ApiError(403, 'LEAD_OPERATOR_CHANGED', 'The account or lead access changed. Open the lead again.'));
+      qc.removeQueries({ queryKey: leadKey(id) });
+      qc.removeQueries({ queryKey: LEADS_KEY });
+    }
+  }, [allowed, blocked, id, me, operator, qc]);
+  if (blocked || (me && !allowed) || (!q.data && q.error)) return <DocLoadError error={blocked || q.error} backTo={LEADS_PATH} backLabel="All leads" />;
+  if (!q.data || !me) return <DocPageSkeleton />;
+  return <LeadView key={q.data.id} lead={q.data} readError={q.error || session.error} onDenied={setDenied}
+    checkSaved={async () => {
+      if (session.error && !(await session.refetch()).isSuccess) return false;
+      return (await q.refetch()).isSuccess;
+    }} />;
+}
+
+function LeadView({ lead, readError, checkSaved, onDenied }: {
+  lead: LeadDetail;
+  readError: unknown;
+  checkSaved: () => Promise<boolean>;
+  onDenied: (error: ApiError) => void;
+}) {
   const me = useMe().data!;
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
-  const [losing, setLosing] = useState(false);
+  const [losing, setLosing] = useState<string | null>(null);
   // Keep the chosen version open while a recovery lookup refreshes the page behind the drawer.
   const [converting, setConverting] = useState<QuoteDetail | null>(null);
   const canEdit = can(me.role, 'crm.manage');
@@ -106,18 +144,24 @@ function LeadView({ lead }: { lead: LeadDetail }) {
   const canConvert = !liveBooking && lead.stage !== 'lost' && canBook && !!current && !bookingBlockReason(current);
 
   const stage = useMutation({
-    mutationFn: (b: { stage: LeadStage; reason?: string }) => api<LeadDetail>(`/api/leads/${lead.id}/stage`, { method: 'POST', body: b }),
+    mutationFn: ({ revision, ...body }: { stage: LeadStage; reason?: string; revision: string }) =>
+      api<LeadDetail>(`/api/leads/${lead.id}/stage`, {
+        method: 'POST', body, headers: { 'if-match': JSON.stringify(revision), 'x-expected-operator-id': me.id },
+      }),
+    onError: error => { if (deniedLead(error)) onDenied(error); },
     onSuccess: async (saved, b) => {
+      const current = qc.getQueryData<SessionUser>(ME_KEY);
+      if (!current?.active || current.id !== me.id || current.role === 'supervisor' || saved.id !== lead.id) return;
       qc.setQueryData(leadKey(lead.id), saved);
-      setLosing(false);
+      setLosing(null);
       toast.success(b.stage === 'lost' ? 'Lead marked lost' : `Moved to ${LEAD_STAGE_LABEL[b.stage]}`);
       await qc.invalidateQueries({ queryKey: SALES_ROOT });
     },
   });
 
   const moves: MenuItem[] = [
-    ...OPEN_LEAD_STAGES.filter((s) => s !== lead.stage).map((s) => ({ label: LEAD_STAGE_LABEL[s], onSelect: () => stage.mutate({ stage: s }) })),
-    ...(lead.stage !== 'lost' ? [{ type: 'separator' as const }, { label: 'Mark lost…', icon: CircleX, danger: true, onSelect: () => setLosing(true) }] : []),
+    ...OPEN_LEAD_STAGES.filter((s) => s !== lead.stage).map((s) => ({ label: LEAD_STAGE_LABEL[s], onSelect: () => stage.mutate({ stage: s, revision: lead.updatedAt }) })),
+    ...(lead.stage !== 'lost' ? [{ type: 'separator' as const }, { label: 'Mark lost…', icon: CircleX, danger: true, onSelect: () => { stage.reset(); setLosing(lead.updatedAt); } }] : []),
   ];
 
   const primary =
@@ -167,7 +211,7 @@ function LeadView({ lead }: { lead: LeadDetail }) {
                 Edit
               </Button>
             )}
-            {canEdit && lead.stage !== 'won' && (
+            {canEdit && !readError && !stage.isPending && !stage.isError && lead.stage !== 'won' && (
               <DropdownMenu
                 label="Move lead"
                 items={moves}
@@ -185,6 +229,10 @@ function LeadView({ lead }: { lead: LeadDetail }) {
         }
       />
       <ErrorBanner error={stage.error} />
+      {(!!readError || stage.isError) && <Callout title="Check the current lead before continuing" tone="warning"
+        action={<Button variant="secondary" onClick={async () => { if (await checkSaved()) stage.reset(); }}>Refresh details</Button>}>
+        No changes will be submitted.
+      </Callout>}
 
       <Card className="mb-5" bodyClassName="px-4 py-3.5 md:px-5">
         {lead.stage === 'lost' ? (
@@ -311,14 +359,15 @@ function LeadView({ lead }: { lead: LeadDetail }) {
         </div>
       </div>
 
-      {editing && <LeadForm lead={lead} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
+      {editing && <LeadForm lead={lead} readFailed={!!readError} checkSaved={checkSaved} onDenied={onDenied} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
       {converting && <ConvertDrawer lead={lead} quote={converting} onClose={() => setConverting(null)} />}
-      {losing && <LostDialog pending={stage.isPending} error={stage.error} onClose={() => setLosing(false)} onConfirm={(reason) => stage.mutate({ stage: 'lost', reason })} />}
+      {losing && <LostDialog pending={stage.isPending} error={stage.error} blocked={!!readError || stage.isError || lead.updatedAt !== losing}
+        onClose={() => setLosing(null)} onConfirm={reason => stage.mutate({ stage: 'lost', reason, revision: losing })} />}
     </div>
   );
 }
 
-function LostDialog({ onClose, onConfirm, pending, error }: { onClose: () => void; onConfirm: (reason: string) => void; pending: boolean; error: unknown }) {
+function LostDialog({ onClose, onConfirm, pending, error, blocked }: { blocked: boolean; onClose: () => void; onConfirm: (reason: string) => void; pending: boolean; error: unknown }) {
   const [reason, setReason] = useState('');
   const reasons = ['Budget too low', 'Went with another builder', 'Plan postponed', 'Not reachable', 'Loan not sanctioned'];
   return (
@@ -332,7 +381,7 @@ function LostDialog({ onClose, onConfirm, pending, error }: { onClose: () => voi
           <Button variant="secondary" onClick={onClose}>
             Keep open
           </Button>
-          <Button variant="danger" loading={pending} disabled={!reason.trim()} onClick={() => onConfirm(reason.trim())}>
+          <Button variant="danger" loading={pending} disabled={blocked || !reason.trim()} onClick={() => onConfirm(reason.trim())}>
             Mark lost
           </Button>
         </>
@@ -340,6 +389,7 @@ function LostDialog({ onClose, onConfirm, pending, error }: { onClose: () => voi
     >
       <div className="space-y-3">
         <ErrorBanner error={error} />
+        {blocked && <Callout tone="warning" title="Review the lead again">Close this dialog and check the latest details before marking the lead lost.</Callout>}
         <div className="flex flex-wrap gap-1.5">
           {reasons.map((r) => (
             <button key={r} type="button" onClick={() => setReason(r)} className={cn('rounded-full border px-2.5 py-1 text-label transition-colors', reason === r ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}>

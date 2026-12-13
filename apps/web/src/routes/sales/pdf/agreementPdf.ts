@@ -31,6 +31,7 @@ const filled = (value: string) => value.trim() || BLANK;
 
 /** A printable copy of one saved negotiation revision. No signatures are created by this export. */
 export async function buildAgreementPdf(quote: QuoteDetail, draft: AgreementDraft, revision: number, forSigning: boolean): Promise<jsPDF> {
+  const client = quote.documentContacts?.client ?? quote.lead;
   const tier = quote.tiers.find(t => t.tier === draft.tier);
   if (!tier) throw new ApiError(422, 'AGREEMENT_TIER', 'The selected package is missing from this quotation. Refresh the agreement and try again.');
   if (forSigning && (quote.status !== 'posted' || quote.outcome !== 'accepted' || quote.acceptedTier !== draft.tier || quote.superseded)) {
@@ -45,8 +46,8 @@ export async function buildAgreementPdf(quote: QuoteDetail, draft: AgreementDraf
   pdf.addFont('NotoSans-Bold.ttf', 'NotoSans', 'bold');
   pdf.setFont('NotoSans', 'normal');
   const printed = [
-    quote.docNo, quote.lead.name, quote.lead.phone, quote.lead.email,
-    quote.siteLocation ?? quote.lead.location, ...Object.values(draft.details),
+    quote.docNo, client.name, client.phone, client.email,
+    quote.siteLocation ?? client.location, ...Object.values(draft.details),
     ...draft.segments.flatMap(s => [s.title, s.text]),
     ...draft.items.flatMap(i => [i.description, i.unit]),
     ...tier.specs.flatMap(s => [s.label, s.value]),
@@ -63,7 +64,7 @@ export async function buildAgreementPdf(quote: QuoteDetail, draft: AgreementDraf
   }
   pdf.setProperties({
     title: `Home Construction Agreement - ${quote.docNo ?? 'Draft quotation'} - Revision ${revision}`,
-    subject: `Prepared for ${quote.lead.name}`,
+    subject: `Prepared for ${client.name}`,
     author: 'Aghora Buildcon', creator: 'Aghora Buildcon',
   });
   let y = TOP;
@@ -115,9 +116,9 @@ export async function buildAgreementPdf(quote: QuoteDetail, draft: AgreementDraf
   table({
     body: [
       ['Agreement', filled(draft.details.number)],
-      ['Client', `${quote.lead.name}\n${filled(draft.details.clientAddress)}\n${[quote.lead.phone, quote.lead.email].filter(Boolean).join(' | ')}`],
+      ['Client', `${client.name}\n${filled(draft.details.clientAddress)}\n${[client.phone, client.email].filter(Boolean).join(' | ')}`],
       ['Contractor', `Aghora Buildcon, a partnership firm\nAuthorised partner - ${filled(draft.details.partner)}\n${filled(draft.details.office)}\n${filled(draft.details.contact)}${draft.details.gstin ? `\nGSTIN ${draft.details.gstin}` : ''}`],
-      ['Site and plot', filled(draft.details.site || quote.siteLocation || quote.lead.location || '')],
+      ['Site and plot', filled(draft.details.site || quote.siteLocation || client.location || '')],
       ['Quotation', `${quote.docNo ?? 'Draft quotation'} | Version ${quote.version} | ${date(quote.quoteDate)}`],
       ['Selected package', TIER_LABEL[draft.tier]],
       ['Built-up area', `${sqft(quote.builtUpSqft)}\n${quote.floors.map(f => `${f.name} - ${sqft(f.areaSqft)}`).join('\n')}`],
@@ -209,7 +210,7 @@ export async function buildAgreementPdf(quote: QuoteDetail, draft: AgreementDraf
   y += 19;
   pdf.setDrawColor(RULE).setLineWidth(0.3).line(LEFT, y, 96, y).line(112, y, RIGHT, y);
   y += 6;
-  const signatureNames = [quote.lead.name, filled(draft.details.partner)];
+  const signatureNames = [client.name, filled(draft.details.partner)];
   let nameHeight = 0;
   for (const [index, name] of signatureNames.entries()) {
     pdf.setFont('NotoSans', 'normal').setFontSize(8);
