@@ -1,16 +1,20 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
   DOC_STATUSES,
   attendanceMarkSchema,
   attendanceRangeSchema,
+  can,
   dateSchema,
   wageSheetCreateSchema,
 } from '@aghora/shared';
 import { assertCanRead, docNotFound, getDocType, transition, withPeople } from '../approvals/workflow.js';
 import { auditContext } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
+import { users } from '../db/schema/identity.js';
+import { DomainError } from '../errors.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
 import { createWageSheet, getWageSheet, labourBalance, listWageSheets } from './wages.js';
 
@@ -76,7 +80,14 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/wage-sheets', { preHandler: [app.authenticate, requirePermission('wages.create')] }, async (req, reply) => {
     const body = wageSheetCreateSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
-    const created = await app.db.transaction((tx) => createWageSheet(tx, body, actor, audit));
+    const created = await app.db.transaction(async (tx) => {
+      // Match attendance marking's user-first order. An authority change that wins
+      // this lock must take effect before any attendance is reserved for payroll.
+      const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, actor.id)).for('share');
+      if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+      if (!can(current.role, 'wages.create')) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to create wage sheets');
+      return createWageSheet(tx, body, { id: actor.id, role: current.role }, audit);
+    });
     return reply.status(201).send(await withPeople(app.db, created));
   });
 

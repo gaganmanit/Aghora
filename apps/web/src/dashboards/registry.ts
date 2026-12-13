@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import { ClassicDashboard } from '../routes/dashboard';
 import { Pass01Dashboard } from './Pass01Dashboard';
 import { SalesFollowUp } from './SalesFollowUp';
+import { SupplierReview } from './SupplierReview';
 import { SiteQuality } from './SiteQuality';
 import { ProjectPerformance } from './ProjectPerformance';
 
@@ -70,6 +71,14 @@ export const DESIGNS: readonly DashboardDesign[] = [
     sources: 'docs/research/dashboards/pass-04.md',
     thumbnail: '/dashboard-designs/site-quality-handover.svg',
     component: SiteQuality,
+  },
+  {
+    id: 'supplier-review', name: 'Supplier review', pass: 5,
+    description: 'Review estimated supplier balances by project and due date. Available to staff with report access.',
+    highlights: ['Overdue, due today and upcoming bills', 'Supplier and project filters', 'Open amounts linked to original purchase bills'],
+    sources: 'docs/research/dashboards/pass-05.md',
+    thumbnail: '/dashboard-designs/supplier-review.svg',
+    component: SupplierReview,
   },
 ];
 

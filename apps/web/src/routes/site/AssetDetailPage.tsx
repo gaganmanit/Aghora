@@ -22,14 +22,15 @@ import {
   UserRoundCog,
   Wrench,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
-import { api, ApiError } from '../../api';
-import { useMe } from '../../auth';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError, getTokens, type SessionUser } from '../../api';
+import { ME_KEY, useMe } from '../../auth';
 import { AttachmentList, FileCapture, uploadAttachment } from '../../components/Attachments';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Badge, Button, Callout, Card, cn, DetailList, Dialog, DocPageSkeleton, DropdownMenu, Field, formatDate, Input, PageHeader, Select, StatusBadge, Textarea, toast } from '../../components/ui';
 import { formatIstDateTime, todayIst } from '../../workflow';
+import { useAssetActionReview, type AssetActionPrivacy } from './AssetActionReview';
 import { assetDateError } from './assetDates';
 import { ContractorSelect, PersonSelect, PhotoPicker, QtyStepper } from './parts';
 import { ASSETS_PATH, docKey, listKey, type AssetDetail, type AssetEvent, type AssetVerification, type WriteoffDetail } from './types';
@@ -41,24 +42,64 @@ function retainReadError(qc: QueryClient, id: string, error: unknown) {
 }
 
 export function AssetDetailPage({ id }: { id: string }) {
-  const q = useQuery({ queryKey: key(id), queryFn: () => api<AssetDetail>(`/api/assets/${id}`) });
+  const q = useQuery({ queryKey: key(id), queryFn: () => api<AssetDetail>(`/api/assets/${id}`), refetchOnWindowFocus: 'always' });
   const me = useMe().data;
-  if (q.error && (!q.data || deniedRead(q.error))) return <DocLoadError error={q.error} backTo={ASSETS_PATH} backLabel="Site assets" />;
+  if (q.error && !q.data) return <DocLoadError error={q.error} backTo={ASSETS_PATH} backLabel="Site assets" />;
   if (!q.data || !me) return <DocPageSkeleton />;
   return <>
     {q.error && <Callout tone="warning" title="Could not refresh this asset" className="mb-5"
       action={<Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>Check asset again</Button>}>
       Your open observation and saved check-ins are kept.
     </Callout>}
-    <AssetView a={q.data} />
+    <AssetView a={q.data} readError={q.error} />
   </>;
 }
 
 type DialogKind = 'checkin' | 'transfer' | 'custody' | 'condition' | 'writeoff';
 
-function AssetView({ a }: { a: AssetDetail }) {
+function AssetView({ a, readError }: { a: AssetDetail; readError: unknown }) {
   const me = useMe().data!;
+  const qc = useQueryClient();
+  const accessBusy = useRef(false);
+  const [accessError, setAccessError] = useState<unknown>(null);
   const [open, setOpen] = useState<DialogKind | null>(null);
+  const [openingActor]=useState(me);
+  const [privateAction,setPrivateAction]=useState(false);
+  const actorChanged=me.id!==openingActor.id||me.role!==openingActor.role||!me.active;
+  const hidden=privateAction||actorChanged||deniedRead(readError);
+  useEffect(()=>{if(actorChanged||deniedRead(readError))setPrivateAction(true);},[actorChanged,readError]);
+  const recoverAccess = useMutation({
+    mutationFn: async () => {
+      const token = getTokens()?.accessToken;
+      const generation = qc.getQueryState(ME_KEY)?.dataUpdateCount;
+      const assertCurrent = () => {
+        if (getTokens()?.accessToken !== token || qc.getQueryState(ME_KEY)?.dataUpdateCount !== generation) {
+          throw new ApiError(409, 'ASSET_OPERATOR_CHANGED', 'The account check changed. Check asset access again.');
+        }
+      };
+      const current = await api<SessionUser>('/api/me');
+      assertCurrent();
+      if (!current.active || current.id !== openingActor.id || current.role !== openingActor.role) {
+        throw new ApiError(409, 'ASSET_OPERATOR_CHANGED', 'Return to the original authorised account and check asset access.');
+      }
+      const asset = await api<AssetDetail>(`/api/assets/${a.id}`);
+      assertCurrent();
+      if (asset.id !== a.id) throw new ApiError(403, 'FORBIDDEN', 'The current asset could not be confirmed.');
+      return { current, asset, assertCurrent };
+    },
+    onSuccess: ({ current, asset, assertCurrent }) => {
+      try { assertCurrent(); } catch (error) { setAccessError(error); setPrivateAction(true); return; }
+      // Publishing follows both fresh reads. Background asset refetches never clear this latch.
+      qc.setQueryData(ME_KEY, current);
+      qc.setQueryData(key(asset.id), asset);
+      if (open === 'checkin' || open === 'writeoff') setOpen(null);
+      setPrivateAction(false);
+      setAccessError(null);
+    },
+    onError: error => { setPrivateAction(true); setAccessError(error); },
+    onSettled: () => { accessBusy.current = false; },
+  });
+  const privacy:AssetActionPrivacy={hidden,onConceal:()=>setPrivateAction(true),onReviewed:()=>setPrivateAction(false)};
   const live = a.condition !== 'written_off';
   const onSite = me.role !== 'supervisor' || me.projectIds.includes(a.projectId);
   const manage = can(me.role, 'assets.manage');
@@ -77,6 +118,13 @@ function AssetView({ a }: { a: AssetDetail }) {
 
   return (
     <div>
+      {hidden?<>
+        <DocLoadError error={readError??new ApiError(403,'FORBIDDEN','Asset access needs checking')} backTo={ASSETS_PATH} backLabel="Site assets"/>
+        {open !== 'transfer' && open !== 'custody' && open !== 'condition' && <div className="mt-4 space-y-3">
+          <Button loading={recoverAccess.isPending} onClick={() => { if (accessBusy.current) return; accessBusy.current = true; setAccessError(null); recoverAccess.mutate(); }}>Check asset access</Button>
+          <ErrorBanner error={accessError}/>
+        </div>}
+      </>:<>
       <PageHeader
         eyebrow={<BackLink to={ASSETS_PATH}>Site assets</BackLink>}
         title={
@@ -206,11 +254,12 @@ function AssetView({ a }: { a: AssetDetail }) {
         <EventTimeline events={a.events} />
       </div>
 
-      {open === 'checkin' && <CheckInDialog a={a} onClose={() => setOpen(null)} />}
-      {open === 'transfer' && <MoveDialog a={a} onClose={() => setOpen(null)} />}
-      {open === 'custody' && <CustodyDialog a={a} onClose={() => setOpen(null)} />}
-      {open === 'condition' && <ConditionDialog a={a} onClose={() => setOpen(null)} />}
-      {open === 'writeoff' && <WriteoffDialog a={a} onClose={() => setOpen(null)} />}
+      </>}
+      {!hidden && open === 'checkin' && <CheckInDialog a={a} onClose={() => setOpen(null)} />}
+      {open === 'transfer' && <MoveDialog a={a} privacy={privacy} onClose={() => setOpen(null)} />}
+      {open === 'custody' && <CustodyDialog a={a} privacy={privacy} onClose={() => setOpen(null)} />}
+      {open === 'condition' && <ConditionDialog a={a} privacy={privacy} onClose={() => setOpen(null)} />}
+      {!hidden && open === 'writeoff' && <WriteoffDialog a={a} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -594,17 +643,21 @@ interface Site {
   name: string;
 }
 
-function MoveDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
+function MoveDialog({ a, onClose, privacy }: { a: AssetDetail; onClose: () => void; privacy: AssetActionPrivacy }) {
   const refresh = useRefresh(a);
+  const guard=useAssetActionReview(a,'transfer',privacy);
+  const base=guard.opened;
   const sites = useQuery({ queryKey: ['site', 'sites'], queryFn: () => api<Site[]>('/api/site/sites') });
   const [toProjectId, setTo] = useState('');
   const [date, setDate] = useState(todayIst());
-  const minDate = assetDateMinimum(a.acquiredOn, a.events, 'transfer');
+  const minDate = assetDateMinimum(base.acquiredOn, base.events, 'transfer');
   const dateError = assetDateError(date, minDate);
   const [note, setNote] = useState('');
   const c = useCustodian(a);
   const save = useMutation({
-    mutationFn: () => api(`/api/assets/${a.id}/transfer`, { method: 'POST', body: { toProjectId, date, note: note.trim() || null, ...c.body } }),
+    mutationFn: async () => api(`/api/assets/${a.id}/transfer`, { method: 'POST', headers:await guard.before(), body: { toProjectId, date, note: note.trim() || null, ...c.body } }),
+    onError:guard.failed,
+    onSettled:()=>{guard.busy.current=false;},
     onSuccess: async () => {
       await refresh();
       toast.success(`${a.tag} moved`);
@@ -612,13 +665,15 @@ function MoveDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
     },
   });
   return (
-    <ActionDialog title={`Move ${a.tag} to another site`} icon={ArrowLeftRight} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!dateError && !!toProjectId && c.ready} confirm="Move">
+    <ActionDialog title={`Move ${a.tag} to another site`} icon={ArrowLeftRight} onClose={onClose} onSave={() => {if(guard.busy.current||guard.blocked)return;guard.busy.current=true;save.mutate();}} pending={save.isPending||guard.checking} error={null} ready={!guard.blocked && !dateError && !!toProjectId && toProjectId!==base.projectId && c.ready} confirm="Move">
+      {guard.feedback}
+      {!guard.hidden && <fieldset disabled={save.isPending||guard.checking} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="To site">
           <Select value={toProjectId} onChange={(e) => setTo(e.target.value)}>
             <option value="">Choose the site</option>
             {(sites.data ?? [])
-              .filter((p) => p.id !== a.projectId)
+              .filter((p) => p.id !== base.projectId)
               .map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.code} · {p.name}
@@ -634,19 +689,24 @@ function MoveDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
       <Field label="Note (optional)">
         <Textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
+      </fieldset>}
     </ActionDialog>
   );
 }
 
-function CustodyDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
+function CustodyDialog({ a, onClose, privacy }: { a: AssetDetail; onClose: () => void; privacy: AssetActionPrivacy }) {
   const refresh = useRefresh(a);
+  const guard=useAssetActionReview(a,'custody',privacy);
+  const base=guard.opened;
   const [date, setDate] = useState(todayIst());
-  const minDate = assetDateMinimum(a.acquiredOn, a.events, 'custody');
+  const minDate = assetDateMinimum(base.acquiredOn, base.events, 'custody');
   const dateError = assetDateError(date, minDate);
   const [note, setNote] = useState('');
   const c = useCustodian(a);
   const save = useMutation({
-    mutationFn: () => api(`/api/assets/${a.id}/custody`, { method: 'POST', body: { date, note: note.trim() || null, ...c.body } }),
+    mutationFn: async () => api(`/api/assets/${a.id}/custody`, { method: 'POST', headers:await guard.before(), body: { date, note: note.trim() || null, ...c.body } }),
+    onError:guard.failed,
+    onSettled:()=>{guard.busy.current=false;},
     onSuccess: async () => {
       await refresh();
       toast.success('Holder changed');
@@ -654,27 +714,34 @@ function CustodyDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
     },
   });
   return (
-    <ActionDialog title={`Hand ${a.tag} to someone else`} icon={UserRoundCog} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!dateError && c.ready} confirm="Save">
-      <CustodianFields projectId={a.projectId} {...c} />
+    <ActionDialog title={`Hand ${a.tag} to someone else`} icon={UserRoundCog} onClose={onClose} onSave={() => {if(guard.busy.current||guard.blocked)return;guard.busy.current=true;save.mutate();}} pending={save.isPending||guard.checking} error={null} ready={!guard.blocked && !dateError && c.ready && !(c.body.custodianType===base.custodianType && c.body.custodianUserId===base.custodianUserId && c.body.custodianContractorId===base.custodianContractorId)} confirm="Save">
+      {guard.feedback}
+      {!guard.hidden && <fieldset disabled={save.isPending||guard.checking} className="space-y-4">
+      <CustodianFields projectId={base.projectId} {...c} />
       <Field label="Date" error={dateError}>
         <Input type="date" aria-invalid={!!dateError} min={minDate} value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
       </Field>
       <Field label="Note (optional)">
         <Textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
+      </fieldset>}
     </ActionDialog>
   );
 }
 
-function ConditionDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) {
+function ConditionDialog({ a, onClose, privacy }: { a: AssetDetail; onClose: () => void; privacy: AssetActionPrivacy }) {
   const refresh = useRefresh(a);
+  const guard=useAssetActionReview(a,'condition',privacy);
+  const base=guard.opened;
   const [condition, setCondition] = useState<'active' | 'under_repair' | 'damaged'>(a.condition === 'active' ? 'under_repair' : 'active');
   const [date, setDate] = useState(todayIst());
-  const minDate = assetDateMinimum(a.acquiredOn, a.events, 'condition');
+  const minDate = assetDateMinimum(base.acquiredOn, base.events, 'condition');
   const dateError = assetDateError(date, minDate);
   const [note, setNote] = useState('');
   const save = useMutation({
-    mutationFn: () => api(`/api/assets/${a.id}/condition`, { method: 'POST', body: { condition, date, note: note.trim() } }),
+    mutationFn: async () => api(`/api/assets/${a.id}/condition`, { method: 'POST', headers:await guard.before(), body: { condition, date, note: note.trim() } }),
+    onError:guard.failed,
+    onSettled:()=>{guard.busy.current=false;},
     onSuccess: async () => {
       await refresh();
       toast.success('Condition updated');
@@ -682,7 +749,9 @@ function ConditionDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }
     },
   });
   return (
-    <ActionDialog title={`Condition of ${a.tag}`} icon={Settings2} onClose={onClose} onSave={() => save.mutate()} pending={save.isPending} error={save.error} ready={!dateError && !!note.trim() && condition !== a.condition} confirm="Save">
+    <ActionDialog title={`Condition of ${a.tag}`} icon={Settings2} onClose={onClose} onSave={() => {if(guard.busy.current||guard.blocked)return;guard.busy.current=true;save.mutate();}} pending={save.isPending||guard.checking} error={null} ready={!guard.blocked && !dateError && !!note.trim() && condition !== base.condition} confirm="Save">
+      {guard.feedback}
+      {!guard.hidden && <fieldset disabled={save.isPending||guard.checking} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Now">
           <Select value={condition} onChange={(e) => setCondition(e.target.value as typeof condition)}>
@@ -698,6 +767,7 @@ function ConditionDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }
       <Field label="What happened">
         <Textarea rows={2} maxLength={300} value={note} placeholder="e.g. Motor burnt; sent to Sharma Electricals" onChange={(e) => setNote(e.target.value)} />
       </Field>
+      </fieldset>}
     </ActionDialog>
   );
 }

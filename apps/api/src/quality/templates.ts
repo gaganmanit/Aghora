@@ -11,7 +11,8 @@ import { idParams } from '../inventory/common.js';
 const notFound = () => new DomainError('NOT_FOUND', 404, 'Checklist not found');
 
 export async function getTemplate(db: DbOrTx, id: string) {
-  const [t] = await db.select().from(qaTemplates).where(eq(qaTemplates.id, id));
+  // Callers keep this shared lock through the checks read; replacements take UPDATE first.
+  const [t] = await db.select().from(qaTemplates).where(eq(qaTemplates.id, id)).for('share');
   if (!t) throw notFound();
   const items = await db
     .select({ lineNo: qaTemplateItems.lineNo, text: qaTemplateItems.text, critical: qaTemplateItems.critical, hint: qaTemplateItems.hint })
@@ -49,7 +50,7 @@ export async function qaTemplateRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/qa-templates/:id', { preHandler: app.authenticate }, async (req) => {
     const { id } = idParams.parse(req.params);
-    return getTemplate(app.db, id);
+    return app.db.transaction(tx => getTemplate(tx, id));
   });
 
   app.post('/api/qa-templates', { preHandler: managers }, async (req, reply) => {
@@ -61,7 +62,7 @@ export async function qaTemplateRoutes(app: FastifyInstance): Promise<void> {
         await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'qa_templates', entityId: t!.id, after: body });
         return t!.id;
       });
-      return reply.status(201).send(await getTemplate(app.db, id));
+      return reply.status(201).send(await app.db.transaction(tx => getTemplate(tx, id)));
     } catch (err) {
       if (isUniqueViolation(err, 'qa_templates_code_unique')) throw new DomainError('CODE_TAKEN', 409, `Checklist code ${body.code} is taken`);
       throw err;
@@ -72,6 +73,9 @@ export async function qaTemplateRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const patch = qaTemplatePatchSchema.parse(req.body);
     await app.db.transaction(async (tx) => {
+      // Serialize even an items-only replacement with inspection creation and detail reads.
+      const [locked] = await tx.select({ id: qaTemplates.id }).from(qaTemplates).where(eq(qaTemplates.id, id)).for('update');
+      if (!locked) throw notFound();
       const before = await getTemplate(tx, id);
       const { items, ...head } = patch;
       if (Object.keys(head).length > 0) await tx.update(qaTemplates).set({ ...head, updatedAt: new Date() }).where(eq(qaTemplates.id, id));
@@ -81,6 +85,6 @@ export async function qaTemplateRoutes(app: FastifyInstance): Promise<void> {
       }
       await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'qa_templates', entityId: id, before, after: patch });
     });
-    return getTemplate(app.db, id);
+    return app.db.transaction(tx => getTemplate(tx, id));
   });
 }

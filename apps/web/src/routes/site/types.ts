@@ -523,6 +523,7 @@ export interface AssetVerification {
 }
 
 export interface AssetDetail extends AssetRow {
+  updatedAt?: string;
   /** Changes on each site transfer, including a return to the same site. */
   transferId?: string;
   events: AssetEvent[];

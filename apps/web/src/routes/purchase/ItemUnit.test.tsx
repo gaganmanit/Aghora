@@ -4,15 +4,23 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
-import { newId, SETTINGS } from '../../test-fixtures';
+import { newId, SETTINGS, user } from '../../test-fixtures';
 import { renderWithQuery } from '../../test-utils';
 import { ItemDrawer } from './ItemsPage';
 import type { Item } from './types';
 
 const server = setupServer();
 const item: Item = {
-  id: newId(), code: 'BAG-1', name: 'Fictional supply', category: 'material', uom: 'bag', gstBps: 1800,
-  hsnSac: null, reorderLevel: null, active: true, createdAt: '2026-12-01',
+  id: newId(),
+  code: 'BAG-1',
+  name: 'Fictional supply',
+  category: 'material',
+  uom: 'bag',
+  gstBps: 1800,
+  hsnSac: null,
+  reorderLevel: null,
+  active: true,
+  createdAt: '2026-12-01',
 };
 let patches: Record<string, unknown>[] = [];
 let savedUnit = 'bag';
@@ -31,16 +39,24 @@ beforeEach(() => {
   unavailable = false;
   close.mockClear();
   server.use(
+    http.get('/api/me', () => HttpResponse.json(user('owner', '00000000-0000-4000-8000-000000000001'))),
     http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
-    http.get('/api/items/:id', () => unavailable
-      ? HttpResponse.json({ code: 'TEMPORARY', message: 'Saved unit unavailable' }, { status: 503 })
-      : HttpResponse.json({ ...item, uom: savedUnit, unitLocked: locked, vendors: [], stock: [] })),
+    http.get('/api/items/:id', () =>
+      unavailable
+        ? HttpResponse.json({ code: 'TEMPORARY', message: 'Saved unit unavailable' }, { status: 503 })
+        : HttpResponse.json({ ...item, uom: savedUnit, unitLocked: locked, vendors: [], stock: [] }),
+    ),
     http.patch('/api/items/:id', async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>;
+      const body = (await request.json()) as Record<string, unknown>;
       patches.push(body);
-      if (locked && body.uom !== undefined && body.uom !== savedUnit) return HttpResponse.json({
-        code: 'ITEM_UNIT_IN_USE', message: 'Records already use ' + savedUnit,
-      }, { status: 409 });
+      if (locked && body.uom !== undefined && body.uom !== savedUnit)
+        return HttpResponse.json(
+          {
+            code: 'ITEM_UNIT_IN_USE',
+            message: 'Records already use ' + savedUnit,
+          },
+          { status: 409 },
+        );
       return HttpResponse.json({ ...item, uom: savedUnit, ...body });
     }),
   );
@@ -50,6 +66,7 @@ const save = () => userEvent.click(screen.getByRole('button', { name: 'Save chan
 it('protects the saved unit while other fields of a referenced item remain editable', async () => {
   const linked = { ...item, unitLocked: true };
   renderWithQuery(<ItemDrawer item={linked} onClose={close} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', false));
   expect(screen.getByLabelText('Unit')).toHaveProperty('disabled', true);
   expect(screen.getByText(/Create another item for a different unit/)).toBeTruthy();
   await userEvent.type(screen.getByLabelText('Name'), ' updated');
@@ -60,6 +77,7 @@ it('protects the saved unit while other fields of a referenced item remain edita
 
 it('uses only a fresh unit on explicit recovery without discarding other edits or overwriting stale fields', async () => {
   renderWithQuery(<ItemDrawer item={item} onClose={close} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', false));
   const unit = screen.getByLabelText('Unit');
   await userEvent.clear(unit);
   await userEvent.type(unit, 'kg');
@@ -87,6 +105,7 @@ it('uses only a fresh unit on explicit recovery without discarding other edits o
 it('allows a unit correction for an unused item', async () => {
   locked = false;
   renderWithQuery(<ItemDrawer item={item} onClose={close} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save changes' })).toHaveProperty('disabled', false));
   const unit = screen.getByLabelText('Unit');
   await userEvent.clear(unit);
   await userEvent.type(unit, 'box');

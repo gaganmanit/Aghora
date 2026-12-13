@@ -1,17 +1,41 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ITEM_CATEGORIES, itemCreateSchema, itemPatchSchema, type ItemCreate } from '@aghora/shared';
+import { ITEM_CATEGORIES, can, itemCreateSchema, itemPatchSchema, type ItemCreate } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { assertGstRates } from '../bills/common.js';
-import type { DbOrTx } from '../db/client.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { users } from '../db/schema/identity.js';
 import { parties } from '../db/schema/masters.js';
 import { grnLines, indentLines, items, purchaseOrderLines, stockMovements, vendorItems } from '../db/schema/procurement.js';
 import { materialNorms } from '../db/schema/contracts.js';
 import { siteAssets, stockAuditLines, stockTransferLines, wastageLogs } from '../db/schema/inventory.js';
 import { dprAlignments, dprMaterials } from '../db/schema/site.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
+
+/** Content revision of the item master only, independent of stock and supplier queries. */
+function itemOut(row: typeof items.$inferSelect) {
+  const editRevision =
+    'sha256-' +
+    createHash('sha256')
+      .update(JSON.stringify([row.id, row.code, row.name, row.category, row.uom, row.hsnSac, row.gstBps, row.reorderLevel, row.active]))
+      .digest('hex');
+  return { ...row, editRevision };
+}
+const itemStamp = z
+  .string()
+  .regex(/^"sha256-[a-f0-9]{64}"$/)
+  .transform((value) => value.slice(1, -1));
+async function currentItemEditor(tx: Tx, id: string, expected?: string) {
+  if (expected && expected.toLowerCase() !== id.toLowerCase())
+    throw new DomainError('ITEM_OPERATOR_CHANGED', 409, 'Return to the account that opened this item and check it before saving.');
+  const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, id)).for('share');
+  if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+  if (!can(current.role, 'purchase.manage')) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to edit items.');
+  return { id, role: current.role };
+}
 
 const idParams = z.object({ id: z.string().uuid() });
 const listQuery = z.object({ category: z.enum(ITEM_CATEGORIES).optional(), active: z.enum(['true', 'false']).optional() });
@@ -26,12 +50,44 @@ const codeTaken = (err: unknown) =>
  * item's rate can be changed). Loaded only by `seed-items` (CLI) or `seedStarterItems`.
  */
 export const STARTER_ITEMS: readonly ItemCreate[] = [
-  { code: 'CEM-OPC53', name: 'Cement OPC 53 grade (50 kg bag)', category: 'material', uom: 'bag', hsnSac: '2523', gstBps: 1800, reorderLevel: '50' },
+  {
+    code: 'CEM-OPC53',
+    name: 'Cement OPC 53 grade (50 kg bag)',
+    category: 'material',
+    uom: 'bag',
+    hsnSac: '2523',
+    gstBps: 1800,
+    reorderLevel: '50',
+  },
   { code: 'CEM-PPC', name: 'Cement PPC (50 kg bag)', category: 'material', uom: 'bag', hsnSac: '2523', gstBps: 1800, reorderLevel: '50' },
-  { code: 'STL-TMT8', name: 'TMT steel bar Fe 500D, 8 mm', category: 'material', uom: 'kg', hsnSac: '7214', gstBps: 1800, reorderLevel: '200' },
-  { code: 'STL-TMT12', name: 'TMT steel bar Fe 500D, 12 mm', category: 'material', uom: 'kg', hsnSac: '7214', gstBps: 1800, reorderLevel: '300' },
+  {
+    code: 'STL-TMT8',
+    name: 'TMT steel bar Fe 500D, 8 mm',
+    category: 'material',
+    uom: 'kg',
+    hsnSac: '7214',
+    gstBps: 1800,
+    reorderLevel: '200',
+  },
+  {
+    code: 'STL-TMT12',
+    name: 'TMT steel bar Fe 500D, 12 mm',
+    category: 'material',
+    uom: 'kg',
+    hsnSac: '7214',
+    gstBps: 1800,
+    reorderLevel: '300',
+  },
   { code: 'SND-RIVER', name: 'River sand', category: 'material', uom: 'cft', hsnSac: '2505', gstBps: 500, reorderLevel: '100' },
-  { code: 'SND-MSAND', name: 'M-sand (manufactured sand)', category: 'material', uom: 'cft', hsnSac: '2505', gstBps: 500, reorderLevel: '100' },
+  {
+    code: 'SND-MSAND',
+    name: 'M-sand (manufactured sand)',
+    category: 'material',
+    uom: 'cft',
+    hsnSac: '2505',
+    gstBps: 500,
+    reorderLevel: '100',
+  },
   { code: 'AGG-20', name: 'Aggregate 20 mm', category: 'material', uom: 'cft', hsnSac: '2517', gstBps: 500, reorderLevel: '100' },
   { code: 'AGG-10', name: 'Aggregate 10 mm', category: 'material', uom: 'cft', hsnSac: '2517', gstBps: 500 },
   { code: 'BRK-RED', name: 'Red clay brick', category: 'material', uom: 'nos', hsnSac: '6904', gstBps: 1200, reorderLevel: '1000' },
@@ -67,11 +123,12 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/items', { preHandler: app.authenticate }, async (req) => {
     const q = listQuery.parse(req.query);
-    return app.db
+    const rows = await app.db
       .select()
       .from(items)
       .where(and(q.category ? eq(items.category, q.category) : undefined, q.active ? eq(items.active, q.active === 'true') : undefined))
       .orderBy(asc(items.name));
+    return rows.map(itemOut);
   });
 
   /** One item with its vendors (office only) and its stock on each project. */
@@ -99,22 +156,25 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
           .orderBy(asc(vendorItems.preferredRank), asc(parties.name))
       : [];
     const stock = (await itemStock(app.db, id)).filter((s) => office || req.user.projectIds.includes(s.projectId));
-    return { ...item, vendors, stock, ...(office && { unitLocked: await unitInUse(app.db, id) }) };
+    return { ...itemOut(item), vendors, stock, ...(office && { unitLocked: await unitInUse(app.db, id) }) };
   });
 
   app.post('/api/items', { preHandler: write }, async (req, reply) => {
     const body = itemCreateSchema.parse(req.body);
+    const expected =
+      req.headers['x-expected-operator-id'] === undefined ? undefined : z.string().uuid().parse(req.headers['x-expected-operator-id']);
     try {
       const row = await app.db.transaction(async (tx) => {
+        const actor = await currentItemEditor(tx, req.user.id, expected);
         await assertGstRates(tx, [body.gstBps]);
         const [created] = await tx
           .insert(items)
           .values({ ...body, hsnSac: body.hsnSac ?? null, reorderLevel: body.reorderLevel ?? null })
           .returning();
-        await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'items', entityId: created!.id, after: created });
+        await writeAudit(tx, { ...auditContext(req), actor, action: 'create', entity: 'items', entityId: created!.id, after: created });
         return created!;
       });
-      return reply.status(201).send(row);
+      return reply.status(201).send(itemOut(row));
     } catch (err) {
       throw codeTaken(err);
     }
@@ -123,17 +183,30 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/items/:id', { preHandler: write }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = itemPatchSchema.parse(req.body);
+    const conditional = req.headers['if-match'] !== undefined || req.headers['x-expected-operator-id'] !== undefined;
+    const expected = conditional ? itemStamp.parse(req.headers['if-match']) : undefined;
+    const operator = conditional ? z.string().uuid().parse(req.headers['x-expected-operator-id']) : undefined;
     try {
       return await app.db.transaction(async (tx) => {
+        // First-reference writers (such as indent creation) hold user SHARE before
+        // item SHARE. Keep that order during a concurrent authority change too.
+        const actor = await currentItemEditor(tx, req.user.id, operator);
         const [before] = await tx.select().from(items).where(eq(items.id, id)).for('update');
         if (!before) throw notFound();
-        if (patch.uom !== undefined && patch.uom !== before.uom && await unitInUse(tx, id)) {
-          throw new DomainError('ITEM_UNIT_IN_USE', 409, `Records already use ${before.uom}. Keep that unit or create another item for a different unit.`);
+        if (expected !== undefined && expected !== itemOut(before).editRevision) {
+          throw new DomainError('ITEM_CHANGED', 409, 'This item changed. Check the saved item before saving your changes.');
+        }
+        if (patch.uom !== undefined && patch.uom !== before.uom && (await unitInUse(tx, id))) {
+          throw new DomainError(
+            'ITEM_UNIT_IN_USE',
+            409,
+            `Records already use ${before.uom}. Keep that unit or create another item for a different unit.`,
+          );
         }
         if (patch.gstBps !== undefined) await assertGstRates(tx, [patch.gstBps]);
         const [after] = await tx.update(items).set(patch).where(eq(items.id, id)).returning();
-        await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'items', entityId: id, before, after });
-        return after!;
+        await writeAudit(tx, { ...auditContext(req), actor, action: 'update', entity: 'items', entityId: id, before, after });
+        return itemOut(after!);
       });
     } catch (err) {
       throw codeTaken(err);
@@ -146,10 +219,20 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
  * row lock so that the first concurrent foreign-key reference is visible. */
 async function unitInUse(db: DbOrTx, id: string) {
   const sources = [
-    stockMovements, vendorItems, indentLines, purchaseOrderLines, grnLines, materialNorms,
-    stockAuditLines, stockTransferLines, wastageLogs, siteAssets, dprMaterials, dprAlignments,
+    stockMovements,
+    vendorItems,
+    indentLines,
+    purchaseOrderLines,
+    grnLines,
+    materialNorms,
+    stockAuditLines,
+    stockTransferLines,
+    wastageLogs,
+    siteAssets,
+    dprMaterials,
+    dprAlignments,
   ];
-  const checks = sources.map(table => sql`exists (select 1 from ${table} where ${table.itemId} = ${id})`);
+  const checks = sources.map((table) => sql`exists (select 1 from ${table} where ${table.itemId} = ${id})`);
   const result = await db.execute<{ used: boolean }>(sql`select ${sql.join(checks, sql` or `)} as used`);
   return result.rows[0]!.used;
 }

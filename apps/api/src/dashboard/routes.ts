@@ -7,6 +7,7 @@ import { requirePermission } from '../auth/guard.js';
 import { userPreferences } from '../db/schema/analytics.js';
 import { getSetting, setSetting } from '../masters/settings.js';
 import { dashboardSummary } from './summary.js';
+import { supplierReview } from './supplierReview.js';
 
 /** Today's date in India (IST, UTC+5:30) as YYYY-MM-DD. */
 const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -36,6 +37,13 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/dashboard/summary', guard, async (req) => {
     const q = summaryQuery.parse(req.query);
     return dashboardSummary(app.db, q.date ?? todayIst(), req.user);
+  });
+
+  app.get('/api/dashboard/supplier-review', guard, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    z.object({}).strict().parse(req.query);
+    const asOf = todayIst();
+    return app.db.transaction(tx => supplierReview(tx, asOf), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   app.get('/api/dashboard/design', { preHandler: app.authenticate }, async (req) => designState(app, req.user.id));

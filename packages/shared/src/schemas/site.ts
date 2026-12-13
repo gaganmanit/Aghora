@@ -116,6 +116,8 @@ export const dprMaterialSchema = z
 
 export const dprHindranceSchema = z
   .object({
+    /** Existing row of this report; omit for a newly recorded blocker. */
+    id: uuid.optional(),
     category: z.enum(HINDRANCE_CATEGORIES),
     description: text(500),
     /** Hours of work lost, if known. */

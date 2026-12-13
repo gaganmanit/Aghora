@@ -6,10 +6,11 @@ export function reportBody(d: DprDetail): DprBody {
     manpower: d.manpower.filter(m => m.source === 'contractor').map(m => ({ contractorId: m.contractorId!, trade: m.trade, headcount: m.headcount, note: m.note ?? null })),
     work: d.work.map(w => ({ activity: w.activity, location: w.location, qty: w.qty, uom: w.uom, pctComplete: w.pctComplete, woItemId: w.woItemId, contractorId: w.contractorId, normId: w.normId })),
     materials: d.materials.map(m => ({ itemId: m.itemId, qty: m.qty, contractorId: m.contractorId, note: m.note ?? null })),
-    hindrances: d.hindrances.map(h => ({ category: h.category, description: h.description, hoursLost: h.hoursLost == null ? null : Number(h.hoursLost) })),
+    hindrances: d.hindrances.map(h => ({ id: h.id, category: h.category, description: h.description, hoursLost: h.hoursLost == null ? null : Number(h.hoursLost) })),
   };
 }
 const qty = (value: string | null | undefined) => value == null || value === '' ? null : qtyToMilli(value).toString();
+// Child IDs are write references and may change after a confirmed save; compare semantic content here.
 function normalized(b: DprBody) {
   return { weather: b.weather, weatherNote: b.weatherNote ?? null, machinery: b.machinery ?? null, notes: b.notes ?? null,
     manpower: b.manpower.map(m => ({ contractorId: m.contractorId, trade: m.trade, headcount: m.headcount, note: m.note ?? null })),

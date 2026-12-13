@@ -49,6 +49,8 @@ interface Mat {
 }
 interface Block {
   key: number;
+  /** Reference from the last acknowledged or explicitly checked report. */
+  id?: string;
   category: HindranceCategory;
   description: string;
   hoursLost: string;
@@ -152,6 +154,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
   const [blocks, setBlocks] = useState<Block[]>(() =>
     (dpr?.hindrances ?? []).map((h) => ({
       key: k(),
+      id: h.id,
       category: h.category,
       description: h.description,
       hoursLost: h.hoursLost ?? '',
@@ -164,7 +167,15 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
   type Saved = { id: string; uploaded: number; revision: string | null; ids: string[]; expected: DprBody; resolutions: ReturnType<typeof resolutionState> };
   const [draft, setDraft] = useState<Saved | null>(() => dpr ? { id: dpr.id, uploaded: 0, revision: dpr.updatedAt, ids: dpr.attachments.map(file => file.id), expected: reportBody(dpr), resolutions: resolutionState(dpr) } : null);
   const savedRef = useRef(draft);
-  const putSaved = (next: Saved) => { savedRef.current = next; setDraft(next); };
+  const putSaved = (next: Saved) => {
+    savedRef.current = next; setDraft(next);
+    // Draft writes replace child rows. Rekey only a confirmed matching row, never local wording or photos.
+    setBlocks(previous => previous.map((block, index) => {
+      const row = next.expected.hindrances[index];
+      if (!row || row.category !== block.category || row.description !== block.description.trim()) return block;
+      return { ...block, id: row.id, resolved: next.resolutions[index]?.status === 'resolved' };
+    }));
+  };
   const [reason, setReason] = useState<'needed' | 'ready' | 'photos' | 'changed' | 'blocked' | null>(null);
   const [review, setReview] = useState<{ report: DprDetail; saved: Saved } | null>(null);
   const [unsavedReady, setUnsavedReady] = useState(false);
@@ -255,6 +266,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
       note: m.note,
     })),
     hindrances: blocks.map((b) => ({
+      ...(b.id ? { id: b.id } : {}),
       category: b.category,
       description: b.description.trim(),
       hoursLost: b.hoursLost.trim() ? Number(b.hoursLost) : null,
@@ -296,7 +308,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
       }
       if (fresh.id !== known.id || fresh.projectId !== projectId || fresh.reportDate !== date || fresh.createdBy !== openingOwner || typeof fresh.updatedAt !== 'string') throw new Error('Saved report identity could not be confirmed.');
       let outcome: 'ready' | 'blocked' | 'changed' | 'photos' = 'ready';
-      let next = { ...known, revision: fresh.updatedAt };
+      let next = { ...known, revision: fresh.updatedAt, expected: reportBody(fresh), resolutions: resolutionState(fresh) };
       if (!permitted.some(p => p.id === projectId && p.status === 'active') || !freshContext.existing || freshContext.existing.id !== known.id || freshContext.existing.status !== 'draft' || ownerId !== openingOwner) outcome = 'blocked';
       else if (fresh.status !== 'draft' || !sameReport(fresh, known.expected) || JSON.stringify(resolutionState(fresh)) !== JSON.stringify(known.resolutions)) outcome = 'changed';
       else {

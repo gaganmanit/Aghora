@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="400" viewBox="0 0 720 400" role="img" aria-label="Supplier review with balances by due date and a bill list">
+ <rect width="720" height="400" fill="#f8fafc"/>
+ <g font-family="Arial, sans-serif" fill="#0f172a">
+ <text x="30" y="43" font-weight="bold" font-size="23">Supplier review</text>
+ <text x="30" y="65" font-size="14" fill="#475569">Estimated balances</text>
+ <rect x="555" y="25" width="134" height="38" rx="8" fill="white" stroke="#cbd5e1"/>
+ <text x="581" y="49" font-size="15">Refresh bills</text>
+ <g transform="translate(30 90)"><rect width="155" height="85" rx="10" stroke="#3b82f6" fill="white"/><circle cx="19" cy="24" r="5" fill="#64748b"/><text x="32" y="29" font-size="15" fill="#475569">All bills</text><text x="15" y="63" font-size="23" font-weight="bold">₹65,500</text></g>
+<g transform="translate(198 90)"><rect width="155" height="85" rx="10" stroke="#e2e8f0" fill="white"/><circle cx="19" cy="24" r="5" fill="#ef4444"/><text x="32" y="29" font-size="15" fill="#475569">Overdue</text><text x="15" y="63" font-size="23" font-weight="bold">₹18,000</text></g>
+<g transform="translate(366 90)"><rect width="155" height="85" rx="10" stroke="#e2e8f0" fill="white"/><circle cx="19" cy="24" r="5" fill="#f59e0b"/><text x="32" y="29" font-size="15" fill="#475569">Due today</text><text x="15" y="63" font-size="23" font-weight="bold">₹7,500</text></g>
+<g transform="translate(534 90)"><rect width="155" height="85" rx="10" stroke="#e2e8f0" fill="white"/><circle cx="19" cy="24" r="5" fill="#0d9488"/><text x="32" y="29" font-size="15" fill="#475569">Upcoming</text><text x="15" y="63" font-size="23" font-weight="bold">₹40,000</text></g>
+ <path stroke-width="6" stroke="#ef4444" d="M30 191H211"/><path stroke-width="6" stroke="#f59e0b" d="M211 191H287"/><path stroke-width="6" stroke="#0d9488" d="M287 191H689"/>
+ <rect x="30" y="216" width="659" height="162" rx="12" fill="white" stroke="#e2e8f0"/>
+ <g font-size="15" fill="#475569"><text x="47" y="242">Supplier and bill</text><text x="261" y="242">Project</text><text x="412" y="242">Due date</text><text x="664" y="242" text-anchor="end">Open amount</text></g>
+ <g transform="translate(0 255)"><path d="M30 0H689" stroke="#e2e8f0"/><rect x="47" y="15" width="136" height="10" rx="4" fill="#cbd5e1"/><path d="M262 20h72 M412 20h80" stroke="#e2e8f0" stroke-width="10" stroke-linecap="round"/><text x="664" y="26" text-anchor="end" font-size="17">₹18,000</text></g>
+<g transform="translate(0 295)"><path d="M30 0H689" stroke="#e2e8f0"/><rect x="47" y="15" width="121" height="10" rx="4" fill="#cbd5e1"/><path d="M262 20h72 M412 20h80" stroke="#e2e8f0" stroke-width="10" stroke-linecap="round"/><text x="664" y="26" text-anchor="end" font-size="17">₹7,500</text></g>
+<g transform="translate(0 335)"><path d="M30 0H689" stroke="#e2e8f0"/><rect x="47" y="15" width="106" height="10" rx="4" fill="#cbd5e1"/><path d="M262 20h72 M412 20h80" stroke="#e2e8f0" stroke-width="10" stroke-linecap="round"/><text x="664" y="26" text-anchor="end" font-size="17">₹40,000</text></g>
+ </g>
+</svg>

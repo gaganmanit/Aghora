@@ -149,7 +149,7 @@ interface PreparedDpr {
   manpower: Array<Omit<typeof dprManpower.$inferInsert, 'id' | 'dprId'>>;
   work: Array<Omit<typeof dprWork.$inferInsert, 'id' | 'dprId'>>;
   materials: Array<Omit<typeof dprMaterials.$inferInsert, 'id' | 'dprId'>>;
-  hindrances: Array<Omit<typeof dprHindrances.$inferInsert, 'id' | 'dprId'>>;
+  hindrances: Array<Omit<typeof dprHindrances.$inferInsert, 'id' | 'dprId'> & { sourceId?: string }>;
 }
 
 /**
@@ -243,6 +243,7 @@ async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser): Promise
     work,
     materials: input.materials.map((m, n) => ({ lineNo: n + 1, itemId: m.itemId, qty: m.qty, contractorId: m.contractorId ?? null, note: m.note ?? null })),
     hindrances: input.hindrances.map((h, n) => ({
+      sourceId: h.id?.toLowerCase(),
       lineNo: n + 1,
       category: h.category,
       description: h.description,
@@ -252,20 +253,43 @@ async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser): Promise
 }
 
 async function writeChildren(tx: Tx, id: string, p: PreparedDpr) {
-  // Resolved hindrances keep their resolution when the draft is edited (matched by text).
-  const old = await tx.select().from(dprHindrances).where(eq(dprHindrances.dprId, id));
+  const old = await tx.select().from(dprHindrances).where(eq(dprHindrances.dprId, id)).orderBy(asc(dprHindrances.lineNo));
+  const byId = new Map(old.map(row => [row.id, row]));
+  const explicit = new Set<string>(), used = new Set<string>();
+  const key = (row: { category: string; description: string }) => JSON.stringify([row.category, row.description]);
+  const unkeyed = new Map<string, number>();
+  for (const row of p.hindrances) {
+    if (row.sourceId) {
+      if (!byId.has(row.sourceId) || explicit.has(row.sourceId)) {
+        throw new DomainError('DPR_HINDRANCE_CHANGED', 409, 'A blocker reference changed. Check the saved report before editing it.');
+      }
+      explicit.add(row.sourceId);
+    } else unkeyed.set(key(row), (unkeyed.get(key(row)) ?? 0) + 1);
+  }
+  const locked = () => new DomainError('DPR_HINDRANCE_LOCKED', 409, 'Keep the saved resolved blocker unchanged. Add a separate blocker for a new situation.');
+  const rows = p.hindrances.map(({ sourceId, ...row }) => {
+    let prior = sourceId ? byId.get(sourceId) : undefined;
+    if (!sourceId) {
+      // Installed clients omit IDs. Only an unambiguous, unused row may retain its resolution.
+      const candidates = old.filter(previous => !explicit.has(previous.id) && !used.has(previous.id) && key(previous) === key(row));
+      if (candidates.some(previous => previous.status === 'resolved') && (candidates.length !== 1 || unkeyed.get(key(row)) !== 1)) {
+        throw new DomainError('DPR_HINDRANCE_ID_REQUIRED', 409, 'Duplicate blockers need their saved references. Reload the report before saving; the saved report is unchanged.');
+      }
+      if (candidates.length === 1) prior = candidates[0];
+    }
+    if (prior) used.add(prior.id);
+    if (prior?.status === 'resolved') {
+      if (row.category !== prior.category || row.description !== prior.description || row.hoursLost !== prior.hoursLost) throw locked();
+      return { ...row, dprId: id, status: 'resolved' as const, resolvedAt: prior.resolvedAt, resolvedBy: prior.resolvedBy, resolutionNote: prior.resolutionNote };
+    }
+    return { ...row, dprId: id };
+  });
+  if (old.some(row => row.status === 'resolved' && !used.has(row.id))) throw locked();
   for (const t of [dprManpower, dprWork, dprMaterials, dprHindrances] as const) await tx.delete(t).where(eq(t.dprId, id));
   if (p.manpower.length) await tx.insert(dprManpower).values(p.manpower.map((r) => ({ ...r, dprId: id })));
   if (p.work.length) await tx.insert(dprWork).values(p.work.map((r) => ({ ...r, dprId: id })));
   if (p.materials.length) await tx.insert(dprMaterials).values(p.materials.map((r) => ({ ...r, dprId: id })));
-  if (p.hindrances.length) {
-    await tx.insert(dprHindrances).values(
-      p.hindrances.map((h) => {
-        const prev = old.find((o) => o.description === h.description && o.category === h.category && o.status === 'resolved');
-        return { ...h, dprId: id, ...(prev ? { status: 'resolved' as const, resolvedAt: prev.resolvedAt, resolvedBy: prev.resolvedBy, resolutionNote: prev.resolutionNote } : {}) };
-      }),
-    );
-  }
+  if (rows.length) await tx.insert(dprHindrances).values(rows);
 }
 
 /** The contractor alignment of a report from its stored rows (shared alignDay). */
@@ -434,7 +458,7 @@ function asInput(d: DprDetail): DprCreate {
     manpower: d.manpower.filter((m) => m.source === 'contractor').map((m) => ({ contractorId: m.contractorId!, trade: m.trade, headcount: m.headcount, note: m.note })),
     work: d.work.map((w) => ({ activity: w.activity, location: w.location, qty: w.qty ? trimQty(w.qty) : null, uom: w.uom, pctComplete: w.pctComplete, woItemId: w.woItemId, contractorId: w.contractorId, normId: w.normId })),
     materials: d.materials.map((m) => ({ itemId: m.itemId, qty: trimQty(m.qty), contractorId: m.contractorId, note: m.note })),
-    hindrances: d.hindrances.map((x) => ({ category: x.category as DprCreate['hindrances'][number]['category'], description: x.description, hoursLost: x.hoursLost == null ? null : Number(x.hoursLost) })),
+    hindrances: d.hindrances.map((x) => ({ id: x.id, category: x.category as DprCreate['hindrances'][number]['category'], description: x.description, hoursLost: x.hoursLost == null ? null : Number(x.hoursLost) })),
   };
 }
 

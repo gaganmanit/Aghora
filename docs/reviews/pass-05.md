@@ -1,6 +1,6 @@
-# Pass 5 · In development
+# Pass 5 · Release verification
 
-[Pass 4](pass-04.md#production-verification) is live at cfd2f44. Pass 5 began after both GitHub runs succeeded on that revision. Its changes require separate release approval. See the [ERP and CRM comparisons](../research/erp-crm/pass-05.md) and [ten supplier dashboard references](../research/dashboards/pass-05.md).
+[Pass 4](pass-04.md#production-verification) at cfd2f44 is the deployment baseline. Pass 5 began after both GitHub runs succeeded on that revision. The owner subsequently authorised Pass 5 for production and asked to stop after this release. See the [ERP and CRM comparisons](../research/erp-crm/pass-05.md) and [ten supplier dashboard references](../research/dashboards/pass-05.md).
 
 ## Quotation customer and negotiated scope
 
@@ -97,6 +97,35 @@ The phone test simulated an older read with one conflicting line. The previous f
 - All three draft tests ran successfully in both Chromium and WebKit. The [phone](pass-05/voucher-conflict-390.png) and [desktop](pass-05/voucher-conflict-1440.png) comparisons showed the checked fields, saved amounts and disabled save until review. When the machine’s cached browser path became unavailable, verification used an isolated Playwright install. The first browser selectors were corrected to use accessible roles for the amount and party.
 - Upgrades from the deployed Pass 4 client passed three Chromium and two WebKit checks on isolated records. Both versions produced parsable Premium PDFs at both widths and a waiting update preserved an unsent note.
 
-## Next checks
+The third checkpoint [33497bc](https://github.com/gaganmanit/Aghora/commit/33497bc7d5678282164d9aa291fb844db9d80a75) passed [push](https://github.com/gaganmanit/Aghora/actions/runs/49126155362) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49126159588) image and test jobs. Both logs reported 226 shared, 1,338 API and 1,093 web tests.
 
-The remaining work includes tax and supplier review. Purchasing, suppliers and items, stock and assets, labour, site reporting, quality, document workflows and analytics still need their full Pass 5 checks. The supplier dashboard remains a proposal. Pass 5 requires the remaining implementation, review, complete test and browser suites and GitHub verification before a release decision. Production remains at the separately authorised Pass 4 revision.
+## Item and equipment records
+
+**M6.** A second edit to the same item could undo a corrected GST rate. Seven initial API checks and six web checks failed. The new [item review](pass-05/item-review-390.png) compares the saved contents with the operator's entries. Keeping a rate change preserves an unrelated rename and a deactivation. The revision compares current master fields. It cannot identify edits that returned to exactly the same content. A lock probe confirmed that waiting for staff authority could block unrelated item reads. The item editor now checks authority first, matching the purchase request path.
+
+**M7.** A move, change of holder or condition report could apply instructions issued for the previous site. Eleven new API checks failed before correction. Stale writes now return a conflict without creating a new event. The [asset review](pass-05/asset-current-390.png) retains the note and displays the current site, holder and condition before a deliberate save. Four additional failures found in review covered access recovery without a dialog. A fresh check by the original operator is required before revealing hidden details again.
+
+## Site and office controls
+
+| Module | Reproduced failure | Regression result |
+| --- | --- | --- |
+| M9 payroll | Wage sheet creation queued under a former role could reserve attendance after the operator lost permission. | Revoked and inactive accounts cannot create a sheet or leave a hold. The audit records the current eligible role. |
+| M10 daily reports | One resolution was copied to two blockers with identical wording. | Each resolution stays with its own row. The form adopts replacement IDs after a confirmed save or a checked recovery. Ambiguous older edits fail safely. |
+| M11 quality | An inspection could combine a former stage with the next checklist. | Reads and creation use one template snapshot, including concurrent replacement or retirement. |
+| M12 documents | A former owner could turn off expiry escalation while waiting for the rule. | The API checks current authority before taking the rule lock. A denied change leaves the rule, open cases and audit intact. |
+
+## Supplier review
+
+**M13.** The sixth design in Settings groups estimated open supplier bills by due date. It allocates each supplier's ledger balance to newer bills first across all projects, using creation order and ID to break same-day ties. It then filters and totals the results before pagination. The view excludes contractor running bills and future settlements. A cancelled supplier bill remains identifiable until a future reversal takes effect. Review found and reproduced this missing liability before the date and status label were added.
+
+The [desktop preview](pass-05/suppliers-1440.png) shows three fictional bills totalling ₹16,000. The [phone view](pass-05/suppliers-390.png) drills into ₹6,000 due today. Back preserved the filter. Preview did not change the saved preference. The dashboard requires report access. Failure or loss of access hides cached amounts. These are balance estimates. The worklist neither initiates payments nor assigns a payment to a specific invoice.
+
+## Whole release checks
+
+The local suite passed 2,744 tests in 234 files. This includes 226 shared, 1,394 API and 1,124 web tests. TypeScript checked all three packages and the changed browser tests. The API and web builds and asset retention checks passed. The local client entry was `index-iYyYwXSf.js`. The 25 precached entries totalled 4,533.21 KiB. Older test fixtures still emit warnings about unhandled mock requests. The release has no new database migration.
+
+The previous disposable company had used all reserved GST months. A new throwaway database initially lacked its fictional GST registration. Both guard failures were retained in local evidence. The final run seeded the fixture on a new database before opening the app. No live return or accounting period was used.
+
+The final run passed 60 Chromium and 60 WebKit scenarios, with desktop and phone viewports. This included the new item, asset, supplier, voucher, JV, order and project checks, the existing GST and cancellation checks, signed-copy controls using synthetic evidence, Premium PDF downloads and interrupted uploads. Five additional upgrade checks passed between the deployed Pass 4 files and the final local web build. Chromium and WebKit each opened PDFs before and after the switch at 390 and 1,440 px. Chromium also retained an unsent note during an update. Total browser checks were 125. Reruns on older checkpoints are excluded.
+
+The release requires successful GitHub checks on the pushed commit, the exact production image upgrade rehearsal, verified encrypted database and file backups, pinned rollback images and live checks. Deployment evidence is kept separately so the tested release commit stays identical to the live revision. The owner requested a stop after Pass 5.

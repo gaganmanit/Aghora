@@ -139,7 +139,8 @@ function recordedChecks(db: DbOrTx, inspectionId: string) {
 /** Fresh inspections copy the active template. Re-inspections repeat the failed inspection's recorded checks and identity, even after template retirement. */
 export async function createInspection(tx: Tx, input: QaInspectionCreate, user: AuthUser, audit: AuditInfo = {}) {
   await activeProject(tx, input.projectId, user);
-  const [t] = await tx.select().from(qaTemplates).where(eq(qaTemplates.id, input.templateId));
+  // Share the template row until its metadata and recorded checks have both been copied.
+  const [t] = await tx.select().from(qaTemplates).where(eq(qaTemplates.id, input.templateId)).for('share');
   if (!t) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown checklist');
   if (!t.active && !input.reinspectionOf) throw new DomainError('TEMPLATE_INACTIVE', 422, `${t.name} is retired`);
   if (input.inspectionDate > todayIst()) throw new DomainError('BAD_DATE', 422, 'An inspection cannot be dated in the future');

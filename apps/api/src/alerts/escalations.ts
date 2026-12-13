@@ -17,16 +17,17 @@ import { documentViewers, pendingDocumentHandoffs, ticketScope } from '../dms/vi
  * The evaluator runs in-process: on a timer started by the server (setting
  * `escalation.interval_minutes`, 0 = off) and on request (POST /api/escalations/evaluate).
  */
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { DOC_TYPES, ESCALATION_SOURCE_LABEL, escalationRuleSchema, pendingAction, type DocStatus, type Role } from '@aghora/shared';
+import { can, DOC_TYPES, ESCALATION_SOURCE_LABEL, escalationRuleSchema, pendingAction, type DocStatus, type Role } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import { getDocType, isRegisteredDocType } from '../approvals/workflow.js';
 import type { Db, DbOrTx } from '../db/client.js';
 import { escalationRules, escalationTickets } from '../db/schema/alerts.js';
 import { approvalActions } from '../db/schema/documents.js';
+import { users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { activeUsersWithRoles, docLabel, docLink, notify } from './notifications.js';
@@ -288,6 +289,14 @@ registerEscalationSource('approval_pending', {
 const idParams = z.object({ id: z.string().uuid() });
 const ticketQuery = z.object({ status: z.enum(['open', 'resolved', 'all']).default('open') });
 
+/** Keep matrix changes authorized until commit, before taking any rule or ticket locks. */
+async function ruleManagerAudit(tx: DbOrTx, req: FastifyRequest) {
+  const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, req.user.id)).for('share');
+  if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+  if (!can(current.role, 'escalations.manage')) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to change escalation rules');
+  return { ...auditContext(req), actor: { id: req.user.id, role: current.role } };
+}
+
 /** Escalation matrix: rules (owner edits; office roles read), tickets, and an on-demand evaluation. */
 export async function escalationRoutes(app: FastifyInstance): Promise<void> {
   const readers = [app.authenticate, requireRole('owner', 'manager', 'accountant')];
@@ -314,8 +323,9 @@ export async function escalationRoutes(app: FastifyInstance): Promise<void> {
     const body = escalationRuleSchema.parse(req.body);
     checkSource(body.source);
     const row = await app.db.transaction(async (tx) => {
+      const audit = await ruleManagerAudit(tx, req);
       const [r] = await tx.insert(escalationRules).values({ ...body, condition: body.condition ?? null, createdBy: req.user.id }).returning();
-      await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'escalation_rules', entityId: r!.id, after: r });
+      await writeAudit(tx, { ...audit, action: 'create', entity: 'escalation_rules', entityId: r!.id, after: r });
       return r!;
     });
     return reply.status(201).send({ ...row, openTickets: 0 });
@@ -326,6 +336,7 @@ export async function escalationRoutes(app: FastifyInstance): Promise<void> {
     const body = escalationRuleSchema.parse(req.body);
     checkSource(body.source);
     return app.db.transaction(async (tx) => {
+      const audit = await ruleManagerAudit(tx, req);
       const [before] = await tx.select().from(escalationRules).where(eq(escalationRules.id, id)).for('update');
       if (!before) throw new DomainError('RULE_NOT_FOUND', 404, 'Escalation rule not found');
       const [after] = await tx
@@ -339,7 +350,7 @@ export async function escalationRoutes(app: FastifyInstance): Promise<void> {
           .set({ status: 'resolved', resolvedAt: new Date(), resolution: 'Rule turned off' })
           .where(and(eq(escalationTickets.ruleId, id), eq(escalationTickets.status, 'open')));
       }
-      await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'escalation_rules', entityId: id, before, after });
+      await writeAudit(tx, { ...audit, action: 'update', entity: 'escalation_rules', entityId: id, before, after });
       return after;
     });
   });
