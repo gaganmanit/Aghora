@@ -7,7 +7,10 @@ import { requirePermission } from '../auth/guard.js';
 import { assertGstRates } from '../bills/common.js';
 import type { DbOrTx } from '../db/client.js';
 import { parties } from '../db/schema/masters.js';
-import { items, stockMovements, vendorItems } from '../db/schema/procurement.js';
+import { grnLines, indentLines, items, purchaseOrderLines, stockMovements, vendorItems } from '../db/schema/procurement.js';
+import { materialNorms } from '../db/schema/contracts.js';
+import { siteAssets, stockAuditLines, stockTransferLines, wastageLogs } from '../db/schema/inventory.js';
+import { dprAlignments, dprMaterials } from '../db/schema/site.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -96,7 +99,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
           .orderBy(asc(vendorItems.preferredRank), asc(parties.name))
       : [];
     const stock = (await itemStock(app.db, id)).filter((s) => office || req.user.projectIds.includes(s.projectId));
-    return { ...item, vendors, stock };
+    return { ...item, vendors, stock, ...(office && { unitLocked: await unitInUse(app.db, id) }) };
   });
 
   app.post('/api/items', { preHandler: write }, async (req, reply) => {
@@ -124,6 +127,9 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
       return await app.db.transaction(async (tx) => {
         const [before] = await tx.select().from(items).where(eq(items.id, id)).for('update');
         if (!before) throw notFound();
+        if (patch.uom !== undefined && patch.uom !== before.uom && await unitInUse(tx, id)) {
+          throw new DomainError('ITEM_UNIT_IN_USE', 409, `Records already use ${before.uom}. Keep that unit or create another item for a different unit.`);
+        }
         if (patch.gstBps !== undefined) await assertGstRates(tx, [patch.gstBps]);
         const [after] = await tx.update(items).set(patch).where(eq(items.id, id)).returning();
         await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'items', entityId: id, before, after });
@@ -133,6 +139,19 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
       throw codeTaken(err);
     }
   });
+}
+
+/** These records store quantities or per-unit values without a conversion factor.
+ * A zero balance or inactive rate still has history. Read again after the PATCH
+ * row lock so that the first concurrent foreign-key reference is visible. */
+async function unitInUse(db: DbOrTx, id: string) {
+  const sources = [
+    stockMovements, vendorItems, indentLines, purchaseOrderLines, grnLines, materialNorms,
+    stockAuditLines, stockTransferLines, wastageLogs, siteAssets, dprMaterials, dprAlignments,
+  ];
+  const checks = sources.map(table => sql`exists (select 1 from ${table} where ${table.itemId} = ${id})`);
+  const result = await db.execute<{ used: boolean }>(sql`select ${sql.join(checks, sql` or `)} as used`);
+  return result.rows[0]!.used;
 }
 
 /** Quantity of an item on hand per project (all projects; the caller filters). */

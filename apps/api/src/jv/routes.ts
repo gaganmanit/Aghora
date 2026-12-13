@@ -451,11 +451,17 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
     const agreementId = await app.db.transaction(async (tx) => {
       const { tranche: t } = await lockTranche(tx, id);
       const [paid] = await tx
-        .select({ sum: sql<number>`coalesce(sum(${jvTranchePayments.amountPaise}), 0)::bigint`.mapWith(Number) })
+        .select({
+          sum: sql<number>`coalesce(sum(${jvTranchePayments.amountPaise}), 0)::bigint`.mapWith(Number),
+          posted: sql<number>`coalesce(sum(${jvTranchePayments.amountPaise}) filter (where ${vouchers.status} = 'posted'), 0)::bigint`.mapWith(Number),
+        })
         .from(jvTranchePayments)
         .innerJoin(vouchers, eq(vouchers.id, jvTranchePayments.voucherId))
         .where(and(eq(jvTranchePayments.trancheId, id), sql`${vouchers.status} <> 'cancelled'`));
       if (body.amountPaise < (paid?.sum ?? 0)) throw new DomainError('BELOW_PAID', 422, 'The amount cannot be less than what is paid or being paid');
+      if (body.kind !== t.kind && (paid?.posted ?? 0) > 0) {
+        throw new DomainError('TRANCHE_KIND_POSTED', 409, `A posted payment fixes this tranche as a ${t.kind === 'deposit' ? 'refundable deposit' : 'land advance'}. Reverse every posted payment before changing the kind.`);
+      }
       await tx.update(jvTranches).set({ name: body.name, kind: body.kind, amountPaise: body.amountPaise, dueDate: body.dueDate ?? null, requires: [...new Set(body.requires)] }).where(eq(jvTranches.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'update_tranche', entity: 'jv_tranches', entityId: id, before: t, after: body });
       return t.agreementId;

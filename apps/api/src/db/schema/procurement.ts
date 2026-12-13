@@ -338,6 +338,9 @@ export const stockMovements = pgTable(
     sourceId: uuid('source_id'),
     sourceNo: text('source_no'),
     note: text('note'),
+    /** An optional operator request identifies one immutable issue and its original intent. */
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
     journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
     createdBy: uuid('created_by')
       .notNull()
@@ -348,6 +351,8 @@ export const stockMovements = pgTable(
     check('stock_movements_type_check', sql`${t.type} in ('GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT')`),
     check('stock_movements_qty_check', sql`${t.qty} <> 0`),
     check('stock_movements_unit_cost_check', sql`${t.unitCostPaise} >= 0`),
+    check('stock_movements_issue_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[a-f0-9]{64}$' and ${t.type} = 'ISSUE' and ${t.sourceType} = 'issue')`),
+    uniqueIndex('stock_movements_issue_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     index('stock_movements_project_item_idx').on(t.projectId, t.itemId),
     index('stock_movements_source_idx').on(t.sourceType, t.sourceId),
   ],

@@ -303,11 +303,13 @@ export type GrnPatch = z.infer<typeof grnPatchSchema>;
 
 export const stockIssueSchema = z
   .object({
-    projectId: uuid,
-    itemId: uuid,
+    projectId: uuid.transform((id) => id.toLowerCase()),
+    itemId: uuid.transform((id) => id.toLowerCase()),
     date: dateSchema,
     qty: positiveQtySchema,
     note: text(300).nullish(),
+    requestId: uuid.transform((id) => id.toLowerCase()).optional(),
+    expectedOperatorId: uuid.transform((id) => id.toLowerCase()).optional(),
   })
   .strict();
 export type StockIssue = z.infer<typeof stockIssueSchema>;

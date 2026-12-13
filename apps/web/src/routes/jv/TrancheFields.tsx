@@ -21,7 +21,7 @@ export const trancheBody = (t: TrancheDraft) => ({ name: t.name.trim(), kind: t.
 const GATES: JvApprovalKind[] = ['title_search', 'land_records', 'encumbrance', 'demarcation', 'landowner_kyc', 'jv_agreement', 'diversion', 'tncp_layout', 'rera', 'building_permission'];
 
 /** One tranche: name, deposit or advance, amount, due date and the approvals that must be signed off before it is paid. */
-export function TrancheFields({ value, onChange, errors, idPrefix }: { value: TrancheDraft; onChange: (t: TrancheDraft) => void; errors: Record<string, string>; idPrefix: string }) {
+export function TrancheFields({ value, onChange, errors, idPrefix, kindLocked = false }: { value: TrancheDraft; onChange: (t: TrancheDraft) => void; errors: Record<string, string>; idPrefix: string; kindLocked?: boolean }) {
   const set = (p: Partial<TrancheDraft>) => onChange({ ...value, ...p });
   const toggle = (k: JvApprovalKind) => set({ requires: value.requires.includes(k) ? value.requires.filter((x) => x !== k) : [...value.requires, k] });
   return (
@@ -31,7 +31,7 @@ export function TrancheFields({ value, onChange, errors, idPrefix }: { value: Tr
           <Input value={value.name} maxLength={120} placeholder="e.g. On diversion order" onChange={(e) => set({ name: e.target.value })} />
         </Field>
         <Field label="Kind" compact>
-          <Select value={value.kind} onChange={(e) => set({ kind: e.target.value as TrancheKind })}>
+          <Select value={value.kind} disabled={kindLocked} onChange={(e) => set({ kind: e.target.value as TrancheKind })}>
             <option value="deposit">Refundable deposit</option>
             <option value="advance">Land advance</option>
           </Select>

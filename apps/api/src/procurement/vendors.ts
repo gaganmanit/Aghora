@@ -284,7 +284,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     try {
       const row = await app.db.transaction(async (tx) => {
         await loadVendor(tx, body.vendorId);
-        const [item] = await tx.select({ id: items.id }).from(items).where(eq(items.id, body.itemId));
+        const [item] = await tx.select({ id: items.id }).from(items).where(eq(items.id, body.itemId)).for('share');
         if (!item) throw new DomainError('UNKNOWN_ITEM', 422, 'Unknown item');
         await assertGstRates(tx, [body.gstBps]);
         const [created] = await tx.insert(vendorItems).values(body).returning();

@@ -3,14 +3,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Boxes, Plus } from 'lucide-react';
 import { useId, useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, Checkbox, DataTable, Drawer, Field, Input, PageHeader, SearchInput, Select, TableToolbar, Tabs, toast, type Column } from '../../components/ui';
 import { bpsLabel, docSettings, useSettings } from '../../masterData';
 import { useItems } from './parts';
-import { CATEGORY_LABEL, fmtQty, itemKey, ITEMS_KEY, type Item } from './types';
+import { CATEGORY_LABEL, fmtQty, itemKey, ITEMS_KEY, type Item, type ItemDetail } from './types';
 
 type Tab = ItemCategory | '';
 
@@ -109,10 +109,12 @@ export function ItemsPage() {
 }
 
 /** Creates an item, or edits one. */
-export function ItemDrawer({ item, onClose, onSaved }: { item?: Item; onClose: () => void; onSaved?: (i: Item) => void }) {
+export function ItemDrawer({ item, onClose, onSaved }: { item?: Item & { unitLocked?: boolean }; onClose: () => void; onSaved?: (i: Item) => void }) {
   const qc = useQueryClient();
   const settings = useSettings();
   const gstRates = docSettings(settings.data).gstRates;
+  const [original] = useState(item);
+  const [unitLocked, setUnitLocked] = useState(item?.unitLocked ?? false);
   const [v, setV] = useState({
     code: item?.code ?? '',
     name: item?.name ?? '',
@@ -133,7 +135,7 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: Item; onClose: (
     reorderLevel: v.reorderLevel.trim() && !/^\d{1,11}(\.\d{1,3})?$/.test(v.reorderLevel.trim()) ? 'A quantity, up to 3 decimals' : undefined,
   };
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const body = {
         code: v.code.trim(),
         name: v.name.trim(),
@@ -144,20 +146,50 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: Item; onClose: (
         reorderLevel: v.reorderLevel.trim() || null,
         ...(item ? { active: v.active } : {}),
       };
-      return item ? api<Item>(`/api/items/${item.id}`, { method: 'PATCH', body }) : api<Item>('/api/items', { method: 'POST', body });
+      if (!original) return api<Item>('/api/items', { method: 'POST', body });
+      // A fresh rate or quantity can lock the unit while the drawer is open.
+      // Send only fields changed by this editor, even after reading a newer unit.
+      const patch = Object.fromEntries(Object.entries(body).filter(([key, value]) => {
+        if (key === 'uom' && unitLocked) return false;
+        const before = key === 'reorderLevel' && original.reorderLevel
+          ? fmtQty(original.reorderLevel) : original[key as keyof Item];
+        return value !== before;
+      }));
+      if (!Object.keys(patch).length) return null;
+      return api<Item>(`/api/items/${original.id}`, { method: 'PATCH', body: patch });
     },
     onSuccess: async (saved) => {
+      if (!saved) {
+        if (original) await qc.invalidateQueries({ queryKey: itemKey(original.id) });
+        onClose();
+        return;
+      }
       await Promise.all([qc.invalidateQueries({ queryKey: ITEMS_KEY }), qc.invalidateQueries({ queryKey: itemKey(saved.id) })]);
       toast.success(item ? 'Item saved' : 'Item added', saved.name);
       onClose();
       onSaved?.(saved);
     },
   });
+  const unitConflict = save.error instanceof ApiError && save.error.code === 'ITEM_UNIT_IN_USE';
+  const review = useMutation({
+    mutationFn: async () => {
+      const fresh = await api<ItemDetail>(`/api/items/${original!.id}`);
+      if (fresh.id !== original!.id || !fresh.uom?.trim()) {
+        throw new ApiError(409, 'ITEM_CHANGED', 'Check the saved item again.');
+      }
+      return fresh;
+    },
+    onSuccess: fresh => {
+      set('uom', fresh.uom);
+      setUnitLocked(fresh.unitLocked ?? true);
+      save.reset();
+    },
+  });
   const formId = useId();
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (Object.values(errs).some(Boolean)) return;
+    if (unitConflict || review.isPending || save.isPending || Object.values(errs).some(Boolean)) return;
     save.mutate();
   };
   const err = (k: keyof typeof errs) => (tried ? errs[k] : undefined);
@@ -171,7 +203,7 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: Item; onClose: (
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form={formId} loading={save.isPending}>
+          <Button type="submit" form={formId} disabled={unitConflict || review.isPending} loading={save.isPending}>
             {item ? 'Save changes' : 'Add item'}
           </Button>
         </>
@@ -180,6 +212,12 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: Item; onClose: (
       <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <ErrorBanner error={save.error} />
+          {unitConflict && (
+            <div className="mt-2">
+              <ErrorBanner error={review.error} />
+              <Button variant="secondary" loading={review.isPending} onClick={() => review.mutate()}>Use saved unit</Button>
+            </div>
+          )}
         </div>
         <Field label="Name" className="sm:col-span-2" error={err('name')}>
           <Input value={v.name} placeholder="e.g. Cement OPC 53 grade" aria-invalid={!!err('name')} onChange={(e) => set('name', e.target.value)} />
@@ -196,8 +234,8 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: Item; onClose: (
             ))}
           </Select>
         </Field>
-        <Field label="Unit" hint="bag, kg, MT, cft, brass, nos" error={err('uom')}>
-          <Input value={v.uom} aria-invalid={!!err('uom')} onChange={(e) => set('uom', e.target.value)} />
+        <Field label="Unit" hint={unitLocked ? 'Existing records use this unit. Create another item for a different unit.' : 'bag, kg, MT, cft, brass, nos'} error={err('uom')}>
+          <Input disabled={unitLocked || unitConflict} value={v.uom} aria-invalid={!!err('uom')} onChange={(e) => set('uom', e.target.value)} />
         </Field>
         <Field label="HSN/SAC" hint="Ask the CA if unsure" error={err('hsnSac')}>
           <Input value={v.hsnSac} inputMode="numeric" className="tabular-nums" aria-invalid={!!err('hsnSac')} onChange={(e) => set('hsnSac', e.target.value)} />

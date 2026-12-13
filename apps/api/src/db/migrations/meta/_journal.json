@@ -232,6 +232,13 @@
       "when": 1797111475913,
       "tag": "0032_attachment_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797111475914,
+      "tag": "0033_stock_issue_requests",
+      "breakpoints": true
     }
   ]
 }

@@ -63,3 +63,21 @@ The task report mixed historical pay rates with today's overtime and hours setti
 A posted commission in the synthetic case left ₹1,000 brokerage and ₹20 withholding. Payment settled ₹980. Cancelling the booking after payment preserved the accrual. Reversing the transfer then restored ₹980 payable. In the control where cancellation preceded payment, the accrual itself reversed. Both outcomes must reconcile to their journals.
 
 The prior booking and partner views ran settlement updates on reads and could clear the voucher reference. The staff ledger could then show a payable without identifying the cancelled booking. Compare the [ledger, partner, booking and summary views](../../../apps/api/src/sales/commissionReversal.test.ts) against the same vouchers. Retain the last cancelled link while available. When a payment is retried, check the operator, booking, stage, net and prior voucher under lock. Reject stale inputs and competing duplicate drafts. No new rule on commission forfeiture or tax rates follows from this work.
+
+## JV payment classification
+
+[ERPNext's immutable ledger](https://docs.frappe.io/erpnext/immutable-ledger-in-erpnext) preserves posted amounts and adds reversing rows on cancellation. [Business Central's reversal workflow](https://learn.microsoft.com/en-gb/dynamics365/business-central/finance-how-reverse-journal-posting) corrects a posting with an offsetting entry. Neither source determines the commercial split of a JV parcel.
+
+Aghora displayed a ₹2,500 payment as a land advance after an editor changed the tranche kind. The journal still debited refundable deposits. Check the live payment links while holding the same locks used for payout. Allow names and terms to change within existing constraints. Prevent a reclassification until all posted payments have been explicitly reversed. Check partial payments, simultaneous approval and an old draft where the classification changed before posting. See [tranche classification tests](../../../apps/api/src/jv/trancheClassification.test.ts).
+
+## Inventory units and supplier rates
+
+[NetSuite's item unit setup](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N2212390.html) restricts changes to an assigned unit type. [Business Central's unit guide](https://learn.microsoft.com/en-us/dynamics365/business-central/inventory-how-setup-units-of-measure) distinguishes the base inventory unit and explicitly converted purchasing or sales units.
+
+Aghora has one inventory unit and no conversion ratio. In the fixture, a purchase order retained ten bags while the master edit changed the same stock to ten kilograms. A supplier rate also needs its original denominator. Protect the unit after the first recorded rate, indent, order, delivery, stock entry, norm, equipment or site quantity. Do not infer a conversion or rewrite existing data. Allow corrections on unused items. Verify a transaction racing the first rate and a zero balance with movement history in the [unit tests](../../../apps/api/src/procurement/unitIntegrity.test.ts).
+
+## Lost stock issue response
+
+[ERPNext's Stock Entry](https://docs.frappe.io/erpnext/stock-entry) reduces the source warehouse on a material issue. [Stripe's request replay documentation](https://docs.stripe.com/api/idempotent_requests) explains using a repeatable request key and comparing parameters when a client loses the response. Aghora uses this retry principle locally. No payment provider is involved.
+
+The old stock form sent another independent write after a dropped reply. Sufficient stock meant that retry could post the same physical use twice. An exhausted balance could hide the original request. Give each issue a unique operator-scoped identity, compare site, item, quantity, work date and note, and serialize lookup with creation. Before retry, distinguish a saved movement from an authoritative missing result. Preserve the exact request through reload and deny a different operator or inaccessible site. Reconcile the quantity, value, journal, audit and supervisor response. See the [request tests](../../../apps/api/src/procurement/stockIssueRequest.test.ts).

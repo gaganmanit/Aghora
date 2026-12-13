@@ -19,7 +19,8 @@ export const forbidden = () => new DomainError('FORBIDDEN', 403, 'You do not hav
 /** Items by id; 422 UNKNOWN_ITEM if any is missing, ITEM_INACTIVE if one is inactive (unless allowed). */
 export async function loadItems(db: DbOrTx, ids: readonly string[], opts: { allowInactive?: readonly string[] } = {}): Promise<Map<string, Item>> {
   const wanted = [...new Set(ids)];
-  const rows = wanted.length === 0 ? [] : await db.select().from(items).where(inArray(items.id, wanted));
+  // Keep the units read to build a new line stable until its reference exists.
+  const rows = wanted.length === 0 ? [] : await db.select().from(items).where(inArray(items.id, wanted)).orderBy(items.id).for('share');
   const byId = new Map(rows.map((r) => [r.id, r]));
   for (const id of wanted) {
     const it = byId.get(id);

@@ -1,0 +1,4 @@
+ALTER TABLE "stock_movements" ADD COLUMN "request_id" uuid;--> statement-breakpoint
+ALTER TABLE "stock_movements" ADD COLUMN "request_fingerprint" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "stock_movements_issue_request_unique" ON "stock_movements" USING btree ("created_by","request_id") WHERE "stock_movements"."request_id" is not null;--> statement-breakpoint
+ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_issue_request_check" CHECK (("stock_movements"."request_id" is null and "stock_movements"."request_fingerprint" is null) or ("stock_movements"."request_id" is not null and "stock_movements"."request_fingerprint" is not null and "stock_movements"."request_fingerprint" ~ '^[a-f0-9]{64}$' and "stock_movements"."type" = 'ISSUE' and "stock_movements"."source_type" = 'issue'));

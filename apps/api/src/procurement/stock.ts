@@ -22,9 +22,21 @@ import { projects } from '../db/schema/masters.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from './common.js';
+import { assertStockIssueOperator, findStockIssueRequest, replayStockIssueRequest, stockIssueRequestFields } from './stockIssueRequest.js';
 
 const balanceQuery = z.object({ projectId: z.string().uuid().optional() });
 const movementQuery = z.object({ projectId: z.string().uuid().optional(), itemId: z.string().uuid().optional() });
+const issueRequestParams = z.object({ requestId: z.string().uuid().transform((id) => id.toLowerCase()) }).strict();
+const issueRequestQuery = z.object({
+  projectId: z.string().uuid().transform((id) => id.toLowerCase()),
+  expectedOperatorId: z.string().uuid().optional(),
+}).strict();
+
+/** Keep the private fingerprint out of API responses and issue audit content. */
+function issueView(movement: typeof stockMovements.$inferSelect) {
+  const { requestFingerprint: _fingerprint, requestId, ...row } = movement;
+  return { ...row, qty: qtyOut(row.qty)!, ...(requestId ? { requestId } : {}) };
+}
 
 /** Serialises stock changes of one project + item (balance reads and the movement that follows). */
 export async function lockStock(tx: Tx, projectId: string, itemId: string): Promise<void> {
@@ -58,7 +70,10 @@ export function unitCost(valuePaise: number, qtyMilli: bigint): number {
  * (INSUFFICIENT_STOCK).
  */
 export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audit: AuditInfo = {}) {
+  assertStockIssueOperator(user, input.expectedOperatorId);
   assertProjectAccess(user, input.projectId);
+  const replay = await replayStockIssueRequest(tx, input, user);
+  if (replay) return issueView(replay);
   const [project] = await tx.select({ code: projects.code, status: projects.status }).from(projects).where(eq(projects.id, input.projectId));
   if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
   const item = (await loadItems(tx, [input.itemId], { allowInactive: [input.itemId] })).get(input.itemId)!;
@@ -110,10 +125,12 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
       note: input.note ?? null,
       journalEntryId: entry?.entryId ?? null,
       createdBy: user.id,
+      ...stockIssueRequestFields(input, user.id),
     })
     .returning();
-  await writeAudit(tx, { actor, ...audit, action: 'issue', entity: 'stock_movements', entityId: id, after: mv });
-  return { ...mv!, qty: qtyOut(mv!.qty)! };
+  const view = issueView(mv!);
+  await writeAudit(tx, { actor, ...audit, action: 'issue', entity: 'stock_movements', entityId: id, after: view });
+  return view;
 }
 
 /** On-hand quantity and value per project and item (non-zero rows), with the reorder flag. */
@@ -210,6 +227,16 @@ const noMoney = <T extends object>(r: T) => Object.fromEntries(Object.entries(r)
  * issues to work (stock.issue; supervisors on their projects).
  */
 export async function stockRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/stock/issues/requests/:requestId', { preHandler: [app.authenticate, requirePermission('stock.issue')] }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { requestId } = issueRequestParams.parse(req.params);
+    const { projectId, expectedOperatorId } = issueRequestQuery.parse(req.query);
+    assertStockIssueOperator(req.user, expectedOperatorId);
+    const movement = await app.db.transaction((tx) => findStockIssueRequest(tx, requestId, projectId, req.user));
+    const view = issueView(movement);
+    return req.user.role === 'supervisor' ? noMoney(view) : view;
+  });
+
   app.get('/api/stock/balances', { preHandler: app.authenticate }, async (req) => {
     const q = balanceQuery.parse(req.query);
     const sup = req.user.role === 'supervisor';

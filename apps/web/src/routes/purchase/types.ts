@@ -51,6 +51,7 @@ export interface VendorItem {
 
 /** GET /api/items/:id */
 export interface ItemDetail extends Item {
+  unitLocked?: boolean;
   vendors: Array<Pick<VendorItem, 'id' | 'vendorId' | 'vendorName' | 'verificationStatus' | 'ratePaise' | 'gstBps' | 'preferredRank' | 'validFrom' | 'active'>>;
   stock: Array<{ projectId: string; qty: string }>;
 }

@@ -324,11 +324,26 @@ function TrancheDrawer({ jv, tranche, onClose }: { jv: JvDetail; tranche?: Tranc
     trancheDraft(tranche ? { name: tranche.name, kind: tranche.kind, amountPaise: tranche.amountPaise, dueDate: tranche.dueDate ?? '', requires: tranche.requires } : {}),
   );
   const [tried, setTried] = useState(false);
+  const [kindConflict, setKindConflict] = useState(false);
+  const [reviewed, setReviewed] = useState<Tranche | null>(null);
+  const reviewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (kindConflict) {
+      reviewRef.current?.focus();
+      reviewRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [kindConflict]);
   const body = trancheBody(t);
   const parsed = trancheInputSchema.safeParse(body);
   const errors = tried ? fieldErrors(parsed.error) : {};
   const save = useMutation({
     mutationFn: () => (tranche ? api<JvDetail>(`/api/jv/tranches/${tranche.id}`, { method: 'PATCH', body }) : api<JvDetail>(`/api/jv/${jv.id}/tranches`, { method: 'POST', body })),
+    onError: error => {
+      if (error instanceof ApiError && error.code === 'TRANCHE_KIND_POSTED') {
+        setKindConflict(true);
+        setReviewed(null);
+      }
+    },
     onSuccess: async (saved) => {
       qc.setQueryData(jvKey(jv.id), saved);
       await qc.invalidateQueries({ queryKey: JV_ROOT });
@@ -336,6 +351,18 @@ function TrancheDrawer({ jv, tranche, onClose }: { jv: JvDetail; tranche?: Tranc
       onClose();
     },
   });
+  const check = useMutation({
+    mutationFn: async () => {
+      const saved = await api<JvDetail>(`/api/jv/${jv.id}`);
+      const current = saved.id === jv.id && saved.tranches.find(row => row.id === tranche?.id && row.agreementId === jv.id);
+      if (!current) throw new ApiError(409, 'TRANCHE_NOT_CONFIRMED', 'The saved tranche could not be confirmed. Keep these entries and reopen the parcel to review it.');
+      return current;
+    },
+    onMutate: () => setReviewed(null),
+    onSuccess: current => setReviewed(current),
+  });
+  const postedKind = reviewed ? (reviewed.paidPaise > 0 ? reviewed.kind : null) : tranche && tranche.paidPaise > 0 ? tranche.kind : null;
+  const needsReview = kindConflict && (!reviewed || reviewed.paidPaise > 0 && t.kind !== reviewed.kind);
   return (
     <Drawer
       width="lg"
@@ -349,6 +376,7 @@ function TrancheDrawer({ jv, tranche, onClose }: { jv: JvDetail; tranche?: Tranc
           </Button>
           <Button
             loading={save.isPending}
+            disabled={check.isPending || needsReview}
             onClick={() => {
               setTried(true);
               if (parsed.success) save.mutate();
@@ -360,8 +388,26 @@ function TrancheDrawer({ jv, tranche, onClose }: { jv: JvDetail; tranche?: Tranc
       }
     >
       <div className="space-y-4">
-        <ErrorBanner error={save.error} />
-        <TrancheFields idPrefix="tranche" value={t} onChange={setT} errors={errors} />
+        {!(save.error instanceof ApiError && save.error.code === 'TRANCHE_KIND_POSTED') && <ErrorBanner error={save.error} />}
+        {(postedKind || kindConflict) && <div ref={reviewRef} tabIndex={-1} className="scroll-mt-5 rounded-lg outline-none">
+          <Callout tone={kindConflict ? 'warning' : 'info'} role={kindConflict ? 'alert' : undefined} title={kindConflict ? 'Payment needs review' : 'Payment kind is fixed'}
+            action={kindConflict ? <>
+              <Button variant="secondary" loading={check.isPending} onClick={() => check.mutate()}>Review saved tranche</Button>
+              {reviewed && reviewed.paidPaise > 0 && t.kind !== reviewed.kind && <Button variant="secondary" onClick={() => {
+                setT(previous => ({ ...previous, kind: reviewed.kind }));
+                setKindConflict(false);
+                save.reset();
+              }}>Use saved kind</Button>}
+            </> : undefined}>
+            {kindConflict && <p>A payment was posted while this form was open. Your entries are kept. Review the saved tranche before continuing.</p>}
+            {postedKind && <p>Posted payments use the {postedKind === 'deposit' ? 'refundable deposit' : 'land advance'} ledger. Reverse every posted payment before changing the kind.</p>}
+            {reviewed && reviewed.paidPaise === 0 && <p>No posted payment remains. Review your entries, then save when ready.</p>}
+          </Callout>
+          <div className="mt-3"><ErrorBanner error={check.error} /></div>
+        </div>}
+        <fieldset disabled={save.isPending || check.isPending}>
+          <TrancheFields idPrefix="tranche" value={t} onChange={setT} errors={errors} kindLocked={!!postedKind} />
+        </fieldset>
       </div>
     </Drawer>
   );
