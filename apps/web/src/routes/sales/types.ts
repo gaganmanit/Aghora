@@ -346,6 +346,7 @@ export interface Commission {
   voucherId: string | null;
   voucherNo?: string | null;
   voucherStatus?: DocStatus | null;
+  cancelledVoucherId?: string | null;
   createdAt: string;
 }
 

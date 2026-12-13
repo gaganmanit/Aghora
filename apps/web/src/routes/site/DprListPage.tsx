@@ -25,6 +25,7 @@ export function DprListPage() {
   const navigate = useNavigate();
   const list = useQuery({
     queryKey: [...DPR_LISTS_KEY, {}],
+    refetchOnWindowFocus: 'always',
     queryFn: () => api<DprSummaryRow[]>('/api/dpr'),
   });
   const summary = useDprSummary();
@@ -33,10 +34,10 @@ export function DprListPage() {
   const [projectId, setProjectId] = useState('');
   const [q, setQ] = useState('');
   const canWrite = !!me && can(me.role, 'dpr.create');
-  const filtered = (list.data ?? []).filter((d) => (!projectId || d.projectId === projectId) && matches(q, d.docNo, d.projectCode, d.projectName, d.activities));
+  const filtered = (list.error ? [] : list.data ?? []).filter((d) => (!projectId || d.projectId === projectId) && matches(q, d.docNo, d.projectCode, d.projectName, d.activities));
   const rows = filtered.filter((d) => !tab || d.status === tab);
-  const count = (t: DocStatus) => (list.data ? filtered.filter((d) => d.status === t).length : undefined);
-  const s = summary.data;
+  const count = (t: DocStatus) => (!list.error && list.data ? filtered.filter((d) => d.status === t).length : undefined);
+  const s = summary.error ? undefined : summary.data;
 
   const columns: Column<DprSummaryRow>[] = [
     {
@@ -116,16 +117,16 @@ export function DprListPage() {
           value={s ? `${s.submittedToday} of ${s.activeProjects}` : '—'}
           sub={s ? (s.missingToday ? `${s.missingToday} ${s.missingToday === 1 ? 'site' : 'sites'} not yet` : 'Every site has reported') : undefined}
         />
-        <StatCard label="Awaiting review" icon={Clock3} tone="blue" loading={summary.isPending} value={s?.awaitingReview ?? 0} sub="Submitted, not reviewed" />
+        <StatCard label="Awaiting review" icon={Clock3} tone="blue" loading={summary.isPending} value={s?.awaitingReview ?? '—'} sub="Submitted, not reviewed" />
         <StatCard
           label="Open blockers"
           icon={TriangleAlert}
           tone="amber"
           loading={summary.isPending}
-          value={s?.openBlockers ?? 0}
-          sub={s?.hoursLostOpen ? `${s.hoursLostOpen.toLocaleString('en-IN')} hours lost so far` : 'Nothing holding work up'}
+          value={s?.openBlockers ?? '—'}
+          sub={s ? s.hoursLostOpen ? `${s.hoursLostOpen.toLocaleString('en-IN')} hours lost so far` : 'Nothing holding work up' : undefined}
         />
-        <StatCard label="Off the norm, 7 days" icon={Scale} tone="red" loading={summary.isPending} value={s?.variances7Days ?? 0} sub="Contractor material use" />
+        <StatCard label="Off the norm, 7 days" icon={Scale} tone="red" loading={summary.isPending} value={s?.variances7Days ?? '—'} sub="Contractor material use" />
       </div>
       {s && s.projects.length > 0 && <TodayStrip kpis={s} canWrite={canWrite} />}
 
@@ -186,7 +187,7 @@ export function DprListPage() {
           {
             id: '' as Tab,
             label: 'All',
-            count: list.data ? filtered.length : undefined,
+            count: !list.error && list.data ? filtered.length : undefined,
           },
           { id: 'draft' as Tab, label: 'Draft', count: count('draft') },
           {
@@ -220,7 +221,7 @@ export function DprListPage() {
           </TableToolbar>
         }
         empty={
-          q || tab || projectId
+          list.error ? { icon: NotebookPen, title: 'Report list unavailable' } : q || tab || projectId
             ? {
                 icon: NotebookPen,
                 title: 'No reports match',

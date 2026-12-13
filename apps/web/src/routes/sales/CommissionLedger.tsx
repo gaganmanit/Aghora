@@ -2,8 +2,8 @@ import { bpsPct, can, formatINR, type CommissionStatus } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { BadgeCheck, Banknote, Coins } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useRef, useState } from 'react';
+import { api, ApiError, type SessionUser } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, DataTable, Dialog, Field, FootCell, Input, StatusBadge, Tabs, toast, type Column } from '../../components/ui';
@@ -14,6 +14,25 @@ import { COMMISSIONS_KEY, SALES_ROOT, type Commission } from './types';
 
 type Tab = 'open' | CommissionStatus | 'all';
 
+function samePayable(a: Commission, b: Commission | undefined, partnerId?: string): boolean {
+  return !!b && a.id === b.id && a.bookingId === b.bookingId && a.bookingNo === b.bookingNo
+    && a.bookingStage === b.bookingStage && a.basePaise === b.basePaise && a.bps === b.bps
+    && a.amountPaise === b.amountPaise && a.tdsPaise === b.tdsPaise && a.netPaise === b.netPaise
+    && (a.cancelledVoucherId ?? null) === (b.cancelledVoucherId ?? null)
+    && b.status === 'approved' && !b.voucherId
+    && (!a.channelPartnerId || a.channelPartnerId === b.channelPartnerId)
+    && (!partnerId || partnerId === b.channelPartnerId)
+    && (!a.projectId || a.projectId === b.projectId);
+}
+
+function CancelledVoucher({ c, allowed }: { c: Commission; allowed: boolean }) {
+  return allowed && c.cancelledVoucherId ? (
+    <Link to="/vouchers/$id" params={{ id: c.cancelledVoucherId }} className="inline-block text-label text-blue-700 hover:underline" onClick={(e) => e.stopPropagation()}>
+      Cancelled voucher
+    </Link>
+  ) : null;
+}
+
 /**
  * Commission payable/paid ledger: accrued on booking, eligible once the agreement is executed,
  * approved by an owner or manager (posts the expense and payable, less TDS), then paid by a voucher.
@@ -23,13 +42,15 @@ export function CommissionLedger({ partnerId, rows: given }: { partnerId?: strin
   const qc = useQueryClient();
   const [tab, setTab] = useState<Tab>(partnerId ? 'all' : 'open');
   const [paying, setPaying] = useState<Commission | null>(null);
-  const list = useQuery({ queryKey: [...COMMISSIONS_KEY, partnerId ?? ''], queryFn: () => api<Commission[]>(`/api/commissions${partnerId ? `?channelPartnerId=${partnerId}` : ''}`), enabled: !given });
+  const key = [...COMMISSIONS_KEY, partnerId ?? ''];
+  const list = useQuery({ queryKey: key, queryFn: () => api<Commission[]>(`/api/commissions${partnerId ? `?channelPartnerId=${partnerId}` : ''}`), enabled: !given || !!paying, refetchOnWindowFocus: 'always' });
   const all = given ?? list.data ?? [];
   const inTab = (c: Commission, t: Tab) => (t === 'all' ? true : t === 'open' ? ['eligible', 'approved'].includes(c.status) : c.status === t);
   const rows = all.filter((c) => inTab(c, tab));
   const count = (t: Tab) => all.filter((c) => inTab(c, t)).length;
   const canApprove = !!me && can(me.role, 'bookings.approve');
   const canPay = !!me && can(me.role, 'vouchers.create');
+  const canReadVoucher = !!me && (can(me.role, 'vouchers.create') || can(me.role, 'reports.view'));
   const approve = useMutation({
     mutationFn: (c: Commission) => api(`/api/commissions/${c.id}/approve`, { method: 'POST', body: {} }),
     onSuccess: async () => {
@@ -51,6 +72,8 @@ export function CommissionLedger({ partnerId, rows: given }: { partnerId?: strin
             {c.clientName}
             {c.unitNo ? ` · ${c.unitNo}` : ''}
           </p>
+          {c.bookingStage === 'cancelled' && <p className="text-label font-medium text-amber-800">Booking cancelled</p>}
+          <CancelledVoucher c={c} allowed={canReadVoucher} />
         </div>
       ),
     },
@@ -114,6 +137,7 @@ export function CommissionLedger({ partnerId, rows: given }: { partnerId?: strin
             onClick={(e) => {
               e.stopPropagation();
               setPaying(c);
+              void list.refetch();
             }}
           >
             Pay
@@ -170,6 +194,8 @@ export function CommissionLedger({ partnerId, rows: given }: { partnerId?: strin
                 <p className="text-label text-slate-500 tabular-nums">
                   {c.bookingNo} · {bpsPct(c.bps)} of {formatINR(c.basePaise)}
                 </p>
+                {c.bookingStage === 'cancelled' && <p className="text-label font-medium text-amber-800">Booking cancelled</p>}
+                <CancelledVoucher c={c} allowed={canReadVoucher} />
               </div>
               <CommissionBadge status={c.status} size="sm" />
             </div>
@@ -182,40 +208,78 @@ export function CommissionLedger({ partnerId, rows: given }: { partnerId?: strin
           </div>
         )}
       />
-      {paying && <PayDialog c={paying} onClose={() => setPaying(null)} />}
+      {paying && <PayDialog c={paying} latest={all.find((c) => c.id === paying.id)} checked={list.data?.find((c) => c.id === paying.id)}
+        queryKey={key} partnerId={partnerId} checking={list.fetchStatus !== 'idle'} failed={list.isError} canPay={canPay} canReadVoucher={canReadVoucher}
+        check={() => { void list.refetch(); }} onClose={() => setPaying(null)} />}
     </div>
   );
 }
 
-function PayDialog({ c, onClose }: { c: Commission; onClose: () => void }) {
+function PayDialog({ c, latest, checked, queryKey, partnerId, checking, failed, canPay, canReadVoucher, check, onClose }: {
+  c: Commission; latest?: Commission; checked?: Commission; queryKey: readonly string[]; partnerId?: string;
+  checking: boolean; failed: boolean; canPay: boolean; canReadVoucher: boolean; check: () => void; onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [date, setDate] = useState(todayIst());
   const [account, setAccount] = useState('');
+  const [operatorId] = useState(() => qc.getQueryData<SessionUser>(['me'])?.id);
+  const busy = useRef(false);
+  const sameOperator = !!operatorId && qc.getQueryData<SessionUser>(['me'])?.id === operatorId;
+  const invalidated = qc.getQueryState(queryKey)?.isInvalidated ?? true;
+  const available = !checking && !failed && !invalidated && canPay && sameOperator && samePayable(c, latest)
+    && samePayable(c, checked, partnerId);
+  const shown = latest && !samePayable(c, latest) ? latest : checked ?? latest ?? c;
+  const alreadyPaid = !checking && !failed && sameOperator && shown.status === 'paid';
+  const feedback = checking ? 'Checking the payable…'
+    : failed ? 'The payable could not be checked. Check again before proceeding.'
+    : !sameOperator ? 'The signed-in user changed. Close this dialog and review the payable again.'
+    : alreadyPaid ? 'This commission has already been paid.'
+    : 'The commission changed or is no longer available. Close this dialog and review the ledger before creating a payment.';
   const pay = useMutation({
-    mutationFn: () => api<{ voucherId: string }>(`/api/commissions/${c.id}/pay`, { method: 'POST', body: { date, cashBankAccountId: account } }),
+    mutationFn: async () => {
+      const state = qc.getQueryState<Commission[]>(queryKey);
+      const actor = qc.getQueryData<SessionUser>(['me']);
+      if (!actor || !operatorId || actor.id !== operatorId || !can(actor.role, 'vouchers.create') || state?.status !== 'success' || state.fetchStatus !== 'idle'
+        || state.isInvalidated || !samePayable(c, state.data?.find((row) => row.id === c.id), partnerId) || !samePayable(c, latest)) {
+        throw new ApiError(409, 'COMMISSION_CHANGED', 'Check the payable and review the current ledger before creating a payment.');
+      }
+      return api<{ voucherId: string }>(`/api/commissions/${c.id}/pay`, { method: 'POST', body: {
+        date, cashBankAccountId: account,
+        expected: { operatorId, bookingId: c.bookingId, bookingStage: c.bookingStage, netPaise: c.netPaise, cancelledVoucherId: c.cancelledVoucherId ?? null },
+      } });
+    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: SALES_ROOT });
       toast.success('Payment voucher created for the accountant');
       onClose();
     },
+    onSettled: () => { busy.current = false; },
   });
   return (
     <Dialog
-      title={`Pay ${c.partnerName ?? 'the partner'} ${formatINR(c.netPaise)}`}
-      description={`Commission ${formatINR(c.amountPaise)} on ${c.bookingNo}, less TDS ${formatINR(c.tdsPaise)}. A draft payment voucher clears the payable; attach the bank advice before submitting it.`}
+      title={alreadyPaid ? `Paid · ${shown.partnerName ?? 'Partner'} · ${formatINR(shown.netPaise)}` : `Pay ${shown.partnerName ?? 'the partner'} ${formatINR(shown.netPaise)}`}
+      description={`Commission ${formatINR(shown.amountPaise)} on ${shown.bookingNo}, less TDS ${formatINR(shown.tdsPaise)}.${available ? ' Create a draft payment voucher and attach bank advice before submitting it. Posting it clears the payable.' : ''}`}
       onClose={onClose}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button icon={Banknote} disabled={!account} loading={pay.isPending} onClick={() => pay.mutate()}>
+          <Button icon={Banknote} disabled={!account || !date || !available} loading={pay.isPending} onClick={() => {
+            if (busy.current) return;
+            busy.current = true;
+            pay.mutate();
+          }}>
             Create payment
           </Button>
         </>
       }
     >
       <div className="space-y-3">
+        {shown.bookingStage === 'cancelled' && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><p className="font-semibold">Booking cancelled</p>{!alreadyPaid && <p>Review this payable before proceeding.</p>}</div>}
+        <CancelledVoucher c={shown} allowed={canReadVoucher} />
+        {!available && <p role="status" className="text-sm text-slate-600">{feedback}</p>}
+        <Button variant="secondary" size="sm" loading={checking} disabled={pay.isPending} onClick={check}>Check payable</Button>
         <ErrorBanner error={pay.error} />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Date">

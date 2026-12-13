@@ -26,6 +26,7 @@ export const WEATHER_ICON: Record<Weather, LucideIcon> = {
 export const useDprSummary = () =>
   useQuery({
     queryKey: DPR_SUMMARY_KEY,
+    refetchOnWindowFocus: 'always',
     queryFn: () => api<DprKpis>('/api/dpr/summary'),
   });
 

@@ -406,7 +406,10 @@ export async function listDprs(db: DbOrTx, f: { projectId?: string; status?: Doc
       status: dailyReports.status,
       createdBy: dailyReports.createdBy,
       createdAt: dailyReports.createdAt,
-      headcount: sql<number>`(select coalesce(sum(headcount), 0)::int from ${dprManpower} m where m.dpr_id = "daily_reports"."id")`,
+      headcount: sql<number>`case when ${dailyReports.status} = 'draft' then
+        (select coalesce(sum(m.headcount), 0)::int from ${dprManpower} m where m.dpr_id = "daily_reports"."id" and m.source = 'contractor')
+        + (select count(*)::int from ${attendance} a where a.project_id = "daily_reports"."project_id" and a.date = "daily_reports"."report_date" and a.status <> 'A')
+        else (select coalesce(sum(m.headcount), 0)::int from ${dprManpower} m where m.dpr_id = "daily_reports"."id") end`,
       workCount: sql<number>`(select count(*)::int from ${dprWork} w where w.dpr_id = "daily_reports"."id")`,
       activities: sql<string | null>`(select string_agg(w.activity, ', ' order by w.line_no) from ${dprWork} w where w.dpr_id = "daily_reports"."id")`,
       openHindrances: sql<number>`(select count(*)::int from ${dprHindrances} h where h.dpr_id = "daily_reports"."id" and h.status = 'open')`,

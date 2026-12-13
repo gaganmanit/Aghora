@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AUTHORITY_STATUSES,
+  BOOKING_STAGES,
   JV_APPROVAL_KINDS,
   JV_SHARE_MODELS,
   JV_STATUSES,
@@ -330,7 +331,18 @@ export const demandCreateSchema = z.object({ invoiceDate: dateSchema, dueDate: d
 export const advanceAdjustSchema = z.object({ date: dateSchema, amountPaise: paise.refine((p) => p > 0, "Enter the amount") }).strict();
 
 /** Pays an approved commission: a draft payment voucher for the accountant. */
-export const commissionPaySchema = z.object({ date: dateSchema, cashBankAccountId: uuid }).strict();
+export const commissionPaySchema = z.object({
+  date: dateSchema,
+  cashBankAccountId: uuid,
+  // Older clients can still pay unchanged active bookings.
+  expected: z.object({
+    operatorId: uuid,
+    bookingId: uuid,
+    bookingStage: z.enum(BOOKING_STAGES),
+    netPaise: paise,
+    cancelledVoucherId: uuid.nullable(),
+  }).strict().optional(),
+}).strict();
 
 // --- JV land -----------------------------------------------------------------------------------
 

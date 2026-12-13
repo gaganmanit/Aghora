@@ -75,7 +75,7 @@ export function DprForm({ dpr: observedDpr, projectId: initialProject, onSaved, 
   const [opened, setOpened] = useState<{ key: string; context: DprContext; project?: Project } | null>(null);
   const key = `${projectId}-${date}`;
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
-  const ctx = useQuery({ queryKey: dprContextKey(projectId, date), queryFn: () => api<DprContext>(`/api/projects/${projectId}/dpr-context/${date}`), enabled: !!projectId && validDate });
+  const ctx = useQuery({ queryKey: dprContextKey(projectId, date), queryFn: () => api<DprContext>(`/api/projects/${projectId}/dpr-context/${date}`), enabled: !!projectId && validDate, refetchOnWindowFocus: 'always' });
   const validContext = ctx.data?.projectId === projectId && ctx.data.date === date ? ctx.data : undefined;
   useEffect(() => { if (!chosen && projectId) setChosen(projectId); }, [chosen, projectId]);
   useEffect(() => {
@@ -184,7 +184,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
 
   const woItem = new Map(ctx.woItems.map((i) => [i.id, i]));
   const issued = new Map(ctx.issued.map((i) => [i.itemId, i]));
-  const directTotal = ctx.direct.reduce((s, d) => s + d.headcount, 0);
+  const directTotal = contextError ? undefined : ctx.direct.reduce((s, d) => s + d.headcount, 0);
   const crewTotal = crews.reduce((s, c) => s + (c.headcount || 0), 0);
 
   // --- validation ---
@@ -493,10 +493,10 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
         />
       </Card>
 
-      <Section title="People on site" description={`${directTotal + crewTotal} today: ${directTotal} direct (from attendance), ${crewTotal} with contractors.`} icon={HardHat}>
+      <Section title="People on site" description={directTotal === undefined ? 'Attendance could not be checked. Contractor entries are kept.' : `${directTotal + crewTotal} today: ${directTotal} direct (from attendance), ${crewTotal} with contractors.`} icon={HardHat}>
         <div className="rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200/70">
           <p className="text-label font-medium text-slate-500">Direct labour (attendance)</p>
-          {ctx.direct.length ? (
+          {contextError ? <p role="status" className="mt-1 text-sm text-amber-900">Attendance unavailable</p> : ctx.direct.length ? (
             <ul className="mt-1.5 flex flex-wrap gap-1.5">
               {ctx.direct.map((d) => (
                 <li key={d.trade} className="rounded-full bg-white px-2.5 py-1 text-sm text-slate-700 ring-1 ring-slate-200">
@@ -511,8 +511,8 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
         {crews.map((c, n) => {
           const e: { contractorId?: string; trade?: string } = tried ? crewErr(c) : {};
           return (
-            <div key={c.key} className="grid grid-cols-[minmax(0,1fr)_2.75rem] gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_9.5rem_2.75rem] sm:items-end">
-              <Field compact label="Contractor" error={e.contractorId}>
+            <div key={c.key} className="grid grid-cols-[minmax(0,1fr)_6.25rem_2.75rem] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_9.5rem_2.75rem]">
+              <Field compact className="col-span-2 min-w-0 sm:col-span-1" label="Contractor" error={e.contractorId}>
                 <Select
                   className="min-h-11"
                   value={c.contractorId}
@@ -528,7 +528,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                 </Select>
               </Field>
               <IconButton icon={Trash2} label={`Remove crew ${n + 1}`} className="size-11 sm:order-last" onClick={() => setCrews((cs) => cs.filter((x) => x.key !== c.key))} />
-              <Field compact label="Trade" error={e.trade}>
+              <Field compact className="min-w-0" label="Trade" error={e.trade}>
                 <Input
                   inputSize="lg"
                   list="dpr-trades"
@@ -538,7 +538,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                   onChange={(ev) => setCrews((cs) => cs.map((x) => (x.key === c.key ? { ...x, trade: ev.target.value } : x)))}
                 />
               </Field>
-              <Field compact label="Headcount">
+              <Field compact className="col-span-2 sm:col-span-1" label="Headcount">
                 <Stepper value={c.headcount} label={`Crew ${n + 1} headcount`} onChange={(v) => setCrews((cs) => cs.map((x) => (x.key === c.key ? { ...x, headcount: v } : x)))} />
               </Field>
             </div>
@@ -878,21 +878,20 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
       </fieldset>
       {!reason && !blocked && <ErrorBanner error={save.error} />}
       <StickyBar>
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center justify-end gap-1.5 sm:gap-3">
           <p className="mr-auto hidden text-sm whitespace-nowrap text-slate-500 sm:block">
             <span className="font-semibold text-slate-900 tabular-nums">{work.length}</span> {work.length === 1 ? 'activity' : 'activities'} ·{' '}
-            <span className="font-semibold text-slate-900 tabular-nums">{directTotal + crewTotal}</span> people
+            <span className="font-semibold text-slate-900 tabular-nums">{directTotal === undefined ? '—' : directTotal + crewTotal}</span> people
           </p>
           {onCancel && (
-            <Button variant="ghost" className="hidden sm:inline-flex" disabled={save.isPending} onClick={onCancel}>
+            <Button variant="ghost" className="mr-auto max-sm:px-2 sm:mr-0" disabled={save.isPending} onClick={onCancel}>
               Cancel
             </Button>
           )}
-          <span className="flex-1 sm:hidden" />
-          <Button variant="secondary" disabled={save.isPending || check.isPending || !!reason || blocked} loading={save.isPending && save.variables === false} onClick={() => go(false)}>
+          <Button variant="secondary" className="max-sm:px-2" disabled={save.isPending || check.isPending || !!reason || blocked} loading={save.isPending && save.variables === false} onClick={() => go(false)}>
             Save draft
           </Button>
-          <Button type="submit" icon={Send} disabled={save.isPending || check.isPending || !!reason || blocked} loading={save.isPending && save.variables === true}>
+          <Button type="submit" className="max-sm:px-2" icon={Send} disabled={save.isPending || check.isPending || !!reason || blocked} loading={save.isPending && save.variables === true}>
             Submit
           </Button>
         </div>

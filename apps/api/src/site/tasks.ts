@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, between, eq, sql } from 'drizzle-orm';
+import { and, asc, between, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ATTENDANCE_BACKDATE_DAYS,
@@ -15,7 +15,7 @@ import { attachmentsOf, registerDocType, todayIst, type WorkflowDoc } from '../a
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
-import { attendance, wageSheetLines } from '../db/schema/labour.js';
+import { attendance, wageSheetLines, wageSheets } from '../db/schema/labour.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { attendanceDays, projectTasks } from '../db/schema/site.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
@@ -65,41 +65,74 @@ export async function listTasks(db: DbOrTx, projectId: string) {
 
 /**
  * Direct-labour cost of a project by task over a date range: days (P + ½H), OT hours and
- * wages at each labourer's rate (the wage sheet's snapshot rate where the day is on one, else
- * the current master rate), worked out with the wage maths per labourer and task. Days with no
- * task show under "Not tagged".
+ * Held days use the wage sheet's rate, hours and multiplier. Fractional paise are carried
+ * chronologically across the entire sheet using rounded cumulative differences, so task and
+ * date slices add back to the sheet. Unheld days remain estimates at current settings, worked
+ * out per labourer and task. Days with no task show under "Not tagged".
  */
 export async function taskCosts(db: DbOrTx, projectId: string, from: string, to: string) {
   const rows = await db
     .select({
+      date: attendance.date,
       taskId: attendance.taskId,
       taskName: projectTasks.name,
       partyId: attendance.partyId,
-      rate: sql<number>`coalesce(${wageSheetLines.dailyRatePaise}, ${parties.dailyRatePaise}, 0)::bigint::float8`,
-      present: sql<number>`count(*) filter (where ${attendance.status} = 'P')::int`,
-      half: sql<number>`count(*) filter (where ${attendance.status} = 'H')::int`,
-      ot: sql<string>`coalesce(sum(${attendance.otHours}), 0)::numeric(8,1)::text`,
+      rate: parties.dailyRatePaise,
+      status: attendance.status,
+      ot: attendance.otHours,
+      sheetId: wageSheets.id,
+      snapshotRate: wageSheetLines.dailyRatePaise,
+      snapshotHours: wageSheets.hoursPerDay,
+      snapshotMultiplier: wageSheets.otMultiplier,
     })
     .from(attendance)
     .innerJoin(parties, eq(parties.id, attendance.partyId))
     .leftJoin(projectTasks, eq(projectTasks.id, attendance.taskId))
+    .leftJoin(wageSheets, and(eq(wageSheets.id, attendance.wageSheetId), eq(wageSheets.projectId, attendance.projectId)))
     .leftJoin(wageSheetLines, and(eq(wageSheetLines.sheetId, attendance.wageSheetId), eq(wageSheetLines.partyId, attendance.partyId)))
-    .where(and(eq(attendance.projectId, projectId), between(attendance.date, from, to)))
-    .groupBy(attendance.taskId, projectTasks.name, attendance.partyId, sql`coalesce(${wageSheetLines.dailyRatePaise}, ${parties.dailyRatePaise}, 0)`);
+    .where(and(eq(attendance.projectId, projectId), or(
+      between(attendance.date, from, to),
+      // Include every held day before the selected range too, to retain the same rounding carry.
+      sql`${attendance.wageSheetId} in (select a.wage_sheet_id from ${attendance} a where a.project_id = ${projectId} and a.date between ${from} and ${to} and a.wage_sheet_id is not null)`,
+    )))
+    .orderBy(asc(attendance.date), asc(attendance.partyId), asc(attendance.id));
   const hoursPerDay = await getSetting<number>(db, 'labour.hours_per_day');
   const otMultiplier = await getSetting<number>(db, 'labour.ot_multiplier');
   const byTask = new Map<string, { taskId: string | null; taskName: string; labourers: Set<string>; halfDays: number; otHours: number; costPaise: number }>();
+  const heldTotals = new Map<string, { present: number; half: number; otTenths: number; amountPaise: number }>();
+  const estimates = new Map<string, { taskKey: string; present: number; half: number; otTenths: number; rate: number }>();
   for (const r of rows) {
+    const present = r.status === 'P' ? 1 : 0, half = r.status === 'H' ? 1 : 0;
+    const otTenths = Math.round(Number(r.ot) * 10);
+    let heldCost: number | null = null;
+    if (r.sheetId && r.snapshotRate !== null && r.snapshotHours !== null && r.snapshotMultiplier !== null) {
+      const sheetKey = `${r.sheetId}|${r.partyId}`;
+      const previous = heldTotals.get(sheetKey) ?? { present: 0, half: 0, otTenths: 0, amountPaise: 0 };
+      const next = { present: previous.present + present, half: previous.half + half, otTenths: previous.otTenths + otTenths, amountPaise: 0 };
+      next.amountPaise = wageAmount({ present: next.present, half: next.half, otHours: (next.otTenths / 10).toFixed(1), dailyRatePaise: r.snapshotRate, hoursPerDay: r.snapshotHours, otMultiplier: r.snapshotMultiplier }).amountPaise;
+      heldCost = next.amountPaise - previous.amountPaise;
+      heldTotals.set(sheetKey, next);
+    }
+    if (r.date < from || r.date > to) continue;
     const key = r.taskId ?? '-';
     let t = byTask.get(key);
     if (!t) {
       t = { taskId: r.taskId, taskName: r.taskName ?? 'Not tagged', labourers: new Set(), halfDays: 0, otHours: 0, costPaise: 0 };
       byTask.set(key, t);
     }
-    if (r.present + r.half > 0) t.labourers.add(r.partyId);
-    t.halfDays += 2 * r.present + r.half;
-    t.otHours += Number(r.ot);
-    t.costPaise += wageAmount({ present: r.present, half: r.half, otHours: r.ot, dailyRatePaise: r.rate, hoursPerDay, otMultiplier }).amountPaise;
+    if (present + half > 0) t.labourers.add(r.partyId);
+    t.halfDays += 2 * present + half;
+    t.otHours += otTenths / 10;
+    if (heldCost !== null) t.costPaise += heldCost;
+    else {
+      const estimateKey = `${r.partyId}|${key}`;
+      const estimate = estimates.get(estimateKey) ?? { taskKey: key, present: 0, half: 0, otTenths: 0, rate: r.rate ?? 0 };
+      estimate.present += present; estimate.half += half; estimate.otTenths += otTenths;
+      estimates.set(estimateKey, estimate);
+    }
+  }
+  for (const e of estimates.values()) {
+    byTask.get(e.taskKey)!.costPaise += wageAmount({ present: e.present, half: e.half, otHours: (e.otTenths / 10).toFixed(1), dailyRatePaise: e.rate, hoursPerDay, otMultiplier }).amountPaise;
   }
   const tasks = [...byTask.values()]
     .map((t) => ({ taskId: t.taskId, taskName: t.taskName, labourers: t.labourers.size, days: (t.halfDays / 2).toFixed(1), otHours: t.otHours.toFixed(1), costPaise: t.costPaise }))

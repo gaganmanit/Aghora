@@ -9,22 +9,26 @@ import type { Actor } from '../accounting/posting.js';
 import type { DbOrTx } from '../db/client.js';
 import { approvalActions, auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
-import { parties, projects } from '../db/schema/masters.js';
-import { bookings, channelPartners, commissions, leads, units } from '../db/schema/sales.js';
+import { vouchers } from '../db/schema/vouchers.js';
+import { bookings, channelPartners, commissions, leads } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
-import { partnerParty, syncCommissionPayments } from './commissions.js';
+import { listCommissions, partnerParty, settlement } from './commissions.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 
 const DOC_TYPE = 'channel_partner';
 const idParams = z.object({ id: z.string().uuid() });
 
-const money = (col: unknown, status: string) =>
-  sql<number>`coalesce((select sum(c.${sql.raw(String(col))}) from commissions c where c.channel_partner_id = "channel_partners"."id" and c.status = ${status}), 0)::bigint`.mapWith(Number);
-
 /** Partners with their lead and booking counts and commission by state. */
 export async function listPartners(db: DbOrTx) {
-  await syncCommissionPayments(db);
+  const amounts = db.select({
+    partner: commissions.channelPartnerId,
+    accrued: sql`sum(${commissions.amountPaise}) filter (where ${settlement.status} = 'accrued')`.as('accrued'),
+    eligible: sql`sum(${commissions.amountPaise}) filter (where ${settlement.status} = 'eligible')`.as('eligible'),
+    payable: sql`sum(${commissions.netPaise}) filter (where ${settlement.status} = 'approved')`.as('payable'),
+    paid: sql`sum(${commissions.netPaise}) filter (where ${settlement.status} = 'paid')`.as('paid'),
+  }).from(commissions).leftJoin(vouchers, eq(vouchers.id, commissions.voucherId))
+    .groupBy(commissions.channelPartnerId).as('amounts');
   return db
     .select({
       id: channelPartners.id,
@@ -39,19 +43,19 @@ export async function listPartners(db: DbOrTx) {
       kycVerifiedAt: channelPartners.kycVerifiedAt,
       leadCount: sql<number>`(select count(*)::int from leads l where l.channel_partner_id = "channel_partners"."id")`,
       bookingCount: sql<number>`(select count(*)::int from bookings b where b.channel_partner_id = "channel_partners"."id" and b.stage <> 'cancelled')`,
-      accruedPaise: money('amount_paise', 'accrued'),
-      eligiblePaise: money('amount_paise', 'eligible'),
-      payablePaise: money('net_paise', 'approved'),
-      paidPaise: money('net_paise', 'paid'),
+      accruedPaise: sql<number>`coalesce(${amounts.accrued}, 0)::bigint`.mapWith(Number),
+      eligiblePaise: sql<number>`coalesce(${amounts.eligible}, 0)::bigint`.mapWith(Number),
+      payablePaise: sql<number>`coalesce(${amounts.payable}, 0)::bigint`.mapWith(Number),
+      paidPaise: sql<number>`coalesce(${amounts.paid}, 0)::bigint`.mapWith(Number),
     })
     .from(channelPartners)
+    .leftJoin(amounts, eq(amounts.partner, channelPartners.id))
     .where(ne(channelPartners.status, 'cancelled'))
     .orderBy(asc(channelPartners.name));
 }
 
 /** A partner with KYC files, history, leads brought, bookings and the commission ledger. */
 export async function getPartner(db: DbOrTx, id: string) {
-  await syncCommissionPayments(db);
   const [p] = await db.select().from(channelPartners).where(eq(channelPartners.id, id));
   if (!p) throw notFound('Channel partner');
   const [verifier] = p.kycVerifiedBy ? await db.select({ name: users.name }).from(users).where(eq(users.id, p.kycVerifiedBy)) : [];
@@ -60,33 +64,7 @@ export async function getPartner(db: DbOrTx, id: string) {
     .from(leads)
     .where(eq(leads.channelPartnerId, id))
     .orderBy(desc(leads.createdAt));
-  const ledger = await db
-    .select({
-      id: commissions.id,
-      bookingId: commissions.bookingId,
-      bookingNo: bookings.bookingNo,
-      bookingStage: bookings.stage,
-      clientName: parties.name,
-      projectCode: projects.code,
-      unitNo: units.unitNo,
-      basePaise: commissions.basePaise,
-      bps: commissions.bps,
-      amountPaise: commissions.amountPaise,
-      tdsPaise: commissions.tdsPaise,
-      netPaise: commissions.netPaise,
-      status: commissions.status,
-      entryNo: commissions.entryNo,
-      approvedAt: commissions.approvedAt,
-      voucherId: commissions.voucherId,
-      createdAt: commissions.createdAt,
-    })
-    .from(commissions)
-    .innerJoin(bookings, eq(bookings.id, commissions.bookingId))
-    .innerJoin(parties, eq(parties.id, bookings.clientPartyId))
-    .innerJoin(projects, eq(projects.id, bookings.projectId))
-    .leftJoin(units, eq(units.id, bookings.unitId))
-    .where(eq(commissions.channelPartnerId, id))
-    .orderBy(desc(commissions.createdAt));
+  const ledger = await listCommissions(db, { channelPartnerId: id });
   return {
     ...p,
     kycVerifiedByName: verifier?.name ?? null,

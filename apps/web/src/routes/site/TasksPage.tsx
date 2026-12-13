@@ -46,6 +46,7 @@ export function TasksPage() {
   const projectId = rows.some((p) => p.id === chosen) ? chosen : (rows[0]?.id ?? '');
   const tasks = useQuery({
     queryKey: tasksKey(projectId),
+    refetchOnWindowFocus: 'always',
     queryFn: () => api<ProjectTask[]>(`/api/projects/${projectId}/tasks`),
     enabled: !!projectId,
   });
@@ -139,13 +140,13 @@ export function TasksPage() {
         <DataTable
           label="Tasks"
           columns={columns}
-          rows={tasks.data ?? []}
+          rows={tasks.error ? [] : tasks.data ?? []}
           rowKey={(t) => t.id}
           loading={tasks.isPending}
           empty={{
             icon: ListChecks,
-            title: 'No tasks on this site yet',
-            description: 'Add the jobs labour is put on, so attendance can be booked to them.',
+            title: tasks.error ? 'Task list unavailable' : 'No tasks on this site yet',
+            description: tasks.error ? 'Retry when the connection returns.' : 'Add the jobs labour is put on, so attendance can be booked to them.',
           }}
           mobileCard={(t) => (
             <div className="flex items-center justify-between gap-3">
@@ -190,6 +191,7 @@ function CostByTask({ projectId }: { projectId: string }) {
   const ok = /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to;
   const q = useQuery({
     queryKey: ['task-costs', projectId, from, to],
+    refetchOnWindowFocus: 'always',
     queryFn: () => api<TaskCosts>(`/api/projects/${projectId}/task-costs?from=${from}&to=${to}`),
     enabled: ok,
   });
@@ -235,12 +237,12 @@ function CostByTask({ projectId }: { projectId: string }) {
         bare
         label="Labour cost by task"
         columns={columns}
-        rows={q.data?.tasks ?? []}
+        rows={q.error ? [] : q.data?.tasks ?? []}
         rowKey={(t) => t.taskId ?? 'none'}
         loading={ok && q.isPending}
-        empty={{ icon: ListChecks, title: 'No attendance in this period' }}
+        empty={{ icon: ListChecks, title: q.error ? 'Labour costs unavailable' : 'No attendance in this period' }}
         foot={
-          q.data && q.data.tasks.length > 0 ? (
+          !q.error && q.data && q.data.tasks.length > 0 ? (
             <tr>
               <FootCell colSpan={4}>Total</FootCell>
               <FootCell numeric>{formatINR(q.data.totalPaise)}</FootCell>

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   COMMISSION_EXPENSE_ACCOUNT,
@@ -125,8 +125,7 @@ export async function makeEligible(tx: Tx, bookingId: string): Promise<void> {
  * Returns the reversal entry number, if one was posted.
  */
 export async function cancelCommission(tx: Tx, bookingId: string, actor: Actor, reason: string): Promise<string | null> {
-  await syncCommissionPayments(tx);
-  const [c] = await tx.select().from(commissions).where(eq(commissions.bookingId, bookingId)).for('update');
+  const c = await lockedCommission(tx, eq(commissions.bookingId, bookingId));
   if (!c || c.status === 'cancelled' || c.status === 'paid') return null;
   if (c.status === 'approved' && c.voucherId) {
     throw new DomainError('COMMISSION_PAYMENT_PENDING', 409, 'A commission payment voucher is in progress; discard it before cancelling the booking');
@@ -139,22 +138,36 @@ export async function cancelCommission(tx: Tx, bookingId: string, actor: Actor, 
   return reversal;
 }
 
-/**
- * Brings approved commissions in line with their payment vouchers: a posted voucher makes
- * the commission paid; a discarded or reversed one frees it to be paid again.
- */
-export async function syncCommissionPayments(db: DbOrTx): Promise<void> {
-  await db.execute(sql`
-    update commissions c set status = 'paid', updated_at = now()
-    from vouchers v where v.id = c.voucher_id and c.status = 'approved' and v.status = 'posted'`);
-  await db.execute(sql`
-    update commissions c set status = 'approved', voucher_id = null, updated_at = now()
-    from vouchers v where v.id = c.voucher_id and c.status in ('approved', 'paid') and v.status = 'cancelled'`);
+// Voucher posting and reversal can happen between two visits to the ledger.
+// Read the same effective settlement in every view. GETs must never change
+// the commission or clear the only reference to a cancelled payment.
+const released = sql`${commissions.status} in ('approved', 'paid') and ${vouchers.status} = 'cancelled'`;
+export const settlement = {
+  status: sql<typeof commissions.$inferSelect.status>`case
+    when ${commissions.status} = 'approved' and ${vouchers.status} = 'posted' then 'paid'
+    when ${released} then 'approved'
+    else ${commissions.status} end`,
+  voucherId: sql<string | null>`case when ${released} then null else ${commissions.voucherId} end`,
+  cancelledVoucherId: sql<string | null>`case when ${released} then ${commissions.voucherId} end`,
+};
+
+/** Only a payment or cancellation may settle its own locked commission. */
+async function lockedCommission(tx: Tx, where: SQL) {
+  const [current] = await tx.select().from(commissions).where(where).for('update');
+  if (!current) return;
+  if (!current.voucherId) return { ...current, cancelledVoucherId: null };
+  const [effective] = await tx.select(settlement).from(commissions)
+    .leftJoin(vouchers, eq(vouchers.id, commissions.voucherId)).where(eq(commissions.id, current.id));
+  if (!effective) throw notFound('Commission');
+  if (current.status === effective.status && current.voucherId === effective.voucherId) return { ...current, ...effective };
+  const [updated] = await tx.update(commissions)
+    .set({ status: effective.status, voucherId: effective.voucherId, updatedAt: new Date() })
+    .where(eq(commissions.id, current.id)).returning();
+  return updated && { ...updated, cancelledVoucherId: effective.cancelledVoucherId };
 }
 
 /** Commission ledger rows with booking, client, project and payment voucher. */
 export async function listCommissions(db: DbOrTx, f: z.infer<typeof listQuery>) {
-  await syncCommissionPayments(db);
   return db
     .select({
       id: commissions.id,
@@ -174,13 +187,12 @@ export async function listCommissions(db: DbOrTx, f: z.infer<typeof listQuery>) 
       tdsBps: commissions.tdsBps,
       tdsPaise: commissions.tdsPaise,
       netPaise: commissions.netPaise,
-      status: commissions.status,
+      ...settlement,
       entryNo: commissions.entryNo,
       journalEntryId: commissions.journalEntryId,
       approvedAt: commissions.approvedAt,
-      voucherId: commissions.voucherId,
-      voucherNo: vouchers.docNo,
-      voucherStatus: vouchers.status,
+      voucherNo: sql<string | null>`case when ${released} then null else ${vouchers.docNo} end`,
+      voucherStatus: sql<typeof vouchers.$inferSelect.status | null>`case when ${released} then null else ${vouchers.status} end`,
       createdAt: commissions.createdAt,
     })
     .from(commissions)
@@ -190,7 +202,7 @@ export async function listCommissions(db: DbOrTx, f: z.infer<typeof listQuery>) 
     .innerJoin(channelPartners, eq(channelPartners.id, commissions.channelPartnerId))
     .leftJoin(units, eq(units.id, bookings.unitId))
     .leftJoin(vouchers, eq(vouchers.id, commissions.voucherId))
-    .where(and(f.status ? eq(commissions.status, f.status) : undefined, f.channelPartnerId ? eq(commissions.channelPartnerId, f.channelPartnerId) : undefined))
+    .where(and(f.status ? eq(settlement.status, f.status) : undefined, f.channelPartnerId ? eq(commissions.channelPartnerId, f.channelPartnerId) : undefined))
     .orderBy(desc(commissions.createdAt));
 }
 
@@ -246,21 +258,30 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
     const body = commissionPaySchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const out = await app.db.transaction(async (tx) => {
-      await syncCommissionPayments(tx);
-      const [c] = await tx.select().from(commissions).where(eq(commissions.id, id)).for('update');
+      const c = await lockedCommission(tx, eq(commissions.id, id));
       if (!c) throw notFound('Commission');
       if (c.status !== 'approved') throw new DomainError('NOT_APPROVED', 409, c.status === 'paid' ? 'This commission is paid' : 'Approve the commission before paying it');
       if (c.voucherId) throw new DomainError('PAYMENT_IN_PROGRESS', 409, 'A payment voucher for this commission already exists');
+      const [b] = await tx.select({ bookingNo: bookings.bookingNo, projectId: bookings.projectId, stage: bookings.stage })
+        .from(bookings).where(eq(bookings.id, c.bookingId));
+      if (!b) throw notFound('Booking');
+      const { expected } = body;
+      const reviewed = expected
+        ? expected.operatorId === actor.id && expected.bookingId === c.bookingId && expected.bookingStage === b.stage
+          && expected.netPaise === c.netPaise && expected.cancelledVoucherId === c.cancelledVoucherId
+        : b.stage !== 'cancelled';
+      if (!reviewed) {
+        throw new DomainError('COMMISSION_CHANGED', 409, 'Refresh the ledger and review the booking and payable before creating a payment.');
+      }
       await assertCashBank(tx, body.cashBankAccountId);
       const [partner] = await tx.select({ name: channelPartners.name, partyId: channelPartners.partyId }).from(channelPartners).where(eq(channelPartners.id, c.channelPartnerId));
-      const [b] = await tx.select({ bookingNo: bookings.bookingNo, projectId: bookings.projectId }).from(bookings).where(eq(bookings.id, c.bookingId));
       const v = await createVoucher(
         tx,
         {
           type: 'payment',
           date: body.date,
-          narration: `Commission to ${partner!.name} on booking ${b!.bookingNo} (net of TDS)`,
-          projectId: b!.projectId,
+          narration: `Commission to ${partner!.name} on booking ${b.bookingNo} (net of TDS)`,
+          projectId: b.projectId,
           lines: [
             { accountId: (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id, partyId: partner!.partyId, debitPaise: c.netPaise },
             { accountId: body.cashBankAccountId, creditPaise: c.netPaise },
@@ -278,11 +299,7 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
 
 /** Approved-unpaid (net) and eligible commission totals, for the sales summary. */
 export async function commissionTotals(db: DbOrTx) {
-  // Mirror the settlement rules in syncCommissionPayments without writing on a dashboard read.
-  const effectiveStatus = sql<string>`case
-    when ${commissions.status} = 'approved' and ${vouchers.status} = 'posted' then 'paid'
-    when ${commissions.status} in ('approved', 'paid') and ${vouchers.status} = 'cancelled' then 'approved'
-    else ${commissions.status} end`;
+  const effectiveStatus = settlement.status;
   const rows = await db
     .select({
       status: effectiveStatus,

@@ -27,6 +27,7 @@ export function DprDetailPage({ id }: { id: string }) {
   const deniedError = denial?.id === id ? denial.error : null;
   const q = useQuery({
     queryKey: dprKey(id),
+    refetchOnWindowFocus: 'always',
     enabled: !deniedError,
     queryFn: async () => {
       const report = await api<DprDetail>(`/api/dpr/${id}`);
@@ -54,12 +55,12 @@ export function DprDetailPage({ id }: { id: string }) {
           The last loaded report remains open. Retry checks the saved report without saving your entries.
         </Callout>
       )}
-      <DprView key={id} d={sameReport} />
+      <DprView key={id} d={sameReport} attendanceUnavailable={sameReport.status === 'draft' && !!q.error} />
     </div>
   );
 }
 
-function DprView({ d }: { d: DprDetail }) {
+function DprView({ d, attendanceUnavailable }: { d: DprDetail; attendanceUnavailable: boolean }) {
   const me = useMe().data!;
   const qc = useQueryClient();
   const fileInputId = useId();
@@ -125,7 +126,8 @@ function DprView({ d }: { d: DprDetail }) {
     );
   }
 
-  const direct = d.manpower.filter((m) => m.source === 'direct');
+  const direct = attendanceUnavailable ? [] : d.manpower.filter((m) => m.source === 'direct');
+  const people = attendanceUnavailable ? d.manpower.filter(m => m.source === 'contractor') : d.manpower;
   const crews = d.manpower.filter((m) => m.source === 'contractor');
   const workCols: Column<DprWorkRow>[] = [
     {
@@ -227,8 +229,8 @@ function DprView({ d }: { d: DprDetail }) {
           label="People on site"
           icon={HardHat}
           tone="blue"
-          value={d.totalHeadcount}
-          sub={`${direct.reduce((s, m) => s + m.headcount, 0)} direct · ${crews.reduce((s, m) => s + m.headcount, 0)} on contractors' crews`}
+          value={attendanceUnavailable ? '—' : d.totalHeadcount}
+          sub={attendanceUnavailable ? 'Attendance unavailable' : `${direct.reduce((s, m) => s + m.headcount, 0)} direct · ${crews.reduce((s, m) => s + m.headcount, 0)} on contractors' crews`}
         />
         <StatCard label="Activities" icon={ClipboardList} tone="slate" value={d.work.length} sub={`${d.work.filter((w) => w.qty).length} with quantities`} />
         <StatCard label="Open blockers" icon={CircleAlert} tone="amber" value={open.length} sub={hoursText(open.reduce((s, h) => s + Number(h.hoursLost ?? 0), 0)) ?? 'No hours lost'} />
@@ -357,8 +359,8 @@ function DprView({ d }: { d: DprDetail }) {
         <div className="min-w-0 space-y-5">
           <Card title="People" bodyClassName="p-0">
             <ul className="divide-y divide-slate-100 text-sm">
-              {d.manpower.length === 0 && <li className="px-4 py-3 text-slate-500 md:px-5">No one recorded.</li>}
-              {d.manpower.map((m, i) => (
+              {people.length === 0 && !attendanceUnavailable && <li className="px-4 py-3 text-slate-500 md:px-5">No one recorded.</li>}
+              {people.map((m, i) => (
                 <li key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 md:px-5">
                   <span className="min-w-0">
                     <span className="block font-medium text-slate-900">{m.trade}</span>

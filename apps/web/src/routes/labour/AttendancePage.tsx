@@ -3,7 +3,7 @@ import type { AttendanceStatus } from '@aghora/shared';
 import { can } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AttendanceReview } from './AttendanceReview';
 import { asEntry, fromCell, matchesMark, useAttendanceDraft, type RowState } from './attendanceDraft';
 import { api, ApiError, fetchMe, getTokens } from '../../api';
@@ -18,7 +18,7 @@ import { LabourTabs } from './LabourTabs';
 import { PageHeader } from '../../components/ui/PageHeader';
 import type { AttendanceGrid, MarkResult } from './types';
 import { GroupPhoto } from '../site/GroupPhoto';
-import { tasksKey, type ProjectTask } from '../site/types';
+import { dprContextKey, DPR_LISTS_KEY, DPR_SUMMARY_KEY, tasksKey, type DprDetail, type ProjectTask } from '../site/types';
 
 const LAST_PROJECT_KEY = 'aghora.attendance.project';
 const MAX_OT = 12;
@@ -79,6 +79,7 @@ function AttendanceDay({
   const projectRows = projects.data ?? [];
   const { edits, setEdits, dirty, leaveIfSure, restored, canRecover } = useAttendanceDraft(draftKey);
   const [result, setResult] = useState<{ date: string; res: MarkResult } | null>(null);
+  const [denial, setDenial] = useState<ApiError | null>(() => qc.getQueryData<ApiError>(['attendance-access', projectId, date]) ?? null);
 
   const labourers = useQuery({
     queryKey: ['parties', 'labour'],
@@ -87,16 +88,39 @@ function AttendanceDay({
   const gridKey = ['attendance', projectId, date] as const;
   const grid = useQuery({
     queryKey: gridKey,
-    queryFn: () => api<AttendanceGrid>(`/api/projects/${projectId}/attendance?from=${date}&to=${date}`),
-    enabled: !!projectId,
+    refetchOnWindowFocus: 'always',
+    queryFn: async () => {
+      const result = await api<AttendanceGrid>(`/api/projects/${projectId}/attendance?from=${date}&to=${date}`);
+      qc.removeQueries({ queryKey: ['attendance-access', projectId, date], exact: true });
+      setDenial(null);
+      return result;
+    },
+    enabled: !!projectId && !denial,
     networkMode: 'always',
     retry: false,
   });
 
+  const definitiveReadError = grid.error instanceof ApiError && [401, 403, 404].includes(grid.error.status) ? grid.error : null;
+  const hideGrid = !!denial || !!definitiveReadError || (!grid.data && dirty);
+  useEffect(() => {
+    if (!definitiveReadError) return;
+    setDenial(definitiveReadError);
+    qc.setQueryData(['attendance-access', projectId, date], definitiveReadError);
+    // Clearing the denied snapshot prevents a later failed read or a remount
+    // from restoring its marks. The local edit buffer remains private.
+    for (const queryKey of [
+      ['attendance', projectId, date], tasksKey(projectId), ['attendance-day', projectId, date],
+    ]) {
+      qc.getQueryCache().find({ queryKey, exact: true })?.setState({
+        data: undefined, dataUpdatedAt: 0, status: 'error', error: definitiveReadError, fetchStatus: 'idle',
+      });
+    }
+  }, [definitiveReadError, projectId, date, qc]);
+
   const tasks = useQuery({
     queryKey: tasksKey(projectId),
     queryFn: () => api<ProjectTask[]>(`/api/projects/${projectId}/tasks`),
-    enabled: !!projectId,
+    enabled: !!projectId && !denial && !definitiveReadError,
   });
   const activeTasks = (tasks.data ?? []).filter((t) => t.active);
   const taskName = new Map((tasks.data ?? []).map((t) => [t.id, t.name]));
@@ -115,7 +139,7 @@ function AttendanceDay({
   const currentMark = (id: string) => fromCell(saved.get(id));
   const isLocked = (id: string) => saved.get(id)?.locked === true;
   const activeIds = new Set(active.map((r) => r.id));
-  const unavailable = !grid.isSuccess || !labourers.isSuccess;
+  const unavailable = hideGrid || !grid.isSuccess || !labourers.isSuccess;
   const review = new Set(
     Object.keys(edits).filter((id) => {
       return isLocked(id) || !activeIds.has(id) || !matchesMark(edits[id]!.expected, currentMark(id));
@@ -155,6 +179,20 @@ function AttendanceDay({
     setChosen(id);
   };
 
+  const refreshAttendanceDependants = () => Promise.all([
+    qc.invalidateQueries({ queryKey: ['attendance', projectId] }),
+    qc.invalidateQueries({ queryKey: dprContextKey(projectId, date) }),
+    qc.invalidateQueries({ queryKey: DPR_LISTS_KEY }),
+    qc.invalidateQueries({ queryKey: DPR_SUMMARY_KEY }),
+    qc.invalidateQueries({ queryKey: tasksKey(projectId) }),
+    qc.invalidateQueries({ queryKey: ['task-costs', projectId] }),
+    qc.invalidateQueries({ predicate: query => {
+      if (query.queryKey[0] !== 'doc' || query.queryKey[1] !== 'dpr') return false;
+      const report = query.state.data as DprDetail | undefined;
+      return report?.projectId === projectId && report.reportDate === date && report.status === 'draft';
+    } }),
+  ]);
+
   const save = useMutation({
     // A disconnected device must never queue a payroll change for silent submission.
     networkMode: 'always',
@@ -183,11 +221,11 @@ function AttendanceDay({
         return next;
       });
       setResult({ date, res });
-      await qc.invalidateQueries({ queryKey: ['attendance', projectId] });
+      await refreshAttendanceDependants();
     },
     onError: (error) => {
       if (error instanceof ApiError && error.code === 'SESSION_CHANGED') return;
-      return qc.invalidateQueries({ queryKey: ['attendance', projectId] });
+      return refreshAttendanceDependants();
     },
   });
   useBlocker({
@@ -212,6 +250,8 @@ function AttendanceDay({
     if (projects.isError) void projects.refetch();
   };
   const loadingRows = labourers.isPending || (!!projectId && grid.isPending);
+  // Read all three flags so tracked query properties update after a remount.
+  const checkingAttendance = [grid.isFetching, labourers.isFetching, projects.isFetching].some(Boolean);
 
   return (
     <div className="space-y-4 md:space-y-5">
@@ -284,9 +324,9 @@ function AttendanceDay({
         </p>
       </Card>
 
-      <ErrorBanner error={projects.error ?? labourers.error ?? grid.error} />
-      {(grid.isError || labourers.isError || projects.isError) && (
-        <Button variant="secondary" onClick={retry} disabled={grid.isFetching || labourers.isFetching || projects.isFetching}>
+      <ErrorBanner error={projects.error ?? labourers.error ?? grid.error ?? denial} />
+      {(denial || grid.isError || labourers.isError || projects.isError) && (
+        <Button variant="secondary" onClick={retry} disabled={checkingAttendance}>
           Retry attendance
         </Button>
       )}
@@ -299,17 +339,20 @@ function AttendanceDay({
         />
       )}
 
-      {projectId && (
+      {projectId && hideGrid && dirty && <Callout tone="info" title="Unsaved attendance is kept privately">
+        Check access to this day before reviewing your edits.
+      </Callout>}
+      {projectId && !hideGrid && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="grid min-w-0 flex-1 grid-cols-4 gap-1 sm:flex sm:flex-none sm:gap-2" aria-label="Summary">
+            {!unavailable && <div className="grid min-w-0 flex-1 grid-cols-4 gap-1 sm:flex sm:flex-none sm:gap-2" aria-label="Summary">
               <SummaryChip tone="green" label="Present" value={count('P')} />
               <SummaryChip tone="amber" label="Half day" value={count('H')} />
               <SummaryChip tone="red" label="Absent" value={count('A')} />
               <SummaryChip tone="slate" label="Not marked" value={rows.length - markedCount} />
-            </div>
+            </div>}
             <p className="sr-only" aria-live="polite">
-              {markedCount} of {rows.length} marked
+              {!unavailable && `${markedCount} of ${rows.length} marked`}
             </p>
             {canMark && (
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -603,7 +646,7 @@ function AttendanceDay({
                       <span className="font-semibold text-slate-900">{changes}</span> {changes === 1 ? 'change' : 'changes'} not saved yet
                     </>
                   ) : (
-                    `${markedCount} of ${rows.length} marked`
+                    unavailable ? 'Check attendance before saving' : `${markedCount} of ${rows.length} marked`
                   )}
                 </p>
                 <Button

@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
 import { MAX_FILE_BYTES } from '../files/routes.js';
 import { readSignedCopy, registerSignedDownload, retainSignedCopy, signedAgreementDetails, signedCopyRequired } from './signedAgreement.js';
-import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   advanceAdjustSchema,
@@ -45,7 +45,7 @@ import { vouchers } from '../db/schema/vouchers.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { createVoucher } from '../vouchers/service.js';
-import { accrueCommission, assertCashBank, cancelCommission, makeEligible, syncCommissionPayments } from './commissions.js';
+import { accrueCommission, assertCashBank, cancelCommission, makeEligible, settlement } from './commissions.js';
 import { actorAndAudit, addDays, areaOut, notFound, officeOnly, type AuditInfo } from './common.js';
 import { logActivity } from './leads.js';
 import { assertNegotiatedBooking } from './agreements.js';
@@ -227,8 +227,9 @@ export async function getBooking(db: DbOrTx, id: string) {
     .innerJoin(vouchers, eq(vouchers.id, bookingReceipts.voucherId))
     .where(eq(bookingReceipts.bookingId, id))
     .orderBy(asc(vouchers.date), asc(bookingReceipts.createdAt));
-  await syncCommissionPayments(db);
-  const [commission] = await db.select().from(commissions).where(eq(commissions.bookingId, id));
+  const [commission] = await db.select({ ...getTableColumns(commissions), ...settlement }).from(commissions)
+    .leftJoin(vouchers, eq(vouchers.id, commissions.voucherId))
+    .where(eq(commissions.bookingId, id));
 
   const posted = (kind: string) => receipts.filter((r) => r.kind === kind && r.voucherStatus === 'posted').reduce((s, r) => s + r.amountPaise, 0);
   const demandedPaise = stages.filter((s) => s.invoiceStatus === 'posted').reduce((s, x) => s + (x.invoiceTotalPaise ?? 0), 0);

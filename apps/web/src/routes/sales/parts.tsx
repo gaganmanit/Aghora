@@ -31,8 +31,8 @@ import {
 
 export const useTiers = () => useQuery({ queryKey: TIERS_KEY, queryFn: () => api<RateTier[]>('/api/quote-tiers') });
 export const usePeople = () => useQuery({ queryKey: ['sales', 'people'], queryFn: () => api<Person[]>('/api/sales/people'), staleTime: 300_000 });
-export const usePartners = () => useQuery({ queryKey: PARTNERS_KEY, queryFn: () => api<PartnerRow[]>('/api/channel-partners') });
-export const useSalesSummary = () => useQuery({ queryKey: SUMMARY_KEY, queryFn: () => api<SalesSummary>('/api/sales/summary') });
+export const usePartners = (refetchOnWindowFocus: false | 'always' = false) => useQuery({ refetchOnWindowFocus, queryKey: PARTNERS_KEY, queryFn: () => api<PartnerRow[]>('/api/channel-partners') });
+export const useSalesSummary = (refetchOnWindowFocus: false | 'always' = false) => useQuery({ refetchOnWindowFocus, queryKey: SUMMARY_KEY, queryFn: () => api<SalesSummary>('/api/sales/summary') });
 
 export const LEAD_STAGE_TONE: Record<LeadStage, BadgeTone> = {
   new: 'blue',

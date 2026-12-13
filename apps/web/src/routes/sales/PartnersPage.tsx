@@ -34,8 +34,9 @@ export function PartnersPage() {
   const [view, setView] = useState<View>('partners');
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
-  const list = usePartners();
-  const summary = useSalesSummary().data;
+  const list = usePartners('always');
+  const summaryQuery = useSalesSummary('always');
+  const summary = summaryQuery.error ? undefined : summaryQuery.data;
   const defaultBps = (useSettings().data?.get('sales.commission_bps') as number | undefined) ?? 100;
   const rows = (list.data ?? []).filter((p) => matches(q, p.name, p.firmName, p.phone, p.reraNo));
   const pendingKyc = (list.data ?? []).filter((p) => p.active && p.status !== 'posted').length;
@@ -84,6 +85,7 @@ export function PartnersPage() {
           ) : undefined
         }
       />
+      <ErrorBanner error={summaryQuery.error} />
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Active partners" icon={Users} tone="blue" loading={!list.data} value={(list.data ?? []).filter((p) => p.active).length} sub={pendingKyc ? `${pendingKyc} awaiting KYC` : 'All KYC verified'} />
         <StatCard label="Accrued" icon={Coins} tone="slate" loading={!summary} value={summary ? compactINR(summary.commission.accruedPaise) : ''} sub="Bookings without agreement" />
