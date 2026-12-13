@@ -3,8 +3,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import { fyOf, MEASUREMENT_PREFIX } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { numberSeries } from '../db/schema/accounting.js';
-import { measurementBooks, raBills } from '../db/schema/contracts.js';
-import { auditLog } from '../db/schema/documents.js';
+import { measurementBooks, raBills, workOrders } from '../db/schema/contracts.js';
+import { approvalActions, auditLog } from '../db/schema/documents.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 
 let w: BillWorld, card: { id: string; items: Array<{ id: string }> }, sequence = 0;
@@ -144,4 +144,103 @@ it('keeps both measurement holds when RA draft refresh commits before the unheld
   expect(saved.measurements.map((m: { id: string }) => m.id).sort()).toEqual([a.id, b.id].sort());
   expect(saved.lines[0].thisQty).toBe('7.000');
   for (const mb of [a, b]) expect(read(await go(w.accountant, 'GET', '/api/measurements/' + mb.id))).toMatchObject({ status: 'posted', raBillId: bill.id });
+});
+
+async function orderClosureState(id: string) {
+  return {
+    order: await w.db.select().from(workOrders).where(eq(workOrders.id, id)),
+    history: await w.db.select().from(approvalActions).where(eq(approvalActions.docId, id)).orderBy(approvalActions.id),
+    audit: await w.db.select().from(auditLog).where(eq(auditLog.entityId, id)).orderBy(auditLog.id),
+  };
+}
+async function verified(wo: Awaited<ReturnType<typeof issued>>) {
+  const mb = await submitted(wo);
+  return read(await step(w.manager, 'measurements', mb.id, 'approve'));
+}
+async function postedBill(woId: string) {
+  let bill = read(await createBill(woId), 201);
+  for (const [actor, action] of [
+    [w.accountant, 'submit'],
+    [w.manager, 'verify'],
+    [w.owner, 'approve'],
+  ] as const) {
+    bill = read(await step(actor, 'ra-bills', bill.id, action));
+  }
+  return bill;
+}
+it('keeps a verified unbilled measurement billable instead of closing its work order', async () => {
+  const wo = await issued(),
+    mb = await verified(wo),
+    before = await orderClosureState(wo.id);
+  expect(mb).toMatchObject({ status: 'posted', raBillId: null });
+  expect(read(await close(wo.id), 409).code).toBe('UNBILLED_MEASUREMENTS');
+  expect(await orderClosureState(wo.id)).toEqual(before);
+  const bill = read(await createBill(wo.id), 201);
+  expect(bill.measurements.map((m: { id: string }) => m.id)).toEqual([mb.id]);
+});
+it('refuses closure after a queued verification commits without changing order revision or history', async () => {
+  const wo = await issued(),
+    mb = await submitted(wo),
+    before = await orderClosureState(wo.id);
+  const [accepted, refused] = await race(
+    () => step(w.manager, 'measurements', mb.id, 'approve'),
+    () => close(wo.id),
+  );
+  expect(read(accepted)).toMatchObject({ status: 'posted', raBillId: null });
+  expect(read(refused, 409).code).toBe('UNBILLED_MEASUREMENTS');
+  expect(await orderClosureState(wo.id)).toEqual(before);
+});
+it.each(['draft', 'submitted', 'verified'] as const)(
+  'keeps open RA %s precedence when another verified sheet is unbilled',
+  async (status) => {
+    const { wo, bill, b } = await heldAndUnheld();
+    if (status !== 'draft') read(await step(w.accountant, 'ra-bills', bill.id, 'submit'));
+    if (status === 'verified') read(await step(w.manager, 'ra-bills', bill.id, 'verify'));
+    const before = await orderClosureState(wo.id);
+    expect(read(await go(w.accountant, 'GET', '/api/measurements/' + b.id))).toMatchObject({ status: 'posted', raBillId: null });
+    expect(read(await close(wo.id), 409).code).toBe('OPEN_RA_BILL');
+    expect(await orderClosureState(wo.id)).toEqual(before);
+  },
+);
+it.each(['discarded', 'cancelled'] as const)('blocks closure when a %s RA bill releases verified measurements', async (status) => {
+  const wo = await issued(),
+    mb = await verified(wo);
+  const bill = status === 'cancelled' ? await postedBill(wo.id) : read(await createBill(wo.id), 201);
+  read(
+    await step(
+      status === 'cancelled' ? w.owner : w.accountant,
+      'ra-bills',
+      bill.id,
+      status === 'cancelled' ? 'cancel' : 'discard',
+      'Fictional bill withdrawn',
+    ),
+  );
+  expect(read(await go(w.accountant, 'GET', '/api/measurements/' + mb.id))).toMatchObject({ status: 'posted', raBillId: null });
+  const before = await orderClosureState(wo.id);
+  expect(read(await close(wo.id), 409).code).toBe('UNBILLED_MEASUREMENTS');
+  expect(await orderClosureState(wo.id)).toEqual(before);
+});
+it('allows closure after every verified measurement is held by a posted RA bill', async () => {
+  const wo = await issued(),
+    mb = await verified(wo),
+    bill = await postedBill(wo.id);
+  expect(read(await close(wo.id))).toMatchObject({ workStatus: 'closed' });
+  expect(read(await go(w.accountant, 'GET', '/api/measurements/' + mb.id))).toMatchObject({ status: 'posted', raBillId: bill.id });
+});
+it('allows closure after the unbilled verified measurement is explicitly cancelled', async () => {
+  const wo = await issued(),
+    mb = await verified(wo);
+  read(await step(w.owner, 'measurements', mb.id, 'cancel', 'Fictional invalid measurement withdrawn'));
+  expect(read(await close(wo.id))).toMatchObject({ workStatus: 'closed' });
+});
+
+it('still permits a bill reversal after closure and exposes the released measurement for review', async () => {
+  const wo = await issued(),
+    mb = await verified(wo),
+    bill = await postedBill(wo.id);
+  read(await close(wo.id));
+  read(await step(w.owner, 'ra-bills', bill.id, 'cancel', 'Fictional correction after closure'));
+  const current = read(await go(w.accountant, 'GET', '/api/work-orders/' + wo.id));
+  expect(current).toMatchObject({ workStatus: 'closed', measurements: [{ id: mb.id, status: 'posted', raBillId: null }] });
+  expect(read(await createBill(wo.id), 409).code).toBe('WO_NOT_OPEN');
 });

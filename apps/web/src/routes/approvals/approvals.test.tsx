@@ -55,6 +55,16 @@ beforeEach(() => {
 const card = async (name: RegExp) => within(await screen.findByRole('listitem', { name }));
 
 describe('Approvals inbox', () => {
+  it('routes JV sign-off to the authority evidence review without quick decisions', async () => {
+    const approval: InboxItem = { ...voucher, id:newId(), docType:'jv_approval', narration:'Fictional RERA approval' };
+    server.use(http.get('/api/approvals/inbox',()=>HttpResponse.json([approval,bill])));
+    renderApp('/approvals');
+    const row=await card(/JV approval Fictional RERA approval/);
+    expect(row.getByRole('link',{name:'Review JV approval'}).getAttribute('href')).toBe('/jv/approvals/'+approval.id);
+    expect(row.queryByRole('button',{name:/approve|reject|verify|sign off/i})).toBeNull();
+    expect(await (await card(/Purchase bill Shree Traders/)).findByRole('button',{name:'Approve'})).toBeTruthy();
+  });
+
   it('requires scope and rate review before approving or rejecting a work order', async () => {
     const order: InboxItem = { ...bill, id: newId(), docType: 'work_order', narration: 'Ceiling plaster' };
     server.use(http.get('/api/approvals/inbox', () => HttpResponse.json([order, bill])));

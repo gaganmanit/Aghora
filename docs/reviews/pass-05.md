@@ -41,6 +41,40 @@ The [five new Playwright checks](../../e2e/lead-order-review.spec.ts) first fail
 - On the rebuilt client, all five new checks passed in Chromium and all five in WebKit. Reviewed the [390 px conflict](pass-05/lead-conflict-390.png), [duplicate prompt](pass-05/existing-lead-390.png), [1,440 px agreement](pass-05/approved-contact-1440.png) and [contractor preview](pass-05/contractor-review-1440.png). The lead actions fit the phone width and the agreement shows the negotiated difference. The contractor preview shows the cancellation. In the rapid test the brief success message from the earlier approval was still on screen when the cancellation arrived. It is excluded from print. Check that transition in the next contractor review.
 - The last upgrade run used the deployed Pass 4 entry `index-CxDoyksW.js` and the local Pass 5 entry `index-DaPywfCG.js` against isolated test records. Three Chromium and two WebKit checks passed. Premium PDFs parsed at 390 and 1,440 pixels on both releases without writing to the quotation. The waiting-worker test also preserved a local quotation note in Chromium.
 
-## Remaining work
+## Scope at the first checkpoint
 
 This is a checkpoint in M1, M2 and M8. Verified but unbilled sheets can still be stranded when closing a contractor order. Check closure, billing, and the effect of later reversals. The supplier dashboard is researched and still needs implementation. The other modules, full local regression suites, cross-release checks on the finished pass and both final GitHub runs remain open. Pass 4 is the live version.
+
+## Attendance concurrency check
+
+Both the [push](https://github.com/gaganmanit/Aghora/actions/runs/49118340483) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49118344085) jobs for fc330e5 failed the same payroll test. The test waited for the attendance row and staff row using a single SQL lock name. Staff editing now uses the narrower lock described above. Locally one of the nine attendance tests failed the same way. The [correction](https://github.com/gaganmanit/Aghora/commit/16f98e3c7239c60c60cde1f4bb18011dc149f71d) checks each table and its actual lock separately. It preserves the assertions that payroll succeeds, attendance refuses an edit after payroll locks it, and the authorised staff change finishes. All 47 targeted tests passed after the correction.
+
+Both [push](https://github.com/gaganmanit/Aghora/actions/runs/49119620235) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49119624623) succeeded on 16f98e3. Each run passed the tests and image builds. Logs from both show the same 2,579 tests, comprising 226 shared, 1,303 API and 1,050 web tests. This verifies the first checkpoint only.
+
+## Work remaining at contractor closure
+
+An older open tab could finish a work order after a new measurement had been verified. That sheet could no longer go onto a running account bill. Four API regressions and four browser component tests failed. The original browser sequence returned a successful close. An independent review confirmed the missing check. The proposed change keeps verified work available for billing. It also preserves the option of explicitly cancelling an invalid measurement through the existing authorised workflow.
+
+The server checks for verified sheets without a bill under the order lock, after the existing checks for pending work and open bills. A refusal leaves the order, history and audit unchanged. The detail page links to the affected measurements and withdraws an open close dialog when a new sheet arrives. Milestones can still be recorded. A test exercises release of measurements from a disputed bill, legitimate rebilling and successful closure.
+
+Cancelling a posted bill after closure still works. Office users see the released measurements and the reason recorded at closure. The order stays closed. Issuing a replacement bill would need an explicit correction or reopening workflow. No accounting reversal, reopening or cancellation happens automatically.
+
+Screenshot review also showed that the success message from issuing an order could briefly remain beside a newer cancellation. The message now confirms that an approval was recorded. The current preview continues to show the cancellation. The original reason for closing is labelled separately from the current billing position.
+
+## JV approval rounds
+
+An owner could open a verified approval, leave it on screen and then sign off a replacement round without seeing its new reference or papers. The original browser run returned success after another session had rejected, edited and reverified it. Nine new server tests initially failed. The updated application sends both the operator and the reviewed version. The API checks current access under lock and advances the revision on a new upload, a draft edit or a decision. Replaying the same upload does not advance it. Older clients omitting both headers retain their original behavior.
+
+Staff now open the full details from the approval inbox. A conflict shows the new reference and papers. The operator must review before a new decision is available. The review button does not approve anything. The newer round stays verified, without a sign-off number, and its payment gate stays closed. Staff can compare an older draft, carry selected values forward and review the current record again before saving.
+
+Independent review identified an editor that remained unavailable when an approval was rejected or revoked. Both cases failed before correction. Additional regressions cover a clean draft moving to review, explicit dismissal of an older local edit and a failed opening read with previously cached evidence. The first phone screenshot also showed the refreshed decision button without a persistent explanation. The correction now keeps the refusal on screen until the user chooses to continue.
+
+## Second checkpoint verification
+
+- 198 API tests passed across 15 suites for work orders, measurements, JV, file handling, payroll and staff access. A separate 113 web tests passed across seven suites. TypeScript checked the API, web and both Playwright files. The API and web built, and the asset retention tests passed. The latest local entry is `index-Bmz2JsuN.js` at 1,654.87 kB. The worker includes 24 entries.
+- All seven checks passed in both Chromium and WebKit against a disposable company. These include the [revised sign-off](pass-05/jv-changed-390.png), [work awaiting billing](pass-05/unbilled-390.png) and [closed order review](pass-05/closed-review-1440.png). The 390 px views show the revised reference and the linked measurement. The desktop view separates the earlier closure reason from the current billing exception. The JV check stops after reading the revised evidence. It does not grant the new approval.
+- The first desktop Chromium upgrade attempt hit the 15-second wait for a pending service worker. Its trace showed no failed asset or worker HTTP responses. One local worker request took 5.96 seconds. A second complete upgrade run used the same client files, test code and timeouts, with other test jobs paused. All three Chromium and both WebKit checks passed. The browser read Premium PDFs before and after the update at both widths and preserved the unsaved quotation note. The timeout's exact cause was not established.
+
+## Next checks
+
+M4 starts with competing edits of a draft voucher. Purchasing, suppliers and items, stock and assets, labour, site reporting, quality, document workflows and analytics still need their full Pass 5 checks. The supplier dashboard remains a proposal. Pass 5 requires the remaining implementation, review, complete test and browser suites and GitHub verification before a release decision. Production remains at the separately authorised Pass 4 revision.

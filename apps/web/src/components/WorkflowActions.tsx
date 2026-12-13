@@ -146,7 +146,7 @@ export function useWorkflowActions({ docType, doc, only, submitRevision, reviewH
           : action === 'cancel' && docType === 'jv_approval'
             ? 'sign-off revoked'
             : DONE[action];
-      toast.success(`${DOC_LABEL[docType]} ${done}`);
+      toast.success(docType === 'work_order' && action === 'approve' ? 'Work order approval recorded' : `${DOC_LABEL[docType]} ${done}`);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['docs'] }),
         qc.invalidateQueries({ queryKey: ['approvals'] }),

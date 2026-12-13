@@ -1,9 +1,10 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
   AUTHORITY_STATUS_LABEL,
+  can,
   daysBetween,
   DEFAULT_JV_APPROVALS,
   fyOf,
@@ -30,7 +31,6 @@ import type { Actor } from '../accounting/posting.js';
 import {
   attachmentsOf,
   docNotFound,
-  getDocType,
   hasAttachment,
   historyOf,
   registerDocType,
@@ -45,6 +45,7 @@ import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { approvalActions } from '../db/schema/documents.js';
 import { jvAgreements, jvApprovals, jvLandowners, jvTranchePayments, jvTranches } from '../db/schema/jv.js';
+import { users } from '../db/schema/identity.js';
 import { projects } from '../db/schema/masters.js';
 import { accounts } from '../db/schema/accounting.js';
 import { vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
@@ -59,6 +60,29 @@ const DOC_TYPE = 'jv_approval';
 const idParams = z.object({ id: z.string().uuid() });
 const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
 const actionBody = z.object({ comment: z.string().max(500).optional() }).strict();
+const nextApprovalRevision = () => sql`greatest(clock_timestamp(), ${jvApprovals.updatedAt} + interval '1 millisecond')`;
+const approvalRevision = z.string().max(128).regex(/^"[^"]+"$/).transform(value => value.slice(1, -1)).pipe(z.string().datetime({ offset: true }));
+function approvalExpectation(req: FastifyRequest) {
+  const revision = req.headers['if-match'], operator = req.headers['x-expected-operator-id'];
+  if (revision === undefined && operator === undefined) return {};
+  const operatorId = z.string().uuid().parse(operator).toLowerCase();
+  const stamp = approvalRevision.parse(revision);
+  if (operatorId !== req.user.id.toLowerCase()) throw new DomainError('JV_OPERATOR_CHANGED', 409, 'Return to the account that opened this approval and review it before continuing.');
+  return { revision: stamp };
+}
+async function reviewedApproval(tx: Tx, id: string, req: FastifyRequest, expected: ReturnType<typeof approvalExpectation>, editing = false) {
+  const [reference] = await tx.select({ agreementId: jvApprovals.agreementId }).from(jvApprovals).where(eq(jvApprovals.id, id));
+  if (!reference) throw docNotFound();
+  await lockAgreement(tx, reference.agreementId);
+  const [approval] = await tx.select().from(jvApprovals).where(eq(jvApprovals.id, id)).for('update');
+  if (!approval) throw docNotFound();
+  const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, req.user.id)).for('share');
+  if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+  if (current.role === 'supervisor' || (editing && !can(current.role, 'jv.manage'))) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to change this approval.');
+  if (expected.revision !== undefined && Date.parse(expected.revision) !== approval.updatedAt.getTime()) throw new DomainError('JV_APPROVAL_CHANGED', 409, 'This approval or its papers changed. Review the saved approval before continuing.');
+  return { approval, actor: { id: req.user.id, role: current.role } };
+}
+
 
 async function assertProject(db: DbOrTx, projectId: string | null | undefined): Promise<void> {
   if (!projectId) return;
@@ -287,6 +311,7 @@ const approvalDocColumns = {
 
 registerDocType<ApprovalDoc>(DOC_TYPE, {
   table: jvApprovals as never,
+  nextRevision: nextApprovalRevision,
   async load(db, id) {
     const [r] = await db.select(approvalDocColumns).from(jvApprovals).innerJoin(jvAgreements, eq(jvAgreements.id, jvApprovals.agreementId)).where(eq(jvApprovals.id, id));
     return r ? { ...r, journalEntryId: null } : null;
@@ -335,7 +360,7 @@ registerDocType<ApprovalDoc>(DOC_TYPE, {
   async cancel() {},
   /** A revoked sign-off goes back to draft so it can be redone; it keeps its JVC number (history shows the revocation). */
   async onCancelled(tx, doc) {
-    await tx.update(jvApprovals).set({ status: 'draft', updatedAt: new Date() }).where(eq(jvApprovals.id, doc.id));
+    await tx.update(jvApprovals).set({ status: 'draft', updatedAt: nextApprovalRevision() }).where(eq(jvApprovals.id, doc.id));
   },
   canRead: (user) => user.role !== 'supervisor',
   async listByStatus(db, statuses): Promise<DocSummary[]> {
@@ -541,29 +566,29 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/jv/approvals/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = jvApprovalPatchSchema.parse(req.body);
-    const { actor, audit } = actorAndAudit(req);
-    await app.db.transaction(async (tx) => {
-      const [reference] = await tx.select({ agreementId: jvApprovals.agreementId }).from(jvApprovals).where(eq(jvApprovals.id, id));
-      if (!reference) throw docNotFound();
-      await lockAgreement(tx, reference.agreementId);
-      const [before] = await tx.select().from(jvApprovals).where(eq(jvApprovals.id, id)).for('update');
-      if (!before) throw docNotFound();
+    const { audit } = actorAndAudit(req);
+    const expected = approvalExpectation(req);
+    return app.db.transaction(async (tx) => {
+      const { approval: before, actor } = await reviewedApproval(tx, id, req, expected, true);
       if (before.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, 'This approval is in sign-off or signed; reject or revoke the sign-off to change it');
       const merged = { ...before, ...patch };
       if (merged.grantedOn && merged.appliedOn && merged.grantedOn < merged.appliedOn) throw new DomainError('BAD_DATE', 422, 'Granted before it was applied for');
       if (merged.validUntil && merged.grantedOn && merged.validUntil < merged.grantedOn) throw new DomainError('BAD_DATE', 422, 'Valid-until is before the grant date');
-      await tx.update(jvApprovals).set({ ...patch, updatedAt: new Date() }).where(eq(jvApprovals.id, id));
+      await tx.update(jvApprovals).set({ ...patch, updatedAt: nextApprovalRevision() }).where(eq(jvApprovals.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'jv_approvals', entityId: id, before, after: patch });
+      return withPeople(tx, await getApproval(tx, id));
     });
-    return withPeople(app.db, await getApproval(app.db, id));
   });
 
   app.post('/api/jv/approvals/:id/:action', { preHandler: readers }, async (req) => {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
-    const { actor, audit } = actorAndAudit(req);
-    if (!(await getDocType(DOC_TYPE).load(app.db, id))) throw docNotFound();
-    await app.db.transaction((tx) => transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit }));
-    return withPeople(app.db, await getApproval(app.db, id));
+    const { audit } = actorAndAudit(req);
+    const expected = approvalExpectation(req);
+    return app.db.transaction(async (tx) => {
+      const { actor } = await reviewedApproval(tx, id, req, expected);
+      await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
+      return withPeople(tx, await getApproval(tx, id));
+    });
   });
 }

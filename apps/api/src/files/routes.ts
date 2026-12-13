@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import multipart, { type MultipartFile, type MultipartValue } from '@fastify/multipart';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { can, DOC_CREATE_PERMISSION, DOC_TYPES } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
@@ -15,6 +15,7 @@ import {
 } from '../approvals/workflow.js';
 import { projectIdsOf, type AuthUser } from '../auth/guard.js';
 import type { Tx } from '../db/client.js';
+import { jvApprovals } from '../db/schema/jv.js';
 import { users } from '../db/schema/identity.js';
 import { attachments } from '../db/schema/files.js';
 import { DomainError } from '../errors.js';
@@ -175,6 +176,9 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
         .returning();
       const { requestId: _requestId, requestSha256: _requestSha256, ...auditRow } = row!;
       await writeAudit(tx, { ...auditContext(req), action: 'upload', entity: 'attachments', entityId: row!.id, after: auditRow });
+      if (fields.docType === 'jv_approval') {
+        await tx.update(jvApprovals).set({ updatedAt: sql`greatest(clock_timestamp(), ${jvApprovals.updatedAt} + interval '1 millisecond')` }).where(eq(jvApprovals.id, doc.id));
+      }
       await storage.put(storageKey, Readable.from([bytes]));
       return { row: row!, replayed: false };
     });

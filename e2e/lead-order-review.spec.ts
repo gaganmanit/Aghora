@@ -115,8 +115,8 @@ test('keeps the quotation customer in the negotiated Premium PDF after a CRM edi
   await page.screenshot({ path: info.outputPath('approved-contact-1440.png'), animations: 'disabled' });
 });
 
-test('reviews a revised contractor order and cannot print an issued copy after cancellation', async ({ page, baseURL }, info) => {
-  const { request, today } = await localCompany(page, baseURL);
+async function contractorOrder(page: Page, baseURL?: string) {
+  const { request, today, photo } = await localCompany(page, baseURL);
   const code = randomUUID().slice(0, 7).toUpperCase();
   const project = await request('projects', {
     code: 'WO-' + code,
@@ -151,6 +151,11 @@ test('reviews a revised contractor order and cannot print an issued copy after c
     for (const step of ['submit', 'verify']) await request(path + '/' + step, {});
   };
   await verify();
+  return { request, today, photo, verify, path, card, order };
+}
+
+test('reviews a revised contractor order and cannot print an issued copy after cancellation', async ({ page, baseURL }, info) => {
+  const { request, verify, path, card } = await contractorOrder(page, baseURL);
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('/' + path);
   const issue = button(page, 'Approve and issue');
@@ -199,4 +204,47 @@ test('keeps the initial app and framework scripts within the service worker prec
     expect((await file.body()).byteLength).toBeLessThanOrEqual(2 * 1024 * 1024);
     expect(worker).toContain(path.slice(1));
   }
+});
+
+test('keeps new verified work billable when an older tab attempts closure', async ({ page, baseURL }, info) => {
+  const { request, today, photo, path, order } = await contractorOrder(page, baseURL);
+  const issued = await request<{ items: { id: string }[] }>(path + '/approve', {});
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/' + path);
+  await button(page, 'Close order').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Reason').fill('Test handover');
+  const sheet = await request('measurements', {
+    workOrderId: order.id,
+    mbDate: today,
+    lines: [{ woItemId: issued.items[0]!.id, location: 'Sample room', length: '5', breadth: '2' }],
+  });
+  await photo('measurement', sheet.id);
+  await request('measurements/' + sheet.id + '/submit', {});
+  const verified = await request<{ docNo: string }>('measurements/' + sheet.id + '/approve', {});
+  const close = page.waitForResponse((r) => r.url().endsWith('/api/' + path + '/close'));
+  await dialog.getByRole('button', { name: 'Close order' }).click();
+  const response = await close;
+  expect(response.status()).toBe(409);
+  expect(await response.json()).toMatchObject({ code: 'UNBILLED_MEASUREMENTS' });
+  const review = page.getByRole('region', { name: 'Verified work awaiting billing' });
+  await expect(review.getByRole('link', { name: verified.docNo })).toHaveAttribute('href', '/measurements/' + sheet.id);
+  await expect(button(page, 'Close order')).toHaveCount(0);
+  await fit(page);
+  await page.screenshot({ path: info.outputPath('unbilled-390.png'), animations: 'disabled' });
+  const bill = await request('ra-bills', { workOrderId: order.id, billDate: today, contractorBillNo: 'RA-' + order.id.slice(0, 8) });
+  for (const action of ['submit', 'verify', 'approve']) await request('ra-bills/' + bill.id + '/' + action, {});
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.reload();
+  await button(page, 'Close order').click();
+  await dialog.getByLabel('Reason').fill('All recorded work billed');
+  await dialog.getByRole('button', { name: 'Close order' }).click();
+  await expect(page.getByText('All recorded work billed', { exact: true })).toBeVisible();
+  await request('ra-bills/' + bill.id + '/cancel', { comment: 'Test correction after closing' });
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Unbilled work on a closed order' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'New RA bill' })).toHaveCount(0);
+  expect(await request(path)).toMatchObject({ workStatus: 'closed' });
+  await fit(page);
+  await page.screenshot({ path: info.outputPath('closed-review-1440.png'), animations: 'disabled' });
 });

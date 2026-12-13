@@ -458,6 +458,7 @@ describe('Work order approval', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     pinned(sent[0]!, owner.id, revision);
     expect(await sent[0]!.json()).toEqual({ comment: 'Second rate' });
+    expect(await screen.findByText('Work order approval recorded')).toBeTruthy();
   });
 
   it('sends both guards on approval without an override and refreshes on a conflict', async () => {
@@ -527,6 +528,111 @@ describe('Work order approval', () => {
     await userEvent.click(dialog.getByRole('button', { name: kind === 'close' ? 'Close order' : 'Mark achieved' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     pinned(sent[0]!, me.id);
+  });
+
+  const closureSheet = () => ({
+    id: newId(),
+    status: 'posted',
+    docNo: 'MB/26-27/01234',
+    mbDate: today,
+    raBillId: null,
+    raBillNo: null,
+    lineCount: 1,
+  });
+
+  it('shows verified sheets awaiting billing and keeps milestone recording independent of closure', async () => {
+    asUser('manager');
+    const first = closureSheet();
+    const billed = { ...closureSheet(), docNo: 'MB/26-27/01235', raBillId: newId(), raBillNo: 'RA/26-27/01235' };
+    const milestone = {
+      id: newId(),
+      lineNo: 1,
+      name: 'Plaster complete',
+      status: 'pending',
+      shareBps: null,
+      dueDate: null,
+      achievedOn: null,
+      note: null,
+    };
+    const order = { ...pending, status: 'posted', docNo: 'WO/26-27/00901', measurements: [first, billed], milestones: [milestone] };
+    server.use(http.get(url, () => HttpResponse.json(order)));
+    openOrder();
+    const review = within(await screen.findByRole('region', { name: 'Verified work awaiting billing' }));
+    expect(review.getByRole('link', { name: first.docNo }).getAttribute('href')).toBe('/measurements/' + first.id);
+    expect(review.queryByText(billed.docNo)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close order' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark done' })).toBeTruthy();
+  });
+
+  it('locks the close dialog when a newly verified sheet arrives without changing the order revision', async () => {
+    asUser('owner');
+    const measurements: ReturnType<typeof closureSheet>[] = [];
+    const order = { ...pending, status: 'posted', docNo: 'WO/26-27/00903', measurements };
+    server.use(http.get(url, () => HttpResponse.json(order)));
+    const client = openOrder();
+    await userEvent.click(await screen.findByRole('button', { name: 'Close order' }));
+    await screen.findByRole('dialog');
+    const sheet = closureSheet();
+    measurements.push(sheet);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: woKey(order.id) });
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByRole('region', { name: 'Verified work awaiting billing' })).toBeTruthy();
+    measurements.splice(0);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: woKey(order.id) });
+    });
+    await screen.findByRole('button', { name: 'Close order' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('reloads the work order when a close request finds newly verified work', async () => {
+    asUser('owner');
+    const measurements: ReturnType<typeof closureSheet>[] = [];
+    const order = { ...pending, status: 'posted', docNo: 'WO/26-27/00904', measurements };
+    let writes = 0;
+    server.use(
+      http.get(url, () => HttpResponse.json(order)),
+      http.post(url + '/close', () => {
+        writes++;
+        measurements.push(closureSheet());
+        return HttpResponse.json({ code: 'UNBILLED_MEASUREMENTS', message: 'Verified work must be reviewed' }, { status: 409 });
+      }),
+    );
+    openOrder();
+    await userEvent.click(await screen.findByRole('button', { name: 'Close order' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await userEvent.type(dialog.getByLabelText('Reason'), 'Site complete');
+    await userEvent.click(dialog.getByRole('button', { name: 'Close order' }));
+    await screen.findByRole('region', { name: 'Verified work awaiting billing' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(writes).toBe(1);
+  });
+
+  it('flags a bill released after closure for office review without reopening the order', async () => {
+    asUser('accountant');
+    const sheet = closureSheet();
+    const order = { ...pending, status: 'posted', workStatus: 'closed', closeReason: 'Billed in full', closedAt: revision, docNo: 'WO/26-27/00902', measurements: [sheet] };
+    server.use(http.get(url, () => HttpResponse.json(order)));
+    openOrder();
+    const review = within(await screen.findByRole('region', { name: 'Unbilled work on a closed order' }));
+    expect(screen.getByText('Reason recorded at closure')).toBeTruthy();
+    expect(screen.getByText('Billed in full')).toBeTruthy();
+    expect(review.getByRole('link', { name: sheet.docNo }).getAttribute('href')).toBe('/measurements/' + sheet.id);
+    expect(screen.queryByRole('link', { name: 'New RA bill' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close order' })).toBeNull();
+  });
+
+  it('keeps office billing prompts off a site supervisor’s work order', async () => {
+    const actor = asUser('supervisor');
+    actor.projectIds = [PROJECT.id];
+    const order = { ...plasterWo, id: pending.id, measurements: [closureSheet()] };
+    server.use(http.get(url, () => HttpResponse.json(order)));
+    openOrder();
+    await screen.findByText(order.title);
+    expect(screen.queryByRole('region', { name: 'Verified work awaiting billing' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'New RA bill' })).toBeNull();
   });
 
   it('identifies work order retention as deductions on bills, since releases are recorded against the project and party', async () => {

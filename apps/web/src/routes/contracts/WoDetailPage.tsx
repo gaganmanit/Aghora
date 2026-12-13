@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   UserRound,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { CommentDialog } from '../../components/CommentDialog';
@@ -161,7 +161,11 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
         method: 'POST', headers: reviewHeaders,
         body: { reason },
       }),
-    onError: onConflict,
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'UNBILLED_MEASUREMENTS') {
+        void qc.invalidateQueries({ queryKey: woKey(wo.id) });
+      } else onConflict(error);
+    },
     onSuccess: async (saved) => {
       qc.setQueryData(woKey(wo.id), saved);
       await refresh();
@@ -171,6 +175,13 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
   });
 
   const mayClose = open && (me.role === 'owner' || me.role === 'manager');
+  const unbilled = office && issued ? wo.measurements.filter((m) => m.status === 'posted' && !m.raBillId) : [];
+  const needsBilling = unbilled.length > 0;
+  const billingTitle = open ? 'Verified work awaiting billing' : 'Unbilled work on a closed order';
+  // Verification and bill reversal can change the sheets without a new work order revision.
+  useEffect(() => {
+    if (needsBilling) setClosing(false);
+  }, [needsBilling]);
   const mayMeasure = open && can(me.role, 'mb.record');
   const mayBill = open && can(me.role, 'ra_bills.create');
   /** One bill at a time per order: while one is in progress, point to it instead of offering a new one. */
@@ -255,7 +266,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
                 Edit draft
               </Button>
             )}
-            {mayClose && (
+            {mayClose && !needsBilling && (
               <Button variant="secondary" icon={CircleSlash} onClick={() => setClosing(true)}>
                 Close order
               </Button>
@@ -302,8 +313,29 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
             <p>The approver is asked to record why the changed rates are accepted.</p>
           </Callout>
         )}
+        {needsBilling && (
+          <section aria-label={billingTitle}>
+            <Callout tone="warning" title={billingTitle}>
+              <p>
+                {open
+                  ? 'Review these measurements and include valid work on an RA bill before closing.'
+                  : 'Review these measurements with accounts. This closed order cannot take a new RA bill.'}
+              </p>
+              <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+                {unbilled.map((sheet) => (
+                  <li key={sheet.id}>
+                    <Link to="/measurements/$id" params={{ id: sheet.id }} className="font-medium break-all underline">
+                      {sheet.docNo ?? formatDate(sheet.mbDate)}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Callout>
+          </section>
+        )}
         {wo.workStatus === 'closed' && wo.closeReason && (
           <Callout tone="info" title={`Closed on ${formatDate(wo.closedAt?.slice(0, 10))}`}>
+            <p className="font-medium">Reason recorded at closure</p>
             <p>{wo.closeReason}</p>
           </Callout>
         )}
@@ -554,10 +586,10 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
         </div>
       </div>
 
-      {closing && (
+      {closing && mayClose && !needsBilling && (
         <CommentDialog
           title="Close this work order?"
-          description="No more measurements or bills are taken on it. Sheets awaiting verification and open RA bills must be finished first."
+          description="Closing stops new measurements and bills. Complete verification and billing first."
           label="Reason"
           confirmLabel="Close order"
           required

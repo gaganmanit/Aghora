@@ -51,7 +51,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
                 params={{ id: item.id }}
                 className={buttonClass({ variant: 'ghost', size: 'sm', className: '-ml-2.5 text-blue-700 hover:text-blue-800' })}
               >
-                {item.docType === 'rectification' ? 'Review repair' : item.docType === 'work_order' ? 'Review work order' : 'Open ' + sentenceLower(label)}
+                {item.docType === 'rectification' ? 'Review repair' : item.docType === 'work_order' ? 'Review work order' : item.docType === 'jv_approval' ? 'Review JV approval' : 'Open ' + sentenceLower(label)}
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>
               <button
@@ -65,7 +65,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
               </button>
             </div>
             {/* These decisions require reviewed evidence or scope and a version absent from the inbox. */}
-            {item.docType !== 'rectification' && item.docType !== 'work_order' && <WorkflowActions docType={item.docType} doc={item} only={['verify', 'approve', 'reject']} awaitingMe />}
+            {item.docType !== 'rectification' && item.docType !== 'work_order' && item.docType !== 'jv_approval' && <WorkflowActions docType={item.docType} doc={item} only={['verify', 'approve', 'reject']} awaitingMe />}
           </div>
           {showFiles && (
             <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">

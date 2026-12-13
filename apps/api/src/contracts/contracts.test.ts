@@ -447,6 +447,9 @@ describe('RA bills', () => {
     expect(cancelled.status).toBe('cancelled');
     const after = await w.db.select().from(measurementBooks).where(eq(measurementBooks.workOrderId, wo.id));
     expect(after.every((m) => m.raBillId === null)).toBe(true);
+    const unbilledClose = await call(w.app, w.manager, 'POST', `/api/work-orders/${wo.id}/close`, { reason: 'Disputed contractor claim withdrawn' });
+    expect(unbilledClose.statusCode).toBe(409);
+    expect(code(unbilledClose)).toBe('UNBILLED_MEASUREMENTS');
     const c = ok(await call(w.app, w.accountant, 'GET', `/api/contractors/${ram}`));
     expect(c).toMatchObject({ payablePaise: 0, retentionHeldPaise: 0, advanceOutstandingPaise: 5_000_000 });
   });

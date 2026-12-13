@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
@@ -486,7 +486,7 @@ export async function updateWorkOrder(tx: Tx, id: string, patch: WoPatch, actor:
 
 /**
  * Closes an issued work order (owner or manager): no more measurements or bills. Refused while a
- * measurement waits (draft or submitted) or an RA bill is open, or once closed.
+ * measurement waits (draft or submitted), verified work remains unbilled, or an RA bill is open.
  */
 export async function closeWorkOrder(tx: Tx, id: string, reason: string, actor: Actor, audit: AuditInfo = {}) {
   const [wo] = await tx.select().from(workOrders).where(eq(workOrders.id, id)).for('update');
@@ -504,6 +504,12 @@ export async function closeWorkOrder(tx: Tx, id: string, reason: string, actor: 
     .where(and(eq(raBills.workOrderId, id), inArray(raBills.status, ['draft', 'submitted', 'verified'])))
     .limit(1);
   if (ra) throw new DomainError('OPEN_RA_BILL', 409, 'An RA bill on this order is still open');
+  const [unbilled] = await tx
+    .select({ id: measurementBooks.id })
+    .from(measurementBooks)
+    .where(and(eq(measurementBooks.workOrderId, id), eq(measurementBooks.status, 'posted'), isNull(measurementBooks.raBillId)))
+    .limit(1);
+  if (unbilled) throw new DomainError('UNBILLED_MEASUREMENTS', 409, 'Review the verified measurements before closing. Include valid work on an RA bill.');
   await tx.update(workOrders).set({ workStatus: 'closed', closeReason: reason, closedAt: new Date(), updatedAt: nextWoRevision() }).where(eq(workOrders.id, id));
   await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'close', fromStatus: 'posted', toStatus: 'posted', actorId: actor.id, comment: reason });
   await writeAudit(tx, { actor, ...audit, action: 'close', entity: 'work_orders', entityId: id, before: { workStatus: 'open' }, after: { workStatus: 'closed', reason } });
