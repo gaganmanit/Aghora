@@ -59,6 +59,20 @@ export const MEASURE_DIMENSIONS: Record<MeasureType, ReadonlyArray<"length" | "b
   direct: ["qty"],
 };
 
+/**
+ * The unit a measurement-book row's length, breadth and height are taken in, read from the
+ * rate item's unit: feet for sqft / cft / rft, metres for sqm / cum / rmt. The quantity is the
+ * plain product of the dimensions, so they must be in the unit the rate is per (40 ft × 10 ft
+ * is 400 sqft; 40 m × 10 m is 400 sqm, not 400 sqft). Null when the unit names no length
+ * (nos, kg, job, brass): the screen then asks for dimensions "in the rate's unit".
+ */
+export function dimensionUnit(uom: string): "ft" | "m" | null {
+  const u = uom.trim().toLowerCase().replace(/[\s.]+/g, "");
+  if (/^(sq|cu|c|r|s|running)?(ft|feet|foot)$|^sft$|^cft$|^rft$/.test(u)) return "ft";
+  if (/^(sq|cu|c|r|running)?(m|mt|mtr|mtrs|metre|metres|meter|meters)$|^(m2|m²|m3|m³|sqm|cum|rmt|rm)$/.test(u)) return "m";
+  return null;
+}
+
 /** Deductions an RA bill can carry besides retention, advance and TDS. */
 export const RA_DEDUCTION_KINDS = ["wastage", "excess_material", "penalty", "other"] as const;
 export type RaDeductionKind = (typeof RA_DEDUCTION_KINDS)[number];

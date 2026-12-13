@@ -5,6 +5,7 @@ import {
   defaultAdvanceRecovery,
   mbLineSchema,
   measuredQty,
+  dimensionUnit,
   raBillAmounts,
   tdsSectionForPan,
   woCreateSchema,
@@ -201,5 +202,15 @@ describe("alignDay", () => {
     expect(dprWorkSchema.safeParse({ activity: "Plaster", qty: "10" }).success).toBe(false);
     expect(dprWorkSchema.safeParse({ activity: "Plaster", normId: "00000000-0000-4000-8000-000000000001" }).success).toBe(false);
     expect(dprWorkSchema.safeParse({ activity: "Plaster", qty: "10", uom: "sqft" }).success).toBe(true);
+  });
+});
+
+describe("dimensionUnit", () => {
+  it("measures in feet for imperial rate units and in metres for metric ones", () => {
+    for (const u of ["sqft", "Sq ft", "sq.ft", "sft", "cft", "rft", "ft", "running feet"]) expect(dimensionUnit(u), u).toBe("ft");
+    for (const u of ["sqm", "sq m", "Sq.m", "m2", "m²", "cum", "cu m", "m3", "rmt", "rm", "m", "mtr", "metre"]) expect(dimensionUnit(u), u).toBe("m");
+  });
+  it("has no unit for counts, weights, lump sums or anything it cannot read", () => {
+    for (const u of ["nos", "kg", "job", "brass", "", "LS"]) expect(dimensionUnit(u), u).toBeNull();
   });
 });

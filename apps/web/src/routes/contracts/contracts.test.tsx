@@ -96,17 +96,18 @@ describe('Measurement book', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Wall · L × H' }));
     await userEvent.clear(screen.getByLabelText('Nos'));
     await userEvent.type(screen.getByLabelText('Nos'), '4');
-    await userEvent.type(screen.getByLabelText('Length (m)'), '5.4');
-    await userEvent.type(screen.getByLabelText('Height (m)'), '3');
-    // 4 × 5.4 × 3 = 64.8 sqft, worked out as it is typed.
+    // A sqft rate is measured in feet: 4 × 5.4 ft × 3 ft = 64.8 sqft, worked out as it is typed.
+    expect(screen.queryByLabelText('Length (m)')).toBeNull();
+    await userEvent.type(screen.getByLabelText('Length (ft)'), '5.4');
+    await userEvent.type(screen.getByLabelText('Height (ft)'), '3');
     expect(await screen.findAllByText(/64\.8 sqft/)).not.toHaveLength(0);
 
     await userEvent.click(screen.getByRole('button', { name: 'Add a deduction' }));
     const nos = screen.getAllByLabelText('Nos');
     await userEvent.clear(nos[1]!);
     await userEvent.type(nos[1]!, '2');
-    await userEvent.type(screen.getAllByLabelText('Length (m)')[1]!, '1.2');
-    await userEvent.type(screen.getAllByLabelText('Height (m)')[1]!, '1.5');
+    await userEvent.type(screen.getAllByLabelText('Length (ft)')[1]!, '1.2');
+    await userEvent.type(screen.getAllByLabelText('Height (ft)')[1]!, '1.5');
     await userEvent.type(screen.getByLabelText('What is deducted'), 'Windows W1');
     // The deduction (2 × 1.2 × 1.5 = 3.6) comes off: 61.2 sqft on this sheet.
     expect(await screen.findAllByText(/61\.2 sqft/)).not.toHaveLength(0);
@@ -123,6 +124,17 @@ describe('Measurement book', () => {
     });
   });
 
+  it('takes dimensions in metres for a sqm or cum rate', async () => {
+    asUser('supervisor');
+    const metric = { ...plasterWo, items: [{ ...plasterWo.items[0]!, uom: 'sqm', description: 'Waterproofing' }] };
+    server.use(http.get(`/api/work-orders/${plasterWo.id}`, () => HttpResponse.json(metric)), http.get('/api/work-orders', () => HttpResponse.json([metric])));
+    renderApp(`/measurements/new?workOrderId=${plasterWo.id}`);
+    await userEvent.selectOptions(await screen.findByLabelText('Item of work'), metric.items[0]!.id);
+    await userEvent.type(screen.getByLabelText('Length (m)'), '4');
+    await userEvent.type(screen.getByLabelText('Breadth (m)'), '2.5');
+    expect(await screen.findAllByText(/10 sqm/)).not.toHaveLength(0);
+  });
+
   it('will not submit a sheet without a photo of the work', async () => {
     asUser('supervisor');
     const posts: unknown[] = [];
@@ -130,8 +142,8 @@ describe('Measurement book', () => {
     renderApp(`/measurements/new?workOrderId=${plasterWo.id}`);
 
     await userEvent.selectOptions(await screen.findByLabelText('Item of work'), plasterWo.items[1]!.id);
-    await userEvent.type(screen.getByLabelText('Length (m)'), '5.4');
-    await userEvent.type(screen.getByLabelText('Breadth (m)'), '4.8');
+    await userEvent.type(screen.getByLabelText('Length (ft)'), '5.4');
+    await userEvent.type(screen.getByLabelText('Breadth (ft)'), '4.8');
     await userEvent.click(screen.getByRole('button', { name: /^Submit/ }));
 
     expect(await screen.findByText(/Take a photo of the work before submitting/)).toBeTruthy();
