@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+import { useVoucherEdit } from './VoucherEdit';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { FieldErrors, FieldValues, Resolver } from 'react-hook-form';
 import { api } from '../../api';
@@ -5,13 +7,25 @@ import type { VoucherPayload } from './lines';
 import { VOUCHER_LISTS_KEY, voucherKey, type VoucherDetail } from './types';
 
 /** Creates a draft (POST) or replaces a draft's fields and lines (PATCH). */
-export function useSaveVoucher(existing: VoucherDetail | undefined, onSaved: (v: VoucherDetail) => void) {
+export function useSaveVoucher(existing: VoucherDetail | undefined, onSaved: (v: VoucherDetail) => void, draft?: VoucherPayload) {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (p: VoucherPayload) => {
+  const edit = useVoucherEdit(),
+    guard = useRef(false);
+  useEffect(() => {
+    if (draft) edit?.capture(draft);
+  });
+  const mutation = useMutation({
+    mutationFn: async (p: VoucherPayload) => {
       if (!existing) return api<VoucherDetail>('/api/vouchers', { method: 'POST', body: p });
+      const headers = await edit?.beforeSave();
       const { type: _type, ...patch } = p;
-      return api<VoucherDetail>(`/api/vouchers/${existing.id}`, { method: 'PATCH', body: patch });
+      return api<VoucherDetail>(`/api/vouchers/${existing.id}`, { method: 'PATCH', headers, body: patch });
+    },
+    onError: (e) => {
+      if (existing) edit?.failed(e);
+    },
+    onSettled: () => {
+      guard.current = false;
     },
     onSuccess: async (saved) => {
       qc.setQueryData(voucherKey(saved.id), saved);
@@ -19,6 +33,18 @@ export function useSaveVoucher(existing: VoucherDetail | undefined, onSaved: (v:
       onSaved(saved);
     },
   });
+  return {
+    ...mutation,
+    // Edits show the failure once, beside the recovery action. New vouchers still use the form banner.
+    error: existing && edit ? null : mutation.error,
+    blocked: !!existing && !!edit?.blocked,
+    hidden: !!existing && !!edit?.hidden,
+    mutate: (p: VoucherPayload) => {
+      if (existing && (edit?.blocked || guard.current)) return;
+      if (existing) guard.current = true;
+      mutation.mutate(p);
+    },
+  };
 }
 
 /** A react-hook-form resolver from a function returning `{ field: message }` (nested paths allowed via the object). */

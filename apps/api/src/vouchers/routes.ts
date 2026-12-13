@@ -11,7 +11,14 @@ import {
 import { auditContext } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import { transition, withPeople } from '../approvals/workflow.js';
-import { createVoucher, getVoucher, listVouchers, updateVoucher } from './service.js';
+import { createVoucher, getVoucher, listVouchers, updateVoucher, type VoucherEditExpectation } from './service.js';
+
+const revisionHeader = z.string().max(128).regex(/^"[^"]+"$/).transform(value => value.slice(1, -1)).pipe(z.string().datetime({ offset: true }));
+function editExpectation(req: FastifyRequest): VoucherEditExpectation {
+  const revision = req.headers['if-match'], operator = req.headers['x-expected-operator-id'];
+  if (revision === undefined && operator === undefined) return {};
+  return { revision: revisionHeader.parse(revision), operatorId: z.string().uuid().parse(operator).toLowerCase() };
+}
 
 const idParams = z.object({ id: z.string().uuid() });
 const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
@@ -59,8 +66,9 @@ export async function voucherRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/vouchers/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = voucherPatchSchema.parse(req.body);
+    const expected = editExpectation(req);
     const { actor, audit } = actorAndAudit(req);
-    return withPeople(app.db, await app.db.transaction((tx) => updateVoucher(tx, id, patch, actor, audit)));
+    return app.db.transaction(async (tx) => withPeople(tx, await updateVoucher(tx, id, patch, actor, audit, expected)));
   });
 
   app.post('/api/vouchers/:id/:action', { preHandler: readers }, async (req) => {

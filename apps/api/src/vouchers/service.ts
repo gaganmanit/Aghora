@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import {
   VOUCHER_PREFIX,
+  can,
   voucherAmountPaise,
   voucherCreateSchema,
   type DocStatus,
@@ -13,6 +14,7 @@ import { postEntry, type Actor } from '../accounting/posting.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
+import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { voucherLines, vouchers, type Voucher, type VoucherLineRow } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
@@ -26,6 +28,12 @@ import {
 } from '../approvals/workflow.js';
 
 const DOC_TYPE = 'voucher';
+const nextVoucherRevision = () => sql`greatest(clock_timestamp(), ${vouchers.updatedAt} + interval '1 millisecond')`;
+
+export interface VoucherEditExpectation {
+  revision?: string;
+  operatorId?: string;
+}
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 
@@ -194,15 +202,26 @@ export async function updateVoucher(
   patch: VoucherPatch,
   actor: Actor,
   audit: AuditInfo = {},
+  expected: VoucherEditExpectation = {},
 ): Promise<VoucherDetail> {
   const [locked] = await tx.select().from(vouchers).where(eq(vouchers.id, id)).for('update');
   if (!locked) throw voucherNotFound();
   if (locked.status !== 'draft') {
     throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} voucher cannot be edited`);
   }
+  if (expected.operatorId !== undefined && expected.operatorId.toLowerCase() !== actor.id.toLowerCase()) {
+    throw new DomainError('VOUCHER_OPERATOR_CHANGED', 409, 'Return to the account that opened this voucher and check it before saving.');
+  }
+  const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, actor.id)).for('share');
+  if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+  if (!can(current.role, 'vouchers.create')) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to edit vouchers.');
   if (locked.createdBy !== actor.id) {
     throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft voucher');
   }
+  if (expected.revision !== undefined && Date.parse(expected.revision) !== locked.updatedAt.getTime()) {
+    throw new DomainError('VOUCHER_CHANGED', 409, 'This voucher changed. Review the saved amount, ledger lines and details before saving.');
+  }
+  actor = { id: actor.id, role: current.role };
   const before = await getVoucher(tx, id);
   const merged = voucherCreateSchema.parse({
     type: before.type,
@@ -226,7 +245,7 @@ export async function updateVoucher(
       date: merged.date,
       narration: merged.narration,
       projectId: merged.projectId ?? null,
-      updatedAt: new Date(),
+      updatedAt: nextVoucherRevision(),
     })
     .where(eq(vouchers.id, id));
   if (patch.lines) {
@@ -278,6 +297,7 @@ const ATTACHMENT_TYPES: readonly VoucherType[] = ['payment', 'receipt'];
 
 registerDocType<VoucherDoc>(DOC_TYPE, {
   table: vouchers,
+  nextRevision: nextVoucherRevision,
 
   async load(db, id) {
     const [row] = await db.select(docColumns).from(vouchers).where(eq(vouchers.id, id));

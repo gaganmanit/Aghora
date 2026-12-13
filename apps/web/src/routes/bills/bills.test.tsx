@@ -23,6 +23,10 @@ beforeEach(() => {
     http.get('/api/accounts', () => HttpResponse.json(Object.values(ACCOUNTS))),
     http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
+    http.get('/api/purchase-orders', () => HttpResponse.json([])),
+    http.get('/api/purchase-bills/open-grns', () => HttpResponse.json([])),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+    http.get('/api/approvals/inbox', () => HttpResponse.json([])),
     http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
     http.get('/api/settings/:key', ({ params }) => HttpResponse.json(SETTINGS.find((s) => s.key === params.key))),
   );

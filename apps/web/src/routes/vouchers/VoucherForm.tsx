@@ -1,5 +1,5 @@
 import type { PartyType, VoucherType } from '@aghora/shared';
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { formatINR, RETENTION_PAYABLE_ACCOUNT } from '@aghora/shared';
 import { ArrowRight, BookOpen, Users } from 'lucide-react';
@@ -10,6 +10,7 @@ import { accountLabel, useAccounts, useParties, useProjects } from '../../master
 import { todayIst } from '../../workflow';
 import { cashBankAccounts, ProjectOptions, type Refs } from './fields';
 import { RetentionPreview } from './RetentionPreview';
+import { VoucherEdit } from './VoucherEdit';
 import { LinesForm } from './LinesForm';
 import {
   advanceApplies,
@@ -28,28 +29,86 @@ import {
 import type { VoucherDetail } from './types';
 import { amountError, fieldError, headerErrors, resolverFrom, useSaveVoucher } from './useSaveVoucher';
 
-const PARTY_GROUP: Record<PartyType, string> = { vendor: 'Vendors', contractor: 'Contractors', labour: 'Labour', client: 'Clients', partner: 'Partners' };
+const PARTY_GROUP: Record<PartyType, string> = {
+  vendor: 'Vendors',
+  contractor: 'Contractors',
+  labour: 'Labour',
+  client: 'Clients',
+  partner: 'Partners',
+};
 
 /**
  * Create (no `voucher`) or edit a draft voucher of `type`. Payment, receipt and contra use
  * simple forms that build the lines; journal (and any draft the simple forms cannot
  * represent) uses the free lines grid.
  */
-export function VoucherForm({ type, voucher, onSaved }: { type: VoucherType; voucher?: VoucherDetail; onSaved: (v: VoucherDetail) => void }) {
-  const accounts = useAccounts();
-  const parties = useParties();
-  const projects = useProjects();
-  const error = accounts.error ?? parties.error ?? projects.error;
+export function VoucherForm({
+  type,
+  voucher,
+  currentVoucher,
+  readError,
+  reading,
+  onChecked,
+  onConceal,
+  onSaved,
+}: {
+  type: VoucherType;
+  voucher?: VoucherDetail;
+  currentVoucher?: VoucherDetail;
+  readError?: unknown;
+  reading?: boolean;
+  onChecked?: () => void;
+  onConceal?: () => void;
+  onSaved: (v: VoucherDetail) => void;
+}) {
+  const accounts = useAccounts(),
+    parties = useParties(),
+    projects = useProjects();
+  const error = readError ?? accounts.error ?? parties.error ?? projects.error;
+  const cached = useRef<Refs | null>(null);
+  if (accounts.data && parties.data && projects.data)
+    cached.current = { accounts: accounts.data, parties: parties.data, projects: projects.data };
+  const refs = cached.current;
+  if (voucher)
+    return (
+      <VoucherEdit
+        voucher={voucher}
+        currentVoucher={currentVoucher ?? voucher}
+        readError={error}
+        reading={reading}
+        onChecked={onChecked}
+        onConceal={onConceal}
+      >
+        {(base, generation) =>
+          refs ? <VoucherFields key={generation} type={type} voucher={base} refs={refs} onSaved={onSaved} /> : <LoadingState />
+        }
+      </VoucherEdit>
+    );
   if (error) return <ErrorBanner error={error} />;
-  if (!accounts.data || !parties.data || !projects.data) return <LoadingState />;
-  const refs = { accounts: accounts.data, parties: parties.data, projects: projects.data };
-
+  return refs ? <VoucherFields type={type} refs={refs} onSaved={onSaved} /> : <LoadingState />;
+}
+function VoucherFields({
+  type,
+  voucher,
+  refs,
+  onSaved,
+}: {
+  type: VoucherType;
+  voucher?: VoucherDetail;
+  refs: Refs;
+  onSaved: (v: VoucherDetail) => void;
+}) {
+  const [shape] = useState(() => ({
+    simple:
+      (type === 'payment' || type === 'receipt') && voucher ? simpleFromVoucher(type, voucher, refs.accounts, refs.parties) : undefined,
+    contra: type === 'contra' && voucher ? contraFromVoucher(voucher) : undefined,
+  }));
   if (type === 'payment' || type === 'receipt') {
-    const initial = voucher ? simpleFromVoucher(type, voucher, refs.accounts, refs.parties) : undefined;
+    const initial = shape.simple;
     if (initial !== null) return <SimpleVoucherForm kind={type} initial={initial} voucher={voucher} refs={refs} onSaved={onSaved} />;
   }
   if (type === 'contra') {
-    const initial = voucher ? contraFromVoucher(voucher) : undefined;
+    const initial = shape.contra;
     if (initial !== null) return <ContraForm initial={initial} voucher={voucher} refs={refs} onSaved={onSaved} />;
   }
   return (
@@ -92,8 +151,10 @@ function SimpleVoucherForm({
         if (v.counter === 'party' && !v.partyId) e.partyId = fieldError('Choose a party');
         if (v.counter === 'account' && !v.accountId) e.accountId = fieldError('Choose an account');
         const target = counterAccount(kind, v, accounts, parties);
-        if (!e.partyId && !e.accountId && !target) e[v.counter === 'party' ? 'partyId' : 'accountId'] = fieldError('No ledger in the chart of accounts for this choice');
-        if (target && (needsProject(target) || (kind === 'payment' && target.systemKey === RETENTION_PAYABLE_ACCOUNT)) && !v.projectId) e.projectId = fieldError(`${target.name} needs a project`);
+        if (!e.partyId && !e.accountId && !target)
+          e[v.counter === 'party' ? 'partyId' : 'accountId'] = fieldError('No ledger in the chart of accounts for this choice');
+        if (target && (needsProject(target) || (kind === 'payment' && target.systemKey === RETENTION_PAYABLE_ACCOUNT)) && !v.projectId)
+          e.projectId = fieldError(`${target.name} needs a project`);
         const amount = amountError(v.amountPaise);
         if (amount) e.amountPaise = fieldError(amount);
         return e as FieldErrors<SimpleValues>;
@@ -126,17 +187,34 @@ function SimpleVoucherForm({
   const party = parties.find((p) => p.id === values.partyId);
   const target = counterAccount(kind, values, accounts, parties);
 
-  const save = useSaveVoucher(voucher, onSaved);
+  const save = useSaveVoucher(voucher, onSaved, {
+    type: kind,
+    date: values.date,
+    narration: values.narration,
+    projectId: values.projectId || null,
+    lines: target ? buildSimpleLines(kind, values, target) : [],
+  });
   const onSubmit = handleSubmit((v) => {
     const t = counterAccount(kind, v, accounts, parties)!;
-    save.mutate({ type: kind, date: v.date, narration: v.narration.trim(), projectId: v.projectId || null, lines: buildSimpleLines(kind, v, t) });
+    save.mutate({
+      type: kind,
+      date: v.date,
+      narration: v.narration.trim(),
+      projectId: v.projectId || null,
+      lines: buildSimpleLines(kind, v, t),
+    });
   });
 
   const isPayment = kind === 'payment';
   const retention = isPayment && target?.systemKey === RETENTION_PAYABLE_ACCOUNT;
   const closedSite = retention && projects.find((p) => p.id === values.projectId && p.status === 'closed');
-  const projectHint = closedSite ? `Closed project · ${closedSite.name}`
-    : retention ? 'Required for retention' : target && needsProject(target) ? 'Required for project costs' : 'Optional';
+  const projectHint = closedSite
+    ? `Closed project · ${closedSite.name}`
+    : retention
+      ? 'Required for retention'
+      : target && needsProject(target)
+        ? 'Required for project costs'
+        : 'Optional';
   const resetRelease = () => setValue('releaseRetention', false);
   const amountOk = typeof values.amountPaise === 'number' && values.amountPaise > 0;
   const cash = accounts.find((a) => a.id === values.cashAccountId);
@@ -149,124 +227,158 @@ function SimpleVoucherForm({
           credit: l.creditPaise ?? 0,
         }))
       : null;
+  if (save.hidden) return null;
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
-      <ErrorBanner error={save.error} />
-      <FormSection title="Voucher details" description={isPayment ? 'When and from where the money went out.' : 'When and where the money came in.'}>
-        <FormField label="Date" error={errors.date?.message}>
-          <Input type="date" aria-invalid={!!errors.date} {...register('date')} />
-        </FormField>
-        <FormField label={isPayment ? 'Paid from' : 'Received into'} error={errors.cashAccountId?.message}>
-          <Select aria-invalid={!!errors.cashAccountId} {...register('cashAccountId')}>
-            <option value="">Choose cash or bank</option>
-            {cashAccounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {accountLabel(a)}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-      </FormSection>
-
-      <FormSection title={isPayment ? 'Paid to' : 'Received from'} description="A party, or a ledger such as an expense or income account." columns={1}>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <ChoiceCard icon={Users} label="A party" hint={isPayment ? 'Supplier, contractor or labourer' : 'Client or partner'} {...register('counter', { onChange: resetRelease })} value="party" />
-          <ChoiceCard
-            icon={BookOpen}
-            label={isPayment ? 'An expense or other account' : 'An income or other account'}
-            hint="Pick a ledger directly"
-            {...register('counter', { onChange: resetRelease })}
-            value="account"
-          />
-        </div>
-        {values.counter === 'party' ? (
-          <div className="space-y-3">
-            <FormField label="Party" error={errors.partyId?.message}>
-              <Select aria-invalid={!!errors.partyId} {...register('partyId', { onChange: resetRelease })}>
-                <option value="">Choose a party</option>
-                {partyTypes.map((t) => {
-                  const group = counterparties.filter((p) => p.type === t);
-                  return group.length === 0 ? null : (
-                    <optgroup key={t} label={PARTY_GROUP[t]}>
-                      {group.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}{!p.active && ' (inactive)'}
-                        </option>
-                      ))}
-                    </optgroup>
-                  );
-                })}
-              </Select>
-            </FormField>
-            {isPayment && party?.type === 'contractor' && accounts.some((a) => a.systemKey === RETENTION_PAYABLE_ACCOUNT && (a.active || values.releaseRetention)) && (
-              <label className="flex min-h-11 items-center gap-2.5 text-sm font-medium text-slate-700 md:min-h-9">
-                <input type="checkbox" className="size-4 rounded" {...register('releaseRetention')} /> Release retention
-              </label>
-            )}
-            {party && advanceApplies(kind, party.type) && (
-              <label className="flex min-h-11 items-center gap-2.5 text-sm text-slate-700 md:min-h-9">
-                <input type="checkbox" className="size-4 rounded" {...register('advance')} /> {isPayment ? 'Advance (not against wages due)' : 'Advance (not against a bill)'}
-              </label>
-            )}
-          </div>
-        ) : (
-          <FormField label="Account" error={errors.accountId?.message}>
-            <Select aria-invalid={!!errors.accountId} {...register('accountId')}>
-              <option value="">Choose an account</option>
-              {ledgers.map((a) => (
+      <fieldset disabled={!!voucher && save.isPending} className="contents">
+        <ErrorBanner error={save.error} />
+        <FormSection
+          title="Voucher details"
+          description={isPayment ? 'When and from where the money went out.' : 'When and where the money came in.'}
+        >
+          <FormField label="Date" error={errors.date?.message}>
+            <Input type="date" aria-invalid={!!errors.date} {...register('date')} />
+          </FormField>
+          <FormField label={isPayment ? 'Paid from' : 'Received into'} error={errors.cashAccountId?.message}>
+            <Select aria-invalid={!!errors.cashAccountId} {...register('cashAccountId')}>
+              <option value="">Choose cash or bank</option>
+              {cashAccounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {accountLabel(a)}
                 </option>
               ))}
             </Select>
           </FormField>
-        )}
-        {retention && values.counter === 'account' && (
-          <p className="text-sm text-slate-600">This entry uses only unassigned retention. To release a contractor’s balance, choose A party, select the contractor and tick Release retention.</p>
-        )}
-        {target && (
-          <p className="flex items-center gap-1.5 text-label text-slate-500">
-            <ArrowRight className="size-3.5" aria-hidden="true" />
-            Posts to {accountLabel(target)}
+        </FormSection>
+
+        <FormSection
+          title={isPayment ? 'Paid to' : 'Received from'}
+          description="A party, or a ledger such as an expense or income account."
+          columns={1}
+        >
+          <div className="grid gap-2 sm:grid-cols-2">
+            <ChoiceCard
+              icon={Users}
+              label="A party"
+              hint={isPayment ? 'Supplier, contractor or labourer' : 'Client or partner'}
+              {...register('counter', { onChange: resetRelease })}
+              value="party"
+            />
+            <ChoiceCard
+              icon={BookOpen}
+              label={isPayment ? 'An expense or other account' : 'An income or other account'}
+              hint="Pick a ledger directly"
+              {...register('counter', { onChange: resetRelease })}
+              value="account"
+            />
+          </div>
+          {values.counter === 'party' ? (
+            <div className="space-y-3">
+              <FormField label="Party" error={errors.partyId?.message}>
+                <Select aria-invalid={!!errors.partyId} {...register('partyId', { onChange: resetRelease })}>
+                  <option value="">Choose a party</option>
+                  {partyTypes.map((t) => {
+                    const group = counterparties.filter((p) => p.type === t);
+                    return group.length === 0 ? null : (
+                      <optgroup key={t} label={PARTY_GROUP[t]}>
+                        {group.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                            {!p.active && ' (inactive)'}
+                          </option>
+                        ))}
+                      </optgroup>
+                    );
+                  })}
+                </Select>
+              </FormField>
+              {isPayment &&
+                party?.type === 'contractor' &&
+                accounts.some((a) => a.systemKey === RETENTION_PAYABLE_ACCOUNT && (a.active || values.releaseRetention)) && (
+                  <label className="flex min-h-11 items-center gap-2.5 text-sm font-medium text-slate-700 md:min-h-9">
+                    <input type="checkbox" className="size-4 rounded" {...register('releaseRetention')} /> Release retention
+                  </label>
+                )}
+              {party && advanceApplies(kind, party.type) && (
+                <label className="flex min-h-11 items-center gap-2.5 text-sm text-slate-700 md:min-h-9">
+                  <input type="checkbox" className="size-4 rounded" {...register('advance')} />{' '}
+                  {isPayment ? 'Advance (not against wages due)' : 'Advance (not against a bill)'}
+                </label>
+              )}
+            </div>
+          ) : (
+            <FormField label="Account" error={errors.accountId?.message}>
+              <Select aria-invalid={!!errors.accountId} {...register('accountId')}>
+                <option value="">Choose an account</option>
+                {ledgers.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {accountLabel(a)}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          )}
+          {retention && values.counter === 'account' && (
+            <p className="text-sm text-slate-600">
+              This entry uses only unassigned retention. To release a contractor’s balance, choose A party, select the contractor and tick
+              Release retention.
+            </p>
+          )}
+          {target && (
+            <p className="flex items-center gap-1.5 text-label text-slate-500">
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+              Posts to {accountLabel(target)}
+            </p>
+          )}
+        </FormSection>
+
+        <FormSection title="Amount and narration">
+          <FormField label="Amount" error={errors.amountPaise?.message}>
+            <Controller
+              control={control}
+              name="amountPaise"
+              render={({ field }) => (
+                <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} className="font-medium" />
+              )}
+            />
+          </FormField>
+          <FormField label="Project" hint={projectHint} error={errors.projectId?.message}>
+            <Select aria-invalid={!!errors.projectId} {...register('projectId')}>
+              <ProjectOptions projects={projects} includeClosed={retention} selected={values.projectId} />
+            </Select>
+          </FormField>
+          {retention && values.counter === 'party' && party?.type === 'contractor' && (
+            <RetentionPreview contractorId={party.id} projectId={values.projectId} date={values.date} amountPaise={values.amountPaise} />
+          )}
+          <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
+            <Textarea rows={2} placeholder="What was it for?" aria-invalid={!!errors.narration} {...register('narration')} />
+          </FormField>
+        </FormSection>
+
+        {preview && <PostingPreview lines={preview} />}
+
+        <FormActions>
+          <p className="mr-auto hidden text-label text-slate-500 sm:block">
+            Saved as a draft. Attach the receipt and submit it from its page.
           </p>
-        )}
-      </FormSection>
-
-      <FormSection title="Amount and narration">
-        <FormField label="Amount" error={errors.amountPaise?.message}>
-          <Controller
-            control={control}
-            name="amountPaise"
-            render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} className="font-medium" />}
-          />
-        </FormField>
-        <FormField label="Project" hint={projectHint} error={errors.projectId?.message}>
-          <Select aria-invalid={!!errors.projectId} {...register('projectId')}>
-            <ProjectOptions projects={projects} includeClosed={retention} selected={values.projectId} />
-          </Select>
-        </FormField>
-        {retention && values.counter === 'party' && party?.type === 'contractor' && (
-          <RetentionPreview contractorId={party.id} projectId={values.projectId} date={values.date} amountPaise={values.amountPaise} />
-        )}
-        <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
-          <Textarea rows={2} placeholder="What was it for?" aria-invalid={!!errors.narration} {...register('narration')} />
-        </FormField>
-      </FormSection>
-
-      {preview && <PostingPreview lines={preview} />}
-
-      <FormActions>
-        <p className="mr-auto hidden text-label text-slate-500 sm:block">Saved as a draft. Attach the receipt and submit it from its page.</p>
-        <Button type="submit" loading={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save draft'}
-        </Button>
-      </FormActions>
+          <Button type="submit" disabled={save.blocked} loading={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save draft'}
+          </Button>
+        </FormActions>
+      </fieldset>
     </form>
   );
 }
 
 /** A radio option drawn as a card (icon, label, hint); the radio stays the real control. */
-function ChoiceCard({ icon: Icon, label, hint, ...input }: { icon: typeof Users; label: string; hint: string } & React.InputHTMLAttributes<HTMLInputElement> & { ref?: React.Ref<HTMLInputElement> }) {
+function ChoiceCard({
+  icon: Icon,
+  label,
+  hint,
+  ...input
+}: { icon: typeof Users; label: string; hint: string } & React.InputHTMLAttributes<HTMLInputElement> & {
+    ref?: React.Ref<HTMLInputElement>;
+  }) {
   return (
     <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 transition-colors hover:border-slate-300 has-[:checked]:border-blue-500 has-[:checked]:bg-blue-50/50 has-[:checked]:ring-1 has-[:checked]:ring-blue-500 has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-blue-500/20">
       <input type="radio" className="size-4 shrink-0" {...input} />
@@ -316,7 +428,17 @@ function PostingPreview({ lines }: { lines: { account: string; party?: string; d
   );
 }
 
-function ContraForm({ initial, voucher, refs, onSaved }: { initial?: ContraValues; voucher?: VoucherDetail; refs: Refs; onSaved: (v: VoucherDetail) => void }) {
+function ContraForm({
+  initial,
+  voucher,
+  refs,
+  onSaved,
+}: {
+  initial?: ContraValues;
+  voucher?: VoucherDetail;
+  refs: Refs;
+  onSaved: (v: VoucherDetail) => void;
+}) {
   const cashAccounts = cashBankAccounts(refs.accounts);
   const resolver = useMemo(
     () =>
@@ -340,7 +462,14 @@ function ContraForm({ initial, voucher, refs, onSaved }: { initial?: ContraValue
     resolver,
     defaultValues: initial ?? { date: todayIst(), narration: '', fromAccountId: '', toAccountId: '', amountPaise: null },
   });
-  const save = useSaveVoucher(voucher, onSaved);
+  const values = useWatch({ control }) as ContraValues;
+  const save = useSaveVoucher(voucher, onSaved, {
+    type: 'contra',
+    date: values.date,
+    narration: values.narration,
+    projectId: null,
+    lines: buildContraLines(values),
+  });
   const onSubmit = handleSubmit((v) =>
     save.mutate({ type: 'contra', date: v.date, narration: v.narration.trim(), projectId: null, lines: buildContraLines(v) }),
   );
@@ -349,42 +478,52 @@ function ContraForm({ initial, voucher, refs, onSaved }: { initial?: ContraValue
       {accountLabel(a)}
     </option>
   ));
+  if (save.hidden) return null;
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
-      <ErrorBanner error={save.error} />
-      <FormSection title="Transfer" description="Cash deposited in the bank, cash withdrawn, or a move between two bank accounts.">
-        <FormField label="From (cash or bank)" error={errors.fromAccountId?.message}>
-          <Select aria-invalid={!!errors.fromAccountId} {...register('fromAccountId')}>
-            <option value="">Choose cash or bank</option>
-            {options}
-          </Select>
-        </FormField>
-        <FormField label="To (cash or bank)" error={errors.toAccountId?.message}>
-          <Select aria-invalid={!!errors.toAccountId} {...register('toAccountId')}>
-            <option value="">Choose cash or bank</option>
-            {options}
-          </Select>
-        </FormField>
-        <FormField label="Date" error={errors.date?.message}>
-          <Input type="date" aria-invalid={!!errors.date} {...register('date')} />
-        </FormField>
-        <FormField label="Amount" error={errors.amountPaise?.message}>
-          <Controller
-            control={control}
-            name="amountPaise"
-            render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} className="font-medium" />}
-          />
-        </FormField>
-        <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
-          <Textarea rows={2} placeholder="e.g. Cash withdrawn for site expenses" aria-invalid={!!errors.narration} {...register('narration')} />
-        </FormField>
-      </FormSection>
-      <FormActions>
-        <p className="mr-auto hidden text-label text-slate-500 sm:block">Saved as a draft for approval.</p>
-        <Button type="submit" loading={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save draft'}
-        </Button>
-      </FormActions>
+      <fieldset disabled={!!voucher && save.isPending} className="contents">
+        <ErrorBanner error={save.error} />
+        <FormSection title="Transfer" description="Cash deposited in the bank, cash withdrawn, or a move between two bank accounts.">
+          <FormField label="From (cash or bank)" error={errors.fromAccountId?.message}>
+            <Select aria-invalid={!!errors.fromAccountId} {...register('fromAccountId')}>
+              <option value="">Choose cash or bank</option>
+              {options}
+            </Select>
+          </FormField>
+          <FormField label="To (cash or bank)" error={errors.toAccountId?.message}>
+            <Select aria-invalid={!!errors.toAccountId} {...register('toAccountId')}>
+              <option value="">Choose cash or bank</option>
+              {options}
+            </Select>
+          </FormField>
+          <FormField label="Date" error={errors.date?.message}>
+            <Input type="date" aria-invalid={!!errors.date} {...register('date')} />
+          </FormField>
+          <FormField label="Amount" error={errors.amountPaise?.message}>
+            <Controller
+              control={control}
+              name="amountPaise"
+              render={({ field }) => (
+                <MoneyInput value={field.value} onChange={field.onChange} invalid={!!errors.amountPaise} className="font-medium" />
+              )}
+            />
+          </FormField>
+          <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
+            <Textarea
+              rows={2}
+              placeholder="e.g. Cash withdrawn for site expenses"
+              aria-invalid={!!errors.narration}
+              {...register('narration')}
+            />
+          </FormField>
+        </FormSection>
+        <FormActions>
+          <p className="mr-auto hidden text-label text-slate-500 sm:block">Saved as a draft for approval.</p>
+          <Button type="submit" disabled={save.blocked} loading={save.isPending}>
+            {save.isPending ? 'Saving…' : 'Save draft'}
+          </Button>
+        </FormActions>
+      </fieldset>
     </form>
   );
 }

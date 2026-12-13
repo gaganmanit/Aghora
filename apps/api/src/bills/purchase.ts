@@ -182,8 +182,8 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
 /**
  * A bill against a purchase order: the order is issued (or since closed) and not cancelled
  * (PO_NOT_ISSUED), from the same vendor (PO_VENDOR_MISMATCH), for the bill's project
- * (PO_PROJECT_MISMATCH); every PO line on the bill is that order's (BAD_PO_LINE). Without an
- * order, no line may name a PO line.
+ * (PO_PROJECT_MISMATCH); every PO line on the bill is that order's (BAD_PO_LINE) and retains
+ * its project (PO_LINE_PROJECT_MISMATCH). Without an order, no line may name a PO line.
  */
 async function checkPoLink(db: DbOrTx, input: PurchaseBillCreate, partyId: string): Promise<void> {
   const poLineIds = input.lines.map((l) => l.poLineId).filter((x): x is string => !!x);
@@ -204,6 +204,11 @@ async function checkPoLink(db: DbOrTx, input: PurchaseBillCreate, partyId: strin
       .from(purchaseOrderLines)
       .where(and(eq(purchaseOrderLines.poId, po.id), inArray(purchaseOrderLines.id, poLineIds)));
     if (new Set(ok.map((r) => r.id)).size !== new Set(poLineIds).size) throw new DomainError('BAD_PO_LINE', 422, 'A line is not from this purchase order');
+    input.lines.forEach((line, index) => {
+      if (line.poLineId && (line.projectId ?? input.projectId) !== po.projectId) {
+        throw new DomainError('PO_LINE_PROJECT_MISMATCH', 422, `Line ${index + 1}: goods billed from this purchase order must stay on its project.`);
+      }
+    });
   }
 }
 
@@ -598,6 +603,8 @@ registerDocType<BillDoc>(DOC_TYPE, {
    */
   async beforeApprove(tx, doc, comment, actor) {
     const bill = await getPurchaseBill(tx, doc.id);
+    // Recheck legacy verified rows too; a match comment cannot move received stock to another site.
+    await checkPoLink(tx, asInput(bill), bill.partyId);
     if (!bill.match || bill.match.status === 'matched') return;
     if (!comment) {
       throw new DomainError(

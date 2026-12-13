@@ -1,10 +1,11 @@
 import { can, formatINR } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, FolderKanban, IndianRupee, Pencil, Tag, UserRound, Users } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useState } from 'react';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, FileCapture } from '../../components/Attachments';
+import { ErrorBanner } from '../../components/ErrorBanner';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import {
@@ -33,17 +34,28 @@ const VOUCHERS_PATH: string = '/vouchers';
 
 /** One voucher: key facts, lines with totals, attachments, approval history and the workflow buttons. */
 export function VoucherDetailPage({ id }: { id: string }) {
-  const q = useQuery({ queryKey: voucherKey(id), queryFn: () => api<VoucherDetail>(`/api/vouchers/${id}`) });
+  const q = useQuery({
+    queryKey: voucherKey(id),
+    queryFn: () => api<VoucherDetail>(`/api/vouchers/${id}`),
+    refetchOnWindowFocus: 'always',
+  });
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={VOUCHERS_PATH} backLabel="All vouchers" />;
+  if (q.error && !q.data) return <DocLoadError error={q.error} backTo={VOUCHERS_PATH} backLabel="All vouchers" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <VoucherView v={q.data} />;
+  return <VoucherView v={q.data} readError={q.error} reading={q.isFetching} />;
 }
 
-function VoucherView({ v }: { v: VoucherDetail }) {
+function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: unknown; reading: boolean }) {
   const qc = useQueryClient();
   const me = useMe().data!;
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<VoucherDetail | null>(null);
+  const [openingActor] = useState(me);
+  const [denied, setDenied] = useState(false);
+  const actorChanged = me.id !== openingActor.id || me.role !== openingActor.role || !me.active;
+  useEffect(() => {
+    if (actorChanged || (readError instanceof ApiError && [401, 403, 404].includes(readError.status))) setDenied(true);
+  }, [readError, actorChanged]);
+  const concealed = denied || actorChanged || (readError instanceof ApiError && [401, 403, 404].includes(readError.status));
   const accounts = byId(useAccounts().data);
   const parties = byId(useParties().data);
   const projects = byId(useProjects().data);
@@ -67,7 +79,14 @@ function VoucherView({ v }: { v: VoucherDetail }) {
         </span>
       ),
     },
-    ...(partyIds.length === 0 ? [] : [{ header: 'Party', cell: (l: VoucherLineRow) => (l.partyId ? (parties.get(l.partyId)?.name ?? '…') : <span className="text-slate-300">—</span>) }]),
+    ...(partyIds.length === 0
+      ? []
+      : [
+          {
+            header: 'Party',
+            cell: (l: VoucherLineRow) => (l.partyId ? (parties.get(l.partyId)?.name ?? '…') : <span className="text-slate-300">—</span>),
+          },
+        ]),
     { header: 'Project', hideOnSmall: true, cell: (l) => projectName(l.projectId) || <span className="text-slate-300">—</span> },
     { header: 'Debit', numeric: true, width: '150px', cell: (l) => (l.debitPaise > 0 ? formatINR(l.debitPaise) : '') },
     { header: 'Credit', numeric: true, width: '150px', cell: (l) => (l.creditPaise > 0 ? formatINR(l.creditPaise) : '') },
@@ -78,108 +97,145 @@ function VoucherView({ v }: { v: VoucherDetail }) {
 
   return (
     <div>
-      <PageHeader
-        eyebrow={<BackLink to={VOUCHERS_PATH}>All vouchers</BackLink>}
-        title={`${VOUCHER_LABEL[v.type]} voucher ${v.docNo ?? '(draft)'}`}
-        badge={<StatusBadge status={v.status} />}
-        meta={
-          <>
-            <span className="tabular-nums">{formatDate(v.date)}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-medium text-slate-700 tabular-nums">{formatINR(v.amountPaise)}</span>
-          </>
-        }
-        actions={
-          (isDraft && isCreator) || workflow.buttons ? (
-            <>
-              {isDraft && isCreator && (
-                <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
-                  Edit draft
-                </Button>
-              )}
-              {workflow.buttons}
-            </>
-          ) : undefined
-        }
-      />
-      {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+      {concealed ? (
+        <DocLoadError
+          error={readError ?? new ApiError(403, 'FORBIDDEN', 'Voucher access needs checking')}
+          backTo={VOUCHERS_PATH}
+          backLabel="All vouchers"
+        />
+      ) : (
+        <>
+          <ErrorBanner error={readError} />
+          <PageHeader
+            eyebrow={<BackLink to={VOUCHERS_PATH}>All vouchers</BackLink>}
+            title={`${VOUCHER_LABEL[v.type]} voucher ${v.docNo ?? '(draft)'}`}
+            badge={<StatusBadge status={v.status} />}
+            meta={
+              <>
+                <span className="tabular-nums">{formatDate(v.date)}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-slate-700 tabular-nums">{formatINR(v.amountPaise)}</span>
+              </>
+            }
+            actions={
+              (isDraft && isCreator) || workflow.buttons ? (
+                <>
+                  {isDraft && isCreator && (
+                    <Button variant="secondary" icon={Pencil} onClick={() => setEditing(v)}>
+                      Edit draft
+                    </Button>
+                  )}
+                  {workflow.buttons}
+                </>
+              ) : undefined
+            }
+          />
+          {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
-        <div className="min-w-0 space-y-5">
-          <Card flush>
-            <DetailList
-              items={[
-                { label: 'Date', icon: CalendarDays, value: formatDate(v.date) },
-                { label: 'Type', icon: Tag, value: `${VOUCHER_LABEL[v.type]} voucher` },
-                { label: 'Amount', icon: IndianRupee, value: <span className="tabular-nums">{formatINR(v.amountPaise)}</span> },
-                {
-                  label: partyIds.length > 1 ? 'Parties' : 'Party',
-                  icon: Users,
-                  value: partyIds.length ? partyIds.map((p) => parties.get(p)?.name ?? '…').join(', ') : <span className="text-slate-400">None</span>,
-                },
-                {
-                  label: 'Project',
-                  icon: FolderKanban,
-                  value: projectIds.length ? projectIds.map(projectName).join(', ') : <span className="text-slate-400">None</span>,
-                },
-                v.createdByName && {
-                  label: 'Created by',
-                  icon: UserRound,
-                  value: (
-                    <>
-                      {v.createdByName}
-                      {v.createdByRole ? ` (${v.createdByRole})` : ''}
-                    </>
-                  ),
-                },
-                { label: 'Narration', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{v.narration}</span>, wide: true },
-              ]}
-            />
-          </Card>
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+            <div className="min-w-0 space-y-5">
+              <Card flush>
+                <DetailList
+                  items={[
+                    { label: 'Date', icon: CalendarDays, value: formatDate(v.date) },
+                    { label: 'Type', icon: Tag, value: `${VOUCHER_LABEL[v.type]} voucher` },
+                    { label: 'Amount', icon: IndianRupee, value: <span className="tabular-nums">{formatINR(v.amountPaise)}</span> },
+                    {
+                      label: partyIds.length > 1 ? 'Parties' : 'Party',
+                      icon: Users,
+                      value: partyIds.length ? (
+                        partyIds.map((p) => parties.get(p)?.name ?? '…').join(', ')
+                      ) : (
+                        <span className="text-slate-400">None</span>
+                      ),
+                    },
+                    {
+                      label: 'Project',
+                      icon: FolderKanban,
+                      value: projectIds.length ? projectIds.map(projectName).join(', ') : <span className="text-slate-400">None</span>,
+                    },
+                    v.createdByName && {
+                      label: 'Created by',
+                      icon: UserRound,
+                      value: (
+                        <>
+                          {v.createdByName}
+                          {v.createdByRole ? ` (${v.createdByRole})` : ''}
+                        </>
+                      ),
+                    },
+                    {
+                      label: 'Narration',
+                      value: <span className="font-normal whitespace-pre-wrap text-slate-700">{v.narration}</span>,
+                      wide: true,
+                    },
+                  ]}
+                />
+              </Card>
 
-          <Card title={<span id="lines-h">Lines</span>} description={`${v.lines.length} ledger ${v.lines.length === 1 ? 'entry' : 'entries'}`} flush aria-labelledby="lines-h">
-            <DataTable
-              bare
-              label="Voucher lines"
-              columns={columns}
-              rows={v.lines.map((l, i) => ({ ...l, key: String(i) }))}
-              rowKey={(l) => l.key}
-              foot={
-                <tr>
-                  <FootCell colSpan={partyIds.length === 0 ? 1 : 2}>Total</FootCell>
-                  <FootCell hideOnSmall />
-                  <FootCell numeric>{formatINR(totalDebit)}</FootCell>
-                  <FootCell numeric>{formatINR(totalCredit)}</FootCell>
-                </tr>
-              }
-            />
-          </Card>
-        </div>
+              <Card
+                title={<span id="lines-h">Lines</span>}
+                description={`${v.lines.length} ledger ${v.lines.length === 1 ? 'entry' : 'entries'}`}
+                flush
+                aria-labelledby="lines-h"
+              >
+                <DataTable
+                  bare
+                  label="Voucher lines"
+                  columns={columns}
+                  rows={v.lines.map((l, i) => ({ ...l, key: String(i) }))}
+                  rowKey={(l) => l.key}
+                  foot={
+                    <tr>
+                      <FootCell colSpan={partyIds.length === 0 ? 1 : 2}>Total</FootCell>
+                      <FootCell hideOnSmall />
+                      <FootCell numeric>{formatINR(totalDebit)}</FootCell>
+                      <FootCell numeric>{formatINR(totalCredit)}</FootCell>
+                    </tr>
+                  }
+                />
+              </Card>
+            </div>
 
-        <div className="min-w-0 space-y-5">
-          <Card title={<span id="files-h">Attachments</span>} aria-labelledby="files-h" bodyClassName="space-y-4 p-4 md:p-5">
-            {needsFile && (
-              <Callout tone="warning">
-                <p>A photo or PDF of the bill or receipt is needed before this voucher can be submitted.</p>
-              </Callout>
-            )}
-            {!needsFile && <AttachmentList files={v.attachments} />}
-            {mayAttach && (
-              <FileCapture docType="voucher" docId={v.id} inputId={fileInputId} onUploaded={() => void qc.invalidateQueries({ queryKey: voucherKey(v.id) })} />
-            )}
-          </Card>
-          <DocHistory history={v.history} created={{ at: v.createdAt, by: v.createdByName }} />
-        </div>
-      </div>
-
+            <div className="min-w-0 space-y-5">
+              <Card title={<span id="files-h">Attachments</span>} aria-labelledby="files-h" bodyClassName="space-y-4 p-4 md:p-5">
+                {needsFile && (
+                  <Callout tone="warning">
+                    <p>A photo or PDF of the bill or receipt is needed before this voucher can be submitted.</p>
+                  </Callout>
+                )}
+                {!needsFile && <AttachmentList files={v.attachments} />}
+                {mayAttach && (
+                  <FileCapture
+                    docType="voucher"
+                    docId={v.id}
+                    inputId={fileInputId}
+                    onUploaded={() => void qc.invalidateQueries({ queryKey: voucherKey(v.id) })}
+                  />
+                )}
+              </Card>
+              <DocHistory history={v.history} created={{ at: v.createdAt, by: v.createdByName }} />
+            </div>
+          </div>
+        </>
+      )}
       {editing && (
         <Drawer
-          title={`Edit ${VOUCHER_LABEL[v.type].toLowerCase()} voucher`}
+          title={`Edit ${VOUCHER_LABEL[editing.type].toLowerCase()} voucher`}
           description="Changes replace the draft's details and lines."
-          width={v.type === 'journal' ? '2xl' : 'lg'}
-          onClose={() => setEditing(false)}
+          width={editing.type === 'journal' ? '2xl' : 'lg'}
+          onClose={() => setEditing(null)}
         >
-          <VoucherForm type={v.type} voucher={v} onSaved={() => setEditing(false)} />
+          <VoucherForm
+            type={editing.type}
+            voucher={editing}
+            currentVoucher={v}
+            readError={readError}
+            reading={reading}
+            onChecked={() => setDenied(false)}
+            onConceal={() => setDenied(true)}
+            onSaved={() => setEditing(null)}
+          />
         </Drawer>
       )}
     </div>

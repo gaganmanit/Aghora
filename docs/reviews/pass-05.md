@@ -75,6 +75,28 @@ Independent review identified an editor that remained unavailable when an approv
 - All seven checks passed in both Chromium and WebKit against a disposable company. These include the [revised sign-off](pass-05/jv-changed-390.png), [work awaiting billing](pass-05/unbilled-390.png) and [closed order review](pass-05/closed-review-1440.png). The 390 px views show the revised reference and the linked measurement. The desktop view separates the earlier closure reason from the current billing exception. The JV check stops after reading the revised evidence. It does not grant the new approval.
 - The first desktop Chromium upgrade attempt hit the 15-second wait for a pending service worker. Its trace showed no failed asset or worker HTTP responses. One local worker request took 5.96 seconds. A second complete upgrade run used the same client files, test code and timeouts, with other test jobs paused. All three Chromium and both WebKit checks passed. The browser read Premium PDFs before and after the update at both widths and preserved the unsaved quotation note. The timeout's exact cause was not established.
 
+GitHub [push](https://github.com/gaganmanit/Aghora/actions/runs/49122583641) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49122587527) both passed tests and image builds for [6f3392d](https://github.com/gaganmanit/Aghora/commit/6f3392d773172bd0679a1ab11db91186e7685358). Both logs recorded 226 shared, 1,322 API and 1,073 web tests, or 2,621 in each run.
+
+## Draft voucher review
+
+An office user added a note to a payment after another tab had changed the supplier and amount. The original browser run returned 200 and replaced the correction. The updated editor sends the opening version and operator on each draft update. A conflict preserves local work, offers a comparison and requires a new save. A second change during comparison requires another review. An access or account change hides the underlying details as well as the form. Existing clients that send neither header still use the legacy edit path. New voucher creation is unchanged.
+
+Eight API regressions initially failed. The web tests reproduced lost entries, stale payment and journal edits and a visible detail page after access was withdrawn. Independent review found that retaining a local amount could still display and submit the other tab’s amount on payment and contra forms. Both tests failed before the editor started deriving the amount from the chosen lines. Screenshot review then found duplicate conflict messages. A new assertion confirmed two messages where one was expected. The corrected screen replaces the message with the comparison when the saved copy loads.
+
+In the phone check, the operator kept a local note and accepted supplier B and ₹1,200. On desktop, the operator explicitly kept supplier A and ₹1,165.23. Both tests checked the saved version, amounts and absence of a journal entry before and after the final draft save. They used a disposable company.
+
+## Supplier bills and project costs
+
+The original API accepted a linked line for another site on creation and editing, submission of an older draft and final approval. A quantity match could consume the entire receipt with the clearing entry and variance charged to the wrong project. All four cases now fail before the write. Independent charges keep their own project. Reversing a historical posting still reverses its original journal.
+
+The phone test simulated an older read with one conflicting line. The previous form offered the entire project list on that row. The new [correction screen](pass-05/bill-project-390.png) shows both projects and asks which change to apply. Correcting the order row left the unrelated charge at its original site. Only the final save sent a write. The bill remained in draft. Independent review also found that choosing an order could move manual charges that inherited a different site. Tests now cover that path and unfinished entries.
+
+## Third checkpoint verification
+
+- 140 API checks passed in nine suites. All 48 voucher and purchase bill web checks passed in five suites. Four previously unhandled test reads now use explicit empty fixtures. TypeScript checked the changed browser files, API and web. Both builds and asset retention passed. The client was `index-CtxDADdz.js`.
+- All three draft tests ran successfully in both Chromium and WebKit. The [phone](pass-05/voucher-conflict-390.png) and [desktop](pass-05/voucher-conflict-1440.png) comparisons showed the checked fields, saved amounts and disabled save until review. When the machine’s cached browser path became unavailable, verification used an isolated Playwright install. The first browser selectors were corrected to use accessible roles for the amount and party.
+- Upgrades from the deployed Pass 4 client passed three Chromium and two WebKit checks on isolated records. Both versions produced parsable Premium PDFs at both widths and a waiting update preserved an unsent note.
+
 ## Next checks
 
-M4 starts with competing edits of a draft voucher. Purchasing, suppliers and items, stock and assets, labour, site reporting, quality, document workflows and analytics still need their full Pass 5 checks. The supplier dashboard remains a proposal. Pass 5 requires the remaining implementation, review, complete test and browser suites and GitHub verification before a release decision. Production remains at the separately authorised Pass 4 revision.
+The remaining work includes tax and supplier review. Purchasing, suppliers and items, stock and assets, labour, site reporting, quality, document workflows and analytics still need their full Pass 5 checks. The supplier dashboard remains a proposal. Pass 5 requires the remaining implementation, review, complete test and browser suites and GitHub verification before a release decision. Production remains at the separately authorised Pass 4 revision.

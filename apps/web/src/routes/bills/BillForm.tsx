@@ -236,21 +236,28 @@ function BillFormInner({
     queryKey: ['po-billable', values.purchaseOrderId, bill?.id ?? ''],
     queryFn: () => api<PoBillable>(`/api/purchase-orders/${values.purchaseOrderId}/billable${bill ? `?excludeBillId=${bill.id}` : ''}`),
     enabled: !!values.purchaseOrderId,
+    refetchOnWindowFocus: 'always',
   });
   const billableLine = (id: string | null | undefined) => (id ? billable.data?.lines.find((l) => l.poLineId === id) : undefined);
   const [poNotice, setPoNotice] = useState<string | null>(null);
   const pickOrder = async (poId: string) => {
     setValue('purchaseOrderId', poId);
     setPoNotice(null);
-    const others = getValues('lines').filter((l) => !l.poLineId && l.description.trim());
+    const manualLines = () => getValues('lines').filter(l => !l.poLineId && (l.description.trim() || l.hsnSac.trim() || l.accountId || l.projectId || l.qty.trim() || l.unit.trim() || l.ratePaise !== null || !l.itcEligible || l.gstBps !== defaultGst(settings.gstRates)));
+    const others = manualLines();
     if (!poId) {
       replace(others.length ? others : [blankLine(settings.gstRates)]);
       return;
     }
+    try {
     const b = await qc.fetchQuery({
       queryKey: ['po-billable', poId, bill?.id ?? ''],
       queryFn: () => api<PoBillable>(`/api/purchase-orders/${poId}/billable${bill ? `?excludeBillId=${bill.id}` : ''}`),
     });
+    if (getValues('purchaseOrderId') !== poId) return;
+    if (b.purchaseOrderId !== poId) throw new Error('The selected order could not be confirmed');
+    const previousProject = getValues('projectId');
+    const retained = manualLines().map(line => ({ ...line, projectId: line.projectId || previousProject }));
     const open = b.lines.filter((l) => Number(l.billableQty) > 0);
     const po = orders.data?.find((o) => o.id === poId);
     setValue('projectId', b.projectId);
@@ -268,13 +275,16 @@ function BillFormInner({
         itcEligible: true,
         poLineId: l.poLineId,
       })),
-      ...others,
+      ...retained,
     ]);
     setPoNotice(
       open.length
         ? `${open.length} ${open.length === 1 ? 'line' : 'lines'} filled with what was received and not yet billed, at the order rates. Change quantity or rate to match the supplier's bill.`
         : 'Nothing received on this order is left to bill.',
     );
+    } catch {
+      if (getValues('purchaseOrderId') === poId) setPoNotice('Order could not be checked. Your existing lines and project are kept.');
+    }
   };
   // Deliveries of this vendor on the bill's project that no bill has cleared yet: billing the
   // same material to an expense ledger instead would charge it twice.
@@ -285,6 +295,21 @@ function BillFormInner({
   });
   const unbilled = values.purchaseOrderId ? [] : (openGrns.data ?? []);
   const lines = values.lines ?? [];
+  const orderProject = !billable.error && billable.data?.purchaseOrderId === values.purchaseOrderId ? billable.data.projectId : undefined;
+  const orderChecked = !!orderProject && !billable.isFetching;
+  const projectLabel = (id: string | null | undefined) => { const project = projects.find(p => p.id === id); return project ? `${project.code} ${project.name}` : id || 'No project'; };
+  const headerConflict = !!orderProject && values.projectId !== orderProject;
+  const rowConflict = (line: BillLineValues) => !!line.poLineId && !!orderProject && (line.projectId || values.projectId) !== orderProject;
+  const projectBlocked = !!values.purchaseOrderId && (!orderChecked || headerConflict || lines.some(rowConflict));
+  const useOrderProjectForBill = () => {
+    if (!orderChecked || !orderProject) return;
+    const previous = getValues('projectId');
+    // Keep unlinked rows at their existing effective site when the shared header changes.
+    getValues('lines').forEach((line, index) => {
+      if (!line.poLineId && !line.projectId && previous) setValue(`lines.${index}.projectId`, previous, { shouldDirty: true });
+    });
+    setValue('projectId', orderProject, { shouldDirty: true, shouldValidate: true });
+  };
   const party = parties.find((p) => p.id === values.partyId);
   const interState = billInterState(party, settings.companyState);
   const amounts = billFormAmounts({ lines, tdsSection: values.tdsSection ?? '' }, { interState, tdsSections: settings.tdsSections });
@@ -306,7 +331,7 @@ function BillFormInner({
     if (fieldCode && save.error instanceof ApiError) setError(fieldCode, { type: 'server', message: save.error.message });
   }, [fieldCode, save.error, setError]);
 
-  const onSubmit = handleSubmit((v) => save.mutate(billPayload(v)));
+  const onSubmit = handleSubmit((v) => { if (!projectBlocked) save.mutate(billPayload(v)); });
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-5">
@@ -365,10 +390,13 @@ function BillFormInner({
           <FormField label="Bill date" error={errors.billDate?.message}>
             <Input type="date" aria-invalid={!!errors.billDate} {...register('billDate')} />
           </FormField>
-          <FormField label="Project" error={errors.projectId?.message} hint="Lines can name another project">
-            <Select {...register('projectId')}>
-              <ProjectOptions projects={projects} />
-            </Select>
+          <FormField label="Project" error={errors.projectId?.message} hint={values.purchaseOrderId ? 'Order-linked rows post to the order project. Other rows can choose their own project.' : 'Lines can name another project'}>
+            {values.purchaseOrderId ? <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+              <input type="hidden" {...register('projectId')} />
+              <p>Bill project: {projectLabel(values.projectId)}</p>
+              {headerConflict && <><p className="text-red-700">Order project: {projectLabel(orderProject)}</p>
+                {!values.projectId && lines.map((line,index) => !line.poLineId && !line.projectId ? <p key={index}>Unlinked line {index + 1} ({line.description || 'unfinished entry'}) has no project and will inherit {projectLabel(orderProject)}.</p> : null)}<Button size="sm" variant="secondary" aria-label="Use order project for bill" disabled={!orderChecked} onClick={useOrderProjectForBill}>Use order project for bill</Button></>}
+            </div> : <Select {...register('projectId')}><ProjectOptions projects={projects} /></Select>}
           </FormField>
           <FormField label="Place of supply" error={errors.placeOfSupply?.message}>
             <Select aria-invalid={!!errors.placeOfSupply} {...register('placeOfSupply')}>
@@ -388,6 +416,12 @@ function BillFormInner({
         </div>
       </Card>
 
+      {values.purchaseOrderId && <>
+        <ErrorBanner error={billable.error} />
+        {(!orderChecked || headerConflict || lines.some(rowConflict)) && <Callout tone="warning" title={billable.error ? 'Order project needs checking' : !orderChecked ? 'Checking order project' : 'Correct the order-linked project'} action={billable.error ? <Button variant="secondary" size="sm" onClick={() => void billable.refetch()}>Retry order check</Button> : undefined}>
+          Linked rows must post to the order project. Existing project choices are kept until you correct them.
+        </Callout>}
+      </>}
       {unbilled.length > 0 && (
         <Callout tone="warning" role="status" title={`${party?.name ?? 'This vendor'} has deliveries on this project that are not billed yet`}>
           <ul className="mt-1 space-y-1">
@@ -479,16 +513,17 @@ function BillFormInner({
                           )}
                         </FormField>
                         <FormField compact label="Project" error={e?.projectId?.message} className="sm:col-span-2 lg:col-span-1">
-                          <Select aria-label={`Line ${n} project`} aria-invalid={!!e?.projectId} {...register(`lines.${i}.projectId`)}>
+                          {lines[i]?.poLineId ? <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+                            <input type="hidden" {...register(`lines.${i}.projectId`)} />
+                            {rowConflict(lines[i]!) ? <>
+                              <p className="text-red-700">Current project: {projectLabel(lines[i]!.projectId || values.projectId)}</p>
+                              <p>Order project: {projectLabel(orderProject)}</p>
+                              <Button size="sm" variant="secondary" aria-label={`Use order project for line ${n}`} disabled={!orderChecked} onClick={() => { if (orderChecked && orderProject) setValue(`lines.${i}.projectId`, orderProject, { shouldDirty: true, shouldValidate: true }); }}>Use order project for line {n}</Button>
+                            </> : <p>{orderProject ? `Posts to ${projectLabel(orderProject)}` : `Current project: ${projectLabel(lines[i]!.projectId || values.projectId)}`}</p>}
+                          </div> : <Select aria-label={`Line ${n} project`} aria-invalid={!!e?.projectId} {...register(`lines.${i}.projectId`)}>
                             <option value="">Same as the bill</option>
-                            {projects
-                              .filter((p) => p.status === 'active')
-                              .map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.code} {p.name}
-                                </option>
-                              ))}
-                          </Select>
+                            {projects.filter(p => p.status === 'active' || p.id === lines[i]?.projectId).map(p => <option key={p.id} value={p.id}>{p.code} {p.name}</option>)}
+                          </Select>}
                         </FormField>
                         <div className="hidden lg:block">
                           <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="mt-6" disabled={fields.length <= 1} onClick={() => remove(i)} />
@@ -582,7 +617,7 @@ function BillFormInner({
               Cancel
             </Button>
           )}
-          <Button type="submit" loading={save.isPending}>
+          <Button type="submit" disabled={projectBlocked} loading={save.isPending}>
             {save.isPending ? 'Saving…' : 'Save draft'}
           </Button>
         </div>
