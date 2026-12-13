@@ -1,11 +1,14 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { ACCOUNTS, newId, SETTINGS, user } from '../../test-fixtures';
-import { renderApp } from '../../test-utils';
+import { renderApp, testQueryClient } from '../../test-utils';
+import { makeRouter } from '../../router';
 import type { JvDetail, Tranche } from './types';
 
 const server = setupServer();
@@ -255,4 +258,149 @@ it('does not clear a newer recovery reference when an older closed dialog finish
   release();
   await new Promise(resolve => setTimeout(resolve, 30));
   expect(sessionStorage.getItem(key)).toBe(newerId);
+});
+
+// These cases change the live account without remounting its in-flight payment dialog.
+function mountPaymentAccount() {
+  const qc = testQueryClient();
+  const router = makeRouter(qc, createMemoryHistory({ initialEntries: ['/jv/' + id] }));
+  render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+  return qc;
+}
+it('does not create a partial payment when the token now belongs to another actor but cached identity is old', async () => {
+  let freshActor = owner;
+  server.use(http.get('/api/me', () => HttpResponse.json(freshActor)));
+  const qc = mountPaymentAccount(); const dialog = await open(); await fill(dialog);
+  freshActor = user('owner');
+  setTokens({ accessToken: 'fictional-second-actor', refreshToken: 'fictional-second-refresh' });
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Create payment' }));
+  // The current implementation posts immediately under the replacement account.
+  await waitFor(() => expect(qc.isMutating()).toBe(0));
+  expect(sent).toHaveLength(0);
+  expect(within(dialog).queryByRole('link', { name: 'Open voucher' })).toBeNull();
+});
+it('hides the original partial-payment entries and prevents retry after the live actor changes', async () => {
+  const qc = mountPaymentAccount(); const dialog = await open(); await fill(dialog);
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Create payment' }));
+  await within(dialog).findByRole('button', { name: 'Check payment request' });
+  const firstKey = String(sent[0]!.requestId), originalSlot = `aghora.jv-payment.${owner.id}.${trancheId}`;
+  const next = user('owner');
+  server.use(http.get('/api/me', () => HttpResponse.json(next)),
+    http.get('/api/jv/tranches/:id/payment-requests/:requestId', () => HttpResponse.json({ voucherId: null })));
+  setTokens({ accessToken: 'fictional-second-actor', refreshToken: 'fictional-second-refresh' });
+  await act(async () => { qc.setQueryData(['me'], next); });
+  await waitFor(() => expect(within(dialog).queryByLabelText('Narration (optional)')).toBeNull());
+  expect(within(dialog).queryByLabelText(/Amount/)).toBeNull();
+  expect(within(dialog).queryByRole('button', { name: 'Retry payment request' })).toBeNull();
+  expect(sessionStorage.getItem(originalSlot)).toBe(firstKey);
+  expect(sent).toHaveLength(1);
+});
+it('ignores a delayed original-actor recovery result after switching accounts and retains its nonce', async () => {
+  let release!: () => void, requested = false;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  server.use(http.get('/api/jv/tranches/:id/payment-requests/:requestId', async () => {
+    requested = true; await held; return HttpResponse.json({ voucherId });
+  }));
+  const qc = mountPaymentAccount(); const dialog = await open(); await fill(dialog);
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Create payment' }));
+  await waitFor(() => expect(requested).toBe(true));
+  const firstKey = String(sent[0]!.requestId), originalSlot = `aghora.jv-payment.${owner.id}.${trancheId}`;
+  const next = user('owner');
+  setTokens({ accessToken: 'fictional-second-actor', refreshToken: 'fictional-second-refresh' });
+  await act(async () => { qc.setQueryData(['me'], next); });
+  await act(async () => { release(); await held; });
+  await waitFor(() => expect(qc.isMutating()).toBe(0));
+  expect(within(dialog).queryByRole('link', { name: 'Open voucher' })).toBeNull();
+  expect(sessionStorage.getItem(originalSlot)).toBe(firstKey);
+  expect(sent).toHaveLength(1);
+});
+it('binds payment creation and recovery lookup to the opening operator', async()=>{
+ const checks: URL[]=[];
+ server.use(http.get('/api/jv/tranches/:id/payment-requests/:requestId',({request})=>{checks.push(new URL(request.url));return HttpResponse.json({voucherId:null});}));
+ renderApp('/jv/'+id);const dialog=await open();await fill(dialog);
+ await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));
+ await within(dialog).findByRole('button',{name:'Retry payment request'});
+ expect(sent[0]).toMatchObject({expectedOperatorId:owner.id,amountPaise:2500000});
+ expect(checks).toHaveLength(1);expect(checks[0]!.searchParams.get('expectedOperatorId')).toBe(owner.id);
+});
+it('keeps payment recovery private after permission loss and requires explicit checking when the original operator returns', async()=>{
+ let checks=0;
+ server.use(http.get('/api/jv/tranches/:id/payment-requests/:requestId',()=>{checks++;return new HttpResponse(null,{status:503});}));
+ const qc=mountPaymentAccount();const dialog=await open();await fill(dialog);
+ await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));await within(dialog).findByRole('button',{name:'Check payment request'});
+ const key=String(sent[0]!.requestId), slot=`aghora.jv-payment.${owner.id}.${trancheId}`;
+ // The manager still has office access but cannot create vouchers.
+ await act(async()=>{qc.setQueryData(['me'],{...owner,role:'manager'});});
+ await waitFor(()=>expect(within(dialog).queryByLabelText('Narration (optional)')).toBeNull());
+ await act(async()=>{qc.setQueryData(['me'],owner);});
+ expect(within(dialog).queryByLabelText('Narration (optional)')).toBeNull();expect(checks).toBe(1);
+ server.use(http.get('/api/jv/tranches/:id/payment-requests/:requestId',({request})=>{checks++;expect(new URL(request.url).searchParams.get('expectedOperatorId')).toBe(owner.id);return HttpResponse.json({voucherId:null});}));
+ await userEvent.click(within(dialog).getByRole('button',{name:'Check payment request'}));
+ await within(dialog).findByRole('button',{name:'Retry payment request'});
+ expect(within(dialog).getByLabelText('Narration (optional)')).toHaveProperty('value','Fictional receipt reference');
+ expect(sessionStorage.getItem(slot)).toBe(key);expect(sent).toHaveLength(1);expect(checks).toBe(2);
+});
+it('preserves the original request when a delayed successful POST finishes under a different cached actor',async()=>{
+ let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
+ server.use(http.post('/api/jv/tranches/'+trancheId+'/pay',async({request})=>{sent.push(await request.json() as Record<string,unknown>);await held;return HttpResponse.json({voucherId},{status:201});}));
+ const qc=mountPaymentAccount();const dialog=await open();await fill(dialog);
+ await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));await waitFor(()=>expect(sent).toHaveLength(1));
+ const key=String(sent[0]!.requestId),slot=`aghora.jv-payment.${owner.id}.${trancheId}`;
+ const next=user('owner');server.use(http.get('/api/me',()=>HttpResponse.json(next)));
+ await act(async()=>{qc.setQueryData(['me'],next);});
+ await act(async()=>{release();await held;});await waitFor(()=>expect(qc.isMutating()).toBe(0));
+ expect(screen.queryByRole('dialog',{name:'Pay Original deposit'})).not.toBeNull();
+ expect(within(dialog).queryByRole('link',{name:'Open voucher'})).toBeNull();expect(sessionStorage.getItem(slot)).toBe(key);
+ server.use(http.get('/api/me',()=>HttpResponse.json(owner)),http.get('/api/jv/tranches/:id/payment-requests/:requestId',()=>HttpResponse.json({voucherId})));
+ await act(async()=>{qc.setQueryData(['me'],owner);});
+ expect(within(dialog).queryByRole('link',{name:'Open voucher'})).toBeNull();
+ await userEvent.click(within(dialog).getByRole('button',{name:'Check payment request'}));
+ await within(dialog).findByRole('link',{name:'Open voucher'});expect(sent).toHaveLength(1);expect(sessionStorage.getItem(slot)).toBeNull();
+});
+
+it('keeps the request unresolved when only the token changes during a delayed POST',async()=>{
+ let actor=owner,release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
+ server.use(http.get('/api/me',()=>HttpResponse.json(actor)),http.post('/api/jv/tranches/'+trancheId+'/pay',async({request})=>{sent.push(await request.json() as Record<string,unknown>);await held;return HttpResponse.json({voucherId},{status:201});}));
+ const qc=mountPaymentAccount();const dialog=await open();await fill(dialog);
+ await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));await waitFor(()=>expect(sent).toHaveLength(1));
+ const key=String(sent[0]!.requestId),slot=`aghora.jv-payment.${owner.id}.${trancheId}`;
+ actor=user('owner');setTokens({accessToken:'fictional-late-token',refreshToken:'fictional-late-refresh'});
+ await act(async()=>{release();await held;});await waitFor(()=>expect(qc.isMutating()).toBe(0));
+ expect(screen.queryByRole('dialog',{name:'Pay Original deposit'})).not.toBeNull();expect(sessionStorage.getItem(slot)).toBe(key);
+ expect(within(dialog).queryByRole('link',{name:'Open voucher'})).toBeNull();expect(sent).toHaveLength(1);
+});
+it.each(['POST','GET'])('preserves the opening nonce and blocks writes after an atomic %s operator mismatch',async method=>{
+ let checks=0;
+ const refusal=()=>HttpResponse.json({code:'JV_PAYMENT_OPERATOR_CHANGED',message:'The signed-in account changed.'},{status:409});
+ server.use(http.get('/api/jv/tranches/:id/payment-requests/:requestId',({request})=>{checks++;expect(new URL(request.url).searchParams.get('expectedOperatorId')).toBe(owner.id);return refusal();}),
+ http.post('/api/jv/tranches/'+trancheId+'/pay',async({request})=>{sent.push(await request.json() as Record<string,unknown>);return method==='POST'?refusal():HttpResponse.error();}));
+ renderApp('/jv/'+id);const dialog=await open();await fill(dialog);
+ await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));await within(dialog).findByText('Payment account needs review');
+ const key=String(sent[0]!.requestId);expect(sessionStorage.getItem(`aghora.jv-payment.${owner.id}.${trancheId}`)).toBe(key);
+ expect(within(dialog).queryByLabelText('Narration (optional)')).toBeNull();expect(within(dialog).queryByRole('button',{name:'Retry payment request'})).toBeNull();
+ expect(sent).toHaveLength(1);expect(checks).toBe(method==='POST'?0:1);
+});
+it('does not post when the same operator lost voucher creation permission before preflight',async()=>{
+ let actor=owner;server.use(http.get('/api/me',()=>HttpResponse.json(actor)));
+ const qc=mountPaymentAccount();const dialog=await open();await fill(dialog);
+ actor={...owner,role:'supervisor'};
+ await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));
+ await waitFor(() => expect(qc.getQueryData(['me'])).toMatchObject({ id: owner.id, role: 'supervisor' }));
+ await waitFor(() => expect(screen.queryAllByText(/Fictional recovery parcel/)).toHaveLength(0));
+ expect(screen.queryByRole('dialog')).toBeNull();
+ expect(qc.getQueryData(['jv', 'agreement', id])).toBeUndefined();
+ expect(sent).toHaveLength(0);
+});
+it('does not overwrite a newer same-ID permission loss with a delayed identity preflight',async()=>{
+ const qc=mountPaymentAccount();const dialog=await open();await fill(dialog);
+ await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));await within(dialog).findByRole('button',{name:'Check payment request'});
+ let requested=false,release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});
+ server.use(http.get('/api/me',async()=>{requested=true;await held;return HttpResponse.json(owner);}),http.get('/api/jv/tranches/:id/payment-requests/:requestId',()=>HttpResponse.json({voucherId})));
+ await userEvent.click(within(dialog).getByRole('button',{name:'Check payment request'}));await waitFor(()=>expect(requested).toBe(true));
+ await act(async()=>{qc.setQueryData(['me'],{...owner,role:'supervisor'});});
+ await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+ await act(async()=>{release();await held;});await waitFor(()=>expect(qc.isMutating()).toBe(0));
+ expect(screen.queryAllByText(/Fictional recovery parcel/)).toHaveLength(0);
+ expect(qc.getQueryData(['me'])).toMatchObject({id:owner.id,role:'supervisor'});
+ expect(within(dialog).queryByRole('link',{name:'Open voucher'})).toBeNull();expect(sent).toHaveLength(1);
 });

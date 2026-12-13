@@ -1,6 +1,6 @@
 # Pass 4 · Work in progress
 
-[Pass 3](pass-03.md#production-verification) is live. This checkpoint covers three parts of the product. It is outside the approved Pass 3 release. [Workflow research](../research/erp-crm/pass-04.md) and [ten dashboard references](../research/dashboards/pass-04.md) record the sources, examples and proposed tests.
+[Pass 3](pass-03.md#production-verification) is live. These first two checkpoints cover seven modules. They are outside the approved Pass 3 release. [Workflow research](../research/erp-crm/pass-04.md) and [ten dashboard references](../research/dashboards/pass-04.md) record the sources, examples and proposed tests.
 
 ## Quotations and agreements
 
@@ -31,6 +31,35 @@ Independent review found that token replacement in another tab could still attri
 - Five separate checks switched the retained Pass 2 web client to this development build on loopback. Both engines opened a Premium comparison at 390 and 1,440 pixels and parsed the PDFs without quotation writes. Chromium also kept a local note while an update waited. The predecessor for final Pass 4 release testing is now the deployed Pass 3 client.
 - The first full run spanned several long machine sleeps and hit expired test sessions and timeouts. A clean run with the same source passed all **2,153 tests** in 190 files, comprising 226 shared, 1,119 API and 808 web tests. No timeout or authentication checks were relaxed.
 
+## Booking receipts and joint venture payments
+
+A lost response used to leave the operator unsure whether a voucher existed. Two equal booking receipts with separate request references remain valid. Repeating a single reference now returns the original voucher, including after cancellation. An advance adjustment is checked before its own reservation can make the available balance appear too low.
+
+- The [phone receipt](pass-04/recovered-token-390.png) and [desktop advance adjustment](pass-04/recovered-advance_adjustment-1440.png) each recovered one saved draft after the browser lost a committed response. Neither created another voucher or posted a journal.
+- Only the opaque request reference is kept for recovery in tab storage. A deliberate retry requires a successful check. When storage is unavailable, recovery lasts only while the page stays open.
+- A different signed-in operator cannot turn an existing booking or JV request into a new payment. Independent review found that an office user reassigned to a site role could still see cached buyer or parcel details. Both pages now remove those details and the dialog when office access is lost.
+- The additive [receipt migration](../../apps/api/src/db/migrations/0036_booking_receipt_requests.sql) keeps legacy records intact. Old callers without a request identifier remain compatible. Their unkeyed payments cannot be identified as retries by matching the amount.
+
+## Bank reconciliation
+
+A discarded voucher left its statement line pending. The [release action](pass-04/bank-release-390.png) checks the account, user, statement line and exact cancelled voucher. It returns only that line to unmatched and records the release. The cancelled voucher and accounting history remain intact. When the response is lost, the operator can [check the line](pass-04/bank-recovered-1440.png) without another write.
+
+Competing auto-match, manual match, unmatch, voucher creation and ignore actions now check the locked records. Tests reproduced a replaced link being cleared and two users competing for one journal line. A stale confirmation cannot remove a replacement. A delayed authority check cannot restore access after a newer role change. A failed read hides cached totals until refreshed.
+
+## Material deliveries
+
+A delivery with tomorrow's date could change stock and post a journal today. The [phone form](pass-04/delivery-date-390.png) keeps the photo and quantities while the operator fixes the date. The server also checks old drafts, including refused deliveries. A creator can repair an existing future date without posting the draft.
+
+Review found an unconditional retry after a failed upload. A second tab could correct a date or quantity and the retry could overwrite it. Editing and posting now check the saved date and revision under lock. Two competing edits permit one change. A stale submission of seven bags left stock untouched. After a separate [review of the corrected delivery](pass-04/delivery-reviewed-1440.png), six bags at ₹400 produced one ₹2,400 stock movement. A lost submission response gets a read-only check.
+
+## Second checkpoint verification
+
+- The first checkpoint at [1e1d645](https://github.com/gaganmanit/Aghora/commit/1e1d6456adf45502eac52ed373aa453748b44da9) passed both [push](https://github.com/gaganmanit/Aghora/actions/runs/49069093989) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49069098664) checks.
+- The shared, API and web typechecks, strict browser spec compilation, both builds and asset routing passed. The isolated browser company used the new migration. Production remains on the separately approved Pass 3 revision.
+- Seventeen Chromium and seventeen WebKit scenarios passed on fictional records. These include the new [payments and bank](../../e2e/booking-bank-recovery.spec.ts) and [delivery](../../e2e/delivery-date.spec.ts) checks. Six WebKit cases ran separately after adding their specs to the local selection. Six captures were reviewed.
+- Three Chromium and two WebKit upgrade checks switched the retained Pass 3 web release to the new client against the new local API. Both engines parsed Premium PDFs on both versions at 390 and 1,440 pixels without changing the quotation. Chromium also retained an unsaved note through a waiting service worker.
+- One commission test read the button before React published the refreshed result. It now waits for the specific result and separately clicks before rendering to verify that the synchronous check stops payment. The complete rerun passed all **2,263 tests** in 196 files, comprising 226 shared, 1,169 API and 868 web tests.
+
 ## Still open
 
-Work on booking payments, JV recovery, bank statements, supplier rates, receiving, transfers, attendance evidence, repairs, document access and the retained quality and handover dashboard is pending. All modules require the final integrated checks and both GitHub runs before this pass is complete.
+Supplier rates, stock transfers, attendance evidence, repairs, document escalations and the retained quality and handover dashboard remain open. All modules require the final integrated checks and both GitHub runs before this pass is complete.

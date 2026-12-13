@@ -181,3 +181,32 @@ it('compares normalized intent and allows a corrected request when the earlier a
     .toEqual({ voucherId: first.voucherId, replayed: true });
   expect(await payments(t.id)).toHaveLength(1);
 });
+
+it.each(['lookup', 'retry', 'new'] as const)('refuses a %s after a session switch before revealing or creating a voucher', async action => {
+  const t = await tranche();
+  const request = { ...body(randomUUID()), expectedOperatorId: w.accountant.id };
+  const url = '/api/jv/tranches/' + t.id + '/payment-requests/' + request.requestId + '?expectedOperatorId=' + request.expectedOperatorId;
+  // A payment initiated by the previous client must also recover after an update.
+  const created = action === 'new' ? null : read(await pay(t.id, body(request.requestId)), 201);
+  const result = action === 'lookup' ? await go(w.owner, 'GET', url) : await pay(t.id, request, w.owner);
+  expect(read(result, 409)).toMatchObject({ code: 'JV_PAYMENT_OPERATOR_CHANGED' });
+  expect(result.json()).not.toHaveProperty('voucherId');
+  if (created) {
+    expect(result.body).not.toContain(created.voucherId);
+    expect(read(await go(w.accountant, 'GET', url))).toEqual({ voucherId: created.voucherId });
+    expect(read(await pay(t.id, { ...request, expectedOperatorId: w.accountant.id.toUpperCase() })))
+      .toEqual({ voucherId: created.voucherId, replayed: true });
+  }
+  expect(await payments(t.id)).toHaveLength(created ? 1 : 0);
+});
+
+it('rejects an invalid opening operator on payment and lookup while enforcing voucher permissions first', async () => {
+  const t = await tranche();
+  const request = { ...body(randomUUID()), expectedOperatorId: 'bad' };
+  const url = '/api/jv/tranches/' + t.id + '/payment-requests/' + request.requestId + '?expectedOperatorId=bad';
+  expect((await pay(t.id, request, w.manager)).statusCode).toBe(403);
+  expect((await go(w.manager, 'GET', url)).statusCode).toBe(403);
+  expect((await pay(t.id, request)).statusCode).toBe(400);
+  expect((await go(w.accountant, 'GET', url)).statusCode).toBe(400);
+  expect(await payments(t.id)).toHaveLength(0);
+});

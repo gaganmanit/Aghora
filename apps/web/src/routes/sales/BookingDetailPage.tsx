@@ -20,9 +20,10 @@ import {
   Stamp,
   UserRound,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { api } from '../../api';
+import { useEffect, useState, type ReactNode } from 'react';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
+import { OfficeDetail } from '../../components/OfficeDetail';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
@@ -53,19 +54,32 @@ import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
 
+import { BookingMoneyCheck, BookingMoneyFeedback, readBookingMoneyRequest, useBookingMoneyRequest } from './bookingMoneyRecovery';
+
 const RECEIPT_LABEL: Record<BookingReceiptKind, string> = { token: 'Token / booking amount', payment: 'Stage payment', advance_adjustment: 'Advance adjusted' };
 
 export function BookingDetailPage({ id }: { id: string }) {
-  const q = useQuery({ queryKey: bookingKey(id), queryFn: () => api<BookingDetail>(`/api/bookings/${id}`) });
+  return <OfficeDetail section={BOOKINGS_PATH} record={bookingKey(id)}><BookingRecord id={id} /></OfficeDetail>;
+}
+
+function BookingRecord({ id }: { id: string }) {
+  const q = useQuery({ queryKey: bookingKey(id), queryFn: async () => {
+    const saved = await api<BookingDetail>(`/api/bookings/${id}`);
+    if (saved.id !== id) throw new ApiError(409, 'BOOKING_MISMATCH', 'The requested booking could not be confirmed.');
+    return saved;
+  }, retry: false });
+  const [deniedAt, setDeniedAt] = useState(0);
+  const denied = q.error instanceof ApiError && [401, 403, 404].includes(q.error.status);
+  useEffect(() => { if (denied) setDeniedAt(q.errorUpdatedAt); }, [denied, q.errorUpdatedAt]);
   const me = useMe().data;
-  if (q.error) return <DocLoadError error={q.error} backTo={BOOKINGS_PATH} backLabel="All bookings" />;
+  if (denied || deniedAt > 0 && q.dataUpdatedAt <= deniedAt || q.error && !q.data) return <DocLoadError error={q.error ?? new ApiError(403, 'BOOKING_UNAVAILABLE', 'Check access to this booking.')} backTo={BOOKINGS_PATH} backLabel="All bookings" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <BookingView b={q.data} />;
+  return <><ErrorBanner error={q.error} />{q.error && <Button variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>Check booking again</Button>}<BookingView key={q.data.id} b={q.data} writable={!q.error && !q.isFetching} /></>;
 }
 
 type Modal = null | 'agreement' | 'hold' | 'register' | 'cancel' | 'receipt' | 'adjust' | { demand: BookingStageRow };
 
-function BookingView({ b }: { b: BookingDetail }) {
+function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
   const me = useMe().data!;
   const qc = useQueryClient();
   const [modal, setModal] = useState<Modal>(null);
@@ -129,6 +143,8 @@ function BookingView({ b }: { b: BookingDetail }) {
                 </button>
               )}
             />
+            {canReceive && readBookingMoneyRequest(me.id, b.id, 'receipt') && <Button variant="secondary" onClick={() => setModal('receipt')}>Check receipt request</Button>}
+            {canReceive && readBookingMoneyRequest(me.id, b.id, 'adjust') && <Button variant="secondary" onClick={() => setModal('adjust')}>Check advance adjustment request</Button>}
             {live && canReceive && (
               <Button variant={pre && canApprove ? 'secondary' : 'primary'} icon={IndianRupee} onClick={() => setModal('receipt')}>
                 Record receipt
@@ -355,8 +371,8 @@ function BookingView({ b }: { b: BookingDetail }) {
         />
       )}
       {modal === 'cancel' && <CancelDialog b={b} onClose={() => setModal(null)} onDone={() => done('Booking cancelled')} />}
-      {modal === 'receipt' && <ReceiptDialog b={b} onClose={() => setModal(null)} onDone={() => done('Receipt sent to the accountant as a draft voucher')} />}
-      {modal === 'adjust' && <AdjustDialog b={b} onClose={() => setModal(null)} onDone={() => done('Adjustment sent as a draft journal')} />}
+      {modal === 'receipt' && <ReceiptDialog b={b} writable={writable} onClose={() => setModal(null)} onDone={() => done('Receipt sent to the accountant as a draft voucher')} />}
+      {modal === 'adjust' && <AdjustDialog b={b} writable={writable} onClose={() => setModal(null)} onDone={() => done('Adjustment sent as a draft journal')} />}
     </div>
   );
 }
@@ -477,7 +493,7 @@ function CancelDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () =>
   );
 }
 
-function ReceiptDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () => void; onDone: () => Promise<void> }) {
+function ReceiptDialog({ b, writable, onClose, onDone }: { b: BookingDetail; writable: boolean; onClose: () => void; onDone: () => Promise<void> }) {
   const tokenFirst = b.stage === 'pre_booking' && b.money.demandedPaise === 0;
   const [kind, setKind] = useState<'token' | 'payment'>(tokenFirst ? 'token' : 'payment');
   const [date, setDate] = useState(todayIst());
@@ -485,97 +501,53 @@ function ReceiptDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () =
   const [amount, setAmount] = useState<number | null>(tokenFirst ? b.tokenAmountPaise : b.money.outstandingPaise || null);
   const [narration, setNarration] = useState('');
   const [tried, setTried] = useState(false);
+  const flow = useBookingMoneyRequest(b, 'receipt', writable, onDone);
   const ok = !!account && !!amount && amount > 0 && !!date;
-  const save = useMutation({
-    mutationFn: () => api(`/api/bookings/${b.id}/receipts`, { method: 'POST', body: { kind, date, cashBankAccountId: account, amountPaise: amount, narration: narration.trim() || null } }),
-    onSuccess: onDone,
-  });
   return (
-    <Dialog
-      title="Record money received"
-      description={`From ${b.client.name} for ${b.bookingNo}. Attach the bank slip or cheque on the voucher before it is submitted.`}
-      size="md"
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            icon={IndianRupee}
-            loading={save.isPending}
-            onClick={() => {
-              setTried(true);
-              if (ok) save.mutate();
-            }}
-          >
-            Create receipt
-          </Button>
-        </>
-      }
-    >
+    <Dialog title="Record money received" description={`From ${b.client.name} for ${b.bookingNo}. Attach the bank slip or cheque on the voucher before it is submitted.`} size="md" onClose={onClose}
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <BookingMoneyCheck flow={flow} />
+        {!flow.privateDraft && !flow.found && !flow.blocked && (!flow.key || flow.absent || flow.saving) && <Button icon={IndianRupee} loading={flow.saving} disabled={!flow.canSend || !flow.original && !ok} onClick={() => {
+          setTried(true); if (flow.original || ok) flow.submit({ kind, date, cashBankAccountId: account, amountPaise: amount!, narration: narration.trim() || null });
+        }}>{flow.key && (!flow.saving || flow.retrying) ? 'Retry receipt request' : 'Create receipt'}</Button>}
+      </>}>
       <div className="space-y-4">
-        <ErrorBanner error={save.error} />
-        <SegmentedTabs
-          label="Kind"
-          value={kind}
-          onChange={setKind}
-          tabs={BOOKING_RECEIPT_KINDS.filter((k): k is 'token' | 'payment' => k !== 'advance_adjustment').map((k) => ({ id: k, label: RECEIPT_LABEL[k] }))}
-        />
-        <p className="-mt-2 text-label text-slate-500">
-          {kind === 'token' ? 'Held as a client advance until adjusted against stage demands.' : 'Credited to the client’s account against demands raised.'}
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Amount" error={tried && !(amount && amount > 0) ? 'Enter the amount' : undefined}>
-            <MoneyInput value={amount} onChange={setAmount} invalid={tried && !(amount && amount > 0)} />
-          </Field>
-          <Field label="Date">
-            <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
-          </Field>
-          <Field label="Into" className="sm:col-span-2" error={tried && !account ? 'Choose the cash or bank account' : undefined}>
-            <CashBankSelect value={account} onChange={setAccount} invalid={tried && !account} />
-          </Field>
-          <Field label="Narration (optional)" className="sm:col-span-2">
-            <Input value={narration} maxLength={300} placeholder="e.g. NEFT UTR 1234 from HDFC" onChange={(e) => setNarration(e.target.value)} />
-          </Field>
-        </div>
+        <BookingMoneyFeedback flow={flow} />
+        {flow.showFields && <fieldset disabled={flow.frozen} className="space-y-4">
+          <SegmentedTabs label="Kind" value={kind} onChange={setKind} tabs={BOOKING_RECEIPT_KINDS.filter((k): k is 'token' | 'payment' => k !== 'advance_adjustment').map(k => ({ id: k, label: RECEIPT_LABEL[k] }))} />
+          <p className="-mt-2 text-label text-slate-500">{kind === 'token' ? 'Held as a client advance until adjusted against stage demands.' : 'Credited to the client’s account against demands raised.'}</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Amount" error={tried && !(amount && amount > 0) ? 'Enter the amount' : undefined}><MoneyInput aria-label="Amount" value={amount} onChange={setAmount} invalid={tried && !(amount && amount > 0)} /></Field>
+            <Field label="Date"><Input type="date" value={date} max={todayIst()} onChange={e => setDate(e.target.value)} /></Field>
+            <Field label="Into" className="sm:col-span-2" error={tried && !account ? 'Choose the cash or bank account' : undefined}><CashBankSelect value={account} onChange={setAccount} invalid={tried && !account} /></Field>
+            <Field label="Narration (optional)" className="sm:col-span-2"><Input value={narration} maxLength={300} placeholder="e.g. NEFT UTR 1234 from HDFC" onChange={e => setNarration(e.target.value)} /></Field>
+          </div>
+        </fieldset>}
       </div>
     </Dialog>
   );
 }
 
-function AdjustDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () => void; onDone: () => Promise<void> }) {
+function AdjustDialog({ b, writable, onClose, onDone }: { b: BookingDetail; writable: boolean; onClose: () => void; onDone: () => Promise<void> }) {
   const max = Math.min(b.money.advanceHeldPaise, b.money.outstandingPaise);
   const [amount, setAmount] = useState<number | null>(max);
   const [date, setDate] = useState(todayIst());
+  const flow = useBookingMoneyRequest(b, 'adjust', writable, onDone);
   const bad = !amount || amount <= 0 ? 'Enter the amount' : amount > max ? `At most ${formatINR(max)}` : null;
-  const save = useMutation({ mutationFn: () => api(`/api/bookings/${b.id}/adjust-advance`, { method: 'POST', body: { date, amountPaise: amount } }), onSuccess: onDone });
   return (
-    <Dialog
-      title="Adjust the advance"
-      description={`${formatINR(b.money.advanceHeldPaise)} of token money is held; ${formatINR(b.money.outstandingPaise)} is demanded and due. A journal moves the advance against the demands.`}
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button icon={Repeat} loading={save.isPending} disabled={!!bad} onClick={() => save.mutate()}>
-            Create journal
-          </Button>
-        </>
-      }
-    >
+    <Dialog title="Adjust the advance" description={`${formatINR(b.money.advanceHeldPaise)} of token money is held; ${formatINR(b.money.outstandingPaise)} is demanded and due. A journal moves the advance against the demands.`} onClose={onClose}
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <BookingMoneyCheck flow={flow} />
+        {!flow.privateDraft && !flow.found && !flow.blocked && (!flow.key || flow.absent || flow.saving) && <Button icon={Repeat} loading={flow.saving} disabled={!flow.canSend || !flow.original && !!bad} onClick={() => flow.submit({ kind: 'advance_adjustment', date, amountPaise: amount! })}>{flow.key && (!flow.saving || flow.retrying) ? 'Retry adjustment request' : 'Create journal'}</Button>}
+      </>}>
       <div className="space-y-3">
-        <ErrorBanner error={save.error} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Amount" error={amount ? (bad ?? undefined) : undefined}>
-            <MoneyInput value={amount} onChange={setAmount} />
-          </Field>
-          <Field label="Date">
-            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </Field>
-        </div>
+        <BookingMoneyFeedback flow={flow} />
+        {flow.showFields && <fieldset disabled={flow.frozen} className="grid gap-3 sm:grid-cols-2">
+          <Field label="Amount" error={amount ? bad ?? undefined : undefined}><MoneyInput aria-label="Amount" value={amount} onChange={setAmount} /></Field>
+          <Field label="Date"><Input type="date" value={date} onChange={e => setDate(e.target.value)} /></Field>
+        </fieldset>}
       </div>
     </Dialog>
   );

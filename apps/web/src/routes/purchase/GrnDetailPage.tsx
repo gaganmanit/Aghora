@@ -5,12 +5,13 @@ import { CalendarDays, CircleSlash, FileText, FolderKanban, IndianRupee, Package
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
+import { todayIst } from '../../workflow';
 import { AttachmentList, FileCapture } from '../../components/Attachments';
 import { CommentDialog } from '../../components/CommentDialog';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, Button, Card, ConfirmDialog, DataTable, DetailList, DocPageSkeleton, FootCell, formatDate, PageHeader, StatusBadge, toast, type Column } from '../../components/ui';
+import { BackLink, Button, Callout, Card, ConfirmDialog, DataTable, DetailList, DocPageSkeleton, Field, Input, FootCell, formatDate, PageHeader, StatusBadge, toast, type Column } from '../../components/ui';
 import { grnStatus } from './GrnsPage';
 import { refreshProcurement } from './refresh';
 import { DELIVERIES_PATH, grnKey, qtyUnit, type GrnDetail, type GrnLine } from './types';
@@ -23,7 +24,7 @@ export function GrnDetailPage({ id }: { id: string }) {
   const me = useMe().data;
   if (q.error) return <DocLoadError error={q.error} backTo={DELIVERIES_PATH} backLabel="All deliveries" />;
   if (!q.data || !me) return <DocPageSkeleton />;
-  return <GrnView g={q.data} />;
+  return <GrnView key={`${me.id}:${id}`} g={q.data} />;
 }
 
 function GrnView({ g }: { g: GrnDetail }) {
@@ -40,14 +41,37 @@ function GrnView({ g }: { g: GrnDetail }) {
   const fileInputId = `grn-file-${g.id}`;
 
   const refresh = () => refreshProcurement(qc);
+  const futureDraft = isDraft && g.grnDate > todayIst();
+  const [actualDate, setActualDate] = useState('');
+  const correct = useMutation({
+    mutationFn: () => api<GrnDetail>(`/api/grns/${g.id}`, {
+      method: 'PATCH', headers: { 'if-match': JSON.stringify(g.updatedAt) }, body: { grnDate: actualDate, expectedGrnDate: g.grnDate },
+    }),
+    onSuccess: async saved => {
+      qc.setQueryData(grnKey(g.id), saved);
+      setActualDate('');
+      await refresh();
+      toast.success('Delivery date corrected');
+    },
+  });
   const post = useMutation({
-    mutationFn: () => api<GrnDetail>(`/api/grns/${g.id}/submit`, { method: 'POST', body: {} }),
+    mutationFn: () => api<GrnDetail>(`/api/grns/${g.id}/submit`, { method: 'POST', headers: { 'if-match': JSON.stringify(g.updatedAt) }, body: { expectedGrnDate: g.grnDate } }),
     onSuccess: async (saved) => {
       qc.setQueryData(grnKey(g.id), saved);
       await refresh();
       toast.success(`Delivery ${saved.docNo ?? ''} recorded`);
     },
   });
+  // A timed-out write may already have committed. Only a successful read can
+  // clear the failed action. Never resubmit, discard or correct on a guess.
+  const recheck = useMutation({
+    mutationFn: () => qc.refetchQueries({ queryKey: grnKey(g.id), exact: true }, { throwOnError: true }),
+    onSuccess: () => {
+      correct.reset();
+      post.reset();
+    },
+  });
+  const needsCheck = isDraft && (post.isError || correct.isError);
   const discard = useMutation({
     mutationFn: () => api<GrnDetail>(`/api/grns/${g.id}/discard`, { method: 'POST', body: {} }),
     onSuccess: async () => {
@@ -119,10 +143,10 @@ function GrnView({ g }: { g: GrnDetail }) {
         actions={
           mayAct ? (
             <>
-              <Button variant="danger-soft" icon={Trash2} disabled={post.isPending} onClick={() => setDiscarding(true)}>
+              <Button variant="danger-soft" icon={Trash2} disabled={post.isPending || correct.isPending || needsCheck} onClick={() => setDiscarding(true)}>
                 Discard
               </Button>
-              <Button icon={PackageCheck} loading={post.isPending} onClick={() => post.mutate()}>
+              <Button icon={PackageCheck} disabled={futureDraft || correct.isPending || needsCheck} loading={post.isPending} onClick={() => post.mutate()}>
                 Record delivery
               </Button>
             </>
@@ -133,9 +157,29 @@ function GrnView({ g }: { g: GrnDetail }) {
           ) : undefined
         }
       />
-      {post.error && (
-        <div className="-mt-2 mb-5">
-          <ErrorBanner error={post.error} />
+      {futureDraft && (
+        <div className="mb-5 space-y-3">
+          <Callout tone="warning" title="Delivery dated in the future">
+            {g.createdBy === me.id && can(me.role, 'grn.create')
+              ? 'Enter the actual date received. Saving the date keeps the draft and photos together.'
+              : 'Ask the draft creator to correct the delivery date before posting.'}
+          </Callout>
+          {g.createdBy === me.id && can(me.role, 'grn.create') && (
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="Actual date received">
+                <Input type="date" max={todayIst()} value={actualDate} disabled={correct.isPending} onChange={e => setActualDate(e.target.value)} />
+              </Field>
+              <Button variant="secondary" disabled={!actualDate || actualDate > todayIst() || needsCheck} loading={correct.isPending} onClick={() => correct.mutate()}>
+                Save corrected date
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {needsCheck && (
+        <div className="mb-5 space-y-3">
+          <ErrorBanner error={post.error ?? correct.error} />
+          <Button variant="secondary" loading={recheck.isPending} onClick={() => recheck.mutate()}>Check saved delivery</Button>
         </div>
       )}
 

@@ -221,3 +221,80 @@ describe('Delivery creation request recovery', () => {
     expect(ok(await lookup(body.requestId, po.id, w.accountant), 403).code).toBe('FORBIDDEN');
   });
 });
+
+describe('arrival date and actual stock', () => {
+  const day = (n: number) => new Date(Date.parse(today + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  it('rejects a future arrival before allocating a draft or consuming its retry key', async () => {
+    const po = await order(), body = intent(po);
+    expect(ok(await create({ ...body, grnDate: day(1) }), 422).code).toBe('FUTURE_DATE');
+    expect(await counts(po.id)).toEqual({ drafts: 0, audits: 0, stock: 0, journals: 0 });
+    expect(ok(await create(body), 201)).toMatchObject({ grnDate: today, status: 'draft' });
+  });
+  it('keeps the actual date when a later edit is in the future', async () => {
+    const po = await order(), draft = ok(await create(intent(po)), 201), path = '/api/grns/' + draft.id;
+    expect(ok(await go(w.supervisor, 'PATCH', path, { grnDate: day(1) }), 422).code).toBe('FUTURE_DATE');
+    expect(ok(await go(w.supervisor, 'GET', path))).toMatchObject({ grnDate: today, status: 'draft' });
+  });
+  for (const refused of [false, true]) {
+    it('rechecks a previously saved future date before posting, all goods refused = ' + refused, async () => {
+      const po = await order(), body = intent(po);
+      if (refused) body.lines[0]!.rejectedQty = '10';
+      const draft = ok(await create(body), 201), path = '/api/grns/' + draft.id;
+      // Fixture from an older client, before the date rule was enforced.
+      await w.db.update(grns).set({ grnDate: day(1) }).where(eq(grns.id, draft.id));
+      const response = await go(w.supervisor, 'POST', path + '/submit', {});
+      const actual = await counts(po.id);
+      expect({ status: response.statusCode, ...actual }).toEqual({ status: 422, drafts: 1, audits: 1, stock: 0, journals: 0 });
+      expect(response.json().code).toBe('FUTURE_DATE');
+      expect(ok(await go(w.supervisor, 'GET', path))).toMatchObject({ docNo: null, grnDate: day(1), status: 'draft' });
+      expect(ok(await go(w.accountant, 'GET', '/api/purchase-orders/' + po.id)).receiptStatus).toBe('open');
+      const fixed = ok(await go(w.supervisor, 'PATCH', path, { grnDate: today, expectedGrnDate: day(1) }));
+      expect(fixed).toMatchObject({ id: draft.id, status: 'draft', grnDate: today, notes: body.notes });
+      expect(ok(await go(w.supervisor, 'PATCH', path, { grnDate: today, expectedGrnDate: day(1) }), 409).code).toBe('GRN_DATE_CHANGED');
+      expect(ok(await go(w.supervisor, 'POST', path + '/submit', {}))).toMatchObject({ status: 'posted', grnDate: today });
+      expect(await counts(po.id)).toMatchObject({ stock: refused ? 0 : 1, journals: refused ? 0 : 1 });
+    });
+  }
+  it('will not let a second tab correct a delivery against an earlier date', async () => {
+    const po = await order(), draft = ok(await create(intent(po)), 201);
+    const r = await go(w.supervisor, 'PATCH', '/api/grns/' + draft.id, { grnDate: today, expectedGrnDate: day(1) });
+    expect(ok(r, 409).code).toBe('GRN_DATE_CHANGED');
+  });
+});
+
+it('holds a stale post when the saved delivery date changed before confirmation', async () => {
+  const po = await order(), draft = ok(await create(intent(po)), 201);
+  const old = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  const path = '/api/grns/' + draft.id + '/submit';
+  expect(ok(await go(w.supervisor, 'POST', path, { expectedGrnDate: old }), 409).code).toBe('GRN_DATE_CHANGED');
+  expect(await counts(po.id)).toEqual({ drafts: 1, audits: 1, stock: 0, journals: 0 });
+  expect(ok(await go(w.supervisor, 'POST', path, { expectedGrnDate: today }))).toMatchObject({ status: 'posted', grnDate: today });
+});
+
+describe('delivery revision under the draft lock', () => {
+  function send(id: string, revision: string, patch?: Record<string, unknown>) {
+    return w.app.inject({
+      method: patch ? 'PATCH' : 'POST', url: '/api/grns/' + id + (patch ? '' : '/submit'),
+      headers: { authorization: 'Bearer ' + w.supervisor.token, 'if-match': JSON.stringify(revision) },
+      payload: { expectedGrnDate: today, ...patch },
+    });
+  }
+  it('rejects stale edits and posting after quantities change on the same day', async () => {
+    const po = await order(), body = intent(po);
+    const draft = ok(await create(body), 201);
+    body.lines[0]!.receivedQty = '7';
+    const saved = ok(await send(draft.id, draft.updatedAt, { lines: body.lines }));
+    expect(saved.updatedAt).not.toBe(draft.updatedAt);
+    expect(ok(await send(draft.id, draft.updatedAt, { notes: 'Stale' }), 409).code).toBe('GRN_CHANGED');
+    expect(ok(await send(draft.id, draft.updatedAt), 409).code).toBe('GRN_CHANGED');
+    expect(await counts(po.id)).toEqual({ drafts: 1, audits: 1, stock: 0, journals: 0 });
+    expect(ok(await send(draft.id, saved.updatedAt))).toMatchObject({ status: 'posted', notes: body.notes, lines: [{ acceptedQty: '6.000' }] });
+  });
+  it('accepts only one of two concurrent changes to the same reviewed delivery', async () => {
+    const po = await order(), draft = ok(await create(intent(po)), 201);
+    const writes = await Promise.all(['first', 'second'].map(notes => send(draft.id, draft.updatedAt, { notes })));
+    expect(writes.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    expect(writes.find(r => r.statusCode === 409)!.json().code).toBe('GRN_CHANGED');
+    expect(ok(await go(w.supervisor, 'GET', '/api/grns/' + draft.id)).notes).toBe(writes.find(r => r.statusCode === 200)!.json().notes);
+  });
+});

@@ -3,8 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Banknote, CalendarDays, ChevronRight, FileText, FolderKanban, Lock, MapPin, Paperclip, Pencil, Plus, Ruler, Scale, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError } from '../../api';
+import { api, ApiError, fetchMe, type SessionUser } from '../../api';
 import { useMe } from '../../auth';
+import { OfficeDetail } from '../../components/OfficeDetail';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
@@ -22,6 +23,10 @@ import { acres, JV_PATH, JV_ROOT, jvKey, type JvDetail, type Tranche } from './t
 const inr = (p: number) => formatINR(p).replace(/\.00$/, '');
 
 export function JvDetailPage({ id }: { id: string }) {
+  return <OfficeDetail section={JV_PATH} record={jvKey(id)}><JvRecord id={id} /></OfficeDetail>;
+}
+
+function JvRecord({ id }: { id: string }) {
   const q = useQuery({ queryKey: jvKey(id), queryFn: () => api<JvDetail>(`/api/jv/${id}`) });
   const me = useMe().data;
   if (q.error) return <DocLoadError error={q.error} backTo={JV_PATH} backLabel="All JV parcels" />;
@@ -415,13 +420,23 @@ function TrancheDrawer({ jv, tranche, onClose }: { jv: JvDetail; tranche?: Tranc
 
 function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: boolean; jvId: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const me = useMe().data!;
+  const identity = useMe();
+  const [opening] = useState(() => ({ operatorId: identity.data!.id, trancheId: t.id, jvId }));
+  const eligible = (actor: SessionUser | undefined) => !!actor && actor.id === opening.operatorId && actor.active && can(actor.role, 'vouchers.create');
+  const denied = identity.error instanceof ApiError && [401, 403, 404].includes(identity.error.status);
+  const validContext = eligible(identity.data) && !denied && t.id === opening.trancheId && jvId === opening.jvId;
+  const context = useRef({ valid: validContext, epoch: 0 });
+  if (context.current.valid !== validContext) {
+    if (!validContext) context.current.epoch++;
+    context.current.valid = validContext;
+  }
+  const [needsCheck, setNeedsCheck] = useState(false);
   const left = t.amountPaise - t.paidPaise - t.pendingPaise;
   const [amount, setAmount] = useState<number | null>(left);
   const [date, setDate] = useState(todayIst());
   const [account, setAccount] = useState('');
   const [narration, setNarration] = useState('');
-  const [restored] = useState(() => readPaymentRequest(me.id, t.id));
+  const [restored] = useState(() => readPaymentRequest(opening.operatorId, opening.trancheId));
   const [requestId, setRequestId] = useState(restored);
   const [storageFailed, setStorageFailed] = useState(false);
   const [resolved, setResolved] = useState<string | null>(null);
@@ -431,14 +446,32 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const bad = !amount || amount <= 0 ? 'Enter the amount' : amount > left ? `At most ${formatINR(left)} is left` : null;
+  const contextError = () => new ApiError(409, 'JV_PAYMENT_OPERATOR_CHANGED', 'The payment account changed. Return to the original account and check this request.');
+  const hold = () => {
+    context.current.epoch++;
+    if (mounted.current) { setNeedsCheck(true); setResolved(null); }
+  };
+  const sameAttempt = (epoch: number) => mounted.current && context.current.epoch === epoch && eligible(qc.getQueryData<SessionUser>(['me'])) && t.id === opening.trancheId && jvId === opening.jvId;
+  const confirmOperator = async () => {
+    const before = qc.getQueryData<SessionUser>(['me']);
+    let fresh: SessionUser;
+    try { fresh = await fetchMe(); }
+    catch (error) {
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) hold();
+      throw error;
+    }
+    if (!mounted.current || qc.getQueryData<SessionUser>(['me']) !== before) throw contextError();
+    qc.setQueryData(['me'], fresh);
+    if (!eligible(fresh)) { hold(); throw contextError(); }
+  };
   const forget = (key: string) => {
     try {
-      const storageKey = paymentRequestKey(me.id, t.id);
+      const storageKey = paymentRequestKey(opening.operatorId, opening.trancheId);
       if (sessionStorage.getItem(storageKey) === key) sessionStorage.removeItem(storageKey);
     } catch { /* The request remains recoverable in this dialog. */ }
   };
   const refresh = () => {
-    for (const queryKey of [jvKey(jvId), JV_ROOT, ['docs', 'voucher'], ['vouchers']]) {
+    for (const queryKey of [jvKey(opening.jvId), JV_ROOT, ['docs', 'voucher'], ['vouchers']]) {
       void qc.invalidateQueries({ queryKey, refetchType: 'none' });
     }
   };
@@ -446,26 +479,52 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
     onClose();
     void qc.invalidateQueries({ queryKey: JV_ROOT });
   };
-  const found = (voucherId: string, key: string) => {
-    if (mounted.current) setResolved(voucherId);
+  const found = (voucherId: string, key: string, epoch: number) => {
+    if (!sameAttempt(epoch)) return;
+    setResolved(voucherId);
     void qc.invalidateQueries({ queryKey: ['doc', 'voucher', voucherId], refetchType: 'none' });
     forget(key);
     refresh();
   };
   const check = useMutation({
-    networkMode: 'always',
-    mutationFn: (key: string) => api<{ voucherId: string | null }>(`/api/jv/tranches/${t.id}/payment-requests/${key}`),
-    onSuccess: (result, key) => { if (result.voucherId) found(result.voucherId, key); },
+    networkMode: 'always', retry: false,
+    mutationFn: async (key: string | null) => {
+      const epoch = context.current.epoch;
+      await confirmOperator();
+      const result = key ? await api<{ voucherId: string | null }>(`/api/jv/tranches/${opening.trancheId}/payment-requests/${key}?expectedOperatorId=${opening.operatorId}`) : { voucherId: null };
+      // The lookup can outlast another sign-in or permission change.
+      await confirmOperator();
+      if (!sameAttempt(epoch)) throw contextError();
+      return { ...result, epoch };
+    },
+    onSuccess: (result, key) => {
+      if (!sameAttempt(result.epoch)) return;
+      setNeedsCheck(false);
+      if (key && result.voucherId) found(result.voucherId, key, result.epoch);
+    },
+    onError: error => {
+      if (error instanceof ApiError && (error.code === 'JV_PAYMENT_OPERATOR_CHANGED' || [401, 403, 404].includes(error.status))) hold();
+    },
   });
   useEffect(() => { if (restored) check.mutate(restored); }, []);
+  useEffect(() => {
+    if (!validContext) { setNeedsCheck(true); setResolved(null); check.reset(); }
+  }, [validContext, check.reset]);
   const pay = useMutation({
-    networkMode: 'always',
-    mutationFn: ({ body, key }: { body: Payment; key: string; recovery: boolean }) => api<{ voucherId: string; replayed?: boolean }>(`/api/jv/tranches/${t.id}/pay`, { method: 'POST', body: { ...body, requestId: key } }),
+    networkMode: 'always', retry: false,
+    mutationFn: async ({ body, key, epoch }: { body: Payment; key: string; recovery: boolean; epoch: number }) => {
+      await confirmOperator();
+      if (!sameAttempt(epoch)) throw contextError();
+      const result = await api<{ voucherId: string; replayed?: boolean }>(`/api/jv/tranches/${opening.trancheId}/pay`, { method: 'POST', body: { ...body, requestId: key, expectedOperatorId: opening.operatorId } });
+      await confirmOperator();
+      if (!sameAttempt(epoch)) throw contextError();
+      return result;
+    },
     onSuccess: (result, variables) => {
+      if (!sameAttempt(variables.epoch)) return;
       forget(variables.key);
       refresh();
-      if (!mounted.current) return;
-      if (variables.recovery || result.replayed) found(result.voucherId, variables.key);
+      if (variables.recovery || result.replayed) found(result.voucherId, variables.key, variables.epoch);
       else {
         void qc.invalidateQueries({ queryKey: JV_ROOT });
         toast.success('Payment voucher created for the accountant');
@@ -473,22 +532,24 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
       }
     },
     onError: (error, variables) => {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status) && error.code !== 'JV_PAYMENT_REQUEST_CHANGED') {
+      if (error instanceof ApiError && (error.code === 'JV_PAYMENT_OPERATOR_CHANGED' || [401, 403, 404].includes(error.status))) { hold(); return; }
+      if (!sameAttempt(variables.epoch)) return;
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status) && error.code !== 'JV_PAYMENT_REQUEST_CHANGED') {
         forget(variables.key);
-        if (!mounted.current) return;
         setRequestId(null);
         setOriginal(null);
         check.reset();
-      } else if (mounted.current) check.mutate(variables.key);
+      } else check.mutate(variables.key);
     },
     onSettled: () => { busy.current = false; },
   });
-  const confirmedAbsent = check.isSuccess && !check.data.voucherId;
+  const privateDraft = !validContext || needsCheck;
+  const confirmedAbsent = check.isSuccess && !check.data.voucherId && check.data.epoch === context.current.epoch;
   const waiting = check.isPending || pay.isPending;
   const paymentBlocked = closed || t.blockedBy.length > 0 || left <= 0;
-  const canSend = !paymentBlocked && !resolved && !waiting && (!requestId || confirmedAbsent);
+  const canSend = !privateDraft && !paymentBlocked && !resolved && !waiting && (!requestId || confirmedAbsent);
   const businessError = pay.error instanceof ApiError && pay.error.status >= 400 && pay.error.status < 500 && ![401, 408, 429].includes(pay.error.status);
-  const showFields = !paymentBlocked && (!requestId || original || confirmedAbsent);
+  const showFields = !privateDraft && !paymentBlocked && (!requestId || original || confirmedAbsent);
   const frozen = !!original || waiting;
   const submit = () => {
     if (busy.current || !canSend || (!original && (bad || !account))) return;
@@ -497,9 +558,9 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
     const body = original ?? { date, cashBankAccountId: account, amountPaise: amount!, narration: narration.trim() || null };
     setRequestId(key);
     setOriginal(body);
-    try { sessionStorage.setItem(paymentRequestKey(me.id, t.id), key); }
+    try { sessionStorage.setItem(paymentRequestKey(opening.operatorId, opening.trancheId), key); }
     catch { setStorageFailed(true); }
-    pay.mutate({ body, key, recovery: !!requestId });
+    pay.mutate({ body, key, recovery: !!requestId, epoch: context.current.epoch });
   };
   return (
     <Dialog
@@ -510,7 +571,8 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
       footer={
         <>
           <Button variant="secondary" onClick={close}>Close</Button>
-          {!resolved && requestId && (!confirmedAbsent || paymentBlocked) && !waiting && <Button variant="secondary" onClick={() => check.mutate(requestId)}>Check payment request</Button>}
+          {privateDraft && !waiting ? <Button variant="secondary" onClick={() => check.mutate(requestId)}>{requestId ? 'Check payment request' : 'Check payment account'}</Button>
+            : !resolved && requestId && (!confirmedAbsent || paymentBlocked) && !waiting && <Button variant="secondary" onClick={() => check.mutate(requestId)}>Check payment request</Button>}
           {canSend && <Button icon={Banknote} disabled={!original && (!!bad || !account)} loading={pay.isPending} onClick={submit}>
             {requestId ? 'Retry payment request' : 'Create payment'}
           </Button>}
@@ -518,8 +580,9 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
       }
     >
       <div className="space-y-3">
-        {!resolved && !waiting && <ErrorBanner error={!requestId || businessError ? pay.error : null} />}
-        {resolved ? (
+        {!resolved && !waiting && <ErrorBanner error={businessError ? pay.error : check.error ?? (!requestId ? pay.error : null)} />}
+        {privateDraft ? <Callout tone="warning" title="Payment account needs review">Your entries are kept privately. Return to the original account and check this request before continuing.</Callout>
+          : resolved ? (
           <Callout tone="success" title="Payment request found" action={<Link to="/vouchers/$id" params={{ id: resolved }} className="font-semibold underline">Open voucher</Link>}>
             Review the voucher and its current status before continuing.
           </Callout>

@@ -175,7 +175,7 @@ describe('Bank reconciliation', () => {
     const unmatched = BANK_LINES.filter((l) => l.status === 'unmatched');
     for (const l of unmatched) expect(await screen.findByText(l.description)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Auto-match' }));
-    await waitFor(() => expect(posts).toContainEqual({ url: '/api/bank/auto-match', body: { accountId: BANK_ACCOUNTS[0]!.id, dateWindowDays: 7 } }));
+    await waitFor(() => expect(posts).toContainEqual({ url: '/api/bank/auto-match', body: { accountId: BANK_ACCOUNTS[0]!.id, dateWindowDays: 7, expectedOperatorId: accountant.id } }));
   });
 
   it('matches a line by hand to a book entry of the same amount', async () => {
@@ -187,7 +187,7 @@ describe('Bank reconciliation', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Match with a book entry' });
     expect(await within(dialog).findByText(BOOK_LINES[0]!.narration)).toBeTruthy();
     await userEvent.click(within(dialog).getByRole('button', { name: /^Match/ }));
-    await waitFor(() => expect(posts).toContainEqual({ url: `/api/bank/lines/${line.id}/match`, body: { journalLineId: BOOK_LINES[0]!.journalLineId } }));
+    await waitFor(() => expect(posts).toContainEqual({ url: `/api/bank/lines/${line.id}/match`, body: { journalLineId: BOOK_LINES[0]!.journalLineId, expected: { operatorId: accountant.id, accountId: BANK_ACCOUNTS[0]!.id, status: line.status, voucherId: line.voucherId, journalLineId: line.journalLineId } } }));
   });
 
   it('prints the reconciliation statement: books, unpresented cheques, bank charges not booked', async () => {

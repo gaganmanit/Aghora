@@ -29,6 +29,7 @@ import {
   getDocType,
   historyOf,
   registerDocType,
+  todayIst,
   transition,
   withPeople,
   type WorkflowDoc,
@@ -70,11 +71,26 @@ async function openOrder(db: DbOrTx, poId: string, lock: false | 'share' | 'upda
   return po;
 }
 
-/** Checks the lines against the order: each a line of it, once; dated on or after the order. */
+function checkArrivalDate(date: string, orderDate: string) {
+  if (date < orderDate) throw new DomainError('BAD_DATE', 422, 'A delivery cannot be dated before its order');
+  if (date > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'A delivery cannot be received in the future.');
+}
+
+// Older open tabs have no revision header. When present it must identify the
+// exact draft the operator reviewed, including changes made on the same date.
+function checkDeliveryRevision(current: Date, revision?: string) {
+  if (revision !== undefined && revision !== JSON.stringify(current.toISOString()))
+    throw new DomainError('GRN_CHANGED', 409, 'The delivery changed. Review the saved quantities and date before continuing.');
+}
+function checkReviewedDate(saved: string, expected?: string) {
+  if (expected && saved !== expected) throw new DomainError('GRN_DATE_CHANGED', 409, 'The delivery date changed. Review the saved delivery before continuing.');
+}
+
+/** Each line must belong to the selected order and appear only once. */
 async function checkGrn(db: DbOrTx, input: GrnCreate, user: AuthUser, lockOrder: false | 'share' = false) {
   const po = await openOrder(db, input.purchaseOrderId, lockOrder);
   assertProjectAccess(user, po.projectId);
-  if (input.grnDate < po.poDate) throw new DomainError('BAD_DATE', 422, 'A delivery cannot be dated before its order');
+  checkArrivalDate(input.grnDate, po.poDate);
   const poLines = await db.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po.id));
   const byId = new Map(poLines.map((l) => [l.id, l]));
   const seen = new Set<string>();
@@ -232,11 +248,15 @@ export async function createGrn(tx: Tx, input: GrnCreate, user: AuthUser, audit:
   return after;
 }
 
-export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthUser, audit: AuditInfo = {}) {
+export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthUser, audit: AuditInfo = {}, revision?: string) {
   const [locked] = await tx.select().from(grns).where(eq(grns.id, id)).for('update');
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} delivery cannot be edited`);
   if (locked.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft delivery');
+  assertProjectAccess(user, locked.projectId);
+  const { expectedGrnDate, ...changes } = patch;
+  checkReviewedDate(locked.grnDate, expectedGrnDate);
+  checkDeliveryRevision(locked.updatedAt, revision);
   const before = await getGrn(tx, id);
   const merged = grnCreateSchema.parse({
     purchaseOrderId: before.purchaseOrderId,
@@ -245,14 +265,15 @@ export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthU
     vehicleNo: before.vehicleNo,
     notes: before.notes,
     lines: before.lines.map((l) => ({ poLineId: l.poLineId, receivedQty: l.receivedQty, rejectedQty: l.rejectedQty, rejectReason: l.rejectReason })),
-    ...patch,
+    ...changes,
   });
   // Existing drafts already block cancellation. Do not take an order lock while
   // holding the delivery row: submission locks the order before the delivery.
   const { byId } = await checkGrn(tx, merged, user);
   await tx
     .update(grns)
-    .set({ grnDate: merged.grnDate, challanNo: merged.challanNo ?? null, vehicleNo: merged.vehicleNo ?? null, notes: merged.notes ?? null, updatedAt: new Date() })
+    .set({ grnDate: merged.grnDate, challanNo: merged.challanNo ?? null, vehicleNo: merged.vehicleNo ?? null, notes: merged.notes ?? null,
+      updatedAt: sql`greatest(clock_timestamp(), ${grns.updatedAt} + interval '1 millisecond')` })
     .where(eq(grns.id, id));
   await writeLines(tx, id, merged, byId);
   const after = await getGrn(tx, id);
@@ -269,7 +290,7 @@ export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthU
  * Not Billed (both for the project; the vendor on the credit). The GRN takes the next GRN
  * number of its date's FY. Not a maker-checker document: the audit row records who posted it.
  */
-export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: AuditInfo = {}) {
+export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: AuditInfo = {}, expectedGrnDate?: string, revision?: string) {
   const [reference] = await tx.select({ orderId: grns.purchaseOrderId }).from(grns).where(eq(grns.id, id));
   if (!reference) throw docNotFound();
   await lockPurchaseOrderAllocation(tx, reference.orderId);
@@ -277,7 +298,11 @@ export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: Audit
   if (!g) throw docNotFound();
   assertProjectAccess(user, g.projectId);
   if (g.status !== 'draft') throw new DomainError('INVALID_TRANSITION', 409, `This delivery is already ${g.status === 'posted' ? 'posted' : 'discarded'}`);
+  checkReviewedDate(g.grnDate, expectedGrnDate);
+  checkDeliveryRevision(g.updatedAt, revision);
   const po = await openOrder(tx, g.purchaseOrderId, 'update');
+  // Legacy drafts may predate the date validation. Check before allocating numbers or changing stock.
+  checkArrivalDate(g.grnDate, po.poDate);
   const tolerance = await getSetting<number>(tx, 'grn.over_receipt_tolerance_pct');
   const lines = await tx.select().from(grnLines).where(eq(grnLines.grnId, id)).orderBy(asc(grnLines.lineNo));
   const poLines = await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po.id)).for('update');
@@ -494,13 +519,14 @@ export async function grnRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const patch = grnPatchSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    return view(req.user, await app.db.transaction((tx) => updateGrn(tx, id, patch, req.user, audit)));
+    return view(req.user, await app.db.transaction((tx) => updateGrn(tx, id, patch, req.user, audit, req.headers['if-match'])));
   });
 
   app.post('/api/grns/:id/submit', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const { audit } = actorAndAudit(req);
-    await app.db.transaction((tx) => submitGrn(tx, id, req.user, audit));
+    const { expectedGrnDate } = z.object({ expectedGrnDate: dateSchema.optional() }).parse(req.body ?? {});
+    await app.db.transaction((tx) => submitGrn(tx, id, req.user, audit, expectedGrnDate, req.headers['if-match']));
     return view(req.user, await getGrn(app.db, id));
   });
 

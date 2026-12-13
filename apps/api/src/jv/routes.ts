@@ -53,7 +53,7 @@ import { getSetting } from '../masters/settings.js';
 import { assertCashBank } from '../sales/commissions.js';
 import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from '../sales/common.js';
 import { createVoucher, registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
-import { findPaymentRequest, paymentRequestFields, registerPaymentRequestLookup } from './paymentRequest.js';
+import { assertPaymentOperator, findPaymentRequest, paymentRequestFields, registerPaymentRequestLookup } from './paymentRequest.js';
 
 const DOC_TYPE = 'jv_approval';
 const idParams = z.object({ id: z.string().uuid() });
@@ -488,6 +488,7 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const body = tranchePaySchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
+    assertPaymentOperator(body.expectedOperatorId, actor.id);
     const out = await app.db.transaction(async (tx) => {
       const { agreement, tranche: t } = await lockTranche(tx, id);
       const previous = await findPaymentRequest(tx, id, actor.id, body);

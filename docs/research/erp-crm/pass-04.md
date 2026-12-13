@@ -38,7 +38,7 @@ The gap was a race between records. Two different measurement sheets could each 
 
 [PayPal's timeout example](https://developer.paypal.com/api/rest/reference/idempotency/) describes returning the latest status of an earlier capture when the same request identifier is sent again. [Stripe's idempotency documentation](https://docs.stripe.com/api/idempotent_requests) describes rejecting reused keys when parameters differ and distinguishing pre-execution validation failures. These are design references only. No payment service is involved.
 
-Aghora's booking receipt and advance adjustment handlers lock the booking, but a lost reply can lead to a second submission. A JV request already has a key scoped to its creator. Switching accounts inside an open payment dialog can make a different creator's lookup appear empty. These are source-review findings to reproduce.
+Aghora's booking receipt and advance adjustment handlers lock the booking, but a lost reply can lead to a second submission. A JV request already has a key scoped to its creator. Switching accounts inside an open payment dialog can make a different creator's lookup appear empty. Isolated tests reproduced two identical receipt drafts and a second partial JV payment under a different operator. Independent review also found that a role change could hide the payment dialog while leaving the buyer or parcel visible behind it.
 
 - Try concurrent identical requests and a retry after the original reservation has consumed the outstanding advance. Return only the original voucher. Keep its reference after cancellation. Require an independent key for a genuine second payment. Reject a changed amount, narration, operation or account under the same key.
 - Pin the opening account on lookup and creation. Switch staff accounts during a delayed lookup and after an interrupted payment. An account mismatch must never mean that a payment is missing. Require fresh access checks and prevent a later reply from exposing the other account's draft.
@@ -48,8 +48,42 @@ Aghora's booking receipt and advance adjustment handlers lock the booking, but a
 
 [Zoho Books bank matching](https://www.zoho.com/us/books/help/banking/matching-transactions.html) distinguishes removing a match to an existing payment from undoing categorisation that created a transaction. Its [deletion example](https://www.zoho.com/in/books/kb/banking/deleting-transaction-matched-error.html) shows that uncategorising can delete the associated entry. In Aghora a discarded voucher must retain its own cancellation and audit history.
 
-The proposed recovery acts only on a pending line whose exact linked voucher is already cancelled. Test a changed link, live draft, approval and posting, insufficient permission, another operator, a simultaneous auto-match and a lost success reply. The expected effect is one explicit, audited return to unmatched. No posting, deletion or automatic rematch is required.
+The recovery acts only on a pending line whose exact linked voucher is already cancelled. Test a changed link, live draft, approval and posting, insufficient permission, another operator, a simultaneous auto-match and a lost success reply. The expected effect is one explicit, audited return to unmatched. No posting, deletion or automatic rematch is required.
 
-## Remaining research
+## Receiving at site
 
-Continue with supplier rates, goods receipts, transfers, attendance photos, repair evidence and document audiences. The [dashboard research](../dashboards/pass-04.md) separately records ten published examples for the quality and handover view.
+[ERPNext Purchase Receipt](https://docs.frappe.io/erpnext/purchase-receipt) distinguishes received, accepted and rejected material. The delivery date records the arrival. Submitting updates stock and the outstanding order quantities. That distinction matters when a site supervisor enters the planned date instead of the date a truck arrived.
+
+In the isolated ERP, a future delivery could post stock and a journal. Refusing all the bags still advanced the record. A correction made in another tab could be overwritten when the first tab retried an upload. Checking only the date also missed a change from seven bags to six on the same day.
+
+- Test a future date on creation, editing and submission, including an old draft with only rejected goods. Reject before assigning numbers, changing the order, stocking goods or posting a journal.
+- Keep the photo, quantity, challan and notes while fixing a date on a phone. Let the creator correct an old draft separately from posting.
+- Check the reviewed revision after acquiring the delivery lock. Race two edits to the same revision and require one winner. A competing edit or a lost submission reply must lead to a read and an explicit review. Check the saved quantity and stock movement independently.
+
+## Negotiated supplier terms
+
+[ERPNext Item Price](https://docs.frappe.io/erpnext/item-price) uses supplier-specific prices and applicability dates. [NetSuite vendor selection](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N2367376.html) describes when the preferred vendor prepopulates an order. A stale preference change can therefore affect which price a buyer sees and which vendor is selected.
+
+Aghora's rate editor submits price, tax, preference, validity and availability together. Reproduce a rank change from an older tab after another user withdraws the rate and revises the price. Keep the new terms intact and let the first user compare and explicitly reapply the intended preference. Check both simultaneous saves and the order that would subsequently use this rate.
+
+## Transfers between sites
+
+[ERPNext Stock Entry](https://docs.frappe.io/erpnext/stock-entry) links the source and target warehouses to the transfer document. Its [timeout guidance](https://docs.frappe.io/erpnext/stock-entry-or-stock-reconciliation-timed-out-with-many-items) recommends checking the existing document after a delayed submission. [Microsoft Dynamics inventory posting](https://learn.microsoft.com/en-us/dynamics365/finance/general-ledger/inventory-posting) explains the paired issue and receipt.
+
+Aghora currently creates a transfer before submitting it. Losing either response can lead to a fresh document on the next click. Simulate both failures, a simultaneous click and a reload. A known document should be checked by ID. An unknown creation requires a scoped reference. After approval verify one source movement, one target movement and one balanced journal even when enough stock exists to approve a duplicate.
+
+## Field evidence
+
+[Procore daily log attachments](https://support.procore.com/procore-mobile-android/user-guide/daily-log-android/tutorials/attach-files-to-a-daily-log-android) keep a photo with the selected project, day and log entry. [Procore punch list responses](https://support.procore.com/procore-mobile-android/user-guide/punch-list-android/tutorials/respond-to-a-punch-list-item-android) attach evidence to the assignee's response while leaving final closure to the reviewer.
+
+Aghora's group camera clears the picker before the upload finishes. Test the first of two photos succeeding, the second failing and the phone reporting no response after storage. Preserve selected files for review and reuse a stable reference for each retry. Verify a change of site, day or user cannot redirect a pending photo.
+
+The repair dialog starts a fix before attaching the photos. A second attempt can encounter an existing fix and strand the original draft. Test the saved fix ID, partial photo success, uncertain submission and approval by another user. Never identify an unknown draft by matching note text alone.
+
+## Document escalation handoff
+
+[ERPNext notifications](https://docs.frappe.io/erpnext/notifications) describe reminders relative to a document date. [Dynamics 365 approval steps](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/fin-ops/organization-administration/configure-approval-step-workflow) define escalation recipients and exclusions separately from the time allowed for a response.
+
+Aghora checks current visibility on document alerts. An operator newly responsible for an overdue document can receive its ordinary reminder yet miss the escalation if it already reached the highest level. Test an unchanged open case when the audience changes. Check the current role and site, keep existing acknowledgements and prevent repeat alerts for a recipient who already received that level.
+
+The [dashboard research](../dashboards/pass-04.md) separately records ten published examples for the quality and handover view.

@@ -316,19 +316,26 @@ export const holdExtendSchema = z.object({ holdUntil: dateSchema }).strict();
 export const registerSaleSchema = z.object({ registeredOn: dateSchema, note: text(300).nullish() }).strict();
 
 /** Money received from the client: becomes a draft receipt voucher for the accountant. */
+const bookingMoneyRequest = { requestId: uuid.optional(), expectedOperatorId: uuid.optional() };
+const hasMoneyOperator = (v: { requestId?: string; expectedOperatorId?: string }) => !v.requestId || !!v.expectedOperatorId;
+const operatorRequired = { message: "Confirm the original operator", path: ["expectedOperatorId"] };
 export const bookingReceiptSchema = z
   .object({
+    ...bookingMoneyRequest,
     kind: z.enum(["token", "payment"]),
     date: dateSchema,
     cashBankAccountId: uuid,
     amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
     narration: text(300).nullish(),
   })
-  .strict();
+  .strict()
+  .refine(hasMoneyOperator, operatorRequired);
 export type BookingReceiptInput = z.infer<typeof bookingReceiptSchema>;
 
 export const demandCreateSchema = z.object({ invoiceDate: dateSchema, dueDate: dateSchema.nullish() }).strict();
-export const advanceAdjustSchema = z.object({ date: dateSchema, amountPaise: paise.refine((p) => p > 0, "Enter the amount") }).strict();
+export const advanceAdjustSchema = z.object({
+  ...bookingMoneyRequest, date: dateSchema, amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+}).strict().refine(hasMoneyOperator, operatorRequired);
 
 /** Pays an approved commission: a draft payment voucher for the accountant. */
 export const commissionPaySchema = z.object({
@@ -423,6 +430,7 @@ export const jvApprovalCreateSchema = z.object({ kind: z.enum(JV_APPROVAL_KINDS)
 
 export const tranchePaySchema = z
   .object({
+    expectedOperatorId: uuid.optional(),
     requestId: uuid.optional(),
     date: dateSchema,
     cashBankAccountId: uuid,

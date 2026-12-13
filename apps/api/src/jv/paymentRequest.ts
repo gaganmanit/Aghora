@@ -40,12 +40,21 @@ export async function findPaymentRequest(db: DbOrTx, trancheId: string, actorId:
   return { voucherId: existing.voucherId, replayed: true };
 }
 
+/** An account switch must never turn an uncertain payment into a new creator's request. */
+export function assertPaymentOperator(expected: string | undefined, actorId: string): void {
+  if (expected && expected.toLowerCase() !== actorId.toLowerCase()) {
+    throw new DomainError('JV_PAYMENT_OPERATOR_CHANGED', 409, 'The signed-in account changed. Return to the original account to check this payment.');
+  }
+}
+
 /** The caller can discover only their own request for this exact tranche. */
 export function registerPaymentRequestLookup(app: FastifyInstance) {
   const params = z.object({ id: z.string().uuid(), requestId: z.string().uuid() });
   app.get('/api/jv/tranches/:id/payment-requests/:requestId', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async req => {
     const { id, requestId } = params.parse(req.params);
     const { actor } = actorAndAudit(req);
+    const { expectedOperatorId } = z.object({ expectedOperatorId: z.string().uuid().optional() }).parse(req.query);
+    assertPaymentOperator(expectedOperatorId, actor.id);
     return app.db.transaction(async tx => {
       // Wait for a request that has already locked this tranche to finish committing.
       const [tranche] = await tx.select({ id: jvTranches.id }).from(jvTranches).where(eq(jvTranches.id, id)).for('share');

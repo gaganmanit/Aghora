@@ -142,6 +142,9 @@ it.each([
   await userEvent.clear(date); await userEvent.type(date, '2026-12-20');
   current = [{ ...current[0]!, ...change }];
   await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  // A completed read can precede the batched observer notification. Check the
+  // actual result, not the temporary disabled state during the request.
+  await within(dialog).findByText(/commission (changed or is no longer available|has already been paid)/i);
   expect(within(dialog).getByRole('button', { name: 'Create payment' })).toHaveProperty('disabled', true);
   expect(within(dialog).getByLabelText('Date')).toHaveProperty('value', '2026-12-20');
   expect(within(dialog).getByLabelText('Pay from')).toHaveProperty('value', ACCOUNTS.cash.id);
@@ -154,6 +157,7 @@ it('blocks a missing commission while keeping the dialog and local payment input
   const dialog = await openPay(); await enable(dialog);
   current = [];
   await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  await within(dialog).findByText(/commission changed or is no longer available/i);
   expect(screen.getByRole('dialog')).toBe(dialog);
   expect(within(dialog).getByRole('button', { name: 'Create payment' })).toHaveProperty('disabled', true);
   expect(within(dialog).getByLabelText('Pay from')).toHaveProperty('value', ACCOUNTS.cash.id);
@@ -186,6 +190,21 @@ it('keeps embedded payment context in sync when its provided rows change after o
   expect(within(dialog).queryByText('Booking cancelled')).toBeNull();
   expect(within(dialog).getByRole('button', { name: 'Create payment' })).toHaveProperty('disabled', true);
   expect(within(dialog).getByLabelText('Pay from')).toHaveProperty('value', ACCOUNTS.cash.id);
+});
+
+it('checks a new pending voucher even before the refreshed dialog has rendered', async () => {
+  const { client, key } = ledger();
+  const dialog = await openPay();
+  await enable(dialog);
+  const pay = within(dialog).getByRole('button', { name: 'Create payment' });
+  act(() => {
+    client.setQueryData(key, [{ ...current[0]!, voucherId: newId() }]);
+    pay.click();
+  });
+  await within(dialog).findByText(/commission changed or is no longer available/i);
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(pay).toHaveProperty('disabled', true);
+  expect(writes).toEqual([]);
 });
 
 it('checks cached invalidation synchronously before posting from an already-open dialog', async () => {

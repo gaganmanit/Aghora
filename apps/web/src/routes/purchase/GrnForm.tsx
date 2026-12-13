@@ -152,7 +152,8 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
   );
   const [tried, setTried] = useState(false);
   // A draft that was saved but failed to post: retries update it instead of making another.
-  const [draft, setDraft] = useState<{ id: string; uploaded: number } | null>(null);
+  const [draft, setDraft] = useState<{ id: string; uploaded: number; date: string; revision: string } | null>(null);
+  const [changedDraft, setChangedDraft] = useState<string | null>(null);
   const previews = usePreviews(photos);
   const [requiresCheck, setRequiresCheck] = useState(false);
   const recovery = useRef<HTMLDivElement>(null);
@@ -182,7 +183,7 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
     },
     onError: () => setRequiresCheck(true),
   });
-  const blocked = closed || requiresCheck || check.isPending || deliveryUnconfirmed || requestBlocked;
+  const blocked = !!changedDraft || closed || requiresCheck || check.isPending || deliveryUnconfirmed || requestBlocked;
   const set = (id: string, patch: Partial<LineState>) => setLines((ls) => ({ ...ls, [id]: { ...ls[id]!, ...patch } }));
 
   const errors = useMemo(() => {
@@ -322,12 +323,16 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
   const save = useMutation({
     mutationFn: async (post: boolean) => {
       const intent = body();
-      let id = draft?.id;
+      let savedDraft: GrnDetail;
       let uploaded = draft?.uploaded ?? 0;
-      if (id) {
-        try { await api<GrnDetail>(`/api/grns/${id}`, { method: 'PATCH', body: intent }); }
-        catch (error) {
-          if (postedConflict(error)) return recoverKnownDelivery(id, intent, post);
+      if (draft) {
+        try {
+          savedDraft = await api<GrnDetail>(`/api/grns/${draft.id}`, {
+            method: 'PATCH', headers: { 'if-match': JSON.stringify(draft.revision) },
+            body: { ...intent, expectedGrnDate: draft.date },
+          });
+        } catch (error) {
+          if (postedConflict(error)) return recoverKnownDelivery(draft.id, intent, post);
           throw error;
         }
       } else {
@@ -337,20 +342,24 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
         if (created.replayed || (created.status != null && created.status !== 'draft')) {
           foundRequest(request, created, current ?? po); return { saved: null, post };
         }
-        id = created.id;
+        savedDraft = created;
         setCreation({ ...request, phase: 'known', found: created });
       }
-      setDraft({ id, uploaded });
+      const { id, updatedAt: revision } = savedDraft;
+      const date = intent.grnDate;
+      setDraft({ id, uploaded, date, revision });
       for (const f of photos.slice(uploaded)) {
         if (!mounted.current) return { saved: null, post };
         await uploadAttachment('grn', id, f);
         uploaded += 1;
-        setDraft({ id, uploaded });
+        setDraft({ id, uploaded, date, revision });
       }
       if (!mounted.current) return { saved: null, post };
       if (!post) return { saved: await api<GrnDetail>(`/api/grns/${id}`), post };
       try {
-        return { saved: await api<GrnDetail>(`/api/grns/${id}/submit`, { method: 'POST', body: {} }), post };
+        return { saved: await api<GrnDetail>(`/api/grns/${id}/submit`, {
+          method: 'POST', headers: { 'if-match': JSON.stringify(revision) }, body: { expectedGrnDate: date },
+        }), post };
       } catch (error) {
         // Only submission of this known draft can be recovered by its exact ID. A failed
         // creation without a returned ID never becomes a guessed draft or readback.
@@ -360,20 +369,29 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
     },
     onError: error => {
       if (error instanceof ApiError && error.code === 'PO_NOT_OPEN') setRequiresCheck(true);
+      if (error instanceof ApiError && ['GRN_CHANGED', 'GRN_DATE_CHANGED'].includes(error.code)) {
+        const id = draft?.id ?? creation?.found?.id;
+        if (id) setChangedDraft(id);
+      }
     },
     onSuccess: async ({ saved, post }) => {
       if (saved) await complete(saved, post);
     },
     onSettled: () => { busy.current = false; },
   });
-  const fieldsFrozen = save.isPending || retryRequest.isPending || deliveryUnconfirmed ||
+  const fieldsFrozen = !!changedDraft || save.isPending || retryRequest.isPending || deliveryUnconfirmed ||
     (!!creation && creation.phase !== 'known' && !(creation.restored && creation.phase === 'missing'));
   useEffect(() => {
     onLock(!!creation || !!draft || save.isPending || deliveryUnconfirmed);
     return () => onLock(false);
   }, [creation, draft, save.isPending, deliveryUnconfirmed, onLock]);
+  const dateProblem = !grnDate ? 'Enter the date received.' : grnDate > todayIst() ? 'Enter today or an earlier date.' : undefined;
   const go = (post: boolean) => {
     setTried(true);
+    if (dateProblem) {
+      document.getElementById('delivery-date')?.focus();
+      return;
+    }
     if (busy.current || blocked || save.isPending || nothing || Object.keys(errors).length > 0) return;
     busy.current = true;
     setDeliveryRecovery(null);
@@ -416,7 +434,7 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
             }}>Retry delivery request</Button>}
             {creation.phase === 'resume' && !closed && !requiresCheck && !readError && <Button onClick={() => {
               if (!creation.found || !definitelyOpen(current ?? po)) return;
-              setDraft({ id: creation.found.id, uploaded: 0 });
+              setDraft({ id: creation.found.id, uploaded: 0, date: creation.found.grnDate, revision: creation.found.updatedAt });
               setCreation({ ...creation, phase: 'known' }); save.reset();
             }}>Continue saved delivery</Button>}
             {creation.found && <a href={`/deliveries/${creation.found.id}`} target={photos.length ? '_blank' : undefined} rel={photos.length ? 'noopener noreferrer' : undefined}
@@ -441,8 +459,8 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
       <fieldset disabled={fieldsFrozen} className="space-y-5">
       <Card title="Delivery" description={`${po.vendorName} → ${po.site?.code ?? po.projectCode} ${po.site?.name ?? po.projectName}`}>
         <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Date received">
-            <Input type="date" value={grnDate} max={todayIst()} onChange={(e) => setGrnDate(e.target.value)} />
+          <Field label="Date received" error={tried ? dateProblem : undefined}>
+            <Input id="delivery-date" type="date" value={grnDate} max={todayIst()} onChange={(e) => setGrnDate(e.target.value)} />
           </Field>
           <Field label="Challan no.">
             <Input value={challanNo} maxLength={50} placeholder="From the vendor's challan" onChange={(e) => setChallanNo(e.target.value)} />
@@ -596,7 +614,11 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
       </Card>
 
       </fieldset>
-      {!requiresCheck && !closed && !deliveryUnconfirmed && !requestBlocked && <ErrorBanner error={retryRequest.error ?? save.error} />}
+      {changedDraft && <Callout tone="warning" role="alert" title="Delivery changed in another tab"
+        action={<a href={`/deliveries/${changedDraft}`} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">Review saved delivery</a>}>
+        Your entries and photos are kept here. Open the latest delivery before continuing.
+      </Callout>}
+      {!changedDraft && !requiresCheck && !closed && !deliveryUnconfirmed && !requestBlocked && <ErrorBanner error={retryRequest.error ?? save.error} />}
       <StickyBar>
         <div className="flex items-center gap-3">
           <p className="mr-auto hidden text-sm whitespace-nowrap text-slate-500 sm:block">

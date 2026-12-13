@@ -1,6 +1,6 @@
 import type { AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
 import { salesInvoices } from './bills.js';
 import { users } from './identity.js';
@@ -407,13 +407,20 @@ export const bookingReceipts = pgTable(
       .unique()
       .references(() => vouchers.id),
     kind: text('kind', { enum: ['token', 'payment', 'advance_adjustment'] }).notNull(),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
     amountPaise: money('amount_paise'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check('booking_receipts_kind_check', sql`${t.kind} in ('token', 'payment', 'advance_adjustment')`), index('booking_receipts_booking_idx').on(t.bookingId)],
+  (t) => [
+    check('booking_receipts_kind_check', sql`${t.kind} in ('token', 'payment', 'advance_adjustment')`),
+    index('booking_receipts_booking_idx').on(t.bookingId),
+    check('booking_receipts_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+    uniqueIndex('booking_receipts_request_unique').on(t.bookingId, t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
+  ],
 );
 
 /** Channel partner commission on one booking (one row per booking). */

@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { setTokens } from '../../api';
 import { newId, PROJECT, user } from '../../test-fixtures';
 import { testQueryClient } from '../../test-utils';
+import { shiftDays, todayIst } from '../../workflow';
 import { GrnForm } from './GrnForm';
 import { PO_LISTS_KEY, poKey, type PoDetail, type PoSummary } from './types';
 
@@ -321,4 +322,78 @@ it('clears obsolete retry rejection only after a successful explicit PO eligibil
   await userEvent.click(screen.getByRole('button', { name: 'Check order again' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', false));
   expect(screen.queryByText('Order closed during retry.')).toBeNull();
+});
+
+it.each(['Save draft', 'Record delivery'])('retains the photo and accepted quantity while repairing a future date before %s', async label => {
+  const { onDone } = await open();
+  const date = screen.getByLabelText('Date received');
+  fireEvent.change(date, { target: { value: shiftDays(todayIst(), 1) } });
+  await userEvent.click(screen.getByRole('button', { name: label }));
+  await screen.findByText('Enter today or an earlier date.');
+  retained();
+  expect(creates).toHaveLength(0); expect(submits).toBe(0); expect(uploads).toBe(0);
+  fireEvent.change(date, { target: { value: todayIst() } });
+  await userEvent.click(screen.getByRole('button', { name: label }));
+  await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  expect(creates).toHaveLength(1); expect(uploads).toBe(1);
+  expect(submits).toBe(label === 'Save draft' ? 0 : 1);
+});
+
+it.each(['new date', 'new quantity'])('preserves the original review and local photos across a draft retry with a %s', async change => {
+  const revision = '2026-12-13T04:12:13.000Z';
+  let header: string | null = null;
+  server.use(
+    http.post('/api/grns', async ({ request }) => {
+      creates.push(await request.json() as Record<string, unknown>);
+      return HttpResponse.json({ ...saved(), updatedAt: revision }, { status: 201 });
+    }),
+    http.post('/api/files', () => { uploads++; return HttpResponse.json({ code: 'UPLOAD_FAILED', message: 'Interrupted photo' }, { status: 422 }); }),
+    http.patch('/api/grns/' + draftId, async ({ request }) => {
+      header = request.headers.get('if-match');
+      patches.push(await request.json() as Record<string, unknown>);
+      return HttpResponse.json({ code: change === 'new date' ? 'GRN_DATE_CHANGED' : 'GRN_CHANGED', message: 'Delivery changed.' }, { status: 409 });
+    }),
+  );
+  const { onDone } = await open();
+  const button = screen.getByRole('button', { name: 'Record delivery' });
+  await userEvent.click(button);
+  await waitFor(() => expect(uploads).toBe(1));
+  await waitFor(() => expect(button).toHaveProperty('disabled', false));
+  fireEvent.change(screen.getByLabelText('Date received'), { target: { value: shiftDays(todayIst(), -1) } });
+  await userEvent.click(button);
+  await waitFor(() => expect(patches).toHaveLength(1));
+  expect(header).toBe(JSON.stringify(revision));
+  expect(patches[0]).toMatchObject({ expectedGrnDate: todayIst(), grnDate: shiftDays(todayIst(), -1) });
+  const review = await screen.findByRole('link', { name: 'Review saved delivery' });
+  expect(review.getAttribute('href')).toBe('/deliveries/' + draftId);
+  expect(review.getAttribute('target')).toBe('_blank');
+  retained();
+  expect(button).toHaveProperty('disabled', true);
+  expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
+  expect(creates).toHaveLength(1); expect(uploads).toBe(1); expect(submits).toBe(0);
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+it('reviews a changed delivery if another tab corrects the quantity while a photo is uploading', async () => {
+  const revision = '2026-12-13T04:12:13.000Z';
+  let header: string | null = null;
+  server.use(
+    http.post('/api/grns', async ({ request }) => {
+      creates.push(await request.json() as Record<string, unknown>);
+      return HttpResponse.json({ ...saved(), updatedAt: revision }, { status: 201 });
+    }),
+    http.post('/api/grns/' + draftId + '/submit', ({ request }) => {
+      submits++;
+      header = request.headers.get('if-match');
+      return HttpResponse.json({ code: 'GRN_CHANGED', message: 'Delivery changed.' }, { status: 409 });
+    }),
+  );
+  const { onDone } = await open();
+  await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
+  await screen.findByRole('link', { name: 'Review saved delivery' });
+  expect(header).toBe(JSON.stringify(revision));
+  retained();
+  expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', true);
+  expect(creates).toHaveLength(1); expect(uploads).toBe(1); expect(submits).toBe(1);
+  expect(patches).toHaveLength(0); expect(onDone).not.toHaveBeenCalled();
 });

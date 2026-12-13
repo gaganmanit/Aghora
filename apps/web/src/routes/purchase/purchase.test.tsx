@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { makeRouter } from '../../router';
 import { shiftDays, todayIst } from '../../workflow';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -265,6 +265,79 @@ describe('Delivery detail', () => {
       lines: [{ lineNo: 1, poLineId: newId(), itemId: CEMENT.id, itemCode: CEMENT.code, description: 'Cement OPC 53', unit: 'bag', orderedQty: '100', previouslyAcceptedQty: '0', receivedQty: '90', rejectedQty: '0', rejectReason: null, acceptedQty: '90', ratePaise: 38000, valuePaise: 3420000 }],
     };
   }
+
+  it('lets only the draft author repair an old future delivery and requires separate posting', async () => {
+    const actor = user('owner');
+    const future = shiftDays(todayIst(), 2);
+    const g = { ...postedGrn(), grnDate: future, docNo: null, status: 'draft', postedAt: null, journalEntryId: null, createdBy: actor.id };
+    const writes: unknown[] = [];
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(actor)),
+      http.get('/api/grns/' + g.id, () => HttpResponse.json(g)),
+      http.patch('/api/grns/' + g.id, async ({ request }) => {
+        expect(request.headers.get('if-match')).toBe(JSON.stringify(g.updatedAt));
+        writes.push(await request.json()); g.grnDate = todayIst();
+        g.updatedAt = '2026-12-13T02:11:30.123Z';
+        return HttpResponse.json(g);
+      }),
+      http.post('/api/grns/' + g.id + '/submit', async ({ request }) => {
+        expect(request.headers.get('if-match')).toBe(JSON.stringify(g.updatedAt));
+        writes.push(await request.json()); return HttpResponse.json({ ...g, status: 'posted' });
+      }),
+    );
+    renderApp('/deliveries/' + g.id);
+    const post = await screen.findByRole('button', { name: 'Record delivery' });
+    expect(post).toHaveProperty('disabled', true);
+    const date = screen.getByLabelText('Actual date received');
+    expect(date).toHaveProperty('value', '');
+    fireEvent.change(date, { target: { value: todayIst() } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save corrected date' }));
+    await waitFor(() => expect(post).toHaveProperty('disabled', false));
+    expect(writes).toEqual([{ expectedGrnDate: future, grnDate: todayIst() }]);
+    await userEvent.click(post);
+    await waitFor(() => expect(writes[1]).toEqual({ expectedGrnDate: todayIst() }));
+  });
+
+  it.each(['changed date', 'lost reply'])('checks a %s before another delivery submission, without posting in the background', async problem => {
+    const g = { ...postedGrn(), grnDate: shiftDays(todayIst(), -1), docNo: null, status: 'draft', postedAt: null, journalEntryId: null };
+    const writes: unknown[] = [];
+    let posted = false;
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('owner'))),
+      http.get('/api/grns/' + g.id, () => HttpResponse.json(posted ? { ...g, status: 'posted' } : g)),
+      http.post('/api/grns/' + g.id + '/submit', async ({ request }) => {
+        writes.push(await request.json());
+        if (problem === 'lost reply') { posted = true; return HttpResponse.error(); }
+        if (writes.length > 1) return HttpResponse.json({ ...g, status: 'posted' });
+        g.grnDate = todayIst();
+        return HttpResponse.json({ code: 'GRN_DATE_CHANGED', message: 'Review the updated date.' }, { status: 409 });
+      }),
+    );
+    renderApp('/deliveries/' + g.id);
+    const button = () => screen.queryByRole('button', { name: 'Record delivery' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Record delivery' }));
+    const check = await screen.findByRole('button', { name: 'Check saved delivery' });
+    expect(button()).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveProperty('disabled', true);
+    await userEvent.click(check);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Check saved delivery' })).toBeNull());
+    expect(writes).toEqual([{ expectedGrnDate: shiftDays(todayIst(), -1) }]);
+    if (posted) await waitFor(() => expect(button()).toBeNull());
+    else {
+      await waitFor(() => expect(button()).toHaveProperty('disabled', false));
+      await userEvent.click(button()!);
+      await waitFor(() => expect(writes[1]).toEqual({ expectedGrnDate: todayIst() }));
+    }
+  });
+
+  it('keeps a future delivery read-only for another operator until its creator corrects the date', async () => {
+    const g = { ...postedGrn(), grnDate: shiftDays(todayIst(), 1), docNo: null, status: 'draft' };
+    server.use(http.get('/api/me', () => HttpResponse.json(user('owner'))), http.get('/api/grns/' + g.id, () => HttpResponse.json(g)));
+    renderApp('/deliveries/' + g.id);
+    expect(await screen.findByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', true);
+    expect(screen.queryByLabelText('Actual date received')).toBeNull();
+    expect(await screen.findByText(/draft creator/i)).toBeTruthy();
+  });
 
   it('lets the owner cancel a posted delivery with a reason', async () => {
     const g = postedGrn();

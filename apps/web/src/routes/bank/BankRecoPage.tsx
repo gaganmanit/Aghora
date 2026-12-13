@@ -1,9 +1,9 @@
 import { can } from '@aghora/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowDownLeft, ArrowUpRight, EyeOff, FileSpreadsheet, Landmark, Link2, Printer, ReceiptText, Scale, Undo2, Upload, WandSparkles } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { api } from '../../api';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { api, ApiError, type SessionUser } from '../../api';
 import { useMe } from '../../auth';
 import { useSearchParam } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -33,6 +33,8 @@ import {
 import { accountLabel, projectLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { ImportDialog } from './ImportDialog';
+import { bankExpected, bankReadObserver, cancelledLink, lineKey, readBankLine, readBankLines, useBankFocusGuard, useBankLineCheck, type BankPin } from './bankSafety';
+import { ReleaseVoucherDialog } from './ReleaseVoucherDialog';
 import { BANK_KEY, LINE_STATUS, type BankAccount, type BookLine, type Brs, type LineStatus, type Statement, type StatementLine } from './types';
 
 type Tab = 'lines' | 'brs' | 'imports';
@@ -52,15 +54,17 @@ function useInvalidate() {
 }
 
 /** Pick the book entry for a statement line: same amount and direction, not yet matched. */
-function MatchDialog({ line, accountId, onClose }: { line: StatementLine; accountId: string; onClose: () => void }) {
+function MatchDialog({ pin, onClose }: { pin: BankPin; onClose: () => void }) {
+  const { line, accountId } = pin, safety = useBankLineCheck(pin), submitting = useRef(false);
   const invalidate = useInvalidate();
   const [all, setAll] = useState(false);
   const books = useQuery({
     queryKey: [...BANK_KEY, 'book-lines', accountId, all ? null : line.amountPaise],
-    queryFn: () => api<BookLine[]>(`/api/bank/book-lines?accountId=${accountId}&unmatched=1${all ? '' : `&amountPaise=${line.amountPaise}`}`),
+    queryFn: () => api<BookLine[]>(`/api/bank/book-lines?accountId=${accountId}&unmatched=1${all ? '' : `&amountPaise=${line.amountPaise}`}`), retry: false, refetchOnWindowFocus: 'always',
   });
   const run = useMutation({
-    mutationFn: (journalLineId: string) => api(`/api/bank/lines/${line.id}/match`, { method: 'POST', body: { journalLineId } }),
+    mutationFn: async (journalLineId: string) => { await safety.check(); return api(`/api/bank/lines/${line.id}/match`, { method: 'POST', body: { journalLineId, expected: bankExpected(pin) } }); },
+    onError: () => safety.pause(), onSettled: () => { submitting.current = false; },
     onSuccess: async () => {
       await invalidate();
       toast.success('Matched');
@@ -68,7 +72,7 @@ function MatchDialog({ line, accountId, onClose }: { line: StatementLine; accoun
     },
   });
   const days = (d: string) => Math.round(Math.abs(Date.parse(d) - Date.parse(line.date)) / 86_400_000);
-  const rows = [...(books.data ?? [])].sort((a, b) => days(a.date) - days(b.date));
+  const rows = [...(books.error || safety.blocked ? [] : books.data ?? [])].sort((a, b) => days(a.date) - days(b.date));
   return (
     <Dialog
       title="Match with a book entry"
@@ -76,7 +80,7 @@ function MatchDialog({ line, accountId, onClose }: { line: StatementLine; accoun
       size="lg"
       description={
         <>
-          {formatDate(line.date)} · {line.description} · {signed(line.amountPaise)}
+          {safety.line ? <>{formatDate(safety.line.date)} · {safety.line.description} · {signed(safety.line.amountPaise)}</> : 'Check the current statement line before continuing.'}
         </>
       }
       onClose={onClose}
@@ -109,7 +113,7 @@ function MatchDialog({ line, accountId, onClose }: { line: StatementLine; accoun
                     </p>
                   </div>
                   {signed(b.amountPaise)}
-                  <Button size="sm" variant={b.amountPaise === line.amountPaise ? 'primary' : 'secondary'} disabled={b.amountPaise !== line.amountPaise} loading={run.isPending && run.variables === b.journalLineId} onClick={() => run.mutate(b.journalLineId)}>
+                  <Button size="sm" variant={b.amountPaise === line.amountPaise ? 'primary' : 'secondary'} disabled={safety.blocked || !!books.error || books.isFetching || run.isPending || b.amountPaise !== line.amountPaise} loading={run.isPending && run.variables === b.journalLineId} onClick={() => { if (!submitting.current && !safety.blocked) { submitting.current = true; run.mutate(b.journalLineId); } }}>
                     Match
                   </Button>
                 </li>
@@ -117,14 +121,16 @@ function MatchDialog({ line, accountId, onClose }: { line: StatementLine; accoun
             </ul>
           )}
         </div>
-        <ErrorBanner error={run.error} />
+        <ErrorBanner error={run.error ?? safety.query.error ?? books.error} />
+        <Button variant="secondary" loading={safety.query.isFetching} disabled={run.isPending} onClick={() => void safety.check().catch(() => {})}>Check statement line</Button>
       </div>
     </Dialog>
   );
 }
 
 /** A draft payment or receipt for a bank-only line (charges, interest, direct credit), through maker-checker. */
-function VoucherDialog({ line, onClose }: { line: StatementLine; onClose: () => void }) {
+function VoucherDialog({ pin, onClose }: { pin: BankPin; onClose: () => void }) {
+  const { line } = pin, safety = useBankLineCheck(pin), submitting = useRef(false);
   const invalidate = useInvalidate();
   const navigate = useNavigate();
   const accounts = (useAccounts().data ?? []).filter((a) => !a.isGroup && !a.isCashBank && a.active);
@@ -138,7 +144,8 @@ function VoucherDialog({ line, onClose }: { line: StatementLine; onClose: () => 
   const account = accounts.find((a) => a.id === accountId);
   const partyType = account?.controlPartyType?.split(',') ?? [];
   const run = useMutation({
-    mutationFn: () => api<{ voucherId: string }>(`/api/bank/lines/${line.id}/voucher`, { method: 'POST', body: { accountId, partyId: partyId || null, projectId: projectId || null, narration } }),
+    mutationFn: async () => { await safety.check(); return api<{ voucherId: string }>(`/api/bank/lines/${line.id}/voucher`, { method: 'POST', body: { accountId, partyId: partyId || null, projectId: projectId || null, narration, expected: bankExpected(pin) } }); },
+    onError: () => safety.pause(), onSettled: () => { submitting.current = false; },
     onSuccess: async (r) => {
       await invalidate();
       toast.success(`Draft ${line.amountPaise < 0 ? 'payment' : 'receipt'} voucher created`, 'Attach the bank advice and submit it for approval.');
@@ -153,7 +160,7 @@ function VoucherDialog({ line, onClose }: { line: StatementLine; onClose: () => 
       size="md"
       description={
         <>
-          For {formatDate(line.date)} · {line.description} · {signed(line.amountPaise)}. It is saved as a draft and goes through approval; once approved, auto-match pairs it with this line.
+          {safety.line ? <>For {formatDate(safety.line.date)} · {safety.line.description} · {signed(safety.line.amountPaise)}. </> : 'Check the current statement line before continuing. '}It is saved as a draft and goes through approval; once approved, auto-match pairs it with this line.
         </>
       }
       onClose={onClose}
@@ -162,7 +169,7 @@ function VoucherDialog({ line, onClose }: { line: StatementLine; onClose: () => 
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!accountId || !narration.trim() || (partyType.length > 0 && !partyId) || (!!account?.requiresProject && !projectId)} loading={run.isPending} onClick={() => run.mutate()}>
+          <Button disabled={safety.blocked || !accountId || !narration.trim() || (partyType.length > 0 && !partyId) || (!!account?.requiresProject && !projectId)} loading={run.isPending} onClick={() => { if (!submitting.current && !safety.blocked) { submitting.current = true; run.mutate(); } }}>
             Create draft voucher
           </Button>
         </>
@@ -206,17 +213,20 @@ function VoucherDialog({ line, onClose }: { line: StatementLine; onClose: () => 
         <Field label="Narration" required>
           <Textarea rows={2} value={narration} onChange={(e) => setNarration(e.target.value)} />
         </Field>
-        <ErrorBanner error={run.error} />
+        <ErrorBanner error={run.error ?? safety.query.error} />
+        <Button variant="secondary" loading={safety.query.isFetching} disabled={run.isPending} onClick={() => void safety.check().catch(() => {})}>Check statement line</Button>
       </div>
     </Dialog>
   );
 }
 
-function IgnoreDialog({ line, onClose }: { line: StatementLine; onClose: () => void }) {
+function IgnoreDialog({ pin, onClose }: { pin: BankPin; onClose: () => void }) {
+  const { line } = pin, safety = useBankLineCheck(pin), submitting = useRef(false);
   const invalidate = useInvalidate();
   const [reason, setReason] = useState('');
   const run = useMutation({
-    mutationFn: () => api(`/api/bank/lines/${line.id}/ignore`, { method: 'POST', body: { reason } }),
+    mutationFn: async () => { await safety.check(); return api(`/api/bank/lines/${line.id}/ignore`, { method: 'POST', body: { reason, expected: bankExpected(pin) } }); },
+    onError: () => safety.pause(), onSettled: () => { submitting.current = false; },
     onSuccess: async () => {
       await invalidate();
       toast.success('Line set aside');
@@ -234,7 +244,7 @@ function IgnoreDialog({ line, onClose }: { line: StatementLine; onClose: () => v
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!reason.trim()} loading={run.isPending} onClick={() => run.mutate()}>
+          <Button disabled={safety.blocked || !reason.trim()} loading={run.isPending} onClick={() => { if (!submitting.current && !safety.blocked) { submitting.current = true; run.mutate(); } }}>
             Set aside
           </Button>
         </>
@@ -244,47 +254,56 @@ function IgnoreDialog({ line, onClose }: { line: StatementLine; onClose: () => v
         <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
       <div className="mt-3">
-        <ErrorBanner error={run.error} />
+        <ErrorBanner error={run.error ?? safety.query.error} />
+        <Button variant="secondary" loading={safety.query.isFetching} disabled={run.isPending} onClick={() => void safety.check().catch(() => {})}>Check statement line</Button>
       </div>
     </Dialog>
   );
 }
 
 function LinesTab({ accountId, canEdit }: { accountId: string; canEdit: boolean }) {
+  const qc = useQueryClient();
   const invalidate = useInvalidate();
+  const actor = useMe().data;
+  const epoch = useRef(0);
+  const mounted = useRef(true); useEffect(() => { mounted.current = true; return () => { mounted.current = false; epoch.current++; }; }, []);
   const [filter, setFilter] = useState<Filter>('open');
-  const [dialog, setDialog] = useState<{ kind: 'match' | 'voucher' | 'ignore'; line: StatementLine } | null>(null);
-  const lines = useQuery({ queryKey: [...BANK_KEY, 'lines', accountId], queryFn: () => api<StatementLine[]>(`/api/bank/lines?accountId=${accountId}`) });
+  const [dialog, setDialog] = useState<{ kind: 'match' | 'voucher' | 'ignore' | 'release'; pin: BankPin } | null>(null);
+  const lines = useQuery({ queryKey: lineKey(accountId, actor?.id), queryFn: () => readBankLines(accountId, actor?.id, false, bankReadObserver(qc, actor?.id, epoch)), enabled: !!actor, retry: false, refetchOnWindowFocus: false });
+  const focusChecking = useBankFocusGuard(lineKey(accountId, actor?.id), lines.refetch, epoch);
+  const pin = (line: StatementLine): BankPin => ({ operatorId: actor!.id, accountId, line: { ...line } });
   const unmatch = useMutation({
-    mutationFn: (id: string) => api(`/api/bank/lines/${id}/unmatch`, { method: 'POST' }),
+    mutationFn: async (opening: BankPin) => { const observed = bankReadObserver(qc, opening.operatorId, epoch); await readBankLine(opening, false, observed); observed.assertCurrent(); if (!mounted.current) throw new ApiError(409, 'BANK_CONTEXT_CHANGED', 'The selected bank account changed.'); return api(`/api/bank/lines/${opening.line.id}/unmatch`, { method: 'POST', body: { expected: bankExpected(opening) } }); },
+    onError: () => { void invalidate(); },
     onSuccess: async () => {
       await invalidate();
       toast.success('Unmatched');
     },
   });
-  const all = lines.data ?? [];
+  const all = !actor || !can(actor.role, 'reports.view') || lines.error ? [] : lines.data ?? [];
   const pick = (f: Filter) => (l: StatementLine) => (f === 'all' ? true : f === 'open' ? l.status === 'unmatched' || l.status === 'voucher_pending' : l.status === f);
   const rows = all.filter(pick(filter));
-  const count = (f: Filter) => all.filter(pick(f)).length;
+  const count = (f: Filter) => lines.error || !actor || !can(actor.role, 'reports.view') ? undefined : all.filter(pick(f)).length;
 
   const actions = (l: StatementLine) => {
-    if (!canEdit) return null;
+    if (!canEdit || !actor || focusChecking || lines.isFetching || lines.error) return null;
+    if (cancelledLink(l)) return <div className="flex justify-end"><Button size="sm" variant="secondary" icon={Undo2} onClick={() => setDialog({ kind: 'release', pin: pin(l) })}>Release cancelled voucher</Button></div>;
     if (l.status === 'unmatched')
       return (
         <div className="flex justify-end gap-1.5">
-          <Button size="sm" variant="secondary" icon={Link2} onClick={() => setDialog({ kind: 'match', line: l })}>
+          <Button size="sm" variant="secondary" icon={Link2} onClick={() => setDialog({ kind: 'match', pin: pin(l) })}>
             Match
           </Button>
-          <Button size="sm" variant="ghost" icon={ReceiptText} onClick={() => setDialog({ kind: 'voucher', line: l })}>
+          <Button size="sm" variant="ghost" icon={ReceiptText} onClick={() => setDialog({ kind: 'voucher', pin: pin(l) })}>
             Voucher
           </Button>
-          <Button size="sm" variant="ghost" icon={EyeOff} aria-label="Set aside" onClick={() => setDialog({ kind: 'ignore', line: l })} />
+          <Button size="sm" variant="ghost" icon={EyeOff} aria-label="Set aside" onClick={() => setDialog({ kind: 'ignore', pin: pin(l) })} />
         </div>
       );
     if (l.status === 'matched' || l.status === 'ignored')
       return (
         <div className="flex justify-end">
-          <Button size="sm" variant="ghost" icon={Undo2} loading={unmatch.isPending && unmatch.variables === l.id} onClick={() => unmatch.mutate(l.id)}>
+          <Button size="sm" variant="ghost" icon={Undo2} loading={unmatch.isPending && unmatch.variables?.line.id === l.id} onClick={() => unmatch.mutate(pin(l))}>
             {l.status === 'ignored' ? 'Bring back' : 'Unmatch'}
           </Button>
         </div>
@@ -345,6 +364,7 @@ function LinesTab({ accountId, canEdit }: { accountId: string; canEdit: boolean 
   return (
     <>
       <ErrorBanner error={lines.error ?? unmatch.error} />
+      {lines.error && <Button variant="secondary" loading={lines.isFetching} onClick={() => void lines.refetch()}>Check statement lines</Button>}
       <DataTable
         label="Statement lines"
         columns={columns}
@@ -361,12 +381,12 @@ function LinesTab({ accountId, canEdit }: { accountId: string; canEdit: boolean 
               { id: 'open', label: 'To reconcile', count: count('open') },
               { id: 'matched', label: 'Matched', count: count('matched') },
               { id: 'ignored', label: 'Set aside', count: count('ignored') },
-              { id: 'all', label: 'All', count: all.length },
+              { id: 'all', label: 'All', count: count('all') },
             ]}
           />
         }
         empty={
-          all.length === 0
+          lines.error ? { icon: FileSpreadsheet, title: 'Statement lines unavailable', description: 'Check the statement lines before continuing.' } : all.length === 0
             ? { icon: FileSpreadsheet, title: 'No statement imported yet', description: 'Import the bank statement CSV to start reconciling.' }
             : { icon: Scale, title: filter === 'open' ? 'Everything is reconciled' : 'No lines here', description: filter === 'open' ? 'Every statement line is matched with an entry in the books.' : undefined }
         }
@@ -392,9 +412,10 @@ function LinesTab({ accountId, canEdit }: { accountId: string; canEdit: boolean 
           </div>
         )}
       />
-      {dialog?.kind === 'match' && <MatchDialog line={dialog.line} accountId={accountId} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'voucher' && <VoucherDialog line={dialog.line} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'ignore' && <IgnoreDialog line={dialog.line} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'match' && <MatchDialog pin={dialog.pin} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'voucher' && <VoucherDialog pin={dialog.pin} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'ignore' && <IgnoreDialog pin={dialog.pin} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'release' && <ReleaseVoucherDialog pin={dialog.pin} onClose={() => setDialog(null)} />}
     </>
   );
 }
@@ -427,15 +448,16 @@ function BrsSection<T extends { amountPaise: number }>({ sign, title, total, ite
 
 function BrsTab({ accountId }: { accountId: string }) {
   const [asOf, setAsOf] = useState(todayIst());
-  const brs = useQuery({ queryKey: [...BANK_KEY, 'brs', accountId, asOf], queryFn: () => api<Brs>(`/api/bank/reconciliation?accountId=${accountId}&asOf=${asOf}`) });
-  const b = brs.data;
+  const brs = useQuery({ queryKey: [...BANK_KEY, 'brs', accountId, asOf], retry: false, refetchOnWindowFocus: 'always', queryFn: () => api<Brs>(`/api/bank/reconciliation?accountId=${accountId}&asOf=${asOf}`) });
+  const me = useMe().data;
+  const b = brs.error || !me || !can(me.role, 'reports.view') ? undefined : brs.data;
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
         <Field label="As on" className="w-48">
           <Input type="date" value={asOf} onChange={(e) => e.target.value && setAsOf(e.target.value)} />
         </Field>
-        <Button variant="secondary" icon={Printer} onClick={() => window.print()}>
+        <Button variant="secondary" icon={Printer} disabled={!b || brs.isFetching || !!brs.error} onClick={() => window.print()}>
           Print
         </Button>
       </div>
@@ -494,23 +516,26 @@ function ImportsTab({ accountId }: { accountId: string }) {
 
 /** Bank reconciliation: statement import, matching with the books, and the reconciliation statement. */
 export function BankRecoPage() {
+  const qc = useQueryClient();
   const me = useMe().data;
   const navigate = useNavigate();
   const invalidate = useInvalidate();
-  const accounts = useQuery({ queryKey: [...BANK_KEY, 'accounts'], queryFn: () => api<BankAccount[]>('/api/bank/accounts') });
+  const accounts = useQuery({ queryKey: [...BANK_KEY, 'accounts', me?.id], queryFn: () => api<BankAccount[]>('/api/bank/accounts'), enabled: !!me, retry: false, refetchOnWindowFocus: 'always' });
   const fromUrl = useSearchParam('accountId');
   const list = accounts.data ?? [];
   const account = list.find((a) => a.id === fromUrl) ?? list[0];
+  const activeScope = useRef({ accountId: account?.id, operatorId: me?.id }); activeScope.current = { accountId: account?.id, operatorId: me?.id };
+  const bulkEpoch = useRef(0); useEffect(() => focusManager.subscribe(focused => { if (focused) bulkEpoch.current++; }), []);
   const [tab, setTab] = useState<Tab>('lines');
   const [importing, setImporting] = useState(false);
-  const canEdit = !!me && can(me.role, 'bank.reconcile');
+  const canEdit = !!me && can(me.role, 'bank.reconcile') && !accounts.error;
   const brs = useQuery({
     queryKey: [...BANK_KEY, 'brs', account?.id, todayIst()],
-    enabled: !!account,
+    enabled: !!account, retry: false, refetchOnWindowFocus: 'always',
     queryFn: () => api<Brs>(`/api/bank/reconciliation?accountId=${account!.id}&asOf=${todayIst()}`),
   });
   const auto = useMutation({
-    mutationFn: () => api<{ matched: number; ambiguous: number; remaining: number }>('/api/bank/auto-match', { method: 'POST', body: { accountId: account!.id, dateWindowDays: 7 } }),
+    mutationFn: async (opening: { accountId: string; operatorId: string }) => { const observed = bankReadObserver(qc, opening.operatorId, bulkEpoch); await readBankLines(opening.accountId, opening.operatorId, true, observed); observed.assertCurrent(); if (activeScope.current.accountId !== opening.accountId || activeScope.current.operatorId !== opening.operatorId) throw new ApiError(409, 'BANK_CONTEXT_CHANGED', 'The selected bank account changed. Check it before continuing.'); return api<{ matched: number; ambiguous: number; remaining: number }>('/api/bank/auto-match', { method: 'POST', body: { accountId: opening.accountId, dateWindowDays: 7, expectedOperatorId: opening.operatorId } }); },
     onSuccess: async (r) => {
       await invalidate();
       toast.success(`${r.matched} line${r.matched === 1 ? '' : 's'} matched`, `${r.remaining} still to reconcile${r.ambiguous > 0 ? `; ${r.ambiguous} had more than one possible entry` : ''}.`);
@@ -535,7 +560,9 @@ export function BankRecoPage() {
       </div>
     );
 
-  const diff = brs.data?.differencePaise ?? null;
+  const summaryAccount = me && can(me.role, 'reports.view') && !accounts.error ? account : undefined;
+  const summaryBrs = summaryAccount && !brs.error ? brs.data : undefined;
+  const diff = summaryBrs?.differencePaise ?? null;
   return (
     <div>
       <PageHeader
@@ -544,7 +571,7 @@ export function BankRecoPage() {
         actions={
           <>
             <Select aria-label="Bank account" value={account?.id ?? ''} wrapperClassName="w-60" onChange={(e) => void navigate({ to: '/bank-reco', search: { accountId: e.target.value } as never, replace: true })}>
-              {list.map((a) => (
+              {(me && can(me.role, 'reports.view') && !accounts.error ? list : []).map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.code} {a.name}
                 </option>
@@ -552,7 +579,7 @@ export function BankRecoPage() {
             </Select>
             {canEdit && account && (
               <>
-                <Button variant="secondary" icon={WandSparkles} loading={auto.isPending} onClick={() => auto.mutate()}>
+                <Button variant="secondary" icon={WandSparkles} loading={auto.isPending} onClick={() => auto.mutate({ accountId: account.id, operatorId: me!.id })}>
                   Auto-match
                 </Button>
                 <Button icon={Upload} onClick={() => setImporting(true)}>
@@ -564,13 +591,13 @@ export function BankRecoPage() {
         }
       />
       <div className="space-y-5">
-        <ErrorBanner error={accounts.error ?? auto.error} />
+        <ErrorBanner error={accounts.error ?? auto.error ?? brs.error} />
         <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
-          <StatCard label="Balance as per books" value={formatRupees(account?.bookBalancePaise ?? 0)} sub={account ? `${account.code} ${account.name}` : undefined} icon={Landmark} tone="blue" loading={accounts.isPending} />
+          <StatCard label="Balance as per books" value={summaryAccount ? formatRupees(summaryAccount.bookBalancePaise) : '—'} sub={summaryAccount ? `${summaryAccount.code} ${summaryAccount.name}` : undefined} icon={Landmark} tone="blue" loading={accounts.isPending} />
           <StatCard
             label="Balance as per bank"
-            value={brs.data?.statementBalancePaise === null || !brs.data ? '—' : formatRupees(brs.data.statementBalancePaise)}
-            sub={brs.data?.statementBalanceDate ? `Statement of ${formatDate(brs.data.statementBalanceDate)}` : 'Import a statement'}
+            value={summaryBrs?.statementBalancePaise === null || !summaryBrs ? '—' : formatRupees(summaryBrs.statementBalancePaise)}
+            sub={summaryBrs?.statementBalanceDate ? `Statement of ${formatDate(summaryBrs.statementBalanceDate)}` : 'Import a statement'}
             icon={FileSpreadsheet}
             tone="slate"
             loading={brs.isPending && !!account}
@@ -585,14 +612,14 @@ export function BankRecoPage() {
           />
           <StatCard
             label="Lines to reconcile"
-            value={account?.unreconciledLines ?? 0}
-            sub={account?.lastStatementDate ? `Statement up to ${formatDate(account.lastStatementDate)}` : 'No statement yet'}
-            icon={account && account.unreconciledLines > 0 ? ArrowUpRight : ArrowDownLeft}
-            tone={account && account.unreconciledLines > 0 ? 'amber' : 'green'}
+            value={summaryAccount?.unreconciledLines ?? '—'}
+            sub={summaryAccount?.lastStatementDate ? `Statement up to ${formatDate(summaryAccount.lastStatementDate)}` : 'No statement yet'}
+            icon={summaryAccount && summaryAccount.unreconciledLines > 0 ? ArrowUpRight : ArrowDownLeft}
+            tone={summaryAccount && summaryAccount.unreconciledLines > 0 ? 'amber' : 'green'}
             loading={accounts.isPending}
           />
         </div>
-        {account && account.unreconciledLines > 0 && account.statementLines > 0 && (
+        {summaryAccount && summaryAccount.unreconciledLines > 0 && summaryAccount.statementLines > 0 && (
           <Callout tone="info">Auto-match pairs lines with entries of the same amount within 7 days, preferring the one whose cheque or UTR number appears in the narration. Anything uncertain is left for you.</Callout>
         )}
         <Tabs
@@ -601,7 +628,7 @@ export function BankRecoPage() {
           onChange={setTab}
           className="mb-0"
           tabs={[
-            { id: 'lines', label: 'Statement lines', count: account?.unreconciledLines },
+            { id: 'lines', label: 'Statement lines', count: summaryAccount?.unreconciledLines },
             { id: 'brs', label: 'Reconciliation statement' },
             { id: 'imports', label: 'Imports' },
           ]}

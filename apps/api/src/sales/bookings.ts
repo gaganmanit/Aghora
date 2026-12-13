@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
+import { assertMoneyOperator, moneyRequest, readMoneyRequest } from './bookingMoneyRequest.js';
 import { MAX_FILE_BYTES } from '../files/routes.js';
 import { readSignedCopy, registerSignedDownload, retainSignedCopy, signedAgreementDetails, signedCopyRequired } from './signedAgreement.js';
 import { and, asc, desc, eq, getTableColumns, inArray, ne, sql, type SQL } from 'drizzle-orm';
@@ -510,13 +511,27 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     return getBooking(app.db, id);
   });
 
+  app.get('/api/bookings/:id/money-requests/:requestId', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async req => {
+    const { id, requestId } = z.object({ id: z.string().uuid(), requestId: z.string().uuid() }).parse(req.params);
+    const { expectedOperatorId } = z.object({ expectedOperatorId: z.string().uuid() }).parse(req.query);
+    assertMoneyOperator(req.user.id, expectedOperatorId);
+    return app.db.transaction(async tx => {
+      await lockBooking(tx, id);
+      const saved = await readMoneyRequest(tx, id, req.user.id, requestId);
+      return saved ? { voucherId: saved.voucherId, status: saved.status, kind: saved.kind } : { voucherId: null };
+    });
+  });
+
   /** Token (to client advances, 2160) or stage payment (to the client's debtor ledger, 1130): a draft receipt voucher. */
   app.post('/api/bookings/:id/receipts', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
     const body = bookingReceiptSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
+    assertMoneyOperator(actor.id, body.expectedOperatorId);
     const out = await app.db.transaction(async (tx) => {
       const b = await lockBooking(tx, id);
+      const { fields, previous } = await moneyRequest(tx, id, actor.id, body);
+      if (previous) return previous;
       if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
       await assertCashBank(tx, body.cashBankAccountId);
       const [client] = await tx.select({ name: parties.name }).from(parties).where(eq(parties.id, b.clientPartyId));
@@ -536,10 +551,10 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         actor,
         audit,
       );
-      await tx.insert(bookingReceipts).values({ bookingId: id, voucherId: v.id, kind: body.kind, amountPaise: body.amountPaise, createdBy: actor.id });
+      await tx.insert(bookingReceipts).values({ ...fields, bookingId: id, voucherId: v.id, kind: body.kind, amountPaise: body.amountPaise, createdBy: actor.id });
       return { voucherId: v.id };
     });
-    return reply.status(201).send(out);
+    return reply.status('replayed' in out ? 200 : 201).send(out);
   });
 
   /** Moves held advance (2160) against the client's demands (1130): a draft journal voucher. */
@@ -547,8 +562,12 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const body = advanceAdjustSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
+    assertMoneyOperator(actor.id, body.expectedOperatorId);
     const out = await app.db.transaction(async (tx) => {
       const b = await lockBooking(tx, id);
+      const { fields, previous } = await moneyRequest(tx, id, actor.id, { ...body, kind: 'advance_adjustment' });
+      if (previous) return previous;
+      if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
       const detail = await getBooking(tx, id);
       const inFlight = detail.receipts.filter((r) => r.kind === 'advance_adjustment' && ['draft', 'submitted', 'verified'].includes(r.voucherStatus)).reduce((s, r) => s + r.amountPaise, 0);
       const free = detail.money.advanceHeldPaise - inFlight;
@@ -570,10 +589,10 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         actor,
         audit,
       );
-      await tx.insert(bookingReceipts).values({ bookingId: id, voucherId: v.id, kind: 'advance_adjustment', amountPaise: body.amountPaise, createdBy: actor.id });
+      await tx.insert(bookingReceipts).values({ ...fields, bookingId: id, voucherId: v.id, kind: 'advance_adjustment', amountPaise: body.amountPaise, createdBy: actor.id });
       return { voucherId: v.id };
     });
-    return reply.status(201).send(out);
+    return reply.status('replayed' in out ? 200 : 201).send(out);
   });
 
   /** Demand for a stage: a draft GST sales invoice (the existing invoice workflow posts it). */

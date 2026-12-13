@@ -26,6 +26,7 @@ import {
   manualMatch,
   previewStatement,
   reconciliationStatement,
+  releaseCancelledVoucher,
   statementLines,
   unmatch,
   voucherFromLine,
@@ -43,6 +44,10 @@ const bookQuery = z.object({
 });
 const recoQuery = z.object({ accountId: uuid, asOf: dateSchema.optional() });
 const idParams = z.object({ id: uuid });
+const expectedLine = z.object({
+  operatorId: uuid, accountId: uuid, status: z.enum(BANK_LINE_STATUSES),
+  voucherId: uuid.nullable(), journalLineId: uuid.nullable(),
+}).strict();
 
 function ctx(req: FastifyRequest) {
   const { ip, device } = auditContext(req);
@@ -101,34 +106,42 @@ export async function bankRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/bank/auto-match', { preHandler: writers }, async (req) => {
-    const body = bankAutoMatchSchema.parse(req.body);
+    const body = bankAutoMatchSchema.extend({ expectedOperatorId: uuid.optional() }).parse(req.body);
     const { actor, audit } = ctx(req);
-    return app.db.transaction((tx) => autoMatch(tx, body.accountId, body.dateWindowDays, actor, audit));
+    return app.db.transaction((tx) => autoMatch(tx, body.accountId, body.dateWindowDays, actor, audit, body.expectedOperatorId));
   });
 
   app.post('/api/bank/lines/:id/match', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const { journalLineId } = bankManualMatchSchema.parse(req.body);
+    const { journalLineId, expected } = bankManualMatchSchema.extend({ expected: expectedLine.optional() }).parse(req.body);
     const { actor, audit } = ctx(req);
-    return app.db.transaction((tx) => manualMatch(tx, id, journalLineId, actor, audit));
+    return app.db.transaction((tx) => manualMatch(tx, id, journalLineId, actor, audit, expected));
+  });
+
+  app.post('/api/bank/lines/:id/release-voucher', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = z.object({ voucherId: uuid, expectedOperatorId: uuid }).strict().parse(req.body);
+    const { actor, audit } = ctx(req);
+    return app.db.transaction(tx => releaseCancelledVoucher(tx, id, body, actor, audit));
   });
 
   app.post('/api/bank/lines/:id/unmatch', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
+    const { expected } = z.object({ expected: expectedLine.optional() }).strict().parse(req.body ?? {});
     const { actor, audit } = ctx(req);
-    return app.db.transaction((tx) => unmatch(tx, id, actor, audit));
+    return app.db.transaction((tx) => unmatch(tx, id, actor, audit, expected));
   });
 
   app.post('/api/bank/lines/:id/ignore', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const { reason } = bankIgnoreSchema.parse(req.body);
+    const { reason, expected } = bankIgnoreSchema.extend({ expected: expectedLine.optional() }).parse(req.body);
     const { actor, audit } = ctx(req);
-    return app.db.transaction((tx) => ignoreLine(tx, id, reason, actor, audit));
+    return app.db.transaction((tx) => ignoreLine(tx, id, reason, actor, audit, expected));
   });
 
   app.post('/api/bank/lines/:id/voucher', { preHandler: [app.authenticate, requirePermission('bank.reconcile'), requirePermission('vouchers.create')] }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
-    const body = bankVoucherFromLineSchema.parse(req.body);
+    const body = bankVoucherFromLineSchema.extend({ expected: expectedLine.optional() }).parse(req.body);
     const { actor, audit } = ctx(req);
     return reply.status(201).send(await app.db.transaction((tx) => voucherFromLine(tx, id, body, actor, audit)));
   });

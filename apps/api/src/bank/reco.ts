@@ -1,18 +1,30 @@
 import { createHash } from 'node:crypto';
 import { aliasedTable, and, asc, desc, eq, gte, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
-import { detectPreset, BANK_PRESETS, mapStatement, parseCsv, voucherCreateSchema, type ColumnMapping } from '@aghora/shared';
+import { detectPreset, BANK_PRESETS, mapStatement, parseCsv, voucherCreateSchema, type BankLineStatus, type ColumnMapping } from '@aghora/shared';
 import type { Actor } from '../accounting/posting.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { bankStatementLines, bankStatements } from '../db/schema/bank.js';
 import { vouchers } from '../db/schema/vouchers.js';
+import { auditLog } from '../db/schema/documents.js';
 import { DomainError } from '../errors.js';
 import { createVoucher } from '../vouchers/service.js';
 import { registerEscalationSource } from '../alerts/escalations.js';
 import { dateText, rupeesText } from '../alerts/text.js';
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
+export interface BankLineExpected {
+  operatorId: string;
+  accountId: string;
+  status: BankLineStatus;
+  voucherId: string | null;
+  journalLineId: string | null;
+}
+const normalizedId = (id: string | null) => id?.toLowerCase() ?? null;
+function assertBankOperator(actor: Actor, expectedId?: string) {
+  if (expectedId && expectedId.toLowerCase() !== actor.id) throw new DomainError('BANK_OPERATOR_CHANGED', 409, 'The signed-in account changed. Reopen the statement with the original account.');
+}
 const BANK_GROUP_CODE = '1120';
 
 const lineNotFound = () => new DomainError('BANK_LINE_NOT_FOUND', 404, 'Statement line not found');
@@ -149,9 +161,10 @@ const notReversedPair = (je: typeof journalEntries) =>
   and(isNull(je.reversalOf), sql`not exists (select 1 from journal_entries r where r.reversal_of = ${je.id})`);
 
 /** Book lines (journal lines on the bank ledger) with their entry and whether they are reconciled. */
-export async function bookLines(db: DbOrTx, f: { accountId: string; from?: string; to?: string; unmatchedOnly?: boolean; amountPaise?: number }) {
+export async function bookLines(db: DbOrTx, f: { accountId: string; from?: string; to?: string; unmatchedOnly?: boolean; amountPaise?: number; journalLineId?: string }) {
   const conds: Array<SQL | undefined> = [
     eq(journalLines.accountId, f.accountId),
+    f.journalLineId ? eq(journalLines.id, f.journalLineId) : undefined,
     notReversedPair(journalEntries),
     f.from ? gte(journalEntries.date, f.from) : undefined,
     f.to ? lte(journalEntries.date, f.to) : undefined,
@@ -229,14 +242,15 @@ function refHit(ref: string | null, description: string, book: { entryNo: string
  * or the closest date), is matched; ties are left for the user. Lines with a voucher raised for
  * them match that voucher's entry once it is approved.
  */
-export async function autoMatch(tx: Tx, accountId: string, dateWindowDays: number, actor: Actor, audit: AuditInfo = {}) {
+export async function autoMatch(tx: Tx, accountId: string, dateWindowDays: number, actor: Actor, audit: AuditInfo = {}, expectedOperatorId?: string) {
+  assertBankOperator(actor, expectedOperatorId);
   await assertBankAccount(tx, accountId);
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`bank:${accountId}`}))`);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`bank:${accountId.toLowerCase()}`}))`);
   const open = await tx
     .select()
     .from(bankStatementLines)
     .where(and(eq(bankStatementLines.accountId, accountId), inArray(bankStatementLines.status, ['unmatched', 'voucher_pending'])))
-    .orderBy(asc(bankStatementLines.date));
+    .orderBy(asc(bankStatementLines.date), asc(bankStatementLines.id)).for('update');
   const books = await bookLines(tx, { accountId, unmatchedOnly: true });
   const used = new Set<string>();
   const now = new Date();
@@ -259,6 +273,12 @@ export async function autoMatch(tx: Tx, accountId: string, dateWindowDays: numbe
       }
       pick = cands[0]!.b;
     }
+    // Cancellation takes NO KEY UPDATE on the original entry. SHARE waits for
+    // that decision, then a new read excludes a committed reversal. If matching
+    // wins first, cancellation remains a later explicit correction/unmatch.
+    const current = await lockBookCandidate(tx, accountId, pick);
+    if (!current || current.statementLineId) continue;
+    pick = current;
     used.add(pick.journalLineId);
     await tx
       .update(bankStatementLines)
@@ -270,18 +290,44 @@ export async function autoMatch(tx: Tx, accountId: string, dateWindowDays: numbe
   return { matched, ambiguous, remaining: open.length - matched };
 }
 
-async function lockLine(tx: Tx, id: string) {
+async function lockLineRow(tx: Tx, id: string) {
   const [line] = await tx.select().from(bankStatementLines).where(eq(bankStatementLines.id, id)).for('update');
   if (!line) throw lineNotFound();
   return line;
 }
 
+/** Every reconciliation writer takes bank scope before any statement row. */
+async function lockLine(tx: Tx, id: string, actor: Actor, expected?: BankLineExpected) {
+  assertBankOperator(actor, expected?.operatorId);
+  const [scope] = await tx.select({ account: bankStatementLines.accountId }).from(bankStatementLines).where(eq(bankStatementLines.id, id));
+  if (!scope) throw lineNotFound();
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`bank:${scope.account}`}))`);
+  const line = await lockLineRow(tx, id);
+  if (line.accountId !== scope.account || (expected && (normalizedId(expected.accountId) !== line.accountId || expected.status !== line.status
+    || normalizedId(expected.voucherId) !== line.voucherId || normalizedId(expected.journalLineId) !== line.journalLineId))) {
+    throw new DomainError('BANK_LINK_CHANGED', 409, 'The statement link changed. Check the current voucher and match before continuing.');
+  }
+  return line;
+}
+
+async function lockBookCandidate(tx: Tx, accountId: string, candidate: Awaited<ReturnType<typeof bookLines>>[number]) {
+  await tx.select({ id: journalEntries.id }).from(journalEntries).where(eq(journalEntries.id, candidate.entryId)).for('share');
+  // A point read avoids rescanning the whole bank ledger for every batch candidate.
+  const [current] = await bookLines(tx, { accountId, journalLineId: candidate.journalLineId });
+  return current;
+}
+
 /** Reconciles a statement line with a book line by hand (same account and amount; neither already matched). */
-export async function manualMatch(tx: Tx, id: string, journalLineId: string, actor: Actor, audit: AuditInfo = {}) {
-  const line = await lockLine(tx, id);
+export async function manualMatch(tx: Tx, id: string, journalLineId: string, actor: Actor, audit: AuditInfo = {}, expected?: BankLineExpected) {
+  const line = await lockLine(tx, id, actor, expected);
   if (line.status === 'matched') throw new DomainError('ALREADY_MATCHED', 409, 'This line is already matched; unmatch it first');
-  const [book] = await bookLines(tx, { accountId: line.accountId }).then((rows) => rows.filter((r) => r.journalLineId === journalLineId));
-  if (!book) throw new DomainError('BOOK_LINE_NOT_FOUND', 422, 'That entry is not on this bank ledger');
+  const [candidate] = await bookLines(tx, { accountId: line.accountId, journalLineId });
+  if (!candidate) throw new DomainError('BOOK_LINE_NOT_FOUND', 422, 'That entry is not on this bank ledger');
+  const book = await lockBookCandidate(tx, line.accountId, candidate);
+  if (!book) throw new DomainError('BOOK_LINE_CHANGED', 409, 'The book entry changed. Refresh and choose a current entry.');
+  if (line.voucherId && book.sourceId !== line.voucherId) {
+    throw new DomainError('BANK_VOUCHER_LINKED', 409, 'This statement line has its own voucher. Match that voucher, or cancel and release it before choosing another entry.');
+  }
   if (book.statementLineId) throw new DomainError('BOOK_LINE_MATCHED', 409, 'That entry is already matched to another statement line');
   if (book.amountPaise !== line.amountPaise) {
     throw new DomainError('AMOUNT_MISMATCH', 422, 'The amounts differ; only an entry of the same amount and direction can be matched');
@@ -295,8 +341,42 @@ export async function manualMatch(tx: Tx, id: string, journalLineId: string, act
   return after!;
 }
 
-export async function unmatch(tx: Tx, id: string, actor: Actor, audit: AuditInfo = {}) {
-  const line = await lockLine(tx, id);
+/** A cancelled bank voucher stays in the accounts. Release only the exact pending link shown to the reconciler. */
+export async function releaseCancelledVoucher(
+  tx: Tx, id: string, input: { voucherId: string; expectedOperatorId: string }, actor: Actor, audit: AuditInfo = {},
+) {
+  if (input.expectedOperatorId.toLowerCase() !== actor.id) {
+    throw new DomainError('BANK_OPERATOR_CHANGED', 409, 'The signed-in account changed. Reopen the statement with the original account.');
+  }
+  const [scope] = await tx.select({ account: bankStatementLines.accountId }).from(bankStatementLines).where(eq(bankStatementLines.id, id));
+  if (!scope) throw lineNotFound();
+  // Serialize against auto-match before locking a single statement line.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`bank:${scope.account}`}))`);
+  const line = await lockLineRow(tx, id);
+  const voucherId = input.voucherId.toLowerCase();
+  if (line.status === 'unmatched' && !line.voucherId && !line.journalLineId) {
+    // A repeated request is safe only for this user's previous release of this voucher.
+    const [prior] = await tx.select({ id: auditLog.id }).from(auditLog).where(and(
+      eq(auditLog.entity, 'bank_statement_lines'), eq(auditLog.entityId, line.id), eq(auditLog.actorId, actor.id),
+      eq(auditLog.action, 'release_cancelled_voucher'), sql`${auditLog.before}->>'voucherId' = ${voucherId}`,
+    )).limit(1);
+    if (prior) return line;
+  }
+  if (line.accountId !== scope.account || line.status !== 'voucher_pending' || line.voucherId !== voucherId || line.journalLineId) {
+    throw new DomainError('BANK_LINK_CHANGED', 409, 'The statement link changed. Check the current voucher and match before continuing.');
+  }
+  const [voucher] = await tx.select({ status: vouchers.status }).from(vouchers).where(eq(vouchers.id, voucherId)).for('share');
+  if (voucher?.status !== 'cancelled') {
+    throw new DomainError('BANK_VOUCHER_ACTIVE', 409, 'Only a cancelled voucher can be released from this statement line.');
+  }
+  const [after] = await tx.update(bankStatementLines).set({ status: 'unmatched', voucherId: null })
+    .where(eq(bankStatementLines.id, id)).returning();
+  await writeAudit(tx, { actor, ...audit, action: 'release_cancelled_voucher', entity: 'bank_statement_lines', entityId: line.id, before: line, after });
+  return after!;
+}
+
+export async function unmatch(tx: Tx, id: string, actor: Actor, audit: AuditInfo = {}, expected?: BankLineExpected) {
+  const line = await lockLine(tx, id, actor, expected);
   if (line.status !== 'matched' && line.status !== 'ignored') throw new DomainError('NOT_MATCHED', 409, 'This line is not matched');
   const [after] = await tx
     .update(bankStatementLines)
@@ -308,8 +388,8 @@ export async function unmatch(tx: Tx, id: string, actor: Actor, audit: AuditInfo
 }
 
 /** Leaves a line out of the reconciliation (e.g. an opening-balance row) with a reason. */
-export async function ignoreLine(tx: Tx, id: string, reason: string, actor: Actor, audit: AuditInfo = {}) {
-  const line = await lockLine(tx, id);
+export async function ignoreLine(tx: Tx, id: string, reason: string, actor: Actor, audit: AuditInfo = {}, expected?: BankLineExpected) {
+  const line = await lockLine(tx, id, actor, expected);
   if (line.status !== 'unmatched') throw new DomainError('NOT_UNMATCHED', 409, 'Only an unmatched line can be set aside');
   const [after] = await tx.update(bankStatementLines).set({ status: 'ignored', ignoreReason: reason }).where(eq(bankStatementLines.id, id)).returning();
   await writeAudit(tx, { actor, ...audit, action: 'ignore', entity: 'bank_statement_lines', entityId: id, before: line, after });
@@ -324,11 +404,11 @@ export async function ignoreLine(tx: Tx, id: string, reason: string, actor: Acto
 export async function voucherFromLine(
   tx: Tx,
   id: string,
-  input: { accountId: string; partyId?: string | null; projectId?: string | null; narration: string },
+  input: { accountId: string; partyId?: string | null; projectId?: string | null; narration: string; expected?: BankLineExpected },
   actor: Actor,
   audit: AuditInfo = {},
 ) {
-  const line = await lockLine(tx, id);
+  const line = await lockLine(tx, id, actor, input.expected);
   if (line.status !== 'unmatched') throw new DomainError('NOT_UNMATCHED', 409, 'A voucher can only be raised for an unmatched line');
   const [other] = await tx.select({ isCashBank: accounts.isCashBank }).from(accounts).where(eq(accounts.id, input.accountId));
   if (!other) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown account');

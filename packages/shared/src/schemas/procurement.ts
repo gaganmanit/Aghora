@@ -297,8 +297,9 @@ export const grnPatchSchema = z
   .object(grnFields)
   .omit({ purchaseOrderId: true })
   .partial()
+  .extend({ expectedGrnDate: dateSchema.optional() })
   .strict()
-  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+  .refine((p) => Object.keys(p).some((key) => key !== "expectedGrnDate"), "Nothing to update");
 export type GrnPatch = z.infer<typeof grnPatchSchema>;
 
 export const stockIssueSchema = z
