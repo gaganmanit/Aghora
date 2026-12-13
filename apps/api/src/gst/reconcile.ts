@@ -1,5 +1,7 @@
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { and, asc, eq, inArray, isNotNull, isNull, not, sql } from 'drizzle-orm';
 import {
+  fyOf,
   GST_RECON_TOLERANCE_PAISE,
   Gstr2bFormatError,
   normalizeBillNo,
@@ -19,6 +21,7 @@ import { monthRange } from '../reports/gst-summary.js';
 import { getSetting } from '../masters/settings.js';
 import { registerEscalationSource } from '../alerts/escalations.js';
 import { rupeesText } from '../alerts/text.js';
+import { decisionRevision, lockReconciliation, replaceReconciliation, requirePostedSource, staleReason, staleReview, staleSource } from './reconciliationEvidence.js';
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 
@@ -50,6 +53,13 @@ export async function importGstr2b(
     throw new DomainError('PERIOD_MISMATCH', 422, `This file is for ${parsed.period}, not ${input.period}`);
   }
 
+  const seen = new Set<string>();
+  for (const row of parsed.invoices) {
+    const key = JSON.stringify([row.ctin, row.invoiceNo, row.invoiceDate]);
+    if (seen.has(key)) throw new DomainError('GSTR2B_DUPLICATE', 422, `The file repeats invoice ${row.invoiceNo} for ${row.ctin} on ${row.invoiceDate}. Check the file and try again.`);
+    seen.add(key);
+  }
+  await lockReconciliation(tx);
   await tx.update(gstr2bImports).set({ replacedAt: new Date() }).where(and(eq(gstr2bImports.period, period), isNull(gstr2bImports.replacedAt)));
   const [imp] = await tx
     .insert(gstr2bImports)
@@ -134,10 +144,9 @@ interface BookBill {
 
 /**
  * Inward supplies in the books: posted purchase bills from GST-registered suppliers, and posted
- * RA bills of GST-registered contractors (keyed by the contractor's own bill number), optionally
- * only those dated in a month.
+ * RA bills of GST-registered contractors (keyed by the contractor's own bill number), across all periods.
  */
-async function bookBills(db: DbOrTx, where?: { from: string; to: string }): Promise<BookBill[]> {
+async function bookBills(db: DbOrTx): Promise<BookBill[]> {
   const rows = await db
     .select({
       id: purchaseBills.id,
@@ -157,7 +166,6 @@ async function bookBills(db: DbOrTx, where?: { from: string; to: string }): Prom
       and(
         eq(purchaseBills.status, 'posted'),
         isNotNull(parties.gstin),
-        where ? sql`${purchaseBills.billDate} between ${where.from} and ${where.to}` : undefined,
       ),
     )
     .orderBy(asc(purchaseBills.billDate));
@@ -180,7 +188,6 @@ async function bookBills(db: DbOrTx, where?: { from: string; to: string }): Prom
         eq(raBills.status, 'posted'),
         eq(raBills.gstRegistered, true),
         isNotNull(parties.gstin),
-        where ? sql`${raBills.billDate} between ${where.from} and ${where.to}` : undefined,
       ),
     )
     .orderBy(asc(raBills.billDate));
@@ -209,9 +216,10 @@ type NewItem = typeof gstReconItems.$inferInsert;
  * often report late); then by bill number and amounts under another GSTIN; else it is
  * missing in the books. Bills dated in the period that no current 2B record (of any period)
  * matches are missing in 2B. Values within ₹1 count as equal. The accountant's resolution
- * on a row survives a re-run.
+ * on a row survives a re-run when its evidence is unchanged.
  */
 export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audit: AuditInfo = {}) {
+  await lockReconciliation(tx);
   const [imp] = await tx
     .select()
     .from(gstr2bImports)
@@ -228,7 +236,18 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
   const used = new Set<string>();
   const items: NewItem[] = [];
 
-  for (const r of records) {
+  // Reserve literal references first. The order of invoices in a portal download
+  // must not let a normalized or wrong-GSTIN fallback take a stronger match.
+  const ordered = records.map(r => {
+    const candidates = (byKey.get(`${r.ctin}|${r.invoiceNoNorm}`) ?? [])
+      .filter(b => fyOf(b.billDate) === fyOf(r.invoiceDate));
+    const rank = (b: BookBill) => (b.billNo === r.invoiceNo ? 0 : 2) + (b.billDate === r.invoiceDate ? 0 : 1);
+    candidates.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+    return { r, candidates, priority: candidates[0] ? rank(candidates[0]) : 4 };
+  }).sort((a, b) => a.priority - b.priority || a.r.ctin.localeCompare(b.r.ctin) ||
+    a.r.invoiceNo.localeCompare(b.r.invoiceNo) || a.r.invoiceDate.localeCompare(b.r.invoiceDate));
+
+  for (const { r, candidates } of ordered) {
     const portalTax = r.igstPaise + r.cgstPaise + r.sgstPaise + r.cessPaise;
     const base: NewItem = {
       period,
@@ -242,7 +261,7 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
       portalTaxablePaise: r.taxablePaise,
       portalTaxPaise: portalTax,
     };
-    const exact = (byKey.get(`${r.ctin}|${r.invoiceNoNorm}`) ?? []).find((b) => !used.has(b.id));
+    const exact = candidates.find(b => !used.has(b.id));
     if (exact) {
       used.add(exact.id);
       const withBill = {
@@ -253,13 +272,14 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
         booksTaxablePaise: exact.taxablePaise,
         booksTaxPaise: exact.taxPaise,
       };
+      const unavailable = r.itcAvailable ? '' : ' GSTR-2B marks ITC as not available.';
       if (!near(exact.taxablePaise, r.taxablePaise) || !near(exact.taxPaise, portalTax)) {
         const diff: string[] = [];
         if (!near(exact.taxablePaise, r.taxablePaise)) diff.push(`taxable ${formatRupees(exact.taxablePaise)} in books, ${formatRupees(r.taxablePaise)} in 2B`);
         if (!near(exact.taxPaise, portalTax)) diff.push(`tax ${formatRupees(exact.taxPaise)} in books, ${formatRupees(portalTax)} in 2B`);
-        items.push({ ...withBill, status: 'amount_mismatch', itcAtRiskPaise: Math.max(0, exact.itcPaise - portalTax), detail: `Values differ: ${diff.join('; ')}` });
+        items.push({ ...withBill, status: 'amount_mismatch', itcAtRiskPaise: r.itcAvailable ? Math.max(0, exact.itcPaise - portalTax) : exact.itcPaise, detail: `Values differ: ${diff.join('; ')}.${unavailable}` });
       } else if (exact.billDate !== r.invoiceDate) {
-        items.push({ ...withBill, status: 'date_mismatch', itcAtRiskPaise: 0, detail: `Bill date ${exact.billDate} in books, ${r.invoiceDate} in 2B` });
+        items.push({ ...withBill, status: 'date_mismatch', itcAtRiskPaise: r.itcAvailable ? 0 : exact.itcPaise, detail: `Bill date ${exact.billDate} in books, ${r.invoiceDate} in 2B.${unavailable}` });
       } else if (!r.itcAvailable) {
         items.push({ ...withBill, status: 'matched', itcAtRiskPaise: exact.itcPaise, detail: 'Matched, but GSTR-2B marks ITC as not available on this invoice' });
       } else {
@@ -267,7 +287,7 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
       }
       continue;
     }
-    const other = (byNo.get(r.invoiceNoNorm) ?? []).find((b) => !used.has(b.id) && near(b.taxablePaise, r.taxablePaise) && near(b.taxPaise, portalTax));
+    const other = (byNo.get(r.invoiceNoNorm) ?? []).find((b) => b.gstin !== r.ctin && !used.has(b.id) && fyOf(b.billDate) === fyOf(r.invoiceDate) && near(b.taxablePaise, r.taxablePaise) && near(b.taxPaise, portalTax));
     if (other) {
       used.add(other.id);
       items.push({
@@ -293,17 +313,18 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
 
   // Bills of the period that no current 2B record (this or any other period) explains.
   const { from, to } = monthRange(period);
-  const periodBills = (await bookBills(tx, { from, to })).filter((b) => !used.has(b.id) && b.taxPaise > 0);
+  const periodBills = all.filter(b => b.billDate >= from && b.billDate <= to && !used.has(b.id) && b.taxPaise > 0);
   if (periodBills.length > 0) {
-    const keys = periodBills.map((b) => b.billNoNorm);
+    // A different period can explain only the exact source it has reconciled.
+    // A cancelled predecessor, even with the same reference, cannot cover a new bill.
     const elsewhere = await tx
-      .select({ ctin: gstr2bRecords.ctin, no: gstr2bRecords.invoiceNoNorm })
-      .from(gstr2bRecords)
-      .innerJoin(gstr2bImports, eq(gstr2bImports.id, gstr2bRecords.importId))
-      .where(and(isNull(gstr2bImports.replacedAt), inArray(gstr2bRecords.invoiceNoNorm, keys), sql`${gstr2bRecords.period} <> ${period}`));
-    const seen = new Set(elsewhere.map((e) => `${e.ctin}|${e.no}`));
+      .select({ ctin: gstReconItems.ctin, billId: gstReconItems.billId, raBillId: gstReconItems.raBillId })
+      .from(gstReconItems)
+      .where(and(isNotNull(gstReconItems.recordId), sql`${gstReconItems.period} <> ${period}`,
+        sql`${gstReconItems.booksDate} between ${from} and ${to}`));
+    const seen = new Set(elsewhere.map(e => `${e.ctin}|${e.billId ?? e.raBillId}`));
     for (const b of periodBills) {
-      if (seen.has(`${b.gstin}|${b.billNoNorm}`)) continue;
+      if (seen.has(`${b.gstin}|${b.id}`)) continue;
       items.push({
         period,
         status: 'missing_in_2b',
@@ -315,26 +336,12 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
         booksTaxablePaise: b.taxablePaise,
         booksTaxPaise: b.taxPaise,
         itcAtRiskPaise: b.itcPaise,
-        detail: imp ? 'The supplier has not reported this bill (not in GSTR-2B)' : 'No GSTR-2B imported for this month yet',
+        detail: imp ? 'No GSTR-2B record is matched to this bill' : 'No GSTR-2B imported for this month yet',
       });
     }
   }
 
-  // Keep the accountant's decisions (and when the row first appeared) across re-runs.
-  const previous = await tx.select().from(gstReconItems).where(eq(gstReconItems.period, period));
-  const key = (p: { recordKey?: string | null; billId?: string | null; raBillId?: string | null; status: string }) => `${p.recordKey ?? ''}|${p.billId ?? p.raBillId ?? ''}|${p.status}`;
-  const prevByKey = new Map(previous.map((p) => [key(p), p]));
-  await tx.delete(gstReconItems).where(eq(gstReconItems.period, period));
-  if (items.length > 0) {
-    await tx.insert(gstReconItems).values(
-      items.map((i) => {
-        const p = prevByKey.get(key(i));
-        return p
-          ? { ...i, id: p.id, resolution: p.resolution, note: p.note, resolvedBy: p.resolvedBy, resolvedAt: p.resolvedAt, createdAt: p.createdAt }
-          : i;
-      }),
-    );
-  }
+  await replaceReconciliation(tx, period, items, records, imp?.gstin ?? null);
   await writeAudit(tx, { actor, ...audit, action: 'reconcile', entity: 'gst_recon_items', entityId: period, after: countByStatus(items) });
   return reconSummary(tx, period);
 }
@@ -347,33 +354,37 @@ function countByStatus(items: Array<{ status: string }>) {
 
 /** Counts, match rate and ITC at risk of a period's reconciliation, with its import. */
 export async function reconSummary(db: DbOrTx, period: string) {
-  const items = await db
+  const rows = await db
     .select({
+      stale: staleSource,
       status: gstReconItems.status,
       resolution: gstReconItems.resolution,
       itcAtRisk: gstReconItems.itcAtRiskPaise,
       portalTax: gstReconItems.portalTaxPaise,
-      partyId: gstReconItems.partyId,
+      available: gstr2bRecords.itcAvailable,
     })
     .from(gstReconItems)
+    .leftJoin(gstr2bRecords, eq(gstr2bRecords.id, gstReconItems.recordId))
     .where(eq(gstReconItems.period, period));
   const [imp] = await db
     .select({ id: gstr2bImports.id, fileName: gstr2bImports.fileName, importedAt: gstr2bImports.importedAt, invoiceCount: gstr2bImports.invoiceCount, skipped: gstr2bImports.skipped, gstin: gstr2bImports.gstin })
     .from(gstr2bImports)
     .where(and(eq(gstr2bImports.period, period), isNull(gstr2bImports.replacedAt)));
+  const items = rows.filter(i => !i.stale);
   const counts = countByStatus(items);
   const considered = items.length - counts.missing_in_books;
-  const unresolved = items.filter((i) => i.status !== 'matched' && i.resolution !== 'accepted');
+  const unresolved = items.filter((i) => (i.status !== 'matched' || i.itcAtRisk > 0) && i.resolution !== 'accepted');
   return {
     period,
     import: imp ?? null,
     counts,
     total: items.length,
+    staleCount: rows.length - items.length,
     /** Matched bills over bills considered (all except 2B-only rows), in basis points. */
     matchRateBps: considered > 0 ? Math.round((counts.matched * 10000) / considered) : null,
     itcAtRiskPaise: items.filter((i) => i.resolution !== 'accepted').reduce((s, i) => s + i.itcAtRisk, 0),
     /** ITC in 2B that is not booked yet (missing in books). */
-    unclaimedItcPaise: items.filter((i) => i.status === 'missing_in_books').reduce((s, i) => s + (i.portalTax ?? 0), 0),
+    unclaimedItcPaise: items.filter((i) => i.status === 'missing_in_books' && i.available).reduce((s, i) => s + (i.portalTax ?? 0), 0),
     openIssues: unresolved.filter((i) => i.resolution === 'open').length,
     flagged: unresolved.filter((i) => i.resolution === 'flagged').length,
   };
@@ -381,8 +392,9 @@ export async function reconSummary(db: DbOrTx, period: string) {
 
 /** Rows of a period's reconciliation with party names. */
 export async function reconItems(db: DbOrTx, period: string, status?: GstReconStatus) {
-  return db
+  const rows = await db
     .select({
+      staleReason,
       id: gstReconItems.id,
       status: gstReconItems.status,
       recordId: gstReconItems.recordId,
@@ -410,20 +422,30 @@ export async function reconItems(db: DbOrTx, period: string, status?: GstReconSt
     .leftJoin(gstr2bRecords, eq(gstr2bRecords.id, gstReconItems.recordId))
     .where(and(eq(gstReconItems.period, period), status ? eq(gstReconItems.status, status) : undefined))
     .orderBy(asc(gstReconItems.status), asc(gstReconItems.invoiceNo));
+  return rows.map(row => ({ ...row, stale: row.staleReason !== null, revision: decisionRevision(row) }));
 }
 
 /** Records the accountant's decision on a row (accept the difference, flag it to hold the GST, or reopen). */
-export async function resolveReconItem(tx: Tx, id: string, resolution: GstReconResolution, note: string | undefined, actor: Actor, audit: AuditInfo = {}) {
+export async function resolveReconItem(tx: Tx, id: string, resolution: GstReconResolution, note: string | undefined, actor: Actor, audit: AuditInfo = {}, expectedRevision?: string) {
+  await lockReconciliation(tx);
   const [before] = await tx.select().from(gstReconItems).where(eq(gstReconItems.id, id)).for('update');
-  if (!before) throw new DomainError('RECON_ITEM_NOT_FOUND', 404, 'Reconciliation row not found');
+  if (!before) throw new DomainError('RECON_ITEM_NOT_FOUND', 404, 'This row was replaced. Check the current reconciliation.');
+  if (expectedRevision !== undefined && decisionRevision(before) !== expectedRevision) throw staleReview();
+  if ((resolution === 'open') === (before.resolution === 'open')) throw staleReview();
+  await requirePostedSource(tx, before);
   if (before.status === 'matched' && before.itcAtRiskPaise === 0 && resolution !== 'open') {
     throw new DomainError('NOTHING_TO_RESOLVE', 409, 'This invoice is matched; there is nothing to resolve');
+  }
+  if (resolution === 'flagged' && before.itcAtRiskPaise === 0) {
+    throw new DomainError('NOTHING_TO_HOLD', 409, 'There is no GST to hold on this row.');
   }
   const [after] = await tx
     .update(gstReconItems)
     .set(
       resolution === 'open'
-        ? { resolution, note: null, resolvedBy: null, resolvedAt: null }
+        // Reopening starts a new review. Retire the old URL for clients without
+        // If-Match as well. The audit entry below records both identities.
+        ? { id: randomUUID(), resolution, note: null, resolvedBy: null, resolvedAt: null }
         : { resolution, note: note ?? null, resolvedBy: actor.id, resolvedAt: new Date() },
     )
     .where(eq(gstReconItems.id, id))
@@ -444,7 +466,7 @@ export async function gstHolds(db: DbOrTx) {
     })
     .from(gstReconItems)
     .innerJoin(parties, eq(parties.id, gstReconItems.partyId))
-    .where(and(sql`${gstReconItems.itcAtRiskPaise} > 0`, sql`${gstReconItems.resolution} <> 'accepted'`))
+    .where(and(not(staleSource), sql`${gstReconItems.itcAtRiskPaise} > 0`, sql`${gstReconItems.resolution} <> 'accepted'`))
     .groupBy(gstReconItems.partyId, parties.name)
     .orderBy(sql`3 desc`);
 }
@@ -456,7 +478,7 @@ registerEscalationSource('gst_mismatch', {
       .select({ id: gstReconItems.id, period: gstReconItems.period, status: gstReconItems.status, invoiceNo: gstReconItems.invoiceNo, partyName: parties.name, ctin: gstReconItems.ctin, createdAt: gstReconItems.createdAt })
       .from(gstReconItems)
       .leftJoin(parties, eq(parties.id, gstReconItems.partyId))
-      .where(and(sql`${gstReconItems.status} <> 'matched'`, eq(gstReconItems.resolution, 'open')));
+      .where(and(not(staleSource), sql`(${gstReconItems.status} <> 'matched' or ${gstReconItems.itcAtRiskPaise} > 0)`, eq(gstReconItems.resolution, 'open')));
     return rows.map((r) => ({
       entityType: 'gst_recon_item',
       entityId: r.id,

@@ -1,11 +1,14 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { ACCOUNTS, PARTIES, PROJECT, user } from '../../test-fixtures';
 import { renderApp } from '../../test-utils';
+import { makeRouter } from '../../router';
 import { drCr, fyStart, marginPct, previousMonth, quickRanges, rangeOf } from './params';
 
 const server = setupServer();
@@ -13,6 +16,7 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   vi.restoreAllMocks();
+  focusManager.setFocused(undefined);
 });
 afterAll(() => server.close());
 
@@ -24,6 +28,9 @@ beforeEach(() => {
 function asUser(role: Parameters<typeof user>[0]) {
   server.use(
     http.get('/api/me', () => HttpResponse.json(user(role))),
+    http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+    http.get('/api/dashboard/design', () => HttpResponse.json({ userDesign: null, companyDefault: 'classic', effective: 'classic' })),
     http.get('/api/accounts', () => HttpResponse.json(Object.values(ACCOUNTS))),
     http.get('/api/parties', () => HttpResponse.json(Object.values(PARTIES))),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
@@ -202,7 +209,7 @@ describe('Project cost and GST', () => {
   });
 });
 
-describe('Invoice reversal period differences', () => {
+describe('GST reversal period differences', () => {
   const summary = {
     month: '2026-12',
     output: { rows: [{ gstBps: 1800, head: 'cgst', taxablePaise: 1000000, taxPaise: 90000 }], totals: { cgst: 90000, sgst: 90000, igst: 0 } },
@@ -213,6 +220,112 @@ describe('Invoice reversal period differences', () => {
     { invoiceId: 'fictional-december', docNo: 'INV/26-27/00041', invoiceDate: '2026-12-05', reversalDate: '2027-01-03', cgstPaise: 90000, sgstPaise: 90000, igstPaise: 0 },
     { invoiceId: 'fictional-november', docNo: 'INV/26-27/00019', invoiceDate: '2026-11-10', reversalDate: '2026-12-02', cgstPaise: -12345, sgstPaise: -12345, igstPaise: -450500 },
   ];
+
+  const inputReversals = [
+    { sourceType: 'purchase_bill', billId: 'original-bill', docNo: 'PB/26-27/00007', projectName: 'Lake view', projectId: 'p1',
+      postingDate: '2026-11-29', reversalDate: '2026-12-01', postingEntryId: 'purchase-entry', reversalEntryId: 'purchase-offset',
+      cgstPaise: 0, sgstPaise: 0, igstPaise: -63099 },
+    { sourceType: 'ra_bill', billId: 'original-ra', docNo: 'RA/26-27/00008', projectName: null, projectId: null,
+      postingDate: '2026-12-02', reversalDate: '2027-01-03', postingEntryId: 'ra-entry', reversalEntryId: 'ra-offset',
+      cgstPaise: 90000, sgstPaise: 90000, igstPaise: 0 },
+  ];
+
+  it.each([true, false])('refreshes GST on focus and blocks every CSV while checking changed bills, with comparison rows %s', async comparisons => {
+    asUser('accountant');
+    let reads = 0;
+    let release = () => {};
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    server.use(http.get('/api/reports/gst-summary', async () => {
+      reads++;
+      if (reads === 1) return HttpResponse.json({ ...summary, ...(comparisons ? { invoiceReversals, inputReversals } : {}) });
+      await pending;
+      return HttpResponse.json({ ...summary,
+        input: { rows: [], totals: { cgst: 0, sgst: 0, igst: 0 } },
+        ...(comparisons ? {
+          invoiceReversals: [invoiceReversals[1]],
+          inputReversals: [{ ...inputReversals[1], docNo: 'RA/26-27/00009', billId: 'cancelled-in-other-tab', cgstPaise: -90000, sgstPaise: -90000 }],
+        } : {}),
+      });
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+    const router = makeRouter(client, createMemoryHistory({ initialEntries: ['/reports?tab=gst&month=2026-12'] }));
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+    await screen.findByRole('region', { name: 'Net payable' });
+    expect(screen.getAllByRole('button', { name: 'Download CSV' })).toHaveLength(comparisons ? 3 : 1);
+    expect(screen.getAllByRole('button', { name: 'Download CSV' }).every(button => !button.hasAttribute('disabled'))).toBe(true);
+    try {
+      await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+      await waitFor(() => expect(reads).toBe(2));
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'Download CSV' }).every(button => button.hasAttribute('disabled'))).toBe(true));
+      expect(screen.getByRole('status').textContent).toContain('Refreshing');
+    } finally { release(); }
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Download CSV' }).every(button => !button.hasAttribute('disabled'))).toBe(true));
+    if (comparisons) {
+      const section = within(await screen.findByRole('region', { name: 'Input tax reversal period differences' }));
+      expect(section.getByRole('link', { name: 'RA/26-27/00009' }).getAttribute('href')).toBe('/ra-bills/cancelled-in-other-tab');
+      expect(section.getAllByText('−₹900.00')).toHaveLength(2);
+      expect(section.queryByText('PB/26-27/00007')).toBeNull();
+      expect(screen.queryByRole('article', { name: 'INV/26-27/00041' })).toBeNull();
+    } else {
+      expect(screen.queryByRole('region', { name: 'Input tax reversal period differences' })).toBeNull();
+      expect(screen.getAllByRole('button', { name: 'Download CSV' })).toHaveLength(1);
+    }
+    client.clear();
+  });
+
+  it('keeps supplier and contractor journal movements separate and links the exact cancelled bills', async () => {
+    asUser('manager');
+    server.use(http.get('/api/reports/gst-summary', () => HttpResponse.json({ ...summary, invoiceReversals, inputReversals })));
+    renderApp('/reports?tab=gst&month=2026-12');
+    const section = within(await screen.findByRole('region', { name: 'Input tax reversal period differences' }));
+    expect(section.getByText(/December 2026/)).toBeTruthy();
+    const purchase = within(section.getByRole('article', { name: 'PB/26-27/00007' }));
+    expect(purchase.getByText('Supplier bill')).toBeTruthy();
+    expect(purchase.getByText('Lake view')).toBeTruthy();
+    expect(purchase.getByRole('link', { name: 'PB/26-27/00007' }).getAttribute('href')).toBe('/bills/original-bill');
+    expect(purchase.getByText('29 Nov 2026')).toBeTruthy();
+    expect(purchase.getByText('1 Dec 2026')).toBeTruthy();
+    expect(purchase.getByText('−₹630.99')).toBeTruthy();
+    expect(purchase.getAllByText('₹0.00')).toHaveLength(2);
+    await userEvent.click(purchase.getByText('Journal references'));
+    expect(purchase.getByText('purchase-entry')).toBeTruthy();
+    expect(purchase.getByText('purchase-offset')).toBeTruthy();
+    const ra = within(section.getByRole('article', { name: 'RA/26-27/00008' }));
+    expect(ra.getByText('Contractor RA bill')).toBeTruthy();
+    expect(ra.getByRole('link', { name: 'RA/26-27/00008' }).getAttribute('href')).toBe('/ra-bills/original-ra');
+    expect(ra.getAllByText('+₹900.00')).toHaveLength(2);
+    expect(ra.queryByText('Lake view')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Invoice reversal period differences' })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Net payable' })).getByText('₹111.00')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Download CSV' })).toHaveLength(3);
+  });
+
+  it('retries a failed input comparison CSV without exporting the summary or losing the displayed bill', async () => {
+    asUser('accountant');
+    const requests: string[] = [];
+    const saved: string[] = [];
+    server.use(
+      http.get('/api/reports/gst-summary', () => HttpResponse.json({ ...summary, inputReversals })),
+      http.get('/api/reports/input-reversals', ({ request }) => {
+        requests.push(new URL(request.url).search + ' ' + request.headers.get('authorization'));
+        if (requests.length === 1) return HttpResponse.json({ message: 'Try again' }, { status: 503 });
+        return new HttpResponse('Month,Source\r\n', { headers: { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="input-reversals-2026-12.csv"' } });
+      }),
+    );
+    URL.createObjectURL = vi.fn(() => 'blob:input'); URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+    renderApp('/reports?tab=gst&month=2026-12');
+    const section = within(await screen.findByRole('region', { name: 'Input tax reversal period differences' }));
+    const download = () => section.getByRole('button', { name: 'Download CSV' });
+    await userEvent.click(download());
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await waitFor(() => expect(download().hasAttribute('disabled')).toBe(false));
+    expect(saved).toEqual([]);
+    expect(section.getByRole('link', { name: 'PB/26-27/00007' })).toBeTruthy();
+    await userEvent.click(download());
+    await waitFor(() => expect(saved).toEqual(['input-reversals-2026-12.csv']));
+    expect(requests).toEqual(Array(2).fill('?month=2026-12&format=csv Bearer tok'));
+  });
 
   it('shows invoice and reversal dates with signed tax movements, keeping posted summary totals separate', async () => {
     asUser('accountant');
@@ -240,10 +353,11 @@ describe('Invoice reversal period differences', () => {
 
   it.each([{ label: 'absent', rows: undefined }, { label: 'empty', rows: [] }])('keeps the existing summary alone when differences are $label', async ({ rows }) => {
     asUser('owner');
-    server.use(http.get('/api/reports/gst-summary', () => HttpResponse.json({ ...summary, ...(rows ? { invoiceReversals: rows } : {}) })));
+    server.use(http.get('/api/reports/gst-summary', () => HttpResponse.json({ ...summary, ...(rows ? { invoiceReversals: rows, inputReversals: rows } : {}) })));
     renderApp('/reports?tab=gst&month=2026-12');
     await screen.findByRole('region', { name: 'Net payable' });
     expect(screen.queryByRole('region', { name: 'Invoice reversal period differences' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Input tax reversal period differences' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Download CSV' })).toHaveLength(1);
   });
 

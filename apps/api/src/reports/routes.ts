@@ -5,6 +5,7 @@ import { requirePermission } from '../auth/guard.js';
 import { daybook, type DaybookEntry } from './daybook.js';
 import { gstSummary, type GstSummary } from './gst-summary.js';
 import { invoiceReversals } from './invoiceReversals.js';
+import { inputReversals } from './inputReversals.js';
 import { ledger, type LedgerReport } from './ledger.js';
 import { projectCost, type ProjectCostReport } from './project-cost.js';
 import { trialBalance, type TrialBalanceReport } from './trial-balance.js';
@@ -73,6 +74,7 @@ export const CSV_HEADERS = {
   projectCost: ['Project Code', 'Project Name', 'Type', 'Account Code', 'Account Name', 'Amount', 'Margin %'],
   gstSummary: ['Section', 'Rate %', 'Head', 'Taxable', 'Tax'],
   invoiceReversals: ['Month', 'Invoice', 'Invoice date', 'Reversal date', 'CGST', 'SGST', 'IGST'],
+  inputReversals: ['Month', 'Source', 'Bill', 'Bill ID', 'Project', 'Project ID', 'Posting date', 'Reversal date', 'Posting entry ID', 'Reversal entry ID', 'CGST', 'SGST', 'IGST'],
 };
 
 const daybookRows = (entries: DaybookEntry[]) =>
@@ -166,12 +168,14 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/reports/gst-summary', guard, async (req, reply) => {
     const q = gstQuery.parse(req.query);
+    reply.header('cache-control', 'no-store');
     // Read invoice status and its journal from the same snapshot if a cancellation
     // is committed while the report is open. Keep the established summary CSV intact.
     const report = await app.db.transaction(async (tx) => {
       const summary = await gstSummary(tx, q.month);
       const movements = q.format === 'json' ? await invoiceReversals(tx, q.month) : [];
-      return { ...summary, invoiceReversals: movements };
+      const inputMovements = q.format === 'json' ? await inputReversals(tx, q.month) : [];
+      return { ...summary, invoiceReversals: movements, inputReversals: inputMovements };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
     if (q.format === 'csv') return sendCsv(reply, `gst-summary-${q.month}.csv`, toCsv(CSV_HEADERS.gstSummary, gstRows(report)));
     return report;
@@ -188,5 +192,28 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       return sendCsv(reply, `invoice-reversals-${month}.csv`, toCsv(CSV_HEADERS.invoiceReversals, movements));
     }
     return { month, invoiceReversals: rows };
+  });
+
+  app.get('/api/reports/input-reversals', guard, async (req, reply) => {
+    const { month, format } = gstQuery.parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const rows = await app.db.transaction((tx) => inputReversals(tx, month), {
+      isolationLevel: 'repeatable read', accessMode: 'read only',
+    });
+    if (format === 'csv') {
+      // Project labels are user-entered text. Keep this protection local to the new
+      // export so existing report CSV formatting and signed money stay unchanged.
+      const projectCell = (name: string | null) => {
+        const value = name ?? '';
+        return /^[\t\r\n]|^\s*[=+\-@]/.test(value) ? "'" + value : value;
+      };
+      const movements = rows.map((r) => [
+        month, r.sourceType, r.docNo, r.billId, projectCell(r.projectName), r.projectId ?? '',
+        r.postingDate, r.reversalDate, r.postingEntryId, r.reversalEntryId,
+        rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise),
+      ]);
+      return sendCsv(reply, `input-reversals-${month}.csv`, toCsv(CSV_HEADERS.inputReversals, movements));
+    }
+    return { month, inputReversals: rows };
   });
 }

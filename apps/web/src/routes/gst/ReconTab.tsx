@@ -1,12 +1,12 @@
-import { GST_RECON_LABEL, type GstReconStatus } from '@aghora/shared';
+import { formatINR, GST_RECON_LABEL, type GstReconStatus } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Check, FileJson, Flag, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { bpsPct, readText } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, Button, Callout, Card, cn, DataTable, Dialog, EmptyState, Field, formatDate, formatRupees, Money, SegmentedTabs, Textarea, toast, type BadgeTone, type Column } from '../../components/ui';
+import { Badge, Button, Callout, Card, cn, DataTable, Dialog, EmptyState, Field, formatDate, Money, SegmentedTabs, Textarea, toast, type BadgeTone, type Column } from '../../components/ui';
 import { GST_KEY, type GstHold, type ReconItem, type ReconSummary } from './types';
 
 const STATUS_TONE: Record<GstReconStatus, BadgeTone> = {
@@ -20,7 +20,7 @@ const STATUS_TONE: Record<GstReconStatus, BadgeTone> = {
 
 type Filter = 'issues' | 'mismatch' | 'missing_in_books' | 'missing_in_2b' | 'matched' | 'all';
 const FILTERS: Record<Filter, (i: ReconItem) => boolean> = {
-  issues: (i) => i.status !== 'matched' && i.resolution !== 'accepted',
+  issues: (i) => (i.status !== 'matched' || i.itcAtRiskPaise > 0) && i.resolution !== 'accepted',
   mismatch: (i) => i.status === 'amount_mismatch' || i.status === 'date_mismatch' || i.status === 'gstin_mismatch',
   missing_in_books: (i) => i.status === 'missing_in_books',
   missing_in_2b: (i) => i.status === 'missing_in_2b',
@@ -29,7 +29,7 @@ const FILTERS: Record<Filter, (i: ReconItem) => boolean> = {
 };
 
 function Resolution({ item }: { item: ReconItem }) {
-  if (item.status === 'matched') return null;
+  if (item.status === 'matched' && item.itcAtRiskPaise === 0) return null;
   if (item.resolution === 'accepted') return <Badge tone="green" size="sm">Accepted</Badge>;
   if (item.resolution === 'flagged')
     return (
@@ -88,11 +88,18 @@ export function ImportDialog({ period, onClose }: { period: string; onClose: () 
   );
 }
 
-function ResolveDialog({ item, resolution, onClose }: { item: ReconItem; resolution: 'accepted' | 'flagged' | 'open'; onClose: () => void }) {
+function ResolveDialog({ item, resolution, changed, onClose }: { item: ReconItem; resolution: 'accepted' | 'flagged' | 'open'; changed: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const [note, setNote] = useState(item.note ?? '');
+  const [conflict, setConflict] = useState(false);
   const run = useMutation({
-    mutationFn: () => api(`/api/gst/reconciliation/${item.id}/resolve`, { method: 'POST', body: { resolution, note: note.trim() || undefined } }),
+    mutationFn: () => api(`/api/gst/reconciliation/${item.id}/resolve`, { method: 'POST', headers: item.revision ? { 'if-match': JSON.stringify(item.revision) } : undefined, body: { resolution, note: note.trim() || undefined } }),
+    onError: async error => {
+      if (error instanceof ApiError && ['RECON_STALE', 'RECON_ITEM_NOT_FOUND'].includes(error.code)) {
+        setConflict(true);
+        await qc.invalidateQueries({ queryKey: GST_KEY });
+      }
+    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: GST_KEY });
       toast.success(resolution === 'flagged' ? 'Flagged: GST held from the supplier' : resolution === 'accepted' ? 'Accepted' : 'Reopened');
@@ -107,9 +114,9 @@ function ResolveDialog({ item, resolution, onClose }: { item: ReconItem; resolut
       icon={resolution === 'flagged' ? Flag : Check}
       description={
         resolution === 'flagged'
-          ? `Hold ${formatRupees(item.itcAtRiskPaise)} of GST from ${item.partyName ?? item.supplierName ?? 'the supplier'} until they correct invoice ${item.invoiceNo}. The owner and accountants are notified.`
+          ? `Hold ${formatINR(item.itcAtRiskPaise)} of GST from ${item.partyName ?? item.supplierName ?? 'the supplier'} until they correct invoice ${item.invoiceNo}. The owner and accountants are notified.`
           : resolution === 'accepted'
-            ? `Mark ${item.invoiceNo} as checked; it no longer counts as ITC at risk.`
+            ? `Mark ${item.invoiceNo} as checked and remove it from ITC at risk.`
             : 'Back to the open list.'
       }
       onClose={onClose}
@@ -118,7 +125,7 @@ function ResolveDialog({ item, resolution, onClose }: { item: ReconItem; resolut
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant={resolution === 'flagged' ? 'danger' : 'primary'} disabled={resolution !== 'open' && !note.trim()} loading={run.isPending} onClick={() => run.mutate()}>
+          <Button variant={resolution === 'flagged' ? 'danger' : 'primary'} disabled={conflict || changed || (resolution !== 'open' && !note.trim())} loading={run.isPending} onClick={() => run.mutate()}>
             {title}
           </Button>
         </>
@@ -130,7 +137,10 @@ function ResolveDialog({ item, resolution, onClose }: { item: ReconItem; resolut
         </Field>
       )}
       <div className="mt-3">
-        <ErrorBanner error={run.error} />
+        {!conflict && !changed && <ErrorBanner error={run.error} />}
+        {(conflict || changed) && <Callout tone="warning" title="The reconciliation changed" action={<Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => void qc.invalidateQueries({ queryKey: GST_KEY })}>Refresh reconciliation</Button>}>
+          {resolution !== 'open' && 'Your note is still here. '}Review the current bill before making a decision.
+        </Callout>}
       </div>
     </Dialog>
   );
@@ -138,8 +148,8 @@ function ResolveDialog({ item, resolution, onClose }: { item: ReconItem; resolut
 
 const amountCell = (books: number | null, portal: number | null, mismatch: boolean) => (
   <div className="text-right leading-5 tabular-nums">
-    <div className={cn('text-slate-900', mismatch && 'font-semibold text-red-700')}>{books === null ? '—' : formatRupees(books)}</div>
-    <div className="text-label text-slate-500">{portal === null ? 'Not in 2B' : `2B ${formatRupees(portal)}`}</div>
+    <div className={cn('text-slate-900', mismatch && 'font-semibold text-red-700')}>{books === null ? '—' : formatINR(books)}</div>
+    <div className="text-label text-slate-500">{portal === null ? 'Not in 2B' : `2B ${formatINR(portal)}`}</div>
   </div>
 );
 
@@ -147,8 +157,8 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
   const qc = useQueryClient();
   const [filter, setFilter] = useState<Filter>('issues');
   const [acting, setActing] = useState<{ item: ReconItem; resolution: 'accepted' | 'flagged' | 'open' } | null>(null);
-  const data = useQuery({ queryKey: [...GST_KEY, 'recon', period], queryFn: () => api<{ summary: ReconSummary; items: ReconItem[] }>(`/api/gst/reconciliation?period=${period}`) });
-  const holds = useQuery({ queryKey: [...GST_KEY, 'holds'], queryFn: () => api<GstHold[]>('/api/gst/holds') });
+  const data = useQuery({ queryKey: [...GST_KEY, 'recon', period], queryFn: () => api<{ summary: ReconSummary; items: ReconItem[] }>(`/api/gst/reconciliation?period=${period}`), refetchOnWindowFocus: 'always' });
+  const holds = useQuery({ queryKey: [...GST_KEY, 'holds'], queryFn: () => api<GstHold[]>('/api/gst/holds'), refetchOnWindowFocus: 'always' });
   const rerun = useMutation({
     mutationFn: () => api<ReconSummary>('/api/gst/reconcile', { method: 'POST', body: { period } }),
     onSuccess: async () => {
@@ -157,7 +167,12 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
     },
   });
   const s = data.data?.summary;
-  const items = data.data?.items ?? [];
+  const allItems = data.data?.items ?? [];
+  const items = allItems.filter(i => !i.stale);
+  const staleItems = allItems.filter(i => i.stale);
+  const dialogItem = acting && allItems.find(i => i.id === acting.item.id);
+  const changed = !!acting && !data.isFetching && !data.isPending && !data.error && (!dialogItem || !!dialogItem.stale || (acting.item.revision !== undefined && acting.item.revision !== dialogItem.revision));
+  const dialog = acting && <ResolveDialog key="resolve-dialog" item={acting.item} resolution={acting.resolution} changed={changed} onClose={() => setActing(null)} />;
   const rows = items.filter(FILTERS[filter]);
   const n = (f: Filter) => items.filter(FILTERS[f]).length;
 
@@ -197,7 +212,7 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
     { header: 'GST', numeric: true, cell: (i) => amountCell(i.booksTaxPaise, i.portalTaxPaise, i.status === 'amount_mismatch') },
     { header: 'ITC at risk', numeric: true, cell: (i) => (
         <span className={cn('whitespace-nowrap tabular-nums', i.itcAtRiskPaise === 0 ? 'text-slate-400' : i.resolution !== 'accepted' ? 'font-semibold text-red-700' : 'text-slate-700')}>
-          {formatRupees(i.itcAtRiskPaise)}
+          {formatINR(i.itcAtRiskPaise)}
         </span>
       ) },
     {
@@ -208,6 +223,7 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
             {GST_RECON_LABEL[i.status]}
           </Badge>
           <Resolution item={i} />
+          {i.detail && <p className="max-w-sm text-xs text-slate-600">{i.detail}</p>}
         </div>
       ),
     },
@@ -216,16 +232,16 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
       srOnlyHeader: true,
       width: '1px',
       cell: (i) =>
-        canManage && i.status !== 'matched' ? (
+        canManage && (i.status !== 'matched' || i.itcAtRiskPaise > 0) ? (
           <div className="flex justify-end gap-1.5">
             {i.resolution === 'open' ? (
               <>
                 <Button size="sm" variant="secondary" icon={Check} onClick={() => setActing({ item: i, resolution: 'accepted' })}>
                   Accept
                 </Button>
-                <Button size="sm" variant="danger-soft" icon={Flag} onClick={() => setActing({ item: i, resolution: 'flagged' })} disabled={i.itcAtRiskPaise === 0 && i.status === 'missing_in_books'}>
+                {i.itcAtRiskPaise > 0 && <Button size="sm" variant="danger-soft" icon={Flag} onClick={() => setActing({ item: i, resolution: 'flagged' })}>
                   Flag
-                </Button>
+                </Button>}
               </>
             ) : (
               <Button size="sm" variant="ghost" onClick={() => setActing({ item: i, resolution: 'open' })}>
@@ -237,35 +253,26 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
     },
   ];
 
-  if (data.isPending) return <DataTable columns={columns} rows={[]} rowKey={(i) => i.id} loading />;
-  if (data.error) return <ErrorBanner error={data.error} />;
-
-  if (!s?.import && items.length === 0)
-    return (
-      <EmptyState
-        bordered
-        icon={FileJson}
-        title={`No GSTR-2B for ${period} yet`}
-        description="Import the month's GSTR-2B JSON from the GST portal to check every purchase bill against what suppliers filed."
-        action={
-          canManage ? (
-            <Button icon={Upload} onClick={onImport}>
-              Import GSTR-2B
-            </Button>
-          ) : undefined
-        }
-      />
-    );
+  const fallback = data.isPending ? <DataTable columns={columns} rows={[]} rowKey={(i) => i.id} loading />
+    : data.error ? <><ErrorBanner error={data.error} /><Button variant="secondary" onClick={() => void data.refetch()}>Retry reconciliation</Button></>
+    : !s?.import && allItems.length === 0 ? <>
+      <EmptyState bordered icon={FileJson} title={`No GSTR-2B for ${period} yet`} description="Import the month's GSTR-2B JSON from the GST portal to check every purchase bill against what suppliers filed."
+        action={canManage ? <Button icon={Upload} onClick={onImport}>Import GSTR-2B</Button> : undefined} />
+      {canManage && <Button className="mt-3" variant="secondary" icon={RefreshCw} loading={rerun.isPending} onClick={() => rerun.mutate()}>Reconcile again</Button>}
+      <ErrorBanner error={rerun.error} />
+    </> : null;
 
   return (
     <div className="space-y-5">
+      {fallback ?? <>
+      <div className="flex flex-wrap items-center justify-between gap-3">
       {s?.import && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-card">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600">
             <FileJson className="size-4 text-slate-400" aria-hidden="true" />
-            <span className="font-medium text-slate-900">{s.import.fileName ?? 'GSTR-2B'}</span>
+            <span className="font-medium text-slate-900 wrap-anywhere">{s.import.fileName ?? 'GSTR-2B'}</span>
             <span aria-hidden="true">·</span>
-            <span>{s.import.invoiceCount} invoices</span>
+            <span>{s.import.invoiceCount} {s.import.invoiceCount === 1 ? 'invoice' : 'invoices'}</span>
             <span aria-hidden="true">·</span>
             <span>imported {new Date(s.import.importedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</span>
             {s.import.skipped.length > 0 && (
@@ -274,16 +281,22 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
               </Badge>
             )}
           </p>
-          {canManage && (
-            <Button size="sm" variant="secondary" icon={RefreshCw} loading={rerun.isPending} onClick={() => rerun.mutate()}>
-              Reconcile again
-            </Button>
-          )}
         </div>
       )}
+      {canManage && <Button size="sm" variant="secondary" icon={RefreshCw} loading={rerun.isPending} onClick={() => rerun.mutate()}>Reconcile again</Button>}
+      </div>
+      {(staleItems.length > 0 || (s?.staleCount ?? 0) > 0) && <section aria-label="Bills needing reconciliation" className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+        <h3 className="text-sm font-semibold text-amber-950">Reconciliation needs refreshing</h3>
+        <p className="text-sm text-amber-900">These bills changed and no longer count towards risk or supplier holds. {canManage ? 'Choose Reconcile again to update the list.' : 'Ask an accountant to reconcile again.'}</p>
+        <ul className="space-y-2 text-sm">{staleItems.map(i => <li key={i.id} className="wrap-anywhere">
+          {i.billId ? <Link to="/bills/$id" params={{ id: i.billId }} className="font-medium text-amber-950 underline">{i.invoiceNo}</Link>
+            : i.raBillId ? <Link to="/ra-bills/$id" params={{ id: i.raBillId }} className="font-medium text-amber-950 underline">{i.invoiceNo}</Link> : i.invoiceNo}
+          <span className="ml-2 text-amber-900">{i.staleReason === 'reported_later' ? 'Reported in another period' : 'Bill changed'}</span>
+        </li>)}</ul>
+      </section>}
       <ErrorBanner error={rerun.error} />
 
-      <DataTable
+      {(items.length > 0 || !staleItems.length) && <DataTable
         label="GSTR-2B reconciliation"
         columns={columns}
         rows={rows}
@@ -304,7 +317,7 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
             ]}
           />
         }
-        empty={filter === 'issues' ? { icon: Check, title: 'Nothing to review', description: 'Every bill matches the suppliers’ filings or has been checked.' } : 'No invoices in this group.'}
+        empty={staleItems.length ? 'No other bills in this group.' : filter === 'issues' ? { icon: Check, title: 'Nothing to review', description: 'Every bill matches the suppliers’ filings or has been checked.' } : 'No invoices in this group.'}
         mobileCard={(i) => (
           <div className="space-y-2">
             <div className="flex items-start justify-between gap-3">
@@ -325,22 +338,22 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
               </span>
               <Resolution item={i} />
             </div>
-            {canManage && i.status !== 'matched' && i.resolution === 'open' && (
+            {canManage && (i.status !== 'matched' || i.itcAtRiskPaise > 0) && (
               <div className="grid grid-cols-2 gap-2 pt-1">
-                <Button size="sm" variant="secondary" icon={Check} onClick={() => setActing({ item: i, resolution: 'accepted' })}>
-                  Accept
-                </Button>
-                <Button size="sm" variant="danger-soft" icon={Flag} onClick={() => setActing({ item: i, resolution: 'flagged' })}>
-                  Flag
-                </Button>
+                {i.resolution === 'open' ? <>
+                  <Button size="sm" variant="secondary" icon={Check} onClick={() => setActing({ item: i, resolution: 'accepted' })}>Accept</Button>
+                  {i.itcAtRiskPaise > 0 && <Button size="sm" variant="danger-soft" icon={Flag} onClick={() => setActing({ item: i, resolution: 'flagged' })}>Flag</Button>}
+                </> : <Button size="sm" variant="ghost" onClick={() => setActing({ item: i, resolution: 'open' })}>Reopen</Button>}
               </div>
             )}
           </div>
         )}
-      />
+      />}
 
-      {(holds.data?.length ?? 0) > 0 && (
-        <Card title="GST to hold from suppliers" description="Flagged invoices across all months; pay the GST part once the supplier corrects their return." flush>
+      <ErrorBanner error={holds.error} />
+      {holds.error && <Button size="sm" variant="secondary" onClick={() => void holds.refetch()}>Retry supplier holds</Button>}
+      {!holds.error && (holds.data?.length ?? 0) > 0 && (
+        <Card title="GST to hold from suppliers" description="GST flagged for follow-up and amounts still under review across all months." flush>
           <ul className="divide-y divide-slate-100">
             {holds.data!.map((h) => (
               <li key={h.partyId} className="flex items-center gap-3 px-4 py-3 md:px-5">
@@ -351,11 +364,11 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
                   <p className="truncate text-sm font-medium text-slate-900">{h.partyName}</p>
                   <p className="text-label text-slate-500">
                     {h.invoices} invoice{h.invoices === 1 ? '' : 's'}
-                    {h.openPaise > 0 && ` · ${formatRupees(h.openPaise)} still to review`}
+                    {h.openPaise > 0 && ` · ${formatINR(h.openPaise)} still to review`}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className={cn('text-sm font-semibold tabular-nums', h.flaggedPaise > 0 ? 'text-red-700' : 'text-slate-400')}>{formatRupees(h.flaggedPaise)}</p>
+                  <p className={cn('text-sm font-semibold tabular-nums', h.flaggedPaise > 0 ? 'text-red-700' : 'text-slate-400')}>{formatINR(h.flaggedPaise)}</p>
                   <p className="text-micro text-slate-500">held</p>
                 </div>
               </li>
@@ -366,12 +379,12 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
 
       {filter === 'issues' && rows.some((r) => r.detail) && (
         <Callout tone="info" title="How the match works">
-          Bills are matched to the 2B by supplier GSTIN and invoice number (ignoring spaces, dashes and slashes). Taxable value and tax must agree within ₹1; the invoice date is compared too. ITC
-          at risk is the tax the 2B does not support. Accept a row once you have checked it; flag it to hold that GST from the supplier.
+          The comparison uses the supplier GSTIN, financial year and invoice number. It checks the date and allows ₹1 for rounding on taxable value and tax. Review any unavailable credit before accepting a difference.
         </Callout>
       )}
 
-      {acting && <ResolveDialog item={acting.item} resolution={acting.resolution} onClose={() => setActing(null)} />}
+      </>}
+      {dialog}
     </div>
   );
 }

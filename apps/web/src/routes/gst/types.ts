@@ -10,10 +10,14 @@ export interface ReconSummary {
   unclaimedItcPaise: number;
   openIssues: number;
   flagged: number;
+  staleCount?: number;
 }
 
 export interface ReconItem {
   id: string;
+  stale?: boolean;
+  staleReason?: 'source_changed' | 'reported_later' | null;
+  revision?: string;
   status: GstReconStatus;
   recordId: string | null;
   billId: string | null;

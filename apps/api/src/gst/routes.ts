@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { GST_RECON_STATUSES, gstAdvanceAdjustSchema, gstAdvanceCreateSchema, gstr2bImportSchema, gstReconActionSchema, periodSchema } from '@aghora/shared';
 import { auditContext } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
+import type { DbOrTx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { gstr2bImports } from '../db/schema/gst.js';
 import { users } from '../db/schema/identity.js';
@@ -15,6 +16,8 @@ import { gstr1Summary } from './outward.js';
 import { gstHolds, importGstr2b, reconcilePeriod, reconItems, reconSummary, resolveReconItem } from './reconcile.js';
 import { rupeesText } from '../alerts/text.js';
 
+const snapshot = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+const expectedDecision = z.string().regex(/^"[0-9a-f]{64}"$/).transform(v => v.slice(1, -1)).optional();
 const periodQuery = z.object({ period: periodSchema.optional() });
 const reconQuery = z.object({ period: periodSchema, status: z.enum(GST_RECON_STATUSES).optional() });
 const idParams = z.object({ id: z.string().uuid() });
@@ -32,9 +35,12 @@ function ctx(req: FastifyRequest) {
  * The GST figures of a month in one place: output and input tax (Rule 88A set-off), tax on
  * advances, the GSTR-2B reconciliation (match rate, ITC at risk) and GST held from suppliers.
  */
-export async function gstMonthSummary(db: FastifyInstance['db'], period: string) {
+export async function gstMonthSummary(db: DbOrTx, period: string) {
   const { from, to } = monthRange(period);
-  const [books, recon, advances, holds] = await Promise.all([gstSummary(db, period), reconSummary(db, period), advancesForMonth(db, from, to), gstHolds(db)]);
+  const books = await gstSummary(db, period);
+  const recon = await reconSummary(db, period);
+  const advances = await advancesForMonth(db, from, to);
+  const holds = await gstHolds(db);
   const sum = (h: { cgst: number; sgst: number; igst: number }) => h.cgst + h.sgst + h.igst;
   return {
     period,
@@ -60,7 +66,7 @@ export async function gstRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/gst/summary', { preHandler: readers }, async (req) => {
     const q = periodQuery.parse(req.query);
-    return gstMonthSummary(app.db, q.period ?? thisMonth());
+    return app.db.transaction(tx => gstMonthSummary(tx, q.period ?? thisMonth()), snapshot);
   });
 
   app.get('/api/gst/gstr2b/imports', { preHandler: readers }, async () => {
@@ -97,15 +103,19 @@ export async function gstRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/gst/reconciliation', { preHandler: readers }, async (req) => {
     const q = reconQuery.parse(req.query);
-    return { summary: await reconSummary(app.db, q.period), items: await reconItems(app.db, q.period, q.status) };
+    return app.db.transaction(async tx => ({
+      summary: await reconSummary(tx, q.period),
+      items: await reconItems(tx, q.period, q.status),
+    }), snapshot);
   });
 
   app.post('/api/gst/reconciliation/:id/resolve', { preHandler: managers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const body = gstReconActionSchema.parse(req.body);
+    const revision = expectedDecision.parse(req.headers['if-match']);
     const { actor, audit } = ctx(req);
     return app.db.transaction(async (tx) => {
-      const row = await resolveReconItem(tx, id, body.resolution, body.note, actor, audit);
+      const row = await resolveReconItem(tx, id, body.resolution, body.note, actor, audit, revision);
       if (body.resolution === 'flagged') {
         const recipients = (await activeUsersWithRoles(tx, ['owner', 'accountant'])).filter((u) => u !== actor.id);
         await notify(tx, recipients, {

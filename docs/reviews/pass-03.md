@@ -50,3 +50,28 @@ Pass 3 remains open. The dashboard and comparison changes are independent develo
 - The separate transition from the exact live Pass 2 web files to the new build passed three Chromium and two WebKit scenarios. Both sets of proposal PDFs parsed. The prior app still uses its original notification during its first update. Staff can dismiss it before saving.
 - All 188 selected web tests across components, contracts, dashboards and sales passed, as did three typechecks, both builds and the three additional agreement, invoice and dashboard workflows on each engine. Checked 734 non-document files against the verification copy.
 - This remains a development checkpoint. The [supplier and contractor comparison](../research/erp-crm/pass-03.md#supplier-and-contractor-cancellation-dates) is under investigation.
+
+## Supplier and contractor input tax
+
+The [update notice checkpoint](https://github.com/gaganmanit/Aghora/commit/114dcf818a2c3aee42968876d2d0a7a61e271dd5) passed [push](https://github.com/gaganmanit/Aghora/actions/runs/49042740660) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49042744069) checks. [Product research](../research/erp-crm/pass-03.md#supplier-and-contractor-cancellation-dates) informed this extension.
+
+A posted bill disappears from the existing posted-document summary upon cancellation. Its ledger entries can fall in different months. Reports → GST summary now lists those input tax entries separately and links each one to the original supplier bill or contractor running account bill. The dates and tax amounts come from both journal entries. Staff can expand the IDs and download a dedicated CSV. The invoice comparison and ordinary statement remain separate. The three downloads wait for updated figures when a tab regains focus.
+
+[Supplier comparison on desktop](pass-03/input-period-purchase_bill-1440.png) · [Contractor comparison on a phone](pass-03/input-period-ra_bill-390.png)
+
+- The isolated supplier fixture produced +₹630.09 IGST in the posting month and −₹630.09 in the reversal month. The contractor fixture produced +₹900 in each of CGST and SGST and −₹900 in each on reversal. Both exports matched the journal IDs and signed amounts. The period report issued no writes.
+- Verified mixed eligibility, tax carried as cost, interstate and local supplies, reused supplier references, same-month cancellation, period locks, projectless headers, renamed accounts, denied roles and a cancellation during a read. The main GST figures and differences use one read-only snapshot.
+- The optional source project describes the bill header. It uses the current project label. It does not apportion individual lines across sites.
+
+## Changes to GSTR-2B evidence
+
+[Review note on a phone](pass-03/gst-evidence-note-390.png) · [Cancelled source on desktop](pass-03/gst-evidence-cancelled-1440.png) · [Browser regression](../../e2e/gst-evidence.spec.ts)
+
+Reimporting a changed supplier amount previously kept an acceptance against the old tax. Cancelling a source could leave a supplier hold and an actionable review behind. The revised workflow retains a decision across equivalent imports. When evidence changes, an older dialog keeps the typed note for reference and prevents a decision on the replacement. A cancelled source stops contributing to holds and pending escalations. The old comparison links to that source until staff rebuild the month.
+
+- Independent review identified a reopened decision that could reuse its original revision, an invoice number reused in the next financial year and a prior hold surviving a later portal match. New regressions cover all three and an allowed transition on a cancelled source. Follow-up review caught a replacement hidden by an earlier bill with the same number and a normalized reference consuming a literal match. Tests exercise both import orders, reimport and competing decisions.
+- An unavailable credit with matching amounts now appears in the review queue. A zero hold cannot be raised. The list, confirmation and holds show the paise. Browser tests changed the unresolved amount from ₹20 to ₹40.09 during editing, confirmed the old request failed, retained the note and checked the corrected bill after cancellation.
+- The new controls require an updated client. A separate test loaded the archived Pass 2 bundle on loopback against the new API. Its pre-existing dialog could not accept a replaced amount. The original typed note survived that rejected submission. A reload is required to see the new interface.
+- Verification used isolated PostgreSQL databases and fictional records. The report, GST, analytics and escalation subset passed 91 API tests. Reports, GST and related application pages passed 43 web tests. The API and web builds and strict typechecks passed. Chromium and WebKit each passed supplier, contractor, sales invoice and changed-evidence checks in three scenarios. The five additional upgrade checks on both engines covered Premium, both PDF files and an unsaved quotation note while an update waited.
+
+The full clean run passed 1,828 tests across shared (216), API (956) and web (656). The first local run inherited owner seeding from the separate browser fixture. The empty-database startup test correctly detected an unexpected owner. Removing those variables for the unit tests restored both startup checks and the full run. Some older web fixtures still log unhandled mock requests outside their subject. Verified all 742 non-document files in the staged tree against the local build. Pass 3 remains open. Production remains on the approved Pass 2 release.

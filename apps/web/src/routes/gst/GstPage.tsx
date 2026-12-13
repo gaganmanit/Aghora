@@ -1,9 +1,10 @@
-import { can } from '@aghora/shared';
+import { can, formatINR } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { BadgePercent, FileCheck2, FileText, HandCoins, Scale, ShieldAlert, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
+import { ErrorBanner } from '../../components/ErrorBanner';
 import { useMe } from '../../auth';
 import { bpsPct, monthLabel, useSearchParam } from '../../components/charts';
 import { Button, Callout, formatRupees, Input, PageHeader, StatCard, Tabs } from '../../components/ui';
@@ -26,12 +27,12 @@ export function GstPage() {
   const me = useMe().data;
   const navigate = useNavigate();
   const fromUrl = useSearchParam('period');
-  const period = fromUrl && /^\d{4}-\d{2}$/.test(fromUrl) ? fromUrl : defaultPeriod();
+  const period = fromUrl && /^\d{4}-(0[1-9]|1[0-2])$/.test(fromUrl) ? fromUrl : defaultPeriod();
   const [tab, setTab] = useState<Tab>('recon');
   const [importing, setImporting] = useState(false);
   const canManage = !!me && can(me.role, 'gst.manage');
-  const summary = useQuery({ queryKey: [...GST_KEY, 'summary', period], queryFn: () => api<GstMonth>(`/api/gst/summary?period=${period}`) });
-  const s = summary.data;
+  const summary = useQuery({ queryKey: [...GST_KEY, 'summary', period], queryFn: () => api<GstMonth>(`/api/gst/summary?period=${period}`), refetchOnWindowFocus: 'always' });
+  const s = summary.error ? undefined : summary.data;
   const r = s?.reconciliation;
   const setPeriod = (p: string) => void navigate({ to: '/gst', search: { period: p } as never, replace: true });
 
@@ -55,12 +56,14 @@ export function GstPage() {
         }
       />
       <div className="space-y-5">
+        <ErrorBanner error={summary.error} />
+        {summary.error && <Button variant="secondary" onClick={() => void summary.refetch()}>Retry GST summary</Button>}
         <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-5">
-          <StatCard label="Output GST" value={formatRupees(s?.outputTaxPaise ?? 0)} sub="On approved sales invoices and advances" icon={BadgePercent} tone="blue" loading={summary.isPending} />
-          <StatCard label="Input tax credit" value={formatRupees(s?.inputTaxPaise ?? 0)} sub="On approved purchase bills" icon={FileCheck2} tone="green" loading={summary.isPending} />
+          <StatCard label="Output GST" value={s ? formatRupees(s.outputTaxPaise) : '—'} sub="On approved sales invoices and advances" icon={BadgePercent} tone="blue" loading={summary.isPending} />
+          <StatCard label="Input tax credit" value={s ? formatRupees(s.inputTaxPaise) : '—'} sub="On approved purchase bills" icon={FileCheck2} tone="green" loading={summary.isPending} />
           <StatCard
             label="Net GST payable"
-            value={formatRupees(s?.netPayablePaise ?? 0)}
+            value={s ? formatRupees(s.netPayablePaise) : '—'}
             sub={s && s.carryForwardPaise > 0 ? `${formatRupees(s.carryForwardPaise)} credit carried forward` : 'After set-off (Rule 88A order)'}
             icon={Scale}
             tone="violet"
@@ -68,8 +71,8 @@ export function GstPage() {
           />
           <StatCard
             label="ITC at risk"
-            value={formatRupees(r?.itcAtRiskPaise ?? 0)}
-            sub={r ? `${r.openIssues} to review · ${r.flagged} held` : 'Import GSTR-2B to check'}
+            value={r ? formatINR(r.itcAtRiskPaise) : '—'}
+            sub={r ? `${r.openIssues} to review · ${r.flagged} held${r.staleCount ? ` · ${r.staleCount} to refresh` : ''}` : summary.error ? 'Summary unavailable' : 'Import GSTR-2B to check'}
             icon={ShieldAlert}
             tone={(r?.itcAtRiskPaise ?? 0) > 0 ? 'red' : 'slate'}
             loading={summary.isPending}
@@ -77,7 +80,7 @@ export function GstPage() {
           <StatCard
             label="2B match rate"
             value={bpsPct(r?.matchRateBps ?? null, 1)}
-            sub={r?.import ? `${r.counts.matched} of ${r.total - r.counts.missing_in_books} bills matched` : 'No GSTR-2B imported'}
+            sub={r?.import ? `${r.counts.matched} of ${r.total - r.counts.missing_in_books} bills matched` : summary.error ? 'Summary unavailable' : 'No GSTR-2B imported'}
             icon={FileText}
             tone="amber"
             loading={summary.isPending}
@@ -86,7 +89,7 @@ export function GstPage() {
         </div>
 
         <Callout tone="info" title="Prepared for your CA">
-          These figures come from approved documents only. Your CA reviews them and files the returns on the GST portal; nothing is filed from here.
+          Compare posted bills with the imported statement. Your CA reviews and files returns on the GST portal.
         </Callout>
 
         <Tabs
@@ -95,7 +98,7 @@ export function GstPage() {
           onChange={setTab}
           className="mb-0"
           tabs={[
-            { id: 'recon', label: 'GSTR-2B reconciliation', icon: FileCheck2, count: r ? r.openIssues : undefined },
+            { id: 'recon', label: 'GSTR-2B reconciliation', icon: FileCheck2, count: r ? r.openIssues + (r.staleCount ?? 0) : undefined },
             { id: 'outward', label: 'Outward supplies (GSTR-1)', icon: FileText },
             { id: 'advances', label: 'Advances', icon: HandCoins },
           ]}

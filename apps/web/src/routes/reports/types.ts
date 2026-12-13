@@ -90,6 +90,21 @@ export interface InvoiceReversal {
   igstPaise: number;
 }
 
+export interface InputReversal {
+  sourceType: 'purchase_bill' | 'ra_bill';
+  billId: string;
+  docNo: string;
+  projectId: string | null;
+  projectName: string | null;
+  postingDate: string;
+  postingEntryId: string;
+  reversalDate: string;
+  reversalEntryId: string;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+}
+
 export interface GstSummary {
   month: string;
   output: GstSide;
@@ -98,6 +113,7 @@ export interface GstSummary {
   netPayable: HeadAmounts;
   carryForward: HeadAmounts;
   invoiceReversals?: InvoiceReversal[];
+  inputReversals?: InputReversal[];
 }
 
 export const REPORT_TABS = [

@@ -1,5 +1,6 @@
 import { formatINR } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
 import { CircleAlert, CircleCheck, FileSearch } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -9,7 +10,7 @@ import { Badge, Card, cn, EmptyState, formatDate, Skeleton } from '../../compone
 import { bpsLabel } from '../../masterData';
 import { CsvButton } from './controls';
 import { drCr, marginPct, qs, type Range } from './params';
-import type { DaybookReport, GstSide, GstSummary, Head, HeadAmounts, InvoiceReversal, LedgerReport, ProjectCostReport, TrialBalanceReport } from './types';
+import type { DaybookReport, GstSide, GstSummary, Head, HeadAmounts, InputReversal, InvoiceReversal, LedgerReport, ProjectCostReport, TrialBalanceReport } from './types';
 
 /** Loads one report as JSON; `enabled` false keeps it idle until its filters are complete. */
 function useReport<T>(name: string, params: Record<string, string | undefined>, enabled = true) {
@@ -20,6 +21,7 @@ function useReport<T>(name: string, params: Record<string, string | undefined>, 
     queryKey: ['report', name, query],
     queryFn: () => api<T>(path),
     enabled,
+    ...(name === 'gst-summary' ? { refetchOnWindowFocus: 'always' as const } : {}),
   });
   return { result, csvPath };
 }
@@ -33,6 +35,7 @@ function ReportBody<T>({
   title,
   subtitle,
   status,
+  downloadDisabled = false,
   children,
 }: {
   state: ReturnType<typeof useReport<T>>['result'];
@@ -40,6 +43,7 @@ function ReportBody<T>({
   title: (data: T) => ReactNode;
   subtitle?: (data: T) => ReactNode;
   status?: (data: T) => ReactNode;
+  downloadDisabled?: boolean;
   children: (data: T) => ReactNode;
 }) {
   if (state.error) return <ErrorBanner error={state.error} />;
@@ -71,7 +75,7 @@ function ReportBody<T>({
       actions={
         <>
           {status?.(d)}
-          <CsvButton path={csvPath} />
+          <CsvButton path={csvPath} disabled={downloadDisabled} />
         </>
       }
     >
@@ -456,25 +460,46 @@ function HeadCard({ title, region, amounts, tone }: { title: string; region: str
   );
 }
 
-function InvoiceReversalDifferences({ month, monthLabel, rows }: { month: string; monthLabel: string; rows?: InvoiceReversal[] }) {
+function InputBill({ row }: { row: InputReversal }) {
+  const supplier = row.sourceType === 'purchase_bill';
+  return <>
+    <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Badge tone="slate" size="sm">{supplier ? 'Supplier bill' : 'Contractor RA bill'}</Badge>
+      {row.projectName && <span className="text-xs text-slate-600 wrap-anywhere">{row.projectName}</span>}
+    </div>
+    <h4 className="text-sm font-semibold wrap-anywhere">
+      <Link className="text-blue-700 underline underline-offset-2" to={supplier ? '/bills/$id' : '/ra-bills/$id'} params={{ id: row.billId }}>{row.docNo}</Link>
+    </h4>
+  </>;
+}
+
+type ReversalRows = { kind: 'invoice'; rows?: InvoiceReversal[] } | { kind: 'input'; rows?: InputReversal[] };
+
+function ReversalDifferences({ month, monthLabel, rows, kind, refreshing }: ReversalRows & { month: string; monthLabel: string; refreshing: boolean }) {
   if (!rows?.length) return null;
+  const title = kind === 'input' ? 'Input tax reversal period differences' : 'Invoice reversal period differences';
   const movement = (paise: number) => `${paise < 0 ? '−' : paise > 0 ? '+' : ''}${money(Math.abs(paise))}`;
-  return <section aria-label="Invoice reversal period differences" className="space-y-4 p-4 sm:p-5">
+  return <section aria-label={title} className="space-y-4 p-4 sm:p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-semibold text-slate-900">Invoice reversal period differences</h3>
+        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
         <p className="mt-1 text-sm text-slate-600">Tax movements for {monthLabel}</p>
       </div>
-      <CsvButton path={`/api/reports/invoice-reversals?${qs({ month })}&format=csv`} />
+      <CsvButton path={`/api/reports/${kind}-reversals?${qs({ month })}&format=csv`} disabled={refreshing} />
     </div>
-    <p className="max-w-3xl text-sm text-slate-600">These invoices were cancelled in a different month. Their entries remain in the ledger. These figures are separate from the posted GST summary.</p>
+    <p className="max-w-3xl text-sm text-slate-600">
+      {kind === 'input'
+        ? 'These bills were reversed in a different month. Positive amounts show input tax posted to the ledger. Negative amounts show reversals.'
+        : 'These invoices were cancelled in a different month. Their entries remain in the ledger.'}
+      {' '}These figures are separate from the posted GST summary.
+    </p>
     <div className="space-y-3">
-      {rows.map(row => <article key={row.invoiceId} aria-label={row.docNo} className="min-w-0 rounded-lg border border-slate-200 p-3 sm:p-4">
+      {rows.map(row => <article key={'billId' in row ? row.postingEntryId : row.invoiceId} aria-label={row.docNo} className="min-w-0 rounded-lg border border-slate-200 p-3 sm:p-4">
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">
           <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-slate-900 wrap-anywhere">{row.docNo}</h4>
+            {'billId' in row ? <InputBill row={row} /> : <h4 className="text-sm font-semibold text-slate-900 wrap-anywhere">{row.docNo}</h4>}
             <dl className="mt-2 grid grid-cols-2 gap-3 text-sm">
-              <div className="min-w-0"><dt className="text-label text-slate-500">Invoice date</dt><dd className="mt-0.5 text-slate-700">{formatDate(row.invoiceDate)}</dd></div>
+              <div className="min-w-0"><dt className="text-label text-slate-500">{'postingDate' in row ? 'Posting date' : 'Invoice date'}</dt><dd className="mt-0.5 text-slate-700">{formatDate('postingDate' in row ? row.postingDate : row.invoiceDate)}</dd></div>
               <div className="min-w-0"><dt className="text-label text-slate-500">Reversal date</dt><dd className="mt-0.5 text-slate-700">{formatDate(row.reversalDate)}</dd></div>
             </dl>
           </div>
@@ -488,6 +513,13 @@ function InvoiceReversalDifferences({ month, monthLabel, rows }: { month: string
             })}
           </dl>
         </div>
+        {'postingEntryId' in row && <details className="mt-3 text-xs text-slate-600">
+          <summary className="w-fit cursor-pointer py-1 font-medium">Journal references</summary>
+          <dl className="mt-1 grid gap-2 wrap-anywhere sm:grid-cols-2">
+            <div><dt>Posting</dt><dd className="mt-1 font-mono">{row.postingEntryId}</dd></div>
+            <div><dt>Reversal</dt><dd className="mt-1 font-mono">{row.reversalEntryId}</dd></div>
+          </dl>
+        </details>}
       </article>)}
     </div>
   </section>;
@@ -497,7 +529,7 @@ export function GstPanel({ month }: { month: string }) {
   const { result, csvPath } = useReport<GstSummary>('gst-summary', { month });
   const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   return (
-    <ReportBody state={result} csvPath={csvPath} title={() => 'GST summary'} subtitle={(g) => `${monthName(g.month)} · output tax, input credit and what is payable`}>
+    <ReportBody state={result} csvPath={csvPath} downloadDisabled={result.isFetching} status={() => result.isFetching ? <span role="status" className="text-xs text-slate-600">Refreshing…</span> : null} title={() => 'GST summary'} subtitle={(g) => `${monthName(g.month)} · output tax, input credit and what is payable`}>
       {(g) => (
         <div className="divide-y divide-slate-200">
           <GstSection title="Output tax (sales)" side={g.output} />
@@ -515,7 +547,8 @@ export function GstPanel({ month }: { month: string }) {
             <HeadCard title="Net payable" region="Net payable" amounts={g.netPayable} tone="blue" />
             <HeadCard title="Credit carried forward" region="Carry forward" amounts={g.carryForward} tone="slate" />
           </div>
-          <InvoiceReversalDifferences month={g.month} monthLabel={monthName(g.month)} rows={g.invoiceReversals} />
+          <ReversalDifferences kind="invoice" month={g.month} monthLabel={monthName(g.month)} rows={g.invoiceReversals} refreshing={result.isFetching} />
+          <ReversalDifferences kind="input" month={g.month} monthLabel={monthName(g.month)} rows={g.inputReversals} refreshing={result.isFetching} />
         </div>
       )}
     </ReportBody>

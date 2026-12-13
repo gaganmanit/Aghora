@@ -266,7 +266,7 @@ export async function analytics(db: DbOrTx, user: AuthUser, q: { from?: string; 
     budgetVsActual(db, { projectId: q.projectId, to }),
     pendingApprovals(db, user, today),
     governance(db, today, user.id),
-    gstMonthSummary(db as never, q.gstPeriod ?? gstReturnMonth(to, today)),
+    gstMonthSummary(db, q.gstPeriod ?? gstReturnMonth(to, today)),
   ]);
   return { from, to, projectId: q.projectId ?? null, today, cashflow, forecast, budgets, approvals, governance: gov, gst };
 }
