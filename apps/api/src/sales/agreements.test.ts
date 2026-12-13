@@ -38,6 +38,28 @@ describe('negotiated construction agreements', () => {
     expect((await go(w.supervisor, 'PUT', url, { basis: a.basis, revision: 0, draft: defaultAgreement('smart') })).statusCode).toBe(403);
   });
 
+  it('binds a negotiation to the operator who reviewed it without persisting the operator check in the terms', async () => {
+    const q = await newQuote();
+    const url = `/api/quotations/${q.id}/agreement`;
+    const { basis, revision } = await ok(await go(w.owner, 'GET', url));
+    const draft = defaultAgreement('premium');
+    draft.segments.push({ title: 'Selected finish', text: 'Use the approved stone sample.' });
+    const save = { basis, revision, draft, expectedOperatorId: w.owner.id };
+    const audits = () => w.db.select().from(auditLog).where(eq(auditLog.entity, 'construction_agreements'));
+    const before = await audits();
+    const mismatch = await go(w.manager, 'PUT', url, save);
+    expect(mismatch.statusCode).toBe(409);
+    expect(mismatch.json().code).toBe('AGREEMENT_OPERATOR_CHANGED');
+    expect((await go(w.owner, 'PUT', url, { ...save, expectedOperatorId: 'unknown' })).statusCode).toBe(400);
+    expect(await audits()).toHaveLength(before.length);
+    expect(await ok(await go(w.manager, 'GET', url))).toMatchObject({ revision: 0, draft: null, history: [] });
+    const saved = await ok(await go(w.owner, 'PUT', url, save));
+    expect(saved).toMatchObject({ revision: 1, draft });
+    expect(saved.draft).not.toHaveProperty('expectedOperatorId');
+    expect(saved.quoteSnapshot).not.toHaveProperty('expectedOperatorId');
+    expect(await audits()).toHaveLength(before.length + 1);
+  });
+
   it('saves upgrades as the excess over their allowance, preserves revisions and audits the actor', async () => {
     const q = await newQuote();
     const url = `/api/quotations/${q.id}/agreement`;

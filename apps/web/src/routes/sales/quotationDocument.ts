@@ -1,3 +1,4 @@
+import { ApiError } from '../../api';
 import type { DocSettings } from '../../masterData';
 import type { QuoteDetail } from './types';
 
@@ -7,4 +8,20 @@ export function quotationDocumentContacts(quote: QuoteDetail, settings: DocSetti
     client: quote.documentContacts?.client ?? quote.lead,
     company: { ...settings, ...quote.documentContacts?.company },
   };
+}
+
+/** A successful response must describe the exact document that was opened. */
+export function checkQuotationId(id: string, quote: QuoteDetail | undefined) {
+  if (!quote || quote.id !== id) {
+    throw new ApiError(409, 'QUOTATION_MISMATCH', 'Could not confirm the requested quotation. Open it again.');
+  }
+  return quote;
+}
+
+export function quotationDocumentStatus(quote: QuoteDetail, today: string) {
+  return quote.status === 'cancelled' ? 'WITHDRAWN'
+    : quote.superseded || quote.outcome === 'superseded' ? 'SUPERSEDED'
+      : quote.status !== 'posted' ? 'DRAFT - NOT APPROVED'
+        : quote.outcome === 'declined' ? 'DECLINED'
+          : !quote.outcome && quote.validUntil < today ? 'EXPIRED' : null;
 }

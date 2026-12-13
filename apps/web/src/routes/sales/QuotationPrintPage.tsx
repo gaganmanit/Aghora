@@ -1,15 +1,16 @@
 import { proposalTerms, specification } from './proposal';
-import { quotationDocumentContacts } from './quotationDocument';
+import { checkQuotationId, quotationDocumentContacts, quotationDocumentStatus } from './quotationDocument';
 import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { hashKey, useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, cn, formatDate, LoadingState, LogoMark } from '../../components/ui';
 import { docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
-import { quoteDisplayStatus, quoteKey, sqft, type QuoteDetail } from './types';
+import { quoteKey, sqft, type QuoteDetail } from './types';
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
 const num = `${cell} text-right tabular-nums whitespace-nowrap`;
@@ -19,24 +20,69 @@ const rupees = (p: number) => formatINR(p).replace(/\.00$/, '');
 
 /** Screen preview with a dedicated, paginated PDF download for sharing with the client. */
 export function QuotationPrintPage({ id }: { id: string }) {
-  const q = useQuery({ queryKey: quoteKey(id), queryFn: () => api<QuoteDetail>(`/api/quotations/${id}`) });
+  return <PrintPreview key={id} id={id} />;
+}
+
+function previewBasis(quote: QuoteDetail, settings: Map<string, unknown> | undefined) {
+  return hashKey([quote, quotationDocumentStatus(quote, todayIst()), quote.documentContacts ? null : docSettings(settings)]);
+}
+
+function PrintPreview({ id }: { id: string }) {
+  const q = useQuery({
+    queryKey: quoteKey(id), queryFn: async () => checkQuotationId(id, await api<QuoteDetail>(`/api/quotations/${id}`)),
+    retry: false, refetchOnWindowFocus: 'always',
+  });
   const settingsQ = useSettings(!!q.data && !q.data.documentContacts);
-  const error = q.error ?? (!q.data?.documentContacts && settingsQ.error);
-  if (error) return <ErrorBanner error={error} />;
+  const mounted = useRef(false);
+  const busy = useRef(false);
+  const [checking, setChecking] = useState(false);
+  const [review, setReview] = useState(false);
+  const [failed, setFailed] = useState<unknown>(null);
+  const rendered = q.data && previewBasis(q.data, settingsQ.data);
+  const latest = useRef(rendered);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useLayoutEffect(() => { latest.current = rendered; }, [rendered]);
+
+  async function verify(print: boolean) {
+    if (busy.current) return;
+    busy.current = true;
+    setChecking(true);
+    try {
+      const result = await q.refetch({ throwOnError: true });
+      if (!mounted.current) return;
+      const current = checkQuotationId(id, result.data);
+      const company = current.documentContacts ? undefined : (await settingsQ.refetch({ throwOnError: true })).data;
+      if (!mounted.current) return;
+      if (!company && !current.documentContacts) throw new ApiError(0, 'PRINT_COMPANY', 'Could not confirm the company details.');
+      setFailed(null);
+      // A new status or price must be seen on screen before the print dialog opens.
+      const changed = rendered !== previewBasis(current, company) || rendered !== latest.current;
+      setReview(changed);
+      if (print && !changed) window.print();
+    } catch (error) {
+      if (mounted.current) setFailed(error);
+    } finally {
+      busy.current = false;
+      if (mounted.current) setChecking(false);
+    }
+  }
+
+  const error = failed ?? q.error ?? (!q.data?.documentContacts && settingsQ.error);
+  if (error) return (
+    <div className="space-y-3 print:hidden">
+      <BackLink to={`/quotations/${id}`}>Back to the quotation</BackLink>
+      <ErrorBanner error={error} />
+      <Button variant="secondary" loading={checking} onClick={() => void verify(false)}>Retry preview</Button>
+    </div>
+  );
   if (!q.data || (!q.data.documentContacts && !settingsQ.data)) return <LoadingState />;
   const quote = q.data;
   const { client, company: s } = quotationDocumentContacts(quote, docSettings(settingsQ.data));
-  const display = quoteDisplayStatus(quote, todayIst());
-  const watermark =
-    quote.status !== 'posted'
-      ? quote.status === 'cancelled'
-        ? 'WITHDRAWN'
-        : 'DRAFT – not approved'
-      : display === 'superseded'
-        ? 'SUPERSEDED'
-        : display === 'declined'
-          ? 'DECLINED'
-          : null;
+  const status = quotationDocumentStatus(quote, todayIst());
+  const watermark = status === 'DRAFT - NOT APPROVED' ? 'DRAFT – not approved' : status;
   const ref = quote.docNo ? `${quote.docNo}${quote.version > 1 ? ` (v${quote.version})` : ''}` : 'Draft';
   const specLabels = [...new Set(quote.tiers.flatMap((t) => t.specs.map((x) => x.label)))];
   const chosen = quote.acceptedTier;
@@ -51,11 +97,13 @@ export function QuotationPrintPage({ id }: { id: string }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <QuotationPdfButton quote={quote} />
-          <Button variant="secondary" icon={Printer} onClick={() => window.print()}>
+          <Button variant="secondary" icon={Printer} loading={checking} disabled={q.isFetching || (!quote.documentContacts && settingsQ.isFetching)} onClick={() => void verify(true)}>
             Print preview
           </Button>
         </div>
       </div>
+
+      {review && <p role="status" className="rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-900 print:hidden">Quotation details changed. Review the updated preview, then choose Print preview again.</p>}
 
       <article
         aria-label="Construction proposal"

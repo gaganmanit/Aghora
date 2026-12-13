@@ -56,8 +56,8 @@ const listQuery = z.object({
 const notOpen = () => new DomainError('WO_NOT_OPEN', 409, 'Measurements are recorded only against an issued, open work order');
 
 /** The work order a measurement is against: issued and open; the user must be on its project. */
-async function openWorkOrder(db: DbOrTx, woId: string, user: Pick<AuthUser, 'role' | 'projectIds'>) {
-  const [wo] = await db.select().from(workOrders).where(eq(workOrders.id, woId));
+async function openWorkOrder(db: Tx, woId: string, user: Pick<AuthUser, 'role' | 'projectIds'>) {
+  const [wo] = await db.select().from(workOrders).where(eq(workOrders.id, woId)).for('update');
   if (!wo) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown work order');
   assertProjectAccess(user as AuthUser, wo.projectId);
   if (wo.status !== 'posted' || wo.workStatus !== 'open') throw notOpen();
@@ -76,7 +76,7 @@ interface PreparedMb {
  * needs (MISSING_DIMENSION), and no scope line measured below zero on the sheet once
  * deductions are taken (NEGATIVE_MEASUREMENT).
  */
-async function prepareMb(db: DbOrTx, input: MbCreate, user: Pick<AuthUser, 'role' | 'projectIds'>): Promise<PreparedMb> {
+async function prepareMb(db: Tx, input: MbCreate, user: Pick<AuthUser, 'role' | 'projectIds'>): Promise<PreparedMb> {
   const wo = await openWorkOrder(db, input.workOrderId, user);
   if (input.mbDate < wo.woDate) throw new DomainError('BAD_DATE', 422, 'A measurement cannot be dated before its work order');
   if (input.mbDate > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'A measurement cannot be dated in the future');
@@ -295,8 +295,21 @@ export async function createMeasurement(tx: Tx, input: MbCreate, user: AuthUser,
   return after;
 }
 
+/**
+ * The work order serialises its measurements, closure and new RA reservations.
+ * Take it before the sheet row, matching createRaBill's WO -> measurement order.
+ * Re-read the sheet after waiting so a newly acquired bill hold is authoritative.
+ */
+async function lockMeasurementOrder(tx: Tx, id: string): Promise<boolean> {
+  const [reference] = await tx.select({ workOrderId: measurementBooks.workOrderId }).from(measurementBooks).where(eq(measurementBooks.id, id));
+  if (!reference) return false;
+  await tx.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.id, reference.workOrderId)).for('update');
+  return true;
+}
+
 /** Edits a draft sheet (its recorder only); `lines` replaces all rows. */
 export async function updateMeasurement(tx: Tx, id: string, patch: MbPatch, user: AuthUser, audit: AuditInfo = {}) {
+  if (!(await lockMeasurementOrder(tx, id))) throw docNotFound();
   const [locked] = await tx.select().from(measurementBooks).where(eq(measurementBooks.id, id)).for('update');
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} measurement cannot be edited`);
@@ -329,6 +342,7 @@ registerDocType<MbDoc>(DOC_TYPE, {
     return r ? { ...r, journalEntryId: null } : null;
   },
   async loadForUpdate(tx, id) {
+    if (!(await lockMeasurementOrder(tx, id))) return null;
     const [r] = await tx.select(docColumns).from(measurementBooks).where(eq(measurementBooks.id, id)).for('update');
     return r ? { ...r, journalEntryId: null } : null;
   },
@@ -342,6 +356,8 @@ registerDocType<MbDoc>(DOC_TYPE, {
   },
   /** Verifying a sheet that takes a scope line past its contract quantity needs the verifier's reason (MB_EXCEEDS_CONTRACT). */
   async beforeApprove(tx, doc, comment, actor) {
+    const [wo] = await tx.select().from(workOrders).where(eq(workOrders.id, doc.workOrderId));
+    if (!wo || wo.status !== 'posted' || wo.workStatus !== 'open') throw notOpen();
     const mb = await getMeasurement(tx, doc.id);
     const over = mb.abstract.filter((a) => a.exceeds);
     if (over.length === 0) return;

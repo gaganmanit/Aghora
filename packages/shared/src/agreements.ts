@@ -87,6 +87,8 @@ export const agreementSaveSchema = z
     revision: z.number().int().min(0).max(2147483646),
     basis: z.string().min(1).max(128),
     draft: agreementDraftSchema,
+    // Transport check for editors left open across a session change. Never part of the agreement.
+    expectedOperatorId: z.string().uuid().optional(),
   })
   .strict();
 export interface AgreementState {

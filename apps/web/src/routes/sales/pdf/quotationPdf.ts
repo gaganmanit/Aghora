@@ -1,5 +1,5 @@
 import { proposalTerms, specification } from '../proposal';
-import { quotationDocumentContacts } from '../quotationDocument';
+import { quotationDocumentContacts, quotationDocumentStatus } from '../quotationDocument';
 import { ApiError } from '../../../api';
 import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
 import { jsPDF } from 'jspdf';
@@ -51,11 +51,7 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   const ref = quote.docNo ?? 'Draft quotation';
   const tiers = QUOTE_TIERS.flatMap((tier) => quote.tiers.filter((t) => t.tier === tier));
   const selected = tiers.find((t) => t.tier === quote.acceptedTier);
-  const status = quote.status === 'cancelled' ? 'WITHDRAWN'
-    : quote.superseded || quote.outcome === 'superseded' ? 'SUPERSEDED'
-      : quote.status !== 'posted' ? 'DRAFT - NOT APPROVED'
-        : quote.outcome === 'declined' ? 'DECLINED'
-          : !quote.outcome && quote.validUntil < today ? 'EXPIRED' : null;
+  const status = quotationDocumentStatus(quote, today);
   let y = 40;
   const text = (value: string, x: number, yy: number, size = 9, color = INK, weight: 'normal' | 'bold' = 'normal', opts: Parameters<jsPDF['text']>[3] = {}) => {
     pdf.setFont('NotoSans', weight).setFontSize(size).setTextColor(color);

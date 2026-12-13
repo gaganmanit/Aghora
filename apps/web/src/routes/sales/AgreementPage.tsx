@@ -14,9 +14,9 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
 import { Download, Save } from 'lucide-react';
-import { useState } from 'react';
-import { api, ApiError } from '../../api';
-import { useMe } from '../../auth';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError, type SessionUser } from '../../api';
+import { meQuery, useMe } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, Callout, Card, DocPageSkeleton, Field, Input, PageHeader, Select, Tabs, toast } from '../../components/ui';
@@ -55,33 +55,114 @@ function canPrint(q: QuoteDetail, draft: AgreementDraft) {
   return q.status === 'posted' && q.outcome === 'accepted' && q.acceptedTier === draft.tier && !q.superseded;
 }
 
+const accessDenied = (error: unknown) => error instanceof ApiError &&
+  ([401, 403, 404].includes(error.status) || error.code === 'AGREEMENT_OPERATOR_CHANGED');
+const officeAccessRemoved = new ApiError(403, 'FORBIDDEN', 'Agreement access is unavailable for this account.');
+const correctAgreement = (record: RecordData | undefined, id: string) => !!record && record.currentQuote?.id === id && record.quoteSnapshot?.id === id;
+// Saved revisions are immutable. Include live authority/status fields separately from
+// commercial basis so a booking or withdrawal never silently adopts local terms.
+const agreementIdentity = (record: RecordData) => JSON.stringify({
+  id: record.currentQuote.id, snapshotId: record.quoteSnapshot.id, basis: record.basis, revision: record.revision,
+  draft: record.draft, editable: record.editable, stale: record.stale, signed: !!record.signedCopyOnFile,
+  status: record.currentQuote.status, outcome: record.currentQuote.outcome, acceptedTier: record.currentQuote.acceptedTier,
+  superseded: record.currentQuote.superseded, booking: record.currentQuote.booking,
+});
+
 export function AgreementPage({ id }: { id: string }) {
+  const qc = useQueryClient();
   const settings = useSettings();
-  const me = useMe().data;
+  const session = useMe();
+  const me = session.data;
+  // Only this mounted page retains the opening record/operator and the editor's
+  // local state. Denied content is never rendered or written to browser storage.
+  const retained = useRef<{ id: string; record: RecordData; operator: SessionUser; settings: DocSettings } | null>(null);
+  if (retained.current?.id !== id) retained.current = null;
+  const [denied, setDenied] = useState<unknown>(null);
+  const [checkError, setCheckError] = useState<unknown>(null);
+  const [checking, setChecking] = useState(false);
+  const [confirmed, setConfirmed] = useState(0);
+  const changedOperator = !!me && !!retained.current && retained.current.operator.id !== me.id;
   const result = useQuery({
-    queryKey: agreementKey(id),
-    queryFn: () => getAgreement(id),
-    retry: false,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
+    queryKey: agreementKey(id), queryFn: () => getAgreement(id),
+    enabled: !denied && !changedOperator && me?.role !== 'supervisor',
+    retry: false, refetchOnMount: 'always', refetchOnWindowFocus: false,
   });
-  if (result.error)
-    return (
-      <div className="space-y-3">
-        <DocLoadError error={result.error} backTo="/agreements" backLabel="All agreements" />
-        <Button variant="secondary" onClick={() => void result.refetch()} loading={result.isFetching}>
-          Retry
-        </Button>
-      </div>
-    );
-  if (!me || settings.isPending || !result.data || (result.isFetching && !result.isFetchedAfterMount)) return <DocPageSkeleton />;
-  return <AgreementEditor initial={result.data} settings={docSettings(settings.data)} allowed={can(me.role, 'quotes.create')} />;
+  const operatorError = changedOperator ? new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', 'The signed-in account changed. Return with the account that started this edit.') : null;
+  const hardError = accessDenied(result.error) ? result.error : accessDenied(session.error) ? session.error
+    : denied || (me?.role === 'supervisor' ? officeAccessRemoved : operatorError);
+  const hide = (error: unknown) => {
+    qc.removeQueries({ queryKey: agreementKey(id), exact: true });
+    setDenied(error);
+  };
+  useEffect(() => {
+    if (hardError) {
+      // Preserve the editor instance in memory but purge its shared query cache.
+      setDenied((error: unknown) => error || hardError);
+      qc.removeQueries({ queryKey: agreementKey(id), exact: true });
+    }
+  }, [result.error, result.data, hardError, qc, id]);
+  const check = async (): Promise<RecordData> => {
+    setChecking(true); setCheckError(null);
+    try {
+      // Refresh the shared identity query as well as the document. A plain /me
+      // request leaves an earlier query.error in place and cannot restore access.
+      const active = await qc.fetchQuery({ ...meQuery, staleTime: 0 });
+      if (active.role === 'supervisor') throw officeAccessRemoved;
+      const memory = retained.current;
+      if (memory && active.id !== memory.operator.id) throw new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', 'The signed-in account changed. Return with the account that started this edit.');
+      const latest = await getAgreement(id);
+      if (!correctAgreement(latest, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed. Your local terms are kept.');
+      if (hardError && memory && agreementIdentity(latest) !== agreementIdentity(memory.record)) {
+        throw new ApiError(409, 'AGREEMENT_CHANGED', 'The saved agreement changed while access was unavailable. Open its latest revision from All agreements.');
+      }
+      qc.setQueryData(agreementKey(id), latest);
+      setDenied(null);
+      setConfirmed(value => value + 1);
+      return latest;
+    } catch (error) {
+      if (accessDenied(error)) hide(error);
+      else if (hardError) qc.removeQueries({ queryKey: agreementKey(id), exact: true });
+      setCheckError(error);
+      throw error;
+    } finally { setChecking(false); }
+  };
+  if (!retained.current && me && !session.error && !settings.isPending && result.data && !result.error
+    && !result.isFetching && result.isFetchedAfterMount && !hardError && correctAgreement(result.data, id)) {
+    retained.current = { id, record: result.data, operator: me, settings: docSettings(settings.data) };
+  }
+  const memory = retained.current;
+  const hidden = !!hardError || !me;
+  const unavailable = hardError || (!memory && result.error);
+  const recovery = unavailable ? <div className="space-y-3">
+    <DocLoadError error={unavailable} backTo="/agreements" backLabel="All agreements" />
+    <ErrorBanner error={checkError} />
+    <Button variant="secondary" onClick={() => { void check().catch(() => {}); }} loading={checking}>Check agreement</Button>
+  </div> : null;
+  if (!memory) {
+    if (recovery) return recovery;
+    if (result.data && !result.isFetching && !correctAgreement(result.data, id)) return <DocLoadError error={new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed. Reopen it from All agreements.')} backTo="/agreements" backLabel="All agreements" />;
+    return <DocPageSkeleton />;
+  }
+  return <>
+    {recovery}
+    <AgreementEditor key={id} initial={result.data ?? memory.record} settings={settings.data ? docSettings(settings.data) : memory.settings}
+      allowed={!!me && can(me.role, 'quotes.create')} operator={me ?? memory.operator}
+      readError={result.error || session.error} fetching={result.isFetching || session.isFetching || checking}
+      hidden={hidden} confirmed={confirmed} onCheck={check} onDenied={hide} onBaseline={(record) => { if (retained.current?.id === id) retained.current.record = record; }} />
+  </>;
 }
 
 /** Keep the base revision pinned during editing. Background fetches must never replace unsaved terms. */
-function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; settings: DocSettings; allowed: boolean }) {
+function AgreementEditor({ initial, settings, allowed, operator, readError, fetching, hidden, confirmed, onCheck, onDenied, onBaseline }: {
+  initial: RecordData; settings: DocSettings; allowed: boolean; operator: SessionUser; readError: unknown;
+  fetching: boolean; hidden: boolean; confirmed: number; onCheck: () => Promise<RecordData>; onDenied: (error: unknown) => void; onBaseline: (record: RecordData) => void;
+}) {
   const qc = useQueryClient();
   const [record, setRecord] = useState(initial);
+  useEffect(() => { onBaseline(record); }, [record, onBaseline]);
+  const [operatorId] = useState(operator.id);
+  const [needsCheck, setNeedsCheck] = useState(false);
+  const [reviewed, setReviewed] = useState<RecordData | null>(null);
   const [draft, setDraft] = useState(() => initialDraft(initial, settings));
   const [tried, setTried] = useState(false);
   const [earlier, setEarlier] = useState('');
@@ -90,6 +171,19 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
   const [previous, setPrevious] = useState<RecordData | null>(null);
   const current = record.currentQuote;
   const id = current.id;
+  const sameSaved = correctAgreement(initial, id) && agreementIdentity(initial) === agreementIdentity(record);
+  const operatorChanged = operator.id !== operatorId;
+  const blocked = !!readError || fetching || needsCheck || !sameSaved || operatorChanged;
+  const assertCurrent = () => {
+    const state = qc.getQueryState<RecordData>(agreementKey(id));
+    if (blocked || !state || state.error || state.isInvalidated || state.fetchStatus !== 'idle' || !state.data || agreementIdentity(state.data) !== agreementIdentity(record)) {
+      throw new ApiError(409, 'AGREEMENT_CHECK_REQUIRED', 'Check the saved agreement before continuing. Your local terms are kept.');
+    }
+  };
+  const failed = (error: unknown) => {
+    if (accessDenied(error)) onDenied(error);
+    else if (!(error instanceof ApiError) || error.status !== 422) setNeedsCheck(true);
+  };
   const shown = previous ?? record;
   const frozen = !!previous || !record.editable;
   const editable = allowed && !frozen;
@@ -112,14 +206,20 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
   const ready = !changed && !previous && printable(record);
   const changes = changed || !record.draft || record.stale;
   const save = useMutation({
-    mutationFn: (next: AgreementDraft) =>
-      api<RecordData>(agreementUrl(id), { method: 'PUT', body: { basis: record.basis, revision: record.revision, draft: next } }),
-    onError: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+    mutationFn: async (next: AgreementDraft) => {
+      assertCurrent();
+      const saved = await api<RecordData>(agreementUrl(id), { method: 'PUT', body: { basis: record.basis, revision: record.revision, draft: next, expectedOperatorId: operatorId } });
+      if (!correctAgreement(saved, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed. Your local terms are kept.');
+      return saved;
+    },
+    onError: (error) => { failed(error); window.scrollTo({ top: 0, behavior: 'smooth' }); },
     onSuccess: (saved) => {
       setRecord(saved);
       setDraft(saved.draft!);
       setChanged(false);
       setTried(false);
+      setNeedsCheck(false);
+      setReviewed(null);
       qc.setQueryData(agreementKey(id), saved);
       void qc.invalidateQueries({ queryKey: agreementsKey });
       toast.success('Agreement saved · Revision ' + saved.revision);
@@ -127,7 +227,8 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
     },
   });
   const historic = useMutation({
-    mutationFn: (revision: number) => getAgreement(id, revision),
+    mutationFn: (revision: number) => { assertCurrent(); return getAgreement(id, revision); },
+    onError: failed,
     onSuccess: (data) => {
       setPrevious(data);
       setTab('preview');
@@ -137,7 +238,17 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
   const download = useMutation({
     mutationFn: async () => {
       try {
+        assertCurrent();
+        // Loading a retired or slow module can outlast the original permission or revision.
+        const renderer = await import('./pdf/agreementPdf').catch(() => {
+          throw new ApiError(0, 'PDF_MODULE', 'PDF tools could not load. Reload the agreement and retry.');
+        });
+        assertCurrent();
+        const activeOperator = await api<SessionUser>('/api/me');
+        if (activeOperator.role === 'supervisor') throw officeAccessRemoved;
+        if (activeOperator.id !== operatorId) throw new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', 'The signed-in account changed. Reopen the agreement before continuing.');
         const latest = await getAgreement(id, previous?.revision);
+        if (!correctAgreement(latest, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed.');
         if (!latest.draft || latest.revision !== shown.revision || (!previous && latest.basis !== record.basis)) {
           throw new ApiError(409, 'AGREEMENT_CONFLICT', 'The agreement or quotation changed. Reload to review the latest revision.');
         }
@@ -148,9 +259,6 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
           previous || !latest.editable
             ? { ...latest.currentQuote, ...latest.quoteSnapshot, docNo: latest.quoteSnapshot.docNo ?? latest.currentQuote.docNo }
             : latest.currentQuote;
-        const renderer = await import('./pdf/agreementPdf').catch(() => {
-          throw new ApiError(0, 'PDF_MODULE', 'PDF tools could not load. Reload the agreement and retry.');
-        });
         const pdf = await renderer.buildAgreementPdf(source, latest.draft, latest.revision, ready);
         await pdf.save(renderer.agreementPdfFilename(source, latest.revision), { returnPromise: true });
       } catch (error) {
@@ -158,8 +266,25 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
         throw new ApiError(0, 'AGREEMENT_PDF', 'Could not load or save the agreement PDF. Check your connection and retry.');
       }
     },
+    onError: failed,
   });
-  const busy = save.isPending || download.isPending || historic.isPending;
+  const check = useMutation({
+    mutationFn: onCheck,
+    onSuccess: (latest) => {
+      if (agreementIdentity(latest) === agreementIdentity(record)) { setNeedsCheck(false); setReviewed(null); }
+      else { setNeedsCheck(true); setReviewed(latest); }
+    },
+    onError: failed,
+  });
+  useEffect(() => {
+    if (!confirmed || hidden || operatorChanged) return;
+    // A completed check replaces an earlier failed-action message. Keep a newer
+    // saved revision explicit rather than showing an old Save failure as current.
+    save.reset(); download.reset(); historic.reset();
+    setNeedsCheck(!sameSaved);
+    setReviewed(sameSaved ? null : initial);
+  }, [confirmed]);
+  const busy = save.isPending || download.isPending || historic.isPending || check.isPending;
   useBlocker({ shouldBlockFn: () => changed && !window.confirm('Discard unsaved agreement changes?'), enableBeforeUnload: changed });
 
   const update = (patch: Partial<AgreementDraft>) => {
@@ -194,6 +319,9 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
   const firstListed = record.history.at(-1)?.revision ?? 1;
   const earlierNumber = Number(earlier);
   const canOpenEarlier = Number.isInteger(earlierNumber) && earlierNumber >= 1 && earlierNumber < firstListed;
+  // All hooks and local fields remain mounted, but denied/foreign-account terms
+  // have no DOM representation. Only the page's explicit fresh check can reveal them.
+  if (hidden) return null;
   return (
     <div className="space-y-4">
       <PageHeader
@@ -212,21 +340,35 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
             <Link to={AGREEMENTS_PATH} className="px-2 text-sm font-medium text-blue-700 hover:underline">
               All agreements
             </Link>
-            {signed && <SignedDownloadButton bookingId={signed.id} bookingNo={signed.bookingNo}/>}
+            {signed && !blocked && <SignedDownloadButton bookingId={signed.id} bookingNo={signed.bookingNo}/>}
             {!signed && shown.draft && !changed && (!shown.stale || frozen) && (
-              <Button variant="secondary" icon={Download} disabled={busy} loading={download.isPending} onClick={() => download.mutate()}>
+              <Button variant="secondary" icon={Download} disabled={busy || blocked} loading={download.isPending} onClick={() => download.mutate()}>
                 {ready ? 'PDF for signing' : 'Download draft PDF'}
               </Button>
             )}
             {editable && (
-              <Button icon={Save} disabled={busy || !changes} loading={save.isPending} onClick={saveDraft}>
+              <Button icon={Save} disabled={busy || blocked || !changes} loading={save.isPending} onClick={saveDraft}>
                 Save agreement
               </Button>
             )}
           </>
         }
       />
-      <ErrorBanner error={save.error || historic.error || download.error} />
+      <ErrorBanner error={save.error || historic.error || download.error || check.error} />
+      {blocked && <Callout tone="warning" title={operatorChanged ? 'Signed-in account changed' : !sameSaved ? 'Saved agreement changed' : 'Agreement check needed'}
+        action={<div className="flex flex-wrap gap-2">
+          <Button variant="secondary" loading={check.isPending || fetching} disabled={busy || operatorChanged} onClick={() => check.mutate()}>Check agreement</Button>
+          {reviewed && !operatorChanged && <Button variant="secondary" disabled={busy} onClick={() => {
+            if (changed && !window.confirm('Replace your unsaved agreement changes with the latest saved revision?')) return;
+            setRecord(reviewed); setDraft(initialDraft(reviewed, settings)); setChanged(false); setTried(false); setPrevious(null);
+            setTab(reviewed.editable && allowed ? 'pricing' : 'preview'); setReviewed(null); setNeedsCheck(false);
+            save.reset(); download.reset(); historic.reset();
+          }}>Load latest saved agreement</Button>}
+        </div>}>
+        {operatorChanged ? 'Your local terms are kept. Reopen the agreement with the account that started this edit.'
+          : !sameSaved ? 'Your local prices and wording are kept. Check the saved revision and quotation status before continuing.'
+            : 'Your local prices and wording are kept. Saving and downloads are paused until the saved agreement is confirmed.'}
+      </Callout>}
       {tried && !valid.success && (
         <Callout role="alert" tone="danger">
           Check the highlighted fields before saving.
@@ -329,7 +471,7 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
                           {new Date(h.savedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {h.savedBy}
                         </p>
                       </div>
-                      <Button size="sm" variant="secondary" disabled={changed} onClick={() => historic.mutate(h.revision)}>
+                      <Button size="sm" variant="secondary" disabled={changed || blocked || busy} onClick={() => historic.mutate(h.revision)}>
                         View revision {h.revision}
                       </Button>
                     </div>
@@ -346,7 +488,7 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
                           onChange={(e) => setEarlier(e.target.value)}
                         />
                       </Field>
-                      <Button variant="secondary" disabled={changed || !canOpenEarlier} onClick={() => historic.mutate(earlierNumber)}>
+                      <Button variant="secondary" disabled={changed || blocked || busy || !canOpenEarlier} onClick={() => historic.mutate(earlierNumber)}>
                         Open revision
                       </Button>
                     </div>
@@ -418,7 +560,7 @@ function AgreementEditor({ initial, settings, allowed }: { initial: RecordData; 
               <span className="text-sm text-slate-700">
                 With GST · <b>{total}</b>
               </span>
-              <Button size="sm" icon={Save} loading={save.isPending} disabled={busy} onClick={saveDraft}>
+              <Button size="sm" icon={Save} loading={save.isPending} disabled={busy || blocked} onClick={saveDraft}>
                 Save changes
               </Button>
             </div>

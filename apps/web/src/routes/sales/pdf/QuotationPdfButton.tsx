@@ -5,6 +5,7 @@ import { docSettings, useSettings } from '../../../masterData';
 import { todayIst } from '../../../workflow';
 import { ErrorBanner } from '../../../components/ErrorBanner';
 import { api, ApiError } from '../../../api';
+import { checkQuotationId } from '../quotationDocument';
 import { quoteKey, type QuoteDetail } from '../types';
 
 // Preserve specific server errors and the PDF font warning. Never display raw
@@ -20,19 +21,19 @@ export function QuotationPdfButton({ quote }: { quote: QuoteDetail }) {
   const qc = useQueryClient();
   const download = useMutation({
     mutationFn: async () => {
-      // Another session may have withdrawn or superseded this version while it was open.
-      const current = await api<QuoteDetail>(`/api/quotations/${quote.id}`).catch(error =>
-        failExport(error, 'PDF_QUOTE', 'Could not refresh the quotation. Check your connection and try again.'));
-      const [company, renderer] = await Promise.all([
-        current.documentContacts ? Promise.resolve(undefined) : settings.refetch({ throwOnError: true }).then(result => {
-          if (!result.data) throw new ApiError(0, 'PDF_COMPANY', 'Could not refresh company details. Try again.');
-          return result.data;
-        }).catch(error => failExport(error, 'PDF_COMPANY', 'Could not refresh company details. Check your connection and try again.')),
-        // A tab can outlive the files for the version it opened. Retrying the
-        // same failed import may stay cached until the user reloads the page.
-        import('./quotationPdf').catch(error =>
-          failExport(error, 'PDF_MODULE', 'PDF tools could not load. Reload this quotation, then choose Download PDF again.')),
-      ]);
+      // A tab can outlive the assets it opened. Resolve the renderer before the final read.
+      const renderer = await import('./quotationPdf').catch(error =>
+        failExport(error, 'PDF_MODULE', 'PDF tools could not load. Reload this quotation, then choose Download PDF again.'));
+      const read = async () => checkQuotationId(quote.id, await api<QuoteDetail>(`/api/quotations/${quote.id}`).catch(error =>
+        failExport(error, 'PDF_QUOTE', 'Could not refresh the quotation. Check your connection and try again.')));
+      const first = await read();
+      const company = first.documentContacts ? undefined : await settings.refetch({ throwOnError: true }).then(result => {
+        if (!result.data) throw new ApiError(0, 'PDF_COMPANY', 'Could not refresh company details. Try again.');
+        return result.data;
+      }).catch(error => failExport(error, 'PDF_COMPANY', 'Could not refresh company details. Check your connection and try again.'));
+      // Drafts depend on a separate settings read. A quotation can change or become
+      // inaccessible during that request. Never publish an earlier response over it.
+      const current = first.documentContacts ? first : await read();
       qc.setQueryData(quoteKey(current.id), current);
       try {
         const pdf = renderer.buildQuotationPdf(current, docSettings(company), todayIst());

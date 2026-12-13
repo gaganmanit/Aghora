@@ -1,6 +1,6 @@
 # Pass 3 · Full product verification
 
-[Pass 2](pass-02.md#production-verification) is live at `040134e`. Pass 3 is development work. No additional release has been approved or deployed.
+Pass 3 was deployed on 13 December 2026 at 10:20 IST. [Pass 2](pass-02.md#production-verification) was the preceding release.
 
 ## Invoice and reversal dates
 
@@ -184,4 +184,11 @@ A disk and a database can still disagree if the process fails after publication 
 
 ## Release status
 
-This revision is the candidate for the two GitHub runs on `release-1`. The branch run and draft pull request must both pass tests and image builds. Deployment is separate. Only `040134e` has been verified live. Migrations 0033 through 0035 were exercised in disposable databases. A production release requires the owner's authorization for this revision, verified encrypted backups of the database and files, retained rollback images and post-deployment checks. Main remains unmerged.
+[Revision 45557dd](https://github.com/gaganmanit/Aghora/commit/45557dd1c7c2d1cf313a2328cf96c9d8337d9811) passed both the [branch run](https://github.com/gaganmanit/Aghora/actions/runs/49056132929) and [draft pull request run](https://github.com/gaganmanit/Aghora/actions/runs/49056135971). Each passed tests and image builds. The branch log confirmed 2,091 passing tests. The owner approved deployment of this exact revision. Main remains unmerged.
+
+## Production verification
+
+- Two isolated starts upgraded 33 migrations to 36. Checksums of all original columns in 108 tables covering 198 fictional rows stayed unchanged. The server built the approved Git archive with cached dependencies and offline compilation. The previous API and web images were retained for rollback.
+- Before the switch, the encrypted database dump and upload archive were separately decrypted and checked in memory. The ERP API and web services were updated. The PostgreSQL container stayed in place. All three services reported healthy. The server confirmed 36 migrations, both signed-copy controls and six request indexes.
+- Public checks confirmed the current app, routes, service worker and database health. The previous and current app scripts and both releases' quotation and agreement PDF modules matched their deployed content hashes. Desktop Chromium and phone-sized WebKit followed the owner SSO redirect to login. No private production record was opened for the tests.
+- After deployment a disposable company on the approved API source switched from the exact old public web files to the new ones. Chromium and WebKit both downloaded and parsed a Premium quotation before and after switching at 390 and 1,440 pixels, with no quotation writes. Chromium retained an unsaved note while the update waited. All five upgrade checks passed.

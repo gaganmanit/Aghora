@@ -435,6 +435,11 @@ function asInput(b: RaBillDetail): RaBillCreate {
 
 /** Edits a draft bill (creator only). Measurements are collected again for the (new) bill date. */
 export async function updateRaBill(tx: Tx, id: string, patch: RaBillPatch, actor: Actor, audit: AuditInfo = {}, expectedRevision?: string) {
+  // Refreshing a draft can claim newly verified sheets. Serialize those claims
+  // with measurement cancellation, using the same WO -> RA -> MB order as creation.
+  const [reference] = await tx.select({ workOrderId: raBills.workOrderId }).from(raBills).where(eq(raBills.id, id));
+  if (!reference) throw docNotFound();
+  await tx.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.id, reference.workOrderId)).for('update');
   const [locked] = await tx.select().from(raBills).where(eq(raBills.id, id)).for('update');
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} RA bill cannot be edited`);

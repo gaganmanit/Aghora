@@ -28,6 +28,12 @@ const dayParams = z.object({ id: z.string().uuid(), date: dateSchema });
 
 const projectNotFound = () => new DomainError('PROJECT_NOT_FOUND', 404, 'Project not found');
 const taskTaken = () => new DomainError('TASK_NAME_TAKEN', 409, 'This project already has a task with that name');
+const taskOperator = z.string().uuid().optional();
+const assertTaskOperator = (expected: string | undefined, actual: string) => {
+  if (expected && expected.toLowerCase() !== actual) {
+    throw new DomainError('TASK_OPERATOR_CHANGED', 409, 'The signed-in operator changed. Check the original site and operator before saving.');
+  }
+};
 
 /** `date` minus `days` calendar days. */
 function minusDays(date: string, days: number): string {
@@ -191,7 +197,9 @@ export async function taskRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/projects/:id/tasks', { preHandler: writers }, async (req, reply) => {
     const { id } = projectParams.parse(req.params);
     assertProjectAccess(req.user, id);
-    const body = taskCreateSchema.parse(req.body);
+    const { expectedOperatorId, ...input } = z.object({ expectedOperatorId: taskOperator }).passthrough().parse(req.body);
+    const body = taskCreateSchema.parse(input);
+    assertTaskOperator(expectedOperatorId, req.user.id);
     const { actor, audit } = actorAndAudit(req);
     try {
       const row = await app.db.transaction(async (tx) => {
@@ -211,12 +219,20 @@ export async function taskRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/projects/:id/tasks/:taskId', { preHandler: writers }, async (req) => {
     const { id, taskId } = taskParams.parse(req.params);
     assertProjectAccess(req.user, id);
-    const patch = taskPatchSchema.parse(req.body);
+    const { expected, expectedOperatorId, ...input } = z.object({
+      expectedOperatorId: taskOperator,
+      expected: z.object({ name: z.string().max(150), code: z.string().max(20).nullable(), active: z.boolean() }).strict().optional(),
+    }).passthrough().parse(req.body);
+    const patch = taskPatchSchema.parse(input);
+    assertTaskOperator(expectedOperatorId, req.user.id);
     const { actor, audit } = actorAndAudit(req);
     try {
       return await app.db.transaction(async (tx) => {
         const [before] = await tx.select().from(projectTasks).where(and(eq(projectTasks.id, taskId), eq(projectTasks.projectId, id))).for('update');
         if (!before) throw new DomainError('TASK_NOT_FOUND', 404, 'Task not found');
+        if (expected && (before.name !== expected.name || before.code !== expected.code || before.active !== expected.active)) {
+          throw new DomainError('TASK_CHANGED', 409, 'The saved task changed. Review it before saving.');
+        }
         const [after] = await tx.update(projectTasks).set(patch).where(eq(projectTasks.id, taskId)).returning();
         await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'project_tasks', entityId: taskId, before, after });
         return after!;

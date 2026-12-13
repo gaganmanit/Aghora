@@ -73,3 +73,50 @@ it.each([false, true])('exports the refreshed saved contacts despite unavailable
   expect(screen.queryByRole('alert')).toBeNull();
   expect(build).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled', acceptedTier: 'premium', documentContacts: sampleDocumentContacts }), expect.anything(), expect.any(String));
 });
+
+it('blocks a different quotation ID before loading the PDF renderer', async () => {
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+  const quote = sampleQuotation({ documentContacts: sampleDocumentContacts });
+  server.use(http.get('/api/quotations/:id', () => HttpResponse.json({ ...quote, id: quote.leadId })));
+  const renderer = await import('./quotationPdf');
+  const build = vi.spyOn(renderer, 'buildQuotationPdf').mockImplementation(() => { throw Error('Must not render'); });
+  renderWithQuery(<QuotationPdfButton quote={quote} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('requested quotation');
+  expect(build).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('uses the final status after a slow draft company check, denial %s', async denied => {
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+  const quote = sampleQuotation({ documentContacts: null, status: 'draft' });
+  let checks = 0, final = false;
+  server.use(
+    http.get('/api/settings', () => {
+      if (checks > 0) final = true;
+      return HttpResponse.json(SETTINGS);
+    }),
+    http.get('/api/quotations/:id', () => {
+      checks++;
+      if (!final) return HttpResponse.json(quote);
+      return denied
+        ? HttpResponse.json({ message: 'Access withdrawn' }, { status: 403 })
+        : HttpResponse.json({ ...quote, status: 'cancelled', documentContacts: sampleDocumentContacts });
+    }),
+  );
+  const renderer = await import('./quotationPdf');
+  const buildPdf = renderer.buildQuotationPdf;
+  const build = vi.spyOn(renderer, 'buildQuotationPdf').mockImplementation((current, settings, today) => {
+    const pdf = buildPdf(current, settings, today);
+    pdf.save = (() => pdf) as typeof pdf.save;
+    return pdf;
+  });
+  renderWithQuery(<QuotationPdfButton quote={quote} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
+  await waitFor(() => expect(build.mock.calls.length || screen.queryByRole('alert')).toBeTruthy());
+  if (denied) {
+    expect(build).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('Access withdrawn');
+  } else {
+    expect(build).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled', documentContacts: sampleDocumentContacts }), expect.anything(), expect.any(String));
+  }
+});

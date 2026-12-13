@@ -143,6 +143,9 @@ export async function constructionAgreementRoutes(app: FastifyInstance): Promise
   app.put('/api/quotations/:id/agreement', { preHandler: [app.authenticate, requirePermission('quotes.create')] }, async req => {
     const { id } = idParams.parse(req.params);
     const body = agreementSaveSchema.parse(req.body);
+    if (body.expectedOperatorId && body.expectedOperatorId.toLowerCase() !== req.user.id) {
+      throw new DomainError('AGREEMENT_OPERATOR_CHANGED', 409, 'The signed-in account changed. Review the agreement before saving.');
+    }
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async tx => {
       // Serialize negotiation revisions with quotation edits and booking conversion.

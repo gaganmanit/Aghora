@@ -31,6 +31,8 @@ import type { Project } from '../masters/types';
 import { tasksKey, type ProjectTask, type TaskCosts } from './types';
 
 const LAST_PROJECT_KEY = 'aghora.attendance.project';
+const taskState = (task: Pick<ProjectTask, 'name' | 'code' | 'active'>) => ({ name: task.name, code: task.code, active: task.active });
+const sameTaskState = (a: Pick<ProjectTask, 'name' | 'code' | 'active'>, b: Pick<ProjectTask, 'name' | 'code' | 'active'>) => a.name === b.name && a.code === b.code && a.active === b.active;
 type TaskDraft = { projectId: string; projectLabel: string; actorId: string; task?: ProjectTask };
 const monthStart = (d: string) => `${d.slice(0, 8)}01`;
 
@@ -286,6 +288,8 @@ function TaskDrawer({
   const [name, setName] = useState(task?.name ?? '');
   const [code, setCode] = useState(task?.code ?? '');
   const [active, setActive] = useState(task?.active ?? true);
+  const [basis, setBasis] = useState(task ? taskState(task) : null);
+  const [contentReview, setContentReview] = useState(false);
   const [tried, setTried] = useState(false);
   const [needsReview, setNeedsReview] = useState(false);
   const busy = useRef(false);
@@ -293,6 +297,7 @@ function TaskDrawer({
     !!actor &&
     actor.id === opening.actorId &&
     can(actor.role, 'tasks.manage') &&
+    (actor.role !== 'supervisor' || actor.projectIds.includes(projectId)) &&
     !!projects?.some((p) => p.id === projectId && (!!task || p.status === 'active')) &&
     (!task || task.projectId === projectId);
   const eligibleOriginal = () => {
@@ -324,21 +329,74 @@ function TaskDrawer({
       busy.current = false;
     },
   });
+  const taskRead = useQuery({
+    queryKey: tasksKey(projectId), enabled: false,
+    queryFn: () => api<ProjectTask[]>(`/api/projects/${projectId}/tasks`),
+  });
+  const currentTask = taskRead.data?.find(row => row.id === task?.id && row.projectId === projectId);
+  const contentProblem = !!task && (!!taskRead.error || !!basis && !!currentTask && !sameTaskState(basis, currentTask) || !!taskRead.data && !currentTask);
+  const reviewEpoch = useRef(0);
+  useEffect(() => { if (contextProblem) reviewEpoch.current++; }, [contextProblem]);
+  const reviewSaved = useMutation({
+    networkMode: 'always', retry: false,
+    mutationFn: async () => {
+      const epoch = reviewEpoch.current;
+      const actorBefore = qc.getQueryData<SessionUser>(['me'])?.id;
+      const rows = await api<ProjectTask[]>(`/api/projects/${projectId}/tasks`);
+      const actor = await api<SessionUser>('/api/me');
+      if (qc.getQueryData<SessionUser>(['me'])?.id !== actorBefore) throw new ApiError(409, 'TASK_CONTEXT_CHANGED', 'Check the original site and operator before reviewing this task.');
+      qc.setQueryData(['me'], actor);
+      if (epoch !== reviewEpoch.current || !eligible(qc.getQueryData<Project[]>(['projects']), actor) || !eligibleOriginal()) throw new ApiError(409, 'TASK_CONTEXT_CHANGED', 'Check the original site and operator before reviewing this task.');
+      const saved = rows.find(row => row.id === task?.id && row.projectId === projectId);
+      if (!saved) throw new Error('The saved task is unavailable.');
+      qc.setQueryData(tasksKey(projectId), rows);
+      return saved;
+    },
+    onMutate: () => setContentReview(true),
+    onSettled: () => { busy.current = false; },
+  });
+  useEffect(() => {
+    if (task && contextProblem && reviewSaved.isSuccess) {
+      // A comparison read in a former account/site context must not reappear on restoration.
+      reviewSaved.reset();
+      setContentReview(true);
+    }
+  }, [task, contextProblem, reviewSaved.isSuccess, reviewSaved.reset]);
+  const taskBlocked = contentReview || contentProblem;
   const blocked = needsReview || contextProblem || projectFetching || check.isPending;
+  const reviewed = !blocked && eligibleOriginal() && reviewSaved.isSuccess && currentTask && sameTaskState(reviewSaved.data, currentTask) && !taskRead.error;
+  const adopt = (keepEdits: boolean) => {
+    if (!reviewed || !basis || !eligibleOriginal() || blocked || busy.current) return;
+    const saved = reviewSaved.data;
+    if (!saved) return;
+    setName(keepEdits && name.trim() !== basis.name ? name : saved.name);
+    setCode(keepEdits && code.trim().toUpperCase() !== (basis.code ?? '') ? code : saved.code ?? '');
+    // A saved closure must never be undone by an untouched or pre-review checkbox.
+    setActive(saved.active);
+    setBasis(taskState(saved)); setContentReview(false); reviewSaved.reset(); save.reset();
+    setTimeout(() => nameInput.current?.focus(), 0);
+  };
   const codeOk = !code.trim() || /^[A-Za-z0-9][A-Za-z0-9-]{0,19}$/.test(code.trim());
   const save = useMutation({
     networkMode: 'always',
     mutationFn: async () => {
-      if (!eligibleOriginal() || selectedProjectId !== projectId || needsReview) throw new Error('Check the original site before saving this task.');
-      const body = { name: name.trim(), code: code.trim() || null, active };
+      if (!eligibleOriginal() || selectedProjectId !== projectId || needsReview || taskBlocked) throw new Error('Check the original site before saving this task.');
+      const body = { name: name.trim(), code: code.trim() || null, active, expectedOperatorId: opening.actorId };
       const saved = task
-        ? await api<ProjectTask>(`/api/projects/${projectId}/tasks/${task.id}`, { method: 'PATCH', body })
+        ? await api<ProjectTask>(`/api/projects/${projectId}/tasks/${task.id}`, { method: 'PATCH', body: { ...body, expected: basis } })
         : await api<ProjectTask>(`/api/projects/${projectId}/tasks`, { method: 'POST', body });
       if (saved.projectId !== projectId || (task && saved.id !== task.id)) throw new Error('The saved task could not be confirmed. Your entries are kept.');
       return saved;
     },
     onError: (error) => {
       if (error instanceof ApiError && [403, 404].includes(error.status)) setNeedsReview(true);
+      if (error instanceof ApiError && error.code === 'TASK_CHANGED') { setContentReview(true); reviewSaved.reset(); }
+      if (error instanceof ApiError && error.code === 'TASK_OPERATOR_CHANGED') {
+        // The transport may already have another account's tokens while /me is
+        // still cached. Keep the draft and retire any former comparison proof.
+        reviewEpoch.current++; setNeedsReview(true); reviewSaved.reset();
+        if (task) setContentReview(true);
+      }
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: tasksKey(projectId) });
@@ -351,7 +409,7 @@ function TaskDrawer({
   });
   const go = () => {
     setTried(true);
-    if (busy.current || blocked || !eligibleOriginal() || !name.trim() || !codeOk) return;
+    if (busy.current || blocked || taskBlocked || !eligibleOriginal() || !name.trim() || !codeOk) return;
     busy.current = true;
     save.mutate();
   };
@@ -361,13 +419,13 @@ function TaskDrawer({
   const notice = useRef<HTMLElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!blocked) return;
+    if (!blocked && !taskBlocked) return;
     const timer = setTimeout(() => {
       notice.current?.focus({ preventScroll: true });
       notice.current?.scrollIntoView?.({ block: 'nearest' });
     }, 0);
     return () => clearTimeout(timer);
-  }, [blocked, check.status]);
+  }, [blocked, taskBlocked, check.status, reviewSaved.status]);
   return (
     <Drawer
       title={task ? 'Edit task' : 'New task'}
@@ -375,10 +433,10 @@ function TaskDrawer({
       onClose={close}
       footer={
         <>
-          <Button variant="secondary" disabled={save.isPending || check.isPending} onClick={close}>
+          <Button variant="secondary" disabled={save.isPending || check.isPending || reviewSaved.isPending} onClick={close}>
             Cancel
           </Button>
-          <Button disabled={blocked} loading={save.isPending} onClick={go}>
+          <Button disabled={blocked || taskBlocked} loading={save.isPending} onClick={go}>
             {task ? 'Save' : 'Add task'}
           </Button>
         </>
@@ -438,8 +496,31 @@ function TaskDrawer({
             <ErrorBanner error={check.error} />
           </section>
         )}
-        <ErrorBanner error={save.error} />
-        <fieldset disabled={save.isPending || check.isPending} className="space-y-4">
+        {taskBlocked && <section ref={!blocked ? notice : undefined} tabIndex={-1} aria-label="Task content review" className="scroll-mt-20 space-y-3 outline-none [overflow-wrap:anywhere]">
+          <Callout tone="warning" title={reviewSaved.isError ? 'Could not check saved task' : 'Task changed while editing'}>
+            {reviewed
+              ? 'Choose which changes to keep. Review the task status before saving.'
+              : 'Your entries are kept. Check the saved task before saving again.'}
+          </Callout>
+          <Button variant="secondary" disabled={save.isPending || check.isPending} loading={reviewSaved.isPending} onClick={() => {
+            if (!busy.current) { busy.current = true; reviewSaved.mutate(); }
+          }}>Check saved task</Button>
+          <ErrorBanner error={reviewSaved.error} />
+          {reviewed && <>
+            <dl className="grid gap-3 sm:grid-cols-2">
+              {[{ label: 'Saved', ...taskState(reviewSaved.data) }, { label: 'Your entries', name, code, active }].map(copy => <div key={copy.label} className="min-w-0 rounded-lg border border-slate-200 p-3">
+                <dt className="font-semibold">{copy.label}</dt><dd className="mt-1 whitespace-pre-wrap">{copy.name}</dd><dd>{copy.code || 'No code'}</dd><dd>{copy.active ? 'Active' : 'Closed'}</dd>
+              </div>)}
+            </dl>
+            <p className="text-sm text-slate-600">“Keep my edits” applies your name and code changes to the saved task. Its saved status stays the same.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" disabled={blocked} onClick={() => adopt(false)}>Use saved task</Button>
+              <Button disabled={blocked} onClick={() => adopt(true)}>Keep my edits</Button>
+            </div>
+          </>}
+        </section>}
+        {!(taskBlocked && save.error instanceof ApiError && save.error.code === 'TASK_CHANGED') && <ErrorBanner error={save.error} />}
+        <fieldset disabled={save.isPending || check.isPending || reviewSaved.isPending} className="space-y-4">
           <Field label="Name" error={tried && !name.trim() ? 'Name the task' : undefined}>
             <Input
               ref={nameInput}
