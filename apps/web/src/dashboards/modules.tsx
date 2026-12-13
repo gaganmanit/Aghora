@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
 import { Blocks, ChevronRight, FileSignature, LandPlot, NotebookPen, ShieldCheck, Target, Warehouse } from 'lucide-react';
 import { api } from '../api';
+import { useMe } from '../auth';
 import { compactRupees } from '../components/charts';
 import { Card, cn, Skeleton } from '../components/ui';
 
@@ -75,21 +76,26 @@ const ENDPOINTS = [
 
 /** Every module summary the user may read; `loading` until all have answered (or failed). */
 export function useModuleSummaries(enabled = true): { data: ModuleSummaries; loading: boolean } {
+  const me = useMe();
+  const actor = me.data;
+  const allowed = enabled && !me.error && !!actor?.active && actor.role !== 'supervisor';
   const results = useQueries({
     queries: ENDPOINTS.map(([key, path]) => ({
-      queryKey: ['module-summary', key],
-      queryFn: () => api<unknown>(path),
+      queryKey: ['module-summary', key, actor?.id, actor?.role],
+      queryFn: ({ signal }: { signal: AbortSignal }) => api<unknown>(path, { signal }),
       retry: false,
       staleTime: 60_000,
-      enabled,
+      refetchOnWindowFocus: 'always' as const,
+      gcTime: 0,
+      enabled: allowed,
     })),
   });
   const data: ModuleSummaries = {};
   ENDPOINTS.forEach(([key], i) => {
     const r = results[i]!;
-    if (r.isSuccess) (data as Record<string, unknown>)[key] = r.data;
+    if (allowed && r.isSuccess) (data as Record<string, unknown>)[key] = r.data;
   });
-  return { data, loading: enabled && results.some((r) => r.isPending) };
+  return { data, loading: allowed && results.some((r) => r.isPending) };
 }
 
 interface Fig {

@@ -17,7 +17,7 @@ import type { Party } from '../masters/types';
 import { LabourTabs } from './LabourTabs';
 import { PageHeader } from '../../components/ui/PageHeader';
 import type { AttendanceGrid, MarkResult } from './types';
-import { GroupPhoto } from '../site/GroupPhoto';
+import { useGroupPhotoWork } from '../site/GroupPhoto';
 import { dprContextKey, DPR_LISTS_KEY, DPR_SUMMARY_KEY, tasksKey, type DprDetail, type ProjectTask } from '../site/types';
 
 const LAST_PROJECT_KEY = 'aghora.attendance.project';
@@ -46,10 +46,11 @@ export function AttendancePage() {
   const projectId = projectRows.some((p) => p.id === chosen) ? chosen : (projectRows[0]?.id ?? '');
   const draftKey = me && canMark && projectId ? `aghora.attendance.v1.${me.id}.${projectId}.${date}` : null;
   const operatorId = me?.id;
+  const groupPhotos = useGroupPhotoWork({projectId,date,canMark});
   return (
     <AttendanceDay
       key={draftKey ?? `view.${projectId}.${date}`}
-      {...{ projects, projectId, date, today, setChosen, setDate, draftKey, operatorId, canMark }}
+      {...{ projects, projectId, date, today, setChosen, setDate, draftKey, operatorId, canMark, groupPhotos }}
     />
   );
 }
@@ -64,6 +65,7 @@ function AttendanceDay({
   draftKey,
   operatorId,
   canMark,
+  groupPhotos,
 }: {
   projects: ReturnType<typeof useProjects>;
   projectId: string;
@@ -74,6 +76,7 @@ function AttendanceDay({
   draftKey: string | null;
   operatorId?: string;
   canMark: boolean;
+  groupPhotos: ReturnType<typeof useGroupPhotoWork>;
 }) {
   const qc = useQueryClient();
   const projectRows = projects.data ?? [];
@@ -170,11 +173,15 @@ function AttendanceDay({
     return s && s.status !== 'A';
   });
   const bookAll = (taskId: string | null) => stage(marked.map(({ id }) => [id, { ...stateOf(id)!, taskId }]));
+  const leaveContext = () => {
+    if (groupPhotos.working || !groupPhotos.confirmLeave() || !leaveIfSure()) return false;
+    return groupPhotos.discard(false);
+  };
   const changeDate = (next: string) => {
-    if (next && next !== date && next <= today && leaveIfSure()) setDate(next);
+    if (next && next !== date && next <= today && leaveContext()) setDate(next);
   };
   const changeProject = (id: string) => {
-    if (id === projectId || !leaveIfSure()) return;
+    if (id === projectId || !leaveContext()) return;
     localStorage.setItem(LAST_PROJECT_KEY, id);
     setChosen(id);
   };
@@ -229,8 +236,8 @@ function AttendanceDay({
     },
   });
   useBlocker({
-    shouldBlockFn: () => save.isPending || !leaveIfSure(),
-    enableBeforeUnload: dirty,
+    shouldBlockFn: () => save.isPending || !leaveContext(),
+    enableBeforeUnload: dirty || groupPhotos.pending,
   });
 
   const sessionChanged = save.error instanceof ApiError && save.error.code === 'SESSION_CHANGED';
@@ -264,7 +271,7 @@ function AttendanceDay({
             <Select
               className="min-h-12 text-base font-medium md:min-h-10 md:text-[15px]"
               value={projectId}
-              disabled={save.isPending}
+              disabled={save.isPending || groupPhotos.working}
               onChange={(e) => changeProject(e.target.value)}
             >
               {projectRows.map((p) => (
@@ -281,7 +288,7 @@ function AttendanceDay({
                 label="Previous day"
                 variant="secondary"
                 className="size-12 md:size-10"
-                disabled={save.isPending}
+                disabled={save.isPending || groupPhotos.working}
                 onClick={() => changeDate(shiftDays(date, -1))}
               />
               <label className="block min-w-0 flex-1 md:w-48 md:flex-none">
@@ -291,7 +298,7 @@ function AttendanceDay({
                   className="min-h-12 text-base tabular-nums md:min-h-10"
                   value={date}
                   max={today}
-                  disabled={save.isPending}
+                  disabled={save.isPending || groupPhotos.working}
                   onChange={(e) => changeDate(e.target.value)}
                 />
               </label>
@@ -300,7 +307,7 @@ function AttendanceDay({
                 label="Next day"
                 variant="secondary"
                 className="size-12 md:size-10"
-                disabled={save.isPending || date >= today}
+                disabled={save.isPending || groupPhotos.working || date >= today}
                 onClick={() => changeDate(shiftDays(date, 1))}
               />
             </div>
@@ -609,7 +616,7 @@ function AttendanceDay({
               <ListChecks className="size-3.5" aria-hidden="true" /> Add the site's tasks under Labour → Tasks to book each day's work to them.
             </p>
           )}
-          <GroupPhoto projectId={projectId} date={date} canMark={canMark} />
+          {groupPhotos.content}
 
           {result && (
             <Callout tone="success" role="status" title={`Attendance saved for ${formatDate(result.date)}.`}>

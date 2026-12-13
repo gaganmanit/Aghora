@@ -1,17 +1,17 @@
-import { can, type RectificationSubject } from '@aghora/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { can, type Action, type RectificationSubject } from '@aghora/shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate } from '@tanstack/react-router';
-import { Hammer, Wrench } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
-import { useMe } from '../../auth';
-import { AttachmentList, FileCapture, uploadAttachment } from '../../components/Attachments';
-import { DocLoadError } from '../../components/DocLoadError';
+import { Hammer } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { api, ApiError, getTokens, type SessionUser } from '../../api';
+import { ME_KEY, useMe } from '../../auth';
+import { AttachmentList } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Card, Dialog, Field, LoadingState, StatusBadge, Textarea, toast } from '../../components/ui';
-import { useWorkflowActions } from '../../components/WorkflowActions';
-import { formatIstDateTime } from '../../workflow';
-import { PhotoPicker } from '../site/parts';
+import { DocLoadError } from '../../components/DocLoadError';
+import { Button, Card, Dialog, Field, LoadingState, StatusBadge, Textarea } from '../../components/ui';
+import { useWorkflowContext } from '../../components/WorkflowActions';
+import { allowedActions, formatIstDateTime } from '../../workflow';
+import { FixRecoveryDialog } from './FixRecoveryDialog';
 import { docKey, SNAGS_PATH, type Fix } from './types';
 
 const SUBJECT = {
@@ -24,9 +24,10 @@ const SUBJECT = {
  * draft to finish (photos, then mark fixed), and earlier attempts that were sent back.
  */
 export function FixesCard({ subject, subjectId, projectId, status, fixes }: { subject: RectificationSubject; subjectId: string; projectId: string; status: 'open' | 'fixed' | 'closed'; fixes: Fix[] }) {
-  const me = useMe().data!;
-  const [starting, setStarting] = useState(false);
-  const mayFix = can(me.role, 'snags.manage') && (me.role !== 'supervisor' || me.projectIds.includes(projectId));
+  const me = useMe().data;
+  const [recovery,setRecovery]=useState<{subject:RectificationSubject;subjectId:string;projectId:string;existingFixId?:string}>();
+  const [review,setReview]=useState<ReviewPin>();
+  const mayFix = !!me?.active && can(me.role, 'snags.manage') && (me.role !== 'supervisor' || me.projectIds.includes(projectId));
   const live = fixes.find((f) => f.status === 'draft' || f.status === 'submitted' || f.status === 'posted');
   const earlier = fixes.filter((f) => f !== live);
   return (
@@ -37,14 +38,14 @@ export function FixesCard({ subject, subjectId, projectId, status, fixes }: { su
         status === 'open' &&
         !live &&
         mayFix && (
-          <Button size="sm" icon={Hammer} onClick={() => setStarting(true)}>
+          <Button size="sm" icon={Hammer} onClick={() => {if(!recovery&&!review)setRecovery({subject,subjectId,projectId});}}>
             Record fix
           </Button>
         )
       }
       bodyClassName="space-y-4 p-4 md:p-5"
     >
-      {live ? <FixItem fix={live} subject={subject} subjectId={subjectId} /> : <p className="text-sm text-slate-500">No repair recorded yet.</p>}
+      {live ? <FixItem key={`fix:${subject}:${subjectId}:${live.id}`} fix={live} subject={subject} subjectId={subjectId} projectId={projectId} onContinue={()=>{if(!recovery&&!review)setRecovery({subject,subjectId,projectId,existingFixId:live.id});}} onReview={pin=>{if(!recovery&&!review)setReview(pin);}} /> : <p className="text-sm text-slate-500">No repair recorded yet.</p>}
       {earlier.length > 0 && (
         <details className="group rounded-lg border border-slate-200">
           <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-slate-700">Earlier attempts ({earlier.length})</summary>
@@ -60,126 +61,131 @@ export function FixesCard({ subject, subjectId, projectId, status, fixes }: { su
           </ul>
         </details>
       )}
-      {starting && <StartFixDialog subject={subject} subjectId={subjectId} onClose={() => setStarting(false)} />}
+      {recovery && <FixRecoveryDialog key={`recovery:${recovery.subject}:${recovery.subjectId}:${recovery.existingFixId??'new'}`} {...recovery} onClose={()=>setRecovery(undefined)}/>}
+      {review && <RepairReviewDialog key={review.nonce} pin={review} onClose={()=>setReview(undefined)}/>}
     </Card>
   );
 }
 
-function FixItem({ fix, subject, subjectId }: { fix: Fix; subject: RectificationSubject; subjectId: string }) {
-  const me = useMe().data!;
-  const qc = useQueryClient();
-  const key = docKey(SUBJECT[subject].doc, subjectId);
-  const lastBack = [...fix.history].reverse().find((h) => h.action === 'reject');
-  const { buttons, feedback } = useWorkflowActions({
-    docType: 'rectification',
-    doc: fix,
-    awaitingMe: fix.status === 'submitted',
-    size: 'sm',
-    labels: { submit: 'Mark fixed', approve: 'Accept fix', reject: 'Not fixed' },
-    attachmentInputId: `fix-${fix.id}`,
-    attachmentHint: { title: 'Add a photo of the finished repair', body: 'An after-photo is needed before it can be marked fixed.' },
-    dialogs: {
-      approve: { title: 'Accept this fix?', description: `The ${SUBJECT[subject].word} is closed.`, label: 'Comment (optional)', confirm: 'Accept', comment: true, required: false },
-      reject: { title: 'Not fixed?', description: 'It goes back to the person who recorded it to redo.', label: 'What is still wrong', confirm: 'Send back', comment: true },
-    },
-    onDone: () => {
-      void qc.invalidateQueries({ queryKey: key });
-      void qc.invalidateQueries({ queryKey: ['docs', SUBJECT[subject].doc] });
-      void qc.invalidateQueries({ queryKey: ['quality'] });
-    },
-  });
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-slate-900">{fix.note}</p>
-          <p className="text-label text-slate-500">
-            {fix.byName} · {formatIstDateTime(fix.updatedAt)}
-          </p>
-        </div>
-        <StatusBadge status={fix.status === 'submitted' ? 'fixed' : fix.status === 'posted' ? 'closed' : fix.status} size="sm" />
-      </div>
-      {fix.status === 'draft' && lastBack?.comment && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Sent back: {lastBack.comment}
-        </p>
-      )}
-      {fix.status === 'draft' && fix.createdBy === me.id ? (
-        <PhotosCardInline fix={fix} queryKey={key} />
-      ) : (
-        <AttachmentList files={fix.attachments} empty="No after-photo." />
-      )}
-      {buttons && <div className="flex flex-wrap justify-end gap-2">{buttons}</div>}
-      {feedback}
+type RepairAction = Extract<Action, 'approve' | 'reject' | 'discard'>;
+type RepairSubject = { id: string; projectId: string; status: string; updatedAt: string; assigneeName?: string | null; contractorName?: string | null; fixes: Fix[] };
+type RepairDetail = Fix & { projectId: string; subjectType: RectificationSubject; subjectId: string; subject: RepairSubject };
+type ReviewPin = { nonce: string; actorId: string; fix: Fix; subject: RectificationSubject; subjectId: string; projectId: string; subjectRevision?: string; action: RepairAction };
+const validRevision = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const actorState = (actor?: SessionUser) => JSON.stringify(actor ? [actor.id, actor.active, actor.role, actor.projectIds] : null);
+const actorChanged = () => new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', 'Return to the account that opened this review and check the current repair.');
+const wrongRepair = () => new ApiError(502, 'RECTIFICATION_IDENTITY', 'The current repair could not be confirmed. Keep your review open and check again.');
+const evidence = (fix: Fix) => JSON.stringify({ id: fix.id, createdBy: fix.createdBy, status: fix.status, note: fix.note, updatedAt: fix.updatedAt,
+  files: fix.attachments.map(file => [file.id,file.filename,file.mime,file.size,file.uploadedBy,file.at]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))) });
+const hardFailure = (error: unknown) => error instanceof ApiError && ([401,403,404].includes(error.status) || error.code === 'RECTIFICATION_OPERATOR_CHANGED');
+
+function FixItem({ fix, subject, subjectId, projectId, onContinue, onReview }: { fix: Fix; subject: RectificationSubject; subjectId: string; projectId: string; onContinue:()=>void; onReview:(pin:ReviewPin)=>void }) {
+  const ctx = useWorkflowContext(), qc = useQueryClient(), me = ctx.me;
+  const lastBack = [...fix.history].reverse().find(h => h.action === 'reject');
+  const actions = me?.active ? allowedActions({ docType:'rectification', role:me.role, userId:me.id, status:fix.status, createdBy:fix.createdBy,
+    awaitingMe:fix.status==='submitted', ownerSelfApprove:ctx.ownerSelfApprove }).filter((action): action is RepairAction => action==='approve'||action==='reject'||action==='discard') : [];
+  const mayContinue = !!me?.active && me.id === fix.createdBy && can(me.role,'snags.manage') && (me.role!=='supervisor'||me.projectIds.includes(projectId));
+  const startReview = (action: RepairAction) => {
+    if (!me) return;
+    const source = qc.getQueryData<RepairSubject>(docKey(subject,subjectId));
+    onReview({ nonce:crypto.randomUUID(), actorId:me.id, fix:structuredClone(fix), subject,subjectId,projectId,
+      subjectRevision:validRevision(source?.updatedAt)?source.updatedAt:undefined, action });
+  };
+  return <div className="space-y-3">
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0"><p className="text-sm font-medium text-slate-900">{fix.note}</p><p className="text-label text-slate-500">{fix.byName} · {formatIstDateTime(fix.updatedAt)}</p></div>
+      <StatusBadge status={fix.status==='submitted'?'fixed':fix.status==='posted'?'closed':fix.status} size="sm"/>
     </div>
-  );
+    {fix.status==='draft' && lastBack?.comment && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Sent back: {lastBack.comment}</p>}
+    <AttachmentList files={fix.attachments} empty="No after-photo."/>
+    <div className="flex flex-wrap justify-end gap-2">
+      {fix.status==='draft' && mayContinue && <Button size="sm" onClick={onContinue}>Continue repair</Button>}
+      {actions.map(action=><Button key={action} size="sm" variant={action==='approve'?'primary':'danger-soft'} onClick={()=>startReview(action)}>{action==='approve'?'Accept fix':action==='reject'?'Not fixed':'Discard draft'}</Button>)}
+    </div>
+  </div>;
 }
 
-function PhotosCardInline({ fix, queryKey }: { fix: Fix; queryKey: readonly unknown[] }) {
-  const qc = useQueryClient();
-  return (
-    <div className="space-y-3">
-      <AttachmentList files={fix.attachments} empty="No after-photo yet." />
-      <FileCapture docType="rectification" docId={fix.id} inputId={`fix-${fix.id}`} onUploaded={() => void qc.invalidateQueries({ queryKey })} />
+/** A review pins both the displayed evidence and its opening operator; refreshing never silently accepts changes. */
+function RepairReviewDialog({pin,onClose}:{pin:ReviewPin;onClose:()=>void}) {
+  const qc=useQueryClient(),ctx=useWorkflowContext(),me=ctx.me;
+  const [comment,setComment]=useState(''),[missing,setMissing]=useState(false),[error,setError]=useState<unknown>();
+  const [basis,setBasis]=useState({evidence:evidence(pin.fix),subjectRevision:pin.subjectRevision});
+  const [held,setHeld]=useState(false),[proofInvalid,setProofInvalid]=useState(false),[privateReview,setPrivate]=useState(false),[writing,setWriting]=useState(false);
+  const busy=useRef(false),mounted=useRef(true),epoch=useRef(0),authority=actorState(me),previous=useRef(authority);
+  if(previous.current!==authority){previous.current=authority;epoch.current++;}
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;epoch.current++;};},[]);
+  const eligible=(actor?:SessionUser)=>!!actor?.active && actor.id===pin.actorId && can(actor.role,'snags.manage') && (actor.role!=='supervisor'||actor.projectIds.includes(pin.projectId));
+  useEffect(()=>{if(!eligible(me)){setPrivate(true);setHeld(true);}},[authority]);
+  const observe=()=>{
+    const started=epoch.current,token=getTokens()?.accessToken;let accepted=qc.getQueryState<SessionUser>(ME_KEY);
+    const guard=()=>{const now=qc.getQueryState<SessionUser>(ME_KEY);if(!mounted.current||epoch.current!==started||getTokens()?.accessToken!==token||now?.data!==accepted?.data||now?.dataUpdateCount!==accepted?.dataUpdateCount)throw actorChanged();};
+    const confirm=async()=>{guard();const actor=await api<SessionUser>('/api/me');guard();const changed=actorState(actor)!==actorState(accepted?.data);qc.setQueryData(ME_KEY,actor);accepted=qc.getQueryState<SessionUser>(ME_KEY);if(changed||!eligible(actor))throw actorChanged();};
+    return{guard,confirm};
+  };
+  const validate=(record:RepairDetail)=>{
+    if(!record||record.id!==pin.fix.id||record.createdBy!==pin.fix.createdBy||record.projectId!==pin.projectId||record.subjectId!==pin.subjectId||record.subjectType!==pin.subject
+      ||!validRevision(record.updatedAt)||typeof record.note!=='string'||!Array.isArray(record.attachments)||!record.subject||record.subject.id!==pin.subjectId||record.subject.projectId!==pin.projectId
+      ||!validRevision(record.subject.updatedAt)||!Array.isArray(record.subject.fixes)||!['draft','submitted','posted','cancelled'].includes(record.status))throw wrongRepair();
+    const listed=record.subject.fixes.find(fix=>fix.id===record.id);
+    if(record.status!=='cancelled'&&(!listed||evidence(listed)!==evidence(record)))throw wrongRepair();
+    return record;
+  };
+  const readCurrent=async(witness=observe())=>{await witness.confirm();const record=validate(await api<RepairDetail>('/api/rectifications/'+pin.fix.id));witness.guard();await witness.confirm();return record;};
+  const readKey=['rectification-review',pin.actorId,pin.fix.id,pin.nonce];
+  const current=useQuery({queryKey:readKey,queryFn:()=>readCurrent(),enabled:eligible(me),retry:false,refetchOnWindowFocus:'always',gcTime:0});
+  useEffect(()=>{if(current.error&&hardFailure(current.error)){setPrivate(true);setHeld(true);}},[current.error]);
+  const concealed=privateReview||!eligible(me);
+  const shown=!concealed&&!proofInvalid&&!current.isFetching&&!current.isError?current.data:undefined;
+  const supports=(record:RepairDetail)=>!!me&&allowedActions({docType:'rectification',role:me.role,userId:me.id,status:record.status,createdBy:record.createdBy,awaitingMe:record.status==='submitted',ownerSelfApprove:ctx.ownerSelfApprove}).includes(pin.action);
+  const sameBasis=!!shown&&evidence(shown)===basis.evidence&&(!basis.subjectRevision||shown.subject.updatedAt===basis.subjectRevision);
+  const ready=!!shown&&sameBasis&&supports(shown)&&!held&&!writing;
+  const check=async()=>{
+    if(busy.current||me?.id!==pin.actorId)return;
+    busy.current=true;setError(undefined);
+    try{const result=await current.refetch();if(result.error)throw result.error;if(!result.data||!mounted.current||!eligible(qc.getQueryData(ME_KEY)))throw actorChanged();setPrivate(false);setProofInvalid(false);setHeld(false);}
+    catch(cause){if(mounted.current){setError(cause);if(hardFailure(cause))setPrivate(true);setHeld(true);}}
+    finally{busy.current=false;}
+  };
+  const write=async()=>{
+    if(busy.current||!ready||!shown)return;
+    if(pin.action==='reject'&&!comment.trim()){setMissing(true);return;}
+    busy.current=true;setWriting(true);setError(undefined);const reviewed=shown,witness=observe();
+    try{
+      const latest=await readCurrent(witness);
+      if(evidence(latest)!==evidence(reviewed)||latest.subject.updatedAt!==reviewed.subject.updatedAt||latest.subject.status!==reviewed.subject.status){qc.setQueryData(readKey,latest);setHeld(true);return;}
+      if(!supports(latest))throw new ApiError(409,'RECTIFICATION_CHANGED','This repair no longer supports this action. Check its current status.');
+      witness.guard();
+      const result=await api<RepairSubject>('/api/rectifications/'+pin.fix.id+'/'+pin.action,{method:'POST',headers:{'if-match':JSON.stringify(reviewed.updatedAt)},body:{...(comment.trim()?{comment:comment.trim()}:{}),expectedOperatorId:pin.actorId,expectedSubjectUpdatedAt:reviewed.subject.updatedAt,expectedAttachmentIds:reviewed.attachments.map(file=>file.id)}});
+      witness.guard();await witness.confirm();
+      const changed=result?.fixes?.find(fix=>fix.id===pin.fix.id),expected=pin.action==='approve'?'posted':pin.action==='reject'?'draft':'cancelled';
+      if(!result||result.id!==pin.subjectId||result.projectId!==pin.projectId||!Array.isArray(result.fixes)||pin.action==='discard'&&changed||pin.action!=='discard'&&(!changed||changed.status!==expected||changed.createdBy!==pin.fix.createdBy))throw wrongRepair();
+      qc.setQueryData(docKey(pin.subject,pin.subjectId),result);void qc.invalidateQueries({queryKey:['docs',pin.subject]});void qc.invalidateQueries({queryKey:['quality']});void qc.invalidateQueries({queryKey:['approvals']});onClose();
+    }catch(cause){if(mounted.current){setError(cause);setHeld(true);setProofInvalid(true);if(hardFailure(cause))setPrivate(true);}}
+    finally{busy.current=false;if(mounted.current)setWriting(false);}
+  };
+  const title=pin.action==='approve'?'Accept this fix?':pin.action==='reject'?'Not fixed?':'Discard this draft?';
+  const confirmLabel=pin.action==='approve'?'Accept':pin.action==='reject'?'Send back':'Discard draft';
+  return <Dialog title={title} size="md" onClose={()=>{if(!busy.current)onClose();}} footer={<>
+    <Button variant="secondary" disabled={writing||current.isFetching} onClick={()=>{if(!busy.current)onClose();}}>Back</Button>
+    <Button variant="secondary" disabled={writing||current.isFetching||me?.id!==pin.actorId} onClick={()=>void check()}>Check current repair</Button>
+    <Button disabled={!ready} loading={writing} variant={pin.action==='approve'?'primary':'danger'} onClick={()=>void write()}>{confirmLabel}</Button>
+  </>}>
+    <div className="space-y-4 [overflow-wrap:anywhere]">
+      <ErrorBanner error={error||current.error}/>
+      {concealed?<p>Your review is kept privately. Return to the account that opened it and check the current repair.</p>:<>
+        {current.isFetching&&<p>Checking the current repair…</p>}
+        {shown&&<section aria-label="Current saved repair" className="space-y-3">
+          <p className="font-medium">{shown.note}</p><p className="text-sm">Current repair status: {shown.status}</p>
+          {(shown.subject.assigneeName||shown.subject.contractorName)&&<p className="text-sm">Current assignment: {shown.subject.assigneeName||shown.subject.contractorName}</p>}
+          <AttachmentList files={shown.attachments} empty="No after-photo."/>
+          {!sameBasis&&<p>The repair or its assignment changed. Review the current note and photos before continuing.</p>}
+          {!sameBasis&&supports(shown)&&<Button variant="secondary" disabled={writing} onClick={()=>{setBasis({evidence:evidence(shown),subjectRevision:shown.subject.updatedAt});setHeld(false);setError(undefined);}}>Continue with reviewed repair</Button>}
+          {!supports(shown)&&<p>This repair no longer supports this action. No further change has been sent.</p>}
+        </section>}
+        {pin.action!=='discard'&&<Field label={pin.action==='approve'?'Comment (optional)':'What is still wrong'} error={missing?'Enter a reason':undefined}><Textarea rows={3} maxLength={500} value={comment} onChange={event=>{setComment(event.target.value);setMissing(false);}} disabled={writing}/></Field>}
+      </>}
     </div>
-  );
-}
-
-function StartFixDialog({ subject, subjectId, onClose }: { subject: RectificationSubject; subjectId: string; onClose: () => void }) {
-  const qc = useQueryClient();
-  const [note, setNote] = useState('');
-  const [photos, setPhotos] = useState<File[]>([]);
-  const [tried, setTried] = useState(false);
-  const key = docKey(SUBJECT[subject].doc, subjectId);
-  const save = useMutation({
-    mutationFn: async () => {
-      const s = await api<{ fixes: Fix[] }>(`${SUBJECT[subject].api}/${subjectId}/fixes`, { method: 'POST', body: { note: note.trim() } });
-      const fix = s.fixes.find((f) => f.status === 'draft')!;
-      for (const p of photos) await uploadAttachment('rectification', fix.id, p);
-      await api(`/api/rectifications/${fix.id}/submit`, { method: 'POST', body: {} });
-    },
-    onSuccess: () => {
-      toast.success('Marked fixed: sent for checking');
-      onClose();
-    },
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: key });
-      void qc.invalidateQueries({ queryKey: ['docs', SUBJECT[subject].doc] });
-      void qc.invalidateQueries({ queryKey: ['approvals'] });
-    },
-  });
-  return (
-    <Dialog
-      title="Record the fix"
-      description="Say what was done and add a photo of the finished repair. An owner or manager checks it."
-      icon={Wrench}
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Close
-          </Button>
-          <Button
-            loading={save.isPending}
-            onClick={() => {
-              setTried(true);
-              if (note.trim() && photos.length) save.mutate();
-            }}
-          >
-            Mark fixed
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <Field label="What was done" error={tried && !note.trim() ? 'Describe the repair' : undefined}>
-          <Textarea rows={3} maxLength={500} value={note} placeholder="e.g. Re-grouted joints, replaced 2 cracked tiles" onChange={(e) => setNote(e.target.value)} />
-        </Field>
-        <PhotoPicker files={photos} onChange={setPhotos} required invalid={tried && photos.length === 0} hint="After the repair" />
-        <ErrorBanner error={save.error} />
-      </div>
-    </Dialog>
-  );
+  </Dialog>;
 }
 
 /** /snags/fixes/$id (from the approvals inbox): opens the snag or ticket the fix belongs to. */

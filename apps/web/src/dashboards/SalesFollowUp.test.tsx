@@ -147,9 +147,9 @@ it('schedules recurring IST midnight refreshes independently of data arrival and
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   try {
     vi.setSystemTime(new Date('2026-12-13T18:29:59.800Z'));
-    const { scheduleSalesRollover } = await import('./SalesFollowUp');
+    const { scheduleIstRollover } = await import('./rollover');
     const tick = vi.fn();
-    const cancel = scheduleSalesRollover(tick);
+    const cancel = scheduleIstRollover(tick);
     try {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);

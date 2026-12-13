@@ -244,6 +244,7 @@ describe('Analytics', () => {
     );
     renderApp('/analytics');
     expect(await screen.findByText('Other modules')).toBeTruthy();
+    expect(screen.getByText(/Current company figures.*project and date filters do not apply/i)).toBeTruthy();
     expect(await screen.findByText('Daily progress')).toBeTruthy();
     expect(screen.getByText('2 of 3 sites')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Stores: open' })).toBeNull();

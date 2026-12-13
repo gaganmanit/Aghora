@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import { ClassicDashboard } from '../routes/dashboard';
 import { Pass01Dashboard } from './Pass01Dashboard';
 import { SalesFollowUp } from './SalesFollowUp';
+import { SiteQuality } from './SiteQuality';
 import { ProjectPerformance } from './ProjectPerformance';
 
 /**
@@ -61,6 +62,14 @@ export const DESIGNS: readonly DashboardDesign[] = [
     sources: 'docs/research/dashboards/pass-03.md',
     thumbnail: '/dashboard-designs/sales-follow-up.svg',
     component: SalesFollowUp,
+  },
+  {
+    id: 'site-quality-handover', name: 'Site quality and handover', pass: 4,
+    description: 'See the work still open at each project and which inspections, repairs and handovers need review.',
+    highlights: ['Overdue and upcoming work', 'Critical issues and undated items', 'Source records and repair reviews'],
+    sources: 'docs/research/dashboards/pass-04.md',
+    thumbnail: '/dashboard-designs/site-quality-handover.svg',
+    component: SiteQuality,
   },
 ];
 

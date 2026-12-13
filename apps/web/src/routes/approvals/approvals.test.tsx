@@ -44,6 +44,7 @@ beforeEach(() => {
   setTokens({ accessToken: 't', refreshToken: 'r' });
   server.use(
     http.get('/api/me', () => HttpResponse.json(owner)),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
     http.get('/api/approvals/inbox', () => HttpResponse.json([voucher, bill])),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
     http.get('/api/users', () => HttpResponse.json([owner, manager, accountant])),
@@ -54,6 +55,17 @@ beforeEach(() => {
 const card = async (name: RegExp) => within(await screen.findByRole('listitem', { name }));
 
 describe('Approvals inbox', () => {
+  it('routes a submitted repair to its evidence and reviewed version before any decision', async () => {
+    const repair: InboxItem = { ...voucher, id: newId(), docType: 'rectification', status: 'submitted',
+      amountPaise: 0, narration: 'Landing tile repair' };
+    server.use(http.get('/api/approvals/inbox', () => HttpResponse.json([repair, bill])));
+    renderApp('/approvals');
+    const row = await card(/Fix Landing tile repair/);
+    expect(row.getByRole('link', { name: 'Review repair' }).getAttribute('href')).toBe('/snags/fixes/' + repair.id);
+    expect(row.queryByRole('button', { name: /approve|reject|accept|send back/i })).toBeNull();
+    expect(await (await card(/Purchase bill Shree Traders/)).findByRole('button', { name: 'Approve' })).toBeTruthy();
+  });
+
   it('lists a voucher and a purchase bill, each linking to its detail screen', async () => {
     renderApp('/approvals');
     const v = await card(/Voucher Site diesel/);

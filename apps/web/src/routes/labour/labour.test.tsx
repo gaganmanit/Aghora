@@ -1,8 +1,9 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { focusManager } from '@tanstack/react-query';
 import { setTokens } from '../../api';
 import { newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
 import { formatDate } from '../../components/ui';
@@ -224,7 +225,8 @@ describe('Attendance', () => {
   });
 
   it('offers the group photo of the day to whoever marks attendance', async () => {
-    asUser('supervisor');
+    const me = asUser('supervisor');
+    me.projectIds = [PROJECT.id];
     labourHandlers([]);
     renderApp('/labour');
     expect(await screen.findByText('Take the group photo')).toBeTruthy();
@@ -658,4 +660,67 @@ describe('Wage sheets', () => {
     renderApp('/labour/wage-sheets');
     expect(await screen.findByRole('button', { name: 'Mark all present' })).toBeTruthy();
   });
+});
+
+describe('pending group photo navigation in the real attendance parent', () => {
+  async function pendingPhoto() {
+    asUser('owner'); labourHandlers([]);
+    const other = { ...PROJECT, id: newId(), code: 'GPR-SECOND', name: 'Fictional second photo site' };
+    let day: {id:string;projectId:string;date:string;lat:null;lng:null;note:null;open:boolean;attachments:unknown[]} | null = null;
+    server.use(
+      http.get('/api/projects', () => HttpResponse.json([PROJECT, other])),
+      http.get('/api/projects/:id/task-costs',({params})=>HttpResponse.json({projectId:params.id,from:today,to:today,tasks:[],totalPaise:0})),
+      http.get('/api/projects/:id/attendance', ({ params, request }) => { const from = new URL(request.url).searchParams.get('from'); return HttpResponse.json({ projectId: params.id, from, to: from, labourers: [] }); }),
+      http.get('/api/projects/:id/attendance/:date/day', ({ params }) => HttpResponse.json({ day: params.id === PROJECT.id && params.date === today ? day : null })),
+      http.post('/api/projects/:id/attendance/:date/day', () => { day = {id:newId(),projectId:PROJECT.id,date:today,lat:null,lng:null,note:null,open:true,attachments:[]}; return HttpResponse.json({day}); }),
+      http.post('/api/files', () => HttpResponse.json({code:'UNAVAILABLE',message:'Synthetic group photo upload interrupted'},{status:503})),
+      http.get('/api/files/requests/:id', () => HttpResponse.json({attachment:null})),
+    );
+    renderApp('/labour');
+    const file = new File(['synthetic photo'], 'pending-original-group.png', {type:'image/png'});
+    fireEvent.change(await screen.findByLabelText('Group photos'), {target:{files:[file]}});
+    await waitFor(() => expect((screen.getByRole('button',{name:'Check group photos'}) as HTMLButtonElement).disabled).toBe(false));
+    return other;
+  }
+  it.each(['date','site','route'] as const)('keeps pending group photos when the %s change is declined and permits a deliberate exit', async target => {
+    const other = await pendingPhoto();
+    const confirm = vi.spyOn(window,'confirm').mockReturnValue(false);
+    try {
+      const change = async () => {
+        if(target==='date') await userEvent.click(screen.getByRole('button',{name:'Previous day'}));
+        if(target==='site') await userEvent.selectOptions(screen.getByRole('combobox',{name:'Project'}),other.id);
+        if(target==='route') await userEvent.click(screen.getByRole('link',{name:'Tasks'}));
+      };
+      await change();
+      await waitFor(() => expect(confirm).toHaveBeenCalled());
+      expect(screen.getByText('pending-original-group.png')).toBeTruthy();
+      expect(screen.getByLabelText('Date')).toHaveProperty('value',today);
+      expect(screen.getByRole('combobox',{name:'Project'})).toHaveProperty('value',PROJECT.id);
+      confirm.mockReturnValue(true); await change();
+      await waitFor(() => expect(screen.queryByRole('region',{name:'Group photo recovery'})).toBeNull());
+      if(target==='date') expect(screen.getByLabelText('Date')).not.toHaveProperty('value',today);
+      if(target==='site') expect(screen.getByRole('combobox',{name:'Project'})).toHaveProperty('value',other.id);
+    } finally {confirm.mockRestore();}
+  });
+  it('lets the operator discard remaining group photos deliberately while staying on the same attendance day', async () => {
+    await pendingPhoto(); const confirm = vi.spyOn(window,'confirm').mockReturnValue(false);
+    try {
+      await userEvent.click(screen.getByRole('button',{name:'Discard remaining group photos'}));
+      expect(screen.getByText('pending-original-group.png')).toBeTruthy();
+      confirm.mockReturnValue(true); await userEvent.click(screen.getByRole('button',{name:'Discard remaining group photos'}));
+      await waitFor(() => expect(screen.queryByRole('region',{name:'Group photo recovery'})).toBeNull());
+      expect(screen.getByLabelText('Date')).toHaveProperty('value',today); expect(screen.getByLabelText('Group photos')).toBeTruthy();
+    } finally {confirm.mockRestore();}
+  });
+  it('preserves pending photo work privately while the parent hides a denied attendance grid and restores it after a successful read', async()=>{
+    await pendingPhoto();let status=403;
+    server.use(http.get('/api/projects/:id/attendance',({params,request})=>{
+      const from=new URL(request.url).searchParams.get('from');return status===200?HttpResponse.json({projectId:params.id,from,to:from,labourers:[]}):HttpResponse.json({code:'FORBIDDEN',message:'Synthetic attendance access loss'},{status});
+    }));
+    await act(async()=>{focusManager.setFocused(false);focusManager.setFocused(true);});
+    await screen.findByRole('button',{name:'Retry attendance'});await waitFor(()=>expect(screen.queryByText('pending-original-group.png')).toBeNull());
+    status=200;await userEvent.click(screen.getByRole('button',{name:'Retry attendance'}));
+    await screen.findByText('pending-original-group.png');expect(screen.getByRole('button',{name:'Check group photos'})).toBeTruthy();
+  });
+
 });

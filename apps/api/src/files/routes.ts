@@ -13,13 +13,45 @@ import {
   isRegisteredDocType,
   type WorkflowDoc,
 } from '../approvals/workflow.js';
+import { projectIdsOf, type AuthUser } from '../auth/guard.js';
+import type { Tx } from '../db/client.js';
+import { users } from '../db/schema/identity.js';
 import { attachments } from '../db/schema/files.js';
 import { DomainError } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from './storage.js';
 
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 
-const uploadFields = z.object({ docType: z.enum(DOC_TYPES), docId: z.string().uuid(), requestId: z.string().uuid().optional() });
+const requestFields = z.object({
+  docType: z.enum(DOC_TYPES), docId: z.string().uuid(), expectedOperatorId: z.string().uuid(),
+});
+const uploadFields = requestFields.partial({ expectedOperatorId: true }).extend({ requestId: z.string().uuid().optional() });
+
+function checkOperator(actor: AuthUser, expected?: string) {
+  if (expected && expected.toLowerCase() !== actor.id.toLowerCase())
+    throw new DomainError('UPLOAD_OPERATOR_CHANGED', 409, 'Return to the account that selected the file before continuing.');
+}
+
+// Attendance and repair writers lock the user before the source record. Use
+// the same order for both file operations so assignment changes cannot deadlock.
+function isSiteEvidence(type: typeof attachments.$inferSelect.docType) {
+  return type === 'attendance_day' || type === 'rectification';
+}
+
+// Staff changes lock the same user row before replacing project assignments.
+async function currentUploader(tx: Tx, actor: AuthUser) {
+  const [user] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, actor.id)).for('share');
+  if (!user?.active || user.role !== actor.role) throw new DomainError('FORBIDDEN', 403, 'Check access to this document.');
+  return user.role === 'supervisor' ? { ...actor, projectIds: await projectIdsOf(tx, actor.id) } : actor;
+}
+
+async function uploadedFile(tx: Tx, type: typeof attachments.$inferSelect.docType, id: string, uploader: string, key: string) {
+  const [saved] = await tx.select().from(attachments).where(and(
+    eq(attachments.docType, type), eq(attachments.docId, id),
+    eq(attachments.uploadedBy, uploader), eq(attachments.requestId, key),
+  ));
+  return saved;
+}
 const idParams = z.object({ id: z.string().uuid() });
 
 const fileNotFound = () => new DomainError('FILE_NOT_FOUND', 404, 'File not found');
@@ -75,16 +107,21 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
       docType: fieldValue(part.fields, 'docType'),
       docId: fieldValue(part.fields, 'docId'),
       requestId: fieldValue(part.fields, 'requestId'),
+      expectedOperatorId: fieldValue(part.fields, 'expectedOperatorId'),
     });
+    checkOperator(req.user, fields.expectedOperatorId);
     if (!isRegisteredDocType(fields.docType)) {
       throw new DomainError('UNKNOWN_DOC_TYPE', 400, `Documents of type ${fields.docType} do not take attachments yet`);
     }
     const def = getDocType(fields.docType);
-    const assertMayAttach = (doc: WorkflowDoc | null): WorkflowDoc => {
+    const assertMayAttach = (doc: WorkflowDoc | null, actor: AuthUser = req.user): WorkflowDoc => {
       if (!doc) throw docNotFound();
-      assertCanRead(def, req.user, doc);
-      if (doc.createdBy !== req.user.id && !can(req.user.role, DOC_CREATE_PERMISSION[fields.docType])) {
-        throw new DomainError('FORBIDDEN', 403, 'Only the creator or someone who can create these documents can attach files');
+      assertCanRead(def, actor, doc);
+      const siteEvidence = isSiteEvidence(fields.docType);
+      if ((siteEvidence || doc.createdBy !== actor.id) && !can(actor.role, DOC_CREATE_PERMISSION[fields.docType])) {
+        throw new DomainError('FORBIDDEN', 403, siteEvidence
+          ? 'You no longer have permission to add evidence to this record.'
+          : 'Only the creator or someone who can create these documents can attach files');
       }
       if (doc.status !== 'draft') {
         throw new DomainError('NOT_EDITABLE', 409, `A ${doc.status} document cannot take attachments`);
@@ -108,12 +145,11 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
 
     const created = await app.db.transaction(async (tx) => {
       // Locked and checked again so the document cannot be submitted while the file is being attached.
-      const doc = assertMayAttach(await def.loadForUpdate(tx, fields.docId));
+      const writer = isSiteEvidence(fields.docType) ? await currentUploader(tx, req.user) : null;
+      const locked = await def.loadForUpdate(tx, fields.docId);
+      const doc = assertMayAttach(locked, writer ?? await currentUploader(tx, req.user));
       if (fields.requestId) {
-        const [existing] = await tx.select().from(attachments).where(and(
-          eq(attachments.docType, fields.docType), eq(attachments.docId, doc.id),
-          eq(attachments.uploadedBy, req.user.id), eq(attachments.requestId, fields.requestId),
-        ));
+        const existing = await uploadedFile(tx, fields.docType, doc.id, req.user.id, fields.requestId);
         if (existing) {
           if (existing.filename !== filename || existing.requestSha256 !== digest) {
             throw new DomainError('UPLOAD_REQUEST_CHANGED', 409, 'This upload request already saved a different file.');
@@ -143,6 +179,26 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
       return { row: row!, replayed: false };
     });
     return reply.status(created.replayed ? 200 : 201).send(attachmentDto(created.row));
+  });
+
+  app.get('/api/files/requests/:requestId', { preHandler: app.authenticate }, async req => {
+    const { requestId } = z.object({ requestId: z.string().uuid() }).parse(req.params);
+    const { docType, docId, expectedOperatorId } = requestFields.strict().parse(req.query);
+    checkOperator(req.user, expectedOperatorId);
+    if (!isRegisteredDocType(docType)) throw docNotFound();
+    const def = getDocType(docType);
+    const visible = await def.load(app.db, docId);
+    if (!visible) throw docNotFound();
+    assertCanRead(def, req.user, visible);
+    return app.db.transaction(async tx => {
+      const writer = isSiteEvidence(docType) ? await currentUploader(tx, req.user) : null;
+      const locked = await def.loadForUpdate(tx, docId);
+      if (!locked) throw docNotFound();
+      const actor = writer ?? await currentUploader(tx, req.user);
+      assertCanRead(def, actor, locked);
+      const row = await uploadedFile(tx, docType, locked.id, actor.id, requestId);
+      return { attachment: row ? attachmentDto(row) : null };
+    });
   });
 
   app.get('/api/files/:id', { preHandler: app.authenticate }, async (req, reply) => {

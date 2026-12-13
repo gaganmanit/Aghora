@@ -1,3 +1,4 @@
+import { qualityWorklistRoutes } from './worklist.js';
 import type { FastifyInstance } from 'fastify';
 import { and, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -92,6 +93,7 @@ export async function qualitySummary(db: DbOrTx, asOf = todayIst(), days = 90) {
 
 /** GET /api/quality/summary?asOf=&days= (owner, manager, accountant). */
 export async function qualitySummaryRoutes(app: FastifyInstance): Promise<void> {
+  await app.register(qualityWorklistRoutes);
   app.get('/api/quality/summary', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req) => {
     const q = query.parse(req.query);
     return qualitySummary(app.db, q.asOf ?? todayIst(), q.days ?? 90);

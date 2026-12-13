@@ -52,3 +52,15 @@ The [current summary](../../../apps/api/src/quality/summary.ts) combines a dated
 - Test a failed inspection older than 90 days, a due-today snag, an overdue ticket, a fixed item awaiting confirmation and a record without a due date. Confirm that a source appearing in two categories is never represented as two separate defects.
 - Reconcile the visible items with the source records at one read point. Verify project switches, access loss, empty results, interruptions and the date rollover in India.
 - Look at the phone and desktop result with an actual workflow. Confirm that going back from a record keeps the selected view.
+
+## What the fifth choice does
+
+**Site quality and handover** appears alongside the earlier four designs. The owner can preview or choose it in Settings. A supervisor can choose it under My account. Preview leaves the saved preference unchanged.
+
+- The project and record type set the scope of all six counts. Choosing a count filters the list and keeps the scope in the URL. Following a record and returning preserves that selection.
+- Each open source has one next action. An overdue issue awaiting confirmation of a submitted repair appears once in Review. A defect ticket has a real deadline. An inspection date or handover date supplies no deadline on its own.
+- A critical flag puts the source first. Each source links to its detail. A live repair also links to its review. Results are shown in groups of 15. The worklist includes unresolved older inspections independently of the 90-day reporting period.
+- The site list and records come from one read-only database snapshot. A supervisor who loses access to the selected project sees a choice to view available projects. That choice must be deliberate. A failed refresh removes the previous rows and offers a retry.
+- The time shown is the most recent successful read in India. A scheduled refresh at Indian midnight reclassifies deadlines. A suspended device can delay the refresh. Returning to the tab requests current data.
+
+The [browser scenarios](../../../e2e/site-quality-dashboard.spec.ts) use an owner and an assigned supervisor. The [web regressions](../../../apps/web/src/dashboards/SiteQuality.test.tsx) cover date rollover, pagination, failures and role changes. [API checks](../../../apps/api/src/quality/worklist.test.ts) verify every role and concurrent changes to source status and repair links. The [review](../../reviews/pass-04.md) records the screenshots and release checks.

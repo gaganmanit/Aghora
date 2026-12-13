@@ -4,6 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { auditLog } from '../db/schema/documents.js';
 import { attachments } from '../db/schema/files.js';
+import { users } from '../db/schema/identity.js';
 import { call, SAMPLE, upload, voucherWorld, type VoucherWorld, type Signed } from '../test/fixtures.js';
 import { todayIst } from '../approvals/workflow.js';
 import { DiskStorage } from './storage.js';
@@ -115,4 +116,91 @@ it('replays keyed DPR photos without advancing the report revision or exposing k
   expect(detail.updatedAt).toBe(d.updatedAt); expect(detail.attachments).toHaveLength(1);
   expect(detail.attachments[0]).not.toHaveProperty('requestId'); expect(detail.attachments[0]).not.toHaveProperty('requestSha256');
   expect(put).toHaveBeenCalledTimes(1);
+});
+
+function receipt(docId: string, requestId: string, actor = w.accountant, expected = actor.id) {
+  return call(w.app, actor, 'GET', '/api/files/requests/' + requestId + '?docType=voucher&docId=' + docId + '&expectedOperatorId=' + expected);
+}
+
+it('checks a committed attachment by document, uploader and request without exposing the digest', async () => {
+  const d = await document(), other = await document(), key = randomUUID();
+  expect(ok(await receipt(d.id, key), 200)).toEqual({ attachment: null });
+  const saved = ok(await send(d.id, key));
+  expect(ok(await receipt(d.id, key), 200)).toEqual({ attachment: saved });
+  expect(ok(await receipt(d.id, key, w.owner), 200)).toEqual({ attachment: null });
+  expect(ok(await receipt(other.id, key), 200)).toEqual({ attachment: null });
+  expect((await receipt(d.id, key, w.supervisor)).statusCode).toBeOneOf([403, 404]);
+  expect(await uploadsFor([saved.id])).toHaveLength(1);
+});
+
+it('a switched account cannot upload or look up the first operator’s attachment', async () => {
+  const d = await document(), key = randomUUID();
+  const input = { docType: 'voucher', docId: d.id, requestId: key, expectedOperatorId: w.accountant.id };
+  const write = await upload(w.app, w.owner, input, { filename: 'evidence.jpg', content: SAMPLE.jpeg });
+  expect(ok(write, 409).code).toBe('UPLOAD_OPERATOR_CHANGED');
+  expect(ok(await receipt(d.id, key, w.owner, w.accountant.id), 409).code).toBe('UPLOAD_OPERATOR_CHANGED');
+  expect(await rows(d.id)).toHaveLength(0);
+});
+
+it('waits for an in-flight upload to commit before reporting the request result', async () => {
+  const d = await document(), key = randomUUID(), resume = await auditGate();
+  const first = send(d.id, key);
+  let check: ReturnType<typeof receipt> | undefined;
+  try {
+    await waitLocks(1);
+    check = receipt(d.id, key);
+    await waitLocks(2);
+  } finally { await resume(); }
+  const saved = ok(await first);
+  expect(ok(await check!, 200)).toEqual({ attachment: saved });
+});
+
+it('rechecks a revoked uploader after waiting for the document lock', async () => {
+  const d = await document(), key = randomUUID(), gate = pauseBeforeDocumentLock();
+  const attempted = send(d.id, key);
+  try {
+    await gate.ready;
+    await w.db.update(users).set({ active: false }).where(eq(users.id, w.accountant.id));
+    gate.release();
+    const response = await attempted;
+    expect(response.statusCode).toBe(403);
+    expect(await rows(d.id)).toHaveLength(0);
+  } finally {
+    gate.release();
+    await w.db.update(users).set({ active: true }).where(eq(users.id, w.accountant.id));
+  }
+});
+
+it('requires current permission to add attendance or repair proof even for a former site supervisor’s own records', async () => {
+  const actor = await w.newUser('9800000040', 'supervisor', [w.projectId]);
+  const day = ok(await call(w.app, actor, 'POST', '/api/projects/' + w.projectId + '/attendance/' + todayIst() + '/day', {}), 200).day;
+  const snag = ok(await call(w.app, actor, 'POST', '/api/snags', {
+    projectId: w.projectId, unit: 'Test unit', location: 'Test wall', description: 'Fictional loose tile',
+    category: 'tiling', severity: 'minor', assigneeType: 'user', assigneeUserId: actor.id,
+  }));
+  const created = ok(await call(w.app, actor, 'POST', '/api/snags/' + snag.id + '/fixes', { note: 'Fictional repair' }));
+  const id = created.fixes[0].id;
+  await w.db.update(users).set({ role: 'accountant' }).where(eq(users.id, actor.id));
+  const dayReply = await send(day.id, randomUUID(), { actor, docType: 'attendance_day' });
+  const repairReply = await send(id, randomUUID(), { actor, docType: 'rectification' });
+  expect([dayReply.statusCode, repairReply.statusCode]).toEqual([403, 403]);
+  expect(await rows(day.id)).toHaveLength(0);
+  expect(await rows(id)).toHaveLength(0);
+});
+
+it('takes the same user-then-day locks as the attendance writer for uploads and their receipts', async () => {
+  const day = ok(await call(w.app, w.owner, 'POST', '/api/projects/' + w.projectId + '/attendance/' + todayIst() + '/day', {}), 200).day;
+  const key = randomUUID();
+  const spy = vi.spyOn(pg.Client.prototype, 'query');
+  const locks = () => spy.mock.calls.map(args => {
+    const q = args[0] as string | { text?: string };
+    return typeof q === 'string' ? q : q.text ?? '';
+  }).flatMap(q => q.includes('from "users"') && q.includes('for share') ? ['user'] :
+    q.includes('from "attendance_days"') && q.includes('for update') ? ['day'] : []);
+  const saved = ok(await send(day.id, key, { actor: w.owner, docType: 'attendance_day' }));
+  expect(locks()).toEqual(['user', 'day']);
+  spy.mockClear();
+  const path = '/api/files/requests/' + key + '?docType=attendance_day&docId=' + day.id + '&expectedOperatorId=' + w.owner.id;
+  expect(ok(await call(w.app, w.owner, 'GET', path), 200)).toEqual({ attachment: saved });
+  expect(locks()).toEqual(['user', 'day']);
 });

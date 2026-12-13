@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarCheck, ClipboardSignature, FileCheck2, FileText, ReceiptIndianRupee, RefreshCw } from 'lucide-react';
 import { useEffect } from 'react';
+import { scheduleIstRollover } from './rollover';
 import { api, ApiError } from '../api';
 import { ME_KEY, useMe } from '../auth';
 import { useSearchParam } from '../components/charts';
@@ -32,23 +33,6 @@ export function SalesFollowUp() {
 const plural = (n: number, label: string) => n + ' ' + label + (n === 1 ? '' : 's');
 const link = 'font-medium text-blue-700 hover:underline';
 const filters = ['all', 'overdue', 'today'] as const;
-
-/** A late network response must never reset the next Indian midnight. */
-export function scheduleSalesRollover(refresh: () => void) {
-  const day = 86_400_000;
-  let timer: number;
-  const schedule = () => {
-    timer = window.setTimeout(
-      () => {
-        schedule();
-        refresh();
-      },
-      day - ((Date.now() + 330 * 60_000) % day) + 500,
-    );
-  };
-  schedule();
-  return () => window.clearTimeout(timer);
-}
 
 function OfficeSales({ userId }: { userId: string }) {
   const qc = useQueryClient();
@@ -81,7 +65,7 @@ function OfficeSales({ userId }: { userId: string }) {
   }, [denied, qc]);
   useEffect(
     () =>
-      scheduleSalesRollover(() => {
+      scheduleIstRollover(() => {
         void qc.invalidateQueries({ queryKey: [...SALES_ROOT, 'queue', userId] });
         void qc.invalidateQueries({ queryKey: [...SALES_ROOT, 'summary', userId] });
       }),

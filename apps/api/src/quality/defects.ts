@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
+  can,
   DEFECT_STATUSES,
   DLP_TICKET_PREFIX,
   dlpTicketCreateSchema,
@@ -33,7 +34,7 @@ import {
   type DocSummary,
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
-import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
+import { assertProjectAccess, projectIdsOf, requirePermission, type AuthUser } from '../auth/guard.js';
 import { loadParty } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
@@ -62,6 +63,18 @@ const ticketQuery = z.object({
 });
 
 const notFound = (what: string) => new DomainError('NOT_FOUND', 404, `${what} not found`);
+
+const fixContext = z.object({ expectedOperatorId: z.string().uuid().optional(), expectedSubjectUpdatedAt: z.string().datetime().optional() }).passthrough();
+const fixActionContext = fixContext.extend({ expectedAttachmentIds: z.array(z.string().uuid()).optional() });
+const fixRevision = z.string().regex(/^"[^"]+"$/, 'Use a double-quoted repair revision.').transform(value => value.slice(1, -1)).pipe(z.string().datetime());
+async function currentFixActor(tx: Tx, user: AuthUser, expectedOperatorId?: string): Promise<AuthUser> {
+  if (expectedOperatorId && expectedOperatorId.toLowerCase() !== user.id) throw new DomainError('RECTIFICATION_OPERATOR_CHANGED', 409, 'Return to the account that opened this repair and check the saved repair.');
+  // Project assignment writers also lock this user before replacing user_projects.
+  const [current] = await tx.select({ id: users.id, role: users.role, active: users.active }).from(users).where(eq(users.id, user.id)).for('share');
+  if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+  return { id: current.id, role: current.role, projectIds: await projectIdsOf(tx, current.id) };
+}
+const subjectChanged = () => new DomainError('RECTIFICATION_SUBJECT_CHANGED', 409, 'The defect changed. Check the saved repair and review its current assignment before continuing.');
 
 /** Days to add to an ISO date. */
 function plusDays(date: string, days: number): string {
@@ -104,7 +117,7 @@ async function syncSubject(tx: Tx, subjectType: RectificationSubject, subjectId:
   if (cur!.status === status) return;
   await tx
     .update(table)
-    .set({ status, closedAt: status === 'closed' ? (cur!.closedAt ?? new Date()) : null, updatedAt: new Date() })
+    .set({ status, closedAt: status === 'closed' ? (cur!.closedAt ?? new Date()) : null, updatedAt: sql`greatest(clock_timestamp(), ${table.updatedAt} + interval '1 millisecond')` })
     .where(eq(table.id, subjectId));
 }
 
@@ -207,14 +220,15 @@ registerDocType('dlp_ticket', {
 
 // --- rectifications -----------------------------------------------------------------------------
 
-type FixDoc = { id: string; status: 'draft' | 'submitted' | 'verified' | 'posted' | 'cancelled'; date: string; projectId: string | null; createdBy: string; journalEntryId: null; subjectType: RectificationSubject; subjectId: string };
+type FixDoc = { updatedAt: Date; id: string; status: 'draft' | 'submitted' | 'verified' | 'posted' | 'cancelled'; date: string; projectId: string | null; createdBy: string; journalEntryId: null; subjectType: RectificationSubject; subjectId: string };
 
 function fixDoc(r: typeof rectifications.$inferSelect | undefined): FixDoc | null {
-  return r ? { id: r.id, status: r.status, date: r.createdAt.toISOString().slice(0, 10), projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null, subjectType: r.subjectType, subjectId: r.subjectId } : null;
+  return r ? { updatedAt: r.updatedAt, id: r.id, status: r.status, date: r.createdAt.toISOString().slice(0, 10), projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null, subjectType: r.subjectType, subjectId: r.subjectId } : null;
 }
 
 registerDocType<FixDoc>('rectification', {
   table: rectifications as never,
+  nextRevision: () => sql`greatest(clock_timestamp(), ${rectifications.updatedAt} + interval '1 millisecond')`,
   async load(db, id) {
     const [r] = await db.select().from(rectifications).where(eq(rectifications.id, id));
     return fixDoc(r);
@@ -272,11 +286,12 @@ registerDocType<FixDoc>('rectification', {
 });
 
 /** Starts a fix (draft) of an open defect; photos are attached next, then it is submitted ("mark fixed"). */
-async function startFix(tx: Tx, subjectType: RectificationSubject, subjectId: string, note: string, user: AuthUser) {
+async function startFix(tx: Tx, subjectType: RectificationSubject, subjectId: string, note: string, user: AuthUser, expectedSubjectUpdatedAt?: string) {
   const table = subjectType === 'snag' ? snags : dlpTickets;
-  const [s] = await tx.select({ id: table.id, projectId: table.projectId, status: table.status }).from(table).where(eq(table.id, subjectId)).for('update');
+  const [s] = await tx.select({ id: table.id, projectId: table.projectId, status: table.status, updatedAt: table.updatedAt }).from(table).where(eq(table.id, subjectId)).for('update');
   if (!s) throw notFound(subjectType === 'snag' ? 'Snag' : 'Ticket');
   assertProjectAccess(user, s.projectId);
+  if (expectedSubjectUpdatedAt && Date.parse(expectedSubjectUpdatedAt) !== s.updatedAt.getTime()) throw subjectChanged();
   if (s.status !== 'open') throw new DomainError('NOT_OPEN', 409, s.status === 'closed' ? 'This is already closed' : 'A fix is already waiting to be checked');
   try {
     const [r] = await tx.insert(rectifications).values({ subjectType, subjectId, projectId: s.projectId, note, createdBy: user.id }).returning();
@@ -418,7 +433,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       if (s.status === 'closed') throw new DomainError('NOT_EDITABLE', 409, 'A closed snag cannot be changed');
       const type = patch.assigneeType ?? s.assigneeType;
       if (patch.assigneeType) await checkAssignee(tx, type, patch.assigneeUserId, patch.assigneeContractorId);
-      const set: Record<string, unknown> = { ...patch, updatedAt: new Date() };
+      const set: Record<string, unknown> = { ...patch, updatedAt: sql`greatest(clock_timestamp(), ${snags.updatedAt} + interval '1 millisecond')` };
       if (patch.unit) set.unitKey = normalizeKey(patch.unit);
       if (patch.assigneeType) {
         set.assigneeUserId = type === 'user' ? patch.assigneeUserId : null;
@@ -432,9 +447,15 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/snags/:id/fixes', { preHandler: snagWriters }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
-    const body = rectificationCreateSchema.parse(req.body);
-    await app.db.transaction((tx) => startFix(tx, 'snag', id, body.note, req.user));
-    return reply.status(201).send(await getSnag(app.db, id));
+    const { expectedOperatorId, expectedSubjectUpdatedAt, ...input } = fixContext.parse(req.body);
+    const body = rectificationCreateSchema.parse(input);
+    const saved = await app.db.transaction(async tx => {
+      const actor = await currentFixActor(tx, req.user, expectedOperatorId);
+      if (!can(actor.role, 'snags.manage')) throw new DomainError('FORBIDDEN', 403, 'You cannot record repairs.');
+      const created = await startFix(tx, 'snag', id, body.note, actor, expectedSubjectUpdatedAt);
+      return { ...await getSnag(tx, id), createdFixId: created.id };
+    });
+    return reply.status(201).send(saved);
   });
 
   // --- DLP tickets ---
@@ -484,7 +505,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       if (t.status === 'closed') throw new DomainError('NOT_EDITABLE', 409, 'A closed ticket cannot be changed');
       if (patch.contractorId) await loadParty(tx, patch.contractorId, ['contractor']);
       const { dueDate, ...rest } = patch;
-      const [after] = await tx.update(dlpTickets).set({ ...rest, ...(dueDate ? { dueDate } : {}), updatedAt: new Date() }).where(eq(dlpTickets.id, id)).returning();
+      const [after] = await tx.update(dlpTickets).set({ ...rest, ...(dueDate ? { dueDate } : {}), updatedAt: sql`greatest(clock_timestamp(), ${dlpTickets.updatedAt} + interval '1 millisecond')` }).where(eq(dlpTickets.id, id)).returning();
       await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'dlp_tickets', entityId: id, before: t, after });
     });
     return getTicket(app.db, id);
@@ -492,41 +513,68 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/dlp-tickets/:id/fixes', { preHandler: snagWriters }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
-    const body = rectificationCreateSchema.parse(req.body);
-    await app.db.transaction((tx) => startFix(tx, 'dlp_ticket', id, body.note, req.user));
-    return reply.status(201).send(await getTicket(app.db, id));
+    const { expectedOperatorId, expectedSubjectUpdatedAt, ...input } = fixContext.parse(req.body);
+    const body = rectificationCreateSchema.parse(input);
+    const saved = await app.db.transaction(async tx => {
+      const actor = await currentFixActor(tx, req.user, expectedOperatorId);
+      if (!can(actor.role, 'snags.manage')) throw new DomainError('FORBIDDEN', 403, 'You cannot record repairs.');
+      const created = await startFix(tx, 'dlp_ticket', id, body.note, actor, expectedSubjectUpdatedAt);
+      return { ...await getTicket(tx, id), createdFixId: created.id };
+    });
+    return reply.status(201).send(saved);
   });
 
   // --- fixes ---
 
-  app.get('/api/rectifications/:id', { preHandler: app.authenticate }, async (req) => {
+  app.get('/api/rectifications/:id', { preHandler: app.authenticate }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
-    const def = getDocType('rectification');
-    const doc = (await def.load(app.db, id)) as FixDoc | null;
-    if (!doc) throw docNotFound();
-    assertCanRead(def, req.user, doc);
-    const [fix] = await app.db.select({ note: rectifications.note }).from(rectifications).where(eq(rectifications.id, id));
-    return {
-      id,
-      status: doc.status,
-      note: fix!.note,
-      subjectType: doc.subjectType,
-      subjectId: doc.subjectId,
-      attachments: await attachmentsOf(app.db, 'rectification', id),
-      subject: doc.subjectType === 'snag' ? await getSnag(app.db, doc.subjectId) : await getTicket(app.db, doc.subjectId),
-    };
+    reply.header('cache-control', 'no-store');
+    return app.db.transaction(async tx => {
+      const def = getDocType('rectification');
+      const doc = (await def.load(tx, id)) as FixDoc | null;
+      if (!doc) throw docNotFound();
+      assertCanRead(def, req.user, doc);
+      const [fix] = await tx.select({ note: rectifications.note }).from(rectifications).where(eq(rectifications.id, id));
+      return {
+        id, status: doc.status, note: fix!.note, createdBy: doc.createdBy, projectId: doc.projectId, updatedAt: doc.updatedAt,
+        subjectType: doc.subjectType, subjectId: doc.subjectId,
+        attachments: await attachmentsOf(tx, 'rectification', id),
+        subject: doc.subjectType === 'snag' ? await getSnag(tx, doc.subjectId) : await getTicket(tx, doc.subjectId),
+      };
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   /** Workflow steps on a fix (submit = mark fixed, approve = accept, reject = send back, discard); the defect follows. */
   app.post('/api/rectifications/:id/:action', { preHandler: app.authenticate }, async (req) => {
     const { id, action } = actionParams.parse(req.params);
-    const body = actionBody.parse(req.body ?? {});
-    const { actor, audit } = actorAndAudit(req);
+    const { expectedOperatorId, expectedSubjectUpdatedAt, expectedAttachmentIds, ...input } = fixActionContext.parse(req.body ?? {});
+    const body = actionBody.parse(input);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : fixRevision.parse(req.headers['if-match']);
+    const { audit } = actorAndAudit(req);
     const def = getDocType('rectification');
     const doc = (await def.load(app.db, id)) as FixDoc | null;
     if (!doc) throw docNotFound();
     assertCanRead(def, req.user, doc);
     return app.db.transaction(async (tx) => {
+      const actor = await currentFixActor(tx, req.user, expectedOperatorId);
+      // Every action follows subject -> repair. Creation already locks the subject first.
+      const table = doc.subjectType === 'snag' ? snags : dlpTickets;
+      const [subject] = await tx.select({ updatedAt: table.updatedAt }).from(table).where(eq(table.id, doc.subjectId)).for('update');
+      if (!subject) throw docNotFound();
+      const locked = (await def.loadForUpdate(tx, id)) as FixDoc | null;
+      if (!locked) throw docNotFound();
+      assertCanRead(def, actor, locked);
+      if (expectedRevision && Date.parse(expectedRevision) !== locked.updatedAt.getTime()) throw new DomainError('RECTIFICATION_CHANGED', 409, 'This repair changed. Check its saved status before continuing.');
+      if (expectedSubjectUpdatedAt && Date.parse(expectedSubjectUpdatedAt) !== subject.updatedAt.getTime()) throw subjectChanged();
+      if (expectedAttachmentIds) {
+        // A draft upload locks this same repair but leaves its revision unchanged.
+        // Compare the exact reviewed evidence under that lock, including an empty set.
+        const expected = new Set(expectedAttachmentIds.map(value => value.toLowerCase()));
+        const current = await attachmentsOf(tx, 'rectification', id);
+        if (expected.size !== expectedAttachmentIds.length || expected.size !== current.length || current.some(file => !expected.has(file.id))) {
+          throw new DomainError('RECTIFICATION_EVIDENCE_CHANGED', 409, 'The repair photos changed. Check the current evidence before continuing.');
+        }
+      }
       await transition(tx, 'rectification', id, action, actor as Actor, body.comment, { audit });
       await syncSubject(tx, doc.subjectType, doc.subjectId);
       return doc.subjectType === 'snag' ? getSnag(tx, doc.subjectId) : getTicket(tx, doc.subjectId);

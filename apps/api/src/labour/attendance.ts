@@ -1,10 +1,11 @@
 import { and, asc, between, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { ATTENDANCE_BACKDATE_DAYS, distanceMetres, type AttendanceMark, type AttendanceStatus } from '@aghora/shared';
+import { ATTENDANCE_BACKDATE_DAYS, can, distanceMetres, type AttendanceMark, type AttendanceStatus } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
-import type { AuthUser } from '../auth/guard.js';
+import { assertProjectAccess, projectIdsOf, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { attendance } from '../db/schema/labour.js';
+import { users } from '../db/schema/identity.js';
 import { projectTasks } from '../db/schema/site.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
@@ -78,7 +79,7 @@ export interface MarkResult {
 }
 
 /**
- * Upserts one day's attendance on a project (the caller has checked project access).
+ * Upserts one day's attendance, rechecking the current operator and site before row locks.
  * Each labourer has one row per day: a row on another project is 409 ATTENDANCE_CONFLICT,
  * a row held by a wage sheet is 409 ATTENDANCE_LOCKED (nothing is saved). A position
  * outside the project's geofence is saved with `outside_geofence` and listed.
@@ -91,15 +92,24 @@ export async function markAttendance(
   user: AuthUser,
   audit: AuditInfo = {},
 ): Promise<MarkResult> {
-  if (input.expectedOperatorId !== undefined && input.expectedOperatorId !== user.id) {
+  if (input.expectedOperatorId !== undefined && input.expectedOperatorId.toLowerCase() !== user.id) {
     throw new DomainError('SESSION_CHANGED', 409, 'Your session changed. Reload attendance before saving.');
   }
+  // Role/assignment writers take this user FOR UPDATE. Hold SHARE before attendance locks,
+  // so a request that waited cannot mark with an earlier role or project assignment.
+  const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, user.id)).for('share');
+  if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
+  if (current.role !== user.role) throw new DomainError('SESSION_CHANGED', 409, 'Your session changed. Reload attendance before saving.');
+  if (!can(current.role, 'attendance.mark')) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to mark attendance');
+  const currentActor: AuthUser = { id: user.id, role: current.role, projectIds: current.role === 'supervisor' ? await projectIdsOf(tx, user.id) : [] };
+  assertProjectAccess(currentActor, projectId);
+
   const [project] = await tx
     .select({ lat: projects.geofenceLat, lng: projects.geofenceLng, radiusM: projects.geofenceRadiusM })
     .from(projects)
     .where(eq(projects.id, projectId));
   if (!project) throw projectNotFound();
-  assertMarkableDate(user, date);
+  assertMarkableDate(currentActor, date);
 
   const partyIds = input.entries.map((e) => e.partyId);
   const names = await loadLabourers(tx, partyIds);
@@ -158,7 +168,7 @@ export async function markAttendance(
     lat: input.lat ?? null,
     lng: input.lng ?? null,
     outsideGeofence: outside,
-    markedBy: user.id,
+    markedBy: currentActor.id,
     markedAt: new Date(),
   }));
   // A row inserted meanwhile by someone else is only overwritten if it is still free and
@@ -203,7 +213,7 @@ export async function markAttendance(
     outsideGeofence: outside,
   }));
   await writeAudit(tx, {
-    actor: { id: user.id, role: user.role },
+    actor: { id: currentActor.id, role: currentActor.role },
     ...audit,
     action: 'mark',
     entity: 'attendance',

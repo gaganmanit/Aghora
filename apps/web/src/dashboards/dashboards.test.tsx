@@ -1,4 +1,5 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -6,7 +7,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { compactRupees } from '../components/charts';
 import { setTokens } from '../api';
 import { PROJECT, SETTINGS, user } from '../test-fixtures';
-import { renderApp } from '../test-utils';
+import { renderApp, testQueryClient } from '../test-utils';
+import { ME_KEY } from '../auth';
+import { useModuleSummaries } from './modules';
 import { DESIGNS, designById } from './registry';
 import type { DashboardSummary, DesignState, ProcurementSummary } from './types';
 
@@ -212,4 +215,29 @@ it.each([true, false])('labels outstanding procurement value honestly when remai
   expect(within(attention).getByRole('link', { name: /Deliveries overdue/ }).textContent).toContain(available ? '₹1,234 remaining' : 'original order value');
   expect(screen.getByText(available ? `${compactRupees(1000000)} still to receive` : `${compactRupees(procurement.openPos.valuePaise)} original order value`)).toBeTruthy();
   expect(screen.getByRole('link', { name: /Approved, quantity to order/ })).toBeTruthy();
+});
+
+it('keeps analytics module totals separate across account and access changes, including warm caches', async () => {
+  const qc = testQueryClient();
+  qc.setQueryData(ME_KEY, owner);
+  let reads = 0;
+  server.use(
+    http.get('/api/dpr/summary', () => HttpResponse.json({ activeProjects: ++reads })),
+    http.get('/api/:module/summary', () => new HttpResponse(null, { status: 403 })),
+  );
+  const view = renderHook(() => useModuleSummaries(), {
+    wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+  });
+  try {
+    await waitFor(() => expect(view.result.current.data.dpr?.activeProjects).toBe(1));
+    const second = user('owner');
+    await act(async () => { qc.setQueryData(ME_KEY, second); });
+    await waitFor(() => expect(view.result.current.data.dpr?.activeProjects).toBe(2));
+    await act(async () => { qc.setQueryData(ME_KEY, { ...second, role: 'supervisor', projectIds: [PROJECT.id] }); });
+    await waitFor(() => expect(view.result.current.data).toEqual({}));
+    expect(reads).toBe(2);
+    await act(async () => { qc.setQueryData(ME_KEY, { ...second, active: false }); });
+    await waitFor(() => expect(view.result.current.data).toEqual({}));
+    expect(reads).toBe(2);
+  } finally { view.unmount(); qc.clear(); }
 });

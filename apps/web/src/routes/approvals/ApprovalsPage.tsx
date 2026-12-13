@@ -51,7 +51,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
                 params={{ id: item.id }}
                 className={buttonClass({ variant: 'ghost', size: 'sm', className: '-ml-2.5 text-blue-700 hover:text-blue-800' })}
               >
-                Open {sentenceLower(label)}
+                {item.docType === 'rectification' ? 'Review repair' : 'Open ' + sentenceLower(label)}
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>
               <button
@@ -64,7 +64,8 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
                 {showFiles ? 'Hide files' : 'Show files'}
               </button>
             </div>
-            <WorkflowActions docType={item.docType} doc={item} only={['verify', 'approve', 'reject']} awaitingMe />
+            {/* The inbox has no repair revision. Decisions require the current photos and their reviewed version. */}
+            {item.docType !== 'rectification' && <WorkflowActions docType={item.docType} doc={item} only={['verify', 'approve', 'reject']} awaitingMe />}
           </div>
           {showFiles && (
             <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">

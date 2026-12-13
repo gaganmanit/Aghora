@@ -93,3 +93,19 @@ The [dashboard research](../dashboards/pass-04.md) separately records ten publis
 - [Supplier and transfer browser checks](../../../e2e/material-recovery.spec.ts) tested a withdrawn price, a lost creation response and a reload after a lost submission. [Transfer request tests](../../../apps/api/src/inventory/transferRequest.test.ts) cover the retained reference, current permissions, conditional submission and single posting.
 - [Document handoff](../../../e2e/document-handoff.spec.ts) changed responsibility on an existing escalation. [Expiry lifecycle tests](../../../apps/api/src/dms/expiryLifecycle.test.ts) cover changed site visibility, repeat assignment and acknowledgement.
 - [The review](../../reviews/pass-04.md#supplier-rates) records the amounts, screenshots and corrections made after testing.
+
+## Project and issue filters
+
+[Autodesk Insight card settings](https://help.autodesk.com/cloudhelp/ENG/Docs-Insight/files/Insight_Customize_Dashboards.html) let a user inspect when a card was last updated, select the scope of an issues card, filter by type, status or due date and go to the underlying issues. This is a documented workflow. It does not establish how Autodesk stores a pending repair or refreshes an open mobile session.
+
+Aghora's Analytics page placed company summaries underneath a filtered project report. The cards made the boundary of the filters hard to see. A test also showed that switching accounts could reuse the previous account's cached total. The [summary hook](../../../apps/web/src/dashboards/modules.tsx) now separates accounts and roles. The page identifies which figures cover the company. [The dashboard tests](../../../apps/web/src/dashboards/dashboards.test.tsx) check that a replacement owner gets a fresh read and that a supervisor or inactive account cannot see the cached totals.
+
+The [new quality queue](../../../apps/web/src/dashboards/SiteQuality.tsx) uses one [read-only snapshot](../../../apps/api/src/quality/worklist.ts) for inspections, snags, repairs, client defect tickets and handovers. A defect and its repair count once. The explicit due date applies while the item needs work. A submitted fix moves the same item to review. The displayed time is the browser's last successful read in India. The dashboard covers outstanding work. Historical pass rates remain in the quality summary.
+
+[Browser checks](../../../e2e/site-quality-dashboard.spec.ts) switch projects, follow an exact source and return to its filters, remove site access on an open phone and interrupt a refresh. [Snapshot tests](../../../apps/api/src/quality/worklist.test.ts) cover older failures, same-day deadlines, concurrent changes and project boundaries.
+
+## Evidence retained through interruptions
+
+- [Group photo recovery](../../../e2e/group-photo-recovery.spec.ts) interrupts a successful first upload with a second file still on the phone. The check must identify the exact stored photo before continuing. [Attendance tests](../../../apps/api/src/labour/attendanceAuthority.test.ts) change the operator's permissions during a wait and verify the stored marks and audit entries remain unchanged.
+- [Repair recovery](../../../e2e/repair-recovery.spec.ts) exercises the technician and reviewer separately and continues an existing defect-period repair. The [conditional action tests](../../../apps/api/src/quality/fixRecovery.test.ts) add a photo after review. Submission and discard must stop until the operator reviews the complete set again.
+- The [attachment endpoint](../../../apps/api/src/files/routes.ts) checks an upload reference against the document and operator. A successful status on the repair alone cannot prove which local photos were received. Unsaved files stay in the open form. There is no permanent offline photo store.

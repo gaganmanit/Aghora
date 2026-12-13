@@ -137,7 +137,7 @@ export function BudgetDialog({ row, onClose }: { row: BudgetRow; onClose: () => 
 /** Analytics' module tiles (contracts, DPR, stores, quality, sales, JV land); modules the user may not read are left out. */
 export function ModuleTiles() {
   const { data, loading } = useModuleSummaries();
-  return <ModuleTilesCard summaries={data} loading={loading} title="Other modules" description="Headline figures from each module; each tile opens its list." />;
+  return <ModuleTilesCard summaries={data} loading={loading} title="Other modules" description="Current company figures. The project and date filters do not apply to these tiles." />;
 }
 
 export const monthRows = (a: Analytics) => a.cashflow.months.map((m) => ({ label: monthLabel(m.month), inflow: m.inflowPaise, outflow: m.outflowPaise }));

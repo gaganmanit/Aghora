@@ -3,6 +3,7 @@ import { and, asc, between, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ATTENDANCE_BACKDATE_DAYS,
+  can,
   attendanceDaySchema,
   attendanceRangeSchema,
   dateSchema,
@@ -13,9 +14,10 @@ import {
 } from '@aghora/shared';
 import { attachmentsOf, registerDocType, todayIst, type WorkflowDoc } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
-import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
+import { assertProjectAccess, projectIdsOf, requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { attendance, wageSheetLines, wageSheets } from '../db/schema/labour.js';
+import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { attendanceDays, projectTasks } from '../db/schema/site.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
@@ -261,13 +263,19 @@ export async function taskRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/projects/:id/attendance/:date/day', { preHandler: [app.authenticate, requirePermission('attendance.mark')] }, async (req) => {
     const { id, date } = dayParams.parse(req.params);
     assertProjectAccess(req.user, id);
-    const body = attendanceDaySchema.parse(req.body ?? {});
+    const { expectedOperatorId, ...input } = z.object({ expectedOperatorId: z.string().uuid().optional() }).passthrough().parse(req.body ?? {});
+    if (expectedOperatorId && expectedOperatorId.toLowerCase() !== req.user.id) throw new DomainError('ATTENDANCE_OPERATOR_CHANGED', 409, 'The signed-in operator changed. Return to the original operator before opening this attendance day.');
+    const body = attendanceDaySchema.parse(input);
     const { actor, audit } = actorAndAudit(req);
     if (date > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'Attendance cannot be marked for a future date');
     if (!dayOpen(date) && req.user.role === 'supervisor') {
       throw new DomainError('BACKDATE_NOT_ALLOWED', 403, `Days more than ${ATTENDANCE_BACKDATE_DAYS} days old can only be changed by a manager or the owner`);
     }
-    await app.db.transaction(async (tx) => {
+    return app.db.transaction(async (tx) => {
+      // Assignment writers lock the same user row. Recheck after waiting before changing the day.
+      const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, actor.id)).for('share');
+      if (!current?.active || current.role !== actor.role || !can(current.role, 'attendance.mark')) throw new DomainError('ATTENDANCE_OPERATOR_CHANGED', 409, 'The operator or attendance permission changed. Check the original operator and site.');
+      assertProjectAccess({ ...req.user, role: current.role, projectIds: current.role === 'supervisor' ? await projectIdsOf(tx, actor.id) : req.user.projectIds }, id);
       const p = await assertProject(tx, id);
       const hasFence = p.geofenceLat !== null && p.geofenceLng !== null && p.geofenceRadiusM !== null;
       const hasPos = body.lat != null && body.lng != null;
@@ -285,7 +293,7 @@ export async function taskRoutes(app: FastifyInstance): Promise<void> {
         ? await tx.update(attendanceDays).set(values).where(eq(attendanceDays.id, before.id)).returning()
         : await tx.insert(attendanceDays).values({ projectId: id, date, createdBy: actor.id, ...values }).returning();
       await writeAudit(tx, { actor, ...audit, action: before ? 'update' : 'create', entity: 'attendance_days', entityId: after!.id, before: before ?? null, after });
+      return { day: await getDay(tx, id, date) };
     });
-    return { day: await getDay(app.db, id, date) };
   });
 }

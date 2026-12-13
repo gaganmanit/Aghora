@@ -211,27 +211,30 @@ describe('Snags', () => {
 
   it('lets a manager accept or send back a fix waiting to be checked', async () => {
     const fixId = newId();
-    const s: SnagDetail = {
+    const s: SnagDetail & {updatedAt:string} = {
       id: newId(), docNo: 'SNG/26-27/0004', projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name, unit: 'Flat 302', location: 'Master bathroom',
       description: 'Tile hollow near the drain', category: 'tiling', severity: 'major', assigneeType: 'contractor', assigneeUserId: null, assigneeContractorId: newId(), assigneeName: 'Ram Civil Works',
-      dueDate: '2026-12-20', status: 'fixed', closedAt: null, overdue: false, photoCount: 1, createdBy: newId(), createdAt: NOW, createdByName: 'Site supervisor', attachments: [],
+      updatedAt:NOW, dueDate: '2026-12-20', status: 'fixed', closedAt: null, overdue: false, photoCount: 1, createdBy: newId(), createdAt: NOW, createdByName: 'Site supervisor', attachments: [],
       fixes: [{ id: fixId, note: 'Relaid 4 tiles with fresh adhesive', status: 'submitted', createdBy: newId(), byName: 'Site supervisor', createdAt: NOW, updatedAt: NOW, attachments: [], history: [] }],
     };
-    const accepted = vi.fn();
+    const accepted = vi.fn(),manager=user('manager');
     server.use(
-      http.get('/api/me', () => HttpResponse.json(user('manager'))),
+      http.get('/api/me', () => HttpResponse.json(manager)),
       http.get(`/api/snags/${s.id}`, () => HttpResponse.json(s)),
-      http.post(`/api/rectifications/${fixId}/approve`, () => {
-        accepted();
-        return HttpResponse.json({ ...s, status: 'closed' });
+      http.get(`/api/rectifications/${fixId}`,()=>HttpResponse.json({...s.fixes[0],projectId:s.projectId,subjectType:'snag',subjectId:s.id,subject:s})),
+      http.post(`/api/rectifications/${fixId}/approve`, async ({request}) => {
+        accepted({body:await request.json(),revision:request.headers.get('if-match')});
+        s.status='closed';s.updatedAt='2026-12-13T06:00:00.000Z';s.fixes=s.fixes.map(f=>({...f,status:'posted' as const,updatedAt:s.updatedAt}));
+        return HttpResponse.json(s);
       }),
     );
     renderApp(`/snags/${s.id}`);
     expect(await screen.findByText('Relaid 4 tiles with fresh adhesive')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Not fixed' })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Accept fix' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
-    await waitFor(() => expect(accepted).toHaveBeenCalled());
+    await waitFor(()=>expect((screen.getByRole('button',{name:'Accept'}) as HTMLButtonElement).disabled).toBe(false));
+    await userEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(accepted).toHaveBeenCalledExactlyOnceWith({body:{expectedOperatorId:manager.id,expectedSubjectUpdatedAt:NOW,expectedAttachmentIds:[]},revision:JSON.stringify(NOW)}));
   });
 });
 

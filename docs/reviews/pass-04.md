@@ -1,6 +1,6 @@
-# Pass 4 · Work in progress
+# Pass 4 · Verified local build
 
-[Pass 3](pass-03.md#production-verification) is live. These first two checkpoints cover seven modules. They are outside the approved Pass 3 release. [Workflow research](../research/erp-crm/pass-04.md) and [ten dashboard references](../research/dashboards/pass-04.md) record the sources, examples and proposed tests.
+[Pass 3](pass-03.md#production-verification) is live. The four Pass 4 checkpoints cover all 13 modules on the release branch. Production approval for Pass 3 covers that version alone. [Workflow research](../research/erp-crm/pass-04.md) and [ten dashboard references](../research/dashboards/pass-04.md) record the sources, examples and proposed tests.
 
 ## Quotations and agreements
 
@@ -87,6 +87,65 @@ A full run caught an intermittent failure in the JV payment test. With a lookup 
 - The final web run passed all 898 tests. The three suites passed **2,327 tests** in 201 files.
 - Twenty-one Chromium and twenty-one WebKit checks passed on fictional records. Four final captures are linked above. Three Chromium and two WebKit upgrade checks exercised the previous production client with the local API and then the new build. Premium PDFs were parsed in both browsers at phone and desktop widths. The waiting service worker left a local quotation note intact.
 
-## Still open
+## Direct labour and attendance
 
-Attendance evidence, repair recovery, the retained site quality and handover design, the final integrated checks and both GitHub runs remain open. Production is still on the separately authorised Pass 3 revision.
+A supervisor could lose a project while an attendance save was waiting and still change marks. The [authority tests](../../apps/api/src/labour/attendanceAuthority.test.ts) first reproduced six successful writes after changes of site, role or account status. The transaction now checks the current operator and assigned project before locking attendance rows. A payroll lock, a simultaneous mark and an office role change completed without a deadlock. Closed wage lines stayed locked.
+
+A phone can now [check a group photo](pass-04/group-photo-recovery-390.png) after losing the response. The check looks up each file by its original reference, attendance day and uploader. Continuing the batch left exactly two distinct photos after the first had reached storage. Choosing a different date, site or route offers a deliberate exit. Cancelling keeps the selection. A change to a different account clears unsent group photos.
+
+Review found that a refused photo read followed by a server outage could restore a cached photo. It stays concealed until current access is confirmed. Upload checks also reproduced a former supervisor adding attendance and repair proof after becoming an accountant. Both writes now fail. The file and attendance operations take the user and document locks in the same order.
+
+## Repairs and handover
+
+[The interrupted repair](pass-04/repair-interrupted-1440.png) kept its note and selected file. Checking found the exact repair and upload receipt. The next action resumed that draft. Only the separate “Mark fixed” action submitted it. In the browser test a [different reviewer accepted it](pass-04/repair-accepted-1440.png) through the approvals inbox. The snag closed with one repair, one saved photo, one submission and one approval. An unrelated handover kept its original status and revision.
+
+A [returned defect-period repair](pass-04/repair-returned-390.png) can continue with the original note and photo. The new submission added a second angle to the same repair. The ticket remained subject to review. The handover certificate retained its number and issue state.
+
+Independent review found four more paths that could lose work or act on a different version.
+
+- Closing the form or following another link could silently lose photos. The form protects pending work. If a different tab submits first, any unconfirmed local photos remain available for download.
+- An earlier draft still offered a separate upload path. It now uses the same retained upload references as a new repair.
+- A reviewer could approve a repair after it had been sent back and resubmitted. The decision checks the operator, source and repair revisions. Inbox decisions open the current evidence.
+- Uploading a photo alone leaves the repair revision unchanged. A second photo arriving after review now blocks a stale submission or discard. The API compares the exact reviewed attachment IDs while holding the repair lock.
+
+If a creation response is lost before the browser learns the repair ID, matching text cannot establish identity. The form leaves the unknown result for review and avoids automatic creation or upload. Local selections are held in memory. A closed or reloaded browser cannot restore unsent file bytes.
+
+## Site quality and handover
+
+The fifth retained dashboard is available in Settings and My account. The [desktop](pass-04/quality-1440.png) and [phone](pass-04/quality-390.png) views group current records by their next action. The filters, counts and links use the same snapshot. An unresolved failure from more than 90 days ago stays visible. Review takes precedence over an old due date for completed work awaiting confirmation.
+
+A dashboard test moved an overdue snag to review. The total remained five and the repair linked back to the same snag. Returning from the source retained the filters. An interrupted refresh hid old totals and allowed another read. The [reassignment check](pass-04/quality-reassignment-390.png) exercised an open supervisor session. The old project disappeared and the replacement required an explicit selection. Removing every assignment produced an empty view.
+
+Review also caught a disabled account retaining its worklist and the module tiles reusing a previous owner's totals. Both regressions now have tests. The Analytics page labels its current company figures separately from the project and reporting-period filters.
+
+## Coverage by module
+
+| Module | Evidence from this pass |
+| --- | --- |
+| 1 · Quotations and agreements | Rechecked print status, preserved Premium across releases and retained negotiated products, services and sections after a failed read. |
+| 2 · Sales and bookings | Recovered token receipts and advance adjustments by the original operator and reference. Preserved distinct payments. |
+| 3 · Joint ventures | Protected paid tranche classification and held back a delayed payment result after an account change. |
+| 4 · Accounts and GST | Checked competing reconciliations and the effect of cancelled vouchers on bank links. Retested posting, reversal and tax periods. |
+| 5 · Procurement | Rejected future-dated deliveries and stopped stale delivery edits and submissions before stock posting. |
+| 6 · Vendors and items | Preserved current supplier terms and withdrawal while reviewing a changed preference. |
+| 7 · Stock and assets | Recovered transfers before and after submission. Checked stock values, numbering, custody and posting. |
+| 8 · Civil contracts | Serialised measurement approvals, work-order closure and running bill claims. Verified retained amounts and reversals. |
+| 9 · Direct labour | Rechecked authority under lock and resumed attendance photos on the original day. |
+| 10 · Site reporting | Preserved a task rename after a second user closed it and reconciled attendance with daily reports. |
+| 11 · Quality and handover | Resumed submitted and returned repairs and checked the reviewed evidence before approval. |
+| 12 · Documents and escalation | Delivered an existing escalation to the new recipient once and verified interrupted filings. |
+| 13 · Analytics | Added the fifth dashboard, scoped totals to the current account and checked filters, dates and source links. |
+
+## Final verification
+
+- [Checkpoint three](https://github.com/gaganmanit/Aghora/commit/1abed44e27b256dca04037b684ea404ad54501a7) passed both [push](https://github.com/gaganmanit/Aghora/actions/runs/49075773808) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49075777089) checks. The push log recorded 2,327 tests.
+- The exact production migration set at [45557dd](https://github.com/gaganmanit/Aghora/commit/45557dd1c7c2d1cf313a2328cf96c9d8337d9811) was applied in a disposable database, then populated with 191 synthetic rows. Running the built migrations twice advanced the database from 36 to 38 migrations and left it at 38. Checksums of the original columns in all 108 tables matched on each start. Both new request indexes were present. The receipt and transfer migration tests separately cover populated legacy documents.
+- Shared, API and web typechecks, strict compilation of the changed browser checks, both production builds, deployment script syntax, retained assets and local Caddy asset routes passed. Vite still reports large chunks. The main JavaScript file was 2,093.17 kB before transfer compression and 564.34 kB with gzip.
+- The full isolated run passed **2,442 tests** in 209 files. The 226 shared, 1,240 API and 976 web cases include 351 more tests than the Pass 3 release.
+- **87 browser checks passed**. Chromium and WebKit each completed 41 scenarios on a disposable company. The final checks include the [attendance photos](../../e2e/group-photo-recovery.spec.ts), [repairs](../../e2e/repair-recovery.spec.ts) and [dashboard](../../e2e/site-quality-dashboard.spec.ts). Seven final phone and desktop captures were reviewed. Green tiles in the evidence examples are synthetic photo fixtures. Phone sizes were tested in browsers, without a physical device.
+- The five upgrade checks used the retained production web client `index-Dsd-OlAV.js` and candidate `index-Sp1R7PtR.js` against the isolated new API. Chromium and WebKit parsed Premium PDFs before and after the switch at 390 and 1,440 pixels without writing to the quotation. A waiting service worker preserved a local quotation note.
+- Independent review rechecked permissions, receipt identity, lock order, reviewed evidence, dashboard source consistency, and access loss after the corrections. No blocking finding remained in the reviewed paths.
+
+## Release status
+
+Local verification is complete. Both GitHub jobs on each of the push and pull request runs must succeed on the final release revision. Production still served the approved Pass 3 client with a healthy database at 12:08 IST on 13 December. Pass 4 requires separate authorisation, encrypted database and upload backups, rollback preparation and live checks.
