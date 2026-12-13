@@ -87,3 +87,9 @@ The repair dialog starts a fix before attaching the photos. A second attempt can
 Aghora checks current visibility on document alerts. An operator newly responsible for an overdue document can receive its ordinary reminder yet miss the escalation if it already reached the highest level. Test an unchanged open case when the audience changes. Check the current role and site, keep existing acknowledgements and prevent repeat alerts for a recipient who already received that level.
 
 The [dashboard research](../dashboards/pass-04.md) separately records ten published examples for the quality and handover view.
+
+## Results for supplier terms, stock movements and escalation
+
+- [Supplier and transfer browser checks](../../../e2e/material-recovery.spec.ts) tested a withdrawn price, a lost creation response and a reload after a lost submission. [Transfer request tests](../../../apps/api/src/inventory/transferRequest.test.ts) cover the retained reference, current permissions, conditional submission and single posting.
+- [Document handoff](../../../e2e/document-handoff.spec.ts) changed responsibility on an existing escalation. [Expiry lifecycle tests](../../../apps/api/src/dms/expiryLifecycle.test.ts) cover changed site visibility, repeat assignment and acknowledgement.
+- [The review](../../reviews/pass-04.md#supplier-rates) records the amounts, screenshots and corrections made after testing.

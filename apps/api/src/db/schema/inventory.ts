@@ -12,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
@@ -124,6 +125,8 @@ export const stockTransfers = pgTable(
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
     createdAt: at('created_at').notNull().defaultNow(),
     updatedAt: at('updated_at').notNull().defaultNow(),
   },
@@ -131,6 +134,8 @@ export const stockTransfers = pgTable(
     siteStatusCheck('stock_transfers_status_check', t.status),
     numberedCheck('stock_transfers_numbered_check', t),
     check('stock_transfers_sites_check', sql`${t.fromProjectId} <> ${t.toProjectId}`),
+    check('stock_transfers_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[a-f0-9]{64}$')`),
+    uniqueIndex('stock_transfers_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     index('stock_transfers_from_idx').on(t.fromProjectId),
     index('stock_transfers_to_idx').on(t.toProjectId),
   ],

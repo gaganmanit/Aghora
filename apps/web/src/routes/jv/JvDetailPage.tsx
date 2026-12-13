@@ -452,15 +452,19 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
     if (mounted.current) { setNeedsCheck(true); setResolved(null); }
   };
   const sameAttempt = (epoch: number) => mounted.current && context.current.epoch === epoch && eligible(qc.getQueryData<SessionUser>(['me'])) && t.id === opening.trancheId && jvId === opening.jvId;
-  const confirmOperator = async () => {
-    const before = qc.getQueryData<SessionUser>(['me']);
+  const confirmOperator = async (epoch: number) => {
+    // Cache updates precede React renders. Never let the old payment's follow-up
+    // request replace an account that was switched while the voucher was in flight.
+    if (!sameAttempt(epoch)) throw contextError();
+    const before = qc.getQueryState<SessionUser>(['me']);
     let fresh: SessionUser;
     try { fresh = await fetchMe(); }
     catch (error) {
       if (error instanceof ApiError && [401, 403, 404].includes(error.status)) hold();
       throw error;
     }
-    if (!mounted.current || qc.getQueryData<SessionUser>(['me']) !== before) throw contextError();
+    const current = qc.getQueryState<SessionUser>(['me']);
+    if (!sameAttempt(epoch) || current?.data !== before?.data || current?.dataUpdateCount !== before?.dataUpdateCount) throw contextError();
     qc.setQueryData(['me'], fresh);
     if (!eligible(fresh)) { hold(); throw contextError(); }
   };
@@ -490,10 +494,11 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
     networkMode: 'always', retry: false,
     mutationFn: async (key: string | null) => {
       const epoch = context.current.epoch;
-      await confirmOperator();
+      await confirmOperator(epoch);
+      if (!sameAttempt(epoch)) throw contextError();
       const result = key ? await api<{ voucherId: string | null }>(`/api/jv/tranches/${opening.trancheId}/payment-requests/${key}?expectedOperatorId=${opening.operatorId}`) : { voucherId: null };
       // The lookup can outlast another sign-in or permission change.
-      await confirmOperator();
+      await confirmOperator(epoch);
       if (!sameAttempt(epoch)) throw contextError();
       return { ...result, epoch };
     },
@@ -513,10 +518,10 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
   const pay = useMutation({
     networkMode: 'always', retry: false,
     mutationFn: async ({ body, key, epoch }: { body: Payment; key: string; recovery: boolean; epoch: number }) => {
-      await confirmOperator();
+      await confirmOperator(epoch);
       if (!sameAttempt(epoch)) throw contextError();
       const result = await api<{ voucherId: string; replayed?: boolean }>(`/api/jv/tranches/${opening.trancheId}/pay`, { method: 'POST', body: { ...body, requestId: key, expectedOperatorId: opening.operatorId } });
-      await confirmOperator();
+      await confirmOperator(epoch);
       if (!sameAttempt(epoch)) throw contextError();
       return result;
     },

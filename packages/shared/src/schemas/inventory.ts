@@ -140,8 +140,9 @@ const transferFields = {
 };
 
 export const stockTransferCreateSchema = z
-  .object(transferFields)
+  .object({ ...transferFields, requestId: uuid.optional(), expectedOperatorId: uuid.optional() })
   .strict()
+  .refine((t) => !!t.requestId === !!t.expectedOperatorId, { path: ["expectedOperatorId"], message: "Give both the request and original operator" })
   .refine((t) => t.fromProjectId !== t.toProjectId, { path: ["toProjectId"], message: "Choose a different site to send to" })
   .refine((t) => new Set(t.lines.map((l) => l.itemId)).size === t.lines.length, { path: ["lines"], message: "Each item can appear once" });
 export type StockTransferCreate = z.infer<typeof stockTransferCreateSchema>;

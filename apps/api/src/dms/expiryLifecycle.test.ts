@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { evaluateEscalations } from '../alerts/escalations.js';
 import { todayIst } from '../approvals/workflow.js';
-import { escalationTickets, notifications } from '../db/schema/alerts.js';
+import { escalationRules, escalationTickets, notifications } from '../db/schema/alerts.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { userProjects } from '../db/schema/identity.js';
 import { closeDb, createDb } from '../db/client.js';
@@ -105,6 +105,50 @@ describe('office document expiry', () => {
     await w.db.delete(userProjects).where(and(eq(userProjects.userId, w.supervisor.id), eq(userProjects.projectId, w.projectId)));
     expect(await get(w.supervisor, inbox)).toMatchObject({ items: [], unreadCount: 0 });
     expect(await sendExpiryAlerts(w.db, moment(6 * day))).toBe(1);
+  });
+
+  it('hands an unchanged open escalation to a newly eligible viewer once across overlapping checks', async () => {
+    const doc = await file(-1, ['manager']);
+    await evaluateEscalations(w.db, moment(-day));
+    const [existing] = await tickets(w.owner);
+    expect(existing.level).toBe(1);
+    expect(await received(w.accountant)).toHaveLength(0);
+    expect((await call(w.app, w.manager, 'POST', base + '/tickets/' + existing.id + '/acknowledge')).statusCode).toBe(200);
+    await update(doc.id, { allowedRoles: ['accountant'], title: 'Updated insurance' });
+    const other = createDb(w.app.config.DATABASE_URL);
+    try {
+      const runs = await Promise.all([w.db, other].map(db => evaluateEscalations(db, moment(-day + 1000))));
+      expect(runs.map(x => [x.opened, x.escalated])).toEqual([[0, 0], [0, 0]]);
+      const handed = (await received(w.accountant)).filter(n => n.kind === 'escalation');
+      expect(handed).toMatchObject([{ entityId: existing.id, link: '/documents?doc=' + doc.id, title: expect.stringContaining('Updated insurance') }]);
+      expect((await tickets(w.accountant))[0]).toMatchObject({ id: existing.id, level: 1, acknowledgedAt: expect.any(String), since: existing.since });
+      expect(await get(w.manager, inbox)).toMatchObject({ items: [], unreadCount: 0 });
+      expect(await evaluateEscalations(w.db, moment(-day + 2000))).toMatchObject({ alerts: 0 });
+    } finally {
+      await closeDb(other);
+    }
+  });
+
+  it('delivers only the current level after a site assignment and never replays it on reassignment', async () => {
+    const doc = await file(-12, ['supervisor']);
+    const target = await rule(w.owner);
+    await w.db.update(escalationRules).set({ level3Role: 'supervisor' }).where(eq(escalationRules.id, target.id));
+    const assigned = { userId: w.supervisor.id, projectId: w.projectId };
+    const remove = () => w.db.delete(userProjects).where(and(eq(userProjects.userId, w.supervisor.id), eq(userProjects.projectId, w.projectId)));
+    await remove();
+    await evaluateEscalations(w.db, moment(-day));
+    const [existing] = await tickets(w.owner);
+    expect(existing.level).toBe(3);
+    expect(await received(w.supervisor)).toHaveLength(0);
+    await w.db.insert(userProjects).values(assigned);
+    await evaluateEscalations(w.db, moment(-day + 1000));
+    const alerts = (await received(w.supervisor)).filter(n => n.kind === 'escalation');
+    expect(alerts).toMatchObject([{ entityId: existing.id, title: expect.stringContaining('level 3'), link: '/documents?doc=' + doc.id }]);
+    await remove();
+    expect(await get(w.supervisor, inbox)).toMatchObject({ items: [], unreadCount: 0 });
+    await w.db.insert(userProjects).values(assigned);
+    expect(await evaluateEscalations(w.db, moment(-day + 2000))).toMatchObject({ alerts: 0 });
+    expect((await received(w.supervisor)).filter(n => n.kind === 'escalation')).toHaveLength(1);
   });
 
   it('clears the old case for a corrected expiry and starts a new clock and acknowledgement', async () => {

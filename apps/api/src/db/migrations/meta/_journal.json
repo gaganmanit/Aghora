@@ -260,6 +260,13 @@
       "when": 1797138078464,
       "tag": "0036_booking_receipt_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797140446755,
+      "tag": "0037_stock_transfer_requests",
+      "breakpoints": true
     }
   ]
 }

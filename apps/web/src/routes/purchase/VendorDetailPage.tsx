@@ -27,13 +27,11 @@ import { useMe } from '../../auth';
 import { AttachmentList, uploadAttachment } from '../../components/Attachments';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { MoneyInput } from '../../components/MoneyInput';
 import {
   BackLink,
   Button,
   Callout,
   Card,
-  Checkbox,
   DataTable,
   DetailList,
   DocPageSkeleton,
@@ -44,31 +42,54 @@ import {
   Input,
   PageHeader,
   SegmentedTabs,
-  Select,
   Textarea,
   toast,
   type Column,
 } from '../../components/ui';
-import { bpsLabel, docSettings, useSettings } from '../../masterData';
+import { bpsLabel } from '../../masterData';
 import { stateLabel } from '../../states';
 import { todayIst } from '../../workflow';
 import { PartyForm } from '../masters/PartyForm';
 import type { Party } from '../masters/types';
-import { useItems, VerificationBadge } from './parts';
+import { VerificationBadge } from './parts';
+import { VendorRateDrawer } from './VendorRateDrawer';
 import { CATEGORY_LABEL, VENDOR_ITEMS_KEY, vendorKey, VENDORS_KEY, VENDORS_PATH, type VendorItem, type VendorProfile, type VendorVisit } from './types';
 
 export const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
 
 /** A vendor's purchase profile: facts, verification visits with photos and location, and agreed rates. */
 export function VendorDetailPage({ id }: { id: string }) {
-  const q = useQuery({ queryKey: vendorKey(id), queryFn: () => api<VendorProfile>(`/api/vendors/${id}`) });
+  const qc = useQueryClient();
   const me = useMe().data;
-  if (q.error && !q.data) return <DocLoadError error={q.error} backTo={VENDORS_PATH} backLabel="All vendors" />;
-  if (!q.data || !me) return <DocPageSkeleton />;
-  return <VendorView key={q.data.id} v={q.data} />;
+  const retained = useRef<VendorProfile | null>(null);
+  if (retained.current?.id !== id) retained.current = null;
+  const [denial, setDenial] = useState<{ id: string; error: unknown } | null>(null);
+  const denied = denial?.id === id ? denial.error : null;
+  const q = useQuery({ queryKey: vendorKey(id), queryFn: async () => {
+    const saved = await api<VendorProfile>(`/api/vendors/${id}`);
+    if (saved.id !== id) throw new ApiError(409, 'VENDOR_IDENTITY', 'The requested vendor could not be confirmed.');
+    return saved;
+  }, enabled: !denied && me?.role !== 'supervisor', retry: false });
+  const hard = q.error instanceof ApiError && [401, 403, 404].includes(q.error.status);
+  const hidden = !!denied || hard || !!me && (!me.active || me.role === 'supervisor');
+  if (q.data && q.data.id === id && !hidden) retained.current = q.data;
+  useEffect(() => {
+    if (hard) setDenial({ id, error: q.error });
+    if (hidden) qc.removeQueries({ queryKey: vendorKey(id), exact: true });
+  }, [hard, hidden, q.error, qc, id]);
+  const saved = q.data?.id === id ? q.data : retained.current;
+  if (!saved && q.error) return <DocLoadError error={q.error} backTo={VENDORS_PATH} backLabel="All vendors" />;
+  if (!saved || !me) return <DocPageSkeleton />;
+  return <>
+    {hidden && <DocLoadError error={denied || q.error || new ApiError(403, 'FORBIDDEN', 'Vendor access is unavailable for this account.')} backTo={VENDORS_PATH} backLabel="All vendors" />}
+    <VendorView key={id} v={saved} hidden={hidden} onRateChecked={fresh => {
+      if (fresh.id !== id) return;
+      retained.current = fresh; qc.setQueryData(vendorKey(id), fresh); setDenial(null);
+    }} />
+  </>;
 }
 
-function VendorView({ v }: { v: VendorProfile }) {
+function VendorView({ v, hidden, onRateChecked }: { v: VendorProfile; hidden: boolean; onRateChecked: (profile: VendorProfile) => void }) {
   const me = useMe().data!;
   const [editing, setEditing] = useState(false);
   const [visiting, setVisiting] = useState<VendorProfile | null>(null);
@@ -122,6 +143,7 @@ function VendorView({ v }: { v: VendorProfile }) {
 
   return (
     <div>
+      {!hidden && <>
       <PageHeader
         eyebrow={<BackLink to={VENDORS_PATH}>All vendors</BackLink>}
         title={v.name}
@@ -241,13 +263,14 @@ function VendorView({ v }: { v: VendorProfile }) {
         </div>
       </div>
 
-      {editing && (
+      </>}
+      {editing && !hidden && (
         <Drawer title={`Edit ${v.name}`} onClose={() => setEditing(false)}>
           <PartyForm type="vendor" party={{ ...v, type: 'vendor', trade: null, dailyRatePaise: null, profitShareBps: null } as Party} onDone={() => setEditing(false)} />
         </Drawer>
       )}
-      {visiting && <VisitDrawer vendor={visiting} onClose={() => setVisiting(null)} />}
-      {rate && <RateDrawer vendor={v} row={rate === 'new' ? undefined : rate} onClose={() => setRate(null)} />}
+      {visiting && !hidden && <VisitDrawer vendor={visiting} onClose={() => setVisiting(null)} />}
+      {rate && <VendorRateDrawer vendor={v} concealed={hidden} onAuthorized={onRateChecked} row={rate === 'new' ? undefined : rate} onClose={() => setRate(null)} />}
     </div>
   );
 }
@@ -575,115 +598,4 @@ function usePreviews(files: File[]) {
     return () => made.forEach((m) => URL.revokeObjectURL(m.url));
   }, [files]);
   return urls;
-}
-
-/** Adds or changes a vendor's rate for one item. */
-function RateDrawer({ vendor, row, onClose }: { vendor: VendorProfile; row?: VendorItem; onClose: () => void }) {
-  const qc = useQueryClient();
-  const items = useItems();
-  const settings = useSettings();
-  const gstRates = docSettings(settings.data).gstRates;
-  const mapped = new Set(vendor.items.map((i) => i.itemId));
-  const choices = (items.data ?? []).filter((i) => i.active && !mapped.has(i.id));
-  const [itemId, setItemId] = useState(row?.itemId ?? '');
-  const [ratePaise, setRatePaise] = useState<number | null>(row?.ratePaise ?? null);
-  const [gstBps, setGstBps] = useState(row ? String(row.gstBps) : '');
-  const [rank, setRank] = useState(String(row?.preferredRank ?? 1));
-  const [validFrom, setValidFrom] = useState(row?.validFrom ?? todayIst());
-  const [active, setActive] = useState(row?.active ?? true);
-  const [tried, setTried] = useState(false);
-  const item = (items.data ?? []).find((i) => i.id === itemId);
-
-  const errs = {
-    item: !row && !itemId ? 'Choose an item' : undefined,
-    rate: ratePaise == null || Number.isNaN(ratePaise) || ratePaise <= 0 ? 'Enter the rate per unit, before GST' : undefined,
-    rank: !/^\d{1,2}$/.test(rank) || Number(rank) < 1 ? 'A number from 1 (preferred)' : undefined,
-    date: !/^\d{4}-\d{2}-\d{2}$/.test(validFrom) ? 'Choose a date' : undefined,
-  };
-  const save = useMutation({
-    mutationFn: () => {
-      const body = { ratePaise: ratePaise!, gstBps: Number(gstBps || item?.gstBps || 0), preferredRank: Number(rank), validFrom };
-      return row
-        ? api(`/api/vendor-items/${row.id}`, { method: 'PATCH', body: { ...body, active } })
-        : api('/api/vendor-items', { method: 'POST', body: { ...body, vendorId: vendor.id, itemId } });
-    },
-    onSuccess: async () => {
-      await Promise.all([qc.invalidateQueries({ queryKey: vendorKey(vendor.id) }), qc.invalidateQueries({ queryKey: VENDOR_ITEMS_KEY }), qc.invalidateQueries({ queryKey: ['items'] }), qc.invalidateQueries({ queryKey: VENDORS_KEY })]);
-      toast.success(row ? 'Rate updated' : 'Rate added');
-      onClose();
-    },
-  });
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setTried(true);
-    if (Object.values(errs).some(Boolean)) return;
-    save.mutate();
-  };
-  const formId = useId();
-
-  return (
-    <Drawer
-      title={row ? `Rate for ${row.itemName}` : 'Add item rate'}
-      description={vendor.name}
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" form={formId} loading={save.isPending}>
-            {row ? 'Save rate' : 'Add rate'}
-          </Button>
-        </>
-      }
-    >
-      <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
-        <ErrorBanner error={save.error} />
-        {!row && (
-          <Field label="Item" className="sm:col-span-2" error={tried ? errs.item : undefined} hint={item ? `${item.code} · per ${item.uom}` : undefined}>
-            <Select
-              value={itemId}
-              aria-invalid={tried && !!errs.item}
-              onChange={(e) => {
-                setItemId(e.target.value);
-                const it = (items.data ?? []).find((i) => i.id === e.target.value);
-                if (it) setGstBps(String(it.gstBps));
-              }}
-            >
-              <option value="">{items.isPending ? 'Loading items…' : 'Choose an item'}</option>
-              {choices.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name} ({i.uom})
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        <Field label={`Rate per ${row?.uom ?? item?.uom ?? 'unit'}`} hint="Before GST" error={tried ? errs.rate : undefined}>
-          <MoneyInput value={ratePaise} onChange={setRatePaise} invalid={tried && !!errs.rate} />
-        </Field>
-        <Field label="GST rate">
-          <Select value={gstBps} onChange={(e) => setGstBps(e.target.value)}>
-            {!gstBps && <option value="">Item&rsquo;s rate</option>}
-            {gstRates.map((r) => (
-              <option key={r} value={String(r)}>
-                {bpsLabel(r)}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Preference" hint="1 = the vendor to pick first" error={tried ? errs.rank : undefined}>
-          <Input inputMode="numeric" className="tabular-nums" value={rank} aria-invalid={tried && !!errs.rank} onChange={(e) => setRank(e.target.value)} />
-        </Field>
-        <Field label="Valid from" error={tried ? errs.date : undefined}>
-          <Input type="date" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
-        </Field>
-        {row && (
-          <div className="sm:col-span-2">
-            <Checkbox label="In use" description="Turn off to stop offering this rate on new orders." checked={active} onChange={(e) => setActive(e.target.checked)} />
-          </div>
-        )}
-      </form>
-    </Drawer>
-  );
 }

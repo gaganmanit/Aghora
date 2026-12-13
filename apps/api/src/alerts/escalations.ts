@@ -1,4 +1,4 @@
-import { documentViewers, ticketScope } from '../dms/visibility.js';
+import { documentViewers, pendingDocumentHandoffs, ticketScope } from '../dms/visibility.js';
 /**
  * Escalation matrix (M12).
  *
@@ -135,6 +135,7 @@ async function runEvaluation(db: Db, now: Date): Promise<EvaluationResult> {
         .where(and(eq(escalationTickets.ruleId, rule.id), eq(escalationTickets.status, 'open')));
       const openByKey = new Map(open.map((t) => [`${t.entityType}:${t.entityId}`, t]));
       const seen = new Set<string>();
+      const unchanged = new Map<string, { ticket: typeof open[number]; ageHours: number }>();
       for (const item of items) {
         const key = `${item.entityType}:${item.entityId}`;
         const ageHours = (now.getTime() - item.since.getTime()) / HOUR;
@@ -171,9 +172,24 @@ async function runEvaluation(db: Db, now: Date): Promise<EvaluationResult> {
           await tx.update(escalationTickets).set({ level, escalatedAt: now, title: item.title }).where(eq(escalationTickets.id, existing.id));
           out.escalated++;
           out.alerts += await alertLevel(tx, { ...existing, title: item.title }, rule, level, ageHours);
-        } else if (existing.title !== item.title) {
-          // The item was renamed (or its wording improved): keep the ticket's title current.
-          await tx.update(escalationTickets).set({ title: item.title }).where(eq(escalationTickets.id, existing.id));
+        } else {
+          if (existing.title !== item.title) {
+            await tx.update(escalationTickets).set({ title: item.title }).where(eq(escalationTickets.id, existing.id));
+          }
+          if (item.entityType === 'dms_document' && existing.level === level) {
+            unchanged.set(existing.id, { ticket: { ...existing, title: item.title }, ageHours });
+          }
+        }
+      }
+      // A new viewer can become responsible without a change in level. Keep the
+      // ticket's age and acknowledgement. Recheck the audience at delivery too.
+      if (unchanged.size) {
+        for (const level of [1, 2, 3]) {
+          const ids = Array.from(unchanged.values()).filter(x => x.ticket.level === level).map(x => x.ticket.id);
+          for (const id of await pendingDocumentHandoffs(tx, ids, level, roleAt(rule, level))) {
+            const { ticket, ageHours } = unchanged.get(id)!;
+            out.alerts += await alertLevel(tx, ticket, rule, level, ageHours);
+          }
         }
       }
       const cleared = open.filter((t) => !seen.has(`${t.entityType}:${t.entityId}`)).map((t) => t.id);

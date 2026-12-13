@@ -308,8 +308,11 @@ it('ignores a delayed original-actor recovery result after switching accounts an
   const next = user('owner');
   setTokens({ accessToken: 'fictional-second-actor', refreshToken: 'fictional-second-refresh' });
   await act(async () => { qc.setQueryData(['me'], next); });
+  // A previous session's /me handler can still return the opening actor.
+  // A late lookup must leave the replacement account in the cache even before React renders it.
   await act(async () => { release(); await held; });
   await waitFor(() => expect(qc.isMutating()).toBe(0));
+  expect(qc.getQueryData(['me'])).toEqual(next);
   expect(within(dialog).queryByRole('link', { name: 'Open voucher' })).toBeNull();
   expect(sessionStorage.getItem(originalSlot)).toBe(firstKey);
   expect(sent).toHaveLength(1);

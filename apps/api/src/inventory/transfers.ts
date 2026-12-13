@@ -4,6 +4,8 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   DOC_STATUSES,
+  ACTIONS,
+  checkDocTransition,
   fyOf,
   milliToQty,
   qtyToMilli,
@@ -21,6 +23,8 @@ import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import { postEntry, reverseEntry, type PostLine } from '../accounting/posting.js';
 import {
+  assertCanRead,
+  transition,
   attachmentsOf,
   docNotFound,
   getDocType,
@@ -32,7 +36,7 @@ import {
   type WorkflowDoc,
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
-import { requirePermission, type AuthUser } from '../auth/guard.js';
+import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { stockTransferLines, stockTransfers } from '../db/schema/inventory.js';
 import { projects } from '../db/schema/masters.js';
@@ -40,9 +44,12 @@ import { items } from '../db/schema/procurement.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from '../procurement/common.js';
 import { stockBalance } from '../procurement/stock.js';
-import { activeProject, idParams, reverseMovements, valueOut, withoutMoney, workflowActionRoute, writeMovement } from './common.js';
+import { activeProject, idParams, reverseMovements, valueOut, withoutMoney, writeMovement } from './common.js';
+
+import { assertTransferOperator, currentTransferOperator, findTransferRequest, transferRequestFields, transferRequestMissing } from './transferRequest.js';
 
 const DOC_TYPE = 'stock_transfer';
+const nextTransferRevision = () => sql`greatest(clock_timestamp(), ${stockTransfers.updatedAt} + interval '1 millisecond')`;
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
 const fromP = alias(projects, 'from_p');
 const toP = alias(projects, 'to_p');
@@ -146,15 +153,25 @@ async function writeLines(tx: Tx, id: string, input: StockTransferCreate) {
 }
 
 export async function createTransfer(tx: Tx, input: StockTransferCreate, user: AuthUser, audit: AuditInfo = {}) {
-  await checkTransfer(tx, input, user);
+  assertTransferOperator(user, input.expectedOperatorId);
+  const fields = transferRequestFields(input, user.id);
+  const previous = input.requestId ? await findTransferRequest(tx, user.id, input.requestId) : null;
+  const current = input.requestId ? await currentTransferOperator(tx, user) : user;
+  if (previous) {
+    if (!touches(current, previous)) throw transferRequestMissing();
+    assertProjectAccess(current, input.fromProjectId.toLowerCase());
+    if (previous.requestFingerprint !== fields.requestFingerprint) throw new DomainError('TRANSFER_REQUEST_CHANGED', 409, 'These instructions differ from the original transfer request. Review the saved transfer.');
+    return { ...await getTransfer(tx, previous.id), requestId: previous.requestId!, replayed: true as const };
+  }
+  await checkTransfer(tx, input, current);
   const [row] = await tx
     .insert(stockTransfers)
-    .values({ fromProjectId: input.fromProjectId, toProjectId: input.toProjectId, transferDate: input.transferDate, vehicleNo: input.vehicleNo ?? null, note: input.note ?? null, createdBy: user.id })
+    .values({ fromProjectId: input.fromProjectId, toProjectId: input.toProjectId, transferDate: input.transferDate, vehicleNo: input.vehicleNo ?? null, note: input.note ?? null, createdBy: user.id, ...fields })
     .returning({ id: stockTransfers.id });
   await writeLines(tx, row!.id, input);
   const after = await getTransfer(tx, row!.id);
   await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'stock_transfers', entityId: row!.id, after });
-  return after;
+  return { ...after, ...(fields.requestId ? { requestId: fields.requestId } : {}) };
 }
 
 export async function updateTransfer(tx: Tx, id: string, patch: StockTransferPatch, user: AuthUser, audit: AuditInfo = {}) {
@@ -162,6 +179,8 @@ export async function updateTransfer(tx: Tx, id: string, patch: StockTransferPat
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} transfer cannot be edited`);
   if (locked.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft transfer');
+  const current = await currentTransferOperator(tx, user);
+  assertProjectAccess(current, locked.fromProjectId);
   const before = await getTransfer(tx, id);
   const merged = stockTransferCreateSchema.parse({
     fromProjectId: before.fromProjectId,
@@ -172,10 +191,10 @@ export async function updateTransfer(tx: Tx, id: string, patch: StockTransferPat
     lines: before.lines.map((l) => ({ itemId: l.itemId, qty: l.qty })),
     ...patch,
   });
-  await checkTransfer(tx, merged, user, before.lines.map((l) => l.itemId));
+  await checkTransfer(tx, merged, current, before.lines.map((l) => l.itemId));
   await tx
     .update(stockTransfers)
-    .set({ fromProjectId: merged.fromProjectId, toProjectId: merged.toProjectId, transferDate: merged.transferDate, vehicleNo: merged.vehicleNo ?? null, note: merged.note ?? null, updatedAt: new Date() })
+    .set({ fromProjectId: merged.fromProjectId, toProjectId: merged.toProjectId, transferDate: merged.transferDate, vehicleNo: merged.vehicleNo ?? null, note: merged.note ?? null, updatedAt: nextTransferRevision() })
     .where(eq(stockTransfers.id, id));
   await writeLines(tx, id, merged);
   const after = await getTransfer(tx, id);
@@ -197,6 +216,7 @@ const docColumns = {
 
 registerDocType<TransferDoc>(DOC_TYPE, {
   table: stockTransfers as never,
+  nextRevision: nextTransferRevision,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(stockTransfers).where(eq(stockTransfers.id, id));
     return r ?? null;
@@ -306,6 +326,18 @@ export async function stockTransferRoutes(app: FastifyInstance): Promise<void> {
     return sup ? rows.map(withoutMoney) : rows;
   });
 
+  app.get('/api/stock-transfers/requests/:requestId', { preHandler: writers }, async req => {
+    const { requestId } = z.object({ requestId: z.string().uuid() }).parse(req.params);
+    const { expectedOperatorId } = z.object({ expectedOperatorId: z.string().uuid() }).strict().parse(req.query);
+    assertTransferOperator(req.user, expectedOperatorId);
+    return app.db.transaction(async tx => {
+      const saved = await findTransferRequest(tx, req.user.id, requestId);
+      const current = await currentTransferOperator(tx, req.user);
+      if (!saved || !touches(current, saved)) throw transferRequestMissing();
+      return { ...await view(tx, saved.id, current), requestId: saved.requestId! };
+    });
+  });
+
   app.get('/api/stock-transfers/:id', { preHandler: app.authenticate }, async (req) => {
     const { id } = idParams.parse(req.params);
     const doc = (await getDocType(DOC_TYPE).load(app.db, id)) as TransferDoc | null;
@@ -317,17 +349,45 @@ export async function stockTransferRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/stock-transfers', { preHandler: writers }, async (req, reply) => {
     const body = stockTransferCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    const created = await app.db.transaction((tx) => createTransfer(tx, body, req.user, audit));
-    return reply.status(201).send(await view(app.db, created.id, req.user));
+    const created = await app.db.transaction(async tx => {
+      const saved = await createTransfer(tx, body, req.user, audit);
+      return { ...await view(tx, saved.id, req.user), ...(saved.requestId ? { requestId: saved.requestId } : {}), ...('replayed' in saved ? { replayed: true } : {}) };
+    });
+    return reply.status(201).send(created);
   });
 
   app.patch('/api/stock-transfers/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = stockTransferPatchSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    await app.db.transaction((tx) => updateTransfer(tx, id, patch, req.user, audit));
-    return view(app.db, id, req.user);
+    return app.db.transaction(async tx => {
+      await updateTransfer(tx, id, patch, req.user, audit);
+      return view(tx, id, req.user);
+    });
   });
 
-  workflowActionRoute(app, '/api/stock-transfers', DOC_TYPE, view);
+  app.post('/api/stock-transfers/:id/:action', { preHandler: app.authenticate }, async req => {
+    const { id, action } = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) }).parse(req.params);
+    const ordinary = z.object({ comment: z.string().max(500).optional() }).strict();
+    const body = action === 'submit' ? ordinary.extend({ expectedOperatorId: z.string().uuid().optional(), expectedUpdatedAt: z.string().datetime({ offset: true }).optional() })
+      .refine(value => !!value.expectedOperatorId === !!value.expectedUpdatedAt, 'Give the original operator and saved revision together').parse(req.body ?? {}) : ordinary.parse(req.body ?? {});
+    const expected = body as { comment?: string; expectedOperatorId?: string; expectedUpdatedAt?: string };
+    assertTransferOperator(req.user, expected.expectedOperatorId);
+    const def = getDocType(DOC_TYPE), doc = await def.load(app.db, id);
+    if (!doc) throw docNotFound();
+    assertCanRead(def, req.user, doc);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async tx => {
+      const [locked] = await tx.select().from(stockTransfers).where(eq(stockTransfers.id, id)).for('update');
+      if (!locked) throw docNotFound();
+      const current = expected.expectedOperatorId ? await currentTransferOperator(tx, req.user) : req.user;
+      assertCanRead(def, current, { ...doc, projectId: locked.fromProjectId });
+      // Keep generic state/maker permission errors; refuse an authorized stale
+      // draft before any stock checks, numbering or workflow side effects.
+      const maySubmit = action === 'submit' && locked.createdBy === current.id && checkDocTransition(DOC_TYPE, current.role, action, { status: locked.status, isCreator: true, creatorRole: current.role, ownerSelfApprove: false }).ok;
+      if (expected.expectedUpdatedAt !== undefined && maySubmit && expected.expectedUpdatedAt !== locked.updatedAt.toISOString()) throw new DomainError('TRANSFER_CHANGED', 409, 'The saved transfer changed. Review it before sending for approval.');
+      await transition(tx, DOC_TYPE, id, action, actor, expected.comment, { audit });
+      return view(tx, id, current);
+    });
+  });
 }

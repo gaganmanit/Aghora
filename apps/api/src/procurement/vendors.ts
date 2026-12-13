@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { vendorItemCreateSchema, vendorItemPatchSchema, vendorVerificationCreateSchema } from '@aghora/shared';
+import { can, vendorItemCreateSchema, vendorItemPatchSchema, vendorVerificationCreateSchema } from '@aghora/shared';
 import { attachmentsOf, docNotFound, hasAttachment, registerDocType, transition, type WorkflowDoc } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
@@ -18,6 +18,14 @@ import { actorAndAudit, type AuditInfo } from './common.js';
 const DOC_TYPE = 'vendor_verification';
 const idParams = z.object({ id: z.string().uuid() });
 const vendorItemQuery = z.object({ vendorId: z.string().uuid().optional(), itemId: z.string().uuid().optional() });
+const rateRevision = z.string().regex(/^"[^"]+"$/, 'Use a double-quoted rate revision.')
+  .transform(value => value.slice(1, -1)).pipe(z.string().datetime());
+const rateOperator = z.object({ expectedOperatorId: z.string().uuid().optional() }).passthrough();
+async function assertRateEditor(tx: Tx, actorId: string, expected?: string) {
+  if (expected && expected.toLowerCase() !== actorId) throw new DomainError('VENDOR_RATE_OPERATOR_CHANGED', 409, 'The signed-in account changed. Return to the account that opened this rate.');
+  const [actor] = await tx.select({ active: users.active, role: users.role }).from(users).where(eq(users.id, actorId)).for('share');
+  if (!actor?.active || !can(actor.role, 'purchase.manage')) throw new DomainError('FORBIDDEN', 403, 'You cannot change supplier rates.');
+}
 
 const vendorNotFound = () => new DomainError('VENDOR_NOT_FOUND', 404, 'Vendor not found');
 const staleVerification = () => new DomainError('VENDOR_VERIFICATION_STALE', 409, 'The vendor details or verification decision have changed. Refresh the vendor, review the current details and start a new visit.');
@@ -76,6 +84,7 @@ export async function vendorItemRows(db: DbOrTx, where: { vendorId?: string; ite
       preferredRank: vendorItems.preferredRank,
       validFrom: vendorItems.validFrom,
       active: vendorItems.active,
+      updatedAt: vendorItems.updatedAt,
     })
     .from(vendorItems)
     .innerJoin(parties, eq(parties.id, vendorItems.vendorId))
@@ -280,9 +289,11 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/vendor-items', { preHandler: write }, async (req, reply) => {
-    const body = vendorItemCreateSchema.parse(req.body);
+    const { expectedOperatorId, ...input } = rateOperator.parse(req.body);
+    const body = vendorItemCreateSchema.parse(input);
     try {
       const row = await app.db.transaction(async (tx) => {
+        await assertRateEditor(tx, req.user.id, expectedOperatorId);
         await loadVendor(tx, body.vendorId);
         const [item] = await tx.select({ id: items.id }).from(items).where(eq(items.id, body.itemId)).for('share');
         if (!item) throw new DomainError('UNKNOWN_ITEM', 422, 'Unknown item');
@@ -302,12 +313,20 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch('/api/vendor-items/:id', { preHandler: write }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const patch = vendorItemPatchSchema.parse(req.body);
+    const { expectedOperatorId, ...input } = rateOperator.parse(req.body);
+    const patch = vendorItemPatchSchema.parse(input);
+    const expected = req.headers['if-match'] === undefined ? undefined : rateRevision.parse(req.headers['if-match']);
     return app.db.transaction(async (tx) => {
+      await assertRateEditor(tx, req.user.id, expectedOperatorId);
       const [before] = await tx.select().from(vendorItems).where(eq(vendorItems.id, id)).for('update');
       if (!before) throw new DomainError('NOT_FOUND', 404, 'Vendor rate not found');
+      if (expected !== undefined && Date.parse(expected) !== before.updatedAt.getTime()) {
+        throw new DomainError('VENDOR_RATE_CHANGED', 409, 'This supplier rate changed. Check the saved rate and compare your entries before saving.');
+      }
       if (patch.gstBps !== undefined) await assertGstRates(tx, [patch.gstBps]);
-      const [after] = await tx.update(vendorItems).set({ ...patch, updatedAt: new Date() }).where(eq(vendorItems.id, id)).returning();
+      const [after] = await tx.update(vendorItems).set({ ...patch,
+        updatedAt: sql`greatest(clock_timestamp(), ${vendorItems.updatedAt} + interval '1 millisecond')`,
+      }).where(eq(vendorItems.id, id)).returning();
       await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'vendor_items', entityId: id, before, after });
       return after!;
     });

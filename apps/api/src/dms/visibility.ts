@@ -1,4 +1,4 @@
-import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Role } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
 import { escalationTickets as tickets, notifications as notes } from '../db/schema/alerts.js';
@@ -28,6 +28,24 @@ export async function documentViewers(db: DbOrTx, id: string, role?: Role) {
     .where(and(eq(users.active, true), role && eq(users.role, role), allowed()))
     .orderBy(asc(users.id));
   return rows.map((row) => row.id);
+}
+
+// Most open cases have already reached everyone. Check those in batches rather
+// than resolving viewers and attempting repeat inserts for every ticket on each tick.
+export async function pendingDocumentHandoffs(db: DbOrTx, ids: string[], level: number, role: Role) {
+  if (!ids.length) return [];
+  const missing = await db.selectDistinct({ id: tickets.id })
+    .from(tickets)
+    .innerJoin(documents, sql`${documents.id}::text = ${tickets.entityId}`)
+    .innerJoin(users, and(eq(users.active, true), eq(users.role, role)))
+    .where(and(
+      inArray(tickets.id, ids),
+      eq(tickets.entityType, 'dms_document'), eq(tickets.status, 'open'), eq(tickets.level, level),
+      allowed(),
+      sql`not exists (select 1 from ${notes} where ${notes.userId} = ${users.id}
+        and ${notes.dedupeKey} = 'esc:' || ${tickets.id}::text || ':L' || ${tickets.level}::text)`,
+    ));
+  return missing.map(ticket => ticket.id);
 }
 
 function visibleRecord(userId: string, id: SQL, extra: SQL) {

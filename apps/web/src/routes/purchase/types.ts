@@ -47,6 +47,8 @@ export interface VendorItem {
   preferredRank: number;
   validFrom: string;
   active: boolean;
+  /** Conditional edit token; older cached responses may omit it. */
+  updatedAt?: string;
 }
 
 /** GET /api/items/:id */

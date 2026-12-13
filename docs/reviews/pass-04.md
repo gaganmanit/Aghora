@@ -60,6 +60,33 @@ Review found an unconditional retry after a failed upload. A second tab could co
 - Three Chromium and two WebKit upgrade checks switched the retained Pass 3 web release to the new client against the new local API. Both engines parsed Premium PDFs on both versions at 390 and 1,440 pixels without changing the quotation. Chromium also retained an unsaved note through a waiting service worker.
 - One commission test read the button before React published the refreshed result. It now waits for the specific result and separately clicks before rendering to verify that the synchronous check stops payment. The complete rerun passed all **2,263 tests** in 196 files, comprising 226 shared, 1,169 API and 868 web tests.
 
+## Supplier rates
+
+A change of preference could reinstate a withdrawn price from an older tab. The [phone comparison](pass-04/supplier-compare-390.png) now names the current terms and shows what the operator entered. In the browser test, keeping preference 3 preserved the replacement ₹410 rate, 18% tax, revised start date and inactive status. A lost response to a new rate also has a read-only check. A second read checks absence again before a deliberate retry.
+
+## Stock transfers
+
+The form retains a reference before the first write. A [lost creation response](pass-04/transfer-create-390.png) leaves the recovered draft for explicit review or submission. A [lost submission response](pass-04/transfer-submit-1440.png) followed by a reload opens the existing record. Session storage contains opaque references. The original fields remain in memory while this page session lasts. Reloading does not reconstruct unsent fields from a reference.
+
+The [browser scenarios](../../e2e/material-recovery.spec.ts) checked one creation and one submission in each case. No material arrived before approval. Approval moved three bags at ₹400 each from one site to the other and produced one journal entry. Migration 0037 preserves older transfers. API checks cover concurrent creation, exact replay, changed drafts, access and single posting.
+
+Review caught a receiving supervisor unable to open the saved record after losing the sending site. The revised check permits read-only review at the receiving site and keeps the original local entries private. Review also removed an incorrect save message when opening an existing transfer. Screenshot checks caught a split rank label and date on narrow screens. The test now measures both. On WebKit, the recovery button appeared before submission completed. The test waits for the button to become enabled before reloading.
+
+## Overdue document handoff
+
+An existing escalation could stay open at its highest level without reaching the replacement operator. [The inbox](pass-04/document-handoff-390.png) now receives the current level once after access changes. The [handoff check](../../e2e/document-handoff.spec.ts) reopened the exact document from the notification and verified that the case kept its identity. Existing recipients keep their acknowledgement.
+
+## Payment account change
+
+A full run caught an intermittent failure in the JV payment test. With a lookup in flight, the previous account’s identity response could replace the new account in the cache before React rendered the switch. A stronger assertion reproduced the stale account directly. The form now checks the opening account before a follow-up read and checks for newer cache updates before publishing the answer. The original reference stays available. All 28 payment recovery tests passed.
+
+## Third checkpoint verification
+
+- [Checkpoint two](https://github.com/gaganmanit/Aghora/commit/17d275a35a4d9f9a8d98dbe41b0c486fa882ba2d) passed both [push](https://github.com/gaganmanit/Aghora/actions/runs/49072810280) and [pull request](https://github.com/gaganmanit/Aghora/actions/runs/49072813489) checks.
+- The focused fixes passed strict browser compilation, API and web typechecks and both builds. Asset retention checks passed. Shared packages ran 226 tests and the API ran 1,203 against isolated databases.
+- The final web run passed all 898 tests. The three suites passed **2,327 tests** in 201 files.
+- Twenty-one Chromium and twenty-one WebKit checks passed on fictional records. Four final captures are linked above. Three Chromium and two WebKit upgrade checks exercised the previous production client with the local API and then the new build. Premium PDFs were parsed in both browsers at phone and desktop widths. The waiting service worker left a local quotation note intact.
+
 ## Still open
 
-Supplier rates, stock transfers, attendance evidence, repairs, document escalations and the retained quality and handover dashboard remain open. All modules require the final integrated checks and both GitHub runs before this pass is complete.
+Attendance evidence, repair recovery, the retained site quality and handover design, the final integrated checks and both GitHub runs remain open. Production is still on the separately authorised Pass 3 revision.
