@@ -88,20 +88,26 @@ it('keeps user-first marking compatible with a wage-sheet row lock and a queued 
   const payrollResult = payroll.then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
   await enteredRow;
   const marking = call(w.app, w.manager, 'PUT', path(), { expectedOperatorId: w.manager.id, entries: [{ partyId: id, status: 'H' }] });
-  const wait = async (fragment: string) => {
+  const wait = async (table: 'attendance' | 'users', lock: 'update' | 'no key update') => {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
-      const r = await w.db.execute<{ waiting: boolean }>(sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query ilike ${'%' + fragment + '%'} and query ilike '%for update%') as waiting`);
+      const r = await w.db.execute<{ waiting: boolean }>(sql`
+        select exists(
+          select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+            and query ilike ${'%from "' + table + '"%for ' + lock + '%'}
+        ) as waiting`);
       if (r.rows[0]?.waiting) return;
       await new Promise(resolve => setTimeout(resolve, 10));
     }
-    throw Error('The fictional lock-order check did not reach ' + fragment);
+    throw Error(`No waiting FOR ${lock.toUpperCase()} found on ${table}`);
   };
   let changing: ReturnType<typeof call> | undefined;
   try {
-    await wait('"attendance"');
+    await wait('attendance', 'update');
     changing = call(w.app, w.owner, 'PATCH', '/api/users/' + w.manager.id, { role: 'accountant' });
-    await wait('"users"');
+    // User PATCH still conflicts with the marker's SHARE lock but permits foreign key checks.
+    await wait('users', 'no key update');
   } finally { proceed(); }
   try {
     const [wage, marked, changed] = await Promise.all([payrollResult, marking, changing]);
