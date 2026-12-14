@@ -36,16 +36,26 @@ async function send(api: APIRequestContext, token: string, path: string, method 
 async function tokenOf(page: Page) {
   return page.evaluate(() => JSON.parse(localStorage.getItem('aghora.session')!).accessToken as string);
 }
-async function recordFix(page: Page, note: string, fileName: string) {
-  await page.getByRole('button', { name: 'Record fix', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Record the fix', exact: true });
-  await dialog.getByLabel('What was done', { exact: true }).fill(note);
+const repairDialog = (page: Page) => page.getByRole('dialog', { name: 'Record the fix', exact: true });
+// Since Pass 4 the repair dialog stays open on its result, so any photo it could not confirm can
+// still be downloaded. The person reads the result and closes it.
+async function markFixed(page: Page, fileName: string) {
+  const dialog = repairDialog(page);
   await dialog.locator('input[type="file"]').setInputFiles(photo(fileName));
   const submitted = page.waitForResponse((r) => /\/api\/rectifications\/[^/]+\/submit$/.test(r.url()) && r.request().method() === 'POST');
   await dialog.getByRole('button', { name: 'Mark fixed', exact: true }).click();
   expect((await submitted).status()).toBe(200);
+  await expect(dialog.getByText('Repair submitted for checking.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Unconfirmed local repair photos' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog).toHaveCount(0);
   await expect(badge(page)).toHaveText('Fixed, to check');
+  await expect(page.getByRole('img', { name: fileName, exact: true })).toBeVisible();
+}
+async function recordFix(page: Page, note: string, fileName: string) {
+  await page.getByRole('button', { name: 'Record fix', exact: true }).click();
+  await repairDialog(page).getByLabel('What was done', { exact: true }).fill(note);
+  await markFixed(page, fileName);
 }
 async function clearNotices(page: Page) {
   const notices = page.getByRole('status').getByRole('button', { name: 'Dismiss', exact: true });
@@ -135,10 +145,15 @@ test('checks photographed repairs before handover and keeps retention held until
     await expect(badge(office)).toHaveText('Open');
     await site.reload();
     await expect(site.getByText('Sent back: Fictional review requires a clearer photo at the drain')).toBeVisible();
-    await site.locator('#fix-' + repairId).setInputFiles(photo('fictional-snag-repair-rechecked.png'));
-    await expect(site.getByRole('img', { name: 'fictional-snag-repair-rechecked.png' })).toBeVisible();
-    await site.getByRole('button', { name: 'Mark fixed', exact: true }).click();
-    await expect(badge(site)).toHaveText('Fixed, to check');
+    // Since Pass 4 a sent-back repair continues in the same dialog, with its saved note and photo.
+    await site.getByRole('button', { name: 'Continue repair', exact: true }).click();
+    await expect(repairDialog(site).getByRole('textbox', { name: 'What was done', exact: true })).toHaveValue('Fictional tile replaced and bedding repaired');
+    await expect(repairDialog(site).getByRole('img', { name: 'fictional-snag-repair.png', exact: true })).toBeVisible();
+    await markFixed(site, 'fictional-snag-repair-rechecked.png');
+    const resubmitted = (await api('/api/snags/' + snag.id)).fixes;
+    expect(resubmitted).toHaveLength(1);
+    expect(resubmitted[0]).toMatchObject({ id: repairId, status: 'submitted' });
+    expect(resubmitted[0].attachments.map((a: { filename: string }) => a.filename).sort()).toEqual(['fictional-snag-repair-rechecked.png', 'fictional-snag-repair.png']);
     await office.reload();
     await acceptFix(office);
     await office.goto('/handover/' + handover.id);
