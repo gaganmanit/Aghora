@@ -1,0 +1,30 @@
+import { randomUUID } from 'node:crypto';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sql } from 'drizzle-orm';
+import { expect, it } from 'vitest';
+import { MIGRATIONS_DIR, runMigrations } from '../db/migrate.js';
+import { createTestDb } from '../test/helpers.js';
+it('adds transfer request identity without rewriting legacy document or item rows',async()=>{
+ const folder=mkdtempSync(join(tmpdir(),'aghora-transfer-request-migration-'));let drop:(()=>Promise<void>)|undefined;
+ try{cpSync(MIGRATIONS_DIR,folder,{recursive:true});const path=join(folder,'meta/_journal.json'),journal=JSON.parse(readFileSync(path,'utf8'));journal.entries=journal.entries.filter((entry:{idx:number})=>entry.idx<37);writeFileSync(path,JSON.stringify(journal));
+ const fixture=await createTestDb({migrationsFolder:folder});drop=fixture.drop;const db=fixture.db;
+ const actor=(await db.execute<{id:string}>(sql`insert into users(name,phone,password_hash,role) values('Fictional legacy transfer operator','9800010071','unusable-fixture','supervisor') returning id`)).rows[0]!.id;
+ const other=(await db.execute<{id:string}>(sql`insert into users(name,phone,password_hash,role) values('Fictional second transfer operator','9800010072','unusable-fixture','manager') returning id`)).rows[0]!.id;
+ const source=(await db.execute<{id:string}>(sql`insert into projects(code,name,type,site_address,state_code) values('TR-OLD-A','Fictional source','turnkey','Fictional site','23') returning id`)).rows[0]!.id;
+ const dest=(await db.execute<{id:string}>(sql`insert into projects(code,name,type,site_address,state_code) values('TR-OLD-B','Fictional destination','turnkey','Fictional site','23') returning id`)).rows[0]!.id;
+ const item=(await db.execute<{id:string}>(sql`insert into items(code,name,category,uom,gst_bps) values('TR-OLD','Fictional cement','material','bag',0) returning id`)).rows[0]!.id;
+ const id=(await db.execute<{id:string}>(sql`insert into stock_transfers(from_project_id,to_project_id,transfer_date,note,created_by,updated_at) values(${source},${dest},'2026-12-13','Fictional original transfer note',${actor},'2026-12-13T01:00:00.000Z') returning id`)).rows[0]!.id;
+ await db.execute(sql`insert into stock_transfer_lines(transfer_id,line_no,item_id,qty) values(${id},1,${item},'12.125')`);
+ const before=(await db.execute<{row:Record<string,unknown>}>(sql`select to_jsonb(t) as row from stock_transfers t where id=${id}`)).rows[0]!.row;
+ const lines=(await db.execute(sql`select to_jsonb(l) as row from stock_transfer_lines l where transfer_id=${id}`)).rows;
+ await runMigrations(db);const after=(await db.execute<{row:Record<string,unknown>}>(sql`select to_jsonb(t) as row from stock_transfers t where id=${id}`)).rows[0]!.row;
+ const {request_id,request_fingerprint,...legacy}=after;expect(legacy).toEqual(before);expect(request_id).toBeNull();expect(request_fingerprint).toBeNull();expect((await db.execute(sql`select to_jsonb(l) as row from stock_transfer_lines l where transfer_id=${id}`)).rows).toEqual(lines);
+ await runMigrations(db);
+ const key=randomUUID(),digest='a'.repeat(64),insert=(request:string|null,fingerprint:string|null,creator=actor)=>db.execute(sql`insert into stock_transfers(from_project_id,to_project_id,transfer_date,created_by,request_id,request_fingerprint) values(${source},${dest},'2026-12-13',${creator},${request},${fingerprint})`);
+ await insert(key,digest);await insert(key,digest,other);
+ await expect(insert(key,digest)).rejects.toMatchObject({cause:{code:'23505',constraint:'stock_transfers_request_unique'}});
+ for(const [request,fingerprint] of [[randomUUID(),null],[null,digest],[randomUUID(),'invalid']] as const)await expect(insert(request,fingerprint)).rejects.toMatchObject({cause:{code:'23514',constraint:'stock_transfers_request_check'}});
+ }finally{await drop?.();rmSync(folder,{recursive:true,force:true});}
+});

@@ -1,0 +1,13 @@
+node_modules
+dist
+.turbo
+.env
+*.log
+coverage
+.DS_Store
+files
+# Source code, not uploaded files
+!apps/api/src/files/
+test-results
+playwright-report
+.superpowers/

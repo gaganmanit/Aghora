@@ -1,0 +1,43 @@
+{
+  "name": "@aghora/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "build": "node build.mjs",
+    "start:prod": "node dist/server.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "echo 'no lint configured'",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "create-owner": "node dist/cli.js create-owner",
+    "reset-password": "node dist/cli.js reset-password",
+    "reset-totp": "node dist/cli.js reset-totp",
+    "revoke-all-sessions": "node dist/cli.js revoke-all-sessions",
+    "link-sso-owner": "node dist/cli.js link-sso-owner",
+    "seed-items": "node dist/cli.js seed-items"
+  },
+  "dependencies": {
+    "@aghora/shared": "workspace:*",
+    "@fastify/multipart": "^9.4.0",
+    "argon2": "^0.45.2",
+    "drizzle-orm": "^0.44.0",
+    "fastify": "^5.4.0",
+    "jose": "^6.3.1",
+    "otpauth": "^9.6.0",
+    "pg": "^8.16.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "drizzle-kit": "^0.31.0",
+    "esbuild": "^0.25.12",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

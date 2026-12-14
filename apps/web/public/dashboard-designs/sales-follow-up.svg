@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300" font-family="system-ui,sans-serif" fill="#152642">
+  <rect width="480" height="300" fill="#f5f7fa"/>
+  <text x="16" y="26" font-size="17" font-weight="650">Sales follow-up</text>
+  <g fill="white" stroke="#dee5ee">
+    <rect x="16" y="43" width="261" height="163" rx="7"/>
+    <rect x="286" y="43" width="178" height="163" rx="7"/>
+    <rect x="16" y="235" width="106" height="50" rx="6"/>
+    <rect x="130" y="235" width="106" height="50" rx="6"/>
+    <rect x="244" y="235" width="106" height="50" rx="6"/>
+    <rect x="358" y="235" width="106" height="50" rx="6"/>
+  </g>
+  <g font-size="11" font-weight="600">
+    <text x="27" y="62">Calls and visits</text><text x="297" y="62">Lead pipeline</text>
+    <text x="16" y="225">Company totals</text>
+  </g>
+  <rect x="27" y="73" width="53" height="18" rx="5" fill="#2563eb"/>
+  <g font-size="9">
+    <text x="36" y="85" fill="white">All due</text><text x="91" y="85">Overdue</text><text x="147" y="85">Due today</text>
+    <text x="298" y="81">New</text><text x="298" y="104">Contacted</text><text x="298" y="127">Site visit</text>
+    <text x="298" y="150">Quoted</text><text x="298" y="173">Negotiation</text>
+    <text x="26" y="254">Open quotes</text><text x="140" y="254">Accepted</text>
+    <text x="254" y="254">Bookings</text><text x="368" y="254">Receivables</text>
+  </g>
+  <path stroke="#e6ecf4" stroke-width="5" d="M298 88h150m-150 23h150m-150 23h150m-150 23h150m-150 23h150"/>
+  <path stroke="#4280e9" stroke-width="5" d="M298 88h97M298 111h67M298 134h30M298 157h51M298 180h24M27 109h80M27 143h95M27 177h64"/>
+  <path stroke="#c2cfde" stroke-width="5" d="M27 121h121M27 155h109M27 189h114"/>
+  <path stroke="#fecaca" stroke-width="10" d="M204 112h55M204 146h55"/>
+  <path stroke="#fde68a" stroke-width="10" d="M204 180h55"/>
+  <path stroke="#54708e" stroke-width="7" d="M26 269h64M140 269h52M254 269h72M368 269h48"/>
+</svg>

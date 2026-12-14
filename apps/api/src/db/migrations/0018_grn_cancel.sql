@@ -1,0 +1,2 @@
+ALTER TABLE "grns" DROP CONSTRAINT "grns_posted_check";--> statement-breakpoint
+ALTER TABLE "grns" ADD CONSTRAINT "grns_posted_check" CHECK (("grns"."status" <> 'posted' or "grns"."doc_no" is not null) and ("grns"."status" <> 'draft' or "grns"."doc_no" is null));

@@ -1,0 +1,231 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  date,
+  doublePrecision,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { materialNorms, workOrderItems } from './contracts.js';
+import { users } from './identity.js';
+import { parties, projects } from './masters.js';
+import { items } from './procurement.js';
+import { DOC_STATUSES } from './vouchers.js';
+
+/**
+ * Site execution (M10, M9 depth): project tasks for attendance, the attendance day record
+ * (group photo), daily progress reports and the contractor daily alignment.
+ */
+
+const qty = (name: string) => numeric(name, { precision: 14, scale: 3 });
+
+/** A project's task / BOQ activity list ("Block A 2F slab shuttering"); attendance is tagged to one. */
+export const projectTasks = pgTable(
+  'project_tasks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    code: text('code'),
+    name: text('name').notNull(),
+    active: boolean('active').notNull().default(true),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('project_tasks_name_unique').on(t.projectId, t.name), index('project_tasks_project_idx').on(t.projectId)],
+);
+
+/**
+ * One project's attendance day: holds the group photo (attachments, doc type attendance_day)
+ * and where the phone was when it was taken. Not a workflow document; it reads as locked
+ * (posted) once older than the supervisors' back-dating window.
+ */
+export const attendanceDays = pgTable(
+  'attendance_days',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    date: date('date').notNull(),
+    lat: doublePrecision('lat'),
+    lng: doublePrecision('lng'),
+    distanceM: integer('distance_m'),
+    outsideGeofence: boolean('outside_geofence').notNull().default(false),
+    note: text('note'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    docNo: text('doc_no'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('attendance_days_project_date_unique').on(t.projectId, t.date), check('attendance_days_status_check', sql`${t.status} = 'draft'`)],
+);
+
+/**
+ * Daily progress report of a site. Numbered (DPR series) when first submitted; an owner or
+ * manager who did not write it reviews it (status posted = reviewed). One live report per
+ * project and day.
+ */
+export const dailyReports = pgTable(
+  'daily_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').unique(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    reportDate: date('report_date').notNull(),
+    weather: text('weather').notNull(),
+    weatherNote: text('weather_note'),
+    machinery: text('machinery'),
+    notes: text('notes'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('daily_reports_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
+    check('daily_reports_numbered_check', sql`${t.status} in ('draft', 'cancelled') or ${t.docNo} is not null`),
+    check('daily_reports_weather_check', sql`${t.weather} in ('clear', 'hot', 'cloudy', 'light_rain', 'heavy_rain', 'cold', 'windy')`),
+    uniqueIndex('daily_reports_project_date_unique').on(t.projectId, t.reportDate).where(sql`${t.status} <> 'cancelled'`),
+    index('daily_reports_date_idx').on(t.reportDate),
+  ],
+);
+
+/** Headcount by trade: contractor rows as entered; direct rows taken from attendance when submitted. */
+export const dprManpower = pgTable(
+  'dpr_manpower',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    dprId: uuid('dpr_id')
+      .notNull()
+      .references(() => dailyReports.id),
+    lineNo: integer('line_no').notNull(),
+    source: text('source', { enum: ['direct', 'contractor'] }).notNull(),
+    contractorId: uuid('contractor_id').references(() => parties.id),
+    trade: text('trade').notNull(),
+    headcount: integer('headcount').notNull(),
+    note: text('note'),
+  },
+  (t) => [
+    unique('dpr_manpower_line_unique').on(t.dprId, t.lineNo),
+    check('dpr_manpower_source_check', sql`(${t.source} = 'contractor') = (${t.contractorId} is not null) and ${t.source} in ('direct', 'contractor')`),
+    check('dpr_manpower_headcount_check', sql`${t.headcount} > 0`),
+  ],
+);
+
+export const dprWork = pgTable(
+  'dpr_work',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    dprId: uuid('dpr_id')
+      .notNull()
+      .references(() => dailyReports.id),
+    lineNo: integer('line_no').notNull(),
+    activity: text('activity').notNull(),
+    location: text('location'),
+    qty: qty('qty'),
+    uom: text('uom'),
+    pctComplete: integer('pct_complete'),
+    woItemId: uuid('wo_item_id').references(() => workOrderItems.id),
+    contractorId: uuid('contractor_id').references(() => parties.id),
+    normId: uuid('norm_id').references(() => materialNorms.id),
+  },
+  (t) => [
+    unique('dpr_work_line_unique').on(t.dprId, t.lineNo),
+    check('dpr_work_pct_check', sql`${t.pctComplete} is null or ${t.pctComplete} between 0 and 100`),
+    check('dpr_work_qty_check', sql`(${t.qty} is null) = (${t.uom} is null) and (${t.qty} is null or ${t.qty} > 0)`),
+    index('dpr_work_wo_item_idx').on(t.woItemId),
+  ],
+);
+
+/** Material issued that day, allocated to a contractor (null: direct work). */
+export const dprMaterials = pgTable(
+  'dpr_materials',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    dprId: uuid('dpr_id')
+      .notNull()
+      .references(() => dailyReports.id),
+    lineNo: integer('line_no').notNull(),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    qty: qty('qty').notNull(),
+    contractorId: uuid('contractor_id').references(() => parties.id),
+    note: text('note'),
+  },
+  (t) => [unique('dpr_materials_line_unique').on(t.dprId, t.lineNo), check('dpr_materials_qty_check', sql`${t.qty} > 0`)],
+);
+
+/** Blockers / hindrances; open until resolved (by the office or the site). */
+export const dprHindrances = pgTable(
+  'dpr_hindrances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    dprId: uuid('dpr_id')
+      .notNull()
+      .references(() => dailyReports.id),
+    lineNo: integer('line_no').notNull(),
+    category: text('category').notNull(),
+    description: text('description').notNull(),
+    hoursLost: numeric('hours_lost', { precision: 4, scale: 1 }),
+    status: text('status', { enum: ['open', 'resolved'] }).notNull().default('open'),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedBy: uuid('resolved_by').references(() => users.id),
+    resolutionNote: text('resolution_note'),
+  },
+  (t) => [
+    unique('dpr_hindrances_line_unique').on(t.dprId, t.lineNo),
+    check('dpr_hindrances_status_check', sql`${t.status} in ('open', 'resolved') and (${t.status} = 'resolved') = (${t.resolvedAt} is not null)`),
+    check(
+      'dpr_hindrances_category_check',
+      sql`${t.category} in ('material', 'labour', 'weather', 'drawing', 'client', 'equipment', 'payment', 'other')`,
+    ),
+  ],
+);
+
+/** The contractor daily alignment worked out when the report is submitted (see shared alignDay). */
+export const dprAlignments = pgTable(
+  'dpr_alignments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    dprId: uuid('dpr_id')
+      .notNull()
+      .references(() => dailyReports.id),
+    contractorId: uuid('contractor_id').references(() => parties.id),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => items.id),
+    normNames: text('norm_names'),
+    workQty: qty('work_qty').notNull(),
+    expectedQty: qty('expected_qty').notNull(),
+    actualQty: qty('actual_qty').notNull(),
+    varianceBps: integer('variance_bps'),
+    toleranceBps: integer('tolerance_bps').notNull(),
+    flag: text('flag', { enum: ['ok', 'over', 'under', 'no_issue'] }).notNull(),
+  },
+  (t) => [
+    check('dpr_alignments_flag_check', sql`${t.flag} in ('ok', 'over', 'under', 'no_issue')`),
+    index('dpr_alignments_dpr_idx').on(t.dprId),
+  ],
+);

@@ -1,0 +1,78 @@
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { bigint, check, date, index, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { accounts, journalEntries } from './accounting.js';
+import { users } from './identity.js';
+import { parties, projects } from './masters.js';
+
+export const VOUCHER_TYPES = ['payment', 'receipt', 'contra', 'journal'] as const;
+export const DOC_STATUSES = ['draft', 'submitted', 'verified', 'posted', 'cancelled'] as const;
+
+/**
+ * The posting columns of a workflow document: `doc_no` and `journal_entry_id` are set
+ * together, always when posted, never before; a cancelled document has them if it was
+ * posted (and reversed), not if it was discarded as a draft.
+ */
+export function postedCheckSql(t: { status: SQLWrapper; docNo: SQLWrapper; journalEntryId: SQLWrapper }): SQL {
+  return sql`(${t.docNo} is null) = (${t.journalEntryId} is null) and (${t.status} <> 'posted' or ${t.docNo} is not null) and (${t.status} not in ('draft', 'submitted', 'verified') or ${t.docNo} is null)`;
+}
+
+/**
+ * Payment / receipt / contra / journal vouchers. Editable only in draft; on approval the
+ * voucher is posted and `doc_no` is the journal entry's number.
+ */
+export const vouchers = pgTable(
+  'vouchers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    type: text('type', { enum: VOUCHER_TYPES }).notNull(),
+    date: date('date').notNull(),
+    narration: text('narration').notNull(),
+    projectId: uuid('project_id').references(() => projects.id),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    docNo: text('doc_no').unique(),
+    journalEntryId: uuid('journal_entry_id')
+      .unique()
+      .references(() => journalEntries.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('vouchers_type_check', sql`${t.type} in ('payment', 'receipt', 'contra', 'journal')`),
+    check('vouchers_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
+    check('vouchers_posted_check', postedCheckSql(t)),
+    index('vouchers_status_idx').on(t.status),
+    index('vouchers_date_idx').on(t.date),
+  ],
+);
+
+export type Voucher = typeof vouchers.$inferSelect;
+
+export const voucherLines = pgTable(
+  'voucher_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    voucherId: uuid('voucher_id')
+      .notNull()
+      .references(() => vouchers.id),
+    lineNo: integer('line_no').notNull(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    partyId: uuid('party_id').references(() => parties.id),
+    projectId: uuid('project_id').references(() => projects.id),
+    debitPaise: bigint('debit_paise', { mode: 'number' }).notNull().default(0),
+    creditPaise: bigint('credit_paise', { mode: 'number' }).notNull().default(0),
+    narration: text('narration'),
+  },
+  (t) => [
+    unique('voucher_lines_voucher_line_unique').on(t.voucherId, t.lineNo),
+    check('voucher_lines_debit_check', sql`${t.debitPaise} >= 0`),
+    check('voucher_lines_credit_check', sql`${t.creditPaise} >= 0`),
+    check('voucher_lines_one_side_check', sql`(${t.debitPaise} > 0) <> (${t.creditPaise} > 0)`),
+  ],
+);
+
+export type VoucherLineRow = typeof voucherLines.$inferSelect;

@@ -1,0 +1,4 @@
+ALTER TABLE "indents" ADD COLUMN "request_id" uuid;--> statement-breakpoint
+ALTER TABLE "indents" ADD COLUMN "request_fingerprint" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "indents_request_unique" ON "indents" USING btree ("created_by","request_id") WHERE "indents"."request_id" is not null;--> statement-breakpoint
+ALTER TABLE "indents" ADD CONSTRAINT "indents_request_check" CHECK (("indents"."request_id" is null and "indents"."request_fingerprint" is null) or ("indents"."request_id" is not null and "indents"."request_fingerprint" is not null and "indents"."request_fingerprint" ~ '^[a-f0-9]{64}$'));

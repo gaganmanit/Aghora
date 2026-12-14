@@ -1,0 +1,49 @@
+import { PERMISSIONS } from '@aghora/shared';
+import { and, inArray, sql } from 'drizzle-orm';
+import { escalationTickets as tickets, notifications as notes } from '../db/schema/alerts.js';
+import { measurementBooks } from '../db/schema/contracts.js';
+import { users, userProjects } from '../db/schema/identity.js';
+import { assetVerifications, assetWriteoffs, stockAudits, stockTransfers, wastageLogs } from '../db/schema/inventory.js';
+import { grns, indents } from '../db/schema/procurement.js';
+import { dlpTickets, handovers, qaInspections, rectifications, snags, warranties } from '../db/schema/quality.js';
+import { attendanceDays, dailyReports } from '../db/schema/site.js';
+import { notificationScope as documentScope } from '../dms/visibility.js';
+
+/**
+ * Delivery is historical. A supervisor's site access is checked again on every
+ * inbox operation, including counts and bulk updates. Keep the original row
+ * untouched if it is hidden. Office-only approvals cannot follow a role change.
+ */
+export function notificationScope(userId: string) {
+  const entity = sql`case when ${notes.entityId} ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+    then ${notes.entityId}::uuid end`;
+  const currentSite = sql`case ${notes.entityType}
+    when 'indent' then (select ${indents.projectId} from ${indents} where ${indents.id} = ${entity})
+    when 'grn' then (select ${grns.projectId} from ${grns} where ${grns.id} = ${entity})
+    when 'measurement' then (select ${measurementBooks.projectId} from ${measurementBooks} where ${measurementBooks.id} = ${entity})
+    when 'dpr' then (select ${dailyReports.projectId} from ${dailyReports} where ${dailyReports.id} = ${entity})
+    when 'attendance_day' then (select ${attendanceDays.projectId} from ${attendanceDays} where ${attendanceDays.id} = ${entity})
+    when 'stock_audit' then (select ${stockAudits.projectId} from ${stockAudits} where ${stockAudits.id} = ${entity})
+    when 'stock_transfer' then (select ${stockTransfers.fromProjectId} from ${stockTransfers} where ${stockTransfers.id} = ${entity})
+    when 'wastage' then (select ${wastageLogs.projectId} from ${wastageLogs} where ${wastageLogs.id} = ${entity})
+    when 'asset_verification' then (select ${assetVerifications.projectId} from ${assetVerifications} where ${assetVerifications.id} = ${entity})
+    when 'asset_writeoff' then (select ${assetWriteoffs.projectId} from ${assetWriteoffs} where ${assetWriteoffs.id} = ${entity})
+    when 'qa_inspection' then (select ${qaInspections.projectId} from ${qaInspections} where ${qaInspections.id} = ${entity})
+    when 'snag' then (select ${snags.projectId} from ${snags} where ${snags.id} = ${entity})
+    when 'rectification' then (select ${rectifications.projectId} from ${rectifications} where ${rectifications.id} = ${entity})
+    when 'handover' then (select ${handovers.projectId} from ${handovers} where ${handovers.id} = ${entity})
+    when 'dlp_ticket' then (select ${dlpTickets.projectId} from ${dlpTickets} where ${dlpTickets.id} = ${entity})
+    when 'warranty' then (select ${warranties.projectId} from ${warranties} where ${warranties.id} = ${entity})
+  end`;
+  const assigned = sql`select ${userProjects.projectId} from ${userProjects} where ${userProjects.userId} = ${userId}`;
+  return and(documentScope(userId), sql`exists (select 1 from ${users} where ${users.id} = ${userId} and ${users.active} and
+    (case when ${notes.kind} in ('gst', 'bank') or ${notes.entityType} in ('gst_recon_item', 'bank_statement_line')
+      then ${inArray(users.role, [...PERMISSIONS['reports.view']])} else true end) and
+    (${users.role} <> 'supervisor' or case
+      when ${notes.entityType} = 'escalation_ticket' then exists (select 1 from ${tickets} where ${tickets.id} = ${entity}
+        and (${tickets.entityType} = 'dms_document' or
+          (${tickets.entityType} not in ('gst_recon_item', 'bank_statement_line') and ${tickets.projectId} in (${assigned}))))
+      when ${notes.kind} = 'approval_request' then false
+      when ${notes.kind} = 'approval_decision' then (${currentSite}) in (${assigned})
+      else true end))`);
+}

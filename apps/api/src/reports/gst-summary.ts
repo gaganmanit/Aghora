@@ -1,0 +1,182 @@
+import { and, asc, between, eq, sql, type SQLWrapper } from 'drizzle-orm';
+import type { DbOrTx } from '../db/client.js';
+import { purchaseBillLines, purchaseBills, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
+import { raBillLines, raBills } from '../db/schema/contracts.js';
+
+export const GST_HEADS = ['cgst', 'sgst', 'igst'] as const;
+export type GstHead = (typeof GST_HEADS)[number];
+export type HeadAmounts = Record<GstHead, number>;
+
+export interface GstRateRow {
+  gstBps: number;
+  head: GstHead;
+  /** Taxable value of the lines that carry this head. CGST and SGST rows of a rate show the same value: do not add them. */
+  taxablePaise: number;
+  taxPaise: number;
+}
+
+export interface GstSide {
+  rows: GstRateRow[];
+  totals: HeadAmounts;
+}
+
+export interface GstUtilisation {
+  /** The credit head used ... */
+  from: GstHead;
+  /** ... against this liability head. */
+  to: GstHead;
+  paise: number;
+}
+
+export interface GstSummary {
+  month: string;
+  output: GstSide;
+  input: GstSide;
+  utilisation: GstUtilisation[];
+  netPayable: HeadAmounts;
+  carryForward: HeadAmounts;
+}
+
+const zero = (): HeadAmounts => ({ cgst: 0, sgst: 0, igst: 0 });
+
+/** [first day, last day] of a YYYY-MM month. */
+export function monthRange(month: string): { from: string; to: string } {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` };
+}
+
+interface LineRow {
+  gstBps: number;
+  interState: boolean;
+  taxable: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+}
+
+const sum = (col: SQLWrapper) => sql<number>`coalesce(sum(${col}), 0)::bigint`.mapWith(Number);
+
+/** Folds line sums into rows per (rate, head): an inter-state document is IGST, otherwise CGST + SGST. */
+function side(lines: LineRow[]): GstSide {
+  const map = new Map<string, GstRateRow>();
+  const totals = zero();
+  const add = (gstBps: number, head: GstHead, taxable: number, tax: number) => {
+    const key = `${gstBps}/${head}`;
+    const row = map.get(key) ?? { gstBps, head, taxablePaise: 0, taxPaise: 0 };
+    row.taxablePaise += taxable;
+    row.taxPaise += tax;
+    map.set(key, row);
+    totals[head] += tax;
+  };
+  for (const l of lines) {
+    if (l.interState) add(l.gstBps, 'igst', l.taxable, l.igst);
+    else {
+      add(l.gstBps, 'cgst', l.taxable, l.cgst);
+      add(l.gstBps, 'sgst', l.taxable, l.sgst);
+    }
+  }
+  const order = (h: GstHead) => GST_HEADS.indexOf(h);
+  const rows = [...map.values()].sort((a, b) => a.gstBps - b.gstBps || order(a.head) - order(b.head));
+  return { rows, totals };
+}
+
+/**
+ * Sets input credit against output liability in the order of Rule 88A: (1) IGST credit
+ * against IGST liability; (2) CGST credit against CGST and SGST credit against SGST;
+ * (3) remaining IGST credit against the CGST then SGST shortfall; (4) remaining CGST and
+ * SGST credit against the remaining IGST liability. CGST and SGST never cross. Returns
+ * what is still payable and the unused credit.
+ */
+export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
+  const payable = { ...liability };
+  const left = { ...credit };
+  const steps: GstUtilisation[] = [];
+  const apply = (from: GstHead, to: GstHead) => {
+    const used = Math.min(left[from], payable[to]);
+    if (used > 0) {
+      left[from] -= used;
+      payable[to] -= used;
+      steps.push({ from, to, paise: used });
+    }
+  };
+  apply('igst', 'igst');
+  apply('cgst', 'cgst');
+  apply('sgst', 'sgst');
+  apply('igst', 'cgst');
+  apply('igst', 'sgst');
+  apply('cgst', 'igst');
+  apply('sgst', 'igst');
+  return { utilisation: steps, netPayable: payable, carryForward: left };
+}
+
+/**
+ * GST for a month: output tax from posted sales invoices (by invoice date) and input tax
+ * from posted purchase bills (by bill date), ITC-eligible lines only, and from posted RA
+ * bills of GST-registered contractors on projects that allow ITC. Cancelled documents
+ * are excluded (only status 'posted' counts).
+ */
+export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary> {
+  const { from, to } = monthRange(month);
+  const out = await db
+    .select({
+      gstBps: salesInvoiceLines.gstBps,
+      interState: salesInvoices.interState,
+      taxable: sum(salesInvoiceLines.taxablePaise),
+      cgst: sum(salesInvoiceLines.cgstPaise),
+      sgst: sum(salesInvoiceLines.sgstPaise),
+      igst: sum(salesInvoiceLines.igstPaise),
+    })
+    .from(salesInvoiceLines)
+    .innerJoin(salesInvoices, eq(salesInvoices.id, salesInvoiceLines.invoiceId))
+    .where(and(eq(salesInvoices.status, 'posted'), between(salesInvoices.invoiceDate, from, to)))
+    .groupBy(salesInvoiceLines.gstBps, salesInvoices.interState)
+    .orderBy(asc(salesInvoiceLines.gstBps));
+  const inn = await db
+    .select({
+      gstBps: purchaseBillLines.gstBps,
+      interState: purchaseBills.interState,
+      taxable: sum(purchaseBillLines.taxablePaise),
+      cgst: sum(purchaseBillLines.cgstPaise),
+      sgst: sum(purchaseBillLines.sgstPaise),
+      igst: sum(purchaseBillLines.igstPaise),
+    })
+    .from(purchaseBillLines)
+    .innerJoin(purchaseBills, eq(purchaseBills.id, purchaseBillLines.billId))
+    .where(
+      and(
+        eq(purchaseBills.status, 'posted'),
+        eq(purchaseBillLines.itcEligible, true),
+        between(purchaseBills.billDate, from, to),
+      ),
+    )
+    .groupBy(purchaseBillLines.gstBps, purchaseBills.interState)
+    .orderBy(asc(purchaseBillLines.gstBps));
+
+  // Contractors' RA bills carry input credit too (Dr 1170-1172 on approval) when the contractor
+  // is GST-registered and the project allows ITC.
+  const ra = await db
+    .select({
+      gstBps: raBillLines.gstBps,
+      interState: raBills.interState,
+      taxable: sum(raBillLines.taxablePaise),
+      cgst: sum(raBillLines.cgstPaise),
+      sgst: sum(raBillLines.sgstPaise),
+      igst: sum(raBillLines.igstPaise),
+    })
+    .from(raBillLines)
+    .innerJoin(raBills, eq(raBills.id, raBillLines.raBillId))
+    .where(
+      and(
+        eq(raBills.status, 'posted'),
+        eq(raBills.itcEligible, true),
+        eq(raBills.gstRegistered, true),
+        between(raBills.billDate, from, to),
+      ),
+    )
+    .groupBy(raBillLines.gstBps, raBills.interState);
+
+  const output = side(out);
+  const input = side([...inn, ...ra]);
+  return { month, output, input, ...utilise(output.totals, input.totals) };
+}

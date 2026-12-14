@@ -1,0 +1,19 @@
+import type { FastifyInstance } from 'fastify';
+import { defectRoutes } from './defects.js';
+import { qualityGateRoutes } from './gate.js';
+import { handoverRoutes } from './handovers.js';
+import { qaInspectionRoutes } from './inspections.js';
+import { qualitySummaryRoutes } from './summary.js';
+import { qaTemplateRoutes } from './templates.js';
+import { warrantyRoutes } from './warranties.js';
+
+/** Quality (M11), snags, handover, DLP and warranties. */
+export async function qualityRoutes(app: FastifyInstance): Promise<void> {
+  await app.register(qaTemplateRoutes);
+  await app.register(qaInspectionRoutes);
+  await app.register(qualityGateRoutes);
+  await app.register(defectRoutes);
+  await app.register(handoverRoutes);
+  await app.register(warrantyRoutes);
+  await app.register(qualitySummaryRoutes);
+}
