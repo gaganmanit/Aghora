@@ -1,3 +1,4 @@
+import { csvCell } from '@aghora/shared';
 import { useRouterState } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { cn } from './ui/cn';
@@ -216,13 +217,9 @@ export function readText(file: File): Promise<string> {
   });
 }
 
-/** Downloads rows as a CSV file (values quoted where needed). */
+/** Downloads rows as a CSV file (values quoted where needed, formula text guarded). */
 export function downloadCsv(filename: string, header: string[], rows: Array<Array<string | number | null>>) {
-  const q = (v: string | number | null) => {
-    const s = v === null ? '' : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const text = [header, ...rows].map((r) => r.map(q).join(',')).join('\r\n');
+  const text = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url;

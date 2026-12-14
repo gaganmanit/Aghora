@@ -3,6 +3,7 @@ import { systemAccount } from '../accounting/accounts.js';
 import { parties } from '../db/schema/masters.js';
 import { attachReceipt, billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 import { utilise } from './gst-summary.js';
+import { toCsv } from './routes.js';
 
 let w: BillWorld;
 let ramesh: string;
@@ -451,5 +452,20 @@ describe('CSV export', () => {
     expect(gst).toContain('utilisation,,igst>cgst,,630.00');
     expect(gst).toContain('net_payable,,cgst,,89055.00');
     expect(gst).toContain('carry_forward,,igst,,0.00');
+  });
+
+  // Code check 14 Dec, M-6: only the input-reversals export guarded spreadsheet formulas.
+  it('guards every text cell against spreadsheet formulas and leaves signed amounts as numbers', async () => {
+    expect(toCsv(['Narration', 'Party', 'Amount', 'Balance'], [
+      ['=HYPERLINK("http://x")', '+91 contractor', '-2500.00', -5],
+      ['@SUM(A1)', '  -1+2', '0.00', '12.50'],
+      ['\tTabbed', 'Plain, quoted', '-0.05', 'note'],
+    ])).toBe([
+      'Narration,Party,Amount,Balance',
+      `"'=HYPERLINK(""http://x"")",'+91 contractor,-2500.00,-5`,
+      "'@SUM(A1),'  -1+2,0.00,12.50",
+      `'\tTabbed,"Plain, quoted",-0.05,note`,
+      '',
+    ].join('\r\n'));
   });
 });

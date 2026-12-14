@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { dateSchema, monthSchema } from '@aghora/shared';
+import { csvCell, dateSchema, monthSchema } from '@aghora/shared';
 import { requirePermission } from '../auth/guard.js';
 import { daybook, type DaybookEntry } from './daybook.js';
 import { gstSummary, type GstSummary } from './gst-summary.js';
@@ -56,13 +56,13 @@ export function rupees(paise: number): string {
   return `${paise < 0 ? '-' : ''}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
 }
 
-/** RFC 4180: fields with comma, quote or line break are quoted, quotes doubled; CRLF line ends. */
+/**
+ * RFC 4180: fields with comma, quote or line break are quoted, quotes doubled; CRLF line ends.
+ * Text that a spreadsheet would run as a formula (=, +, -, @, tab or line break first) gets a
+ * leading apostrophe. Plain numbers, including signed amounts such as -2500.00, are left as they are.
+ */
 export function toCsv(header: string[], rows: Array<Array<string | number>>): string {
-  const cell = (v: string | number) => {
-    const s = String(v);
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return [header, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  return [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
 export const CSV_HEADERS = {
@@ -199,14 +199,9 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       isolationLevel: 'repeatable read', accessMode: 'read only',
     });
     if (format === 'csv') {
-      // Project labels are user-entered text. Keep this protection local to the new
-      // export so existing report CSV formatting and signed money stay unchanged.
-      const projectCell = (name: string | null) => {
-        const value = name ?? '';
-        return /^[\t\r\n]|^\s*[=+\-@]/.test(value) ? "'" + value : value;
-      };
+      // toCsv guards user-entered text such as project names against spreadsheet formulas.
       const movements = rows.map((r) => [
-        month, r.sourceType, r.docNo, r.billId, projectCell(r.projectName), r.projectId ?? '',
+        month, r.sourceType, r.docNo, r.billId, r.projectName ?? '', r.projectId ?? '',
         r.postingDate, r.reversalDate, r.postingEntryId, r.reversalEntryId,
         rupees(r.cgstPaise), rupees(r.sgstPaise), rupees(r.igstPaise),
       ]);
