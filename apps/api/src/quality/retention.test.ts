@@ -157,3 +157,43 @@ describe('Project and contractor retention after handover', () => {
     }
   });
 });
+
+// Code check 14 Dec, M-5: retention held without a project or contractor (opening balances,
+// legacy entries) can never be released against a named contractor. The office needs to see
+// it and move it with an ordinary, approved journal; nothing is changed silently.
+describe('Retention recorded without a project or contractor', () => {
+  it('is listed, explained on a refused release, and moved by an approved journal before the release', async () => {
+    const id = await contractor();
+    // An opening balance with no project and no contractor.
+    await w.db.transaction((tx) => postEntry(tx, {
+      date: '2026-12-01', prefix: 'JV', sourceType: 'retention_fixture', sourceId: randomUUID(), narration: 'Opening retention',
+      lines: [{ accountId: w.A['5100']!, projectId: w.projectId, debitPaise: 30_000 }, { accountId: retention, creditPaise: 30_000 }],
+    }, w.owner));
+    const list = ok(await call(w.app, w.accountant, 'GET', '/api/reports/retention-untagged'));
+    expect(list.rows).toEqual(expect.arrayContaining([expect.objectContaining({ projectId: null, partyId: null, heldPaise: 30_000 })]));
+    expect((await call(w.app, w.supervisor, 'GET', '/api/reports/retention-untagged')).statusCode).toBe(403);
+
+    const release = await draft(id, [20_000]);
+    const refused = (await action(w.accountant, release, 'submit')).json();
+    expect(refused.code).toBe('RETENTION_EXCEEDED');
+    // ₹300 here, plus any project-only balance left by earlier cases in this file.
+    expect(refused.message).toMatch(/₹3\d\d\.00 of retention is recorded without a project or contractor/);
+    expect(refused.message).toContain('Reports › Retention to tag');
+
+    // The correction is an ordinary journal voucher through submit, verify and approve.
+    const move = ok(await call(w.app, w.accountant, 'POST', '/api/vouchers', {
+      // No voucher-level project: a line without its own project would take it.
+      type: 'journal', date: day, narration: 'Tag opening retention to its contractor',
+      lines: [
+        { accountId: retention, debitPaise: 20_000 },
+        { accountId: retention, projectId: w.projectId, partyId: id, creditPaise: 20_000 },
+      ],
+    }), 201);
+    ok(await action(w.accountant, move.id, 'submit'));
+    ok(await action(w.manager, move.id, 'verify'));
+    expect(ok(await action(w.owner, move.id, 'approve')).status).toBe('posted');
+    const after = ok(await call(w.app, w.accountant, 'GET', '/api/reports/retention-untagged'));
+    expect(after.rows.find((r: { projectId: string | null; partyId: string | null }) => !r.projectId && !r.partyId).heldPaise).toBe(10_000);
+    ok(await action(w.accountant, release, 'submit'));
+  });
+});

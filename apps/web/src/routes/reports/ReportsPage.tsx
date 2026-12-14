@@ -1,11 +1,12 @@
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { BookOpen, BookText, Building2, Landmark, Receipt, Scale } from 'lucide-react';
+import { ArrowRightLeft, BookOpen, BookText, Building2, Landmark, Receipt, Scale } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Card, PageHeader, Tabs } from '../../components/ui';
 import { projectLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { AccountPicker, MonthPicker, OptionSelect, RangePicker } from './controls';
 import { monthOf, rangeOf } from './params';
 import { DaybookPanel, GstPanel, LedgerPanel, ProjectCostPanel, TrialBalancePanel } from './panels';
+import { RetentionTagPanel } from './RetentionTagPanel';
 import { REPORT_TABS, type ReportSearch, type ReportTab } from './types';
 
 const ICONS: Record<ReportTab, LucideIcon> = {
@@ -15,6 +16,7 @@ const ICONS: Record<ReportTab, LucideIcon> = {
   trial: Scale,
   project: Building2,
   gst: Receipt,
+  retention: ArrowRightLeft,
 };
 const TABS = REPORT_TABS.map((t) => ({ ...t, icon: ICONS[t.id] }));
 
@@ -48,7 +50,7 @@ export function ReportsPage() {
       <PageHeader title="Reports" description="Books of account, balances, project costing and GST for any period." />
       <Tabs tabs={TABS} value={tab} onChange={switchTab} label="Reports" />
 
-      <Card flush className="mb-5" bodyClassName="flex flex-wrap items-end gap-3 p-4">
+      {tab !== 'retention' && <Card flush className="mb-5" bodyClassName="flex flex-wrap items-end gap-3 p-4">
         {dated && <RangePicker value={range} onChange={(r) => set(r)} />}
         {tab === 'gst' && <MonthPicker value={monthOf(search)} onChange={(month) => set({ month })} />}
         {(tab === 'ledger' || tab === 'cashbank') && (
@@ -74,7 +76,7 @@ export function ReportsPage() {
         {tab === 'project' && (
           <OptionSelect label="Project (optional)" any="All projects" value={search.projectId ?? ''} onChange={(projectId) => set({ projectId })} options={projectOptions} />
         )}
-      </Card>
+      </Card>}
 
       {tab === 'daybook' && <DaybookPanel range={range} />}
       {(tab === 'ledger' || tab === 'cashbank') && (
@@ -83,6 +85,7 @@ export function ReportsPage() {
       {tab === 'trial' && <TrialBalancePanel range={range} />}
       {tab === 'project' && <ProjectCostPanel range={range} projectId={search.projectId ?? ''} />}
       {tab === 'gst' && <GstPanel month={monthOf(search)} />}
+      {tab === 'retention' && <RetentionTagPanel />}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { csvCell, dateSchema, monthSchema } from '@aghora/shared';
+import { csvCell, dateSchema, monthSchema, RETENTION_PAYABLE_ACCOUNT } from '@aghora/shared';
+import { systemAccount } from '../accounting/accounts.js';
+import { untaggedRetention } from '../accounting/retention.js';
 import { requirePermission } from '../auth/guard.js';
 import { daybook, type DaybookEntry } from './daybook.js';
 import { gstSummary, type GstSummary } from './gst-summary.js';
@@ -190,6 +192,13 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       return sendCsv(reply, `invoice-reversals-${month}.csv`, toCsv(CSV_HEADERS.invoiceReversals, movements));
     }
     return { month, invoiceReversals: rows };
+  });
+
+  /** Retention payable held without a project or contractor (code check 14 Dec, M-5). */
+  app.get('/api/reports/retention-untagged', guard, async (_req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const account = await systemAccount(app.db, RETENTION_PAYABLE_ACCOUNT);
+    return { accountId: account.id, rows: await untaggedRetention(app.db, account.id) };
   });
 
   app.get('/api/reports/input-reversals', guard, async (req, reply) => {

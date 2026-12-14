@@ -297,6 +297,21 @@ export async function retentionGate(db: DbOrTx, projectId: string, contractorId?
 }
 
 /**
+ * A journal that only moves retention recorded without a project or contractor (opening
+ * balances, older entries) to a named project and contractor (code check 14 Dec, M-5): every
+ * line is on 2150, every debit is on an untagged balance and every credit names both. It cannot
+ * move money away from a named contractor, so it cannot be used to step around the gate.
+ */
+function isRetentionRetag(doc: VoucherDoc, lines: VoucherLineRow[], retentionId: string): boolean {
+  if (doc.type !== 'journal' || lines.length === 0) return false;
+  return lines.every((l) => {
+    if (l.accountId !== retentionId) return false;
+    const projectId = l.projectId ?? doc.projectId;
+    return l.debitPaise > 0 ? !projectId || !l.partyId : !!projectId && !!l.partyId;
+  });
+}
+
+/**
  * The gate binds: a voucher that releases retention (a debit to 2150 Retention Payable) is
  * refused at submit and again at approval while the project's gate is shut for that
  * contractor (no handover yet, DLP still running on the voucher date, or open defect tickets).
@@ -305,6 +320,12 @@ async function assertRetentionReleasable(tx: Tx, doc: VoucherDoc, lines: Voucher
   const retention = await systemAccount(tx, RETENTION_PAYABLE_ACCOUNT);
   const releases = lines.filter((l) => l.accountId === retention.id && l.debitPaise > 0);
   if (releases.length === 0) return;
+  if (isRetentionRetag(doc, lines, retention.id)) {
+    // Moving untagged retention to its project and contractor pays nobody, so the handover
+    // and defects gate does not apply. The posting engine still checks the untagged balance.
+    if (preview) await assertRetentionCovered(tx, retention.id, lines.map((l) => ({ ...l, projectId: l.projectId ?? doc.projectId })), doc.date, 'submit');
+    return;
+  }
   const groups = new Map<string, { projectId: string; partyId: string | null }>();
   for (const l of releases) {
     const projectId = l.projectId ?? doc.projectId;

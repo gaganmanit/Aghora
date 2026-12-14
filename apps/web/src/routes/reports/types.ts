@@ -123,6 +123,7 @@ export const REPORT_TABS = [
   { id: 'trial', label: 'Trial balance' },
   { id: 'project', label: 'Project cost' },
   { id: 'gst', label: 'GST summary' },
+  { id: 'retention', label: 'Retention to tag' },
 ] as const;
 export type ReportTab = (typeof REPORT_TABS)[number]['id'];
 

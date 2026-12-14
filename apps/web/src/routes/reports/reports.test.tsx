@@ -412,3 +412,50 @@ describe('access and helpers', () => {
     ]);
   });
 });
+
+// Code check 14 Dec, M-5: retention held without a project or contractor needs a visible,
+// approved correction path rather than a silent data change.
+describe('Retention to tag', () => {
+  it('lists untagged retention and prepares a draft journal that moves it to a contractor', async () => {
+    asUser('accountant');
+    const retentionId = 'a0000000-0000-4000-8000-000000002150';
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.get('/api/reports/retention-untagged', () => HttpResponse.json({ accountId: retentionId, rows: [
+        { projectId: null, projectCode: null, projectName: null, partyId: null, partyName: null, heldPaise: 30000, firstDate: '2026-04-01', lastDate: '2026-04-01' },
+      ] })),
+      http.post('/api/vouchers', async ({ request }) => {
+        body = await request.json() as Record<string, unknown>;
+        return HttpResponse.json({ id: 'b0000000-0000-4000-8000-000000000001' }, { status: 201 });
+      }),
+      http.get('/api/vouchers/:id', () => HttpResponse.json({ status: 404 }, { status: 404 })),
+    );
+    renderApp('/reports?tab=retention');
+    expect(await screen.findByText('No project · No contractor')).toBeTruthy();
+    expect(screen.getByText('₹300.00')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Move to a contractor' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move retention to a contractor' });
+    const prepare = within(dialog).getByRole('button', { name: 'Prepare journal' });
+    expect(prepare).toHaveProperty('disabled', true);
+    await userEvent.selectOptions(within(dialog).getByLabelText('Project'), PROJECT.id);
+    await userEvent.selectOptions(within(dialog).getByLabelText('Contractor'), PARTIES.contractor.id);
+    expect(within(dialog).getByText(/This prepares a draft journal voucher/)).toBeTruthy();
+    await userEvent.click(prepare);
+    await waitFor(() => expect(body).toBeDefined());
+    expect(body).toMatchObject({ type: 'journal', lines: [
+      { accountId: retentionId, debitPaise: 30000 },
+      { accountId: retentionId, projectId: PROJECT.id, partyId: PARTIES.contractor.id, creditPaise: 30000 },
+    ] });
+    expect(body).not.toHaveProperty('projectId');
+    expect((body!.lines as object[])[0]).not.toHaveProperty('projectId');
+  });
+
+  it('shows the list read-only to a role that cannot create vouchers', async () => {
+    asUser('manager');
+    server.use(http.get('/api/reports/retention-untagged', () => HttpResponse.json({ accountId: 'x', rows: [
+      { projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name, partyId: null, partyName: null, heldPaise: 5000, firstDate: '2026-04-01', lastDate: '2026-05-01' },
+    ] })));
+    renderApp('/reports?tab=retention');
+    expect(await screen.findByText(`${PROJECT.code} ${PROJECT.name} · No contractor`)).toBeTruthy();
+  });
+});
