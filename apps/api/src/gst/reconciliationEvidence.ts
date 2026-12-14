@@ -4,7 +4,7 @@ import type { Tx } from '../db/client.js';
 import { purchaseBills } from '../db/schema/bills.js';
 import { raBills } from '../db/schema/contracts.js';
 import { gstr2bImports, gstr2bRecords, gstReconItems } from '../db/schema/gst.js';
-import { DomainError } from '../errors.js';
+import { conflict } from '../errors.js';
 
 type Item = typeof gstReconItems.$inferInsert;
 type Record2b = typeof gstr2bRecords.$inferSelect;
@@ -39,7 +39,7 @@ export const staleSource = sql<boolean>`(${inactiveBill} or ${reportedElsewhere}
 export const staleReason = sql<'source_changed' | 'reported_later' | null>`case
   when ${inactiveBill} then 'source_changed' when ${reportedElsewhere} then 'reported_later' end`;
 
-export const staleReview = () => new DomainError('RECON_STALE', 409, 'This bill or its review changed. Check the current reconciliation before deciding again.');
+export const staleReview = () => conflict('RECON_STALE');
 
 export function decisionRevision(item: { id: string; resolution: string; resolvedAt: Date | null; note: string | null }) {
   return createHash('sha256').update(JSON.stringify([item.id, item.resolution, item.resolvedAt, item.note])).digest('hex');

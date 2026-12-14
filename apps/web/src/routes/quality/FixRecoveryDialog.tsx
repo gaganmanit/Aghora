@@ -1,4 +1,4 @@
-import { can, type RectificationSubject } from '@aghora/shared';
+import { can, type RectificationSubject, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker, useRouter } from '@tanstack/react-router';
 import { Wrench } from 'lucide-react';
@@ -20,7 +20,7 @@ const uuid = (value: unknown): value is string => typeof value === 'string' && /
 const revision = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const cleanFilename = (name: string) => name.split(/[\\/]/).pop()!.replace(/[\u0000-\u001f\u007f"]/g, '').trim().slice(0, 200) || 'file';
 const hard = (error: unknown) => error instanceof ApiError && ([401, 403, 404].includes(error.status) || error.code === 'RECTIFICATION_OPERATOR_CHANGED');
-const wrongRepair = () => new ApiError(409, 'RECTIFICATION_IDENTITY', 'The saved repair could not be confirmed. Your entries and photos are kept.');
+const wrongRepair = () => new ApiError(409, 'RECTIFICATION_IDENTITY', RECOVERY.notChecked('repair'));
 
 const EXIT_REPAIR = 'Close this repair? Keep this form open to check and continue. Closing removes local photos and pending upload references. Saved repairs remain on the defect.';
 function RepairNavigationGuard({ dirty, pending }: { dirty: boolean; pending: () => boolean }) {
@@ -73,10 +73,10 @@ export function FixRecoveryDialog({ subject, subjectId, projectId, existingFixId
     const current = qc.getQueryState<SessionUser>(ME_KEY);
     // An older response must never replace a newer account, role or site assignment.
     if (!contextMatches || !mounted.current || version !== epoch.current || getTokens()?.accessToken !== token || current?.data !== before?.data || current?.dataUpdateCount !== before?.dataUpdateCount) {
-      throw new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', 'Return to the account that opened this repair and check the saved repair.');
+      throw new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', RECOVERY.otherLogin('repair'));
     }
     qc.setQueryData(ME_KEY, actor);
-    if (!same(version) || !eligible(actor)) throw new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', 'Return to the account that opened this repair and check the saved repair.');
+    if (!same(version) || !eligible(actor)) throw new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', RECOVERY.otherLogin('repair'));
   };
   const verifySubject = (s: Subject): Subject => {
     if (!s || s.id !== opening.subjectId || s.projectId !== opening.projectId || !revision(s.updatedAt) || !Array.isArray(s.fixes)) throw wrongRepair();
@@ -147,8 +147,8 @@ export function FixRecoveryDialog({ subject, subjectId, projectId, existingFixId
     const version = epoch.current;
     await confirmActor(version);
     const current = verifySubject(await api<Subject>(path));
-    if (!same(version)) throw new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', 'Check this repair from its opening account.');
-    if (!basis || current.updatedAt !== basis.updatedAt || current.status !== 'open') throw new ApiError(409, 'RECTIFICATION_SUBJECT_CHANGED', 'The defect changed. Check the saved repair and review its current assignment before continuing.');
+    if (!same(version)) throw new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', CONFLICT_MESSAGES.RECTIFICATION_OPERATOR_CHANGED);
+    if (!basis || current.updatedAt !== basis.updatedAt || current.status !== 'open') throw new ApiError(409, 'RECTIFICATION_SUBJECT_CHANGED', CONFLICT_MESSAGES.RECTIFICATION_SUBJECT_CHANGED);
     if (!known.current) {
       if (started) throw wrongRepair();
       frozenNote.current = note.trim();
@@ -163,7 +163,7 @@ export function FixRecoveryDialog({ subject, subjectId, projectId, existingFixId
       known.current.updatedAt = fix.updatedAt;
     } else {
       const saved = verifyRepair(await api<Repair>('/api/rectifications/' + known.current.id), known.current.id);
-      if (saved.status !== 'draft' || saved.updatedAt !== known.current.updatedAt) throw new ApiError(409, 'RECTIFICATION_CHANGED', 'This repair changed. Check its saved status before continuing.');
+      if (saved.status !== 'draft' || saved.updatedAt !== known.current.updatedAt) throw new ApiError(409, 'RECTIFICATION_CHANGED', CONFLICT_MESSAGES.RECTIFICATION_CHANGED);
     }
     await confirmActor(version);
     const id = known.current.id;
@@ -211,7 +211,7 @@ export function FixRecoveryDialog({ subject, subjectId, projectId, existingFixId
   </>}>
     <div className="space-y-4 [overflow-wrap:anywhere]">
       <ErrorBanner error={visibleError} />
-      {concealed ? <Callout title="Repair account needs review">Your entries and photos are kept privately. Return to the account that opened this repair and check the saved repair.</Callout> : <>
+      {concealed ? <Callout title="You signed in as someone else">{RECOVERY.keptHere} {RECOVERY.otherLogin('repair')}</Callout> : <>
         {done ? <>
           <Callout tone="success">{done === 'submitted' ? 'Repair submitted for checking.' : 'Repair accepted.'}</Callout>
           {unconfirmedPhotos.length > 0 && <section aria-label="Unconfirmed local repair photos" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
@@ -225,7 +225,7 @@ export function FixRecoveryDialog({ subject, subjectId, projectId, existingFixId
         </> : <>
           {(blocked || save.error) && !checked && <Callout tone="warning">Your entries and photos are kept in this open form. Check the saved repair before continuing.</Callout>}
           {checked && <Callout title="Saved repair checked">
-            {!knownId && started ? <p>The creation response was not confirmed. Review the saved repair on the defect. This form will not attach photos to an unidentified repair.</p>
+            {!knownId && started ? <p>The connection dropped while saving this repair, so we do not know if it was saved. Open the defect and check its repairs. Photos are not added until you pick the right repair.</p>
               : checked.repair && checked.repair.status !== 'draft' ? <p>This repair is no longer a draft. Your local photos are kept.</p>
               : checked.subject.status !== 'open' ? <p>The defect is no longer open. Your entries and photos are kept.</p>
               : <>

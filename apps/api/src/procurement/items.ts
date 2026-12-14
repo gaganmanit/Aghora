@@ -13,7 +13,7 @@ import { grnLines, indentLines, items, purchaseOrderLines, stockMovements, vendo
 import { materialNorms } from '../db/schema/contracts.js';
 import { siteAssets, stockAuditLines, stockTransferLines, wastageLogs } from '../db/schema/inventory.js';
 import { dprAlignments, dprMaterials } from '../db/schema/site.js';
-import { DomainError, isUniqueViolation } from '../errors.js';
+import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 
 /** Content revision of the item master only, independent of stock and supplier queries. */
 function itemOut(row: typeof items.$inferSelect) {
@@ -30,7 +30,7 @@ const itemStamp = z
   .transform((value) => value.slice(1, -1));
 async function currentItemEditor(tx: Tx, id: string, expected?: string) {
   if (expected && expected.toLowerCase() !== id.toLowerCase())
-    throw new DomainError('ITEM_OPERATOR_CHANGED', 409, 'Return to the account that opened this item and check it before saving.');
+    throw conflict('ITEM_OPERATOR_CHANGED');
   const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, id)).for('share');
   if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
   if (!can(current.role, 'purchase.manage')) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to edit items.');
@@ -194,7 +194,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
         const [before] = await tx.select().from(items).where(eq(items.id, id)).for('update');
         if (!before) throw notFound();
         if (expected !== undefined && expected !== itemOut(before).editRevision) {
-          throw new DomainError('ITEM_CHANGED', 409, 'This item changed. Check the saved item before saving your changes.');
+          throw conflict('ITEM_CHANGED');
         }
         if (patch.uom !== undefined && patch.uom !== before.uom && (await unitInUse(tx, id))) {
           throw new DomainError(

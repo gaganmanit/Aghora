@@ -1,4 +1,4 @@
-import { can, DMS_CATEGORY_LABEL, DMS_FOLDER_SUGGESTIONS, type DmsCategory, type Role } from '@aghora/shared';
+import { can, DMS_CATEGORY_LABEL, DMS_FOLDER_SUGGESTIONS, type DmsCategory, type Role, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Archive, ArchiveRestore, ChevronRight, Clock, FileUp, Files, FolderOpen, History, Pencil, ShieldAlert, Tag, TimerOff } from 'lucide-react';
@@ -138,7 +138,7 @@ function useDocumentReview(doc: Detail, readError: unknown, onDenied: (error: un
     networkMode: 'always',
     mutationFn: async () => {
       const fresh = await api<Detail>(`/api/dms/documents/${basis.id}`);
-      if (fresh.id !== basis.id) throw new Error('The requested document could not be confirmed.');
+      if (fresh.id !== basis.id) throw new Error(RECOVERY.unexpectedReply('document'));
       return fresh;
     },
     onMutate: () => {
@@ -481,7 +481,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
     queryFn: async ({ signal }) => {
       try {
         const fresh = await api<Detail>(`/api/dms/documents/${id}`, { signal });
-        if (fresh.id !== id) throw new Error('The requested document could not be confirmed.');
+        if (fresh.id !== id) throw new Error(RECOVERY.unexpectedReply('document'));
         if (!signal.aborted) setDenied(null);
         return fresh;
       } catch (error) {

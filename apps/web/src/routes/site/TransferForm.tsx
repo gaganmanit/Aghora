@@ -1,4 +1,4 @@
-import { can, stockTransferCreateSchema } from '@aghora/shared';
+import { can, stockTransferCreateSchema, RECOVERY } from '@aghora/shared';
 import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowRight, Plus, Send, Trash2 } from 'lucide-react';
@@ -19,7 +19,7 @@ interface Site {
   status?: string;
 }
 const actorState = (actor?: SessionUser) => JSON.stringify(actor ? { id: actor.id, role: actor.role, active: actor.active, projectIds: actor.projectIds } : null);
-const contextChanged = () => new ApiError(409, 'TRANSFER_OPERATOR_CHANGED', 'The account or site access changed. Return with the original account and check this transfer.');
+const contextChanged = () => new ApiError(409, 'TRANSFER_OPERATOR_CHANGED', RECOVERY.loginOrAccessChanged('transfer'));
 const definitiveReadLoss = (error: unknown) => error instanceof ApiError && [401, 403, 404].includes(error.status);
 
 export function NewTransferPage() {
@@ -162,7 +162,7 @@ function TransferEditor({ opening, live, authError, onDone }: { opening: Session
     await confirm(); guard();
     const result = await api<CheckedTransfer>(`/api/stock-transfers/${record.id}/submit`, { method: 'POST', body: { expectedUpdatedAt: record.updatedAt, expectedOperatorId: actorId } });
     guard(); await confirm(); assertTransferRecord(result, actorId, undefined, record.id);
-    if (result.fromProjectId !== record.fromProjectId || result.toProjectId !== record.toProjectId || result.status !== 'submitted') throw new ApiError(502, 'TRANSFER_RESPONSE_MISMATCH', 'The transfer submission could not be confirmed. Check the saved transfer.');
+    if (result.fromProjectId !== record.fromProjectId || result.toProjectId !== record.toProjectId || result.status !== 'submitted') throw new ApiError(502, 'TRANSFER_RESPONSE_MISMATCH', RECOVERY.unexpectedReply('transfer'));
     return result;
   };
   const create = async (current: TransferIntent, guard: () => void, confirm: () => Promise<void>, recovery: boolean) => {
@@ -250,13 +250,13 @@ function TransferEditor({ opening, live, authError, onDone }: { opening: Session
         go(true);
       }}
     >
-      {receiverOnly && <p className="text-sm text-slate-600">You can review the saved transfer from the receiving site. Your original entries stay private.</p>}
-      {!visible && !receiverOnly && <p role="alert">The original account and site access must be checked before this transfer is shown. Your work is retained in this tab.</p>}
+      {receiverOnly && <p className="text-sm text-slate-600">You can see the saved transfer from the receiving site. Your unsent entries are only on this screen.</p>}
+      {!visible && !receiverOnly && <p role="alert">{RECOVERY.checkingAccess('transfer')}</p>}
       <ErrorBanner error={error || authError || contextError} />
-      {(requestId || paused) && <Card title={showChecked ? 'Saved transfer found' : requestId ? 'Transfer result unconfirmed' : 'Check transfer access'}>
+      {(requestId || paused) && <Card title={showChecked ? 'Saved transfer found' : requestId ? 'Was the transfer saved?' : 'Check your access'}>
         {showChecked ? <p className="mb-3 text-sm text-slate-600">
           {checked.fromProjectCode} → {checked.toProjectCode} · {checked.transferDate} · {checked.status}
-        </p> : <p className="mb-3 text-sm text-slate-600">Check the saved transfer before trying again. Recovery never sends a transfer automatically.</p>}
+        </p> : <p className="mb-3 text-sm text-slate-600">{RECOVERY.unsure('transfer')}</p>}
         <div className="flex flex-wrap gap-3">
           <Button variant="secondary" disabled={busy || focusChecking || live?.id !== actorId} onClick={check}>Check saved transfer</Button>
           {visible && absent && intent && !intent.createdId && <Button disabled={busy || focusChecking} onClick={retry}>Retry same transfer</Button>}
@@ -264,12 +264,12 @@ function TransferEditor({ opening, live, authError, onDone }: { opening: Session
           {showChecked && <Button variant="secondary" disabled={busy || focusChecking} onClick={review}>Review saved transfer</Button>}
           {visible && canSendChecked && <Button disabled={busy || focusChecking} onClick={sendChecked}>Send saved draft for approval</Button>}
         </div>
-        {visible && absent && <p className="mt-3 text-sm">No visible transfer was found. The reference is retained; a hidden or delayed request may still exist. Review transfers before starting different work.</p>}
+        {visible && absent && <p className="mt-3 text-sm">{RECOVERY.notFound('transfer')}</p>}
         <BackLink to={`${STOCK_CONTROL_PATH}/transfers`}>Review transfers</BackLink>
       </Card>}
       {visible && earlier.length > 0 && <Card title="Earlier transfer references">
-        <p className="mb-3 text-sm">These unresolved references remain available. Check them before repeating earlier work.</p>
-        {earlier.map(key => <Button key={key} variant="secondary" disabled={busy || focusChecking} onClick={() => void operate(async (guard, confirm) => { const result = await lookup(key, guard, confirm); setEarlierResult(result); if (!result) setError(new ApiError(404, 'TRANSFER_REQUEST_NOT_FOUND', 'No visible transfer was found. The earlier reference is retained.')); })}>Check earlier transfer</Button>)}
+        <p className="mb-3 text-sm">Some earlier transfers may not have finished saving. Check each one before you enter it again.</p>
+        {earlier.map(key => <Button key={key} variant="secondary" disabled={busy || focusChecking} onClick={() => void operate(async (guard, confirm) => { const result = await lookup(key, guard, confirm); setEarlierResult(result); if (!result) setError(new ApiError(404, 'TRANSFER_REQUEST_NOT_FOUND', RECOVERY.notFound('earlier transfer'))); })}>Check earlier transfer</Button>)}
         {earlierResult && <p className="mt-3 text-sm">Current saved status: {earlierResult.status}. <BackLink to={`${STOCK_CONTROL_PATH}/transfers/${earlierResult.id}`}>Review earlier transfer</BackLink></p>}
       </Card>}
       {showEditor && <fieldset disabled={frozen} className="space-y-5 min-w-0">

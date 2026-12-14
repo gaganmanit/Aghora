@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
+import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { approvalActions, auditLog } from '../db/schema/documents.js';
 import { projects } from '../db/schema/masters.js';
@@ -65,7 +66,8 @@ it.each(['patch', 'submit'])('requires a revision on %s and rejects malformed da
   const original = await draft();
   const patch = action === 'patch' ? { note: 'Legacy' } : undefined;
   const before = await snapshot(original);
-  expect(ok(await write(original, patch, null), 409).code).toBe('INDENT_CHANGED');
+  // An older page sends no revision: tell the person to reload rather than that someone else edited.
+  expect(ok(await write(original, patch, null), 409)).toEqual({ code: 'INDENT_CHANGED', message: CONFLICT_MESSAGES.INDENT_OUTDATED });
   for (const header of ['*', original.updatedAt, '"no-date"']) ok(await write(original, patch, header), 400);
   expect(await snapshot(original)).toEqual(before);
 });

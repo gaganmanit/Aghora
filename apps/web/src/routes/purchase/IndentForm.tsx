@@ -1,4 +1,4 @@
-import { can } from '@aghora/shared';
+import { can, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Send, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -97,12 +97,12 @@ function Inner({
   const checkOperator = async () => {
     const current = await fetchMe();
     if (current.id !== actorId || !can(current.role, 'indents.create')) {
-      throw new ApiError(409, 'INDENT_OPERATOR_CHANGED', 'Return to the original account to continue this indent.');
+      throw new ApiError(409, 'INDENT_OPERATOR_CHANGED', RECOVERY.otherLogin('indent'));
     }
   };
   const verify = (copy: IndentDetail, expectedId?: string) => {
     if (!copy.id || (expectedId && copy.id !== expectedId) || copy.createdBy !== actorId || !Number.isFinite(Date.parse(copy.updatedAt))) {
-      throw new ApiError(409, 'INDENT_CHANGED', 'The saved indent could not be verified. Check the original request.');
+      throw new ApiError(409, 'INDENT_CHANGED', RECOVERY.unexpectedReply('indent'));
     }
   };
   const review = useMutation({
@@ -113,7 +113,7 @@ function Inner({
       const latest = await api<IndentDetail>(`/api/indents/${base.id}`);
       verify(latest, base.id);
       if (Date.parse(latest.updatedAt) < Date.parse(base.updatedAt)) {
-        throw new ApiError(409, 'INDENT_CHANGED', 'This copy is older. Check the saved indent again.');
+        throw new ApiError(409, 'INDENT_CHANGED', CONFLICT_MESSAGES.INDENT_CHANGED);
       }
       setReviewed(latest);
       qc.setQueryData(indentKey(latest.id), latest);
@@ -136,7 +136,7 @@ function Inner({
       verify(saved, base?.id);
       // A duplicate initial request can resolve to a newer copy. Open it for review.
       if ('replayed' in saved && saved.replayed) return { saved, submit: false, recovered: true };
-      if (saved.status !== 'draft') throw new ApiError(409, 'INDENT_CHANGED', 'Check the status of the saved indent.');
+      if (saved.status !== 'draft') throw new ApiError(409, 'INDENT_CHANGED', CONFLICT_MESSAGES.INDENT_CHANGED);
       // Keep the acknowledged identity and revision even when submission fails.
       setBase(saved);
       if (submit) {
@@ -144,7 +144,7 @@ function Inner({
           method: 'POST', headers: { 'if-match': JSON.stringify(saved.updatedAt) }, body: {},
         });
         verify(result, saved.id);
-        if (result.status !== 'submitted') throw new ApiError(409, 'INDENT_CHANGED', 'Check the status of the saved indent.');
+        if (result.status !== 'submitted') throw new ApiError(409, 'INDENT_CHANGED', CONFLICT_MESSAGES.INDENT_CHANGED);
         saved = result;
       }
       return { saved, submit };
@@ -199,7 +199,7 @@ function Inner({
       }}
     >
       {!needsReview && <ErrorBanner error={save.error} />}
-      {actorId !== operatorId && <p role="alert">Return to the original account to continue this indent.</p>}
+      {actorId !== operatorId && <p role="alert">{RECOVERY.otherLogin('indent')}</p>}
       {base && (needsReview || stale) && operatorId === actorId && (
         <Card title="The saved indent changed" description="Your entries are still below. Review the latest copy before saving.">
           <Button variant="secondary" loading={review.isPending} disabled={unavailable} onClick={() => review.mutate()}>Review saved indent</Button>
@@ -214,7 +214,7 @@ function Inner({
               {reviewed.status !== 'draft' ? (
                 <p>This indent is already {reviewed.status}. Copy any entries you need before closing.</p>
               ) : indent && Date.parse(indent.updatedAt) > Date.parse(reviewed.updatedAt) ? (
-                <p>A newer copy is available. Review the saved indent again.</p>
+                <p>A newer copy of this indent was saved. Look at it again before you save.</p>
               ) : (
                 <>
                   <p>Using this copy replaces the site, date and items below. Review the result before saving.</p>

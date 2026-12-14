@@ -1,4 +1,4 @@
-import { dmsDocumentCreateSchema } from '@aghora/shared';
+import { dmsDocumentCreateSchema, RECOVERY } from '@aghora/shared';
 import { z } from 'zod';
 import { ApiError } from '../../api';
 
@@ -15,9 +15,9 @@ export function readDocumentUpload(actorId: string): PendingDocumentUpload | nul
     const raw = sessionStorage.getItem(documentUploadKey(actorId));
     if (!raw) return null;
     const pending = schema.parse(JSON.parse(raw));
-    if (pending.actorId !== actorId) throw Error('Wrong operator');
+    if (pending.actorId !== actorId) throw Error('Saved upload belongs to another login');
     return pending;
-  } catch { throw new ApiError(503, 'DOCUMENT_RECOVERY_READ', 'Could not read the saved upload. Try recovery again.'); }
+  } catch { throw new ApiError(503, 'DOCUMENT_RECOVERY_READ', 'We could not read the unsent upload on this phone or computer. Try again.'); }
 }
 export function rememberedDocumentFile(pending: PendingDocumentUpload | null) {
   if (!pending) return null;
@@ -30,7 +30,7 @@ export function rememberDocumentFile(pending: PendingDocumentUpload, file: File)
 export function storeDocumentUpload(pending: PendingDocumentUpload, file: File) {
   const value = JSON.stringify(schema.parse(pending));
   const existing = readDocumentUpload(pending.actorId);
-  if (existing && JSON.stringify(existing) !== value) throw new ApiError(409, 'DOCUMENT_UPLOAD_PENDING', 'Check the saved upload before starting another.');
+  if (existing && JSON.stringify(existing) !== value) throw new ApiError(409, 'DOCUMENT_UPLOAD_PENDING', RECOVERY.earlierFirst('document upload'));
   try {
     sessionStorage.setItem(documentUploadKey(pending.actorId), value);
     if (sessionStorage.getItem(documentUploadKey(pending.actorId)) !== value) throw Error('Not retained');
@@ -57,6 +57,6 @@ export async function documentFileIdentity(file: File): Promise<PendingDocumentU
 }
 export function assertDocumentUploadIdentity(value: DocumentUploadIdentity, pending: PendingDocumentUpload) {
   if (!value || !z.string().uuid().safeParse(value.id).success || value.createdBy !== pending.actorId || value.requestId !== pending.requestId) {
-    throw new ApiError(502, 'DOCUMENT_RESPONSE_MISMATCH', 'The document identity does not match this upload. Check the saved request again.');
+    throw new ApiError(502, 'DOCUMENT_RESPONSE_MISMATCH', RECOVERY.unexpectedReply('document upload'));
   }
 }

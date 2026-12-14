@@ -1,4 +1,4 @@
-import { bpsPct, BOOKING_RECEIPT_KINDS, can, formatINR, TIER_LABEL, type BookingReceiptKind } from '@aghora/shared';
+import { bpsPct, BOOKING_RECEIPT_KINDS, can, formatINR, TIER_LABEL, type BookingReceiptKind, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -65,7 +65,7 @@ export function BookingDetailPage({ id }: { id: string }) {
 function BookingRecord({ id }: { id: string }) {
   const q = useQuery({ queryKey: bookingKey(id), queryFn: async () => {
     const saved = await api<BookingDetail>(`/api/bookings/${id}`);
-    if (saved.id !== id) throw new ApiError(409, 'BOOKING_MISMATCH', 'The requested booking could not be confirmed.');
+    if (saved.id !== id) throw new ApiError(409, 'BOOKING_MISMATCH', RECOVERY.unexpectedReply('booking'));
     return saved;
   }, retry: false });
   const [deniedAt, setDeniedAt] = useState(0);

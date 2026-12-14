@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { jvTranchePayments, jvTranches } from '../db/schema/jv.js';
-import { DomainError } from '../errors.js';
+import { conflict } from '../errors.js';
 import { actorAndAudit, notFound } from '../sales/common.js';
 
 export type TranchePaymentIntent = {
@@ -36,14 +36,14 @@ export async function findPaymentRequest(db: DbOrTx, trancheId: string, actorId:
     ));
   if (!existing) return null;
   if (existing.fingerprint !== paymentRequestFields(trancheId, actorId, body).requestFingerprint)
-    throw new DomainError('JV_PAYMENT_REQUEST_CHANGED', 409, 'This payment request was already saved with different details. Review the saved voucher before starting another payment.');
+    throw conflict('JV_PAYMENT_REQUEST_CHANGED');
   return { voucherId: existing.voucherId, replayed: true };
 }
 
 /** An account switch must never turn an uncertain payment into a new creator's request. */
 export function assertPaymentOperator(expected: string | undefined, actorId: string): void {
   if (expected && expected.toLowerCase() !== actorId.toLowerCase()) {
-    throw new DomainError('JV_PAYMENT_OPERATOR_CHANGED', 409, 'The signed-in account changed. Return to the original account to check this payment.');
+    throw conflict('JV_PAYMENT_OPERATOR_CHANGED');
   }
 }
 

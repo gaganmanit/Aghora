@@ -1,4 +1,4 @@
-import { can, LEAD_SOURCE_LABEL, LEAD_STAGE_LABEL, OPEN_LEAD_STAGES, TIER_LABEL, QUOTE_TIERS, type ActivityKind, type LeadStage } from '@aghora/shared';
+import { can, LEAD_SOURCE_LABEL, LEAD_STAGE_LABEL, OPEN_LEAD_STAGES, TIER_LABEL, QUOTE_TIERS, type ActivityKind, type LeadStage, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
@@ -99,7 +99,7 @@ function LeadAccess({ id }: { id: string }) {
     queryKey: leadKey(id), enabled: allowed, retry: false,
     queryFn: async () => {
       const row = await api<LeadDetail>(`/api/leads/${id}`, { cache: 'no-store' });
-      if (row.id !== id) throw new ApiError(409, 'WRONG_LEAD', 'The server returned a different lead. Check again.');
+      if (row.id !== id) throw new ApiError(409, 'WRONG_LEAD', RECOVERY.unexpectedReply('lead'));
       return row;
     },
   });
@@ -107,7 +107,7 @@ function LeadAccess({ id }: { id: string }) {
   useEffect(() => {
     if (!operator && me) setOperator(me.id);
     if (blocked || (me && !allowed)) {
-      setDenied(blocked || new ApiError(403, 'LEAD_OPERATOR_CHANGED', 'The account or lead access changed. Open the lead again.'));
+      setDenied(blocked || new ApiError(403, 'LEAD_OPERATOR_CHANGED', RECOVERY.loginOrAccessChanged('lead')));
       qc.removeQueries({ queryKey: leadKey(id) });
       qc.removeQueries({ queryKey: LEADS_KEY });
     }

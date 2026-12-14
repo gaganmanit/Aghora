@@ -8,7 +8,7 @@ import { accounts, journalEntries, journalLines } from '../db/schema/accounting.
 import { bankStatementLines, bankStatements } from '../db/schema/bank.js';
 import { vouchers } from '../db/schema/vouchers.js';
 import { auditLog } from '../db/schema/documents.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { createVoucher } from '../vouchers/service.js';
 import { registerEscalationSource } from '../alerts/escalations.js';
 import { dateText, rupeesText } from '../alerts/text.js';
@@ -23,7 +23,7 @@ export interface BankLineExpected {
 }
 const normalizedId = (id: string | null) => id?.toLowerCase() ?? null;
 function assertBankOperator(actor: Actor, expectedId?: string) {
-  if (expectedId && expectedId.toLowerCase() !== actor.id) throw new DomainError('BANK_OPERATOR_CHANGED', 409, 'The signed-in account changed. Reopen the statement with the original account.');
+  if (expectedId && expectedId.toLowerCase() !== actor.id) throw conflict('BANK_OPERATOR_CHANGED');
 }
 const BANK_GROUP_CODE = '1120';
 
@@ -305,7 +305,7 @@ async function lockLine(tx: Tx, id: string, actor: Actor, expected?: BankLineExp
   const line = await lockLineRow(tx, id);
   if (line.accountId !== scope.account || (expected && (normalizedId(expected.accountId) !== line.accountId || expected.status !== line.status
     || normalizedId(expected.voucherId) !== line.voucherId || normalizedId(expected.journalLineId) !== line.journalLineId))) {
-    throw new DomainError('BANK_LINK_CHANGED', 409, 'The statement link changed. Check the current voucher and match before continuing.');
+    throw conflict('BANK_LINK_CHANGED');
   }
   return line;
 }
@@ -324,7 +324,7 @@ export async function manualMatch(tx: Tx, id: string, journalLineId: string, act
   const [candidate] = await bookLines(tx, { accountId: line.accountId, journalLineId });
   if (!candidate) throw new DomainError('BOOK_LINE_NOT_FOUND', 422, 'That entry is not on this bank ledger');
   const book = await lockBookCandidate(tx, line.accountId, candidate);
-  if (!book) throw new DomainError('BOOK_LINE_CHANGED', 409, 'The book entry changed. Refresh and choose a current entry.');
+  if (!book) throw conflict('BOOK_LINE_CHANGED');
   if (line.voucherId && book.sourceId !== line.voucherId) {
     throw new DomainError('BANK_VOUCHER_LINKED', 409, 'This statement line has its own voucher. Match that voucher, or cancel and release it before choosing another entry.');
   }
@@ -346,7 +346,7 @@ export async function releaseCancelledVoucher(
   tx: Tx, id: string, input: { voucherId: string; expectedOperatorId: string }, actor: Actor, audit: AuditInfo = {},
 ) {
   if (input.expectedOperatorId.toLowerCase() !== actor.id) {
-    throw new DomainError('BANK_OPERATOR_CHANGED', 409, 'The signed-in account changed. Reopen the statement with the original account.');
+    throw conflict('BANK_OPERATOR_CHANGED');
   }
   const [scope] = await tx.select({ account: bankStatementLines.accountId }).from(bankStatementLines).where(eq(bankStatementLines.id, id));
   if (!scope) throw lineNotFound();
@@ -363,7 +363,7 @@ export async function releaseCancelledVoucher(
     if (prior) return line;
   }
   if (line.accountId !== scope.account || line.status !== 'voucher_pending' || line.voucherId !== voucherId || line.journalLineId) {
-    throw new DomainError('BANK_LINK_CHANGED', 409, 'The statement link changed. Check the current voucher and match before continuing.');
+    throw conflict('BANK_LINK_CHANGED');
   }
   const [voucher] = await tx.select({ status: vouchers.status }).from(vouchers).where(eq(vouchers.id, voucherId)).for('share');
   if (voucher?.status !== 'cancelled') {

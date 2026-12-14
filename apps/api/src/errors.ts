@@ -1,5 +1,6 @@
 import type { FastifyError, FastifyInstance } from 'fastify';
 import { ZodError } from 'zod';
+import { CONFLICT_MESSAGES, type ConflictCode } from '@aghora/shared';
 
 /** An expected failure with a stable machine-readable code, sent as `{ code, message }`. */
 export class DomainError extends Error {
@@ -11,6 +12,15 @@ export class DomainError extends Error {
     super(message);
     this.name = 'DomainError';
   }
+}
+
+/**
+ * A "someone else changed this" error, with the shared plain-English message for `key`
+ * (packages/shared/src/messages.ts). `code` is what the client receives; it defaults to
+ * `key` and differs only where one code has more than one cause.
+ */
+export function conflict(key: ConflictCode, code: string = key, status = 409): DomainError {
+  return new DomainError(code, status, CONFLICT_MESSAGES[key]);
 }
 
 /** Error responses are always `{ code, message, fields? }`. */

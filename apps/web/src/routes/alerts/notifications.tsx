@@ -1,3 +1,4 @@
+import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
@@ -118,7 +119,7 @@ function useMarkRead() {
       // Use the shared identity query so a denial reaches the bell and every open list.
       const fresh = await qc.fetchQuery({ ...meQuery, staleTime: 0, networkMode: 'always' });
       if (!actor.enabled || !expectedOperatorId || fresh.id !== expectedOperatorId || inboxScope(fresh) !== actor.scope) {
-        throw new ApiError(409, 'NOTIFICATION_OPERATOR_CHANGED', 'The account changed. Refresh notifications before marking them read.');
+        throw new ApiError(409, 'NOTIFICATION_OPERATOR_CHANGED', CONFLICT_MESSAGES.NOTIFICATION_OPERATOR_CHANGED);
       }
       return api('/api/notifications/read-all', { method: 'POST', body: { expectedOperatorId } });
     },

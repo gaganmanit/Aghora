@@ -4,7 +4,7 @@ import { milliToQty, qtyToMilli, type GrnCreate } from '@aghora/shared';
 import { assertProjectAccess, type AuthUser } from '../auth/guard.js';
 import type { Tx } from '../db/client.js';
 import { grns, purchaseOrders } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 
 /** One operator-generated request identifies a physical delivery, even after its draft changes. */
 export function grnRequestFields(input: GrnCreate, actorId: string) {
@@ -44,7 +44,7 @@ export async function replayGrnRequest(tx: Tx, input: GrnCreate, user: AuthUser)
   if (!existing) return null;
   assertProjectAccess(user, existing.projectId);
   if (existing.fingerprint !== fields.requestFingerprint) {
-    throw new DomainError('GRN_REQUEST_CHANGED', 409, 'This delivery request was saved with different details. Check its saved copy before continuing.');
+    throw conflict('GRN_REQUEST_CHANGED');
   }
   return existing.id;
 }

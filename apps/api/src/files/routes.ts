@@ -18,7 +18,7 @@ import type { Tx } from '../db/client.js';
 import { jvApprovals } from '../db/schema/jv.js';
 import { users } from '../db/schema/identity.js';
 import { attachments } from '../db/schema/files.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from './storage.js';
 
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
@@ -30,7 +30,7 @@ const uploadFields = requestFields.partial({ expectedOperatorId: true }).extend(
 
 function checkOperator(actor: AuthUser, expected?: string) {
   if (expected && expected.toLowerCase() !== actor.id.toLowerCase())
-    throw new DomainError('UPLOAD_OPERATOR_CHANGED', 409, 'Return to the account that selected the file before continuing.');
+    throw conflict('UPLOAD_OPERATOR_CHANGED');
 }
 
 // Attendance and repair writers lock the user before the source record. Use
@@ -153,7 +153,7 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
         const existing = await uploadedFile(tx, fields.docType, doc.id, req.user.id, fields.requestId);
         if (existing) {
           if (existing.filename !== filename || existing.requestSha256 !== digest) {
-            throw new DomainError('UPLOAD_REQUEST_CHANGED', 409, 'This upload request already saved a different file.');
+            throw conflict('UPLOAD_REQUEST_CHANGED');
           }
           return { row: existing, replayed: true };
         }

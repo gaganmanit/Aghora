@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { eq, sql } from 'drizzle-orm';
+import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { dailyReports } from '../db/schema/site.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
@@ -77,7 +78,7 @@ function pauseSections() {
 describe('Daily report revision checks', () => {
   it('refuses a legacy versionless edit without replacing notes, sections or photo context', async () => {
     const d = await report(), before = await detail(d);
-    expect(read(await patch(d, { notes: 'Old browser draft' }), 409).code).toBe('DPR_CHANGED');
+    expect(read(await patch(d, { notes: 'Old browser draft' }), 409)).toEqual({ code: 'DPR_CHANGED', message: CONFLICT_MESSAGES.DPR_OUTDATED });
     expect(await detail(d)).toMatchObject({
       updatedAt: before.updatedAt, notes: before.notes, work: before.work, hindrances: before.hindrances, attachments: before.attachments,
     });

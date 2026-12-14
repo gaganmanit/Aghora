@@ -201,7 +201,7 @@ describe('Asset check-in site binding', () => {
     if (scenario === 'legacy-history') await w.db.execute(sql`update site_assets set transfer_revision=null where id=${a.id}`);
     const refused = ok(await go(both, 'POST', '/api/assets/' + a.id + '/verifications', { foundQty: 2, condition: 'damaged', note: 'Synthetic old tokenless form' }), 409);
     expect(refused.code).toBe('ASSET_CHECK_IN_STALE');
-    expect(refused.message).toMatch(/refresh/i);
+    expect(refused.message).toMatch(/start a new check-in at the site where it is now/i);
     expect((await get(a.id)).verifications).toEqual([]);
     const current = await draft(a.id, both);
     expect(current.projectId).toBe(scenario === 'destination' ? w.otherProjectId : w.projectId);

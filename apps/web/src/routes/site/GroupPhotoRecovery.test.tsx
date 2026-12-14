@@ -56,7 +56,7 @@ it('keeps a known day and files after day creation then failed upload without cr
  day=null;mount();await pick([first]);await checkedButton();expect(createBodies).toEqual([{expectedOperatorId:owner.id}]);uploadMode='ok';await userEvent.click(await checkedButton());await userEvent.click(await screen.findByRole('button',{name:'Continue group photos'}));await waitFor(()=>expect(uploadAttachment).toHaveBeenCalledTimes(2));expect(createBodies).toHaveLength(1);
 });
 it('retains the selected photo while GPS is pending and refuses a changed actor before opening the day',async()=>{
- day=null;let release!:(value:undefined)=>void;vi.mocked(currentPosition).mockReturnValue(new Promise(resolve=>{release=resolve;}));const v=mount();await pick([first]);await waitFor(()=>expect(currentPosition).toHaveBeenCalledTimes(1));current=user('manager');act(()=>v.qc.setQueryData(ME_KEY,current));release(undefined);await waitFor(()=>expect(screen.queryByText('Checking or uploading group photos…')).toBeNull());expect(screen.queryByText(first.name)).toBeNull();expect(screen.getByText(/Unsent group photos were cleared/)).toBeTruthy();expect(createBodies).toEqual([]);expect(uploadAttachment).not.toHaveBeenCalled();
+ day=null;let release!:(value:undefined)=>void;vi.mocked(currentPosition).mockReturnValue(new Promise(resolve=>{release=resolve;}));const v=mount();await pick([first]);await waitFor(()=>expect(currentPosition).toHaveBeenCalledTimes(1));current=user('manager');act(()=>v.qc.setQueryData(ME_KEY,current));release(undefined);await waitFor(()=>expect(screen.queryByText('Checking or uploading group photos…')).toBeNull());expect(screen.queryByText(first.name)).toBeNull();expect(screen.getByText(/Unsent group photos were removed/)).toBeTruthy();expect(createBodies).toEqual([]);expect(uploadAttachment).not.toHaveBeenCalled();
 });
 it('blocks retargeting selected photos to another site or day and requires a check after returning',async()=>{
  const v=mount();await pick([first]);await checkedButton();v.change({date:'2026-12-12'});expect(screen.queryByRole('button',{name:'Continue group photos'})).toBeNull();v.change({});await userEvent.click(await checkedButton());await screen.findByRole('button',{name:'Continue group photos'});expect(uploadAttachment).toHaveBeenCalledTimes(1);
@@ -103,6 +103,6 @@ it('keeps denied saved photos concealed after a 503 and remount until a successf
 it('clears unsent files on an operator change and does not restore them when the original operator returns',async()=>{
  const v=mount();await pick([first]);await checkedButton();current=user('manager');act(()=>v.qc.setQueryData(ME_KEY,current));
  await waitFor(()=>expect(screen.queryByRole('region',{name:'Group photo recovery'})).toBeNull());
- expect(screen.queryByText(first.name)).toBeNull();await screen.findByText(/Unsent group photos were cleared/);
+ expect(screen.queryByText(first.name)).toBeNull();await screen.findByText(/Unsent group photos were removed/);
  current=owner;act(()=>v.qc.setQueryData(ME_KEY,owner));await waitFor(()=>expect(screen.queryByRole('region',{name:'Group photo recovery'})).toBeNull());expect(uploadAttachment).toHaveBeenCalledTimes(1);
 });

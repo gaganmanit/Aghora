@@ -1,4 +1,4 @@
-import { can, type Action, type RectificationSubject } from '@aghora/shared';
+import { can, type Action, type RectificationSubject, RECOVERY } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate } from '@tanstack/react-router';
 import { Hammer } from 'lucide-react';
@@ -73,8 +73,8 @@ type RepairDetail = Fix & { projectId: string; subjectType: RectificationSubject
 type ReviewPin = { nonce: string; actorId: string; fix: Fix; subject: RectificationSubject; subjectId: string; projectId: string; subjectRevision?: string; action: RepairAction };
 const validRevision = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const actorState = (actor?: SessionUser) => JSON.stringify(actor ? [actor.id, actor.active, actor.role, actor.projectIds] : null);
-const actorChanged = () => new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', 'Return to the account that opened this review and check the current repair.');
-const wrongRepair = () => new ApiError(502, 'RECTIFICATION_IDENTITY', 'The current repair could not be confirmed. Keep your review open and check again.');
+const actorChanged = () => new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', RECOVERY.otherLogin('review'));
+const wrongRepair = () => new ApiError(502, 'RECTIFICATION_IDENTITY', RECOVERY.notChecked('repair'));
 const evidence = (fix: Fix) => JSON.stringify({ id: fix.id, createdBy: fix.createdBy, status: fix.status, note: fix.note, updatedAt: fix.updatedAt,
   files: fix.attachments.map(file => [file.id,file.filename,file.mime,file.size,file.uploadedBy,file.at]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))) });
 const hardFailure = (error: unknown) => error instanceof ApiError && ([401,403,404].includes(error.status) || error.code === 'RECTIFICATION_OPERATOR_CHANGED');
@@ -172,7 +172,7 @@ function RepairReviewDialog({pin,onClose}:{pin:ReviewPin;onClose:()=>void}) {
   </>}>
     <div className="space-y-4 [overflow-wrap:anywhere]">
       <ErrorBanner error={error||current.error}/>
-      {concealed?<p>Your review is kept privately. Return to the account that opened it and check the current repair.</p>:<>
+      {concealed?<p>{RECOVERY.keptHere} {RECOVERY.otherLogin('repair review')}</p>:<>
         {current.isFetching&&<p>Checking the current repair…</p>}
         {shown&&<section aria-label="Current saved repair" className="space-y-3">
           <p className="font-medium">{shown.note}</p><p className="text-sm">Current repair status: {shown.status}</p>

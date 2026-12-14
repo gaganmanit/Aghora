@@ -1,4 +1,4 @@
-import { can, ITEM_CATEGORIES, type ItemCategory } from '@aghora/shared';
+import { can, ITEM_CATEGORIES, type ItemCategory, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Boxes, Plus } from 'lucide-react';
@@ -173,7 +173,7 @@ const itemLabels: Record<keyof ItemValues, string> = {
 const sameItemValues = (a: ReviewedItem, b: ReviewedItem) => itemFields.every((key) => itemValues(a)[key] === itemValues(b)[key]);
 const validItemRevision = (item: ReviewedItem) => /^sha256-[a-f0-9]{64}$/.test(item.editRevision ?? '');
 const itemOperatorChanged = () =>
-  new ApiError(409, 'ITEM_OPERATOR_CHANGED', 'Return to the account that opened this item and check the saved item.');
+  new ApiError(409, 'ITEM_OPERATOR_CHANGED', RECOVERY.otherLogin('item'));
 
 /** Keeps an item's reviewed basis separate from local corrections and later reads. */
 export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; onClose: () => void; onSaved?: (i: Item) => void }) {
@@ -246,7 +246,7 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
     const ctx = await authorize();
     const fresh = await api<ReviewedItem>(`/api/items/${original!.id}`);
     if (!current(ctx) || serial !== readSerial.current) throw itemOperatorChanged();
-    if (fresh.id !== original!.id || !fresh.uom?.trim()) throw new ApiError(409, 'ITEM_CHANGED', 'Check the saved item again.');
+    if (fresh.id !== original!.id || !fresh.uom?.trim()) throw new ApiError(409, 'ITEM_CHANGED', CONFLICT_MESSAGES.ITEM_CHANGED);
     return { fresh, ctx };
   };
   const attempt = useRef<Context | null>(null);
@@ -270,7 +270,7 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
         // A previous API response may lack the token. Adopt one only for identical master content.
         if (validItemRevision(fresh)) {
           if (!sameItemValues(basis, fresh))
-            throw new ApiError(409, 'ITEM_CHANGED', 'This item changed. Check the saved item before saving your changes.');
+            throw new ApiError(409, 'ITEM_CHANGED', CONFLICT_MESSAGES.ITEM_CHANGED);
           basis = fresh;
         }
       }
@@ -436,7 +436,7 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
           ) : (
             (!validContext || privateDraft) && (
               <Callout title="Item editor paused" tone="warning">
-                <p>Return to the account that opened this item and check the saved item. Your entries are kept.</p>
+                <p>{RECOVERY.otherLogin('item')} {RECOVERY.keptHere}</p>
               </Callout>
             )
           )}

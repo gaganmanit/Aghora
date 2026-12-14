@@ -78,7 +78,7 @@ const reference = () => Array.from({ length: sessionStorage.length }, (_, i) => 
 
 it('keeps the original transfer through a lost create response and sends only the exact checked draft after deliberate action', async () => {
   createMode = 'after'; const { onDone } = await send();
-  await screen.findByText('Transfer result unconfirmed'); expect(creates).toHaveLength(1); expect(submits).toHaveLength(0);
+  await screen.findByText('Was the transfer saved?'); expect(creates).toHaveLength(1); expect(submits).toHaveLength(0);
   expect(screen.getByLabelText('Note')).toHaveProperty('value', 'Keep this fictional transfer intention');
   expect(screen.getByLabelText('Note').matches(':disabled')).toBe(true);
   expect(reference()).toEqual([expect.stringMatching(/^[\da-f-]{36}$/i)]);
@@ -89,13 +89,13 @@ it('keeps the original transfer through a lost create response and sends only th
   expect(creates).toHaveLength(1); expect(submits).toEqual([{ expectedUpdatedAt: stamp, expectedOperatorId: owner.id }]); expect(reference()).toEqual([]);
 });
 it('retries only the same nonce and original payload after an absent lookup without automatically submitting its replay', async () => {
-  createMode = 'before'; await send(); await screen.findByText('Transfer result unconfirmed'); await check();
+  createMode = 'before'; await send(); await screen.findByText('Was the transfer saved?'); await check();
   const retry = await screen.findByRole('button', { name: 'Retry same transfer' }); expect(creates).toHaveLength(1);
   await userEvent.click(retry); await screen.findByRole('button', { name: 'Review saved transfer' });
   expect(creates).toHaveLength(2); expect(creates[1]).toEqual(creates[0]); expect(submits).toHaveLength(0);
 });
 it.each(['before', 'after'] as const)('recovers a lost submit %s commit with no duplicate create or automatic resubmit', async timing => {
-  submitMode = timing; const { onDone } = await send(); await screen.findByText('Transfer result unconfirmed');
+  submitMode = timing; const { onDone } = await send(); await screen.findByText('Was the transfer saved?');
   expect(creates).toHaveLength(1); expect(submits).toHaveLength(1); await check();
   await screen.findByRole('button', { name: 'Review saved transfer' }); expect(submits).toHaveLength(1);
   if (timing === 'after') { expect(screen.queryByRole('button', { name: 'Send saved draft for approval' })).toBeNull(); await userEvent.click(screen.getByRole('button', { name: 'Review saved transfer' })); }
@@ -103,7 +103,7 @@ it.each(['before', 'after'] as const)('recovers a lost submit %s commit with no 
   await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1)); expect(creates).toHaveLength(1); expect(submits).toHaveLength(timing === 'after' ? 1 : 2);
 });
 it('does not overwrite or submit a changed saved draft during recovery', async () => {
-  createMode = 'after'; await send(); await screen.findByText('Transfer result unconfirmed');
+  createMode = 'after'; await send(); await screen.findByText('Was the transfer saved?');
   saved = { ...saved!, note: 'New saved route instructions', updatedAt: '2026-12-13T01:00:02.000Z' }; await check();
   await screen.findByRole('button', { name: 'Review saved transfer' }); expect(screen.queryByRole('button', { name: 'Send saved draft for approval' })).toBeNull();
   expect(screen.getByLabelText('Note')).toHaveProperty('value', 'Keep this fictional transfer intention'); expect(creates).toHaveLength(1); expect(submits).toHaveLength(0);
@@ -113,7 +113,7 @@ it('restores only its opaque reference on a cold reload and opens the current su
   saved = { ...record({ requestId: key, transferDate: todayIst(), note: 'Current saved transfer', vehicleNo: null, lines: [{ itemId, qty: '2' }] }), status: 'submitted' };
   const { onDone } = mount(); await check();
   const review = await screen.findByRole('button', { name: 'Review saved transfer' });
-  expect(screen.queryByText('Transfer result unconfirmed')).toBeNull();
+  expect(screen.queryByText('Was the transfer saved?')).toBeNull();
   expect(screen.queryByRole('combobox', { name: 'From site' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull();
   await userEvent.click(review);
@@ -196,7 +196,7 @@ it('refuses a lookup result for another nonce without clearing the unresolved re
   createMode = 'after'; const view = await send(); const key = reference()[0]!;
   saved = { ...saved!, requestId: crypto.randomUUID() };
   server.use(http.get('/api/stock-transfers/requests/:requestId', () => HttpResponse.json(saved)));
-  await check(); await screen.findByText('The saved transfer could not be confirmed. Keep its reference and check again.');
+  await check(); await screen.findByText(/unexpected answer about this transfer/);
   expect(screen.queryByRole('button', { name: 'Review saved transfer' })).toBeNull(); expect(submits).toHaveLength(0); expect(reference()).toEqual([key]); expect(view.onDone).not.toHaveBeenCalled();
 });
 
@@ -210,7 +210,7 @@ it('does not disclose or replay a pending transfer after reload under the same I
 });
 it('keeps the original operator and reference when a silent account switch is discovered before creating', async () => {
   const view = mount(); await fill(); actor = user('owner'); await userEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
-  await screen.findByText('The account or site access changed. Return with the original account and check this transfer.');
+  await screen.findByText(/site access or role changed while this transfer was open/);
   await waitFor(() => expect(screen.queryByLabelText('Note')).toBeNull()); expect(creates).toHaveLength(0); expect(submits).toHaveLength(0); expect(reference()).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'Check saved transfer' }).matches(':disabled')).toBe(true);
   const originalKey = reference()[0]; actor = owner; act(() => view.client.setQueryData(['me'], owner)); await check();

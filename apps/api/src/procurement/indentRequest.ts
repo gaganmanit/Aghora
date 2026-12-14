@@ -5,13 +5,13 @@ import { projectIdsOf, type AuthUser } from '../auth/guard.js';
 import type { Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
 import { indents } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 
 export const indentRequestMissing = () => new DomainError('INDENT_REQUEST_NOT_FOUND', 404, 'Indent request not found');
 
 export function assertIndentOperator(user: AuthUser, expectedOperatorId?: string) {
   if (expectedOperatorId && expectedOperatorId.toLowerCase() !== user.id.toLowerCase()) {
-    throw new DomainError('INDENT_OPERATOR_CHANGED', 409, 'The signed-in user changed. Return to the original account before continuing this indent.');
+    throw conflict('INDENT_OPERATOR_CHANGED');
   }
 }
 

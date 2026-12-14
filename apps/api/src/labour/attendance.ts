@@ -8,7 +8,7 @@ import { attendance } from '../db/schema/labour.js';
 import { users } from '../db/schema/identity.js';
 import { projectTasks } from '../db/schema/site.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 
@@ -93,13 +93,13 @@ export async function markAttendance(
   audit: AuditInfo = {},
 ): Promise<MarkResult> {
   if (input.expectedOperatorId !== undefined && input.expectedOperatorId.toLowerCase() !== user.id) {
-    throw new DomainError('SESSION_CHANGED', 409, 'Your session changed. Reload attendance before saving.');
+    throw conflict('SESSION_CHANGED');
   }
   // Role/assignment writers take this user FOR UPDATE. Hold SHARE before attendance locks,
   // so a request that waited cannot mark with an earlier role or project assignment.
   const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, user.id)).for('share');
   if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
-  if (current.role !== user.role) throw new DomainError('SESSION_CHANGED', 409, 'Your session changed. Reload attendance before saving.');
+  if (current.role !== user.role) throw conflict('SESSION_CHANGED');
   if (!can(current.role, 'attendance.mark')) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to mark attendance');
   const currentActor: AuthUser = { id: user.id, role: current.role, projectIds: current.role === 'supervisor' ? await projectIdsOf(tx, user.id) : [] };
   assertProjectAccess(currentActor, projectId);
@@ -129,7 +129,7 @@ export async function markAttendance(
     if (row.wageSheetId) throw attendanceLocked(name);
   }
 
-  const changed = () => new DomainError('ATTENDANCE_CHANGED', 409, 'Attendance changed while you were editing. Review the saved marks before retrying');
+  const changed = () => conflict('ATTENDANCE_CHANGED');
   const byParty = new Map(existing.map(row => [row.partyId, row]));
   for (const entry of input.entries) {
     if (entry.expected === undefined) continue;

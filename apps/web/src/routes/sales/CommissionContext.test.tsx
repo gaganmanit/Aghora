@@ -280,7 +280,7 @@ it('pins the opening operator so another authorized owner cannot continue that p
     client.setQueryData(['me'], user('owner'));
     within(dialog).getByRole('button', { name: 'Create payment' }).click();
   });
-  expect(await within(dialog).findByText('The signed-in user changed. Close this dialog and review the payable again.')).toBeTruthy();
+  expect(await within(dialog).findByText(/commission payment was opened by a different login/)).toBeTruthy();
   expect(within(dialog).getByRole('button', { name: 'Create payment' })).toHaveProperty('disabled', true);
   expect(within(dialog).getByLabelText('Pay from')).toHaveProperty('value', ACCOUNTS.cash.id);
   expect(writes).toEqual([]);

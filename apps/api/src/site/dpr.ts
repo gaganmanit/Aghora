@@ -43,7 +43,7 @@ import { attendance } from '../db/schema/labour.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { grnLines, grns, items, purchaseOrderLines, stockMovements } from '../db/schema/procurement.js';
 import { dailyReports, dprAlignments, dprHindrances, dprManpower, dprMaterials, dprWork } from '../db/schema/site.js';
-import { DomainError, isUniqueViolation } from '../errors.js';
+import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { actorAndAudit, qtyOut, type AuditInfo } from '../procurement/common.js';
 
 const DOC_TYPE = 'dpr';
@@ -261,7 +261,7 @@ async function writeChildren(tx: Tx, id: string, p: PreparedDpr) {
   for (const row of p.hindrances) {
     if (row.sourceId) {
       if (!byId.has(row.sourceId) || explicit.has(row.sourceId)) {
-        throw new DomainError('DPR_HINDRANCE_CHANGED', 409, 'A blocker reference changed. Check the saved report before editing it.');
+        throw conflict('DPR_HINDRANCE_CHANGED');
       }
       explicit.add(row.sourceId);
     } else unkeyed.set(key(row), (unkeyed.get(key(row)) ?? 0) + 1);
@@ -488,9 +488,9 @@ export async function updateDpr(tx: Tx, id: string, patch: DprPatch, user: AuthU
   if (locked.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the writer can edit a draft report');
   assertProjectAccess(user, locked.projectId);
   const { expectedUpdatedAt, ...changes } = patch;
-  if (!expectedUpdatedAt || Date.parse(expectedUpdatedAt) !== locked.updatedAt.getTime()) {
-    throw new DomainError('DPR_CHANGED', 409, 'This daily report changed since you opened it. Check the saved report before editing again.');
-  }
+  // The daily report form has always sent its saved version; a page without one predates it.
+  if (!expectedUpdatedAt) throw conflict('DPR_OUTDATED', 'DPR_CHANGED');
+  if (Date.parse(expectedUpdatedAt) !== locked.updatedAt.getTime()) throw conflict('DPR_CHANGED');
   const before = await getDpr(tx, id);
   const merged = dprCreateSchema.parse({ ...asInput(before), ...changes });
   const p = await prepareDpr(tx, merged, user);
@@ -744,7 +744,7 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
         assertCanRead(def, req.user, locked);
         // Other states and writers retain the workflow's existing authoritative refusal.
         if (locked.status === 'draft' && locked.createdBy === actor.id && Date.parse(expectedRevision) !== locked.updatedAt.getTime()) {
-          throw new DomainError('DPR_CHANGED', 409, 'This daily report changed before submission. Check the saved report before submitting again.');
+          throw conflict('DPR_CHANGED');
         }
       }
       await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });

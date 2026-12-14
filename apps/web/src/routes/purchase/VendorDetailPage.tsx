@@ -1,5 +1,5 @@
 import { measuredPosition } from '../../geolocation';
-import { can, formatINR } from '@aghora/shared';
+import { can, formatINR, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -67,7 +67,7 @@ export function VendorDetailPage({ id }: { id: string }) {
   const denied = denial?.id === id ? denial.error : null;
   const q = useQuery({ queryKey: vendorKey(id), queryFn: async () => {
     const saved = await api<VendorProfile>(`/api/vendors/${id}`);
-    if (saved.id !== id) throw new ApiError(409, 'VENDOR_IDENTITY', 'The requested vendor could not be confirmed.');
+    if (saved.id !== id) throw new ApiError(409, 'VENDOR_IDENTITY', RECOVERY.unexpectedReply('vendor'));
     return saved;
   }, enabled: !denied && me?.role !== 'supervisor', retry: false });
   const hard = q.error instanceof ApiError && [401, 403, 404].includes(q.error.status);

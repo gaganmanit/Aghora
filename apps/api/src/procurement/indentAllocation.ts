@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
 import { indentLines, indents, purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
 import { aggregateQtyToMilli, milliToQty } from '@aghora/shared';
-import { DomainError } from '../errors.js';
+import { conflict } from '../errors.js';
 
 /** Quantity still allocated to an indent. A short-close releases only what never arrived. */
 export const indentAllocationQuantity = sql<string>`case
@@ -33,8 +33,7 @@ export async function lockIndentParents(db: DbOrTx, lineIds: string[]): Promise<
   return new Set(locked.map(row => row.id));
 }
 
-export const changedIndentAllocation = () => new DomainError('INDENT_ALLOCATION_CHANGED', 409,
-  'Another order or delivery changed the quantity allocated to this indent. Refresh the indent, review the remaining quantity and save again.');
+export const changedIndentAllocation = () => conflict('INDENT_ALLOCATION_CHANGED');
 
 /** Call only within a transaction. Include old and proposed links before locking the order. */
 export async function lockPurchaseOrderAllocation(db: DbOrTx, id: string, newLineIds: string[] = []) {

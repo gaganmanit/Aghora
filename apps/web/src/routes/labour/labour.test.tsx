@@ -469,7 +469,7 @@ describe('Attendance', () => {
       release();
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Saving…' })).toBeNull());
       expect(puts).toEqual([]);
-      expect(screen.getByText('Your session changed. Reload attendance before saving.')).toBeTruthy();
+      expect(screen.getByText(/attendance sheet was opened by a different login/)).toBeTruthy();
       expect((screen.getByRole('button', { name: 'Save attendance (1)' }) as HTMLButtonElement).disabled).toBe(true);
     } finally {
       if (previous) Object.defineProperty(navigator, 'geolocation', previous);

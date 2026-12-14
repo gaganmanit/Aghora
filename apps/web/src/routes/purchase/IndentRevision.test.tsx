@@ -127,7 +127,7 @@ it.each(['submitted', 'wrong indent', 'wrong creator'])('never authorizes editin
   current = { ...newer, ...(kind === 'submitted' ? { status: 'submitted' as const } : kind === 'wrong indent' ? { id: newId() } : { createdBy: newId() }) };
   await userEvent.click(button('Save draft'));
   await userEvent.click(await screen.findByRole('button', { name: 'Review saved indent' }));
-  await screen.findByText(kind === 'submitted' ? /already submitted/ : /could not be verified/);
+  await screen.findByText(kind === 'submitted' ? /already submitted/ : /unexpected answer/);
   preserved();
   expect(screen.queryByRole('button', { name: /Use saved indent/ })).toBeNull();
   expect(button('Submit')).toHaveProperty('disabled', true);
@@ -137,7 +137,7 @@ it('rechecks the operator before writing a draft', async () => {
   await open();
   server.use(http.get('/api/me', () => HttpResponse.json(user('manager'))));
   await userEvent.click(button('Submit'));
-  await screen.findByText(/original account/);
+  await screen.findByText(/indent was opened by a different login/);
   preserved();
   expect(writes).toHaveLength(0);
   expect(submits).toHaveLength(0);
@@ -250,7 +250,7 @@ it.each(['saved', 'missing', 'other owner'])('checks an interrupted new request 
     await waitFor(() => expect(attempts).toHaveLength(2));
     expect(attempts[1]).toEqual(attempts[0]);
   } else if (outcome === 'other owner') {
-    await screen.findByText(/could not be verified/);
+    await screen.findByText(/unexpected answer/);
     expect(saved).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Retry as draft' })).toBeNull();
     expect(attempts).toHaveLength(1);

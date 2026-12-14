@@ -1,4 +1,4 @@
-import { can, dmsDocumentCreateSchema, DMS_CATEGORIES, DMS_CATEGORY_LABEL, DMS_FOLDER_SUGGESTIONS, DMS_PARTY_CATEGORY, ROLES, type DmsCategory, type Role } from '@aghora/shared';
+import { can, dmsDocumentCreateSchema, DMS_CATEGORIES, DMS_CATEGORY_LABEL, DMS_FOLDER_SUGGESTIONS, DMS_PARTY_CATEGORY, ROLES, type DmsCategory, type Role, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
 import { Building2, ExternalLink, FileImage, FileText, FileUp, HardHat, Handshake, MapPinned, Scale, Store, Users } from 'lucide-react';
@@ -189,23 +189,23 @@ function UploadEditor({ place, me, onClose, onSaved, onPending }: { place: Place
     setDescription(record.meta.description ?? ''); setRoles(record.meta.allowedRoles); setCheckedAccess(false); onPending?.();
   };
   const ensureActor = () => {
-    if (!mounted.current || currentActor.current !== actorId) throw new ApiError(409, 'DOCUMENT_OPERATOR_CHANGED', 'The account changed. Return to the original account to check this upload.');
+    if (!mounted.current || currentActor.current !== actorId) throw new ApiError(409, 'DOCUMENT_OPERATOR_CHANGED', RECOVERY.otherLogin('document upload'));
   };
   const checkAccess = async (meta: PendingDocumentUpload['meta']) => {
     ensureActor();
     const fresh = await fetchMe(); ensureActor();
-    if (fresh.id !== actorId || !can(fresh.role, 'dms.upload')) throw new ApiError(409, 'DOCUMENT_OPERATOR_CHANGED', 'The operator changed. Return to the original account to check this upload.');
+    if (fresh.id !== actorId || !can(fresh.role, 'dms.upload')) throw new ApiError(409, 'DOCUMENT_OPERATOR_CHANGED', RECOVERY.loginOrAccessChanged('document upload'));
     qc.setQueryData(['me'], fresh);
     if (fresh.role === 'supervisor' && (meta.category !== 'project' || !meta.projectId || !fresh.projectIds.includes(meta.projectId))) {
-      throw new ApiError(403, 'DOCUMENT_PROJECT_UNAVAILABLE', 'The original site is unavailable. The upload is kept privately.');
+      throw new ApiError(403, 'DOCUMENT_PROJECT_UNAVAILABLE', RECOVERY.siteUnavailable('document upload'));
     }
     if (meta.projectId) {
       const permitted = await api<Project[]>('/api/projects'); ensureActor(); qc.setQueryData(['projects'], permitted);
-      if (!permitted.some(p => p.id === meta.projectId)) throw new ApiError(403, 'DOCUMENT_PROJECT_UNAVAILABLE', 'The original site is unavailable. The upload is kept privately.');
+      if (!permitted.some(p => p.id === meta.projectId)) throw new ApiError(403, 'DOCUMENT_PROJECT_UNAVAILABLE', RECOVERY.siteUnavailable('document upload'));
     }
     if (meta.partyId) {
       const permitted = await api<Party[]>('/api/parties'); ensureActor(); qc.setQueryData(['parties', 'all', actorId], permitted);
-      if (!permitted.some(p => p.id === meta.partyId && p.type === DMS_PARTY_CATEGORY[meta.category])) throw new ApiError(403, 'DOCUMENT_PARTY_UNAVAILABLE', 'The original party is unavailable. Check access before retrying.');
+      if (!permitted.some(p => p.id === meta.partyId && p.type === DMS_PARTY_CATEGORY[meta.category])) throw new ApiError(403, 'DOCUMENT_PARTY_UNAVAILABLE', 'You no longer have access to the party for this document upload. Your entries are still here. Ask the office to check your access.');
     }
   };
   const confirm = async (identity: DocumentUploadIdentity, record: PendingDocumentUpload) => {
@@ -222,7 +222,7 @@ function UploadEditor({ place, me, onClose, onSaved, onPending }: { place: Place
       postStarted.current = false;
       const existing = readDocumentUpload(actorId);
       if (existing && existing.requestId !== attempt.requestId) {
-        restore(existing); throw new ApiError(409, 'DOCUMENT_UPLOAD_PENDING', 'Check the saved upload before starting another.');
+        restore(existing); throw new ApiError(409, 'DOCUMENT_UPLOAD_PENDING', RECOVERY.earlierFirst('document upload'));
       }
       const record: PendingDocumentUpload = attempt.record ?? { version: 1, actorId, requestId: attempt.requestId, meta: attempt.meta, file: await documentFileIdentity(attempt.file) };
       ensureActor(); storeDocumentUpload(record, attempt.file);
@@ -338,10 +338,10 @@ function UploadEditor({ place, me, onClose, onSaved, onPending }: { place: Place
         {pending && (
           <div ref={confirmation} className="scroll-mt-3 space-y-3">
             <div role="status">
-              <Callout tone="warning" title="Upload needs confirmation">
-                {notFound ? 'No visible document found. Retry only the original file and request.'
-                  : check.isError ? 'The check failed. Check again when the connection returns.'
-                  : 'Check whether the document was filed before sending it again.'}
+              <Callout tone="warning" title="Was the document saved?">
+                {notFound ? RECOVERY.notFound('document') + ' To send it again, tap Retry this upload.'
+                  : check.isError ? RECOVERY.notChecked('document')
+                  : RECOVERY.unsure('document')}
               </Callout>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -350,10 +350,10 @@ function UploadEditor({ place, me, onClose, onSaved, onPending }: { place: Place
             </div>
           </div>
         )}
-        {!sameActor && <Callout tone="warning" title="The account changed">Close this window and return to the original account to check its upload.</Callout>}
+        {!sameActor && <Callout tone="warning" title="You signed in as someone else">{RECOVERY.otherLogin('document upload')}</Callout>}
         {showErrorBanner && <ErrorBanner error={resultError} />}
-        {!!recovery.error && <Button variant="secondary" onClick={() => { try { const record = readDocumentUpload(actorId); if (record) restore(record); else setRecovery({ pending: null, error: null }); } catch (error) { setRecovery(previous => ({ ...previous, error })); } }}>Retry recovery</Button>}
-        {!reveal && sameActor && <p className="text-sm text-slate-600">The saved file and details stay private until the account and site are checked.</p>}
+        {!!recovery.error && <Button variant="secondary" onClick={() => { try { const record = readDocumentUpload(actorId); if (record) restore(record); else setRecovery({ pending: null, error: null }); } catch (error) { setRecovery(previous => ({ ...previous, error })); } }}>Try again</Button>}
+        {!reveal && sameActor && <p className="text-sm text-slate-600">{RECOVERY.checkingAccess('document upload')}</p>}
         {reveal && <>
         <label className="flex cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/60 px-4 py-4 hover:border-blue-400 hover:bg-blue-50/40">
           <FileUp className="size-7 shrink-0 text-slate-400" aria-hidden="true" />

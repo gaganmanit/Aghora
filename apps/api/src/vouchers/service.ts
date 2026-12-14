@@ -17,7 +17,7 @@ import { accounts } from '../db/schema/accounting.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { voucherLines, vouchers, type Voucher, type VoucherLineRow } from '../db/schema/vouchers.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import {
   attachmentsOf,
   hasAttachment,
@@ -210,7 +210,7 @@ export async function updateVoucher(
     throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} voucher cannot be edited`);
   }
   if (expected.operatorId !== undefined && expected.operatorId.toLowerCase() !== actor.id.toLowerCase()) {
-    throw new DomainError('VOUCHER_OPERATOR_CHANGED', 409, 'Return to the account that opened this voucher and check it before saving.');
+    throw conflict('VOUCHER_OPERATOR_CHANGED');
   }
   const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, actor.id)).for('share');
   if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
@@ -219,7 +219,7 @@ export async function updateVoucher(
     throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft voucher');
   }
   if (expected.revision !== undefined && Date.parse(expected.revision) !== locked.updatedAt.getTime()) {
-    throw new DomainError('VOUCHER_CHANGED', 409, 'This voucher changed. Review the saved amount, ledger lines and details before saving.');
+    throw conflict('VOUCHER_CHANGED');
   }
   actor = { id: actor.id, role: current.role };
   const before = await getVoucher(tx, id);

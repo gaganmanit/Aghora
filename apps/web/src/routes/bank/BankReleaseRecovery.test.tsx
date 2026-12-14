@@ -85,13 +85,13 @@ it('revalidates on focus and blocks a changed voucher before writing', async () 
   await focus(); await waitFor(() => expect(reads).toBeGreaterThan(before));
   expect(dialog.getByRole('button', { name: 'Release link' })).toHaveProperty('disabled', true);
   line = { ...line, voucherId: newId(), voucherStatus: 'draft' }; gate = undefined; release();
-  await dialog.findByText(/statement link changed/i);
+  await dialog.findByText(/changed the match for this bank statement line/i);
   expect(dialog.getByRole('button', { name: 'Release link' })).toHaveProperty('disabled', true); expect(writes).toEqual([]);
 });
 it('does not release under switched tokens while cached identity still shows the opening operator', async () => {
   const dialog = await openRelease(); actor = user('accountant'); setTokens({ accessToken: 'changed-token', refreshToken: 'changed-refresh' });
   await userEvent.click(dialog.getByRole('button', { name: 'Release link' }));
-  await dialog.findByText(/account changed/i); expect(writes).toEqual([]);
+  await dialog.findByText(/different login/i); expect(writes).toEqual([]);
 });
 it('conceals the source and prevents writes after a denied focus refresh, including later transient failure', async () => {
   const dialog = await openRelease(); failRead = 403; await focus();
@@ -134,7 +134,7 @@ it('does not set aside a different state after its dialog was opened', async () 
   await userEvent.type(dialog.getByLabelText(/Reason/), 'Fictional reversed bank entry');
   line = { ...line, status: 'matched', journalLineId: newId() };
   await userEvent.click(dialog.getByRole('button', { name: 'Set aside' }));
-  await dialog.findByText(/statement link changed/i); expect(writes).toEqual([]);
+  await dialog.findByText(/changed the match for this bank statement line/i); expect(writes).toEqual([]);
   expect(dialog.getByLabelText(/Reason/)).toHaveProperty('value', 'Fictional reversed bank entry');
 });
 

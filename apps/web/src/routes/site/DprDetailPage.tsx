@@ -1,4 +1,4 @@
-import { can, HINDRANCE_LABEL } from '@aghora/shared';
+import { can, HINDRANCE_LABEL, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Boxes, CircleAlert, CircleCheck, ClipboardList, HardHat, Pencil, Scale, Truck, Wrench } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
@@ -31,7 +31,7 @@ export function DprDetailPage({ id }: { id: string }) {
     enabled: !deniedError,
     queryFn: async () => {
       const report = await api<DprDetail>(`/api/dpr/${id}`);
-      if (report.id !== id) throw new ApiError(502, 'DPR_ID_MISMATCH', 'The requested report could not be confirmed.');
+      if (report.id !== id) throw new ApiError(502, 'DPR_ID_MISMATCH', RECOVERY.unexpectedReply('report'));
       return report;
     },
   });
@@ -46,7 +46,7 @@ export function DprDetailPage({ id }: { id: string }) {
   }, [id, hardDenial, qc]);
   if (deniedError) return <DocLoadError error={deniedError} backTo={DPR_PATH} backLabel="Daily reports" />;
   if (q.error && (!sameReport || hardDenial)) return <DocLoadError error={q.error} backTo={DPR_PATH} backLabel="Daily reports" />;
-  if (q.data && !sameReport) return <DocLoadError error={new ApiError(502, 'DPR_ID_MISMATCH', 'The requested report could not be confirmed.')} backTo={DPR_PATH} backLabel="Daily reports" />;
+  if (q.data && !sameReport) return <DocLoadError error={new ApiError(502, 'DPR_ID_MISMATCH', RECOVERY.unexpectedReply('report'))} backTo={DPR_PATH} backLabel="Daily reports" />;
   if (!sameReport || !me) return <DocPageSkeleton />;
   return (
     <div>

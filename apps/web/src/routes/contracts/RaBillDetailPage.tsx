@@ -1,4 +1,4 @@
-import { amountInWords, formatINR, RA_DEDUCTION_LABEL } from '@aghora/shared';
+import { amountInWords, formatINR, RA_DEDUCTION_LABEL, RECOVERY } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { BadgePercent, CalendarDays, FileSignature, FolderKanban, Handshake, Pencil, Printer, ReceiptText, Ruler, UserRound } from 'lucide-react';
@@ -64,7 +64,7 @@ export function RaBillDetailPage({ id }: { id: string }) {
   const me = useMe().data;
   const denied = q.error instanceof ApiError && [401, 403, 404].includes(q.error.status);
   if ((q.error && (!q.data || denied)) || (q.data && q.data.id !== id)) {
-    return <DocLoadError error={q.error ?? new Error('The requested bill could not be confirmed.')} backTo={RA_BILLS_PATH} backLabel="All RA bills" />;
+    return <DocLoadError error={q.error ?? new Error(RECOVERY.unexpectedReply('bill'))} backTo={RA_BILLS_PATH} backLabel="All RA bills" />;
   }
   if (!q.data || !me) return <DocPageSkeleton />;
   return (

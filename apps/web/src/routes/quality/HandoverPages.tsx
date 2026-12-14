@@ -1,4 +1,4 @@
-import { can, coverEndsOn, DEFAULT_HANDOVER_CHECKLIST, WARRANTY_CATEGORY_LABEL } from '@aghora/shared';
+import { can, coverEndsOn, DEFAULT_HANDOVER_CHECKLIST, WARRANTY_CATEGORY_LABEL, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, CalendarRange, FileBadge, FolderKanban, Handshake, Pencil, Plus, Printer, Save, ShieldCheck, Siren, Trash2, UserRound } from 'lucide-react';
@@ -494,7 +494,7 @@ export function HandoverCertificatePage({ id }: { id: string }) {
       const fresh = await api<HandoverDetail>(`/api/handovers/${id}`);
       if (!mounted.current || currentId.current !== id) return;
       if (fresh.id !== id) {
-        setPrintMessage('The certificate could not be confirmed. Refresh and try again.');
+        setPrintMessage(RECOVERY.notChecked('certificate'));
         return;
       }
       const current = displayed.current;

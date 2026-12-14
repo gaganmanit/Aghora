@@ -1,5 +1,5 @@
 import { measuredPosition } from '../../geolocation';
-import { ASSET_CONDITION_LABEL, assetDateMinimum, can, formatINR, WRITEOFF_REASON_LABEL, WRITEOFF_REASONS, type AssetCondition, type CustodianType, type WriteoffReason } from '@aghora/shared';
+import { ASSET_CONDITION_LABEL, assetDateMinimum, can, formatINR, WRITEOFF_REASON_LABEL, WRITEOFF_REASONS, type AssetCondition, type CustodianType, type WriteoffReason, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
@@ -74,17 +74,17 @@ function AssetView({ a, readError }: { a: AssetDetail; readError: unknown }) {
       const generation = qc.getQueryState(ME_KEY)?.dataUpdateCount;
       const assertCurrent = () => {
         if (getTokens()?.accessToken !== token || qc.getQueryState(ME_KEY)?.dataUpdateCount !== generation) {
-          throw new ApiError(409, 'ASSET_OPERATOR_CHANGED', 'The account check changed. Check asset access again.');
+          throw new ApiError(409, 'ASSET_OPERATOR_CHANGED', CONFLICT_MESSAGES.ASSET_OPERATOR_CHANGED);
         }
       };
       const current = await api<SessionUser>('/api/me');
       assertCurrent();
       if (!current.active || current.id !== openingActor.id || current.role !== openingActor.role) {
-        throw new ApiError(409, 'ASSET_OPERATOR_CHANGED', 'Return to the original authorised account and check asset access.');
+        throw new ApiError(409, 'ASSET_OPERATOR_CHANGED', CONFLICT_MESSAGES.ASSET_OPERATOR_CHANGED);
       }
       const asset = await api<AssetDetail>(`/api/assets/${a.id}`);
       assertCurrent();
-      if (asset.id !== a.id) throw new ApiError(403, 'FORBIDDEN', 'The current asset could not be confirmed.');
+      if (asset.id !== a.id) throw new ApiError(403, 'FORBIDDEN', RECOVERY.notChecked('asset'));
       return { current, asset, assertCurrent };
     },
     onSuccess: ({ current, asset, assertCurrent }) => {
@@ -437,7 +437,7 @@ function CheckInDialog({ a, onClose }: { a: AssetDetail; onClose: () => void }) 
 
   const expected = () => ({ foundQty: foundN, condition, note: note.trim() || null });
   const ensureAssignment = () => {
-    if (changed(latest.current)) throw new ApiError(409, 'ASSET_CHECK_IN_STALE', 'Asset site assignment changed.');
+    if (changed(latest.current)) throw new ApiError(409, 'ASSET_CHECK_IN_STALE', CONFLICT_MESSAGES.ASSET_CHECK_IN_STALE);
   };
   const save = useMutation({
     mutationFn: async (resume: boolean) => {
@@ -798,7 +798,7 @@ function WriteoffDialog({ a, onClose }: { a: AssetDetail; onClose: () => void })
   const n = Number(qty);
   const ok = !dateError && !stale && !savedId && !uncertain && /^\d{1,6}$/.test(qty) && n >= 1 && n <= opened.qty && !!note.trim();
   const ensureAssignment = () => {
-    if (changed(latest.current)) throw new ApiError(409, 'ASSET_WRITEOFF_STALE', 'Asset site assignment changed.');
+    if (changed(latest.current)) throw new ApiError(409, 'ASSET_WRITEOFF_STALE', CONFLICT_MESSAGES.ASSET_WRITEOFF_STALE);
   };
   const assignmentError = (error: unknown) => {
     if (error instanceof ApiError && ['ASSET_WRITEOFF_STALE', 'PROJECT_FORBIDDEN'].includes(error.code)) {

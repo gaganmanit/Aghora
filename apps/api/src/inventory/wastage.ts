@@ -42,7 +42,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { contractorRecoveries, wastageLogs } from '../db/schema/inventory.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from '../procurement/common.js';
 import { stockBalance } from '../procurement/stock.js';
 import { actionBody, actionParams, activeProject, idParams, reverseMovements, valueOut, withoutMoney, writeMovement } from './common.js';
@@ -56,7 +56,7 @@ const revisionHeader = z.string()
 const nextWastageRevision = () => sql`greatest(clock_timestamp(), ${wastageLogs.updatedAt} + interval '1 millisecond')`;
 const assertRevision = (current: Date, expected?: string) => {
   if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
-    throw new DomainError('WASTAGE_CHANGED', 409, 'This wastage log changed. Check the saved log before continuing.');
+    throw conflict('WASTAGE_CHANGED');
   }
 };
 const listQuery = z.object({

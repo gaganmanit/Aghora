@@ -1,4 +1,4 @@
-import { can, formatINR, voucherAmountPaise } from '@aghora/shared';
+import { can, formatINR, voucherAmountPaise, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { focusManager, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, getTokens, type SessionUser } from '../../api';
@@ -85,7 +85,7 @@ export function VoucherEdit({
       (stamp !== qc.getQueryState(ME_KEY)?.dataUpdateCount &&
         (cached?.id !== fresh.id || cached?.role !== fresh.role || cached?.active !== fresh.active))
     ) {
-      throw new ApiError(409, 'VOUCHER_OPERATOR_CHANGED', 'Return to the original authorised account and check this voucher.');
+      throw new ApiError(409, 'VOUCHER_OPERATOR_CHANGED', CONFLICT_MESSAGES.VOUCHER_OPERATOR_CHANGED);
     }
     return token;
   }
@@ -118,7 +118,7 @@ export function VoucherEdit({
         current?.role !== actor.current?.role ||
         !current?.active
       )
-        throw new ApiError(403, 'VOUCHER_OPERATOR_CHANGED', 'The saved voucher could not be confirmed.');
+        throw new ApiError(403, 'VOUCHER_OPERATOR_CHANGED', RECOVERY.notChecked('voucher'));
       qc.setQueryData(voucherKey(base.id), saved);
       setChecked(saved);
       setHidden(false);
@@ -178,7 +178,7 @@ export function VoucherEdit({
               current?.role !== actor.current?.role ||
               !current?.active
             )
-              throw new ApiError(403, 'VOUCHER_OPERATOR_CHANGED', 'The saved voucher could not be confirmed.');
+              throw new ApiError(403, 'VOUCHER_OPERATOR_CHANGED', RECOVERY.notChecked('voucher'));
             setChecked(saved);
             qc.setQueryData(voucherKey(voucher.id), saved);
           } catch (e) {
@@ -199,7 +199,7 @@ export function VoucherEdit({
     },
     failed,
     beforeSave: async () => {
-      if (blocked) throw new ApiError(409, 'VOUCHER_CHANGED', 'Check the saved voucher before saving.');
+      if (blocked) throw new ApiError(409, 'VOUCHER_CHANGED', CONFLICT_MESSAGES.VOUCHER_CHANGED);
       try {
         await checkIdentity();
         return { 'if-match': JSON.stringify(base.updatedAt), 'x-expected-operator-id': actor.current!.id };
@@ -220,7 +220,7 @@ export function VoucherEdit({
             </Button>
           }
         >
-          Your entries are kept privately.
+          {RECOVERY.keptHere}
           <ErrorBanner error={error} />
         </Callout>
       ) : (

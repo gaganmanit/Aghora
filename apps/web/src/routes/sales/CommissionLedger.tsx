@@ -1,4 +1,4 @@
-import { bpsPct, can, formatINR, type CommissionStatus } from '@aghora/shared';
+import { bpsPct, can, formatINR, type CommissionStatus, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { BadgeCheck, Banknote, Coins } from 'lucide-react';
@@ -232,7 +232,7 @@ function PayDialog({ c, latest, checked, queryKey, partnerId, checking, failed, 
   const alreadyPaid = !checking && !failed && sameOperator && shown.status === 'paid';
   const feedback = checking ? 'Checking the payable…'
     : failed ? 'The payable could not be checked. Check again before proceeding.'
-    : !sameOperator ? 'The signed-in user changed. Close this dialog and review the payable again.'
+    : !sameOperator ? RECOVERY.otherLogin('commission payment')
     : alreadyPaid ? 'This commission has already been paid.'
     : 'The commission changed or is no longer available. Close this dialog and review the ledger before creating a payment.';
   const pay = useMutation({
@@ -241,7 +241,7 @@ function PayDialog({ c, latest, checked, queryKey, partnerId, checking, failed, 
       const actor = qc.getQueryData<SessionUser>(['me']);
       if (!actor || !operatorId || actor.id !== operatorId || !can(actor.role, 'vouchers.create') || state?.status !== 'success' || state.fetchStatus !== 'idle'
         || state.isInvalidated || !samePayable(c, state.data?.find((row) => row.id === c.id), partnerId) || !samePayable(c, latest)) {
-        throw new ApiError(409, 'COMMISSION_CHANGED', 'Check the payable and review the current ledger before creating a payment.');
+        throw new ApiError(409, 'COMMISSION_CHANGED', CONFLICT_MESSAGES.COMMISSION_CHANGED);
       }
       return api<{ voucherId: string }>(`/api/commissions/${c.id}/pay`, { method: 'POST', body: {
         date, cashBankAccountId: account,

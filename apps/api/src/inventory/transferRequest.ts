@@ -5,10 +5,10 @@ import { projectIdsOf, type AuthUser } from '../auth/guard.js';
 import type { Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
 import { stockTransfers } from '../db/schema/inventory.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 export const transferRequestMissing = () => new DomainError('TRANSFER_REQUEST_NOT_FOUND', 404, 'Transfer request not found');
 export function assertTransferOperator(actor: AuthUser, expected?: string) {
-  if (expected && expected.toLowerCase() !== actor.id.toLowerCase()) throw new DomainError('TRANSFER_OPERATOR_CHANGED', 409, 'Return to the original account before continuing this transfer.');
+  if (expected && expected.toLowerCase() !== actor.id.toLowerCase()) throw conflict('TRANSFER_OPERATOR_CHANGED');
 }
 /** Immutable original instructions, independent of later draft edits or posting. */
 export function transferRequestFields(input: StockTransferCreate, actorId: string) {

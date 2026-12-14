@@ -6,8 +6,7 @@ import {
   TIER_LABEL,
   type LeadSource,
   type QuoteTier,
-  type SalePath,
-} from '@aghora/shared';
+  type SalePath, RECOVERY } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Building2, Home, Phone, UserRound } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -135,7 +134,7 @@ function LeadFields({
   };
   const save = useMutation({
     mutationFn: () => {
-      if (!operator || !sameAccount()) throw new ApiError(409, 'LEAD_OPERATOR_CHANGED', 'Return to the account that opened this form.');
+      if (!operator || !sameAccount()) throw new ApiError(409, 'LEAD_OPERATOR_CHANGED', RECOVERY.otherLogin('lead'));
       const headers = { 'x-expected-operator-id': operator };
       return lead
         ? api<LeadDetail>(`/api/leads/${lead.id}`, {

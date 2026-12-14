@@ -45,7 +45,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { measurementBooks, measurementLines, raBillDeductions, raBillLines, raBills, workOrderItems, workOrderMilestones, workOrders } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { contractorRecoveries } from '../db/schema/inventory.js';
-import { DomainError, isUniqueViolation } from '../errors.js';
+import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { advanceRecovered } from './work-orders.js';
@@ -63,7 +63,7 @@ const revisionHeader = z.string()
 const nextRaRevision = () => sql`greatest(clock_timestamp(), ${raBills.updatedAt} + interval '1 millisecond')`;
 const assertRevision = (current: Date, expected?: string) => {
   if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
-    throw new DomainError('RA_BILL_CHANGED', 409, 'This RA bill changed. Check the saved bill before continuing.');
+    throw conflict('RA_BILL_CHANGED');
   }
 };
 const listQuery = z.object({

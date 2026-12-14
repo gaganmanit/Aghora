@@ -1,4 +1,4 @@
-import { can } from '@aghora/shared';
+import { can, RECOVERY } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClock, FolderKanban, Pencil, ShoppingCart, StickyNote, UserRound } from 'lucide-react';
@@ -28,7 +28,7 @@ export function IndentDetailPage({ id }: { id: string }) {
     queryKey: indentKey(id), enabled: !denied, refetchOnWindowFocus: 'always',
     queryFn: async () => {
       const saved = await api<IndentDetail>(`/api/indents/${id}`);
-      if (saved.id !== id) throw new ApiError(502, 'INDENT_ID_MISMATCH', 'The requested indent could not be verified.');
+      if (saved.id !== id) throw new ApiError(502, 'INDENT_ID_MISMATCH', RECOVERY.unexpectedReply('indent'));
       return saved;
     },
   });

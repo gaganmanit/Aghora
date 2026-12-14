@@ -1,4 +1,4 @@
-import { can } from '@aghora/shared';
+import { can, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { focusManager, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, type SessionUser } from '../../api';
@@ -10,8 +10,8 @@ export const lineKey = (accountId: string, actorId: string | undefined) => [...B
 export const bankExpected = (pin: BankPin) => ({ operatorId: pin.operatorId, accountId: pin.accountId,
   status: pin.line.status, voucherId: pin.line.voucherId, journalLineId: pin.line.journalLineId });
 export const cancelledLink = (line: StatementLine) => line.status === 'voucher_pending' && !!line.voucherId && line.voucherStatus === 'cancelled' && !line.journalLineId;
-const changed = () => new ApiError(409, 'BANK_LINK_CHANGED', 'The statement link changed. Check the current voucher and match before continuing.');
-const contextChanged = () => new ApiError(409, 'BANK_OPERATOR_CHANGED', 'The signed-in account or permissions changed. Check the statement with the original account.');
+const changed = () => new ApiError(409, 'BANK_LINK_CHANGED', CONFLICT_MESSAGES.BANK_LINK_CHANGED);
+const contextChanged = () => new ApiError(409, 'BANK_OPERATOR_CHANGED', RECOVERY.loginOrAccessChanged('bank statement'));
 export const bankActorState = (actor: SessionUser | undefined) => JSON.stringify(actor ? { id: actor.id, role: actor.role, projectIds: actor.projectIds } : null);
 interface BankReadObserver { assertCurrent: () => void; onActor: (actor: SessionUser) => void; onAccounts: (accounts: BankAccount[]) => void }
 /** An older reply cannot overwrite a newer cached identity/permission decision. */
@@ -47,7 +47,7 @@ export async function readBankLines(accountId: string, operatorId: string | unde
   observer?.assertCurrent();
   const actor = await api<SessionUser>('/api/me');
   observer?.assertCurrent();
-  if (!operatorId || actor.id !== operatorId) throw new ApiError(409, 'BANK_OPERATOR_CHANGED', 'The signed-in account changed. Reopen the statement with the original account.');
+  if (!operatorId || actor.id !== operatorId) throw new ApiError(409, 'BANK_OPERATOR_CHANGED', CONFLICT_MESSAGES.BANK_OPERATOR_CHANGED);
   observer?.onActor(actor);
   if (!can(actor.role, writer ? 'bank.reconcile' : 'reports.view')) throw new ApiError(403, 'FORBIDDEN', 'Bank reconciliation is unavailable for this account.');
   const accounts = await api<BankAccount[]>('/api/bank/accounts'); observer?.assertCurrent();

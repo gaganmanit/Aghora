@@ -1,4 +1,4 @@
-import { qtyToMilli } from '@aghora/shared';
+import { qtyToMilli, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, CheckCheck, Minus, PackageCheck, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -261,7 +261,7 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
         api<PoDetail>(`/api/purchase-orders/${po.id}`),
       ]);
       if (lookup.status === 'rejected') throw lookup.reason;
-      if (!lookup.value || !('delivery' in lookup.value)) throw new Error('Delivery request could not be confirmed.');
+      if (!lookup.value || !('delivery' in lookup.value)) throw new Error(RECOVERY.unexpectedReply('delivery'));
       return { delivery: lookup.value.delivery, order: order.status === 'fulfilled' && order.value.id === po.id ? order.value : null };
     },
     onMutate: request => setCreation({ ...request, phase: 'checking' }),

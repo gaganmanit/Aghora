@@ -33,7 +33,7 @@ import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/g
 import type { DbOrTx, Tx } from '../db/client.js';
 import { projects } from '../db/schema/masters.js';
 import { indentLines, indents, items, purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, sumQty, type AuditInfo } from './common.js';
 import { orderedByIndentLine } from './indentAllocation.js';
 import { assertIndentOperator, currentIndentOperator, findIndentRequest, indentRequestFields, indentRequestMissing, visibleIndentProject } from './indentRequest.js';
@@ -56,9 +56,9 @@ const revisionHeader = z.string()
   .pipe(z.string().datetime());
 const nextIndentRevision = () => sql`greatest(clock_timestamp(), ${indents.updatedAt} + interval '1 millisecond')`;
 function assertRevision(current: Date, header: string | undefined) {
-  if (header === undefined || Date.parse(revisionHeader.parse(header)) !== current.getTime()) {
-    throw new DomainError('INDENT_CHANGED', 409, 'Review the saved indent before continuing. Keep a copy of your entries if you need to reload.');
-  }
+  // The indent form has always sent its saved version; a page without one predates it.
+  if (header === undefined) throw conflict('INDENT_OUTDATED', 'INDENT_CHANGED');
+  if (Date.parse(revisionHeader.parse(header)) !== current.getTime()) throw conflict('INDENT_CHANGED');
 }
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
 
@@ -308,7 +308,7 @@ export async function indentRoutes(app: FastifyInstance): Promise<void> {
         if (!visibleIndentProject(actor, saved.projectId)) throw indentRequestMissing();
         assertProjectAccess(actor, body.projectId);
         if (saved.requestFingerprint !== fields.requestFingerprint) {
-          throw new DomainError('INDENT_REQUEST_CHANGED', 409, 'This indent request was saved with different details. Review the saved indent before starting another request.');
+          throw conflict('INDENT_REQUEST_CHANGED');
         }
         return { ...await getIndent(tx, saved.id), requestId: requestId!, replayed: true };
       }

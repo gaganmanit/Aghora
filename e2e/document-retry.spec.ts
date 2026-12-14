@@ -60,7 +60,7 @@ for (const timing of ['before', 'after']) test('keeps one original document when
     await expect(check).toBeEnabled();
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(dialog.getByText('Upload needs confirmation', { exact: true })).toBeInViewport({ timeout: 2000 });
+  await expect(dialog.getByText('Was the document saved?', { exact: true })).toBeInViewport({ timeout: 2000 });
   await expect(check).toBeInViewport({ timeout: 1800 });
   await expect(dialog.getByText(/Something went wrong/)).toHaveCount(0);
   await expect(dialog.getByText('0 KB', { exact: true })).toHaveCount(0);

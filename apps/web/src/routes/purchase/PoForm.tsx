@@ -1,4 +1,4 @@
-import { amountInWords, formatINR, poAmounts, type DocTotals } from '@aghora/shared';
+import { amountInWords, formatINR, poAmounts, type DocTotals, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Plus, Trash2 } from 'lucide-react';
@@ -324,7 +324,7 @@ function Inner({
       const fresh = await api<PoDetail>(`/api/purchase-orders/${po!.id}`);
       if (fresh.id !== po!.id || typeof fresh.updatedAt !== 'string' || !Number.isFinite(Date.parse(fresh.updatedAt)) ||
           Date.parse(fresh.updatedAt) < latest || !Array.isArray(fresh.lines) || !fresh.lines.length) {
-        throw new Error('The saved order could not be confirmed.');
+        throw new Error(RECOVERY.notChecked('order'));
       }
       return { fresh, epoch };
     },

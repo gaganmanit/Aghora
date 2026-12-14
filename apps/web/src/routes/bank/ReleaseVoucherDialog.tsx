@@ -1,3 +1,4 @@
+import { RECOVERY } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
@@ -17,7 +18,7 @@ export function ReleaseVoucherDialog({ pin, onClose }: { pin: BankPin; onClose: 
         method: 'POST', body: { voucherId: pin.line.voucherId, expectedOperatorId: pin.operatorId },
       });
       if (saved.id !== pin.line.id || saved.accountId !== pin.accountId || saved.statementId !== pin.line.statementId || saved.status !== 'unmatched' || saved.voucherId || saved.journalLineId) {
-        throw new ApiError(502, 'BANK_RESPONSE_MISMATCH', 'The released statement line could not be confirmed. Check it before continuing.');
+        throw new ApiError(502, 'BANK_RESPONSE_MISMATCH', RECOVERY.unexpectedReply('statement line'));
       }
     },
     onSuccess: async () => { await qc.invalidateQueries({ queryKey: BANK_KEY }); toast.success('Cancelled voucher link released'); onClose(); },

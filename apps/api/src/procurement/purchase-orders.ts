@@ -40,7 +40,7 @@ import { purchaseBillLines, purchaseBills } from '../db/schema/bills.js';
 import { approvalActions } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { grns, indentLines, indents, items, purchaseOrderLines, purchaseOrders, vendorItems } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, forbidden, loadItems, qtyOut, type AuditInfo } from './common.js';
 import { changedIndentAllocation, lockIndentParents, lockPurchaseOrderAllocation, orderedByIndentLine } from './indentAllocation.js';
 
@@ -385,7 +385,7 @@ export async function updatePurchaseOrder(tx: Tx, id: string, patch: PoPatch, ac
   const { expectedUpdatedAt, ...changes } = patch;
   // Optional like the other draft editors: a tab from before the check keeps working.
   if (expectedUpdatedAt !== undefined && Date.parse(expectedUpdatedAt) !== locked.updatedAt.getTime()) {
-    throw new DomainError('PO_DRAFT_CHANGED', 409, 'Review the latest saved order before editing. Keep a copy of your changes if you need to reload this page.');
+    throw conflict('PO_DRAFT_CHANGED');
   }
   const before = await getPurchaseOrder(tx, id);
   const merged = poCreateSchema.parse({ ...asInput(before), ...changes });

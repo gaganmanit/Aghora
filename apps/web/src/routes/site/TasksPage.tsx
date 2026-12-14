@@ -1,4 +1,4 @@
-import { can, formatINR } from '@aghora/shared';
+import { can, formatINR, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { HardHat, ListChecks, Pencil, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -315,7 +315,7 @@ function TaskDrawer({
       const actorBefore = qc.getQueryData<SessionUser>(['me'])?.id;
       await qc.cancelQueries({ queryKey: ['projects'], exact: true });
       const [projects, actor] = await Promise.all([api<Project[]>('/api/projects'), api<SessionUser>('/api/me')]);
-      if (qc.getQueryData<SessionUser>(['me'])?.id !== actorBefore) throw new Error('The signed-in operator changed during this check. Check again.');
+      if (qc.getQueryData<SessionUser>(['me'])?.id !== actorBefore) throw new Error(RECOVERY.otherLogin('task'));
       return { projects, actor, allowed: eligible(projects, actor) };
     },
     onMutate: () => {
@@ -344,9 +344,9 @@ function TaskDrawer({
       const actorBefore = qc.getQueryData<SessionUser>(['me'])?.id;
       const rows = await api<ProjectTask[]>(`/api/projects/${projectId}/tasks`);
       const actor = await api<SessionUser>('/api/me');
-      if (qc.getQueryData<SessionUser>(['me'])?.id !== actorBefore) throw new ApiError(409, 'TASK_CONTEXT_CHANGED', 'Check the original site and operator before reviewing this task.');
+      if (qc.getQueryData<SessionUser>(['me'])?.id !== actorBefore) throw new ApiError(409, 'TASK_CONTEXT_CHANGED', RECOVERY.loginOrAccessChanged('task'));
       qc.setQueryData(['me'], actor);
-      if (epoch !== reviewEpoch.current || !eligible(qc.getQueryData<Project[]>(['projects']), actor) || !eligibleOriginal()) throw new ApiError(409, 'TASK_CONTEXT_CHANGED', 'Check the original site and operator before reviewing this task.');
+      if (epoch !== reviewEpoch.current || !eligible(qc.getQueryData<Project[]>(['projects']), actor) || !eligibleOriginal()) throw new ApiError(409, 'TASK_CONTEXT_CHANGED', RECOVERY.loginOrAccessChanged('task'));
       const saved = rows.find(row => row.id === task?.id && row.projectId === projectId);
       if (!saved) throw new Error('The saved task is unavailable.');
       qc.setQueryData(tasksKey(projectId), rows);
@@ -385,7 +385,7 @@ function TaskDrawer({
       const saved = task
         ? await api<ProjectTask>(`/api/projects/${projectId}/tasks/${task.id}`, { method: 'PATCH', body: { ...body, expected: basis } })
         : await api<ProjectTask>(`/api/projects/${projectId}/tasks`, { method: 'POST', body });
-      if (saved.projectId !== projectId || (task && saved.id !== task.id)) throw new Error('The saved task could not be confirmed. Your entries are kept.');
+      if (saved.projectId !== projectId || (task && saved.id !== task.id)) throw new Error(RECOVERY.notChecked('task'));
       return saved;
     },
     onError: (error) => {
@@ -462,7 +462,7 @@ function TaskDrawer({
                     : 'Original site needs review'
               }
             >
-              Your entries are kept for {opening.projectLabel}. Check the original site and operator before saving.
+              Your entries for {opening.projectLabel} are still here. Check that you are signed in as the same person and still have this site before you save.
             </Callout>
             <div className="flex flex-wrap gap-2">
               <Button

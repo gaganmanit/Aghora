@@ -378,7 +378,7 @@ it.each(['POST','GET'])('preserves the opening nonce and blocks writes after an 
  server.use(http.get('/api/jv/tranches/:id/payment-requests/:requestId',({request})=>{checks++;expect(new URL(request.url).searchParams.get('expectedOperatorId')).toBe(owner.id);return refusal();}),
  http.post('/api/jv/tranches/'+trancheId+'/pay',async({request})=>{sent.push(await request.json() as Record<string,unknown>);return method==='POST'?refusal():HttpResponse.error();}));
  renderApp('/jv/'+id);const dialog=await open();await fill(dialog);
- await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));await within(dialog).findByText('Payment account needs review');
+ await userEvent.click(within(dialog).getByRole('button',{name:'Create payment'}));await within(dialog).findByText('You signed in as someone else');
  const key=String(sent[0]!.requestId);expect(sessionStorage.getItem(`aghora.jv-payment.${owner.id}.${trancheId}`)).toBe(key);
  expect(within(dialog).queryByLabelText('Narration (optional)')).toBeNull();expect(within(dialog).queryByRole('button',{name:'Retry payment request'})).toBeNull();
  expect(sent).toHaveLength(1);expect(checks).toBe(method==='POST'?0:1);

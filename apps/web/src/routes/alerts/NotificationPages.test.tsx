@@ -188,7 +188,7 @@ it('does not send a stale operator’s read-all request and hides the previous o
   server.use(http.get('/api/notifications', () => respond([actor.id === initialActor.id ? rows[0]! : rows[90]!], false, null)));
   const client = mount(); await screen.findByText(rows[0]!.title); actor = user('owner');
   await userEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
-  await screen.findByText(/account changed/i); expect(readAllCalls).toBe(0);
+  await screen.findByText(/different login/i); expect(readAllCalls).toBe(0);
   await screen.findByText(rows[90]!.title); expect(screen.queryByText(rows[0]!.title)).toBeNull();
   expect(client.getQueryData<{ id: string }>(['me'])?.id).toBe(actor.id);
 });

@@ -1,0 +1,156 @@
+/**
+ * Plain-English messages for the "someone else changed this" and "we could not check what
+ * was saved" situations, in one place so the API and every screen use the same words.
+ *
+ * Each message says what happened and what to do next, in words a site supervisor uses.
+ * Keep engineering terms out (operator, revision, session, request, identity, retained,
+ * visible, context): `messages.test.ts` rejects them.
+ */
+
+export const RECOVERY = {
+  /** Another person (or another tab) saved this record after this screen opened it. */
+  changed: (thing: string) =>
+    `Someone else changed this ${thing} while you had it open. Your entries are still here. Look at the latest ${thing}, then save again.`,
+  /** The screen was opened by one login and the phone or computer is now signed in as another. */
+  otherLogin: (thing: string) =>
+    `This ${thing} was opened by a different login on this phone or computer. Sign in again as that person to finish it, or reload the page and start again.`,
+  /** The person's site access or role changed while the screen was open. */
+  accessChanged: (thing: string) =>
+    `Your site access or role changed while this ${thing} was open. Ask the office to check your access, then reload the page.`,
+  /** The same save was already received once, with different details. */
+  savedDifferently: (thing: string) =>
+    `This ${thing} was already saved once with different details. Open the saved ${thing} and check it before you enter it again.`,
+  /** The app could not reach the server to check what is saved. */
+  notChecked: (thing: string) =>
+    `We could not check the saved ${thing}. Your entries are still here. Check your internet connection and try again.`,
+  /** The server answered, but about a different record or state than this screen expected. */
+  unexpectedReply: (thing: string) =>
+    `The app got an unexpected answer about this ${thing}. Your entries are still here. Open the saved ${thing} and check it before you try again.`,
+  /** The connection dropped during a save, so the app does not know whether it was saved. */
+  unsure: (thing: string) =>
+    `The connection dropped while saving this ${thing}, so we do not know if it was saved. Check the saved ${thing} first. Nothing is sent again unless you tap Retry.`,
+  /** A save whose answer was lost: nothing saved could be found. */
+  notFound: (thing: string) =>
+    `We could not find a saved ${thing}. It may not have been saved, or it may still be on its way. Look in the list before you enter it again.`,
+  /** Either the login or the person's site access or role changed while the screen was open. */
+  loginOrAccessChanged: (thing: string) =>
+    `Your login, site access or role changed while this ${thing} was open. Sign in again as the person who opened it, or ask the office to check your access. Then reload the page.`,
+  /** Details are hidden until the login and site access are checked again. */
+  checkingAccess: (thing: string) =>
+    `We need to check your login and site access before showing this ${thing}. Your entries are still here.`,
+  /** The site (or party) this record belongs to is no longer open to this person. */
+  siteUnavailable: (thing: string) =>
+    `You no longer have access to the site for this ${thing}. Your entries are still here. Ask the office to check your sites.`,
+  /** An earlier save of the same kind has not been checked yet. */
+  earlierFirst: (thing: string) =>
+    `An earlier ${thing} has not finished saving. Check it before you start another.`,
+  /** Unsent entries are kept on this screen only. */
+  keptHere: 'Your entries are still here. Nobody else can see them.',
+  /** The page was loaded before an app update and cannot send what the server now needs. */
+  outdatedPage: (thing: string) =>
+    `This page is from an older version of the app. Reload the page, then make your change to this ${thing} again.`,
+} as const;
+
+/**
+ * The message for every "changed while you were editing" error the API returns, by code.
+ * The API sends these; screens may show `CONFLICT_MESSAGES[code]` directly.
+ */
+export const CONFLICT_MESSAGES = {
+  AGREEMENT_OPERATOR_CHANGED: RECOVERY.otherLogin('agreement'),
+  AGREEMENT_STALE:
+    'The quotation behind this agreement was changed. Reload the agreement, check the new prices and wording, then save again.',
+  ASSET_CHANGED: RECOVERY.changed('asset') + ' Check its site, holder and condition first.',
+  ASSET_CHECK_IN_STALE:
+    'This asset was moved to another site after you started the check-in. Open the asset and start a new check-in at the site where it is now.',
+  ASSET_OPERATOR_CHANGED: RECOVERY.otherLogin('asset'),
+  ASSET_WRITEOFF_STALE:
+    'This asset was moved to another site after the loss was reported. Open the asset and report the loss again at the site where it is now. You can attach the same photos again.',
+  ATTENDANCE_CHANGED: RECOVERY.changed('attendance') + ' Check both sets of marks before you save.',
+  ATTENDANCE_OPERATOR_CHANGED: RECOVERY.otherLogin('attendance day'),
+  ATTENDANCE_ACCESS_CHANGED: RECOVERY.accessChanged('attendance day'),
+  BANK_LINK_CHANGED:
+    'Someone else changed the match for this bank statement line. Look at the latest match and voucher, then try again.',
+  BANK_OPERATOR_CHANGED: RECOVERY.otherLogin('bank statement'),
+  BOOKING_MONEY_OPERATOR_CHANGED: RECOVERY.otherLogin('booking payment'),
+  BOOKING_MONEY_REQUEST_CHANGED: RECOVERY.savedDifferently('booking payment'),
+  BOOK_LINE_CHANGED: 'This book entry was changed by someone else. Reload and pick the entry again.',
+  COMMISSION_CHANGED:
+    'The booking or the commission due changed while this was open. Reload the commission ledger and check the amount before you pay.',
+  DOCUMENT_CHANGED: RECOVERY.changed('document'),
+  DOCUMENT_OPERATOR_CHANGED: RECOVERY.otherLogin('document upload'),
+  DOCUMENT_REQUEST_CHANGED: RECOVERY.savedDifferently('document upload'),
+  DPR_CHANGED: RECOVERY.changed('daily report'),
+  DPR_OUTDATED: RECOVERY.outdatedPage('daily report'),
+  DPR_HINDRANCE_CHANGED:
+    'A blocker on this daily report was changed or resolved by someone else. Look at the latest report, then save again.',
+  FOLLOW_UP_CHANGED: 'This follow-up was moved to another lead. Open the lead again before you try again.',
+  GRN_CHANGED: RECOVERY.changed('delivery') + ' Check the quantities and date first.',
+  GRN_DATE_CHANGED: 'Someone else changed the date of this delivery. Look at the latest delivery, then try again.',
+  GRN_REQUEST_CHANGED: RECOVERY.savedDifferently('delivery'),
+  HANDOVER_CHANGED: RECOVERY.changed('handover'),
+  INDENT_ALLOCATION_CHANGED:
+    'Another order or delivery used part of this indent while you were working. Reload the indent, check how much is still needed, then save again.',
+  INDENT_CHANGED: RECOVERY.changed('indent'),
+  INDENT_OUTDATED: RECOVERY.outdatedPage('indent'),
+  INDENT_OPERATOR_CHANGED: RECOVERY.otherLogin('indent'),
+  INDENT_REQUEST_CHANGED: RECOVERY.savedDifferently('indent'),
+  ITEM_CHANGED: RECOVERY.changed('item'),
+  ITEM_OPERATOR_CHANGED: RECOVERY.otherLogin('item'),
+  JV_APPROVAL_CHANGED: RECOVERY.changed('approval') + ' Check its papers first.',
+  JV_OPERATOR_CHANGED: RECOVERY.otherLogin('approval'),
+  JV_PAYMENT_OPERATOR_CHANGED: RECOVERY.otherLogin('payment'),
+  JV_PAYMENT_REQUEST_CHANGED: RECOVERY.savedDifferently('payment'),
+  LEAD_CHANGED: RECOVERY.changed('lead'),
+  LEAD_OPERATOR_CHANGED: RECOVERY.otherLogin('lead'),
+  NOTIFICATION_OPERATOR_CHANGED: RECOVERY.otherLogin('list of notifications'),
+  PO_DRAFT_CHANGED: RECOVERY.changed('purchase order'),
+  QUOTE_DRAFT_CHANGED: RECOVERY.changed('quotation'),
+  QUOTE_PRICING_CHANGED:
+    'Rates, specifications or GST changed after this quotation was drafted. Open the draft, check the new prices, then send it for approval.',
+  RA_BILL_CHANGED: RECOVERY.changed('RA bill'),
+  RECON_STALE: 'This bill or its GST check was changed by someone else. Reload the reconciliation, then decide again.',
+  RECTIFICATION_CHANGED: RECOVERY.changed('repair'),
+  RECTIFICATION_EVIDENCE_CHANGED: 'Someone else changed the photos of this repair. Look at the latest photos, then try again.',
+  RECTIFICATION_OPERATOR_CHANGED: RECOVERY.otherLogin('repair'),
+  RECTIFICATION_SUBJECT_CHANGED:
+    'The defect behind this repair was changed by someone else. Look at the latest defect and who it is assigned to, then try again.',
+  SESSION_CHANGED: RECOVERY.otherLogin('attendance sheet'),
+  SNAG_CHANGED: RECOVERY.changed('snag'),
+  STOCK_ISSUE_CHANGED: RECOVERY.savedDifferently('stock issue'),
+  STOCK_ISSUE_OPERATOR_CHANGED: RECOVERY.otherLogin('stock issue'),
+  TASK_CHANGED: RECOVERY.changed('task'),
+  TASK_OPERATOR_CHANGED: RECOVERY.otherLogin('task'),
+  TRANSFER_CHANGED: RECOVERY.changed('transfer') + ' Check it before you send it for approval.',
+  TRANSFER_OPERATOR_CHANGED: RECOVERY.otherLogin('transfer'),
+  TRANSFER_REQUEST_CHANGED: RECOVERY.savedDifferently('transfer'),
+  UPLOAD_OPERATOR_CHANGED: RECOVERY.otherLogin('file upload'),
+  UPLOAD_REQUEST_CHANGED: RECOVERY.savedDifferently('file upload'),
+  VENDOR_RATE_CHANGED: RECOVERY.changed('supplier rate'),
+  VENDOR_RATE_OPERATOR_CHANGED: RECOVERY.otherLogin('supplier rate'),
+  VENDOR_VERIFICATION_STALE:
+    "The supplier's details or verification were changed by someone else. Reload the supplier, check the details, then start a new visit.",
+  VOUCHER_CHANGED: RECOVERY.changed('voucher') + ' Check the amount and accounts first.',
+  VOUCHER_OPERATOR_CHANGED: RECOVERY.otherLogin('voucher'),
+  WASTAGE_CHANGED: RECOVERY.changed('wastage log'),
+  WO_CHANGED: RECOVERY.changed('work order') + ' Check the scope, rates and terms first.',
+  WO_OPERATOR_CHANGED: RECOVERY.otherLogin('work order'),
+} as const;
+
+export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
+
+/** Engineering words that must not reach a recovery message. */
+export const RECOVERY_JARGON = [
+  /\boperator\b/i,
+  /\brevision\b/i,
+  /\bsession\b/i,
+  /\brequest\b/i,
+  /\bidentity\b/i,
+  /\bretained\b/i,
+  /\bvisible\b/i,
+  /\bcontext\b/i,
+  /\bsigned-in\b/i,
+  /original account/i,
+  /account that (opened|selected|started)/i,
+  /could not be confirmed/i,
+  /kept privately/i,
+] as const;

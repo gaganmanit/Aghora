@@ -1,4 +1,4 @@
-import { formatINR, normalizeBillNo, TDS_SECTIONS, type TdsSection } from '@aghora/shared';
+import { formatINR, normalizeBillNo, TDS_SECTIONS, type TdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
@@ -255,7 +255,7 @@ function BillFormInner({
       queryFn: () => api<PoBillable>(`/api/purchase-orders/${poId}/billable${bill ? `?excludeBillId=${bill.id}` : ''}`),
     });
     if (getValues('purchaseOrderId') !== poId) return;
-    if (b.purchaseOrderId !== poId) throw new Error('The selected order could not be confirmed');
+    if (b.purchaseOrderId !== poId) throw new Error(RECOVERY.unexpectedReply('purchase order'));
     const previousProject = getValues('projectId');
     const retained = manualLines().map(line => ({ ...line, projectId: line.projectId || previousProject }));
     const open = b.lines.filter((l) => Number(l.billableQty) > 0);

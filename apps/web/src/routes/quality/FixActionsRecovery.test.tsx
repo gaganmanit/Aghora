@@ -71,7 +71,7 @@ it('offers existing creator drafts only through retained repair recovery, with n
  repair={...repair,status:'draft',createdBy:owner.id,byName:owner.name};mount();expect(screen.queryByLabelText('Add a photo or PDF')).toBeNull();expect(screen.queryByRole('button',{name:'Mark fixed'})).toBeNull();await userEvent.click(screen.getByRole('button',{name:'Continue repair'}));expect(screen.getByRole('dialog',{name:'Existing repair recovery'}).textContent).toBe(fixId);expect(writes).toEqual([]);
 });
 it('refuses a repair response from another site',async()=>{
- repair={...repair,projectId:newId()};mount();await userEvent.click(await screen.findByRole('button',{name:'Accept fix'}));await dialog().findByText(/could not be confirmed/);expect(dialog().getByRole('button',{name:'Accept'}).matches(':disabled')).toBe(true);expect(writes).toEqual([]);
+ repair={...repair,projectId:newId()};mount();await userEvent.click(await screen.findByRole('button',{name:'Accept fix'}));await dialog().findByText(/unexpected answer|could not check/);expect(dialog().getByRole('button',{name:'Accept'}).matches(':disabled')).toBe(true);expect(writes).toEqual([]);
 });
 it('blocks synchronous duplicate acceptance while the guarded request is in flight',async()=>{
  let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});server.use(http.post('/api/rectifications/'+fixId+'/approve',async({request})=>{writes.push({action:'approve',body:await request.json(),revision:request.headers.get('if-match')});await held;repair={...repair,status:'posted',updatedAt:r2};return HttpResponse.json(subject());}));

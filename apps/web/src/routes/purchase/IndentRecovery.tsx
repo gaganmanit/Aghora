@@ -1,4 +1,4 @@
-import { indentCreateSchema, type IndentCreate } from '@aghora/shared';
+import { indentCreateSchema, type IndentCreate, RECOVERY } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
@@ -26,7 +26,7 @@ function read(actor: string) {
   } catch { throw unavailable(); }
 }
 function remember(actor: string, body: IndentCreate) {
-  if (read(actor)) throw new ApiError(409, 'INDENT_PENDING', 'Check the earlier request first.');
+  if (read(actor)) throw new ApiError(409, 'INDENT_PENDING', RECOVERY.earlierFirst('indent'));
   const intent = request.parse({ expectedOperatorId: actor, requestId: crypto.randomUUID(), body });
   try {
     const raw = JSON.stringify(intent);
@@ -44,7 +44,7 @@ function clear(intent: Intent) {
 function confirm(intent: Intent, saved: Result) {
   if (saved?.requestId !== intent.requestId || saved.createdBy !== intent.expectedOperatorId ||
       !z.string().uuid().safeParse(saved.id).success || !Number.isFinite(Date.parse(saved.updatedAt))) {
-    throw new ApiError(502, 'INDENT_UNCONFIRMED', 'The saved indent could not be verified. Check this request again.');
+    throw new ApiError(502, 'INDENT_UNCONFIRMED', RECOVERY.unexpectedReply('indent'));
   }
   clear(intent);
   return saved;

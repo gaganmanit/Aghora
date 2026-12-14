@@ -1,4 +1,4 @@
-import { can } from '@aghora/shared';
+import { can, RECOVERY } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, MapPin, MapPinOff } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -66,11 +66,11 @@ export function useGroupPhotoWork({ projectId, date, canMark }: GroupPhotoProps)
     if (q.error && batch.current) { batch.current.phase = 'check'; batch.current.skipSaved = false; redraw(); }
   }, [q.error,projectId,date,me.data?.id,qc]);
   const ensure = async (candidate: Batch, epoch: number) => {
-    if (!alive.current || batch.current !== candidate || version.current !== epoch || !sameContext(candidate)) throw new Error('Return to the original site, date and authorised operator, then check the group photos.');
+    if (!alive.current || batch.current !== candidate || version.current !== epoch || !sameContext(candidate)) throw new Error('Go back to the same site and day, signed in as the person who took these photos. Then check the group photos again.');
     const previous = qc.getQueryData<SessionUser>(ME_KEY);
     const fresh = await api<SessionUser>('/api/me');
     if (qc.getQueryData(ME_KEY) === previous) qc.setQueryData(ME_KEY, fresh);
-    if (!alive.current || batch.current !== candidate || version.current !== epoch || !sameContext(candidate) || !eligible(fresh, candidate)) throw new Error('The operator or site access changed. Return to the original context and check the group photos.');
+    if (!alive.current || batch.current !== candidate || version.current !== epoch || !sameContext(candidate) || !eligible(fresh, candidate)) throw new Error(RECOVERY.loginOrAccessChanged('group photo'));
   };
   const readDay = async (candidate: Batch, epoch: number) => {
     await ensure(candidate, epoch);
@@ -79,7 +79,7 @@ export function useGroupPhotoWork({ projectId, date, canMark }: GroupPhotoProps)
     catch(error) { concealSaved(error,candidate.projectId,candidate.date,candidate.operatorId); throw error; }
     await ensure(candidate, epoch);
     if (result.day && (result.day.projectId !== candidate.projectId || result.day.date !== candidate.date || (candidate.dayId && result.day.id !== candidate.dayId))) throw new Error('The saved attendance day has changed. Keep these photos for review.');
-    if (!result.day && candidate.dayId) throw new Error('The saved attendance day could not be confirmed. Keep these photos and check again.');
+    if (!result.day && candidate.dayId) throw new Error(RECOVERY.notChecked('attendance day'));
     qc.removeQueries({queryKey:accessKey(candidate.projectId,candidate.date,candidate.operatorId),exact:true});
     qc.setQueryData(dayKey(candidate.projectId, candidate.date,candidate.operatorId), result);
     return result.day;
@@ -111,14 +111,14 @@ export function useGroupPhotoWork({ projectId, date, canMark }: GroupPhotoProps)
         const attachment = await uploadAttachment('attendance_day', candidate.dayId!, f, key(f), candidate.operatorId);
         // A late result must not publish saved evidence into a changed operator's view.
         await ensure(candidate, epoch);
-        if (attachment.uploadedBy !== candidate.operatorId) throw new Error('The saved photo operator could not be confirmed.');
+        if (attachment.uploadedBy !== candidate.operatorId) throw new Error(RECOVERY.unexpectedReply('group photo'));
         candidate.next++; candidate.attempted = undefined; candidate.rejected = false;
       }
       batch.current = null;
     } catch (error) {
       candidate.phase = 'check'; candidate.skipSaved = false;
       candidate.rejected = error instanceof ApiError && [413, 415, 422].includes(error.status) && candidate.attempted !== undefined;
-      candidate.message = error instanceof Error ? error.message : 'The group photos could not be confirmed.';
+      candidate.message = error instanceof Error ? error.message : RECOVERY.notChecked('group photos');
     } finally {
       busy.current = false; if (alive.current) { setWorking(false); redraw(); }
       void qc.invalidateQueries({queryKey: dayKey(candidate.projectId, candidate.date,candidate.operatorId)});
@@ -170,12 +170,12 @@ export function useGroupPhotoWork({ projectId, date, canMark }: GroupPhotoProps)
     actions={day?.outsideGeofence ? <span className="inline-flex items-center gap-1 text-label text-amber-900"><MapPinOff className="size-3" aria-hidden="true"/> Taken outside the site{day.distanceM != null ? ` (${day.distanceM} m)` : ''}</span> : day?.lat != null ? <span className="inline-flex items-center gap-1 text-label text-slate-500"><MapPin className="size-3.5" aria-hidden="true"/> At the site</span> : undefined}
     bodyClassName="space-y-3 p-4 md:p-5">
     <ErrorBanner error={q.error}/>
-    {accountCleared.current && <p role="status" className="text-sm text-slate-600">Unsent group photos were cleared when the signed-in account changed. Saved photos remain on their original day.</p>}
+    {accountCleared.current && <p role="status" className="text-sm text-slate-600">Unsent group photos were removed because someone else signed in. Photos that were already saved are still on their day.</p>}
     {(q.isError || accessDenied) && <Button variant="secondary" disabled={q.isFetching || working} onClick={()=>void q.refetch()}>Retry group photo access</Button>}
     {!!photos.length && <AttachmentList files={photos}/>}
     {b && <section aria-label="Group photo recovery" aria-live="polite" className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm break-words">
       <p className="font-medium">{working ? 'Checking or uploading group photos…' : 'Group photos need checking'}</p>
-      <p>{b.message ?? (!allowed ? 'Return to the original site, date and authorised operator, then check the group photos.' : 'Your selected photos are kept while this page stays open.')}</p>
+      <p>{b.message ?? (!allowed ? 'Go back to the same site and day, signed in as the person who took these photos. Then check the group photos again.' : 'Your selected photos are kept while this page stays open.')}</p>
       <ul className="space-y-1">{b.files.slice(b.next).map((file,index)=><li key={index} className="break-all">{file.name}</li>)}</ul>
       <p className="text-label">Keep this page open until the photos are confirmed. Reloading or leaving loses unsent photos.</p>
       <Button variant="secondary" disabled={working || !allowed} onClick={()=>void check()}>Check group photos</Button>

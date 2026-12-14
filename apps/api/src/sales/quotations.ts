@@ -40,7 +40,7 @@ import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { bookings, leads, quotationExtras, quotationFloors, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { settings } from '../db/schema/masters.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
@@ -125,7 +125,7 @@ async function prepare(db: Tx, leadId: string, input: Input): Promise<Prepared> 
 /** Check what the operator reviewed against the authoritative, locked master data. */
 function assertReviewedPricing(p: Prepared, reviewed: ReturnType<typeof quotationPricing>): void {
   if (!sameQuotationPricing(quotationPricing(p.header.gstBps, p.tiers), reviewed)) {
-    throw new DomainError('QUOTE_PRICING_CHANGED', 409, 'Rates, specifications or GST changed. Edit the draft to review current prices before sending it for approval.');
+    throw conflict('QUOTE_PRICING_CHANGED');
   }
 }
 
@@ -281,7 +281,7 @@ export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch,
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} quotation cannot be edited`);
   if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft quotation');
   if (patch.expectedUpdatedAt && new Date(patch.expectedUpdatedAt).getTime() !== locked.updatedAt.getTime()) {
-    throw new DomainError('QUOTE_DRAFT_CHANGED', 409, 'This draft was changed in another tab. Review the saved draft before applying your changes.');
+    throw conflict('QUOTE_DRAFT_CHANGED');
   }
   const before = await getQuotation(tx, id);
   const { expectedUpdatedAt: _expected, ...values } = patch;

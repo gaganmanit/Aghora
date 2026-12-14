@@ -42,7 +42,7 @@ import { nextRevision, revisionChanged } from '../db/revision.js';
 import { stockTransferLines, stockTransfers } from '../db/schema/inventory.js';
 import { projects } from '../db/schema/masters.js';
 import { items } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from '../procurement/common.js';
 import { stockBalance } from '../procurement/stock.js';
 import { activeProject, idParams, reverseMovements, valueOut, withoutMoney, writeMovement } from './common.js';
@@ -161,7 +161,7 @@ export async function createTransfer(tx: Tx, input: StockTransferCreate, user: A
   if (previous) {
     if (!touches(current, previous)) throw transferRequestMissing();
     assertProjectAccess(current, input.fromProjectId.toLowerCase());
-    if (previous.requestFingerprint !== fields.requestFingerprint) throw new DomainError('TRANSFER_REQUEST_CHANGED', 409, 'These instructions differ from the original transfer request. Review the saved transfer.');
+    if (previous.requestFingerprint !== fields.requestFingerprint) throw conflict('TRANSFER_REQUEST_CHANGED');
     return { ...await getTransfer(tx, previous.id), requestId: previous.requestId!, replayed: true as const };
   }
   await checkTransfer(tx, input, current);
@@ -386,7 +386,7 @@ export async function stockTransferRoutes(app: FastifyInstance): Promise<void> {
       // Keep generic state/maker permission errors; refuse an authorized stale
       // draft before any stock checks, numbering or workflow side effects.
       const maySubmit = action === 'submit' && locked.createdBy === current.id && checkDocTransition(DOC_TYPE, current.role, action, { status: locked.status, isCreator: true, creatorRole: current.role, ownerSelfApprove: false }).ok;
-      if (maySubmit && revisionChanged(expected.expectedUpdatedAt, locked.updatedAt)) throw new DomainError('TRANSFER_CHANGED', 409, 'The saved transfer changed. Review it before sending for approval.');
+      if (maySubmit && revisionChanged(expected.expectedUpdatedAt, locked.updatedAt)) throw conflict('TRANSFER_CHANGED');
       await transition(tx, DOC_TYPE, id, action, actor, expected.comment, { audit });
       return view(tx, id, current);
     });

@@ -463,7 +463,7 @@ it('refuses an exact-ID check that returns another order while retaining local n
   await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   saved = { ...saved, id: newId(), updatedAt: r2 };
   await check();
-  await screen.findByText('The saved work order could not be confirmed. Your entries are kept.');
+  await screen.findByText(/could not check the saved work order/);
   expect(screen.getByLabelText('Title')).toHaveProperty('value', 'My retained title');
   expect(screen.queryByRole('button', { name: 'Continue with reviewed changes' })).toBeNull();
   expect(posts).toHaveLength(1);

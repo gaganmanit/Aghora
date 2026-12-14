@@ -183,7 +183,7 @@ it.each(['assignment', 'role'])('rechecks fresh same-ID %s after a delayed saved
  await userEvent.click(d.getByRole('button',{name:'Save'}));await d.findByText('Task changed while editing');
  hold=true;const before=reads;await userEvent.click(d.getByRole('button',{name:'Check saved task'}));await waitFor(()=>expect(reads).toBeGreaterThan(before));
  currentUser=kind==='assignment'?{...staff,projectIds:[b.id]}:{...staff,role:'accountant'};
- release();await d.findByText('Check the original site and operator before reviewing this task.');
+ release();await d.findByText(/site access or role changed while this task was open/);
  expect(d.queryByText('Private delayed comparison')).toBeNull();expect(d.queryByText('DELAYED')).toBeNull();
  expect(d.queryByRole('button',{name:'Keep my edits'})).toBeNull();
  expect(d.getByRole('button',{name:'Save'})).toHaveProperty('disabled',true);

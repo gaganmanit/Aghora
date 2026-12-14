@@ -1,4 +1,4 @@
-import { can, formatINR } from '@aghora/shared';
+import { can, formatINR, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, type SessionUser } from '../../api';
@@ -20,7 +20,7 @@ const sameTerms = (a: Terms, b: Terms) => fields.every(key => a[key] === b[key])
 const changed = (base: Terms, local: Terms): Partial<Terms> => Object.fromEntries(fields.filter(key => base[key] !== local[key]).map(key => [key, local[key]]));
 const validRevision = (r: VendorItem | undefined) => !!r?.updatedAt && Number.isFinite(Date.parse(r.updatedAt));
 const denied = (e: unknown) => e instanceof ApiError && [401, 403, 404].includes(e.status);
-const operatorChanged = () => new ApiError(409, 'VENDOR_RATE_OPERATOR_CHANGED', 'Return to the account that opened this rate and check the saved rate.');
+const operatorChanged = () => new ApiError(409, 'VENDOR_RATE_OPERATOR_CHANGED', RECOVERY.otherLogin('rate'));
 
 /** Negotiated supplier terms remain local until a deliberate conditional save. */
 export function VendorRateDrawer({ vendor, row, concealed = false, onAuthorized, onClose }: {
@@ -66,7 +66,7 @@ export function VendorRateDrawer({ vendor, row, concealed = false, onAuthorized,
       const version = epoch.current;
       await confirm(version);
       const freshProfile = await api<VendorProfile>('/api/vendors/' + opening.vendor);
-      if (freshProfile.id !== opening.vendor) throw new ApiError(409, 'VENDOR_RATE_IDENTITY', 'The supplier could not be confirmed. Your entries are kept.');
+      if (freshProfile.id !== opening.vendor) throw new ApiError(409, 'VENDOR_RATE_IDENTITY', RECOVERY.unexpectedReply('supplier'));
       if (!base && !itemId) {
         await confirm(version);
         return { fresh: null, version, freshProfile };
@@ -79,7 +79,7 @@ export function VendorRateDrawer({ vendor, row, concealed = false, onAuthorized,
         return { fresh: null, version, freshProfile };
       }
       const fresh = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
-      if (!verify(fresh)) throw new ApiError(409, 'VENDOR_RATE_IDENTITY', 'The saved supplier rate could not be confirmed. Your entries are kept.');
+      if (!verify(fresh)) throw new ApiError(409, 'VENDOR_RATE_IDENTITY', RECOVERY.notChecked('supplier rate'));
       await confirm(version);
       return { fresh, version, freshProfile: { ...freshProfile, items: [...freshProfile.items.filter(r => r.id !== fresh.id), fresh] } };
     },
@@ -108,7 +108,7 @@ export function VendorRateDrawer({ vendor, row, concealed = false, onAuthorized,
       const savedRow = observed?.data?.items.find(r => r.id === base?.id);
       if (base && (!validRevision(base) || !savedRow || savedRow.updatedAt !== base.updatedAt || !sameTerms(savedRow, base)
         || observed?.error || observed?.isInvalidated || observed?.fetchStatus !== 'idle')) {
-        throw new ApiError(409, 'VENDOR_RATE_CHANGED', 'The saved supplier rate changed. Check it before saving.');
+        throw new ApiError(409, 'VENDOR_RATE_CHANGED', CONFLICT_MESSAGES.VENDOR_RATE_CHANGED);
       }
       const body = { ...request.patch, expectedOperatorId: opening.actor };
       const response = await api<VendorItem>(base ? '/api/vendor-items/' + base.id : '/api/vendor-items', {
@@ -117,7 +117,7 @@ export function VendorRateDrawer({ vendor, row, concealed = false, onAuthorized,
       });
       await confirm(request.version);
       if (response.vendorId !== opening.vendor || response.itemId !== (opening.item ?? itemId) || base && response.id !== base.id || !response.updatedAt) {
-        throw new ApiError(409, 'VENDOR_RATE_IDENTITY', 'The saved supplier rate could not be confirmed. Check it before continuing.');
+        throw new ApiError(409, 'VENDOR_RATE_IDENTITY', RECOVERY.notChecked('supplier rate'));
       }
       return { response, version: request.version };
     },
@@ -154,7 +154,7 @@ export function VendorRateDrawer({ vendor, row, concealed = false, onAuthorized,
       {!hidden && !review && <Button type="submit" form={formId} disabled={blocked || working || !Object.keys(dirty).length} loading={save.isPending}>{base ? 'Save rate' : 'Add rate'}</Button>}
     </>}>
     <ErrorBanner error={check.error || save.error} />
-    {hidden ? <Callout tone="warning" title="Rate account needs review">Your entries are kept privately. Return to the account that opened this rate and check the saved rate.</Callout>
+    {hidden ? <Callout tone="warning" title="You signed in as someone else">{RECOVERY.keptHere} {RECOVERY.otherLogin('supplier rate')}</Callout>
       : <>
         {(blocked || save.error) && !review && <Callout tone="warning">Your entries are kept. Check the current supplier rate before continuing.</Callout>}
         {review && <section role="region" aria-label="Compare supplier rate" className="space-y-3 [overflow-wrap:anywhere]">

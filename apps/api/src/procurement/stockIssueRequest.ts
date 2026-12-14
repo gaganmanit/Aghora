@@ -4,11 +4,11 @@ import { milliToQty, qtyToMilli, type StockIssue } from '@aghora/shared';
 import { assertProjectAccess, type AuthUser } from '../auth/guard.js';
 import type { Tx } from '../db/client.js';
 import { stockMovements } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 
 export function assertStockIssueOperator(user: AuthUser, expectedOperatorId?: string) {
   if (expectedOperatorId && expectedOperatorId.toLowerCase() !== user.id.toLowerCase()) {
-    throw new DomainError('STOCK_ISSUE_OPERATOR_CHANGED', 409, 'The signed-in user changed. Reopen the stock issue before continuing.');
+    throw conflict('STOCK_ISSUE_OPERATOR_CHANGED');
   }
 }
 
@@ -38,7 +38,7 @@ export async function replayStockIssueRequest(tx: Tx, input: StockIssue, user: A
   if (!existing) return null;
   assertProjectAccess(user, existing.projectId);
   if (existing.requestFingerprint !== fields.requestFingerprint) {
-    throw new DomainError('STOCK_ISSUE_CHANGED', 409, 'This stock issue request was saved with different details. Check the saved movement before continuing.');
+    throw conflict('STOCK_ISSUE_CHANGED');
   }
   return existing;
 }

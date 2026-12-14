@@ -40,7 +40,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { dlpTickets, handovers, rectifications, snags } from '../db/schema/quality.js';
-import { DomainError, isUniqueViolation } from '../errors.js';
+import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actionBody, actionParams, activeProject, idParams } from '../inventory/common.js';
 import { actorAndAudit } from '../procurement/common.js';
@@ -68,13 +68,13 @@ const fixContext = z.object({ expectedOperatorId: z.string().uuid().optional(), 
 const fixActionContext = fixContext.extend({ expectedAttachmentIds: z.array(z.string().uuid()).optional() });
 const fixRevision = z.string().regex(/^"[^"]+"$/, 'Use a double-quoted repair revision.').transform(value => value.slice(1, -1)).pipe(z.string().datetime());
 async function currentFixActor(tx: Tx, user: AuthUser, expectedOperatorId?: string): Promise<AuthUser> {
-  if (expectedOperatorId && expectedOperatorId.toLowerCase() !== user.id) throw new DomainError('RECTIFICATION_OPERATOR_CHANGED', 409, 'Return to the account that opened this repair and check the saved repair.');
+  if (expectedOperatorId && expectedOperatorId.toLowerCase() !== user.id) throw conflict('RECTIFICATION_OPERATOR_CHANGED');
   // Project assignment writers also lock this user before replacing user_projects.
   const [current] = await tx.select({ id: users.id, role: users.role, active: users.active }).from(users).where(eq(users.id, user.id)).for('share');
   if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
   return { id: current.id, role: current.role, projectIds: await projectIdsOf(tx, current.id) };
 }
-const subjectChanged = () => new DomainError('RECTIFICATION_SUBJECT_CHANGED', 409, 'The defect changed. Check the saved repair and review its current assignment before continuing.');
+const subjectChanged = () => conflict('RECTIFICATION_SUBJECT_CHANGED');
 
 /** Days to add to an ISO date. */
 function plusDays(date: string, days: number): string {
@@ -427,7 +427,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       const [s] = await tx.select().from(snags).where(eq(snags.id, id)).for('update');
       if (!s) throw notFound('Snag');
       if (s.projectId !== reference.projectId || s.unitKey !== reference.unitKey) {
-        throw new DomainError('SNAG_CHANGED', 409, 'The snag unit changed while this action was waiting. Review the saved snag and try again.');
+        throw conflict('SNAG_CHANGED');
       }
       assertProjectAccess(req.user, s.projectId);
       if (s.status === 'closed') throw new DomainError('NOT_EDITABLE', 409, 'A closed snag cannot be changed');
@@ -564,7 +564,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       const locked = (await def.loadForUpdate(tx, id)) as FixDoc | null;
       if (!locked) throw docNotFound();
       assertCanRead(def, actor, locked);
-      if (expectedRevision && Date.parse(expectedRevision) !== locked.updatedAt.getTime()) throw new DomainError('RECTIFICATION_CHANGED', 409, 'This repair changed. Check its saved status before continuing.');
+      if (expectedRevision && Date.parse(expectedRevision) !== locked.updatedAt.getTime()) throw conflict('RECTIFICATION_CHANGED');
       if (expectedSubjectUpdatedAt && Date.parse(expectedSubjectUpdatedAt) !== subject.updatedAt.getTime()) throw subjectChanged();
       if (expectedAttachmentIds) {
         // A draft upload locks this same repair but leaves its revision unchanged.
@@ -572,7 +572,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
         const expected = new Set(expectedAttachmentIds.map(value => value.toLowerCase()));
         const current = await attachmentsOf(tx, 'rectification', id);
         if (expected.size !== expectedAttachmentIds.length || expected.size !== current.length || current.some(file => !expected.has(file.id))) {
-          throw new DomainError('RECTIFICATION_EVIDENCE_CHANGED', 409, 'The repair photos changed. Check the current evidence before continuing.');
+          throw conflict('RECTIFICATION_EVIDENCE_CHANGED');
         }
       }
       await transition(tx, 'rectification', id, action, actor as Actor, body.comment, { audit });

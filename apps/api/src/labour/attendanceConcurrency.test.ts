@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
+import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { attendance } from '../db/schema/labour.js';
 import { parties } from '../db/schema/masters.js';
@@ -38,7 +39,7 @@ describe('attendance observations', () => {
     const entries = [{ partyId: id, status: 'P', expected: null }];
     const changed = await call(w.app, w.manager, 'PUT', route, { entries, expectedOperatorId: w.supervisor.id });
     expect(changed.statusCode, changed.body).toBe(409);
-    expect(changed.json()).toMatchObject({ code: 'SESSION_CHANGED', message: 'Your session changed. Reload attendance before saving.' });
+    expect(changed.json()).toMatchObject({ code: 'SESSION_CHANGED', message: CONFLICT_MESSAGES.SESSION_CHANGED });
     expect(await read(id)).toBeUndefined();
     expect((await w.db.select().from(auditLog)).length).toBe(beforeAudit.length);
     const forbidden = await call(w.app, w.accountant, 'PUT', route, { entries, expectedOperatorId: w.manager.id });

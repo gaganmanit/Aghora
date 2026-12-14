@@ -9,8 +9,7 @@ import {
   TIER_LABEL,
   type AgreementDraft,
   type AgreementState,
-  type QuoteTier,
-} from '@aghora/shared';
+  type QuoteTier, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
 import { Download, Save } from 'lucide-react';
@@ -87,7 +86,7 @@ export function AgreementPage({ id }: { id: string }) {
     enabled: !denied && !changedOperator && me?.role !== 'supervisor',
     retry: false, refetchOnMount: 'always', refetchOnWindowFocus: false,
   });
-  const operatorError = changedOperator ? new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', 'The signed-in account changed. Return with the account that started this edit.') : null;
+  const operatorError = changedOperator ? new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', RECOVERY.otherLogin('agreement')) : null;
   const hardError = accessDenied(result.error) ? result.error : accessDenied(session.error) ? session.error
     : denied || (me?.role === 'supervisor' ? officeAccessRemoved : operatorError);
   const hide = (error: unknown) => {
@@ -109,11 +108,11 @@ export function AgreementPage({ id }: { id: string }) {
       const active = await qc.fetchQuery({ ...meQuery, staleTime: 0 });
       if (active.role === 'supervisor') throw officeAccessRemoved;
       const memory = retained.current;
-      if (memory && active.id !== memory.operator.id) throw new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', 'The signed-in account changed. Return with the account that started this edit.');
+      if (memory && active.id !== memory.operator.id) throw new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', RECOVERY.otherLogin('agreement'));
       const latest = await getAgreement(id);
-      if (!correctAgreement(latest, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed. Your local terms are kept.');
+      if (!correctAgreement(latest, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', RECOVERY.unexpectedReply('agreement'));
       if (hardError && memory && agreementIdentity(latest) !== agreementIdentity(memory.record)) {
-        throw new ApiError(409, 'AGREEMENT_CHANGED', 'The saved agreement changed while access was unavailable. Open its latest revision from All agreements.');
+        throw new ApiError(409, 'AGREEMENT_CHANGED', 'Someone else changed this agreement while you could not reach it. Open it again from All agreements.');
       }
       qc.setQueryData(agreementKey(id), latest);
       setDenied(null);
@@ -140,7 +139,7 @@ export function AgreementPage({ id }: { id: string }) {
   </div> : null;
   if (!memory) {
     if (recovery) return recovery;
-    if (result.data && !result.isFetching && !correctAgreement(result.data, id)) return <DocLoadError error={new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed. Reopen it from All agreements.')} backTo="/agreements" backLabel="All agreements" />;
+    if (result.data && !result.isFetching && !correctAgreement(result.data, id)) return <DocLoadError error={new ApiError(409, 'AGREEMENT_IDENTITY', RECOVERY.unexpectedReply('agreement'))} backTo="/agreements" backLabel="All agreements" />;
     return <DocPageSkeleton />;
   }
   return <>
@@ -209,7 +208,7 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
     mutationFn: async (next: AgreementDraft) => {
       assertCurrent();
       const saved = await api<RecordData>(agreementUrl(id), { method: 'PUT', body: { basis: record.basis, revision: record.revision, draft: next, expectedOperatorId: operatorId } });
-      if (!correctAgreement(saved, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed. Your local terms are kept.');
+      if (!correctAgreement(saved, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', RECOVERY.unexpectedReply('agreement'));
       return saved;
     },
     onError: (error) => { failed(error); window.scrollTo({ top: 0, behavior: 'smooth' }); },
@@ -245,7 +244,7 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
     mutationFn: async () => {
       const epoch = exportEpoch.current, token = getTokens()?.accessToken;
       const openingActor = actorIdentity(qc.getQueryData<SessionUser>(ME_KEY));
-      const changedAccess = () => new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', 'The account or agreement access changed. Check the agreement before downloading.');
+      const changedAccess = () => new ApiError(409, 'AGREEMENT_OPERATOR_CHANGED', CONFLICT_MESSAGES.AGREEMENT_OPERATOR_CHANGED);
       const guard = () => {
         if (!exportMounted.current || epoch !== exportEpoch.current || token !== getTokens()?.accessToken || actorIdentity(qc.getQueryData<SessionUser>(ME_KEY)) !== openingActor) throw changedAccess();
         assertCurrent();
@@ -258,12 +257,12 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
         if (active.id !== operatorId || actorIdentity(active) !== openingActor) throw changedAccess();
       };
       const validate = (latest: RecordData) => {
-        if (!correctAgreement(latest, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', 'The saved agreement could not be confirmed.');
+        if (!correctAgreement(latest, id)) throw new ApiError(409, 'AGREEMENT_IDENTITY', RECOVERY.notChecked('agreement'));
         if (!latest.draft || latest.revision !== shown.revision || (!previous && latest.basis !== record.basis)) {
           throw new ApiError(409, 'AGREEMENT_CONFLICT', 'The agreement or quotation changed. Reload to review the latest revision.');
         }
         if ((ready && !printable(latest)) || (!previous && latest.signedCopyOnFile)) {
-          throw new ApiError(409, 'AGREEMENT_CHANGED', 'The approval or package changed. Reopen the agreement before printing.');
+          throw new ApiError(409, 'AGREEMENT_CHANGED', 'The approval or package of this agreement changed. Open the agreement again before you print.');
         }
       };
       try {
@@ -283,7 +282,7 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
         const final = await getAgreement(id, previous?.revision);
         guard(); validate(final);
         if (agreementIdentity(final) !== agreementIdentity(latest)) {
-          throw new ApiError(409, 'AGREEMENT_CHANGED', 'The saved agreement changed during PDF preparation. Check its current revision before downloading.');
+          throw new ApiError(409, 'AGREEMENT_CHANGED', 'Someone else changed this agreement while the PDF was being made. Look at the latest agreement, then download again.');
         }
         await pdf.save(renderer.agreementPdfFilename(source, latest.revision), { returnPromise: true });
       } catch (error) {
@@ -380,7 +379,7 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
         }
       />
       <ErrorBanner error={save.error || historic.error || download.error || check.error} />
-      {blocked && <Callout tone="warning" title={operatorChanged ? 'Signed-in account changed' : !sameSaved ? 'Saved agreement changed' : 'Agreement check needed'}
+      {blocked && <Callout tone="warning" title={operatorChanged ? 'You signed in as someone else' : !sameSaved ? 'Saved agreement changed' : 'Agreement check needed'}
         action={<div className="flex flex-wrap gap-2">
           <Button variant="secondary" loading={check.isPending || fetching} disabled={busy || operatorChanged} onClick={() => check.mutate()}>Check agreement</Button>
           {reviewed && !operatorChanged && <Button variant="secondary" disabled={busy} onClick={() => {
@@ -390,7 +389,7 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
             save.reset(); download.reset(); historic.reset();
           }}>Load latest saved agreement</Button>}
         </div>}>
-        {operatorChanged ? 'Your local terms are kept. Reopen the agreement with the account that started this edit.'
+        {operatorChanged ? RECOVERY.otherLogin('agreement')
           : !sameSaved ? 'Your local prices and wording are kept. Check the saved revision and quotation status before continuing.'
             : 'Your local prices and wording are kept. Saving and downloads are paused until the saved agreement is confirmed.'}
       </Callout>}

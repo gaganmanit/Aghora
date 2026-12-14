@@ -8,8 +8,7 @@ import {
   qtyValuePaise,
   TDS_SECTIONS,
   type ContractModel,
-  type TdsSection,
-} from '@aghora/shared';
+  type TdsSection, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { focusManager, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Flag, Plus, Trash2 } from 'lucide-react';
@@ -113,7 +112,7 @@ const VALUE_LABELS: Record<ValueKey, string> = {
 const revisionValid = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const identityState = (actor?: SessionUser) => JSON.stringify(actor ? [actor.id, actor.role, actor.active, actor.projectIds] : null);
 const operatorChanged = () =>
-  new ApiError(409, 'WO_OPERATOR_CHANGED', 'Return to the account that opened this form and check the saved work order.');
+  new ApiError(409, 'WO_OPERATOR_CHANGED', RECOVERY.otherLogin('form'));
 const hardFailure = (cause: unknown) =>
   cause instanceof ApiError && ([401, 403, 404].includes(cause.status) || cause.code === 'WO_OPERATOR_CHANGED');
 const fromOrder = (wo: WoDetail): FormValues => ({
@@ -525,7 +524,7 @@ function Inner({
       !Array.isArray(fresh.items) ||
       !Array.isArray(fresh.milestones)
     )
-      throw new ApiError(502, 'WO_IDENTITY', 'The saved work order could not be confirmed. Your entries are kept.');
+      throw new ApiError(502, 'WO_IDENTITY', RECOVERY.notChecked('work order'));
     return fresh;
   };
   const readSaved = async (witness: ReturnType<typeof observe>) => {
@@ -574,7 +573,7 @@ function Inner({
         milestones: entered.milestones.map((item) => ({ name: item.name.trim(), dueDate: item.dueDate || null, shareBps: item.shareBps })),
       };
       if (wo && !revisionValid(basis?.updatedAt))
-        throw new ApiError(409, 'WO_CHANGED', 'Check the saved work order before saving this draft.');
+        throw new ApiError(409, 'WO_CHANGED', CONFLICT_MESSAGES.WO_CHANGED);
       stage.current = wo ? 'patch' : 'create';
       const fresh = await api<WoDetail>(wo ? '/api/work-orders/' + wo.id : '/api/work-orders', {
         method: wo ? 'PATCH' : 'POST',
@@ -586,7 +585,7 @@ function Inner({
       await witness.confirm();
       verify(fresh, wo?.id);
       if (fresh.status !== 'draft' || fresh.projectId !== entered.projectId || !sameValues(fromOrder(fresh), expectedValues(entered)))
-        throw new ApiError(502, 'WO_IDENTITY', 'The saved draft could not be confirmed. Check the saved work order.');
+        throw new ApiError(502, 'WO_IDENTITY', RECOVERY.unexpectedReply('work order'));
       return { fresh, witness };
     },
     onSuccess: async ({ fresh, witness }) => {
@@ -652,7 +651,7 @@ function Inner({
       }
       if (useSaved) {
         if (!sameValues(fromOrder(fresh), expectedValues(values())))
-          throw new ApiError(409, 'WO_CHANGED', 'The saved values differ from this form. Review the current work order.');
+          throw new ApiError(409, 'WO_CHANGED', CONFLICT_MESSAGES.WO_CHANGED);
         qc.setQueryData(woKey(fresh.id), fresh);
         onSaved(fresh);
         return;
@@ -726,7 +725,7 @@ function Inner({
       {!concealed && <ErrorBanner error={recoveryError || save.error || contextError || identityError} />}
       {concealed && (
         <Callout title="Work order account review">
-          Your entries are kept privately. Return to the account that opened this form and check before continuing.
+          {RECOVERY.keptHere} {RECOVERY.otherLogin('work order')}
         </Callout>
       )}
       {(needsCheck || incomingChanged || review || concealed || createUnconfirmed) && (

@@ -117,7 +117,7 @@ it('keeps the old operator’s request private after a session switch and sends 
   const client = mount(); const dialog = await issue(); await within(dialog).findByText('Unconfirmed stock issue');
   actor = user('owner');
   await userEvent.click(within(dialog).getByRole('button', { name: 'Check saved issue' }));
-  await within(dialog).findByText(/operator changed|session changed/i);
+  await within(dialog).findByText(/different login|site access or role changed/i);
   expect(within(dialog).queryByDisplayValue('Keep this physical issue')).toBeNull();
   expect(lookups).toEqual([]); expect(requests).toHaveLength(1);
   await act(async () => { client.setQueryData(['me'], actor); });
@@ -131,7 +131,7 @@ it('hides the frozen site details after assignment loss and keeps the request pr
   projects = []; balances = [];
   await act(async () => { await client.invalidateQueries({ queryKey: ['stock'] }); });
   await userEvent.click(within(dialog).getByRole('button', { name: 'Check saved issue' }));
-  await within(dialog).findByText(/original site.*unavailable/i);
+  await within(dialog).findByText(/no longer have access to the site/i);
   expect(within(dialog).queryByDisplayValue('Keep this physical issue')).toBeNull();
   expect(lookups).toEqual([]); expect(requests).toHaveLength(1);
   expect(sessionStorage.getItem(storageKey)).toContain('Keep this physical issue');
@@ -141,7 +141,7 @@ it('keeps an inconsistent lookup response unconfirmed and never clears or resend
   mount(); const dialog = await issue(); await within(dialog).findByText('Unconfirmed stock issue');
   forged = true;
   await userEvent.click(within(dialog).getByRole('button', { name: 'Check saved issue' }));
-  await within(dialog).findByText(/does not match this request/i);
+  await within(dialog).findByText(/unexpected answer/i);
   expect(requests).toHaveLength(1); expect(sessionStorage.getItem(storageKey)).not.toBeNull();
   expect(within(dialog).queryByRole('button', { name: 'Retry this issue' })).toBeNull();
 });

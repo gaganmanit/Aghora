@@ -40,7 +40,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { approvalActions } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { grnLines, grns, items, purchaseOrderLines, purchaseOrders, stockMovements } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, qtyOut, type AuditInfo } from './common.js';
 import { lockStock } from './stock.js';
@@ -80,10 +80,10 @@ function checkArrivalDate(date: string, orderDate: string) {
 // exact draft the operator reviewed, including changes made on the same date.
 function checkDeliveryRevision(current: Date, revision?: string) {
   if (revision !== undefined && revision !== JSON.stringify(current.toISOString()))
-    throw new DomainError('GRN_CHANGED', 409, 'The delivery changed. Review the saved quantities and date before continuing.');
+    throw conflict('GRN_CHANGED');
 }
 function checkReviewedDate(saved: string, expected?: string) {
-  if (expected && saved !== expected) throw new DomainError('GRN_DATE_CHANGED', 409, 'The delivery date changed. Review the saved delivery before continuing.');
+  if (expected && saved !== expected) throw conflict('GRN_DATE_CHANGED');
 }
 
 /** Each line must belong to the selected order and appear only once. */

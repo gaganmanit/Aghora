@@ -127,7 +127,7 @@ it('keeps local fields through a failed or wrong-item check and does not save on
   unavailable = false;
   wrongId = true;
   await userEvent.click(check);
-  await screen.findByText(/Check the saved item again/);
+  await screen.findByText(/Someone else changed this item/);
   expect(screen.queryByRole('region', { name: 'Saved item review' })).toBeNull();
   wrongId = false;
   await userEvent.click(check);
@@ -161,7 +161,7 @@ it('hides an in-flight saved comparison after account changes and requires a fre
     r.qc.setQueryData(ME_KEY, user('owner'));
   });
   release();
-  await screen.findAllByText(/Return to the account that opened this item/);
+  await screen.findAllByText(/This item was opened by a different login/);
   expect(screen.queryByRole('region', { name: 'Saved item review' })).toBeNull();
   await act(async () => {
     r.qc.setQueryData(ME_KEY, owner);
@@ -177,7 +177,7 @@ it('checks the actual signed-in editor before posting rather than trusting a sta
   await changeGst();
   current = user('owner');
   await save();
-  await screen.findAllByText(/Return to the account that opened this item/);
+  await screen.findAllByText(/This item was opened by a different login/);
   expect(patches).toHaveLength(0);
   expect(close).not.toHaveBeenCalled();
 });

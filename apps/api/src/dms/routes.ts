@@ -22,7 +22,7 @@ import type { Db, DbOrTx } from '../db/client.js';
 import { dmsDocuments, dmsVersions } from '../db/schema/dms.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from '../files/storage.js';
 import { documentViewers } from './visibility.js';
 import { assertDocumentOperator, documentRequestFields, documentRequestMissing, findDocumentRequest, publicDocument } from './createRequest.js';
@@ -114,7 +114,7 @@ const revisionHeader = z.string()
 const nextDocumentRevision = () => sql`greatest(clock_timestamp(), ${dmsDocuments.updatedAt} + interval '1 millisecond')`;
 function assertRevision(current: Date, expected?: string) {
   if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
-    throw new DomainError('DOCUMENT_CHANGED', 409, 'This document changed. Check the saved document before continuing.');
+    throw conflict('DOCUMENT_CHANGED');
   }
 }
 
@@ -304,7 +304,7 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
       if (previous) {
         if (!canView(editor, previous)) throw documentRequestMissing();
         if (previous.requestFingerprint !== request.requestFingerprint) {
-          throw new DomainError('DOCUMENT_REQUEST_CHANGED', 409, 'This upload request was saved with different details. Check its saved document before continuing.');
+          throw conflict('DOCUMENT_REQUEST_CHANGED');
         }
         return publicDocument(previous, true);
       }

@@ -1,4 +1,4 @@
-import { HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type HindranceCategory, type Weather } from '@aghora/shared';
+import { HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type HindranceCategory, type Weather, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Boxes, ClipboardList, HardHat, Minus, Plus, Send, Trash2, TriangleAlert, Truck } from 'lucide-react';
@@ -102,7 +102,7 @@ export function DprForm({ dpr: observedDpr, projectId: initialProject, onSaved, 
     </Callout>}
     {!current && projectId && validDate && !ctx.error && !validContext?.existing && <LoadingState />}
     {current && <Report key={key} dpr={dpr} observedDpr={observedDpr} projectId={projectId} date={date} ownerId={me.data.id}
-      ctx={validContext ?? current.context} contextError={ctx.error || (!validContext && !ctx.isPending ? new Error('Site and day could not be confirmed.') : null)}
+      ctx={validContext ?? current.context} contextError={ctx.error || (!validContext && !ctx.isPending ? new Error('We could not check the site and day for this report. Check your internet connection and try again.') : null)}
       projectError={projects.error} projectAvailable={available} onLock={setLocked} onSaved={onSaved} onCancel={onCancel} />}
   </div>;
 }
@@ -300,13 +300,13 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
         api<Project[]>('/api/projects'), api<DprContext>(`/api/projects/${projectId}/dpr-context/${date}`),
         known ? api<DprDetail>(`/api/dpr/${known.id}`) : Promise.resolve(null),
       ]);
-      if (freshContext.projectId !== projectId || freshContext.date !== date) throw new Error('Site and day could not be confirmed.');
+      if (freshContext.projectId !== projectId || freshContext.date !== date) throw new Error('We could not check the site and day for this report. Check your internet connection and try again.');
       if (!known || !fresh) {
         const allowed = permitted.some(p => p.id === projectId && p.status === 'active') && ownerId === openingOwner;
         const unsaved = allowed && freshContext.existing === null;
         return { permitted, freshContext, fresh: null, next: null, outcome: unsaved ? 'ready' as const : 'blocked' as const, unsaved, candidateId: allowed ? freshContext.existing?.id ?? null : null };
       }
-      if (fresh.id !== known.id || fresh.projectId !== projectId || fresh.reportDate !== date || fresh.createdBy !== openingOwner || typeof fresh.updatedAt !== 'string') throw new Error('Saved report identity could not be confirmed.');
+      if (fresh.id !== known.id || fresh.projectId !== projectId || fresh.reportDate !== date || fresh.createdBy !== openingOwner || typeof fresh.updatedAt !== 'string') throw new Error(RECOVERY.unexpectedReply('daily report'));
       let outcome: 'ready' | 'blocked' | 'changed' | 'photos' = 'ready';
       let next = { ...known, revision: fresh.updatedAt, expected: reportBody(fresh), resolutions: resolutionState(fresh) };
       if (!permitted.some(p => p.id === projectId && p.status === 'active') || !freshContext.existing || freshContext.existing.id !== known.id || freshContext.existing.status !== 'draft' || ownerId !== openingOwner) outcome = 'blocked';
@@ -354,7 +354,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
         if (!known.revision) throw new ApiError(409, 'REPORT_REVIEW_REQUIRED', 'Check the saved report before saving again.');
         stage.current = 'patch';
         const response = await api<DprDetail>(`/api/dpr/${known.id}`, { method: 'PATCH', body: { ...input, expectedUpdatedAt: known.revision } });
-        if (response.id !== known.id || !response.updatedAt) throw new Error('The updated report could not be confirmed.');
+        if (response.id !== known.id || !response.updatedAt) throw new Error(RECOVERY.unexpectedReply('daily report'));
         known = { ...known, expected: Array.isArray(response.work) ? reportBody(response) : input, resolutions: Array.isArray(response.hindrances) ? resolutionState(response) : known.resolutions, revision: response.updatedAt };
         putSaved(known); qc.setQueryData(dprKey(known.id), response);
         if (Array.isArray(response.attachments)) {
@@ -382,9 +382,9 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
       }
       ensureWritable(); stage.current = submit ? 'submit' : 'read';
       const saved = submit ? await api<DprDetail>(`/api/dpr/${known.id}/submit`, { method: 'POST', headers: known.revision ? { 'if-match': JSON.stringify(known.revision) } : undefined, body: {} }) : await api<DprDetail>(`/api/dpr/${known.id}`);
-      if (saved.id !== known.id) throw new Error('Saved report identity could not be confirmed.');
+      if (saved.id !== known.id) throw new Error(RECOVERY.unexpectedReply('daily report'));
       if (!submit && known.revision && (saved.status !== 'draft' || saved.updatedAt !== known.revision || !sameReport(saved, known.expected) || JSON.stringify(resolutionState(saved)) !== JSON.stringify(known.resolutions))) {
-        throw new ApiError(409, 'DPR_CHANGED', 'The saved report changed. Review it before continuing.');
+        throw new ApiError(409, 'DPR_CHANGED', CONFLICT_MESSAGES.DPR_CHANGED);
       }
       if (saved.updatedAt) putSaved({ ...known, revision: saved.updatedAt });
       return { saved, submit };

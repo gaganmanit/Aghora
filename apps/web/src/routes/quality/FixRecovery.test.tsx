@@ -68,7 +68,7 @@ it('reads a lost submit response truthfully without submitting a second time',as
  failUpload=false;failSubmit=true;const d=await open();await userEvent.click(d.getByRole('button',{name:'Mark fixed'}));await waitFor(()=>expect(submits).toBe(1));await userEvent.click(await d.findByRole('button',{name:'Check saved repair'}));await d.findByText('Repair submitted for checking.');expect(d.queryByRole('button',{name:'Mark fixed'})).toBeNull();expect(submits).toBe(1);expect(d.queryByText('Repair accepted.')).toBeNull();
 });
 it('never adopts a note-matching repair when the create response has no exact known identity',async()=>{
- loseCreate=true;const d=await open();await userEvent.click(d.getByRole('button',{name:'Mark fixed'}));await d.findByRole('button',{name:'Check saved repair'});await userEvent.click(d.getByRole('button',{name:'Check saved repair'}));await d.findByText(/The creation response was not confirmed/);expect(creates).toBe(1);expect(uploads).toBe(0);expect(submits).toBe(0);expect(d.queryByRole('button',{name:'Continue checked repair'})).toBeNull();
+ loseCreate=true;const d=await open();await userEvent.click(d.getByRole('button',{name:'Mark fixed'}));await d.findByRole('button',{name:'Check saved repair'});await userEvent.click(d.getByRole('button',{name:'Check saved repair'}));await d.findByText(/The connection dropped while saving this repair/);expect(creates).toBe(1);expect(uploads).toBe(0);expect(submits).toBe(0);expect(d.queryByRole('button',{name:'Continue checked repair'})).toBeNull();
 });
 it.each(['operator','role','site'] as const)('hides retained evidence on changed %s and restores only after successful same-operator scoped reads',async(reason)=>{
  const d=await interrupted();actor=reason==='operator'?user('owner'):reason==='role'?{...owner,role:'accountant'}:{...owner,role:'supervisor',projectIds:[]};
@@ -78,7 +78,7 @@ it.each(['operator','role','site'] as const)('hides retained evidence on changed
 });
 it('does not adopt a different creator, subject or project during a known repair check',async()=>{
  const d=await interrupted();server.use(http.get('/api/rectifications/'+fixId,()=>HttpResponse.json({...detail(),subjectId:newId(),createdBy:newId(),projectId:newId()})));
- await userEvent.click(await d.findByRole('button',{name:'Check saved repair'}));await d.findByText(/saved repair could not be confirmed/i);expect(d.queryByRole('button',{name:'Continue checked repair'})).toBeNull();expect(d.getByRole('img',{name:'Photo 1'})).toBeTruthy();expect(submits).toBe(0);
+ await userEvent.click(await d.findByRole('button',{name:'Check saved repair'}));await d.findByText(/could not check the saved repair/i);expect(d.queryByRole('button',{name:'Continue checked repair'})).toBeNull();expect(d.getByRole('img',{name:'Photo 1'})).toBeTruthy();expect(submits).toBe(0);
 });
 
 
@@ -159,7 +159,7 @@ it.each([true,false])('retains keyed recovery on an existing draft when the firs
  await userEvent.click(await d.findByRole('button',{name:'Check saved repair'}));await userEvent.click(await d.findByRole('button',{name:'Continue checked repair'}));failUpload=false;await userEvent.click(d.getByRole('button',{name:'Mark fixed'}));await d.findByText('Repair submitted for checking.');expect(creates).toBe(0);expect(uploads).toBe(stored?1:2);if(!stored)expect(uploadKeys[1]).toBe(uploadKeys[0]);expect(submits).toBe(1);
 });
 it('does not display or adopt a foreign creator when opening an exact existing repair ID',async()=>{
- existingFix();fix!.createdBy=newId();const d=await openExisting();await d.findByText(/saved repair could not be confirmed/i);expect(d.getByLabelText('What was done')).toHaveProperty('value','');expect(d.queryByRole('img',{name:'fictional-existing.jpg'})).toBeNull();expect(creates).toBe(0);expect(uploads).toBe(0);expect(submits).toBe(0);
+ existingFix();fix!.createdBy=newId();const d=await openExisting();await d.findByText(/could not check the saved repair/i);expect(d.getByLabelText('What was done')).toHaveProperty('value','');expect(d.queryByRole('img',{name:'fictional-existing.jpg'})).toBeNull();expect(creates).toBe(0);expect(uploads).toBe(0);expect(submits).toBe(0);
 });
 it('uses specific interrupted-response guidance while preserving server validation messages',async()=>{
  networkFailure=true;const d=await interrupted();await d.findByText('The repair response was interrupted.');expect(d.queryByText('Something went wrong. Check your connection and try again.')).toBeNull();expect(d.getByLabelText('What was done')).toHaveProperty('value','Fictional sealed joints');
@@ -167,5 +167,5 @@ it('uses specific interrupted-response guidance while preserving server validati
 
 
 it.each(['','invalid-id'])('fails closed for invalid existing repair id %s without creating a replacement',async id=>{
- existingFix();const d=await openExisting(id);await d.findByText(/saved repair could not be confirmed/i);expect(d.getByRole('button',{name:'Mark fixed'})).toHaveProperty('disabled',true);expect(creates).toBe(0);expect(uploads).toBe(0);expect(submits).toBe(0);
+ existingFix();const d=await openExisting(id);await d.findByText(/could not check the saved repair/i);expect(d.getByRole('button',{name:'Mark fixed'})).toHaveProperty('disabled',true);expect(creates).toBe(0);expect(uploads).toBe(0);expect(submits).toBe(0);
 });

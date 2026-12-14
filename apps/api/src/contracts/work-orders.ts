@@ -55,7 +55,7 @@ import { approvalActions } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { users } from '../db/schema/identity.js';
 import { dailyReports, dprWork } from '../db/schema/site.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, forbidden, loadContractor, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 
 const DOC_TYPE = 'work_order';
@@ -97,7 +97,7 @@ function writeExpectation(headers: FastifyRequest['headers'], creating = false):
 }
 function assertOperator(user: AuthUser, expected?: string) {
   if (expected && expected !== user.id.toLowerCase())
-    throw new DomainError('WO_OPERATOR_CHANGED', 409, 'Return to the account that opened this work order and check it before continuing.');
+    throw conflict('WO_OPERATOR_CHANGED');
 }
 /** Re-read authority after the order lock: a queued write cannot retain a revoked role. */
 async function currentWoActor(
@@ -128,7 +128,7 @@ async function lockedWoActor(tx: Tx, id: string, user: AuthUser, expected: WoExp
   if (!locked) throw docNotFound();
   const actor = await currentWoActor(tx, user, expected.operatorId, kind);
   if (expected.revision !== undefined && Date.parse(expected.revision) !== locked.updatedAt.getTime())
-    throw new DomainError('WO_CHANGED', 409, 'This work order changed. Check its current scope, rates and terms before continuing.');
+    throw conflict('WO_CHANGED');
   return actor;
 }
 const nextWoRevision = () => sql`greatest(clock_timestamp(), ${workOrders.updatedAt} + interval '1 millisecond')`;

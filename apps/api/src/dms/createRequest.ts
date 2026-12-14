@@ -4,11 +4,11 @@ import type { DmsDocumentCreate } from '@aghora/shared';
 import type { AuthUser } from '../auth/guard.js';
 import type { Tx } from '../db/client.js';
 import { dmsDocuments } from '../db/schema/dms.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 
 export function assertDocumentOperator(user: AuthUser, expectedOperatorId?: string) {
   if (expectedOperatorId && expectedOperatorId.toLowerCase() !== user.id.toLowerCase()) {
-    throw new DomainError('DOCUMENT_OPERATOR_CHANGED', 409, 'The signed-in user changed. Reopen the document upload before continuing.');
+    throw conflict('DOCUMENT_OPERATOR_CHANGED');
   }
 }
 

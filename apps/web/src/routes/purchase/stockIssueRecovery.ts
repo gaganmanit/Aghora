@@ -1,4 +1,4 @@
-import { qtyToMilli } from '@aghora/shared';
+import { qtyToMilli, RECOVERY } from '@aghora/shared';
 import { z } from 'zod';
 import { ApiError } from '../../api';
 
@@ -20,10 +20,10 @@ export function readStockIssue(actorId: string): StockIssueIntent | null {
     const raw = sessionStorage.getItem(stockIssueStorageKey(actorId));
     if (!raw) return null;
     const intent = intentSchema.parse(JSON.parse(raw));
-    if (intent.actorId !== actorId) throw Error('Operator does not match');
+    if (intent.actorId !== actorId) throw Error('Saved stock issue belongs to another login');
     return intent;
   } catch {
-    throw new ApiError(503, 'STOCK_ISSUE_RECOVERY_READ', 'Could not read the saved stock issue. Try recovery again.');
+    throw new ApiError(503, 'STOCK_ISSUE_RECOVERY_READ', 'We could not read the unsent stock issue on this phone or computer. Try again.');
   }
 }
 export function storeStockIssue(intent: StockIssueIntent) {
@@ -31,7 +31,7 @@ export function storeStockIssue(intent: StockIssueIntent) {
   const value = JSON.stringify(parsed);
   const existing = readStockIssue(intent.actorId);
   if (existing && JSON.stringify(existing) !== value) {
-    throw new ApiError(409, 'STOCK_ISSUE_PENDING', 'Review the unconfirmed stock issue before starting another.');
+    throw new ApiError(409, 'STOCK_ISSUE_PENDING', RECOVERY.earlierFirst('stock issue'));
   }
   try {
     sessionStorage.setItem(stockIssueStorageKey(intent.actorId), value);
@@ -57,5 +57,5 @@ export function assertStockIssueReceipt(row: StockIssueReceipt, intent: StockIss
       row.itemId === intent.itemId && row.date === intent.date && row.note === intent.note &&
       /^-\d{1,11}(\.\d{1,3})?$/.test(row.qty) && qtyToMilli(row.qty) === -qtyToMilli(intent.qty);
   } catch { /* A malformed receipt leaves the request unconfirmed. */ }
-  if (!matches) throw new ApiError(502, 'STOCK_ISSUE_RESPONSE_MISMATCH', 'The saved movement does not match this request. Check the issue record before retrying.');
+  if (!matches) throw new ApiError(502, 'STOCK_ISSUE_RESPONSE_MISMATCH', RECOVERY.unexpectedReply('stock issue'));
 }

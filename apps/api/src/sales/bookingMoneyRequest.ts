@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Tx } from '../db/client.js';
 import { bookingReceipts } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
-import { DomainError } from '../errors.js';
+import { conflict } from '../errors.js';
 
 type MoneyRequest = {
   date: string;
@@ -14,7 +14,7 @@ type MoneyRequest = {
 
 export function assertMoneyOperator(actor: string, expected?: string) {
   if (expected && expected.toLowerCase() !== actor) {
-    throw new DomainError('BOOKING_MONEY_OPERATOR_CHANGED', 409, 'Return to the original account to check this booking payment.');
+    throw conflict('BOOKING_MONEY_OPERATOR_CHANGED');
   }
 }
 
@@ -38,7 +38,7 @@ export async function moneyRequest(tx: Tx, bookingId: string, actor: string, bod
   })).digest('hex');
   const row = await readMoneyRequest(tx, bookingId, actor, body.requestId);
   if (row && row.requestFingerprint !== requestFingerprint) {
-    throw new DomainError('BOOKING_MONEY_REQUEST_CHANGED', 409, 'These entries differ from the saved request. Check the original voucher.');
+    throw conflict('BOOKING_MONEY_REQUEST_CHANGED');
   }
   return {
     fields: { requestId: body.requestId, requestFingerprint },

@@ -8,7 +8,7 @@ import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
 import { bookings, constructionAgreements, quotations, signedConstructionAgreements as copies } from '../db/schema/sales.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 import { getQuotation, type QuotationDetail } from './quotations.js';
 
@@ -99,7 +99,7 @@ export async function assertNegotiatedBooking(tx: Tx, quotationId: string, input
   }
   if (saved.revision !== input.agreementRevision) throw new DomainError('AGREEMENT_CONFLICT', 409, 'Open the latest saved agreement before converting this quotation');
   const q = await getQuotation(tx, quotationId);
-  if (saved.basis !== agreementBasis(q)) throw new DomainError('AGREEMENT_STALE', 409, 'The quotation has changed. Review and save the agreement against the current quotation');
+  if (saved.basis !== agreementBasis(q)) throw conflict('AGREEMENT_STALE');
   if (saved.draft.tier !== input.tier) throw new DomainError('AGREEMENT_TIER', 422, 'The agreement must use the accepted package');
   const amounts = negotiatedAmounts(q, saved.draft);
   if (input.agreementValuePaise != null && input.agreementValuePaise !== amounts.taxablePaise) {
@@ -146,7 +146,7 @@ export async function constructionAgreementRoutes(app: FastifyInstance): Promise
     const { id } = idParams.parse(req.params);
     const body = agreementSaveSchema.parse(req.body);
     if (body.expectedOperatorId && body.expectedOperatorId.toLowerCase() !== req.user.id) {
-      throw new DomainError('AGREEMENT_OPERATOR_CHANGED', 409, 'The signed-in account changed. Review the agreement before saving.');
+      throw conflict('AGREEMENT_OPERATOR_CHANGED');
     }
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async tx => {
@@ -157,7 +157,7 @@ export async function constructionAgreementRoutes(app: FastifyInstance): Promise
       const previous = await latestAgreement(tx, id);
       if ((previous?.revision ?? 0) !== body.revision) throw new DomainError('AGREEMENT_CONFLICT', 409, 'Another revision was saved. Reload the agreement before saving');
       const basis = agreementBasis(q);
-      if (body.basis !== basis) throw new DomainError('AGREEMENT_STALE', 409, 'The quotation has changed. Reload it and review the agreement before saving');
+      if (body.basis !== basis) throw conflict('AGREEMENT_STALE');
       if (q.acceptedTier && body.draft.tier !== q.acceptedTier) throw new DomainError('AGREEMENT_TIER', 422, 'Use the package accepted by the client');
       const amounts = negotiatedAmounts(q, body.draft);
       const [saved] = await tx.insert(constructionAgreements).values({

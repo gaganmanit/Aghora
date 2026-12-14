@@ -20,7 +20,7 @@ import { attendance, wageSheetLines, wageSheets } from '../db/schema/labour.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { attendanceDays, projectTasks } from '../db/schema/site.js';
-import { DomainError, isUniqueViolation } from '../errors.js';
+import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit } from '../procurement/common.js';
 
@@ -33,7 +33,7 @@ const taskTaken = () => new DomainError('TASK_NAME_TAKEN', 409, 'This project al
 const taskOperator = z.string().uuid().optional();
 const assertTaskOperator = (expected: string | undefined, actual: string) => {
   if (expected && expected.toLowerCase() !== actual) {
-    throw new DomainError('TASK_OPERATOR_CHANGED', 409, 'The signed-in operator changed. Check the original site and operator before saving.');
+    throw conflict('TASK_OPERATOR_CHANGED');
   }
 };
 
@@ -233,7 +233,7 @@ export async function taskRoutes(app: FastifyInstance): Promise<void> {
         const [before] = await tx.select().from(projectTasks).where(and(eq(projectTasks.id, taskId), eq(projectTasks.projectId, id))).for('update');
         if (!before) throw new DomainError('TASK_NOT_FOUND', 404, 'Task not found');
         if (expected && (before.name !== expected.name || before.code !== expected.code || before.active !== expected.active)) {
-          throw new DomainError('TASK_CHANGED', 409, 'The saved task changed. Review it before saving.');
+          throw conflict('TASK_CHANGED');
         }
         const [after] = await tx.update(projectTasks).set(patch).where(eq(projectTasks.id, taskId)).returning();
         await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'project_tasks', entityId: taskId, before, after });
@@ -264,7 +264,7 @@ export async function taskRoutes(app: FastifyInstance): Promise<void> {
     const { id, date } = dayParams.parse(req.params);
     assertProjectAccess(req.user, id);
     const { expectedOperatorId, ...input } = z.object({ expectedOperatorId: z.string().uuid().optional() }).passthrough().parse(req.body ?? {});
-    if (expectedOperatorId && expectedOperatorId.toLowerCase() !== req.user.id) throw new DomainError('ATTENDANCE_OPERATOR_CHANGED', 409, 'The signed-in operator changed. Return to the original operator before opening this attendance day.');
+    if (expectedOperatorId && expectedOperatorId.toLowerCase() !== req.user.id) throw conflict('ATTENDANCE_OPERATOR_CHANGED');
     const body = attendanceDaySchema.parse(input);
     const { actor, audit } = actorAndAudit(req);
     if (date > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'Attendance cannot be marked for a future date');
@@ -274,7 +274,7 @@ export async function taskRoutes(app: FastifyInstance): Promise<void> {
     return app.db.transaction(async (tx) => {
       // Assignment writers lock the same user row. Recheck after waiting before changing the day.
       const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, actor.id)).for('share');
-      if (!current?.active || current.role !== actor.role || !can(current.role, 'attendance.mark')) throw new DomainError('ATTENDANCE_OPERATOR_CHANGED', 409, 'The operator or attendance permission changed. Check the original operator and site.');
+      if (!current?.active || current.role !== actor.role || !can(current.role, 'attendance.mark')) throw conflict('ATTENDANCE_ACCESS_CHANGED', 'ATTENDANCE_OPERATOR_CHANGED');
       assertProjectAccess({ ...req.user, role: current.role, projectIds: current.role === 'supervisor' ? await projectIdsOf(tx, actor.id) : req.user.projectIds }, id);
       const p = await assertProject(tx, id);
       const hasFence = p.geofenceLat !== null && p.geofenceLng !== null && p.geofenceRadiusM !== null;

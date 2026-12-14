@@ -1,4 +1,4 @@
-import { AUTHORITY_STATUS_LABEL, AUTHORITY_STATUSES, can, type AuthorityStatus } from '@aghora/shared';
+import { AUTHORITY_STATUS_LABEL, AUTHORITY_STATUSES, can, type AuthorityStatus, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Building, CalendarCheck, CalendarClock, CalendarDays, Hash, Save } from 'lucide-react';
@@ -69,7 +69,7 @@ function ApprovalSession({ id }: { id: string }) {
       fresh.role !== openingRole ||
       fresh.role === 'supervisor'
     ) {
-      throw new ApiError(409, 'JV_OPERATOR_CHANGED', 'Return to the original authorised account and check this approval.');
+      throw new ApiError(409, 'JV_OPERATOR_CHANGED', CONFLICT_MESSAGES.JV_OPERATOR_CHANGED);
     }
     return fresh;
   };
@@ -83,7 +83,7 @@ function ApprovalSession({ id }: { id: string }) {
         await checkActor();
         const result = await api<JvApprovalDetail>(`/api/jv/approvals/${id}`, { cache: 'no-store' });
         if (result.id !== id || !Number.isFinite(Date.parse(result.updatedAt)))
-          throw new ApiError(403, 'JV_OPERATOR_CHANGED', 'The saved approval could not be confirmed.');
+          throw new ApiError(403, 'JV_OPERATOR_CHANGED', RECOVERY.notChecked('approval'));
         return result;
       } catch (error) {
         if (privateFailure(error)) setConcealed(true);
@@ -199,7 +199,7 @@ function ApprovalView({
           title="Approval access needs checking"
           action={<Button onClick={() => void check().catch(setCheckError)}>Check saved approval</Button>}
         >
-          Your entries are kept privately.
+          {RECOVERY.keptHere}
           <ErrorBanner error={checkError} />
         </Callout>
       )}

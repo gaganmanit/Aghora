@@ -157,7 +157,7 @@ function Inner({ unit, lead, settings, onClose }: { unit: UnitRow; lead?: LeadDe
           ) : linked ? (
             <Callout role="status" title="This unit has a booking"
               action={<Link className="font-semibold underline" to="/bookings/$id" params={{ id: linked }}>Open booking {current.bookingNo}</Link>}>
-              Confirm the buyer and amount before continuing. Another operator may have booked this unit.
+              Confirm the buyer and amount before continuing. Someone else may have booked this unit.
             </Callout>
           ) : changed ? (
             <Callout role="alert" tone="warning" title="Unit details changed">

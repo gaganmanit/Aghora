@@ -1,6 +1,6 @@
 import { currentPosition } from '../../geolocation';
 import type { AttendanceStatus } from '@aghora/shared';
-import { can } from '@aghora/shared';
+import { can, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -214,7 +214,7 @@ function AttendanceDay({
       const session = getTokens()?.accessToken;
       const pos = await currentPosition();
       if (!operatorId || !session || (getTokens()?.accessToken !== session && (await fetchMe()).id !== operatorId)) {
-        throw new ApiError(409, 'SESSION_CHANGED', 'Your session changed. Reload attendance before saving.');
+        throw new ApiError(409, 'SESSION_CHANGED', CONFLICT_MESSAGES.SESSION_CHANGED);
       }
       return api<MarkResult>(`/api/projects/${projectId}/attendance/${date}`, {
         method: 'PUT',
@@ -346,7 +346,7 @@ function AttendanceDay({
         />
       )}
 
-      {projectId && hideGrid && dirty && <Callout tone="info" title="Unsaved attendance is kept privately">
+      {projectId && hideGrid && dirty && <Callout tone="info" title="Your unsaved marks are still here">
         Check access to this day before reviewing your edits.
       </Callout>}
       {projectId && !hideGrid && (

@@ -1,4 +1,4 @@
-import { qtyToMilli, type StockTransferCreate } from '@aghora/shared';
+import { qtyToMilli, type StockTransferCreate, RECOVERY } from '@aghora/shared';
 import { ApiError } from '../../api';
 import type { TransferDetail } from './types';
 export type TransferInput = Omit<StockTransferCreate, 'requestId' | 'expectedOperatorId'>;
@@ -24,7 +24,7 @@ export function markTransferAccessCheck(actor: string, requestId: string | null,
 }
 export function retainTransfer(actor: string, intent: TransferIntent) {
   const previous = readTransferRef(actor);
-  if (previous && previous !== intent.requestId) throw new ApiError(409, 'TRANSFER_RECOVERY_PENDING', 'Check the earlier transfer before starting another.');
+  if (previous && previous !== intent.requestId) throw new ApiError(409, 'TRANSFER_RECOVERY_PENDING', RECOVERY.earlierFirst('transfer'));
   rememberTransfer(actor, intent); fallback.set(actor, intent.requestId);
   try {
     sessionStorage.setItem(slot(actor), intent.requestId);
@@ -34,7 +34,7 @@ export function retainTransfer(actor: string, intent: TransferIntent) {
 }
 export function forgetTransfer(actor: string, requestId: string) {
   const previous = readTransferRef(actor);
-  if (previous && previous !== requestId) throw new ApiError(409, 'TRANSFER_RECOVERY_PENDING', 'Another transfer is awaiting a check.');
+  if (previous && previous !== requestId) throw new ApiError(409, 'TRANSFER_RECOVERY_PENDING', RECOVERY.earlierFirst('transfer'));
   try { if (previous === requestId) sessionStorage.removeItem(slot(actor)); } catch { throw recoveryError(); }
   if (fallback.get(actor) === requestId) fallback.delete(actor);
   memory.delete(memoryKey(actor, requestId));
@@ -61,7 +61,7 @@ export function assertTransferRecord(value: CheckedTransfer, actor: string, requ
   if (!value || !uuid.test(value.id) || value.createdBy !== actor || requestId && value.requestId?.toLowerCase() !== requestId.toLowerCase() || id && value.id !== id
     || !uuid.test(value.fromProjectId) || !uuid.test(value.toProjectId) || value.fromProjectId === value.toProjectId || !Number.isFinite(Date.parse(value.updatedAt))
     || !['draft', 'submitted', 'verified', 'posted', 'cancelled'].includes(value.status) || !Array.isArray(value.lines) || !value.lines.length) {
-    throw new ApiError(502, 'TRANSFER_RESPONSE_MISMATCH', 'The saved transfer could not be confirmed. Keep its reference and check again.');
+    throw new ApiError(502, 'TRANSFER_RESPONSE_MISMATCH', RECOVERY.unexpectedReply('transfer'));
   }
 }
 export function sameTransferContents(record: CheckedTransfer, body: TransferInput) {

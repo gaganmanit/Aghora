@@ -65,7 +65,7 @@ import { purchaseBillLines, purchaseBills } from '../db/schema/bills.js';
 import { assetVerifications, assetWriteoffs, siteAssetEvents, siteAssets } from '../db/schema/inventory.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { items } from '../db/schema/procurement.js';
-import { DomainError, isUniqueViolation } from '../errors.js';
+import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, loadItems, type AuditInfo } from '../procurement/common.js';
 import { activeProject, idParams, valueOut, withoutMoney, workflowActionRoute, writeMovement } from './common.js';
@@ -92,7 +92,7 @@ function assetActionExpectation(req: FastifyRequest) {
   if (revision === undefined && operator === undefined) return undefined;
   if (revision === undefined || operator === undefined) throw new DomainError('ASSET_PRECONDITION_REQUIRED', 400, 'Give both the reviewed asset version and original account.');
   const stamp = actionRevision.parse(revision), id = z.string().uuid().parse(operator).toLowerCase();
-  if (id !== req.user.id.toLowerCase()) throw new DomainError('ASSET_OPERATOR_CHANGED', 409, 'Return to the account that opened this asset action and check the asset.');
+  if (id !== req.user.id.toLowerCase()) throw conflict('ASSET_OPERATOR_CHANGED');
   return stamp;
 }
 /** The asset is already locked. Read authority and compare the reviewed state before any event. */
@@ -102,7 +102,7 @@ async function reviewedAssetAction(tx: Tx, a: typeof siteAssets.$inferSelect, re
   const current: AuthUser = { id: req.user.id, role: user.role, projectIds: user.role === 'supervisor' ? await projectIdsOf(tx, req.user.id) : [] };
   if (moving && !can(current.role, 'assets.manage')) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to move this asset.');
   assertMayHandle(current, a.projectId);
-  if (expected !== undefined && Date.parse(expected) !== a.updatedAt.getTime()) throw new DomainError('ASSET_CHANGED', 409, 'This asset changed. Review its current site, holder and condition before continuing.');
+  if (expected !== undefined && Date.parse(expected) !== a.updatedAt.getTime()) throw conflict('ASSET_CHANGED');
   return current;
 }
 
@@ -394,7 +394,7 @@ export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, au
   return after;
 }
 
-const staleCheckIn = () => new DomainError('ASSET_CHECK_IN_STALE', 409, 'This asset has moved since the check-in was started. Refresh the asset and start a new check-in at its current site.');
+const staleCheckIn = () => conflict('ASSET_CHECK_IN_STALE');
 
 async function hasTransferEvent(db: DbOrTx, assetId: string): Promise<boolean> {
   const [event] = await db.select({ id: siteAssetEvents.id }).from(siteAssetEvents).where(and(eq(siteAssetEvents.assetId, assetId), eq(siteAssetEvents.event, 'transfer'))).limit(1);
@@ -443,7 +443,7 @@ const writeoffDocColumns = {
   docNo: assetWriteoffs.docNo,
 };
 
-const staleWriteoff = () => new DomainError('ASSET_WRITEOFF_STALE', 409, 'This asset has moved since the loss was reported. Refresh the asset and create a new write-off at its current site. Keep or discard the original evidence.');
+const staleWriteoff = () => conflict('ASSET_WRITEOFF_STALE');
 
 type WriteoffSnapshot = { projectId: string; transferRevision: string | null };
 type AssetSnapshot = { id: string; projectId: string; transferRevision: string | null };

@@ -1,4 +1,4 @@
-import { ASSET_CONDITION_LABEL, can } from '@aghora/shared';
+import { ASSET_CONDITION_LABEL, can, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { focusManager, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, getTokens, type SessionUser } from '../../api';
@@ -60,7 +60,7 @@ export function useAssetActionReview(a: AssetDetail, kind: 'transfer' | 'custody
       (generation !== qc.getQueryState(ME_KEY)?.dataUpdateCount &&
         (cached?.id !== fresh.id || cached?.role !== fresh.role || cached?.active !== fresh.active))
     )
-      throw new ApiError(409, 'ASSET_OPERATOR_CHANGED', 'Return to the original authorised account and check the asset.');
+      throw new ApiError(409, 'ASSET_OPERATOR_CHANGED', CONFLICT_MESSAGES.ASSET_OPERATOR_CHANGED);
     return token;
   }
   function failed(e: unknown) {
@@ -84,7 +84,7 @@ export function useAssetActionReview(a: AssetDetail, kind: 'transfer' | 'custody
       cached?.role !== operator.role ||
       !cached?.active
     )
-      throw new ApiError(403, 'ASSET_OPERATOR_CHANGED', 'The current asset could not be confirmed.');
+      throw new ApiError(403, 'ASSET_OPERATOR_CHANGED', RECOVERY.notChecked('asset'));
     const permitted =
       kind === 'transfer'
         ? can(operator.role, 'assets.manage')
@@ -135,9 +135,9 @@ export function useAssetActionReview(a: AssetDetail, kind: 'transfer' | 'custody
   );
   const blocked = hidden || stale || checking || opened.condition === 'written_off';
   const before = async () => {
-    if (blocked) throw new ApiError(409, 'ASSET_CHANGED', 'Check the current asset before continuing.');
+    if (blocked) throw new ApiError(409, 'ASSET_CHANGED', CONFLICT_MESSAGES.ASSET_CHANGED);
     await identity();
-    if (stamp(latest.current) !== stamp(opened)) throw new ApiError(409, 'ASSET_CHANGED', 'This asset changed. Check its current state.');
+    if (stamp(latest.current) !== stamp(opened)) throw new ApiError(409, 'ASSET_CHANGED', CONFLICT_MESSAGES.ASSET_CHANGED);
     return { 'if-match': JSON.stringify(opened.updatedAt), 'x-expected-operator-id': operator.id };
   };
   const feedback = (

@@ -1,3 +1,4 @@
+import { RECOVERY } from '@aghora/shared';
 import { ApiError } from '../../api';
 import type { DocSettings } from '../../masterData';
 import type { QuoteDetail } from './types';
@@ -13,7 +14,7 @@ export function quotationDocumentContacts(quote: QuoteDetail, settings: DocSetti
 /** A successful response must describe the exact document that was opened. */
 export function checkQuotationId(id: string, quote: QuoteDetail | undefined) {
   if (!quote || quote.id !== id) {
-    throw new ApiError(409, 'QUOTATION_MISMATCH', 'Could not confirm the requested quotation. Open it again.');
+    throw new ApiError(409, 'QUOTATION_MISMATCH', RECOVERY.unexpectedReply('quotation'));
   }
   return quote;
 }

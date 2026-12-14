@@ -1,4 +1,4 @@
-import { can } from '@aghora/shared';
+import { can, RECOVERY } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -40,7 +40,7 @@ export function useBookingMoneyRequest(b: BookingDetail, operation: MoneyOperati
   const [storageFailed, setStorageFailed] = useState(false);
   const mounted = useRef(true), busy = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const problem = () => new ApiError(409, 'BOOKING_MONEY_OPERATOR_CHANGED', 'Return to the original account and check this saved request.');
+  const problem = () => new ApiError(409, 'BOOKING_MONEY_OPERATOR_CHANGED', RECOVERY.otherLogin('booking payment'));
   const hold = () => { context.current.epoch++; if (mounted.current) { setNeedsCheck(true); setFound(null); } };
   const same = (epoch: number) => mounted.current && epoch === context.current.epoch && eligible(qc.getQueryData<SessionUser>(['me'])) && b.id === opening.booking;
   const confirm = async () => {
@@ -68,12 +68,12 @@ export function useBookingMoneyRequest(b: BookingDetail, operation: MoneyOperati
       const epoch = context.current.epoch;
       await confirm();
       const saved = request ? await api<Saved>(`/api/bookings/${opening.booking}/money-requests/${request}?expectedOperatorId=${opening.actor}`) : { voucherId: null };
-      if (saved.voucherId !== null && typeof saved.voucherId !== 'string') throw new ApiError(0, 'BOOKING_MONEY_UNCONFIRMED', 'The saved request could not be confirmed. Check again.');
+      if (saved.voucherId !== null && typeof saved.voucherId !== 'string') throw new ApiError(0, 'BOOKING_MONEY_UNCONFIRMED', RECOVERY.notChecked('booking payment'));
       if (saved.voucherId && (!uuid.test(saved.voucherId) || (operation === 'adjust' ? saved.kind !== 'advance_adjustment' : !['token', 'payment'].includes(saved.kind ?? '')))) {
-        throw new ApiError(409, 'BOOKING_MONEY_MISMATCH', 'This saved request could not be matched to this operation. Review the booking receipts.');
+        throw new ApiError(409, 'BOOKING_MONEY_MISMATCH', RECOVERY.unexpectedReply('booking payment'));
       }
       const current = !saved.voucherId ? await api<BookingDetail>(`/api/bookings/${opening.booking}`) : null;
-      if (current && current.id !== opening.booking) throw new ApiError(409, 'BOOKING_MONEY_MISMATCH', 'The booking could not be confirmed.');
+      if (current && current.id !== opening.booking) throw new ApiError(409, 'BOOKING_MONEY_MISMATCH', RECOVERY.unexpectedReply('booking'));
       await confirm();
       if (!same(epoch)) throw problem();
       if (current) qc.setQueryData(bookingKey(opening.booking), current);
@@ -92,7 +92,7 @@ export function useBookingMoneyRequest(b: BookingDetail, operation: MoneyOperati
       const payload = operation === 'adjust' ? adjustment : body;
       const result = await api<{ voucherId: string; replayed?: boolean }>(`/api/bookings/${opening.booking}/${operation === 'receipt' ? 'receipts' : 'adjust-advance'}`, { method: 'POST', body: { ...payload, requestId: request, expectedOperatorId: opening.actor } });
       await confirm(); if (!same(epoch)) throw problem();
-      if (!result.voucherId || !uuid.test(result.voucherId)) throw new ApiError(0, 'BOOKING_MONEY_UNCONFIRMED', 'The saved voucher could not be confirmed. Check this request.');
+      if (!result.voucherId || !uuid.test(result.voucherId)) throw new ApiError(0, 'BOOKING_MONEY_UNCONFIRMED', RECOVERY.notChecked('voucher'));
       return result;
     },
     onSuccess: async (saved, attempt) => {
@@ -144,11 +144,11 @@ export function BookingMoneyFeedback({ flow }: { flow: BookingMoneyFlow }) {
   }, [flow.waiting, flow.key, flow.privateDraft, flow.blocked, flow.found?.voucherId, flow.error]);
   return <section ref={notice} tabIndex={-1} aria-label="Booking payment recovery" className="scroll-mt-20 space-y-3 outline-none [overflow-wrap:anywhere]">
     {!flow.waiting && <ErrorBanner error={flow.error} />}
-    {flow.privateDraft ? <Callout tone="warning" title="Payment account needs review">Your entries are kept privately. Return to the original account and check this saved request.</Callout>
+    {flow.privateDraft ? <Callout tone="warning" title="You signed in as someone else">{RECOVERY.keptHere} {RECOVERY.otherLogin('booking payment')}</Callout>
       : flow.found?.voucherId ? <Callout tone="success" title="Saved request found" action={<Link to="/vouchers/$id" params={{ id: flow.found.voucherId }} className="font-semibold underline">Open voucher</Link>}>Review the voucher and its current status before continuing.</Callout>
         : flow.waiting ? <Callout role="status">{flow.saving ? 'Saving the request…' : 'Checking the saved request…'}</Callout>
           : flow.blocked && !flow.key ? <Callout tone="info" title="Check booking details">Your entries are kept. Check the booking before creating a voucher.</Callout>
-          : flow.key ? <Callout title={flow.absent ? 'No voucher found for this request' : 'Request result unconfirmed'} tone="warning">{flow.blocked ? 'This booking cannot take another request here. Check the saved request or review the booking.' : flow.absent ? 'Retrying may create a draft voucher if the earlier request did not reach the server. Review the booking receipts before continuing.' : 'Check this request before creating another voucher. Closing keeps its recovery reference.'}</Callout> : null}
+          : flow.key ? <Callout title={flow.absent ? 'No voucher found for this request' : 'Request result unconfirmed'} tone="warning">{flow.blocked ? 'This booking already has a payment waiting to be checked. Check that payment first, or open the booking.' : flow.absent ? 'Retrying may create a draft voucher if the earlier request did not reach the server. Review the booking receipts before continuing.' : 'Check this request before creating another voucher. Closing keeps its recovery reference.'}</Callout> : null}
     {flow.storageFailed && <Callout tone="warning">Keep this page open until confirmed. This browser could not store the recovery reference for a reload.</Callout>}
   </section>;
 }

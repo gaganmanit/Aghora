@@ -1,4 +1,4 @@
-import { can, formatINR } from '@aghora/shared';
+import { can, formatINR, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowDownLeft, ArrowUpRight, Boxes, Hammer, IndianRupee, TriangleAlert, Warehouse } from 'lucide-react';
@@ -157,7 +157,7 @@ export function StockPage() {
       {canIssue && pending && <Callout tone="warning" className="mb-5" title="Unconfirmed stock issue" action={<Button variant="secondary" onClick={() => openIssue('recover')}>Review saved issue</Button>}>
         A saved request still needs confirmation. Check it before recording another issue.
       </Callout>}
-      {canIssue && !!recoveryError && <Callout tone="warning" className="mb-5" title="Stock issue recovery unavailable" action={<Button variant="secondary" onClick={() => me && readRecovery(me.id)}>Retry recovery</Button>}><ErrorBanner error={recoveryError} /></Callout>}
+      {canIssue && !!recoveryError && <Callout tone="warning" className="mb-5" title="Stock issue recovery unavailable" action={<Button variant="secondary" onClick={() => me && readRecovery(me.id)}>Try again</Button>}><ErrorBanner error={recoveryError} /></Callout>}
       <div className="mb-5 grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-3">
         {office && <StatCard label="Stock value" value={list.error ? '—' : formatINR(totalValue)} sub="At weighted average cost" icon={IndianRupee} tone="blue" loading={list.isPending} className="col-span-2 lg:col-span-1" />}
         <StatCard label="Items in stock" value={list.error ? '—' : inStock.filter((b) => Number(b.qty) > 0).length} sub={list.error ? 'Stock totals unavailable' : `At ${sites} ${sites === 1 ? 'site' : 'sites'}`} icon={Boxes} tone="violet" loading={list.isPending} />
@@ -298,14 +298,14 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
   const checkAccess = async (target: string) => {
     const current = await fetchMe();
     if (!mounted.current || current.id !== actorId || !can(current.role, 'stock.issue')) {
-      throw new ApiError(409, 'STOCK_ISSUE_OPERATOR_CHANGED', 'The operator changed. Return to the original account to check this request.');
+      throw new ApiError(409, 'STOCK_ISSUE_OPERATOR_CHANGED', RECOVERY.loginOrAccessChanged('stock issue'));
     }
     const permitted = await api<Project[]>('/api/projects');
-    if (!mounted.current) throw new ApiError(409, 'STOCK_ISSUE_OPERATOR_CHANGED', 'The session changed. Check this request from the original account.');
+    if (!mounted.current) throw new ApiError(409, 'STOCK_ISSUE_OPERATOR_CHANGED', RECOVERY.otherLogin('stock issue'));
     qc.setQueryData([...STOCK_KEY, 'projects', actorId], permitted);
-    if (!permitted.some(p => p.id === target)) throw new ApiError(403, 'STOCK_ISSUE_ACCESS_CHANGED', 'The original site is unavailable. The request is kept privately.');
+    if (!permitted.some(p => p.id === target)) throw new ApiError(403, 'STOCK_ISSUE_ACCESS_CHANGED', RECOVERY.siteUnavailable('stock issue'));
     await qc.refetchQueries({ queryKey: [...STOCK_KEY, 'balances', actorId], exact: true });
-    if (!mounted.current) throw new ApiError(409, 'STOCK_ISSUE_OPERATOR_CHANGED', 'The session changed. Check this request from the original account.');
+    if (!mounted.current) throw new ApiError(409, 'STOCK_ISSUE_OPERATOR_CHANGED', RECOVERY.otherLogin('stock issue'));
   };
   const confirmed = async (receipt: StockIssueReceipt, record: StockIssueIntent) => {
     assertStockIssueReceipt(receipt, record);
@@ -327,7 +327,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
       const existing = readStockIssue(actorId);
       if (existing && existing.requestId !== record.requestId) {
         adopt(existing); setVerifiedAccess(false);
-        throw new ApiError(409, 'STOCK_ISSUE_PENDING', 'Review the unconfirmed stock issue before starting another.');
+        throw new ApiError(409, 'STOCK_ISSUE_PENDING', RECOVERY.earlierFirst('stock issue'));
       }
       storeStockIssue(record);
       adopt(record); setVerifiedAccess(false); setNotFound(false);
@@ -409,7 +409,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
         {notFound ? 'No saved issue was found. Retry this exact request when ready.' : 'Check whether this issue was saved before sending it again.'}
       </Callout>}
       <ErrorBanner error={check.error ?? save.error ?? contextError} />
-      {!reveal && <p className="text-sm text-slate-600">The saved request stays private until its operator and site are checked.</p>}
+      {!reveal && <p className="text-sm text-slate-600">{RECOVERY.checkingAccess('stock issue')}</p>}
       {reveal && <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
         <Field label="Site" error={err('projectId')}><Select value={projectId} disabled={frozen} aria-invalid={!!err('projectId')} onChange={event => { setProjectId(event.target.value); setItemId(''); }}>
           <option value="">Choose the site</option>{availableSites.map(p => <option key={p.id} value={p.id}>{p.code} {p.name}</option>)}

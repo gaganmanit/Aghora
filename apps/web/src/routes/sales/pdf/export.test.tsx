@@ -82,7 +82,7 @@ it('blocks a different quotation ID before loading the PDF renderer', async () =
   const build = vi.spyOn(renderer, 'buildQuotationPdf').mockImplementation(() => { throw Error('Must not render'); });
   renderWithQuery(<QuotationPdfButton quote={quote} />);
   await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
-  expect((await screen.findByRole('alert')).textContent).toContain('requested quotation');
+  expect((await screen.findByRole('alert')).textContent).toContain('unexpected answer about this quotation');
   expect(build).not.toHaveBeenCalled();
 });
 

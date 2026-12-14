@@ -30,7 +30,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
 import { projects } from '../db/schema/masters.js';
 import { bookings, channelPartners, leadActivities, leadFollowUps, leads, quotations, quotationTiers } from '../db/schema/sales.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from './common.js';
 
 // Previous clients send neither header. New clients pin both values when a form opens.
@@ -43,14 +43,14 @@ function checkLeadWrite(req: FastifyRequest, current?: Date) {
   if (operator === undefined && revision === undefined) return;
   const expectedActor = z.string().uuid().parse(operator);
   if (expectedActor.toLowerCase() !== req.user.id) {
-    throw new DomainError('LEAD_OPERATOR_CHANGED', 409, 'Return to the original account to review this lead.');
+    throw conflict('LEAD_OPERATOR_CHANGED');
   }
   if (!current) {
     z.undefined().parse(revision);
     return;
   }
   if (Date.parse(leadRevision.parse(revision)) !== current.getTime()) {
-    throw new DomainError('LEAD_CHANGED', 409, 'This lead changed. Review the latest details before saving.');
+    throw conflict('LEAD_CHANGED');
   }
 }
 
@@ -284,7 +284,7 @@ async function lockFollowUp(tx: Tx, id: string, opening: Actor) {
   const actor = await currentCrmActor(tx, opening);
   const [followUp] = await tx.select().from(leadFollowUps).where(eq(leadFollowUps.id, id)).for('update');
   if (!followUp) throw notFound('Follow-up');
-  if (followUp.leadId !== reference.leadId) throw new DomainError('FOLLOW_UP_CHANGED', 409, 'The follow-up changed. Check its current lead before retrying.');
+  if (followUp.leadId !== reference.leadId) throw conflict('FOLLOW_UP_CHANGED');
   if (followUp.status !== 'open') throw new DomainError('FOLLOW_UP_CLOSED', 409, 'This follow-up is already closed');
   return { lead, followUp, actor };
 }

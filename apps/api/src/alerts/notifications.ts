@@ -7,7 +7,7 @@ import { getDocType, onTransition, type TransitionEvent } from '../approvals/wor
 import type { DbOrTx } from '../db/client.js';
 import { notifications } from '../db/schema/alerts.js';
 import { userProjects, users } from '../db/schema/identity.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { rupeesText } from './text.js';
 
@@ -271,7 +271,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/notifications/read-all', signedIn, async (req) => {
     const { expectedOperatorId } = markAll.parse(req.body ?? {});
     if (expectedOperatorId && expectedOperatorId.toLowerCase() !== req.user.id) {
-      throw new DomainError('NOTIFICATION_OPERATOR_CHANGED', 409, 'The signed-in account changed. Review the notifications before marking them read.');
+      throw conflict('NOTIFICATION_OPERATOR_CHANGED');
     }
     const done = await app.db
       .update(notifications)

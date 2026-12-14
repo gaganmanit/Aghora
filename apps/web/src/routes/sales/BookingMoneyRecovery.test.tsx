@@ -75,7 +75,7 @@ it('restores receipt recovery after reload on a cancelled booking without offeri
 });
 it('blocks stale cached actor creation and retains its opaque reference',async()=>{
  const {qc}=mount();const d=await receipt();actor=user('owner');setTokens({accessToken:'fictional-other-money',refreshToken:'fictional-other-refresh'});
- await userEvent.click(d.getByRole('button',{name:'Create receipt'}));await waitFor(()=>expect(qc.isMutating()).toBe(0));expect(sent).toHaveLength(0);await d.findByText('Payment account needs review');expect(d.queryByLabelText('Narration (optional)')).toBeNull();
+ await userEvent.click(d.getByRole('button',{name:'Create receipt'}));await waitFor(()=>expect(qc.isMutating()).toBe(0));expect(sent).toHaveLength(0);await d.findByText('You signed in as someone else');expect(d.queryByLabelText('Narration (optional)')).toBeNull();
  const refs=Array.from({length:sessionStorage.length},(_,i)=>sessionStorage.getItem(sessionStorage.key(i)!)!);expect(refs).toHaveLength(1);expect(refs[0]).toMatch(/^[\da-f-]{36}$/i);
 });
 it('does not disclose a delayed recovery result after an account change',async()=>{
@@ -122,7 +122,7 @@ it('retains editable input after a definitive receipt validation refusal',async(
 });
 it('holds a request on operator mismatch without clearing its reference or trying a write again',async()=>{
  server.use(http.post('/api/bookings/:id/receipts',async({request})=>{sent.push(await request.json() as Record<string,unknown>);return HttpResponse.json({code:'BOOKING_MONEY_OPERATOR_CHANGED',message:'Return to the original account.'},{status:409});}));
- mount();const d=await receipt();await userEvent.click(d.getByRole('button',{name:'Create receipt'}));await d.findByText('Payment account needs review');
+ mount();const d=await receipt();await userEvent.click(d.getByRole('button',{name:'Create receipt'}));await d.findByText('You signed in as someone else');
  expect(sessionStorage.getItem(`aghora.booking-money.${owner.id}.${b.id}.receipt`)).toBe(sent[0]!.requestId);expect(d.queryByLabelText('Narration (optional)')).toBeNull();expect(sent).toHaveLength(1);expect(checks).toHaveLength(0);
 });
 it('keeps a late successful receipt unresolved when the token silently changed during its POST',async()=>{
@@ -139,7 +139,7 @@ it('requires an explicit saved-request check when the original account regains p
 });
 it('does not accept a saved request belonging to the other booking money operation',async()=>{
  lookup={voucherId,kind:'advance_adjustment',status:'draft'};mount();const d=await receipt();await userEvent.click(d.getByRole('button',{name:'Create receipt'}));
- await d.findByText('This saved request could not be matched to this operation. Review the booking receipts.');expect(d.queryByRole('link',{name:'Open voucher'})).toBeNull();expect(d.queryByRole('button',{name:'Retry receipt request'})).toBeNull();expect(sent).toHaveLength(1);
+ await d.findByText(/unexpected answer about this booking payment/);expect(d.queryByRole('link',{name:'Open voucher'})).toBeNull();expect(d.queryByRole('button',{name:'Retry receipt request'})).toBeNull();expect(sent).toHaveLength(1);
 });
 
 it('removes cached buyer and booking amounts when a preflight discovers loss of office access', async () => {

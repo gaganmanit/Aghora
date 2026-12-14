@@ -61,7 +61,7 @@ async function failed() {
   const mounted = mount(); await fill();
   await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
   await waitFor(() => expect(posts).toHaveLength(1));
-  await screen.findByText('Upload needs confirmation');
+  await screen.findByText('Was the document saved?');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Check saved document' })).toHaveProperty('disabled', false));
   return mounted;
 }
@@ -99,7 +99,7 @@ it('blocks synchronous duplicate clicks before hashing or checking the operator'
   const { onSaved } = mount(); await fill();
   const button = screen.getByRole('button', { name: 'Upload' });
   await act(async () => { fireEvent.click(button); fireEvent.click(button); });
-  await screen.findByText('Upload needs confirmation');
+  await screen.findByText('Was the document saved?');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Check saved document' })).toHaveProperty('disabled', false));
   expect(posts).toHaveLength(1); expect(onSaved).not.toHaveBeenCalled();
 });
@@ -123,7 +123,7 @@ it('preserves the selected file and typed details through a background project r
 it('checks the operator before lookup, hides the previous operator’s file and metadata and never sends it under another account', async () => {
   const { client, onSaved } = await failed(); actor = user('owner');
   await userEvent.click(screen.getByRole('button', { name: 'Check saved document' }));
-  await screen.findByText(/account changed|operator changed/i);
+  await screen.findByText(/different login|site access or role changed|signed in as someone else/i);
   expect(screen.queryByLabelText('Title')).toBeNull(); expect(screen.queryByText(picked.name)).toBeNull();
   expect(posts).toHaveLength(1); expect(lookupReads).toBe(0); expect(onSaved).not.toHaveBeenCalled();
   await act(async () => { client.setQueryData(['me'], actor); });
@@ -134,7 +134,7 @@ it('checks the operator before lookup, hides the previous operator’s file and 
 it('keeps a pending upload private after site loss and restores its file when access returns', async () => {
   mode = 'absent'; const { onSaved } = await failed(); projects = [];
   await userEvent.click(screen.getByRole('button', { name: 'Check saved document' }));
-  await screen.findByText(/original site.*unavailable/i);
+  await screen.findByText(/no longer have access to the site/i);
   expect(screen.queryByText(picked.name)).toBeNull(); expect(screen.queryByLabelText('Title')).toBeNull();
   expect(posts).toHaveLength(1); expect(lookupReads).toBe(0);
   projects = [PROJECT];
@@ -161,7 +161,7 @@ it('retains a pending File in memory across same-tab dialog remount without pers
 it('keeps identity mismatches unconfirmed rather than accepting an unrelated document', async () => {
   const { onSaved } = await failed(); receipt = { ...receipt!, createdBy: newId() };
   await userEvent.click(screen.getByRole('button', { name: 'Check saved document' }));
-  await screen.findByText(/does not match this upload/i);
+  await screen.findByText(/unexpected answer/i);
   expect(onSaved).not.toHaveBeenCalled(); expect(posts).toHaveLength(1); expect(sessionStorage.getItem(key)).not.toBeNull();
 });
 
@@ -169,7 +169,7 @@ it('keeps identity mismatches unconfirmed rather than accepting an unrelated doc
 it('keeps the private request after a failed preflight without submitting, then allows explicit lookup and exact retry', async () => {
   mode = 'absent'; mount(); await fill(); failProjects = true;
   await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
-  await screen.findByText('Upload needs confirmation');
+  await screen.findByText('Was the document saved?');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Check saved document' })).toHaveProperty('disabled', false));
   expect(posts).toHaveLength(0); expect(sessionStorage.getItem(key)).not.toBeNull();
   expect(screen.getByText(picked.name)).toBeTruthy();

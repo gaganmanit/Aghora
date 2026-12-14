@@ -1,4 +1,4 @@
-import { can, CONTRACT_MODEL_LABEL, formatINR } from '@aghora/shared';
+import { can, CONTRACT_MODEL_LABEL, formatINR, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -75,7 +75,7 @@ function OrderReview({ id, sites }: { id: string; sites: string[] | null }) {
     refetchOnMount: 'always',
     queryFn: async () => {
       const row = await api<WoDetail>(`/api/work-orders/${id}`, { cache: 'no-store' });
-      if (row.id !== id || !row.updatedAt) throw new ApiError(409, 'WO_CHANGED', 'Check the work order again before continuing.');
+      if (row.id !== id || !row.updatedAt) throw new ApiError(409, 'WO_CHANGED', CONFLICT_MESSAGES.WO_CHANGED);
       if (sites && (!sites.includes(row.projectId) || row.status !== 'posted' || row.valuePaise !== undefined)) {
         throw new ApiError(403, 'WO_ACCESS_CHANGED', 'This work order is outside your current site assignment.');
       }

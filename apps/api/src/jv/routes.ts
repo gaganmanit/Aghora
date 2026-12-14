@@ -49,7 +49,7 @@ import { users } from '../db/schema/identity.js';
 import { projects } from '../db/schema/masters.js';
 import { accounts } from '../db/schema/accounting.js';
 import { vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { assertCashBank } from '../sales/commissions.js';
 import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from '../sales/common.js';
@@ -67,7 +67,7 @@ function approvalExpectation(req: FastifyRequest) {
   if (revision === undefined && operator === undefined) return {};
   const operatorId = z.string().uuid().parse(operator).toLowerCase();
   const stamp = approvalRevision.parse(revision);
-  if (operatorId !== req.user.id.toLowerCase()) throw new DomainError('JV_OPERATOR_CHANGED', 409, 'Return to the account that opened this approval and review it before continuing.');
+  if (operatorId !== req.user.id.toLowerCase()) throw conflict('JV_OPERATOR_CHANGED');
   return { revision: stamp };
 }
 async function reviewedApproval(tx: Tx, id: string, req: FastifyRequest, expected: ReturnType<typeof approvalExpectation>, editing = false) {
@@ -79,7 +79,7 @@ async function reviewedApproval(tx: Tx, id: string, req: FastifyRequest, expecte
   const [current] = await tx.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, req.user.id)).for('share');
   if (!current?.active) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in required');
   if (current.role === 'supervisor' || (editing && !can(current.role, 'jv.manage'))) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to change this approval.');
-  if (expected.revision !== undefined && Date.parse(expected.revision) !== approval.updatedAt.getTime()) throw new DomainError('JV_APPROVAL_CHANGED', 409, 'This approval or its papers changed. Review the saved approval before continuing.');
+  if (expected.revision !== undefined && Date.parse(expected.revision) !== approval.updatedAt.getTime()) throw conflict('JV_APPROVAL_CHANGED');
   return { approval, actor: { id: req.user.id, role: current.role } };
 }
 

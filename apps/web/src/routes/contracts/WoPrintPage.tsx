@@ -1,4 +1,4 @@
-import { amountInWords, CONTRACT_MODEL_LABEL, formatINR } from '@aghora/shared';
+import { amountInWords, CONTRACT_MODEL_LABEL, formatINR, RECOVERY } from '@aghora/shared';
 import { hashKey, useQuery } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
@@ -11,7 +11,7 @@ import { woKey, type WoDetail } from './types';
 
 function checkWorkOrderId(id: string, value: WoDetail | undefined): WoDetail {
   if (!value || value.id !== id)
-    throw new ApiError(409, 'WO_PRINT_IDENTITY', 'The requested work order could not be confirmed. Retry its preview.');
+    throw new ApiError(409, 'WO_PRINT_IDENTITY', RECOVERY.unexpectedReply('work order'));
   return value;
 }
 const printBasis = (wo: WoDetail, settings: Map<string, unknown> | undefined) => hashKey([wo, docSettings(settings)]);
@@ -74,7 +74,7 @@ function WorkOrderPreview({ id }: { id: string }) {
 
   const identityError =
     q.data && q.data.id !== id
-      ? new ApiError(409, 'WO_PRINT_IDENTITY', 'The requested work order could not be confirmed. Retry its preview.')
+      ? new ApiError(409, 'WO_PRINT_IDENTITY', RECOVERY.unexpectedReply('work order'))
       : null;
   const error = failed ?? q.error ?? settingsQ.error ?? identityError;
   if (error)

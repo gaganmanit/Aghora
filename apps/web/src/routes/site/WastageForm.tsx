@@ -1,4 +1,4 @@
-import { qtyToMilli, WASTAGE_REASON_LABEL, WASTAGE_REASONS, type WastageReason } from '@aghora/shared';
+import { qtyToMilli, WASTAGE_REASON_LABEL, WASTAGE_REASONS, type WastageReason, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Send } from 'lucide-react';
@@ -36,13 +36,13 @@ export function EditWastagePage({ id }: { id: string }) {
     queryKey: docKey('wastage', id),
     queryFn: async () => {
       const value = await api<WastageDetail>(`/api/wastage/${id}`);
-      if (value.id !== id) throw new Error('The requested wastage could not be confirmed.');
+      if (value.id !== id) throw new Error(RECOVERY.unexpectedReply('wastage'));
       return value;
     },
   });
   if (q.error && (!q.data || (q.error instanceof ApiError && [401, 403, 404].includes(q.error.status)))) return <ErrorBanner error={q.error} />;
   if (!q.data) return null;
-  if (q.data.id !== id) return <ErrorBanner error={new Error('The requested wastage could not be confirmed.')} />;
+  if (q.data.id !== id) return <ErrorBanner error={new Error(RECOVERY.unexpectedReply('wastage'))} />;
   return (
     <div>
       <PageHeader eyebrow={<BackLink to={`/stock-control/wastage/${id}`}>Back to the log</BackLink>} title="Edit wastage" />
@@ -244,7 +244,7 @@ export function WastageForm({ initial: observed, readError, onDone }: { initial?
           headers: known.revision ? { 'if-match': JSON.stringify(known.revision) } : undefined,
           body: input,
         });
-        if (response.id !== known.id) throw new Error('The saved wastage identity could not be confirmed.');
+        if (response.id !== known.id) throw new Error(RECOVERY.unexpectedReply('wastage'));
         known = { ...known, revision: response.updatedAt, expected: response.itemId ? bodyOf(response) : input };
         putSaved(known);
         if (response.projectId) qc.setQueryData(docKey('wastage', known.id), response);
@@ -259,7 +259,7 @@ export function WastageForm({ initial: observed, readError, onDone }: { initial?
         stage.current = 'create';
         creationUncertain.current = true;
         const response = await api<WastageDetail>('/api/wastage', { method: 'POST', body: { projectId, ...input } });
-        if (!response.id) throw new Error('The saved wastage identity could not be confirmed.');
+        if (!response.id) throw new Error(RECOVERY.unexpectedReply('wastage'));
         known = {
           id: response.id,
           projectId,
@@ -271,7 +271,7 @@ export function WastageForm({ initial: observed, readError, onDone }: { initial?
         };
         putSaved(known);
         creationUncertain.current = false;
-        if (response.projectId && !identityMatches(response, known)) throw new Error('The saved wastage identity could not be confirmed.');
+        if (response.projectId && !identityMatches(response, known)) throw new Error(RECOVERY.unexpectedReply('wastage'));
         if (response.projectId) qc.setQueryData(docKey('wastage', known.id), response);
       }
       for (const f of photos.slice(known.uploaded)) {
@@ -294,9 +294,9 @@ export function WastageForm({ initial: observed, readError, onDone }: { initial?
             body: {},
           })
         : await api<WastageDetail>(`/api/wastage/${known.id}`);
-      if (saved.id !== known.id || (saved.projectId && !identityMatches(saved, known))) throw new Error('The saved wastage identity could not be confirmed.');
+      if (saved.id !== known.id || (saved.projectId && !identityMatches(saved, known))) throw new Error(RECOVERY.unexpectedReply('wastage'));
       if (!submit && known.revision && changed(saved, known))
-        throw new ApiError(409, 'WASTAGE_CHANGED', 'The saved wastage changed. Review it before continuing.');
+        throw new ApiError(409, 'WASTAGE_CHANGED', CONFLICT_MESSAGES.WASTAGE_CHANGED);
       return { saved, submit };
     },
     onError: (error) => {

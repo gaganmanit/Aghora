@@ -11,7 +11,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
 import { parties } from '../db/schema/masters.js';
 import { items, purchaseOrders, vendorItems, vendorVerifications } from '../db/schema/procurement.js';
-import { DomainError, isUniqueViolation } from '../errors.js';
+import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import type { Actor } from '../accounting/posting.js';
 import { actorAndAudit, type AuditInfo } from './common.js';
 
@@ -22,13 +22,13 @@ const rateRevision = z.string().regex(/^"[^"]+"$/, 'Use a double-quoted rate rev
   .transform(value => value.slice(1, -1)).pipe(z.string().datetime());
 const rateOperator = z.object({ expectedOperatorId: z.string().uuid().optional() }).passthrough();
 async function assertRateEditor(tx: Tx, actorId: string, expected?: string) {
-  if (expected && expected.toLowerCase() !== actorId) throw new DomainError('VENDOR_RATE_OPERATOR_CHANGED', 409, 'The signed-in account changed. Return to the account that opened this rate.');
+  if (expected && expected.toLowerCase() !== actorId) throw conflict('VENDOR_RATE_OPERATOR_CHANGED');
   const [actor] = await tx.select({ active: users.active, role: users.role }).from(users).where(eq(users.id, actorId)).for('share');
   if (!actor?.active || !can(actor.role, 'purchase.manage')) throw new DomainError('FORBIDDEN', 403, 'You cannot change supplier rates.');
 }
 
 const vendorNotFound = () => new DomainError('VENDOR_NOT_FOUND', 404, 'Vendor not found');
-const staleVerification = () => new DomainError('VENDOR_VERIFICATION_STALE', 409, 'The vendor details or verification decision have changed. Refresh the vendor, review the current details and start a new visit.');
+const staleVerification = () => conflict('VENDOR_VERIFICATION_STALE');
 const verificationRevision = (vendor: typeof parties.$inferSelect) => vendor.verificationRevision ?? vendor.id;
 
 /** The vendor party (type vendor); 404 VENDOR_NOT_FOUND otherwise. */
@@ -321,7 +321,7 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
       const [before] = await tx.select().from(vendorItems).where(eq(vendorItems.id, id)).for('update');
       if (!before) throw new DomainError('NOT_FOUND', 404, 'Vendor rate not found');
       if (expected !== undefined && Date.parse(expected) !== before.updatedAt.getTime()) {
-        throw new DomainError('VENDOR_RATE_CHANGED', 409, 'This supplier rate changed. Check the saved rate and compare your entries before saving.');
+        throw conflict('VENDOR_RATE_CHANGED');
       }
       if (patch.gstBps !== undefined) await assertGstRates(tx, [patch.gstBps]);
       const [after] = await tx.update(vendorItems).set({ ...patch,

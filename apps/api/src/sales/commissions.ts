@@ -21,7 +21,7 @@ import { accounts } from '../db/schema/accounting.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { bookings, channelPartners, commissions, units } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import type { VoucherLineRow } from '../db/schema/vouchers.js';
 import { createVoucher, registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
@@ -271,7 +271,7 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
           && expected.netPaise === c.netPaise && expected.cancelledVoucherId === c.cancelledVoucherId
         : b.stage !== 'cancelled';
       if (!reviewed) {
-        throw new DomainError('COMMISSION_CHANGED', 409, 'Refresh the ledger and review the booking and payable before creating a payment.');
+        throw conflict('COMMISSION_CHANGED');
       }
       await assertCashBank(tx, body.cashBankAccountId);
       const [partner] = await tx.select({ name: channelPartners.name, partyId: channelPartners.partyId }).from(channelPartners).where(eq(channelPartners.id, c.channelPartnerId));

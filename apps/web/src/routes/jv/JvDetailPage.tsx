@@ -1,4 +1,4 @@
-import { bpsPct, can, formatINR, JV_APPROVAL_KINDS, JV_APPROVAL_LABEL, trancheInputSchema, type JvApprovalKind } from '@aghora/shared';
+import { bpsPct, can, formatINR, JV_APPROVAL_KINDS, JV_APPROVAL_LABEL, trancheInputSchema, type JvApprovalKind, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Banknote, CalendarDays, ChevronRight, FileText, FolderKanban, Lock, MapPin, Paperclip, Pencil, Plus, Ruler, Scale, Trash2, UserRound } from 'lucide-react';
@@ -360,7 +360,7 @@ function TrancheDrawer({ jv, tranche, onClose }: { jv: JvDetail; tranche?: Tranc
     mutationFn: async () => {
       const saved = await api<JvDetail>(`/api/jv/${jv.id}`);
       const current = saved.id === jv.id && saved.tranches.find(row => row.id === tranche?.id && row.agreementId === jv.id);
-      if (!current) throw new ApiError(409, 'TRANCHE_NOT_CONFIRMED', 'The saved tranche could not be confirmed. Keep these entries and reopen the parcel to review it.');
+      if (!current) throw new ApiError(409, 'TRANCHE_NOT_CONFIRMED', RECOVERY.notChecked('tranche'));
       return current;
     },
     onMutate: () => setReviewed(null),
@@ -446,7 +446,7 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const bad = !amount || amount <= 0 ? 'Enter the amount' : amount > left ? `At most ${formatINR(left)} is left` : null;
-  const contextError = () => new ApiError(409, 'JV_PAYMENT_OPERATOR_CHANGED', 'The payment account changed. Return to the original account and check this request.');
+  const contextError = () => new ApiError(409, 'JV_PAYMENT_OPERATOR_CHANGED', RECOVERY.loginOrAccessChanged('payment'));
   const hold = () => {
     context.current.epoch++;
     if (mounted.current) { setNeedsCheck(true); setResolved(null); }
@@ -586,7 +586,7 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
     >
       <div className="space-y-3">
         {!resolved && !waiting && <ErrorBanner error={businessError ? pay.error : check.error ?? (!requestId ? pay.error : null)} />}
-        {privateDraft ? <Callout tone="warning" title="Payment account needs review">Your entries are kept privately. Return to the original account and check this request before continuing.</Callout>
+        {privateDraft ? <Callout tone="warning" title="You signed in as someone else">{RECOVERY.keptHere} {RECOVERY.otherLogin('payment')}</Callout>
           : resolved ? (
           <Callout tone="success" title="Payment request found" action={<Link to="/vouchers/$id" params={{ id: resolved }} className="font-semibold underline">Open voucher</Link>}>
             Review the voucher and its current status before continuing.
