@@ -182,7 +182,12 @@ it.each(['draft', 'verified'] as const)(
       '/api/purchase-bills/' + bill.id + (status === 'draft' ? '/submit' : '/approve'),
       { comment: 'A mismatch comment must not move received goods to a different site' },
     );
-    expect(read(response, 422).code).toBe('PO_LINE_PROJECT_MISMATCH');
+    const refusal = read(response, 422);
+    expect(refusal.code).toBe('PO_LINE_PROJECT_MISMATCH');
+    // Code check 14 Dec, M-1: the accountant must know what to do with a bill verified before this check.
+    const [line] = (await w.db.execute<{ a: string; b: string }>(sql`select (select name from projects where id = ${w.otherProjectId}) as a, (select name from projects where id = ${w.projectId}) as b`)).rows;
+    expect(refusal.message).toContain(`Line 1 is charged to ${line!.a}, but its purchase order is for ${line!.b}`);
+    if (status === 'verified') expect(refusal.message).toContain('Send this bill back to draft');
     expect(await state(c)).toEqual(before);
   },
 );

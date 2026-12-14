@@ -31,7 +31,7 @@ import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
 import { purchaseBillLines, purchaseBills, type PurchaseBillLineRow } from '../db/schema/bills.js';
-import { parties } from '../db/schema/masters.js';
+import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { assertGstRates, assertProjectsExist, companyStateCode, loadParty, pick, unknownRef } from './common.js';
@@ -185,7 +185,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
  * (PO_PROJECT_MISMATCH); every PO line on the bill is that order's (BAD_PO_LINE) and retains
  * its project (PO_LINE_PROJECT_MISMATCH). Without an order, no line may name a PO line.
  */
-async function checkPoLink(db: DbOrTx, input: PurchaseBillCreate, partyId: string): Promise<void> {
+async function checkPoLink(db: DbOrTx, input: PurchaseBillCreate, partyId: string, stage: 'edit' | 'approve' = 'edit'): Promise<void> {
   const poLineIds = input.lines.map((l) => l.poLineId).filter((x): x is string => !!x);
   if (!input.purchaseOrderId) {
     if (poLineIds.length > 0) throw new DomainError('BAD_PO_LINE', 422, 'Choose the purchase order these lines are from');
@@ -204,11 +204,17 @@ async function checkPoLink(db: DbOrTx, input: PurchaseBillCreate, partyId: strin
       .from(purchaseOrderLines)
       .where(and(eq(purchaseOrderLines.poId, po.id), inArray(purchaseOrderLines.id, poLineIds)));
     if (new Set(ok.map((r) => r.id)).size !== new Set(poLineIds).size) throw new DomainError('BAD_PO_LINE', 422, 'A line is not from this purchase order');
-    input.lines.forEach((line, index) => {
-      if (line.poLineId && (line.projectId ?? input.projectId) !== po.projectId) {
-        throw new DomainError('PO_LINE_PROJECT_MISMATCH', 422, `Line ${index + 1}: goods billed from this purchase order must stay on its project.`);
-      }
-    });
+    const index = input.lines.findIndex((line) => line.poLineId && (line.projectId ?? input.projectId) !== po.projectId);
+    if (index >= 0) {
+      const ids = [po.projectId, input.lines[index]!.projectId ?? input.projectId];
+      const names = new Map((await db.select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, ids))).map((p) => [p.id, p.name]));
+      const site = names.get(po.projectId) ?? 'the order\'s site';
+      // Bills verified before this check reach it at approval (code check 14 Dec, M-1).
+      const next = stage === 'approve'
+        ? `Send this bill back to draft, move the line to ${site}, then submit it again.`
+        : `Move the line to ${site}.`;
+      throw new DomainError('PO_LINE_PROJECT_MISMATCH', 422, `Line ${index + 1} is charged to ${names.get(ids[1]!) ?? 'another site'}, but its purchase order is for ${site}. Goods from an order stay on the order's site. ${next}`);
+    }
   }
 }
 
@@ -604,7 +610,7 @@ registerDocType<BillDoc>(DOC_TYPE, {
   async beforeApprove(tx, doc, comment, actor) {
     const bill = await getPurchaseBill(tx, doc.id);
     // Recheck legacy verified rows too; a match comment cannot move received stock to another site.
-    await checkPoLink(tx, asInput(bill), bill.partyId);
+    await checkPoLink(tx, asInput(bill), bill.partyId, 'approve');
     if (!bill.match || bill.match.status === 'matched') return;
     if (!comment) {
       throw new DomainError(
