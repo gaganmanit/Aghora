@@ -38,6 +38,7 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
+import { nextRevision, revisionChanged } from '../db/revision.js';
 import { stockTransferLines, stockTransfers } from '../db/schema/inventory.js';
 import { projects } from '../db/schema/masters.js';
 import { items } from '../db/schema/procurement.js';
@@ -49,7 +50,7 @@ import { activeProject, idParams, reverseMovements, valueOut, withoutMoney, writ
 import { assertTransferOperator, currentTransferOperator, findTransferRequest, transferRequestFields, transferRequestMissing } from './transferRequest.js';
 
 const DOC_TYPE = 'stock_transfer';
-const nextTransferRevision = () => sql`greatest(clock_timestamp(), ${stockTransfers.updatedAt} + interval '1 millisecond')`;
+const nextTransferRevision = () => nextRevision(stockTransfers.updatedAt);
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
 const fromP = alias(projects, 'from_p');
 const toP = alias(projects, 'to_p');
@@ -385,7 +386,7 @@ export async function stockTransferRoutes(app: FastifyInstance): Promise<void> {
       // Keep generic state/maker permission errors; refuse an authorized stale
       // draft before any stock checks, numbering or workflow side effects.
       const maySubmit = action === 'submit' && locked.createdBy === current.id && checkDocTransition(DOC_TYPE, current.role, action, { status: locked.status, isCreator: true, creatorRole: current.role, ownerSelfApprove: false }).ok;
-      if (expected.expectedUpdatedAt !== undefined && maySubmit && expected.expectedUpdatedAt !== locked.updatedAt.toISOString()) throw new DomainError('TRANSFER_CHANGED', 409, 'The saved transfer changed. Review it before sending for approval.');
+      if (maySubmit && revisionChanged(expected.expectedUpdatedAt, locked.updatedAt)) throw new DomainError('TRANSFER_CHANGED', 409, 'The saved transfer changed. Review it before sending for approval.');
       await transition(tx, DOC_TYPE, id, action, actor, expected.comment, { audit });
       return view(tx, id, current);
     });

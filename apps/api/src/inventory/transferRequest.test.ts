@@ -113,3 +113,13 @@ it.each(['create','lookup','replay'])('rechecks assignment after a queued %s obt
  }finally{release();await holding;}
  try{const r=await pending;expect(r.statusCode,r.body).toBe(operation==='create'?403:404);}finally{read(await go(w.owner,'PUT',`/api/users/${w.supervisor.id}/projects`,{projectIds:[w.projectId]}));}
 });
+// Code check 14 Dec, M-7: submit compared revisions as strings, so the same instant written
+// with an offset was refused as a change.
+it('accepts the saved revision written with a time zone offset and still refuses an older one',async()=>{
+ const saved=read(await create(randomUUID()),201);
+ const ist=new Date(Date.parse(saved.updatedAt)+330*60000).toISOString().replace('Z','+05:30');
+ expect(Date.parse(ist)).toBe(Date.parse(saved.updatedAt));
+ const older=new Date(Date.parse(saved.updatedAt)-1).toISOString();
+ expect(read(await go(w.supervisor,'POST',`/api/stock-transfers/${saved.id}/submit`,{expectedUpdatedAt:older,expectedOperatorId:w.supervisor.id}),409).code).toBe('TRANSFER_CHANGED');
+ expect(read(await go(w.supervisor,'POST',`/api/stock-transfers/${saved.id}/submit`,{expectedUpdatedAt:ist,expectedOperatorId:w.supervisor.id})).status).toBe('submitted');
+});
