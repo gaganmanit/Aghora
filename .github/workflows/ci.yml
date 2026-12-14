@@ -63,7 +63,7 @@ jobs:
         run: |
           broken=$(docker volume create)
           docker run --rm --user 0 --network none --mount "type=volume,source=$broken,target=/var/lib/aghora-web" \
-            --entrypoint sh aghora-web:ci -ec 'ln -s /tmp /var/lib/aghora-web/assets'
+            --entrypoint sh aghora-web:ci -ec 'mv /var/lib/aghora-web/assets /var/lib/aghora-web/assets.image && ln -s /tmp /var/lib/aghora-web/assets && test -L /var/lib/aghora-web/assets'
           web=$(docker run --rm -d -p 127.0.0.1::8080 -e DOMAIN=:8080 --mount "type=volume,source=$broken,target=/var/lib/aghora-web" aghora-web:ci)
           trap 'docker stop "$web" >/dev/null; docker volume rm "$broken" >/dev/null' EXIT
           port=$(docker port "$web" 8080/tcp | cut -d: -f2)
