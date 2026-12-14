@@ -8,6 +8,7 @@ import { stockTransfers } from '../db/schema/inventory.js';
 import { projects } from '../db/schema/masters.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 let w: BillWorld, itemId: string;
 const read=(r:{statusCode:number;body:string;json():any},status=200)=>{expect(r.statusCode,r.body).toBe(status);return r.json();};
 const go=(actor:Signed,method:'GET'|'POST'|'PATCH'|'PUT',url:string,body?:unknown)=>call(w.app,actor,method,url,body);
@@ -105,10 +106,10 @@ it('advances PATCH revisions monotonically beyond an ahead-of-clock stored times
 });
 it.each(['create','lookup','replay'])('rechecks assignment after a queued %s obtains the original request lock',async operation=>{
  const key=randomUUID();if(operation!=='create')read(await create(key),201);
- let release!:()=>void,entered!:()=>void;const acquired=new Promise<void>(r=>{entered=r;}),untilRelease=new Promise<void>(r=>{release=r;});
- const holding=w.db.transaction(async tx=>{await tx.execute(sql`select pg_advisory_xact_lock(hashtext('transfer_create_request'),hashtext(${w.supervisor.id+':'+key}))`);entered();await untilRelease;});await acquired;
+ let release!:()=>void,entered!:()=>void,holder=0;const acquired=new Promise<void>(r=>{entered=r;}),untilRelease=new Promise<void>(r=>{release=r;});
+ const holding=w.db.transaction(async tx=>{await tx.execute(sql`select pg_advisory_xact_lock(hashtext('transfer_create_request'),hashtext(${w.supervisor.id+':'+key}))`);holder=await backendPid(tx);entered();await untilRelease;});await acquired;
  const pending=operation==='lookup'?lookup(key):create(key);
- try{const deadline=Date.now()+5000;let waiting=false;while(Date.now()<deadline){const r=await w.db.execute<{waiting:boolean}>(sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query like '%transfer_create_request%') as waiting`);if(r.rows[0]!.waiting){waiting=true;break;}await new Promise(r=>setTimeout(r,10));}expect(waiting).toBe(true);
+ try{await waitForBlocked(w.db,{by:holder,what:'The queued transfer request'});
  read(await go(w.owner,'PUT',`/api/users/${w.supervisor.id}/projects`,{projectIds:[]}));
  }finally{release();await holding;}
  try{const r=await pending;expect(r.statusCode,r.body).toBe(operation==='create'?403:404);}finally{read(await go(w.owner,'PUT',`/api/users/${w.supervisor.id}/projects`,{projectIds:[w.projectId]}));}

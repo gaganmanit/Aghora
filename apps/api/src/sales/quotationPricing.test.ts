@@ -7,6 +7,7 @@ import { settings } from '../db/schema/masters.js';
 import { quotations, quoteTiers } from '../db/schema/sales.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { addDays } from './common.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 
 let w: BillWorld;
 let leadId: string;
@@ -87,26 +88,21 @@ describe('Quotation pricing review', () => {
   });
   it('waits for a concurrent master update and refuses the newly stale submission', async () => {
     const q = await make();
-    let unlock!: () => void, locked!: () => void;
+    let unlock!: () => void, locked!: () => void, holder = 0;
     const ready = new Promise<void>(resolve => { locked = resolve; });
     const release = new Promise<void>(resolve => { unlock = resolve; });
     const changing = w.db.transaction(async tx => {
       await tx.update(quoteTiers).set({ ratePaise: 165_000 }).where(eq(quoteTiers.tier, 'smart'));
       await tx.update(settings).set({ value: 1200 }).where(eq(settings.key, 'sales.gst_bps'));
+      holder = await backendPid(tx);
       locked();
       await release;
     });
     await ready;
     const submitting = Promise.resolve(go(w.accountant, 'POST', `/api/quotations/${q.id}/submit`, {}));
     try {
-      const until = Date.now() + 2_000;
-      let waiting = false;
-      while (Date.now() < until) {
-        const state = await w.db.execute<{ waiting: boolean }>(sql`select exists(select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%quote_tiers%') as waiting`);
-        if (state.rows[0]!.waiting) { waiting = true; break; }
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      expect(waiting, 'Submission waits for the master change instead of approving an unseen basis').toBe(true);
+      // Submission waits for the master change instead of approving an unseen basis (test/locks.ts).
+      await waitForBlocked(w.db, { by: holder, what: 'The submission' });
     } finally { unlock(); await changing; }
     expect(result(await submitting, 409).code).toBe('QUOTE_PRICING_CHANGED');
     expect(await get(q.id)).toMatchObject({ status: 'draft', gstBps:1800, tiers:q.tiers });

@@ -5,6 +5,7 @@ import { approvalActions, auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
 import { voucherLines, vouchers } from '../db/schema/vouchers.js';
 import { attachReceipt, call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 let w: VoucherWorld;
 beforeAll(async () => {
   w = await voucherWorld();
@@ -54,6 +55,7 @@ async function lock(v: any) {
     });
   const holding = w.db.transaction(async (tx) => {
     await tx.select().from(vouchers).where(eq(vouchers.id, v.id)).for('update');
+    holder = await backendPid(tx);
     enter();
     await hold;
   });
@@ -63,16 +65,11 @@ async function lock(v: any) {
     await holding;
   };
 }
+let holder = 0;
+// Edits queue on the draft the test holds (test/locks.ts). A second edit queues behind the
+// first, so for more than one only the number of waiters is checked.
 async function waitForPatches(count = 1) {
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const r = await w.db.execute<{ count: number }>(
-      sql`select count(*)::int as count from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query ilike '%from "vouchers"%for update%'`,
-    );
-    if ((r.rows[0]?.count ?? 0) >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw Error('Fictional voucher edit did not wait on its draft');
+  await waitForBlocked(w.db, { by: count === 1 ? holder : undefined, count, what: 'Fictional voucher edit' });
 }
 it('retains a corrected amount and lines when an older same-creator tab tries to replace them', async () => {
   const old = await create(),

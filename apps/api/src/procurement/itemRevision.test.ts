@@ -4,6 +4,10 @@ import { auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
 import { items } from '../db/schema/procurement.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
+
+// Backend that holds the test's lock (test/locks.ts).
+let holder = 0;
 let w: BillWorld,
   seq = 0;
 beforeAll(async () => {
@@ -106,6 +110,7 @@ it.each(['role', 'inactive'] as const)('checks current item editor after queued 
     });
   const holding = w.db.transaction(async (tx) => {
     await tx.select().from(users).where(eq(users.id, w.accountant.id)).for('update');
+    holder = await backendPid(tx);
     enter();
     await held;
     await tx.update(users).set(change === 'role' ? { role: 'supervisor' } : { active: false }).where(eq(users.id, w.accountant.id));
@@ -113,19 +118,8 @@ it.each(['role', 'inactive'] as const)('checks current item editor after queued 
   await entered;
   const pending = patch(v, { gstBps: 500 });
   try {
-    const until = Date.now() + 4000;
-    let waited = false;
-    while (Date.now() < until) {
-      const r = await w.db.execute<{ waiting: boolean }>(
-        sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query ilike '%from "users"%for share%') as waiting`,
-      );
-      if (r.rows[0]?.waiting) {
-        waited = true;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    expect(waited).toBe(true);
+    // Waits on the lock the test holds (test/locks.ts), not on the SQL text.
+    await waitForBlocked(w.db, { by: holder, what: 'The item edit' });
     release();
     await holding;
     expect(read(await pending, change === 'role' ? 403 : 401).code).toBe(change === 'role' ? 'FORBIDDEN' : 'UNAUTHENTICATED');
@@ -145,20 +139,14 @@ it('does not hold an item while waiting for its operator authority, preserving t
   const hold = new Promise<void>(resolve => { release = resolve; });
   const changing = w.db.transaction(async tx => {
     await tx.select({ id: users.id }).from(users).where(eq(users.id, w.accountant.id)).for('update');
+    holder = await backendPid(tx);
     enter(); await hold;
   });
   await entered;
   const pending = patch(v, { name: 'Fictional orderly master correction' });
   try {
-    const deadline = Date.now() + 4000;
-    let waiting = false;
-    while (Date.now() < deadline) {
-      const result = await w.db.execute<{ waiting: boolean }>(sql`select exists(select 1 from pg_stat_activity
-        where datname=current_database() and wait_event_type='Lock' and query ilike '%from "users"%for share%') as waiting`);
-      if (result.rows[0]?.waiting) { waiting = true; break; }
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
-    expect(waiting).toBe(true);
+    // Waits on the lock the test holds (test/locks.ts), not on the SQL text.
+    await waitForBlocked(w.db, { by: holder, what: 'The item edit' });
     // An indent also holds user SHARE before it reads an item SHARE. A queued
     // master edit must not hold the item in the opposite order during revocation.
     let itemAvailable = true;

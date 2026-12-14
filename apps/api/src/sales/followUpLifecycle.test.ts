@@ -5,6 +5,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { users } from '../db/schema/identity.js';
 import { leadActivities, leadFollowUps, leads } from '../db/schema/sales.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
+import { backendPid, blockedCount } from '../test/locks.js';
 
 let w: BillWorld,
   sequence = 0;
@@ -46,13 +47,13 @@ const state = async (leadId: string) => ({
   tasks: await w.db.select().from(leadFollowUps).where(eq(leadFollowUps.leadId, leadId)).orderBy(leadFollowUps.id),
   activities: await w.db.select().from(leadActivities).where(eq(leadActivities.leadId, leadId)).orderBy(leadActivities.id),
 });
-async function waitForLock(condition: ReturnType<typeof sql>, finished = () => false) {
-  const until = Date.now() + 5000;
+let holder = 0;
+// True once `count` backends wait on a lock (held by `by` when given); see test/locks.ts.
+// Matches no SQL text, so a change in Drizzle's generated SQL cannot break it.
+async function waitForLock(opts: { by?: number; count?: number }, finished = () => false) {
+  const until = Date.now() + 10_000;
   while (Date.now() < until) {
-    const result = await w.db.execute<{ waiting: boolean }>(
-      sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and ${condition}) as waiting`,
-    );
-    if (result.rows[0]?.waiting) return true;
+    if ((await blockedCount(w.db, opts.by)) >= (opts.count ?? 1)) return true;
     if (finished()) return false;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -150,6 +151,7 @@ describe('follow-up lifecycle', () => {
       });
     const holding = w.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(${gate})`);
+      holder = await backendPid(tx);
       entered();
       await hold;
     });
@@ -161,13 +163,15 @@ describe('follow-up lifecycle', () => {
     let paused = false,
       otherWaited = false;
     try {
-      paused = await waitForLock(sql`wait_event='advisory' and query like '%update "lead_follow_ups"%'`);
+      // The completion pauses on the test's advisory gate.
+      paused = await waitForLock({ by: holder });
       if (paused) {
         losing = call(w.app, w.manager, 'POST', '/api/leads/' + f.leadId + '/stage', {
           stage: 'lost',
           reason: 'Fictional client declined',
         });
-        otherWaited = await waitForLock(sql`wait_event <> 'advisory' and (query like '%"leads"%' or query like '%"lead_follow_ups"%')`);
+        // Closing the lead then queues behind the paused completion: two waiters.
+        otherWaited = await waitForLock({ count: 2 });
       }
     } finally {
       release();
@@ -201,6 +205,7 @@ describe('follow-up lifecycle', () => {
       });
     const holding = w.db.transaction(async (tx) => {
       await tx.update(leads).set({ stage: 'won' }).where(eq(leads.id, f.leadId));
+      holder = await backendPid(tx);
       entered();
       await hold;
     });
@@ -212,7 +217,7 @@ describe('follow-up lifecycle', () => {
     });
     let waited = false;
     try {
-      waited = await waitForLock(sql`query like '%"leads"%'`, () => finished);
+      waited = await waitForLock({ by: holder }, () => finished);
     } finally {
       release();
       await holding;

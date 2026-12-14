@@ -7,6 +7,7 @@ import { workOrderItems, workOrderMilestones, workOrders } from '../db/schema/co
 import { approvalActions, auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 let w: BillWorld,
   card: { id: string; items: Array<{ id: string }> },
   sequence = 0;
@@ -291,16 +292,10 @@ it('retains legacy unguarded edit and workflow compatibility', async () => {
     order = read(await step(actor, order, action, false));
   expect(order.status).toBe('posted');
 });
+let holder = 0;
+// Waits on the lock the test holds (test/locks.ts), not on the SQL text.
 async function waitForWoLock() {
-  const deadline = Date.now() + 4000;
-  while (Date.now() < deadline) {
-    const waiting = await w.db.execute<{ waiting: boolean }>(
-      sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query ilike '%work_orders%') as waiting`,
-    );
-    if (waiting.rows[0]?.waiting) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw Error('Guarded write did not wait for the work-order lock');
+  await waitForBlocked(w.db, { by: holder, what: 'The guarded write' });
 }
 it('rechecks a queued approver after role loss instead of using its earlier authenticated role', async () => {
   const order = await verified(),
@@ -314,6 +309,7 @@ it('rechecks a queued approver after role loss instead of using its earlier auth
     });
   const holding = w.db.transaction(async (tx) => {
     await tx.select({ id: workOrders.id }).from(workOrders).where(eq(workOrders.id, order.id)).for('update');
+    holder = await backendPid(tx);
     entered();
     await gate;
   });

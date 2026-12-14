@@ -3,6 +3,10 @@ import { eq, sql } from 'drizzle-orm';
 import { auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
+
+// Backend that holds the test's lock (test/locks.ts).
+let holder = 0;
 
 let w: BillWorld;
 let spareOwnerId: string;
@@ -26,6 +30,7 @@ it.each(['role', 'inactive', 'unchanged'] as const)('checks queued user PATCH au
   });
   const holding = w.db.transaction(async (tx) => {
     await tx.select({ id: users.id }).from(users).where(eq(users.id, w.owner.id)).for('update');
+    holder = await backendPid(tx);
     enter();
     await hold;
     if (change !== 'unchanged') {
@@ -38,19 +43,8 @@ it.each(['role', 'inactive', 'unchanged'] as const)('checks queued user PATCH au
   await entered;
   const pending = call(w.app, w.owner, 'PATCH', '/api/users/' + w.accountant.id, { name: 'Fictional queued replacement' });
   try {
-    const deadline = Date.now() + 5000;
-    let waited = false;
-    while (Date.now() < deadline) {
-      const result = await w.db.execute<{ waiting: boolean }>(
-        sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query ilike '%from "users"%for no key update%') as waiting`,
-      );
-      if (result.rows[0]?.waiting) {
-        waited = true;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(waited).toBe(true);
+    // Waits on the lock the test holds (test/locks.ts), not on the SQL text.
+    await waitForBlocked(w.db, { by: holder, what: 'The queued staff change' });
     release();
     await holding;
     const response = await pending;

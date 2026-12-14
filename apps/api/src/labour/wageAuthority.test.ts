@@ -7,6 +7,7 @@ import { users } from '../db/schema/identity.js';
 import { attendance, wageSheetLines, wageSheets } from '../db/schema/labour.js';
 import { parties } from '../db/schema/masters.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 
 let w: BillWorld,
   sequence = 0;
@@ -38,17 +39,10 @@ async function state() {
     audit: await w.db.select().from(auditLog).where(eq(auditLog.entity, 'wage_sheets')).orderBy(auditLog.id),
   };
 }
+let holder = 0;
+// The creation must queue behind the test's lock on the creator's user row (test/locks.ts).
 async function waitForQueuedCreation() {
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const result = await w.db.execute<{ waiting: boolean }>(sql`select exists(
-      select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock'
-      and (query ilike '%users%for share%' or query ilike '%insert into "wage_sheets"%')
-    ) as waiting`);
-    if (result.rows[0]?.waiting) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw Error('The fictional payroll creation did not reach the held operator row');
+  await waitForBlocked(w.db, { by: holder, what: 'The fictional payroll creation' });
 }
 it.each(['role', 'inactive', 'eligible'] as const)('rechecks a queued payroll creator after a current %s change', async (change) => {
   const date = await markedDay(),
@@ -62,6 +56,7 @@ it.each(['role', 'inactive', 'eligible'] as const)('rechecks a queued payroll cr
   });
   const updating = w.db.transaction(async (tx) => {
     await tx.select({ id: users.id }).from(users).where(eq(users.id, w.manager.id)).for('update');
+    holder = await backendPid(tx);
     enter();
     await hold;
     await tx

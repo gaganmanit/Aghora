@@ -7,6 +7,7 @@ import { numberSeries } from '../db/schema/accounting.js';
 import { users } from '../db/schema/identity.js';
 import { leadActivities, leadFollowUps, leads } from '../db/schema/sales.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 let w: BillWorld;
 const today = todayIst();
 const input = () => ({ name: 'Fictional authority prospect ' + randomUUID(), phone: '9899000061', source: 'walk_in', path: 'turnkey' });
@@ -36,16 +37,11 @@ async function state(id: string) {
     audit: await w.db.select().from(auditLog).where(eq(auditLog.entityId, id)).orderBy(auditLog.id),
   };
 }
-async function waiting(fragment: string) {
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const r = await w.db.execute<{ waiting: boolean }>(
-      sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query ilike ${'%' + fragment + '%'}) as waiting`,
-    );
-    if (r.rows[0]?.waiting) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw Error('Synthetic request did not wait at ' + fragment);
+let holder = 0;
+// The request must queue behind the lock the test's transaction holds (test/locks.ts), whatever
+// SQL it runs. anyHolder: a later request queues behind the first request instead.
+async function waiting(what: string, opts: { count?: number; anyHolder?: boolean } = {}) {
+  await waitForBlocked(w.db, { by: opts.anyHolder ? undefined : holder, count: opts.count, what: 'Synthetic request at ' + what });
 }
 type Command = 'edit' | 'stage' | 'add' | 'done' | 'successor' | 'cancel' | 'activity';
 const commands: Command[] = ['edit', 'stage', 'add', 'done', 'successor', 'cancel', 'activity'];
@@ -96,6 +92,7 @@ for (const change of ['role', 'inactive'] as const)
       });
     const holding = w.db.transaction(async (tx) => {
       await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, f.lead.id)).for('update');
+      holder = await backendPid(tx);
       enter();
       await hold;
     });
@@ -136,6 +133,7 @@ it.each(['role', 'inactive'] as const)(
       });
     const holding = w.db.transaction(async (tx) => {
       await tx.select({ id: users.id }).from(users).where(eq(users.id, w.accountant.id)).for('update');
+      holder = await backendPid(tx);
       enter();
       await hold;
       await tx
@@ -151,19 +149,7 @@ it.each(['role', 'inactive'] as const)(
       headers: { authorization: 'Bearer ' + w.accountant.token, 'x-expected-operator-id': w.accountant.id },
     });
     try {
-      let matched = false;
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline) {
-        const r = await w.db.execute<{ waiting: boolean }>(
-          sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and (query ilike '%users%for share%' or query ilike '%insert into "leads"%')) as waiting`,
-        );
-        if (r.rows[0]?.waiting) {
-          matched = true;
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      expect(matched).toBe(true);
+      await waiting('the creator user row');
     } finally {
       release();
       await holding;
@@ -196,6 +182,7 @@ it('preserves legacy writes and uses the current permitted role when a queued op
     });
   const holding = w.db.transaction(async (tx) => {
     await tx.select().from(leads).where(eq(leads.id, f.lead.id)).for('update');
+    holder = await backendPid(tx);
     enter();
     await hold;
   });
@@ -241,6 +228,7 @@ it('serializes owner assignment with a queued role revocation without a reverse 
     });
   const holding = w.db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${gate})`);
+    holder = await backendPid(tx);
     enter();
     await hold;
   });
@@ -260,7 +248,7 @@ it('serializes owner assignment with a queued role revocation without a reverse 
     try {
       await waiting('update "leads"');
       revoking = call(w.app, w.owner, 'PATCH', '/api/users/' + w.accountant.id, { role: 'supervisor' });
-      await waiting('"users"');
+      await waiting('"users"', { count: 2, anyHolder: true });
     } finally {
       release();
       await holding;
@@ -289,6 +277,7 @@ it('keeps one active owner when two already-authorized reductions queue together
   });
   const holding = w.db.transaction(async (tx) => {
     await tx.execute(sql`select id from users where id in (${w.owner.id}, ${w.manager.id}) order by id for update`);
+    holder = await backendPid(tx);
     enter();
     await hold;
   });
@@ -298,19 +287,8 @@ it('keeps one active owner when two already-authorized reductions queue together
     call(w.app, w.owner, 'PATCH', '/api/users/' + w.manager.id, { active: false }),
   ];
   try {
-    const deadline = Date.now() + 5000;
-    let bothWaiting = false;
-    while (Date.now() < deadline) {
-      const r = await w.db.execute<{ count: number }>(
-        sql`select count(*)::int as count from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query ilike '%from "users"%for%update%'`,
-      );
-      if (r.rows[0]?.count === 2) {
-        bothWaiting = true;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(bothWaiting).toBe(true);
+    // The second change queues behind the first, which queues behind the test's lock.
+    await waiting('both owner rows', { count: 2, anyHolder: true });
     release();
     await holding;
     const replies = await Promise.all(pending);

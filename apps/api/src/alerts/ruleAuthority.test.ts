@@ -4,6 +4,7 @@ import { escalationRules, escalationTickets } from '../db/schema/alerts.js';
 import { auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
 import { call, SAMPLE, multipart, voucherWorld, type VoucherWorld } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 
 let w: VoucherWorld;
 beforeAll(async () => {
@@ -65,16 +66,10 @@ async function state() {
     audit: await w.db.select().from(auditLog).where(eq(auditLog.entity, 'escalation_rules')).orderBy(auditLog.id),
   };
 }
+let holder = 0;
+// Waits on the lock the test holds (test/locks.ts), not on the SQL text.
 async function waitForQueuedRule() {
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const result = await w.db.execute<{ waiting: boolean }>(sql`select exists(select 1 from pg_stat_activity
-      where datname=current_database() and wait_event_type='Lock'
-      and (query ilike '%users%for share%' or query ilike '%insert into "audit_log"%' or query ilike '%insert into "escalation_rules"%')) as waiting`);
-    if (result.rows[0]?.waiting) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw Error('The fictional escalation rule request did not reach the held user');
+  await waitForBlocked(w.db, { by: holder, what: 'The fictional escalation rule request' });
 }
 for (const operation of ['create', 'disable'] as const)
   it.each(['role', 'inactive'] as const)(
@@ -91,6 +86,7 @@ for (const operation of ['create', 'disable'] as const)
         });
       const updating = w.db.transaction(async (tx) => {
         await tx.select({ id: users.id }).from(users).where(eq(users.id, w.owner.id)).for('update');
+        holder = await backendPid(tx);
         enter();
         await hold;
         await tx

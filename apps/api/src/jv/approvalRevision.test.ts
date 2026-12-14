@@ -6,6 +6,7 @@ import { approvalActions, auditLog } from '../db/schema/documents.js';
 import { users } from '../db/schema/identity.js';
 import { jvAgreements, jvApprovals } from '../db/schema/jv.js';
 import { call, SAMPLE, upload, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 let w: VoucherWorld;
 beforeAll(async () => {
   w = await voucherWorld();
@@ -152,7 +153,7 @@ it.each([
   const original = kind === 'decision' ? await verified(approval.id) : approval;
   const actor = kind === 'decision' ? w.owner : w.manager;
   const before = await snapshot(approval.id);
-  let enter!: () => void, release!: () => void;
+  let enter!: () => void, release!: () => void, holder = 0;
   const entered = new Promise<void>((r) => {
       enter = r;
     }),
@@ -161,6 +162,7 @@ it.each([
     });
   const holding = w.db.transaction(async (tx) => {
     await tx.select().from(jvAgreements).where(eq(jvAgreements.id, agreement.id)).for('update');
+    holder = await backendPid(tx);
     enter();
     await held;
   });
@@ -173,19 +175,8 @@ it.each([
     kind === 'patch' ? '' : '/approve',
   );
   try {
-    const until = Date.now() + 4000;
-    let waiting = false;
-    while (Date.now() < until) {
-      const r = await w.db.execute<{ waiting: boolean }>(
-        sql`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query ilike '%jv_agreements%') as waiting`,
-      );
-      if (r.rows[0]?.waiting) {
-        waiting = true;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    expect(waiting).toBe(true);
+    // The request queues on the agreement the test holds (test/locks.ts).
+    await waitForBlocked(w.db, { by: holder, what: 'The queued JV request' });
     await w.db
       .update(users)
       .set(change === 'role' ? { role: 'supervisor' } : { active: false })

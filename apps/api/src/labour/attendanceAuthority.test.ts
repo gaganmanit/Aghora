@@ -7,6 +7,7 @@ import { users, userProjects } from '../db/schema/identity.js';
 import { parties } from '../db/schema/masters.js';
 import { auditLog } from '../db/schema/documents.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 let w: BillWorld;
 const date = todayIst();
 beforeAll(async () => { w = await billWorld(); }, 60_000);
@@ -18,14 +19,10 @@ async function worker() {
 }
 async function records(id: string) { return w.db.select().from(attendance).where(and(eq(attendance.partyId, id), eq(attendance.date, date))); }
 async function audits() { return w.db.select().from(auditLog).where(eq(auditLog.entity, 'attendance')); }
+let holder = 0;
+// The marking must queue behind the test's lock on the supervisor's user row (test/locks.ts).
 async function waitOnUserOrLegacyInsert() {
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    const r = await w.db.execute<{ waiting: boolean }>(sql`select exists (select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and (query ilike '%users%for share%' or query ilike '%insert into "attendance"%')) as waiting`);
-    if (r.rows[0]?.waiting) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  throw Error('The fictional marking did not reach the held user row.');
+  await waitForBlocked(w.db, { by: holder, what: 'The fictional marking' });
 }
 for (const keyed of [false, true]) it.each(['site', 'role', 'inactive'] as const)(`refuses revoked %s after waiting on the user for ${keyed ? 'current' : 'legacy'} attendance without writes`, async change => {
   const id = await worker(), before = await audits();
@@ -33,6 +30,7 @@ for (const keyed of [false, true]) it.each(['site', 'role', 'inactive'] as const
   const ready = new Promise<void>(resolve => { entered = resolve; }), hold = new Promise<void>(resolve => { release = resolve; });
   const updating = w.db.transaction(async tx => {
     await tx.select({ id: users.id }).from(users).where(eq(users.id, w.supervisor.id)).for('update');
+    holder = await backendPid(tx);
     entered(); await hold;
     if (change === 'site') await tx.delete(userProjects).where(and(eq(userProjects.userId, w.supervisor.id), eq(userProjects.projectId, w.projectId)));
     else await tx.update(users).set(change === 'inactive' ? { active: false } : { role: 'accountant' }).where(eq(users.id, w.supervisor.id));
@@ -78,36 +76,24 @@ it('keeps user-first marking compatible with a wage-sheet row lock and a queued 
   const id = await worker();
   const initial = await call(w.app, w.manager, 'PUT', path(), { entries: [{ partyId: id, status: 'P' }] });
   expect(initial.statusCode, initial.body).toBe(200);
-  let entered!: () => void, proceed!: () => void;
+  let entered!: () => void, proceed!: () => void, payrollPid = 0;
   const enteredRow = new Promise<void>(r => { entered = r; }), hold = new Promise<void>(r => { proceed = r; });
   const payroll = w.db.transaction(async tx => {
     await tx.select().from(attendance).where(and(eq(attendance.partyId, id), eq(attendance.date, date))).for('update');
+    payrollPid = await backendPid(tx);
     entered(); await hold;
     return createWageSheet(tx, { projectId: w.projectId, from: date, to: date }, { id: w.manager.id, role: w.manager.role });
   });
   const payrollResult = payroll.then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
   await enteredRow;
   const marking = call(w.app, w.manager, 'PUT', path(), { expectedOperatorId: w.manager.id, entries: [{ partyId: id, status: 'H' }] });
-  const wait = async (table: 'attendance' | 'users', lock: 'update' | 'no key update') => {
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline) {
-      const r = await w.db.execute<{ waiting: boolean }>(sql`
-        select exists(
-          select 1 from pg_stat_activity
-          where datname = current_database() and wait_event_type = 'Lock'
-            and query ilike ${'%from "' + table + '"%for ' + lock + '%'}
-        ) as waiting`);
-      if (r.rows[0]?.waiting) return;
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
-    throw Error(`No waiting FOR ${lock.toUpperCase()} found on ${table}`);
-  };
   let changing: ReturnType<typeof call> | undefined;
   try {
-    await wait('attendance', 'update');
+    // The marker queues on the attendance row payroll holds (test/locks.ts).
+    await waitForBlocked(w.db, { by: payrollPid, what: 'The attendance marking' });
     changing = call(w.app, w.owner, 'PATCH', '/api/users/' + w.manager.id, { role: 'accountant' });
-    // User PATCH still conflicts with the marker's SHARE lock but permits foreign key checks.
-    await wait('users', 'no key update');
+    // User PATCH still conflicts with the marker's SHARE lock on the user row: two waiters now.
+    await waitForBlocked(w.db, { count: 2, what: 'The staff change' });
   } finally { proceed(); }
   try {
     const [wage, marked, changed] = await Promise.all([payrollResult, marking, changing]);

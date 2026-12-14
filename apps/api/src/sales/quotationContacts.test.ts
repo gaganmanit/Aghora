@@ -6,6 +6,7 @@ import { settings } from '../db/schema/masters.js';
 import { leadActivities, leads, quotations, quoteTiers } from '../db/schema/sales.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { addDays } from './common.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 
 let w: BillWorld;
 let leadId: string;
@@ -95,7 +96,7 @@ describe('Approved quotation contact details', () => {
   it.each(['lead', 'company'] as const)('waits for an in-flight %s edit and copies the committed contacts', async (kind) => {
     const q = await make();
     result(await go(w.accountant, 'POST', `/api/quotations/${q.id}/submit`, {}));
-    let unlock!: () => void, locked!: () => void;
+    let unlock!: () => void, locked!: () => void, holder = 0;
     const ready = new Promise<void>(resolve => { locked = resolve; });
     const release = new Promise<void>(resolve => { unlock = resolve; });
     const editing = w.db.transaction(async tx => {
@@ -104,22 +105,15 @@ describe('Approved quotation contact details', () => {
         await tx.update(settings).set({ value: 'Fictional concurrent company' }).where(eq(settings.key, 'company.name'));
         await tx.update(settings).set({ value: 'Concurrent fictional office' }).where(eq(settings.key, 'company.address'));
       }
+      holder = await backendPid(tx);
       locked();
       await release;
     });
     await ready;
     const approving = Promise.resolve(go(w.owner, 'POST', `/api/quotations/${q.id}/approve`, {}));
     try {
-      const table = kind === 'lead' ? '%"leads"%' : '%"settings"%';
-      const strength = kind === 'lead' ? '%for no key update%' : '%for share%';
-      const deadline = Date.now() + 2_000;
-      let waiting = false;
-      while (Date.now() < deadline) {
-        const state = await w.db.execute<{ waiting: boolean }>(sql`select exists(select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like ${table} and query like ${strength}) as waiting`);
-        if (state.rows[0]!.waiting) { waiting = true; break; }
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      expect(waiting, 'Approval waits for the contact edit to finish').toBe(true);
+      // Approval waits for the contact edit to finish (test/locks.ts).
+      await waitForBlocked(w.db, { by: holder, what: 'The approval' });
     } finally { unlock(); await editing; }
     const approved = result(await approving);
     expect(approved.documentContacts).toEqual(kind === 'lead'
@@ -190,13 +184,14 @@ describe('Approved quotation contact details', () => {
   it('lets a retained agreement reader finish its lead activity while send waits for the quotation', async () => {
     const q = await make();
     await approve(q.id);
-    let resume!: () => void, locked!: () => void;
+    let resume!: () => void, locked!: () => void, holder = 0;
     const ready = new Promise<void>(resolve => { locked = resolve; });
     const release = new Promise<void>(resolve => { resume = resolve; });
     // Models the quote SHARE lock and lead foreign key used when signed-copy
     // recording appends its activity. This read must not wait behind the sender.
     const reading = w.db.transaction(async tx => {
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, q.id)).for('share');
+      holder = await backendPid(tx);
       locked();
       await release;
       await tx.insert(leadActivities).values({ leadId, kind: 'booking', body: 'Fictional retained agreement activity', by: w.owner.id, refType: 'quotation', refId: q.id });
@@ -205,14 +200,8 @@ describe('Approved quotation contact details', () => {
     await ready;
     const sending = Promise.resolve(go(w.accountant, 'POST', `/api/quotations/${q.id}/send`, {}));
     try {
-      const deadline = Date.now() + 2_000;
-      let waiting = false;
-      while (Date.now() < deadline) {
-        const state = await w.db.execute<{ waiting: boolean }>(sql`select exists(select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%"quotations"%' and query like '%for update%') as waiting`);
-        if (state.rows[0]!.waiting) { waiting = true; break; }
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
-      expect(waiting, 'Send reaches the retained quotation read').toBe(true);
+      // Send reaches the retained quotation read (test/locks.ts).
+      await waitForBlocked(w.db, { by: holder, what: 'Send' });
     } finally { resume(); }
     const [reader, sent] = await Promise.all([readResult, sending]);
     expect(reader).toEqual({ ok: true });
