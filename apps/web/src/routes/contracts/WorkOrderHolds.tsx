@@ -10,6 +10,8 @@ interface Failure {
   milestone: string;
   location: string;
   inspectionDate: string;
+  /** The stage is marked done, so the failure holds RA bills; otherwise it holds marking it done. */
+  stageDone?: boolean;
 }
 
 /** Inform the office before approval. The server makes the decision in the posting transaction. */
@@ -36,7 +38,7 @@ export function WorkOrderHolds({ id }: { id: string }) {
   }
   return (
     <Callout className="mb-5" role="status" tone="warning" title="Quality hold on this work order" action={retry}>
-      <p>A passing re-inspection needs sign-off before the listed milestones can be marked done or an RA bill can be posted.</p>
+      <p>These failed checks are on this contractor’s work. Repair the work and get a passing re-inspection signed off.</p>
       <ul className="mt-2 space-y-1 break-words">
         {check.data?.failures.map((item) => (
           <li key={item.inspectionId}>
@@ -44,6 +46,9 @@ export function WorkOrderHolds({ id }: { id: string }) {
               {item.docNo ?? 'Inspection'} · {item.milestone}
             </Link>
             {' · '}{item.location} · {formatDate(item.inspectionDate)}
+            {item.stageDone !== undefined && (
+              <span className="block text-sm">{item.stageDone ? 'Holds RA bills: this stage is marked done.' : 'Holds marking this stage done. RA bills for finished stages can still be posted.'}</span>
+            )}
           </li>
         ))}
       </ul>

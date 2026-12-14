@@ -44,6 +44,12 @@ export interface InspectionRow {
   inspectionDate: string;
   location: string;
   milestone: string | null;
+  /** Whose work was checked; null on older inspections and site-wide checks. */
+  workOrderId?: string | null;
+  workOrderNo?: string | null;
+  workOrderTitle?: string | null;
+  contractorName?: string | null;
+  projectWide?: boolean;
   reinspectionOf: string | null;
   reinspectionOfNo: string | null;
   resolvedBy: string | null;

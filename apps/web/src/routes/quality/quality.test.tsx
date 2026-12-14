@@ -119,6 +119,48 @@ describe('Inspection checksheet', () => {
       milestone: failed.milestone, reinspectionOf: failed.id, location: 'Grid A1, repaired footing' }));
   });
 
+  // Code check 14 Dec, I-1: a failure must say whose work it is, or it holds every contractor on that stage.
+  it("asks whose work is checked when a billing stage is named, and sends that contractor's work order", async () => {
+    const supervisor = { ...user('supervisor'), projectIds: [PROJECT.id] };
+    const templateId = newId();
+    const orderId = newId();
+    let body: Record<string, unknown> | undefined;
+    const created = inspection({ templateId, createdBy: supervisor.id });
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(supervisor)),
+      http.get('/api/qa-inspections', () => HttpResponse.json([])),
+      http.get('/api/quality/summary', () => HttpResponse.json(null, { status: 404 })),
+      http.get('/api/qa-templates', () => HttpResponse.json([{ id: templateId, code: 'SLAB', name: 'Slab before concreting', stage: 'rcc_slab', active: true, itemCount: 2 }])),
+      http.get('/api/work-orders', ({ request }) => {
+        expect(new URL(request.url).searchParams.get('projectId')).toBe(PROJECT.id);
+        return HttpResponse.json([{ id: orderId, docNo: 'WO/26-27/0004', title: 'Plumbing sleeves', contractorName: 'Sharma Plumbing' }]);
+      }),
+      http.get(`/api/work-orders/${orderId}`, () => HttpResponse.json({ id: orderId, milestones: [{ name: 'First floor slab' }] })),
+      http.get(`/api/qa-inspections/${created.id}`, () => HttpResponse.json(created)),
+      http.post('/api/qa-inspections', async ({ request }) => {
+        body = await request.json() as Record<string, unknown>;
+        return HttpResponse.json(created, { status: 201 });
+      }),
+    );
+    renderApp('/quality');
+    await userEvent.click((await screen.findAllByRole('button', { name: /New inspection/ }))[0]!);
+    await userEvent.selectOptions(screen.getByLabelText('Site'), PROJECT.id);
+    await userEvent.selectOptions(screen.getByLabelText('Checklist'), templateId);
+    await userEvent.type(screen.getByLabelText(/^Where/), 'Block A slab');
+    await userEvent.type(screen.getByLabelText('Billing milestone (optional)'), 'First floor slab');
+    const startButton = screen.getByRole('button', { name: 'Start checklist' });
+    expect(startButton).toHaveProperty('disabled', true);
+    expect(screen.getByText(/Choose whose work this is above/)).toBeTruthy();
+    const whose = screen.getByLabelText(/^Whose work/);
+    await waitFor(() => expect(screen.getByRole('option', { name: /Sharma Plumbing/ })).toBeTruthy());
+    expect(screen.getByRole('option', { name: 'Whole site: every contractor on this stage' })).toBeTruthy();
+    await userEvent.selectOptions(whose, orderId);
+    expect(startButton).toHaveProperty('disabled', false);
+    await userEvent.click(startButton);
+    await waitFor(() => expect(body).toMatchObject({ projectId: PROJECT.id, templateId, milestone: 'First floor slab', workOrderId: orderId }));
+    expect(body).not.toHaveProperty('projectWide');
+  });
+
   it('repairs an older draft milestone without losing the marks entered before recovery', async () => {
     const supervisor = { ...user('supervisor', ME), projectIds: [PROJECT.id] };
     const source = inspection({ status: 'posted', result: 'fail', docNo: 'QI/26-27/0010', milestone: 'Plinth', open: true });
@@ -183,7 +225,7 @@ describe('Inspection checksheet', () => {
     server.use(http.get('/api/me', () => HttpResponse.json(supervisor)), http.get(`/api/qa-inspections/${r.id}`, () => HttpResponse.json(r)));
     renderApp(`/quality/${r.id}`);
     expect(await screen.findByText('Failed: 1 check needs rework')).toBeTruthy();
-    expect(screen.getByText(/Milestone “Plinth” cannot be billed/)).toBeTruthy();
+    expect(screen.getByText(/cannot be billed or marked done for “Plinth”/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Re-inspect' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Sign off/ })).toBeNull();
   });

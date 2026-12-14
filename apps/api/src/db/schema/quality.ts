@@ -15,6 +15,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { users } from './identity.js';
+import { workOrders } from './contracts.js';
 import { parties, projects } from './masters.js';
 import { DOC_STATUSES } from './vouchers.js';
 
@@ -101,6 +102,14 @@ export const qaInspections = pgTable(
     milestone: text('milestone'),
     /** `milestone` normalised (lower case, single spaces) for matching billing milestones. */
     milestoneKey: text('milestone_key'),
+    /**
+     * Whose work failed: a failure holds only this work order's bills and stages. Null with
+     * `project_wide` false is an older inspection: it holds a contractor only when no other
+     * contractor on the project has a stage of the same name.
+     */
+    workOrderId: uuid('work_order_id').references(() => workOrders.id),
+    /** The failure concerns every contractor working on this stage of the project. */
+    projectWide: boolean('project_wide').notNull().default(false),
     reinspectionOf: uuid('reinspection_of').references((): AnyPgColumn => qaInspections.id),
     /** Set on a failed inspection when its re-inspection passes sign-off. */
     resolvedBy: uuid('resolved_by').references((): AnyPgColumn => qaInspections.id),
@@ -121,6 +130,8 @@ export const qaInspections = pgTable(
     check('qa_inspections_judged_check', sql`${t.status} not in ('submitted', 'posted') or ${t.result} is not null`),
     check('qa_inspections_stage_check', sql`${t.stage} in (${inList(QA_STAGES)})`),
     index('qa_inspections_project_idx').on(t.projectId, t.milestoneKey),
+    index('qa_inspections_work_order_idx').on(t.workOrderId),
+    check('qa_inspections_scope_check', sql`not (${t.projectWide} and ${t.workOrderId} is not null)`),
   ],
 );
 

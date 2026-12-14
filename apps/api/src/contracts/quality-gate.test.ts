@@ -9,6 +9,8 @@ import { billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '..
 let w: BillWorld;
 let contractorId: string;
 let card: { id: string; items: { id: string }[] };
+let otherContractorId: string;
+let otherCard: { id: string; items: { id: string }[] };
 let templateId: string;
 let sequence = 0;
 const date = '2026-12-10';
@@ -31,23 +33,38 @@ beforeAll(async () => {
     items: [{ description: 'Measured wall labour', uom: 'sqm', measureType: 'area', ratePaise: 10_000, gstBps: 0 }],
   }), 201);
   templateId = ok(await call(w.app, w.manager, 'GET', '/api/qa-templates')).find((t: { code: string }) => t.code === 'BRICK').id;
+  otherContractorId = ok(await call(w.app, w.accountant, 'POST', '/api/contractors', {
+    name: 'Second quality contractor', pan: 'ABCPT1234K', profile: { model: 'labour_only' },
+  }), 201).id;
+  otherCard = ok(await call(w.app, w.owner, 'POST', '/api/rate-cards', {
+    contractorId: otherContractorId, title: 'Second contractor rate', validFrom: date,
+    items: [{ description: 'Plumbing sleeve labour', uom: 'sqm', measureType: 'area', ratePaise: 10_000, gstBps: 0 }],
+  }), 201);
 }, 60_000);
 afterAll(async () => { await w?.ctx.close(); });
 
-async function order(names: string[]) {
+async function order(names: string[], options: { done?: string[]; other?: boolean } = {}) {
+  const [who, rates] = options.other ? [otherContractorId, otherCard] : [contractorId, card];
   const wo = ok(await call(w.app, w.accountant, 'POST', '/api/work-orders', {
-    contractorId, projectId: w.projectId, rateCardId: card.id, contractModel: 'labour_only', title: 'Quality order ' + ++sequence,
-    woDate: date, retentionBps: 0, items: [{ rateItemId: card.items[0]!.id, qty: '50' }], milestones: names.map((name) => ({ name })),
+    contractorId: who, projectId: w.projectId, rateCardId: rates.id, contractModel: 'labour_only', title: 'Quality order ' + ++sequence,
+    woDate: date, retentionBps: 0, items: [{ rateItemId: rates.items[0]!.id, qty: '50' }], milestones: names.map((name) => ({ name })),
   }), 201);
   ok(await act(w.accountant, 'work-orders', wo.id, 'submit'));
   ok(await act(w.manager, 'work-orders', wo.id, 'verify'));
-  return ok(await act(w.owner, 'work-orders', wo.id, 'approve'));
+  const issued = ok(await act(w.owner, 'work-orders', wo.id, 'approve'));
+  for (const name of options.done ?? []) await achieve(issued, name);
+  return ok(await call(w.app, w.manager, 'GET', '/api/work-orders/' + wo.id));
 }
-async function inspection(milestone: string, options: { projectId?: string; reinspectionOf?: string; pass?: boolean; submit?: boolean } = {}) {
+function achieve(wo: { id: string; milestones: { id: string; name: string }[] }, name: string) {
+  const stage = wo.milestones.find((m) => m.name === name)!;
+  return act(w.manager, 'work-orders', wo.id + '/milestones/' + stage.id, 'achieve', { achievedOn: date }).then((r) => ok(r));
+}
+async function inspection(milestone: string, options: { projectId?: string; reinspectionOf?: string; pass?: boolean; submit?: boolean; workOrderId?: string; projectWide?: boolean } = {}) {
   const projectId = options.projectId ?? w.projectId;
   const author = projectId === w.projectId ? w.supervisor : w.owner;
   const q = ok(await call(w.app, author, 'POST', '/api/qa-inspections', {
     projectId, templateId, inspectionDate: date, location: 'Fictional wall', milestone, reinspectionOf: options.reinspectionOf,
+    ...(options.workOrderId ? { workOrderId: options.workOrderId } : {}), ...(options.projectWide ? { projectWide: true } : {}),
   }), 201);
   ok(await call(w.app, author, 'PATCH', `/api/qa-inspections/${q.id}`, {
     items: q.items.map((i: { lineNo: number }) => ({ lineNo: i.lineNo, result: !options.pass && i.lineNo === 1 ? 'fail' : 'pass', remark: 'Fictional inspection evidence' })),
@@ -56,6 +73,7 @@ async function inspection(milestone: string, options: { projectId?: string; rein
   if (options.submit !== false) ok(await act(author, 'qa-inspections', q.id, 'submit'));
   return q.id as string;
 }
+const approve = (bill: { id: string }) => act(w.owner, 'ra-bills', bill.id, 'approve');
 async function verifiedBill(wo: { id: string; items: { id: string }[] }) {
   const mb = ok(await call(w.app, w.supervisor, 'POST', '/api/measurements', {
     workOrderId: wo.id, mbDate: date, lines: [{ woItemId: wo.items[0]!.id, location: 'Ground wall', length: '2', height: '3' }],
@@ -86,8 +104,8 @@ describe('Named work remains held by its failed inspection', () => {
     expect(ok(await call(w.app, w.manager, 'GET', '/api/work-orders/' + wo.id)).milestones[0].status).toBe('achieved');
   });
 
-  it('rechecks all declared stages at final RA approval even if none was marked achieved', async () => {
-    const wo = await order(['RA north wall', 'RA roof', 'RA south wall']);
+  it('rechecks the stages the bill pays for (marked done) at final RA approval', async () => {
+    const wo = await order(['RA north wall', 'RA roof', 'RA south wall'], { done: ['RA roof'] });
     const bill = await verifiedBill(wo);
     const q = await inspection('ra  ROOF');
     const refused = await act(w.owner, 'ra-bills', bill.id, 'approve');
@@ -172,7 +190,7 @@ describe('Named work remains held by its failed inspection', () => {
 
   it('a signed passing reinspection clears only its own failure when two checks hold the same stage', async () => {
     const stage = 'Shared plaster stage';
-    const wo = await order([stage]);
+    const wo = await order([stage], { done: [stage] });
     const left = await inspection(stage);
     const right = await inspection(stage);
     ok(await act(w.manager, 'qa-inspections', left, 'approve'));
@@ -188,7 +206,7 @@ describe('Named work remains held by its failed inspection', () => {
   });
 
   it('waits for an in-flight failed inspection before final RA approval rereads the gate', async () => {
-    const wo = await order(['Race wall']);
+    const wo = await order(['Race wall'], { done: ['Race wall'] });
     const bill = await verifiedBill(wo);
     const q = await inspection('Race wall', { submit: false });
     let unlock!: () => void;
@@ -225,5 +243,98 @@ describe('Named work remains held by its failed inspection', () => {
     ok(await submitted!);
     expect((await approving!).json().code).toBe('QA_GATE_BLOCKED');
     expect(ok(await call(w.app, w.accountant, 'GET', '/api/ra-bills/' + bill.id)).status).toBe('verified');
+  });
+});
+
+// Code check 14 Dec, I-1: an RA bill was held by any failed inspection with a matching stage
+// name, on any contractor's work and on stages not yet done.
+describe('A failed inspection holds only the work it concerns', () => {
+  it("holds the linked contractor's bill and stage, not another contractor's bill for a stage with the same name", async () => {
+    const stage = 'First floor slab ' + ++sequence;
+    const plumbing = await order([stage], { done: [stage], other: true });
+    const civil = await order([stage], { done: [stage] });
+    const plumbingBill = await verifiedBill(plumbing);
+    const civilBill = await verifiedBill(civil);
+    await inspection(stage, { workOrderId: plumbing.id });
+    expect(ok(await approve(civilBill)).status).toBe('posted');
+    const held = await approve(plumbingBill);
+    expect(held.statusCode).toBe(409);
+    expect(held.json()).toMatchObject({ code: 'QA_GATE_BLOCKED', message: expect.stringContaining(stage) });
+    expect(ok(await call(w.app, w.accountant, 'GET', '/api/work-orders/' + civil.id + '/quality-holds')).failures).toEqual([]);
+    expect(ok(await call(w.app, w.accountant, 'GET', '/api/work-orders/' + plumbing.id + '/quality-holds')).failures).toHaveLength(1);
+  });
+
+  it("does not hold a contractor's stage completion for another contractor's failure", async () => {
+    const stage = 'Shared sleeve stage ' + ++sequence;
+    const plumbing = await order([stage], { other: true });
+    const civil = await order([stage]);
+    await inspection(stage, { workOrderId: plumbing.id });
+    await achieve(civil, stage);
+    expect((await act(w.manager, 'work-orders', plumbing.id + '/milestones/' + plumbing.milestones[0].id, 'achieve', { achievedOn: date })).json().code).toBe('QA_GATE_BLOCKED');
+  });
+
+  it('does not hold the bill for a stage that is not done yet, but still holds marking that stage done', async () => {
+    const n = ++sequence;
+    const wo = await order(['Foundation ' + n, 'Future roof ' + n], { done: ['Foundation ' + n] });
+    const bill = await verifiedBill(wo);
+    await inspection('Future roof ' + n, { workOrderId: wo.id });
+    expect(ok(await approve(bill)).status).toBe('posted');
+    const refused = await act(w.manager, 'work-orders', wo.id + '/milestones/' + wo.milestones[1].id, 'achieve', { achievedOn: date });
+    expect(refused.json()).toMatchObject({ code: 'QA_GATE_BLOCKED' });
+    expect(ok(await call(w.app, w.accountant, 'GET', '/api/work-orders/' + wo.id + '/quality-holds')).failures).toMatchObject([
+      { milestone: 'Future roof ' + n, stageDone: false },
+    ]);
+  });
+
+  it('a project-wide failure holds every work order that bills the stage', async () => {
+    const stage = 'Project slab ' + ++sequence;
+    const first = await order([stage], { done: [stage], other: true });
+    const second = await order([stage], { done: [stage] });
+    const bills = [await verifiedBill(first), await verifiedBill(second)];
+    const q = await inspection(stage, { projectWide: true });
+    expect(ok(await call(w.app, w.supervisor, 'GET', '/api/qa-inspections/' + q))).toMatchObject({ projectWide: true, workOrderId: null });
+    for (const bill of bills) expect((await approve(bill)).json().code).toBe('QA_GATE_BLOCKED');
+  });
+
+  it('an older inspection with no link holds only the one contractor whose stage it names', async () => {
+    const own = 'Legacy own stage ' + ++sequence;
+    const shared = 'Legacy shared stage ' + sequence;
+    const civil = await order([own, shared], { done: [own, shared] });
+    const plumbing = await order([shared], { done: [shared], other: true });
+    const civilBill = await verifiedBill(civil);
+    const plumbingBill = await verifiedBill(plumbing);
+    await inspection(shared);
+    expect(ok(await approve(plumbingBill)).status).toBe('posted');
+    await inspection(own);
+    const held = await approve(civilBill);
+    expect(held.json()).toMatchObject({ code: 'QA_GATE_BLOCKED', message: expect.stringContaining(own) });
+    expect(held.json().message).not.toContain(shared);
+  });
+
+  it('keeps the link on a re-inspection and refuses links to other sites, unissued orders and unknown stages', async () => {
+    const stage = 'Linked wall ' + ++sequence;
+    const wo = await order([stage]);
+    const original = await inspection(stage, { workOrderId: wo.id });
+    ok(await act(w.manager, 'qa-inspections', original, 'approve'));
+    const recheck = ok(await call(w.app, w.supervisor, 'POST', '/api/qa-inspections', {
+      projectId: w.projectId, templateId, inspectionDate: date, location: 'Same wall', reinspectionOf: original,
+    }), 201);
+    expect(recheck).toMatchObject({ workOrderId: wo.id, projectWide: false, milestone: stage });
+    const base = { projectId: w.projectId, templateId, inspectionDate: date, location: 'Elsewhere' };
+    const refusal = async (body: object, status = 422) => {
+      const res = await call(w.app, w.supervisor, 'POST', '/api/qa-inspections', { ...base, ...body });
+      expect(res.statusCode, res.body).toBe(status);
+      return res.json().code;
+    };
+    expect(await refusal({ milestone: 'Not a stage of this order', workOrderId: wo.id })).toBe('BAD_WORK_ORDER');
+    expect(await refusal({ milestone: stage, workOrderId: '00000000-0000-4000-8000-000000000001' })).toBe('BAD_WORK_ORDER');
+    expect(await refusal({ milestone: stage, workOrderId: wo.id, projectWide: true }, 400)).toBe('VALIDATION');
+    expect(await refusal({ projectWide: true, reinspectionOf: original })).toBe('BAD_REINSPECTION');
+    expect(await refusal({ workOrderId: (await order([stage], { other: true })).id, reinspectionOf: original })).toBe('BAD_REINSPECTION');
+    const draft = ok(await call(w.app, w.accountant, 'POST', '/api/work-orders', {
+      contractorId, projectId: w.projectId, rateCardId: card.id, contractModel: 'labour_only', title: 'Unissued order', woDate: date,
+      retentionBps: 0, items: [{ rateItemId: card.items[0]!.id, qty: '5' }], milestones: [{ name: stage }],
+    }), 201);
+    expect(await refusal({ milestone: stage, workOrderId: draft.id })).toBe('BAD_WORK_ORDER');
   });
 });

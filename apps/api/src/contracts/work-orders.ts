@@ -8,6 +8,7 @@ import {
   DOC_STATUSES,
   fyOf,
   milestoneAchieveSchema,
+  normalizeMilestone,
   milliToQty,
   qtyToMilli,
   qtyValuePaise,
@@ -34,7 +35,7 @@ import {
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, projectIdsOf, requireRole, requirePermission, type AuthUser } from '../auth/guard.js';
-import { assertQualityGate, qualityGateForMilestones } from '../quality/gate.js';
+import { assertWorkOrderQuality, qualityGateForWorkOrder } from '../quality/gate.js';
 import { assertGstRates } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import {
@@ -524,7 +525,7 @@ export async function achieveMilestone(tx: Tx, woId: string, milestoneId: string
   if (!m) throw new DomainError('MILESTONE_NOT_FOUND', 404, 'Milestone not found');
   if (m.status === 'achieved') throw new DomainError('INVALID_TRANSITION', 409, 'This milestone is already achieved');
   if (input.achievedOn < wo.woDate || input.achievedOn > todayIst()) throw new DomainError('BAD_DATE', 422, 'The date must be between the order date and today');
-  await assertQualityGate(tx, wo.projectId, m.name);
+  await assertWorkOrderQuality(tx, wo, [m.name]);
   await tx
     .update(workOrderMilestones)
     .set({ status: 'achieved', achievedOn: input.achievedOn, achievedBy: actor.id, note: input.note ?? null })
@@ -649,17 +650,14 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/work-orders/:id/quality-holds', { preHandler: office }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const [wo] = await app.db.select({ projectId: workOrders.projectId }).from(workOrders).where(eq(workOrders.id, id));
+    const [wo] = await app.db.select({ id: workOrders.id, projectId: workOrders.projectId, contractorId: workOrders.contractorId }).from(workOrders).where(eq(workOrders.id, id));
     if (!wo) throw docNotFound();
     const stages = await app.db
-      .select({ name: workOrderMilestones.name })
+      .select({ name: workOrderMilestones.name, status: workOrderMilestones.status })
       .from(workOrderMilestones)
       .where(eq(workOrderMilestones.workOrderId, id));
-    const gate = await qualityGateForMilestones(
-      app.db,
-      wo.projectId,
-      stages.map((s) => s.name),
-    );
+    const done = new Set(stages.filter((s) => s.status === 'achieved').map((s) => normalizeMilestone(s.name)));
+    const gate = await qualityGateForWorkOrder(app.db, wo, stages.map((s) => s.name));
     return {
       failures: gate.failures.map(({ inspectionId, docNo, milestone, location, inspectionDate }) => ({
         inspectionId,
@@ -667,6 +665,8 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
         milestone: milestone!,
         location,
         inspectionDate,
+        // A stage marked done is billed, so its failure holds RA bills; otherwise it holds marking it done.
+        stageDone: done.has(normalizeMilestone(milestone!)),
       })),
     };
   });

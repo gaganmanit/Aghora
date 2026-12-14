@@ -267,6 +267,13 @@
       "when": 1797140446755,
       "tag": "0037_stock_transfer_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797213260019,
+      "tag": "0038_qa_inspection_work_order",
+      "breakpoints": true
     }
   ]
 }

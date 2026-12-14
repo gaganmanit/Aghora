@@ -151,8 +151,13 @@ export const qaInspectionCreateSchema = z
     /** The failed inspection this one re-checks after rework. */
     reinspectionOf: uuid.nullish(),
     note: text(500).nullish(),
+    /** Whose work is checked: a failure holds only this work order's RA bills and stages. */
+    workOrderId: uuid.nullish(),
+    /** The check concerns every contractor's work on this stage (for example a shared slab). */
+    projectWide: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((q) => !(q.projectWide && q.workOrderId), { path: ["projectWide"], message: "Choose one work order or the whole site, not both" });
 export type QaInspectionCreate = z.infer<typeof qaInspectionCreateSchema>;
 
 export const qaInspectionPatchSchema = z

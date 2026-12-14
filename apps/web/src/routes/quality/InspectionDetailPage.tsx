@@ -1,7 +1,7 @@
 import { can, normalizeMilestone, QA_STAGE_LABEL, type QaItemResult } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Ban, CalendarDays, Check, CheckCheck, ClipboardList, FolderKanban, Flag, MapPin, RotateCcw, Save, Send, ShieldAlert, UserRound, X } from 'lucide-react';
+import { Ban, CalendarDays, Check, CheckCheck, ClipboardList, FolderKanban, Flag, HardHat, MapPin, RotateCcw, Save, Send, ShieldAlert, UserRound, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -252,6 +252,7 @@ function Checksheet({ r }: { r: InspectionDetail }) {
               items={[
                 { label: 'Site', icon: FolderKanban, value: r.projectCode, sub: r.projectName },
                 { label: 'Milestone', icon: Flag, value: r.milestone ?? <span className="text-slate-400">None</span> },
+                { label: 'Whose work', icon: HardHat, value: workChecked(r), sub: r.workOrderTitle ?? undefined },
               ]}
             />
           </Card>
@@ -375,7 +376,7 @@ function InspectionView({ r }: { r: InspectionDetail }) {
       </Callout>}
       {r.open && (
         <Callout tone="danger" icon={ShieldAlert} className="mb-5" title={`Failed: ${fails.length} ${fails.length === 1 ? 'check needs' : 'checks need'} rework`}>
-          {r.milestone ? `Milestone “${r.milestone}” cannot be billed while any failed inspection remains open. Each needs a passing re-inspection and sign-off.` : 'Rework the failed checks, then re-inspect.'}
+          {r.milestone ? `${holdScope(r)} cannot be billed or marked done for “${r.milestone}” until the failed checks are repaired and a re-inspection passes sign-off.` : 'Rework the failed checks, then re-inspect.'}
           {r.reinspections.length > 0 && (
             <span className="mt-1 block">
               Re-inspections:{' '}
@@ -433,4 +434,16 @@ function InspectionView({ r }: { r: InspectionDetail }) {
       {reinspecting && <NewInspectionDialog reinspect={r} onClose={() => setReinspecting(false)} />}
     </div>
   );
+}
+
+/** Whose work an inspection checked, in words. Older inspections were not linked to a contractor. */
+function workChecked(r: InspectionDetail) {
+  if (r.projectWide) return 'Whole site (every contractor on this stage)';
+  if (r.contractorName) return `${r.contractorName} · ${r.workOrderNo ?? 'work order'}`;
+  return <span className="text-slate-400">Not recorded</span>;
+}
+function holdScope(r: InspectionDetail) {
+  if (r.projectWide) return 'Every contractor’s work';
+  if (r.contractorName) return `${r.contractorName}’s work`;
+  return 'This work';
 }

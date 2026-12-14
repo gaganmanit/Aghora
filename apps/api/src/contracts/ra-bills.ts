@@ -23,7 +23,7 @@ import {
   type RaBillPatch,
   type TdsSection,
 } from '@aghora/shared';
-import { assertQualityMilestones } from '../quality/gate.js';
+import { assertWorkOrderQuality } from '../quality/gate.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, reverseEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import {
@@ -551,12 +551,15 @@ registerDocType<RaDoc>(DOC_TYPE, {
       throw new DomainError('CONTRACTOR_BILL_NO_REQUIRED', 422, "Enter the contractor's tax invoice number: the GSTR-2B match of the input credit needs it");
     }
   },
-  // A failure can arrive after measurement verification or bill submission. The
-  // measurements are pooled across this order, including stages not marked achieved.
+  // A failure can arrive after measurement verification or bill submission, so recheck here.
+  // Measurement sheets do not name a stage, so the bill pays for the stages marked done.
+  // Only failures that concern this work order hold it (code check 14 Dec, I-1).
   async beforeApprove(tx, doc) {
+    const [wo] = await tx.select({ id: workOrders.id, projectId: workOrders.projectId, contractorId: workOrders.contractorId })
+      .from(workOrders).where(eq(workOrders.id, doc.workOrderId));
     const stages = await tx.select({ name: workOrderMilestones.name }).from(workOrderMilestones)
-      .where(eq(workOrderMilestones.workOrderId, doc.workOrderId));
-    await assertQualityMilestones(tx, doc.projectId!, stages.map((s) => s.name));
+      .where(and(eq(workOrderMilestones.workOrderId, doc.workOrderId), eq(workOrderMilestones.status, 'achieved')));
+    await assertWorkOrderQuality(tx, wo!, stages.map((s) => s.name));
   },
   /** Posts the bill and marks the site recoveries it deducts as recovered (same transaction). */
   async post(tx, doc, actor) {

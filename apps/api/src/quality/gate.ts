@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { normalizeMilestone, QA_STAGE_LABEL } from '@aghora/shared';
 import { requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
+import { workOrderMilestones, workOrders } from '../db/schema/contracts.js';
 import { qaInspectionItems, qaInspections } from '../db/schema/quality.js';
 import { DomainError } from '../errors.js';
 
@@ -35,8 +36,45 @@ export async function lockQualityProject(tx: Tx, projectId: string): Promise<voi
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('quality_gate'), hashtext(${projectId.toLowerCase()}))`);
 }
 
+/** The work order whose bills and stages a gate decides. */
+export interface WorkOrderScope {
+  id: string;
+  projectId: string;
+  contractorId: string;
+}
+
+/**
+ * Which failed inspections concern a work order (code check 14 Dec, I-1):
+ * - one linked to this work order;
+ * - one marked as concerning the whole site (every contractor on that stage);
+ * - an older inspection with no link, only when this contractor is the only one on the
+ *   project with a stage of that name. A name shared with another contractor's order
+ *   cannot say whose work failed, so it holds no contractor's bill.
+ */
+async function concerning(db: DbOrTx, wo: WorkOrderScope, keys: readonly string[]): Promise<SQL> {
+  const stages = await db
+    .select({ name: workOrderMilestones.name, contractorId: workOrders.contractorId })
+    .from(workOrderMilestones)
+    .innerJoin(workOrders, eq(workOrders.id, workOrderMilestones.workOrderId))
+    .where(and(eq(workOrders.projectId, wo.projectId), ne(workOrders.status, 'cancelled')));
+  const owners = new Map<string, Set<string>>();
+  for (const s of stages) {
+    const key = normalizeMilestone(s.name);
+    owners.set(key, (owners.get(key) ?? new Set()).add(s.contractorId));
+  }
+  const own = keys.filter((key) => {
+    const who = owners.get(key);
+    return who?.size === 1 && who.has(wo.contractorId);
+  });
+  return or(
+    eq(qaInspections.workOrderId, wo.id),
+    eq(qaInspections.projectWide, true),
+    own.length ? and(isNull(qaInspections.workOrderId), inArray(qaInspections.milestoneKey, own)) : undefined,
+  )!;
+}
+
 /** One inspection query covers every named stage; an omitted list reads the whole project. */
-async function loadQualityGate(db: DbOrTx, projectId: string, keys?: readonly string[]): Promise<QualityGate> {
+async function loadQualityGate(db: DbOrTx, projectId: string, keys?: readonly string[], scope?: SQL): Promise<QualityGate> {
   const rows = await db
     .select({
       id: qaInspections.id,
@@ -55,6 +93,7 @@ async function loadQualityGate(db: DbOrTx, projectId: string, keys?: readonly st
         isNull(qaInspections.resolvedBy),
         inArray(qaInspections.status, ['submitted', 'posted']),
         keys ? inArray(qaInspections.milestoneKey, [...keys]) : undefined,
+        scope,
       ),
     )
     .orderBy(asc(qaInspections.inspectionDate));
@@ -87,17 +126,22 @@ export async function qualityGate(db: DbOrTx, projectId: string, milestone?: str
   return { ...gate, milestone: milestone ?? null };
 }
 
-/** RA bills pool the work order's verified measurements, so check every declared stage. */
-export async function qualityGateForMilestones(db: DbOrTx, projectId: string, milestones: readonly string[]): Promise<QualityGate> {
+/** Failed inspections that concern a work order's named stages (see `concerning`). */
+export async function qualityGateForWorkOrder(db: DbOrTx, wo: WorkOrderScope, milestones: readonly string[]): Promise<QualityGate> {
   const keys = [...new Set(milestones.map(normalizeMilestone).filter(Boolean))];
-  if (keys.length === 0) return { projectId, milestone: null, blocked: false, reasons: [], failures: [] };
-  return loadQualityGate(db, projectId, keys);
+  if (keys.length === 0) return { projectId: wo.projectId, milestone: null, blocked: false, reasons: [], failures: [] };
+  return loadQualityGate(db, wo.projectId, keys, await concerning(db, wo, keys));
 }
 
-export async function assertQualityMilestones(db: Tx, projectId: string, milestones: readonly string[]): Promise<void> {
+/**
+ * 409 QA_GATE_BLOCKED when a failed inspection that concerns this work order holds one of
+ * the named stages. RA bill approval names the stages marked done (the work it pays for);
+ * marking a stage done names that stage.
+ */
+export async function assertWorkOrderQuality(db: Tx, wo: WorkOrderScope, milestones: readonly string[]): Promise<void> {
   if (milestones.length === 0) return;
-  await lockQualityProject(db, projectId);
-  const gate = await qualityGateForMilestones(db, projectId, milestones);
+  await lockQualityProject(db, wo.projectId);
+  const gate = await qualityGateForWorkOrder(db, wo, milestones);
   if (!gate.blocked) return;
   const failed = new Set(gate.failures.map((f) => normalizeMilestone(f.milestone ?? '')));
   const held = [...new Set(milestones.filter((m) => failed.has(normalizeMilestone(m))))];

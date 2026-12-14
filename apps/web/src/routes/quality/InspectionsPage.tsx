@@ -2,7 +2,7 @@ import { can, QA_STAGE_LABEL } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ClipboardPen, Plus, RotateCcw } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
@@ -151,6 +151,9 @@ function ResultBadge({ r }: { r: Pick<InspectionRow, 'result' | 'open' | 'resolv
   );
 }
 
+const SITE_WIDE = 'site';
+interface IssuedOrder { id: string; docNo: string | null; title: string; contractorName: string }
+
 /** Starts an inspection: the checklist's checks are copied and filled in at site. A re-inspection keeps the failed one's checklist and milestone. */
 export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => void; reinspect?: InspectionDetail }) {
   const qc = useQueryClient();
@@ -162,12 +165,29 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
   const [location, setLocation] = useState(reinspect?.location ?? '');
   const [milestone, setMilestone] = useState(reinspect?.milestone ?? '');
   const [note, setNote] = useState('');
+  // Whose work: a work order id, SITE_WIDE, or '' (not chosen yet).
+  const [scope, setScope] = useState('');
   const active = (templates.data ?? []).filter((t) => t.active);
+  const orders = useQuery({
+    queryKey: ['work-orders', 'issued', projectId],
+    queryFn: () => api<IssuedOrder[]>(`/api/work-orders?status=posted&projectId=${projectId}`),
+    enabled: !reinspect && !!projectId,
+  });
+  const chosen = scope && scope !== SITE_WIDE ? scope : '';
+  const stages = useQuery({
+    queryKey: ['work-orders', chosen, 'stages'],
+    queryFn: () => api<{ milestones: Array<{ name: string }> }>(`/api/work-orders/${chosen}`),
+    enabled: !!chosen,
+  });
+  const stageListId = useId();
+  // A failed check holds billing, so say whose work it is whenever a billing stage is named.
+  const needsScope = !reinspect && !!milestone.trim() && !scope;
   const start = useMutation({
     mutationFn: () =>
       api<InspectionDetail>('/api/qa-inspections', {
         method: 'POST',
-        body: { projectId: reinspect?.projectId ?? projectId, templateId: reinspect?.templateId ?? templateId, inspectionDate: date, location: location.trim(), milestone: reinspect ? reinspect.milestone : milestone.trim() || null, note: note.trim() || null, reinspectionOf: reinspect?.id ?? null },
+        body: { projectId: reinspect?.projectId ?? projectId, templateId: reinspect?.templateId ?? templateId, inspectionDate: date, location: location.trim(), milestone: reinspect ? reinspect.milestone : milestone.trim() || null, note: note.trim() || null, reinspectionOf: reinspect?.id ?? null,
+          ...(!reinspect && chosen ? { workOrderId: chosen } : {}), ...(!reinspect && scope === SITE_WIDE ? { projectWide: true } : {}) },
       }),
     onSuccess: async (r) => {
       qc.setQueryData(docKey('qa_inspection', r.id), r);
@@ -186,7 +206,7 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
-          <Button loading={start.isPending} disabled={!projectId || !templateId || !location.trim()} onClick={() => start.mutate()}>
+          <Button loading={start.isPending} disabled={!projectId || !templateId || !location.trim() || needsScope} onClick={() => start.mutate()}>
             Start checklist
           </Button>
         </>
@@ -196,7 +216,7 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
         {!reinspect && (
           <>
             <Field label="Site">
-              <SiteSelect value={projectId} onChange={setProjectId} />
+              <SiteSelect value={projectId} onChange={(id) => { setProjectId(id); setScope(''); }} />
             </Field>
             <Field label="Checklist">
               <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
@@ -225,13 +245,34 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
             <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
           </Field>
         </div>
-        <Field label="Billing milestone (optional)" hint={reinspect ? 'Retained from the failed inspection' : 'The billing stage this check clears, e.g. Plinth or Slab 2'}>
-          <Input value={milestone} readOnly={!!reinspect} maxLength={100} onChange={(e) => setMilestone(e.target.value)} />
+        {!reinspect && (
+          <Field label="Whose work" hint="If this check fails, only this contractor's bills and stage are held.">
+            <Select value={scope} disabled={!projectId} onChange={(e) => setScope(e.target.value)}>
+              <option value="">{projectId ? 'Choose the contractor work order' : 'Choose the site first'}</option>
+              {(orders.data ?? []).map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.contractorName} · {o.docNo} · {o.title}
+                </option>
+              ))}
+              <option value={SITE_WIDE}>Whole site: every contractor on this stage</option>
+            </Select>
+          </Field>
+        )}
+        {reinspect && (reinspect.contractorName || reinspect.projectWide) && (
+          <p className="text-sm text-slate-600">Work checked: {reinspect.projectWide ? 'whole site, every contractor on this stage' : `${reinspect.contractorName} · ${reinspect.workOrderNo}`}</p>
+        )}
+        <Field label="Billing milestone (optional)" hint={reinspect ? 'Retained from the failed inspection' : needsScope ? 'Choose whose work this is above. A failed check holds this stage.' : 'The billing stage this check clears, e.g. Plinth or Slab 2'}>
+          <Input value={milestone} readOnly={!!reinspect} maxLength={100} list={chosen ? stageListId : undefined} autoComplete="off" onChange={(e) => setMilestone(e.target.value)} />
         </Field>
+        {chosen && (
+          <datalist id={stageListId}>
+            {(stages.data?.milestones ?? []).map((m) => <option key={m.name} value={m.name} />)}
+          </datalist>
+        )}
         <Field label="Note (optional)">
           <Textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
-        <ErrorBanner error={start.error ?? templates.error} />
+        <ErrorBanner error={start.error ?? templates.error ?? orders.error} />
       </div>
     </Dialog>
   );

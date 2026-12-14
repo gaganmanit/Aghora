@@ -33,7 +33,8 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { projects } from '../db/schema/masters.js';
+import { workOrderMilestones, workOrders } from '../db/schema/contracts.js';
+import { parties, projects } from '../db/schema/masters.js';
 import { qaInspectionItems, qaInspections, qaTemplateItems, qaTemplates } from '../db/schema/quality.js';
 import { DomainError } from '../errors.js';
 import { activeProject, idParams, workflowActionRoute } from '../inventory/common.js';
@@ -50,6 +51,7 @@ const listQuery = z.object({
 });
 const original = alias(qaInspections, 'original');
 const resolver = alias(qaInspections, 'resolver');
+const contractor = alias(parties, 'inspected_contractor');
 
 const headerColumns = {
   id: qaInspections.id,
@@ -63,6 +65,11 @@ const headerColumns = {
   inspectionDate: qaInspections.inspectionDate,
   location: qaInspections.location,
   milestone: qaInspections.milestone,
+  workOrderId: qaInspections.workOrderId,
+  workOrderNo: workOrders.docNo,
+  workOrderTitle: workOrders.title,
+  contractorName: contractor.name,
+  projectWide: qaInspections.projectWide,
   reinspectionOf: qaInspections.reinspectionOf,
   reinspectionOfNo: original.docNo,
   resolvedBy: qaInspections.resolvedBy,
@@ -88,7 +95,9 @@ function base(db: DbOrTx) {
     .from(qaInspections)
     .innerJoin(projects, eq(projects.id, qaInspections.projectId))
     .leftJoin(original, eq(original.id, qaInspections.reinspectionOf))
-    .leftJoin(resolver, eq(resolver.id, qaInspections.resolvedBy));
+    .leftJoin(resolver, eq(resolver.id, qaInspections.resolvedBy))
+    .leftJoin(workOrders, eq(workOrders.id, qaInspections.workOrderId))
+    .leftJoin(contractor, eq(contractor.id, workOrders.contractorId));
 }
 
 /** An inspection with its checks (and their results), photos, history and outcome so far. */
@@ -136,6 +145,22 @@ function recordedChecks(db: DbOrTx, inspectionId: string) {
     .from(qaInspectionItems).where(eq(qaInspectionItems.inspectionId, inspectionId)).orderBy(asc(qaInspectionItems.lineNo));
 }
 
+/**
+ * A linked work order must be issued, on the inspection's site, and have the named stage, or
+ * the failure could never hold the work it is about.
+ */
+async function assertWorkOrderLink(db: DbOrTx, workOrderId: string, projectId: string, milestone: string | null) {
+  const [wo] = await db.select({ projectId: workOrders.projectId, status: workOrders.status }).from(workOrders).where(eq(workOrders.id, workOrderId));
+  if (!wo || wo.projectId !== projectId || wo.status !== 'posted') {
+    throw new DomainError('BAD_WORK_ORDER', 422, 'Choose an issued work order on this site');
+  }
+  if (!milestone) return;
+  const stages = await db.select({ name: workOrderMilestones.name }).from(workOrderMilestones).where(eq(workOrderMilestones.workOrderId, workOrderId));
+  if (!stages.some((st) => normalizeMilestone(st.name) === normalizeMilestone(milestone))) {
+    throw new DomainError('BAD_WORK_ORDER', 422, `"${milestone}" is not a stage of this work order. Choose one of: ${stages.map((st) => st.name).join(', ') || 'none listed'}.`);
+  }
+}
+
 /** Fresh inspections copy the active template. Re-inspections repeat the failed inspection's recorded checks and identity, even after template retirement. */
 export async function createInspection(tx: Tx, input: QaInspectionCreate, user: AuthUser, audit: AuditInfo = {}) {
   await activeProject(tx, input.projectId, user);
@@ -145,6 +170,8 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
   if (!t.active && !input.reinspectionOf) throw new DomainError('TEMPLATE_INACTIVE', 422, `${t.name} is retired`);
   if (input.inspectionDate > todayIst()) throw new DomainError('BAD_DATE', 422, 'An inspection cannot be dated in the future');
   let milestone = input.milestone ?? null;
+  let workOrderId = input.workOrderId ?? null;
+  let projectWide = input.projectWide ?? false;
   let source: typeof qaInspections.$inferSelect | undefined;
   if (input.reinspectionOf) {
     const [o] = await tx.select().from(qaInspections).where(eq(qaInspections.id, input.reinspectionOf));
@@ -155,7 +182,15 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
     if (normalizeMilestone(milestone ?? '') !== normalizeMilestone(o.milestone ?? '')) {
       throw new DomainError('BAD_REINSPECTION', 422, 'A re-inspection must check the original milestone');
     }
+    // A re-inspection checks the same contractor's work as the original.
+    if ((input.workOrderId != null && input.workOrderId !== o.workOrderId) || (input.projectWide !== undefined && input.projectWide !== o.projectWide)) {
+      throw new DomainError('BAD_REINSPECTION', 422, 'A re-inspection checks the same work order as the original');
+    }
+    workOrderId = o.workOrderId;
+    projectWide = o.projectWide;
     source = o;
+  } else if (workOrderId) {
+    await assertWorkOrderLink(tx, workOrderId, input.projectId, milestone);
   }
   const checks = source ? await recordedChecks(tx, source.id)
     : await tx.select().from(qaTemplateItems).where(eq(qaTemplateItems.templateId, t.id)).orderBy(asc(qaTemplateItems.lineNo));
@@ -171,6 +206,8 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
       location: input.location,
       milestone,
       milestoneKey: milestone ? normalizeMilestone(milestone) : null,
+      workOrderId,
+      projectWide,
       reinspectionOf: input.reinspectionOf ?? null,
       note: input.note ?? null,
       createdBy: user.id,
@@ -207,6 +244,7 @@ export async function updateInspection(tx: Tx, id: string, patch: QaInspectionPa
   if (q.createdBy !== user.id) throw new DomainError('FORBIDDEN', 403, 'Only the inspector can fill in the checklist');
   if (patch.inspectionDate && patch.inspectionDate > todayIst()) throw new DomainError('BAD_DATE', 422, 'An inspection cannot be dated in the future');
   await assertReinspectionIdentity(tx, { ...q, ...(patch.milestone !== undefined ? { milestone: patch.milestone } : {}) });
+  if (q.workOrderId && !q.reinspectionOf && patch.milestone) await assertWorkOrderLink(tx, q.workOrderId, q.projectId, patch.milestone);
   const { items, ...head } = patch;
   const set: Record<string, unknown> = { ...head, updatedAt: new Date() };
   if (head.milestone !== undefined) set.milestoneKey = head.milestone ? normalizeMilestone(head.milestone) : null;
