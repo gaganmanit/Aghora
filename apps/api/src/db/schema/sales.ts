@@ -481,9 +481,14 @@ export const constructionAgreements = pgTable(
 
 const fileBytes = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
 
-/** Scanned contract. Immutable, including after a booking cancellation. */
+/**
+ * Scanned contract. Immutable, including after a booking cancellation. A wrong upload is
+ * withdrawn by an owner (signedAgreementWithdrawals), never changed; a booking's signed copy
+ * is its one copy without a withdrawal.
+ */
 export const signedConstructionAgreements = pgTable('signed_construction_agreements', {
-  bookingId: uuid('booking_id').primaryKey().references(() => bookings.id),
+  id: uuid('id').primaryKey().defaultRandom(),
+  bookingId: uuid('booking_id').notNull().references(() => bookings.id),
   quotationId: uuid('quotation_id').notNull().references(() => quotations.id),
   quotationVersion: integer('quotation_version').notNull(),
   agreementRevision: integer('agreement_revision').notNull(),
@@ -501,4 +506,18 @@ export const signedConstructionAgreements = pgTable('signed_construction_agreeme
   sha256: text('sha256').notNull().unique('signed_construction_agreements_digest_unique'),
 }, t => [
   check('signed_construction_agreements_digest_check', sql`${t.sha256} = encode(sha256(${t.pdf}), 'hex')`),
+  index('signed_construction_agreements_booking_idx').on(t.bookingId, t.recordedAt),
+]);
+
+/** An owner's withdrawal of a wrongly uploaded signed copy, with the reason. Append-only. */
+export const signedAgreementWithdrawals = pgTable('signed_agreement_withdrawals', {
+  signedAgreementId: uuid('signed_agreement_id').primaryKey().references(() => signedConstructionAgreements.id),
+  bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+  reason: text('reason').notNull(),
+  withdrawnBy: uuid('withdrawn_by').notNull().references(() => users.id),
+  withdrawnByName: text('withdrawn_by_name').notNull(),
+  withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  index('signed_agreement_withdrawals_booking_idx').on(t.bookingId),
+  check('signed_agreement_withdrawals_reason_check', sql`length(btrim(${t.reason})) between 5 and 500`),
 ]);

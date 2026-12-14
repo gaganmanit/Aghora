@@ -1,10 +1,10 @@
 import { formatINR, TIER_LABEL } from '@aghora/shared';
 import { useMutation } from '@tanstack/react-query';
-import { Download, FileSignature } from 'lucide-react';
+import { Download, FileSignature, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { api, apiBlob, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Card, Checkbox, Dialog, Field, formatDate, Input } from '../../components/ui';
+import { Button, Card, Checkbox, Dialog, Field, formatDate, Input, Textarea } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import type { BookingDetail } from './types';
 
@@ -33,8 +33,58 @@ export function SignedDownloadButton({ bookingId, bookingNo }: { bookingId: stri
   );
 }
 
-export function SignedAgreementCard({ booking }: { booking: BookingDetail }) {
+/**
+ * An owner withdraws a wrongly uploaded signed copy, with a reason (code check 14 Dec, M-8).
+ * The file stays on record; it only stops counting as the signed copy.
+ */
+function WithdrawDialog({ booking, onClose, onDone }: { booking: BookingDetail; onClose: () => void; onDone: () => void | Promise<void> }) {
+  const [reason, setReason] = useState('');
+  const ready = reason.trim().length >= 5;
+  const withdraw = useMutation({
+    mutationFn: () => api<BookingDetail>(`/api/bookings/${booking.id}/signed-agreement/withdraw`, { method: 'POST', body: { reason: reason.trim() } }),
+    onSuccess: () => onDone(),
+  });
+  return (
+    <Dialog
+      title="Withdraw wrong upload?"
+      size="md"
+      icon={Undo2}
+      description="Use this only when the uploaded PDF is the wrong file. It stays on record with your reason, but no longer counts as the signed copy. Then record the correct copy."
+      onClose={withdraw.isPending ? () => {} : onClose}
+      footer={
+        <>
+          <Button variant="secondary" disabled={withdraw.isPending} onClick={onClose}>Cancel</Button>
+          <Button variant="danger" disabled={!ready} loading={withdraw.isPending} onClick={() => withdraw.mutate()}>Withdraw this copy</Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={withdraw.error} />
+        <Field label="Why is this the wrong file?" required hint="At least 5 characters. Everyone who opens the booking sees this.">
+          <Textarea aria-label="Why is this the wrong file?" value={reason} maxLength={500} rows={3} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+export function SignedAgreementCard({
+  booking,
+  canWithdraw = false,
+  canRecord = false,
+  onRecord,
+  onChanged,
+}: {
+  booking: BookingDetail;
+  /** Owners only. */
+  canWithdraw?: boolean;
+  canRecord?: boolean;
+  onRecord?: () => void;
+  onChanged?: () => void | Promise<void>;
+}) {
   const proof = booking.signedAgreement;
+  const withdrawn = booking.withdrawnSignedAgreements ?? [];
+  const [withdrawing, setWithdrawing] = useState(false);
   return (
     <Card title="Signed agreement" bodyClassName="space-y-3">
       {proof ? (
@@ -69,6 +119,23 @@ export function SignedAgreementCard({ booking }: { booking: BookingDetail }) {
             <p className="mt-2 break-all font-mono">SHA-256 · {proof.sha256}</p>
             <p className="mt-1">{proof.bytes.toLocaleString('en-IN')} bytes</p>
           </details>
+          {canWithdraw && (
+            <Button variant="secondary" icon={Undo2} onClick={() => setWithdrawing(true)}>
+              Withdraw wrong upload
+            </Button>
+          )}
+        </>
+      ) : withdrawn.length > 0 ? (
+        <>
+          <p className="text-sm font-medium text-slate-800">The signed copy was withdrawn</p>
+          <p className="text-sm text-slate-600">
+            The uploaded PDF was the wrong file. The booking stays booked. Record the correct signed copy.
+          </p>
+          {canRecord && onRecord && (
+            <Button icon={FileSignature} onClick={onRecord}>
+              Record the correct signed copy
+            </Button>
+          )}
         </>
       ) : booking.agreementDate ? (
         <>
@@ -81,6 +148,32 @@ export function SignedAgreementCard({ booking }: { booking: BookingDetail }) {
         <p className="text-sm text-slate-600">
           Both parties sign the agreement, then an owner or manager records their names, dates and signed PDF here.
         </p>
+      )}
+      {withdrawn.length > 0 && (
+        <details className="text-xs text-slate-500">
+          <summary className="cursor-pointer">Withdrawn uploads ({withdrawn.length})</summary>
+          <ul className="mt-2 space-y-2">
+            {withdrawn.map((w) => (
+              <li key={w.id}>
+                <p className="text-slate-700">“{w.reason}”</p>
+                <p>
+                  Withdrawn by {w.withdrawnByName} on {formatDate(todayIst(new Date(w.withdrawnAt)))} · uploaded by {w.recorderName}
+                </p>
+                <p className="break-all font-mono">SHA-256 · {w.sha256}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {withdrawing && (
+        <WithdrawDialog
+          booking={booking}
+          onClose={() => setWithdrawing(false)}
+          onDone={async () => {
+            setWithdrawing(false);
+            await onChanged?.();
+          }}
+        />
       )}
     </Card>
   );

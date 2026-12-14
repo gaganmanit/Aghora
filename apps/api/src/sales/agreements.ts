@@ -7,7 +7,10 @@ import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
-import { bookings, constructionAgreements, quotations, signedConstructionAgreements as copies } from '../db/schema/sales.js';
+import { bookings, constructionAgreements, quotations, signedAgreementWithdrawals, signedConstructionAgreements as copies } from '../db/schema/sales.js';
+
+/** A signed copy counts only until an owner withdraws it as a wrong upload (code check 14 Dec, M-8). */
+const notWithdrawn = sql`not exists (select 1 from ${signedAgreementWithdrawals} where ${signedAgreementWithdrawals.signedAgreementId} = ${copies.id})`;
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 import { getQuotation, type QuotationDetail } from './quotations.js';
@@ -67,7 +70,7 @@ export async function getAgreement(db: DbOrTx, quotationId: string, revision?: n
   const a = saved?.agreement;
   return {
     basis, editable: revision === undefined && !closed(q) && !q.booking,
-    signedCopyOnFile: !!q.booking && !!(await db.select({id:copies.bookingId}).from(copies).where(eq(copies.bookingId,q.booking.id)).limit(1))[0],
+    signedCopyOnFile: !!q.booking && !!(await db.select({id:copies.bookingId}).from(copies).where(and(eq(copies.bookingId,q.booking.id),notWithdrawn)).limit(1))[0],
     stale: !!a && (a.basis !== basis || (!!q.acceptedTier && a.draft.tier !== q.acceptedTier)),
     revision: a?.revision ?? 0, draft: a?.draft ?? null,
     savedAt: a?.createdAt.toISOString() ?? null, savedBy: saved?.savedBy ?? null,
@@ -122,7 +125,7 @@ export async function constructionAgreementRoutes(app: FastifyInstance): Promise
     const booked = await app.db.selectDistinctOn([bookings.quotationId], {
       quotationId: bookings.quotationId, revision: copies.agreementRevision, savedAt: copies.recordedAt,
       tier: copies.tier, taxablePaise: copies.taxablePaise, stage: bookings.stage,
-    }).from(bookings).leftJoin(copies, eq(copies.bookingId,bookings.id)).where(eq(bookings.kind,'turnkey'))
+    }).from(bookings).leftJoin(copies, and(eq(copies.bookingId,bookings.id),notWithdrawn)).where(eq(bookings.kind,'turnkey'))
       .orderBy(bookings.quotationId,sql`${bookings.stage} = 'cancelled'`,desc(bookings.createdAt),desc(bookings.id));
     const summaries = new Map(rows.map(row => [row.quotationId, {...row, savedAt:row.savedAt.toISOString(),signedCopyOnFile:false,cancelled:false}]));
     for (const row of booked) {

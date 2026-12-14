@@ -211,6 +211,7 @@ export function defaultAgreement(tier: QuoteTier): AgreementDraft {
 
 /** An authorised staff member checked both signatures on the retained copy. */
 export interface SignedAgreementEvidence {
+  id: string;
   clientSigner: string;
   aghoraSigner: string;
   clientSignedOn: string;
@@ -226,4 +227,12 @@ export interface SignedAgreementEvidence {
   quotationVersion: number;
   tier: QuoteTier;
   taxablePaise: number;
+}
+
+/** A signed copy an owner withdrew as a wrong upload. It stays on file but no longer counts. */
+export interface WithdrawnSignedAgreement extends SignedAgreementEvidence {
+  reason: string;
+  withdrawnBy: string;
+  withdrawnByName: string;
+  withdrawnAt: string;
 }

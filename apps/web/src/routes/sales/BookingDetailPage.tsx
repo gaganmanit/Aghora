@@ -265,7 +265,15 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
         </div>
 
         <div className="min-w-0 space-y-5">
-          {b.kind === 'turnkey' && <SignedAgreementCard booking={b} />}
+          {b.kind === 'turnkey' && (
+            <SignedAgreementCard
+              booking={b}
+              canWithdraw={live && me.role === 'owner' && writable}
+              canRecord={live && canApprove && writable}
+              onRecord={() => setModal('agreement')}
+              onChanged={() => done('Signed copy withdrawn. Record the correct copy.')}
+            />
+          )}
           <Card flush>
             <DetailList
               columns={2}

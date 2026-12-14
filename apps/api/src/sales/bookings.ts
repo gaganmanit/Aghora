@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
 import { assertMoneyOperator, moneyRequest, readMoneyRequest } from './bookingMoneyRequest.js';
 import { MAX_FILE_BYTES } from '../files/routes.js';
-import { readSignedCopy, registerSignedDownload, retainSignedCopy, signedAgreementDetails, signedCopyRequired } from './signedAgreement.js';
+import { awaitsCorrectedCopy, readSignedCopy, registerSignedDownload, retainSignedCopy, signedAgreementDetails, signedCopyRequired } from './signedAgreement.js';
 import { and, asc, desc, eq, getTableColumns, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -328,7 +328,7 @@ async function lockBooking(tx: Tx, id: string) {
  */
 export async function bookingRoutes(app: FastifyInstance): Promise<void> {
   await app.register(multipart, { limits: { fileSize: MAX_FILE_BYTES + 1, files: 2, fields: 16, fieldSize: 1000 } });
-  registerSignedDownload(app);
+  registerSignedDownload(app, (id) => getBooking(app.db, id));
   const readers = officeOnly(app);
   const writers = [app.authenticate, requirePermission('bookings.manage')];
   const approvers = [app.authenticate, requirePermission('bookings.approve')];
@@ -435,9 +435,17 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
       const b = await lockBooking(tx, id);
-      if (b.stage !== 'pre_booking') throw new DomainError('INVALID_TRANSITION', 409, b.stage === 'booked' ? 'The agreement is already executed' : 'The booking is cancelled');
+      // After an owner withdrew a wrong upload, the corrected copy is recorded on the
+      // executed booking without executing it again (code check 14 Dec, M-8).
+      const correcting = !!signed && (await awaitsCorrectedCopy(tx, b));
+      if (b.stage !== 'pre_booking' && !correcting) throw new DomainError('INVALID_TRANSITION', 409, b.stage === 'booked' ? 'The agreement is already executed' : 'The booking is cancelled');
       if (agreementDate < b.bookingDate) throw new DomainError('BAD_DATE', 422, 'The agreement cannot be dated before the booking');
       await assertAgreementApproval(tx, b, actor);
+      if (correcting) {
+        const proof = await retainSignedCopy(tx, b, actor.id, signed!);
+        await writeAudit(tx, { actor, ...audit, action: 'replace_signed_copy', entity: 'bookings', entityId: id, after: proof });
+        return;
+      }
       if (b.kind === 'turnkey' && !signed) throw signedCopyRequired();
       const proof = signed ? await retainSignedCopy(tx, b, actor.id, signed) : {};
       await tx.update(bookings).set({ stage: 'booked', agreementDate, holdUntil: null, updatedAt: new Date() }).where(eq(bookings.id, id));

@@ -13,7 +13,7 @@ import type {
   QuoteTier,
   Role,
   SalePath,
-  SignedAgreementEvidence,
+  SignedAgreementEvidence, WithdrawnSignedAgreement,
   UnitStatus,
 } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
@@ -367,6 +367,8 @@ export interface BookingDetail {
   agreementDate: string | null;
   agreementRevision?: number;
   signedAgreement?: SignedAgreementEvidence | null;
+  /** Wrong uploads an owner withdrew; kept on record, no longer the signed copy. */
+  withdrawnSignedAgreements?: WithdrawnSignedAgreement[];
   agreementValuePaise: number;
   gstBps: number;
   tokenAmountPaise: number | null;

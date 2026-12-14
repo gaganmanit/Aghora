@@ -105,6 +105,7 @@ it('shows signer attribution and keeps a PDF failure visible without claiming it
   const u = userEvent.setup();
   vi.mocked(apiBlob).mockRejectedValue(new ApiError(409, 'FILE_INTEGRITY', 'The retained file could not be verified'));
   const proof = {
+    id: '00000000-0000-4000-8000-000000000008',
     clientSigner: 'Sample client',
     aghoraSigner: 'Sample partner',
     clientSignedOn: todayIst(),
@@ -149,4 +150,58 @@ it('offers the retained signed PDF download independently on the agreement page'
   await u.click(screen.getByRole('button', { name: 'Download signed PDF' }));
   expect(await screen.findByText('The signed PDF is temporarily unavailable')).toBeTruthy();
   expect(apiBlob).toHaveBeenCalledWith('/api/bookings/' + booking.id + '/signed-agreement');
+});
+
+// Code check 14 Dec, M-8: an owner can withdraw a wrong upload; the file stays on record.
+const recorded = {
+  id: '00000000-0000-4000-8000-000000000009',
+  clientSigner: 'Sample client',
+  aghoraSigner: 'Sample partner',
+  clientSignedOn: todayIst(),
+  aghoraSignedOn: todayIst(),
+  recordedAt: '2026-12-11T21:00:00Z',
+  recordedBy: 'owner',
+  recorderName: 'Owner user',
+  sha256: 'b'.repeat(64),
+  bytes: 2000,
+  agreementRevision: 3,
+  quotationId: booking.quotationId!,
+  quotationVersion: 2,
+  tier: 'premium' as const,
+  taxablePaise: 342000000,
+};
+
+it('lets an owner withdraw a wrong upload with a reason, and hides the action from others', async () => {
+  const u = userEvent.setup();
+  const changed = vi.fn();
+  vi.mocked(api).mockResolvedValue({ ...booking, stage: 'booked', signedAgreement: null });
+  const signed = { ...booking, stage: 'booked' as const, agreementDate: todayIst(), signedAgreement: recorded };
+  const view = renderWithQuery(<SignedAgreementCard booking={signed} />);
+  expect(screen.queryByRole('button', { name: 'Withdraw wrong upload' })).toBeNull();
+  view.unmount();
+  renderWithQuery(<SignedAgreementCard booking={signed} canWithdraw onChanged={changed} />);
+  await u.click(screen.getByRole('button', { name: 'Withdraw wrong upload' }));
+  const confirm = screen.getByRole('button', { name: 'Withdraw this copy' });
+  expect(confirm).toHaveProperty('disabled', true);
+  await u.type(screen.getByLabelText('Why is this the wrong file?'), 'Bad');
+  expect(confirm).toHaveProperty('disabled', true);
+  await u.type(screen.getByLabelText('Why is this the wrong file?'), ': unsigned draft uploaded');
+  await u.click(confirm);
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(vi.mocked(api)).toHaveBeenCalledWith(`/api/bookings/${booking.id}/signed-agreement/withdraw`, {
+    method: 'POST', body: { reason: 'Bad: unsigned draft uploaded' },
+  });
+});
+
+it('after a withdrawal, keeps the withdrawn copy listed and asks for the correct copy', async () => {
+  const u = userEvent.setup();
+  const record = vi.fn();
+  const withdrawn = { ...recorded, reason: 'Unsigned draft uploaded', withdrawnBy: 'owner', withdrawnByName: 'Owner user', withdrawnAt: '2026-12-12T05:00:00Z' };
+  renderWithQuery(<SignedAgreementCard booking={{ ...booking, stage: 'booked', agreementDate: todayIst(), signedAgreement: null, withdrawnSignedAgreements: [withdrawn] }} canRecord onRecord={record} />);
+  expect(screen.getByText('The signed copy was withdrawn')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Download signed PDF' })).toBeNull();
+  expect(screen.getByText(/Unsigned draft uploaded/)).toBeTruthy();
+  expect(screen.getByText(/Withdrawn by Owner user/)).toBeTruthy();
+  await u.click(screen.getByRole('button', { name: 'Record the correct signed copy' }));
+  expect(record).toHaveBeenCalledOnce();
 });

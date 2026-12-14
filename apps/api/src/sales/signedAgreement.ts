@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { desc, eq, getTableColumns } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { dateSchema, QUOTE_TIERS, type SignedAgreementEvidence } from '@aghora/shared';
+import { dateSchema, QUOTE_TIERS, type SignedAgreementEvidence, type WithdrawnSignedAgreement } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
-import { bookings, constructionAgreements, quotations, signedConstructionAgreements as copies } from '../db/schema/sales.js';
+import { bookings, constructionAgreements, quotations, signedAgreementWithdrawals as withdrawals, signedConstructionAgreements as copies } from '../db/schema/sales.js';
+import { writeAudit } from '../audit/audit.js';
+import { requireRole } from '../auth/guard.js';
+import { actorAndAudit, type AuditInfo } from './common.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { MAX_FILE_BYTES } from '../files/routes.js';
 import { officeOnly } from './common.js';
@@ -104,12 +107,65 @@ async function bookedRevision(db: DbOrTx, quotationId: string) {
     .limit(1);
   return row;
 }
+const { pdf: _pdf, bookingId: _bookingId, ...copyMetadata } = getTableColumns(copies);
+/** The booking's signed copy: the one without a withdrawal (code check 14 Dec, M-8). */
+async function currentCopy(db: DbOrTx, bookingId: string) {
+  const [row] = await db
+    .select(copyMetadata)
+    .from(copies)
+    .leftJoin(withdrawals, eq(withdrawals.signedAgreementId, copies.id))
+    .where(and(eq(copies.bookingId, bookingId), isNull(withdrawals.signedAgreementId)));
+  return row;
+}
+async function withdrawnCopies(db: DbOrTx, bookingId: string): Promise<WithdrawnSignedAgreement[]> {
+  const rows = await db
+    .select({ ...copyMetadata, reason: withdrawals.reason, withdrawnBy: withdrawals.withdrawnBy, withdrawnByName: withdrawals.withdrawnByName, withdrawnAt: withdrawals.withdrawnAt })
+    .from(copies)
+    .innerJoin(withdrawals, eq(withdrawals.signedAgreementId, copies.id))
+    .where(eq(copies.bookingId, bookingId))
+    .orderBy(desc(withdrawals.withdrawnAt));
+  return rows.map((r) => ({ ...r, recordedAt: r.recordedAt.toISOString(), withdrawnAt: r.withdrawnAt.toISOString() }));
+}
 export async function signedAgreementDetails(db: DbOrTx, bookingId: string, quotationId: string) {
-  const { pdf: _pdf, bookingId: _id, ...metadata } = getTableColumns(copies);
-  const [row] = await db.select(metadata).from(copies).where(eq(copies.bookingId, bookingId));
+  const row = await currentCopy(db, bookingId);
+  const withdrawnSignedAgreements = await withdrawnCopies(db, bookingId);
   const signedAgreement: SignedAgreementEvidence | null = row ? { ...row, recordedAt: row.recordedAt.toISOString() } : null;
-  const agreementRevision = row?.agreementRevision ?? (await bookedRevision(db, quotationId))?.revision ?? 0;
-  return { signedAgreement, agreementRevision };
+  const agreementRevision =
+    row?.agreementRevision ?? withdrawnSignedAgreements[0]?.agreementRevision ?? (await bookedRevision(db, quotationId))?.revision ?? 0;
+  return { signedAgreement, agreementRevision, withdrawnSignedAgreements };
+}
+
+/**
+ * A booked turnkey booking whose signed copy was withdrawn takes a corrected copy without
+ * being executed again. The caller holds the booking lock.
+ */
+export async function awaitsCorrectedCopy(tx: Tx, b: typeof bookings.$inferSelect) {
+  if (b.kind !== 'turnkey' || b.stage !== 'booked' || (await currentCopy(tx, b.id))) return false;
+  const [withdrawn] = await tx.select({ id: withdrawals.signedAgreementId }).from(withdrawals).where(eq(withdrawals.bookingId, b.id)).limit(1);
+  return !!withdrawn;
+}
+
+const withdrawSchema = z.object({ reason: z.string().trim().min(5).max(500) }).strict();
+
+/**
+ * An owner withdraws a wrongly uploaded signed copy, with a reason. Nothing is changed or
+ * deleted: the withdrawal is its own append-only row and an audit entry. The booking stays
+ * executed; a corrected copy can then be recorded.
+ */
+async function withdrawSignedCopy(tx: Tx, bookingId: string, actorId: string, reason: string, audit: AuditInfo) {
+  const [b] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).for('update');
+  if (!b) throw new DomainError('NOT_FOUND', 404, 'Booking not found');
+  // The role can change while this waits for the booking: check it again under lock.
+  const [actor] = await tx.select({ name: users.name, role: users.role, active: users.active }).from(users).where(eq(users.id, actorId)).for('share');
+  if (!actor?.active || actor.role !== 'owner') throw new DomainError('FORBIDDEN', 403, 'Only an owner can withdraw a signed copy');
+  const copy = await currentCopy(tx, bookingId);
+  if (!copy) throw new DomainError('NO_SIGNED_COPY', 404, 'This booking has no signed copy to withdraw');
+  await tx.insert(withdrawals).values({ signedAgreementId: copy.id, bookingId, reason, withdrawnBy: actorId, withdrawnByName: actor.name });
+  await writeAudit(tx, {
+    actor: { id: actorId, role: 'owner' }, ...audit, action: 'withdraw_signed_copy', entity: 'bookings', entityId: bookingId,
+    before: { signedAgreementId: copy.id, sha256: copy.sha256, bytes: copy.bytes, recordedAt: copy.recordedAt.toISOString() },
+    after: { reason },
+  });
 }
 
 /** The caller holds the booking lock and has checked the approver's commercial authority. */
@@ -175,13 +231,21 @@ export async function retainSignedCopy(
   };
 }
 
-export function registerSignedDownload(app: FastifyInstance) {
+export function registerSignedDownload(app: FastifyInstance, after: (id: string) => Promise<unknown>) {
+  app.post('/api/bookings/:id/signed-agreement/withdraw', { preHandler: [app.authenticate, requireRole('owner')] }, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const { reason } = withdrawSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => withdrawSignedCopy(tx, id, req.user.id, reason, audit));
+    return after(id);
+  });
   app.get('/api/bookings/:id/signed-agreement', { preHandler: officeOnly(app) }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const [row] = await app.db
       .select({ pdf: copies.pdf, bytes: copies.bytes, sha256: copies.sha256 })
       .from(copies)
-      .where(eq(copies.bookingId, id));
+      .leftJoin(withdrawals, eq(withdrawals.signedAgreementId, copies.id))
+      .where(and(eq(copies.bookingId, id), isNull(withdrawals.signedAgreementId)));
     if (!row) throw new DomainError('FILE_NOT_FOUND', 404, 'No signed PDF is on file for this booking');
     if (row.pdf.length !== row.bytes || digest(row.pdf) !== row.sha256)
       throw new DomainError('SIGNED_COPY_DAMAGED', 500, 'The stored copy failed its integrity check');
