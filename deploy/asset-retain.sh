@@ -25,8 +25,11 @@ for source_file in "$source_dir"/*; do
   destination=$asset_dir/$name
   [ ! -L "$destination" ] || fail 'asset destination is a symlink'
   if [ -e "$destination" ]; then
-    if [ ! -f "$destination" ] || ! cmp -s "$source_file" "$destination"; then
-      fail "content changed under immutable asset $name"
+    [ -f "$destination" ] || fail "asset destination $name is not a regular file"
+    if ! cmp -s "$source_file" "$destination"; then
+      # Never replace a hashed name that open tabs may already use. Keep going: a stop
+      # here would keep the web server, and so the whole ERP, from starting.
+      printf '%s\n' "asset-retain: WARNING: this build changed the content of $name; kept the retained $name unchanged" >&2
     fi
     touch "$destination"
   else

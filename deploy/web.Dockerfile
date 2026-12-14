@@ -27,8 +27,14 @@ RUN addgroup -S caddy && adduser -S -G caddy -H -s /sbin/nologin caddy \
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/apps/web/dist /srv
 COPY deploy/asset-retain.sh /usr/local/bin/asset-retain
+COPY deploy/web-start.sh /usr/local/bin/web-start
+# /srv/assets -> /opt/aghora-web-run/assets -> the retained volume. web-start re-points the
+# second link at the image's own copy if retention fails, so the server always starts.
 RUN mv /srv/assets /opt/aghora-public-assets \
-    && ln -s /var/lib/aghora-web/assets /srv/assets \
-    && chmod 755 /usr/local/bin/asset-retain
+    && mkdir -p /opt/aghora-web-run \
+    && ln -s /var/lib/aghora-web/assets /opt/aghora-web-run/assets \
+    && chown -h caddy:caddy /opt/aghora-web-run /opt/aghora-web-run/assets \
+    && ln -s /opt/aghora-web-run/assets /srv/assets \
+    && chmod 755 /usr/local/bin/asset-retain /usr/local/bin/web-start
 USER caddy
-CMD ["sh", "-ec", "asset-retain && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
+CMD ["web-start", "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

@@ -36,9 +36,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check deploy scripts
-        run: shellcheck deploy/asset-routes.test.sh deploy/backup.sh deploy/restore.sh deploy/asset-retain.sh deploy/asset-retain.test.sh
+        run: shellcheck deploy/asset-routes.test.sh deploy/backup.sh deploy/restore.sh deploy/asset-retain.sh deploy/asset-retain.test.sh deploy/web-start.sh deploy/web-start.test.sh
       - name: Check retained assets across two releases
         run: sh deploy/asset-retain.test.sh
+      - name: Check the web server starts when asset retention fails
+        run: sh deploy/web-start.test.sh
       - name: Check compose file
         env:
           DOMAIN: ci.example.com
@@ -57,6 +59,16 @@ jobs:
           trap 'docker stop "$web" >/dev/null' EXIT
           port=$(docker port "$web" 8080/tcp | cut -d: -f2)
           sh deploy/asset-routes.test.sh "$port"
+      - name: Check the built server still starts and serves the app with a broken asset volume
+        run: |
+          broken=$(docker volume create)
+          docker run --rm --user 0 --network none --mount "type=volume,source=$broken,target=/var/lib/aghora-web" \
+            --entrypoint sh aghora-web:ci -ec 'ln -s /tmp /var/lib/aghora-web/assets'
+          web=$(docker run --rm -d -p 127.0.0.1::8080 -e DOMAIN=:8080 --mount "type=volume,source=$broken,target=/var/lib/aghora-web" aghora-web:ci)
+          trap 'docker stop "$web" >/dev/null; docker volume rm "$broken" >/dev/null' EXIT
+          port=$(docker port "$web" 8080/tcp | cut -d: -f2)
+          sh deploy/asset-routes.test.sh "$port"
+          docker logs "$web" 2>&1 | grep -q 'ASSET RETENTION FAILED'
       - name: Check unprivileged web asset installation
         run: |
           asset_volume=$(docker volume create)

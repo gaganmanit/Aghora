@@ -281,6 +281,8 @@ docker run --rm --network none --entrypoint sh "$previous_web_image" -ec \
 
 The source archive must contain only the public `/srv/assets` directory. The helper accepts regular files with hashed public asset names and excludes symlinks, pages, service workers and environment files. The seed container mounts only the dedicated web asset volume. It needs no network, database, uploads, certificate or configuration volumes. Docker initializes the new volume with the image's unprivileged ownership.
 
+**Retention never blocks startup.** The container starts through `web-start`, which runs `asset-retain` first. If the helper fails (full disk, a permission change, a symlink in the volume), the log shows a block starting `ASSET RETENTION FAILED` and Caddy starts anyway. If the volume still holds every file of the new build it is served as usual. Otherwise the current build's files are served from the image, so new tabs work and tabs opened before the release may need a reload. A build that changes the content of an already retained file name keeps the retained file and logs `asset-retain: WARNING`. After a deploy, check `docker compose logs caddy | grep -E 'ASSET RETENTION FAILED|asset-retain: WARNING'` and fix the volume before the next release.
+
 After deployment, verify the previously failed asset URL returns JavaScript with the exact old contents, the new index references the new bundle, and a fabricated missing hash still returns 404. Also verify the PDF download from an already open tab and from a fresh tab. Check the volume size during regular maintenance. Each later web startup prunes retired hashed regular files after seven complete days. No scheduled task is needed.
 
 ## Users

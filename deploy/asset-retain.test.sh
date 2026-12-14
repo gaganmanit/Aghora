@@ -45,11 +45,14 @@ test -f "$work/volume/assets/non-asset.txt"
 printf '../outside\n/absolute\n' >> "$work/volume/.active-assets"
 sh "$script_dir/asset-retain.sh" "$work/b" "$work/volume"
 test -f "$work/outside/private.js"
+# Changed content under an existing name keeps the retained file, says so and carries on.
+# Stopping here would keep the web server (and the /api proxy) from starting.
+cp "$work/volume/assets/index.es-New12345.js" "$work/kept"
 printf 'collision' > "$work/b/index.es-New12345.js"
-if sh "$script_dir/asset-retain.sh" "$work/b" "$work/volume" 2>/dev/null; then
-  echo 'FAIL: changed content under an immutable name was accepted' >&2
-  exit 1
-fi
+sh "$script_dir/asset-retain.sh" "$work/b" "$work/volume" 2> "$work/collision.log"
+cmp "$work/kept" "$work/volume/assets/index.es-New12345.js"
+grep -q 'kept the retained index.es-New12345.js' "$work/collision.log"
+grep -Fqx 'index.es-New12345.js' "$work/volume/.active-assets"
 # Refuse a symlinked storage path rather than copying or pruning its target.
 mkdir "$work/symlink-volume"
 ln -s "$work/outside" "$work/symlink-volume/assets"
