@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { StrictMode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
@@ -34,10 +35,17 @@ beforeEach(()=>{
    return failAfter?HttpResponse.json({code:'UNAVAILABLE',message:'Interrupted repair response'},{status:503}):HttpResponse.json(subject());
   }));
 });
-function mount(){const qc=testQueryClient();qc.setQueryData(ME_KEY,actor);qc.setQueryData(docKey('snag',subjectId),subject());render(<QueryClientProvider client={qc}><FixesCard subject="snag" subjectId={subjectId} projectId={PROJECT.id} status={subject().status as 'fixed'|'open'|'closed'} fixes={[structuredClone(repair)]}/></QueryClientProvider>);return qc;}
+function mount(strict=false){const qc=testQueryClient();qc.setQueryData(ME_KEY,actor);qc.setQueryData(docKey('snag',subjectId),subject());const card=<QueryClientProvider client={qc}><FixesCard subject="snag" subjectId={subjectId} projectId={PROJECT.id} status={subject().status as 'fixed'|'open'|'closed'} fixes={[structuredClone(repair)]}/></QueryClientProvider>;render(strict?<StrictMode>{card}</StrictMode>:card);return qc;}
 const dialog=()=>within(screen.getByRole('dialog'));
 async function open(){await userEvent.click(await screen.findByRole('button',{name:'Accept fix'}));await waitFor(()=>expect(dialog().getByRole('button',{name:'Accept'}).matches(':disabled')).toBe(false));return dialog();}
 async function check(){const d=dialog();await waitFor(()=>expect(d.getByRole('button',{name:'Check current repair'}).matches(':disabled')).toBe(false));await userEvent.click(d.getByRole('button',{name:'Check current repair'}));await waitFor(()=>expect(d.getByRole('button',{name:'Check current repair'}).matches(':disabled')).toBe(false));}
+// main.tsx renders the app in StrictMode, so the dev build mounts, cleans up and mounts the review
+// dialog again. The read that started on the first mount must not be refused as another login.
+it('opens the review for the same reviewer when React runs the mount effects twice',async()=>{
+ mount(true);const d=await open();expect(d.queryByText(/opened by a different login/)).toBeNull();await d.findByRole('region',{name:'Current saved repair'});
+ await userEvent.click(d.getByRole('button',{name:'Accept'}));
+ await waitFor(()=>expect(writes).toEqual([expect.objectContaining({action:'approve',revision:JSON.stringify(r1),body:expect.objectContaining({expectedOperatorId:owner.id})})]));await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+});
 it('pins the actor and both displayed revisions on approval',async()=>{
  mount();const d=await open();await d.findByRole('region',{name:'Current saved repair'});await userEvent.type(d.getByLabelText('Comment (optional)'),'Checked the finished joints');await userEvent.click(d.getByRole('button',{name:'Accept'}));
  await waitFor(()=>expect(writes).toEqual([{action:'approve',revision:JSON.stringify(r1),body:{comment:'Checked the finished joints',expectedOperatorId:owner.id,expectedSubjectUpdatedAt:s1,expectedAttachmentIds:repair.attachments.map(a=>a.id)}}]));await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());

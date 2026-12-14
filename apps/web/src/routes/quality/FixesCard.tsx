@@ -11,6 +11,7 @@ import { DocLoadError } from '../../components/DocLoadError';
 import { Button, Card, Dialog, Field, LoadingState, StatusBadge, Textarea } from '../../components/ui';
 import { useWorkflowContext } from '../../components/WorkflowActions';
 import { allowedActions, formatIstDateTime } from '../../workflow';
+import { useRereadAfterRemount } from '../../remount';
 import { FixRecoveryDialog } from './FixRecoveryDialog';
 import { docKey, SNAGS_PATH, type Fix } from './types';
 
@@ -133,6 +134,7 @@ function RepairReviewDialog({pin,onClose}:{pin:ReviewPin;onClose:()=>void}) {
   const readCurrent=async(witness=observe())=>{await witness.confirm();const record=validate(await api<RepairDetail>('/api/rectifications/'+pin.fix.id));witness.guard();await witness.confirm();return record;};
   const readKey=['rectification-review',pin.actorId,pin.fix.id,pin.nonce];
   const current=useQuery({queryKey:readKey,queryFn:()=>readCurrent(),enabled:eligible(me),retry:false,refetchOnWindowFocus:'always',gcTime:0});
+  useRereadAfterRemount(readKey,current.refetch,eligible(me));
   useEffect(()=>{if(current.error&&hardFailure(current.error)){setPrivate(true);setHeld(true);}},[current.error]);
   const concealed=privateReview||!eligible(me);
   const shown=!concealed&&!proofInvalid&&!current.isFetching&&!current.isError?current.data:undefined;

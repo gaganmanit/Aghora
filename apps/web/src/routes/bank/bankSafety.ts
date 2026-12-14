@@ -3,6 +3,7 @@ import { focusManager, useQuery, useQueryClient, type QueryClient } from '@tanst
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, type SessionUser } from '../../api';
 import { useMe } from '../../auth';
+import { useRereadAfterRemount } from '../../remount';
 import { BANK_KEY, type BankAccount, type StatementLine } from './types';
 
 export interface BankPin { operatorId: string; accountId: string; line: StatementLine }
@@ -84,6 +85,7 @@ export function useBankLineCheck(pin: BankPin, release = false) {
     },
   });
   const focusChecking = useBankFocusGuard(key, query.refetch, epoch);
+  useRereadAfterRemount(key, query.refetch);
   const blocked = paused || !allowed || focusChecking || query.isFetching || query.isError || !query.data;
   const check = async () => {
     const result = await query.refetch();

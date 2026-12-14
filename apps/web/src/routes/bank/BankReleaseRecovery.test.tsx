@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { StrictMode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { setTokens } from '../../api';
 import { formatRupees } from '../../components/ui';
@@ -50,13 +51,14 @@ beforeEach(() => {
     http.post('/api/bank/auto-match', async ({ request }) => { writes.push({ path: '/api/bank/auto-match', body: await request.json() as Record<string, unknown> }); return HttpResponse.json({ matched: 0, ambiguous: 0, remaining: 1 }); }),
   );
 });
-function mount() {
+function mount(strict = false) {
   qc = testQueryClient();
   const router = makeRouter(qc, createMemoryHistory({ initialEntries: ['/bank-reco'] }));
-  render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+  const app = <QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>;
+  render(strict ? <StrictMode>{app}</StrictMode> : app);
 }
-async function openRelease() {
-  mount(); await userEvent.click((await screen.findAllByRole('button', { name: 'Release cancelled voucher' }))[0]!);
+async function openRelease(strict = false) {
+  mount(strict); await userEvent.click((await screen.findAllByRole('button', { name: 'Release cancelled voucher' }))[0]!);
   const dialog = within(await screen.findByRole('dialog', { name: 'Release cancelled voucher' }));
   await waitFor(() => expect(dialog.getByRole('button', { name: 'Release link' })).toHaveProperty('disabled', false));
   return dialog;
@@ -71,6 +73,16 @@ it('releases only the cancelled pending link with the opening operator and refre
   expect(writes).toEqual([{ path: '/api/bank/lines/' + cancelled.id + '/release-voucher', body: { voucherId: cancelled.voucherId, expectedOperatorId: original.id } }]);
   expect(screen.queryByRole('button', { name: 'Release cancelled voucher' })).toBeNull();
   expect(screen.getAllByRole('button', { name: 'Voucher' }).length).toBeGreaterThan(0);
+});
+// main.tsx renders the app in StrictMode, so the dev build mounts, cleans up and mounts each
+// screen again. The statement and the line check that started on the first mount must not be
+// refused as a changed login: the same person is still signed in.
+it('loads the statement and releases the link when React runs the mount effects twice', async () => {
+  const dialog = await openRelease(true);
+  expect(screen.queryByText(/login, site access or role changed/i)).toBeNull();
+  await userEvent.click(dialog.getByRole('button', { name: 'Release link' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(writes).toEqual([{ path: '/api/bank/lines/' + cancelled.id + '/release-voucher', body: { voucherId: cancelled.voucherId, expectedOperatorId: original.id } }]);
 });
 it.each(['active', 'matched', 'manager'] as const)('never offers release for %s context', async mode => {
   if (mode === 'active') line.voucherStatus = 'draft';

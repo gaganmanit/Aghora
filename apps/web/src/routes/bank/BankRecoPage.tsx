@@ -33,6 +33,7 @@ import {
 import { accountLabel, projectLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { ImportDialog } from './ImportDialog';
+import { useRereadAfterRemount } from '../../remount';
 import { bankExpected, bankReadObserver, cancelledLink, lineKey, readBankLine, readBankLines, useBankFocusGuard, useBankLineCheck, type BankPin } from './bankSafety';
 import { ReleaseVoucherDialog } from './ReleaseVoucherDialog';
 import { BANK_KEY, LINE_STATUS, type BankAccount, type BookLine, type Brs, type LineStatus, type Statement, type StatementLine } from './types';
@@ -271,6 +272,7 @@ function LinesTab({ accountId, canEdit }: { accountId: string; canEdit: boolean 
   const [dialog, setDialog] = useState<{ kind: 'match' | 'voucher' | 'ignore' | 'release'; pin: BankPin } | null>(null);
   const lines = useQuery({ queryKey: lineKey(accountId, actor?.id), queryFn: () => readBankLines(accountId, actor?.id, false, bankReadObserver(qc, actor?.id, epoch)), enabled: !!actor, retry: false, refetchOnWindowFocus: false });
   const focusChecking = useBankFocusGuard(lineKey(accountId, actor?.id), lines.refetch, epoch);
+  useRereadAfterRemount(lineKey(accountId, actor?.id), lines.refetch, !!actor);
   const pin = (line: StatementLine): BankPin => ({ operatorId: actor!.id, accountId, line: { ...line } });
   const unmatch = useMutation({
     mutationFn: async (opening: BankPin) => { const observed = bankReadObserver(qc, opening.operatorId, epoch); await readBankLine(opening, false, observed); observed.assertCurrent(); if (!mounted.current) throw new ApiError(409, 'BANK_CONTEXT_CHANGED', 'The selected bank account changed.'); return api(`/api/bank/lines/${opening.line.id}/unmatch`, { method: 'POST', body: { expected: bankExpected(opening) } }); },
