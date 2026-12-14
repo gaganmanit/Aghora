@@ -1,4 +1,4 @@
--- Pass 6 production pre-check (code check 14 Dec 2026, M-1 and M-5).
+-- Pass 6 production pre-check (code check 14 Dec 2026, M-1, M-5, I-1 and M-8).
 -- READ ONLY. Run before deploying, e.g.
 --   docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f - < precheck.sql
 -- The transaction is read-only and ends in ROLLBACK: it cannot change data.
@@ -69,5 +69,41 @@ where a.code = '2150'
 group by p.code, c.name
 having sum(jl.credit_paise - jl.debit_paise) <> 0
 order by 1, 2;
+
+-- 3. Failed QA inspections that stop holding bills after migration 0038 (I-1). An open
+--    failure whose stage name is used by work orders of two or more contractors on the
+--    project used to hold every one of their RA bills. After the deploy it holds none,
+--    because the name cannot say whose work failed. For each row, open the inspection after
+--    the deploy and say whose work it checked (or mark it as concerning the whole site), so
+--    the right bill is held again. Uses only columns that exist before migration 0038.
+\echo '== 3. Open failed inspections on a stage name shared by several contractors'
+with stages as (
+  select wo.project_id, lower(regexp_replace(btrim(m.name), '\s+', ' ', 'g')) as stage_key,
+         count(distinct wo.contractor_id) as contractors,
+         string_agg(distinct c.name, ', ') as contractor_names
+  from work_order_milestones m
+  join work_orders wo on wo.id = m.work_order_id
+  join parties c on c.id = wo.contractor_id
+  where wo.status <> 'cancelled'
+  group by 1, 2
+)
+select p.code as project, q.doc_no, q.inspection_date, q.milestone, q.status,
+       s.contractors, s.contractor_names
+from qa_inspections q
+join projects p on p.id = q.project_id
+join stages s on s.project_id = q.project_id and s.stage_key = q.milestone_key
+where q.result = 'fail' and q.resolved_by is null
+  and q.status in ('submitted', 'posted')
+  and s.contractors > 1
+order by p.code, q.inspection_date, q.doc_no;
+
+-- 4. Signed agreement copies kept in the database (M-8). Each copy stays in every backup;
+--    after the deploy a wrong upload can be withdrawn by an owner but is not deleted.
+--    Compare with the last backup size.
+\echo '== 4. Signed agreement copies: count and size'
+select count(*) as copies,
+       pg_size_pretty(coalesce(sum(octet_length(pdf)), 0)) as pdf_bytes,
+       pg_size_pretty(pg_total_relation_size('signed_construction_agreements')) as table_on_disk
+from signed_construction_agreements;
 
 rollback;
