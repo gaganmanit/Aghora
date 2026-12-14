@@ -20,6 +20,7 @@ import { users } from '../db/schema/identity.js';
 import { attachments } from '../db/schema/files.js';
 import { DomainError, conflict } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from './storage.js';
+import { nextRevision } from '../db/revision.js';
 
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 
@@ -177,7 +178,7 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
       const { requestId: _requestId, requestSha256: _requestSha256, ...auditRow } = row!;
       await writeAudit(tx, { ...auditContext(req), action: 'upload', entity: 'attachments', entityId: row!.id, after: auditRow });
       if (fields.docType === 'jv_approval') {
-        await tx.update(jvApprovals).set({ updatedAt: sql`greatest(clock_timestamp(), ${jvApprovals.updatedAt} + interval '1 millisecond')` }).where(eq(jvApprovals.id, doc.id));
+        await tx.update(jvApprovals).set({ updatedAt: nextRevision(jvApprovals.updatedAt) }).where(eq(jvApprovals.id, doc.id));
       }
       await storage.put(storageKey, Readable.from([bytes]));
       return { row: row!, replayed: false };

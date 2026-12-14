@@ -26,9 +26,9 @@ import {
   type DocSummary,
   type WorkflowDoc,
 } from '../approvals/workflow.js';
+import { nextRevision, revisionChanged } from '../db/revision.js';
 
 const DOC_TYPE = 'voucher';
-const nextVoucherRevision = () => sql`greatest(clock_timestamp(), ${vouchers.updatedAt} + interval '1 millisecond')`;
 
 export interface VoucherEditExpectation {
   revision?: string;
@@ -218,7 +218,7 @@ export async function updateVoucher(
   if (locked.createdBy !== actor.id) {
     throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft voucher');
   }
-  if (expected.revision !== undefined && Date.parse(expected.revision) !== locked.updatedAt.getTime()) {
+  if (revisionChanged(expected.revision, locked.updatedAt)) {
     throw conflict('VOUCHER_CHANGED');
   }
   actor = { id: actor.id, role: current.role };
@@ -245,7 +245,7 @@ export async function updateVoucher(
       date: merged.date,
       narration: merged.narration,
       projectId: merged.projectId ?? null,
-      updatedAt: nextVoucherRevision(),
+      updatedAt: nextRevision(vouchers.updatedAt),
     })
     .where(eq(vouchers.id, id));
   if (patch.lines) {
@@ -297,7 +297,7 @@ const ATTACHMENT_TYPES: readonly VoucherType[] = ['payment', 'receipt'];
 
 registerDocType<VoucherDoc>(DOC_TYPE, {
   table: vouchers,
-  nextRevision: nextVoucherRevision,
+  versioned: true,
 
   async load(db, id) {
     const [row] = await db.select(docColumns).from(vouchers).where(eq(vouchers.id, id));

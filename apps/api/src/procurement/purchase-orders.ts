@@ -43,6 +43,7 @@ import { grns, indentLines, indents, items, purchaseOrderLines, purchaseOrders, 
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, forbidden, loadItems, qtyOut, type AuditInfo } from './common.js';
 import { changedIndentAllocation, lockIndentParents, lockPurchaseOrderAllocation, orderedByIndentLine } from './indentAllocation.js';
+import { nextRevision, revisionChanged } from '../db/revision.js';
 
 const DOC_TYPE = 'purchase_order';
 const idParams = z.object({ id: z.string().uuid() });
@@ -141,10 +142,9 @@ async function preparePo(db: DbOrTx, input: PoCreate, keepItems: string[] = []):
 }
 
 // The editor sees milliseconds. Both edits and changes in approval status must advance its version.
-const nextOrderRevision = () => sql`greatest(clock_timestamp(), ${purchaseOrders.updatedAt} + interval '1 millisecond')`;
 
 async function savePo(tx: Tx, id: string, p: PreparedPo): Promise<void> {
-  await tx.update(purchaseOrders).set({ ...p.header, updatedAt: nextOrderRevision() }).where(eq(purchaseOrders.id, id));
+  await tx.update(purchaseOrders).set({ ...p.header, updatedAt: nextRevision(purchaseOrders.updatedAt) }).where(eq(purchaseOrders.id, id));
   await tx.delete(purchaseOrderLines).where(eq(purchaseOrderLines.poId, id));
   await tx.insert(purchaseOrderLines).values(p.lines.map((l) => ({ ...l, poId: id })));
 }
@@ -384,7 +384,7 @@ export async function updatePurchaseOrder(tx: Tx, id: string, patch: PoPatch, ac
   if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft order');
   const { expectedUpdatedAt, ...changes } = patch;
   // Optional like the other draft editors: a tab from before the check keeps working.
-  if (expectedUpdatedAt !== undefined && Date.parse(expectedUpdatedAt) !== locked.updatedAt.getTime()) {
+  if (revisionChanged(expectedUpdatedAt, locked.updatedAt)) {
     throw conflict('PO_DRAFT_CHANGED');
   }
   const before = await getPurchaseOrder(tx, id);
@@ -481,7 +481,7 @@ const docColumns = {
 
 registerDocType<PoDoc>(DOC_TYPE, {
   table: purchaseOrders as never,
-  nextRevision: nextOrderRevision,
+  versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(purchaseOrders).where(eq(purchaseOrders.id, id));
     return r ? { ...r, journalEntryId: null } : null;

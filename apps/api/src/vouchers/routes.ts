@@ -12,12 +12,12 @@ import { auditContext } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import { transition, withPeople } from '../approvals/workflow.js';
 import { createVoucher, getVoucher, listVouchers, updateVoucher, type VoucherEditExpectation } from './service.js';
+import { ifMatchRevision } from '../db/revision.js';
 
-const revisionHeader = z.string().max(128).regex(/^"[^"]+"$/).transform(value => value.slice(1, -1)).pipe(z.string().datetime({ offset: true }));
 function editExpectation(req: FastifyRequest): VoucherEditExpectation {
   const revision = req.headers['if-match'], operator = req.headers['x-expected-operator-id'];
   if (revision === undefined && operator === undefined) return {};
-  return { revision: revisionHeader.parse(revision), operatorId: z.string().uuid().parse(operator).toLowerCase() };
+  return { revision: ifMatchRevision.parse(revision), operatorId: z.string().uuid().parse(operator).toLowerCase() };
 }
 
 const idParams = z.object({ id: z.string().uuid() });

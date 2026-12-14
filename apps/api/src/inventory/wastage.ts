@@ -47,15 +47,11 @@ import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from '../procurement
 import { stockBalance } from '../procurement/stock.js';
 import { actionBody, actionParams, activeProject, idParams, reverseMovements, valueOut, withoutMoney, writeMovement } from './common.js';
 import { openRecovery, voidRecovery } from './recoveries.js';
+import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const DOC_TYPE = 'wastage';
-const revisionHeader = z.string()
-  .regex(/^"[^"]+"$/, 'Use a double-quoted wastage revision.')
-  .transform(value => value.slice(1, -1))
-  .pipe(z.string().datetime());
-const nextWastageRevision = () => sql`greatest(clock_timestamp(), ${wastageLogs.updatedAt} + interval '1 millisecond')`;
 const assertRevision = (current: Date, expected?: string) => {
-  if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
+  if (revisionChanged(expected, current)) {
     throw conflict('WASTAGE_CHANGED');
   }
 };
@@ -183,7 +179,7 @@ export async function updateWastage(tx: Tx, id: string, patch: WastagePatch, use
   assertRevision(locked.updatedAt, expectedRevision);
   await tx
     .update(wastageLogs)
-    .set({ projectId: merged.projectId, wastageDate: merged.wastageDate, itemId: merged.itemId, qty: merged.qty, reason: merged.reason, note: merged.note, contractorId: merged.contractorId ?? null, updatedAt: nextWastageRevision() })
+    .set({ projectId: merged.projectId, wastageDate: merged.wastageDate, itemId: merged.itemId, qty: merged.qty, reason: merged.reason, note: merged.note, contractorId: merged.contractorId ?? null, updatedAt: nextRevision(wastageLogs.updatedAt) })
     .where(eq(wastageLogs.id, id));
   const after = await getWastage(tx, id);
   await writeAudit(tx, { actor: user, ...audit, action: 'update', entity: 'wastage_logs', entityId: id, before, after });
@@ -203,7 +199,7 @@ const docColumns = {
 
 registerDocType<WastageDoc>(DOC_TYPE, {
   table: wastageLogs as never,
-  nextRevision: nextWastageRevision,
+  versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(wastageLogs).where(eq(wastageLogs.id, id));
     return r ?? null;
@@ -360,7 +356,7 @@ export async function wastageRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/wastage/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = wastagePatchSchema.parse(req.body);
-    const expectedRevision = req.headers['if-match'] === undefined ? undefined : revisionHeader.parse(req.headers['if-match']);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : ifMatchRevision.parse(req.headers['if-match']);
     const { audit } = actorAndAudit(req);
     return app.db.transaction(async tx => {
       await updateWastage(tx, id, patch, req.user, audit, expectedRevision);
@@ -372,7 +368,7 @@ export async function wastageRoutes(app: FastifyInstance): Promise<void> {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
     const expectedRevision = action === 'submit' && req.headers['if-match'] !== undefined
-      ? revisionHeader.parse(req.headers['if-match']) : undefined;
+      ? ifMatchRevision.parse(req.headers['if-match']) : undefined;
     const { actor, audit } = actorAndAudit(req);
     const def = getDocType(DOC_TYPE);
     const doc = await def.load(app.db, id);

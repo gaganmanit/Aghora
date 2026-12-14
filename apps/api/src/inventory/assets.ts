@@ -70,6 +70,7 @@ import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, loadItems, type AuditInfo } from '../procurement/common.js';
 import { activeProject, idParams, valueOut, withoutMoney, workflowActionRoute, writeMovement } from './common.js';
 import { openRecovery, voidRecovery } from './recoveries.js';
+import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const listQuery = z.object({
   projectId: z.string().uuid().optional(),
@@ -85,13 +86,11 @@ const custParty = alias(parties, 'cust_party');
 /** The ledger a capitalised asset sits in. */
 const assetAccount = (category: AssetCategory) => (category === 'machinery' ? PLANT_MACHINERY_ACCOUNT : TOOLS_EQUIPMENT_ACCOUNT);
 
-const nextAssetRevision = () => sql`greatest(clock_timestamp(), ${siteAssets.updatedAt} + interval '1 millisecond')`;
-const actionRevision = z.string().regex(/^"[^"]+"$/).transform(value => value.slice(1, -1)).pipe(z.string().datetime({ offset: true }));
 function assetActionExpectation(req: FastifyRequest) {
   const revision = req.headers['if-match'], operator = req.headers['x-expected-operator-id'];
   if (revision === undefined && operator === undefined) return undefined;
   if (revision === undefined || operator === undefined) throw new DomainError('ASSET_PRECONDITION_REQUIRED', 400, 'Give both the reviewed asset version and original account.');
-  const stamp = actionRevision.parse(revision), id = z.string().uuid().parse(operator).toLowerCase();
+  const stamp = ifMatchRevision.parse(revision), id = z.string().uuid().parse(operator).toLowerCase();
   if (id !== req.user.id.toLowerCase()) throw conflict('ASSET_OPERATOR_CHANGED');
   return stamp;
 }
@@ -102,7 +101,7 @@ async function reviewedAssetAction(tx: Tx, a: typeof siteAssets.$inferSelect, re
   const current: AuthUser = { id: req.user.id, role: user.role, projectIds: user.role === 'supervisor' ? await projectIdsOf(tx, req.user.id) : [] };
   if (moving && !can(current.role, 'assets.manage')) throw new DomainError('FORBIDDEN', 403, 'You no longer have permission to move this asset.');
   assertMayHandle(current, a.projectId);
-  if (expected !== undefined && Date.parse(expected) !== a.updatedAt.getTime()) throw conflict('ASSET_CHANGED');
+  if (revisionChanged(expected, a.updatedAt)) throw conflict('ASSET_CHANGED');
   return current;
 }
 
@@ -628,7 +627,7 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
     const qty = a.qty - w!.qty;
     await tx
       .update(siteAssets)
-      .set({ qty, costPaise: a.costPaise - value, condition: qty === 0 ? 'written_off' : a.condition, updatedAt: nextAssetRevision() })
+      .set({ qty, costPaise: a.costPaise - value, condition: qty === 0 ? 'written_off' : a.condition, updatedAt: nextRevision(siteAssets.updatedAt) })
       .where(eq(siteAssets.id, a.id));
     await addEvent(tx, { assetId: a.id, event: 'write_off', date: w!.writeoffDate, fromCondition: a.condition, toCondition: qty === 0 ? 'written_off' : a.condition, qty: w!.qty, note: `${doc.docNo}: ${WRITEOFF_REASON_LABEL[w!.reason]}`, sourceId: doc.id, createdBy: actor.id });
     await tx.update(assetWriteoffs).set({ valuePaise: value, postedAt: new Date() }).where(eq(assetWriteoffs.id, doc.id));
@@ -650,7 +649,7 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
       .limit(1);
     const back = (ev?.fromCondition ?? 'active') as (typeof ASSET_CONDITIONS)[number];
     const condition = a.condition === 'written_off' ? (back === 'written_off' ? 'active' : back) : a.condition;
-    await tx.update(siteAssets).set({ qty: a.qty + w!.qty, costPaise: a.costPaise + (w!.valuePaise ?? 0), condition, updatedAt: nextAssetRevision() }).where(eq(siteAssets.id, a.id));
+    await tx.update(siteAssets).set({ qty: a.qty + w!.qty, costPaise: a.costPaise + (w!.valuePaise ?? 0), condition, updatedAt: nextRevision(siteAssets.updatedAt) }).where(eq(siteAssets.id, a.id));
     await addEvent(tx, { assetId: a.id, event: 'write_off', date: todayIst(), fromCondition: a.condition, toCondition: condition, qty: -w!.qty, note: `${doc.docNo} cancelled: ${reason}`, sourceId: doc.id, createdBy: actor.id });
   },
   canRead: () => true,
@@ -714,7 +713,7 @@ async function recordVerification(tx: Tx, id: string, user: AuthUser, audit: Aud
   const today = todayIst();
   const now = new Date();
   await tx.update(assetVerifications).set({ status: 'posted', recordedAt: now, updatedAt: now }).where(eq(assetVerifications.id, id));
-  await tx.update(siteAssets).set({ lastVerifiedOn: today, condition: v.condition, updatedAt: nextAssetRevision() }).where(eq(siteAssets.id, a.id));
+  await tx.update(siteAssets).set({ lastVerifiedOn: today, condition: v.condition, updatedAt: nextRevision(siteAssets.updatedAt) }).where(eq(siteAssets.id, a.id));
   const shortfall = a.qty - v.foundQty;
   await addEvent(tx, {
     assetId: a.id,
@@ -774,7 +773,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
     const { audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
       const before = await lockAsset(tx, id);
-      const [after] = await tx.update(siteAssets).set({ ...patch, updatedAt: nextAssetRevision() }).where(eq(siteAssets.id, id)).returning();
+      const [after] = await tx.update(siteAssets).set({ ...patch, updatedAt: nextRevision(siteAssets.updatedAt) }).where(eq(siteAssets.id, id)).returning();
       await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'site_assets', entityId: id, before, after });
       return view(tx, id, req.user);
     });
@@ -797,7 +796,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       const to = await custodianName(tx, body.custodianType, body.custodianUserId, body.custodianContractorId);
       await tx
         .update(siteAssets)
-        .set({ projectId: body.toProjectId, transferRevision: randomUUID(), custodianType: body.custodianType, custodianUserId: body.custodianType === 'user' ? body.custodianUserId! : null, custodianContractorId: body.custodianType === 'contractor' ? body.custodianContractorId! : null, updatedAt: nextAssetRevision() })
+        .set({ projectId: body.toProjectId, transferRevision: randomUUID(), custodianType: body.custodianType, custodianUserId: body.custodianType === 'user' ? body.custodianUserId! : null, custodianContractorId: body.custodianType === 'contractor' ? body.custodianContractorId! : null, updatedAt: nextRevision(siteAssets.updatedAt) })
         .where(eq(siteAssets.id, id));
       await addEvent(tx, { assetId: id, event: 'transfer', date: body.date, fromProjectId: a.projectId, toProjectId: body.toProjectId, fromCustodian: from, toCustodian: to, qty: a.qty, note: body.note ?? null, createdBy: req.user.id });
       await writeAudit(tx, { actor: current, ...audit, action: 'transfer', entity: 'site_assets', entityId: id, before: { projectId: a.projectId, custodian: from }, after: { projectId: body.toProjectId, custodian: to } });
@@ -821,7 +820,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       const to = await custodianName(tx, body.custodianType, body.custodianUserId, body.custodianContractorId);
       await tx
         .update(siteAssets)
-        .set({ custodianType: body.custodianType, custodianUserId: body.custodianType === 'user' ? body.custodianUserId! : null, custodianContractorId: body.custodianType === 'contractor' ? body.custodianContractorId! : null, updatedAt: nextAssetRevision() })
+        .set({ custodianType: body.custodianType, custodianUserId: body.custodianType === 'user' ? body.custodianUserId! : null, custodianContractorId: body.custodianType === 'contractor' ? body.custodianContractorId! : null, updatedAt: nextRevision(siteAssets.updatedAt) })
         .where(eq(siteAssets.id, id));
       await addEvent(tx, { assetId: id, event: 'custody', date: body.date, fromCustodian: from, toCustodian: to, qty: a.qty, note: body.note ?? null, createdBy: req.user.id });
       await writeAudit(tx, { actor: current, ...audit, action: 'custody', entity: 'site_assets', entityId: id, before: { custodian: from }, after: { custodian: to } });
@@ -842,7 +841,7 @@ export async function assetRoutes(app: FastifyInstance): Promise<void> {
       if (a.condition === 'written_off') throw writtenOff();
       await assertAssetEventDate(tx, a, body.date, 'condition', 'Condition report');
       if (a.condition === body.condition) throw new DomainError('NO_CHANGE', 422, `It is already ${ASSET_CONDITION_LABEL[a.condition].toLowerCase()}`);
-      await tx.update(siteAssets).set({ condition: body.condition, updatedAt: nextAssetRevision() }).where(eq(siteAssets.id, id));
+      await tx.update(siteAssets).set({ condition: body.condition, updatedAt: nextRevision(siteAssets.updatedAt) }).where(eq(siteAssets.id, id));
       await addEvent(tx, { assetId: id, event: 'condition', date: body.date, fromCondition: a.condition, toCondition: body.condition, qty: a.qty, note: body.note, createdBy: req.user.id });
       await writeAudit(tx, { actor: current, ...audit, action: 'condition', entity: 'site_assets', entityId: id, before: { condition: a.condition }, after: { condition: body.condition, note: body.note } });
       return view(tx, id, current);

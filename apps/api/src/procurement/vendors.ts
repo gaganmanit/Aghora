@@ -14,12 +14,11 @@ import { items, purchaseOrders, vendorItems, vendorVerifications } from '../db/s
 import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import type { Actor } from '../accounting/posting.js';
 import { actorAndAudit, type AuditInfo } from './common.js';
+import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const DOC_TYPE = 'vendor_verification';
 const idParams = z.object({ id: z.string().uuid() });
 const vendorItemQuery = z.object({ vendorId: z.string().uuid().optional(), itemId: z.string().uuid().optional() });
-const rateRevision = z.string().regex(/^"[^"]+"$/, 'Use a double-quoted rate revision.')
-  .transform(value => value.slice(1, -1)).pipe(z.string().datetime());
 const rateOperator = z.object({ expectedOperatorId: z.string().uuid().optional() }).passthrough();
 async function assertRateEditor(tx: Tx, actorId: string, expected?: string) {
   if (expected && expected.toLowerCase() !== actorId) throw conflict('VENDOR_RATE_OPERATOR_CHANGED');
@@ -315,17 +314,17 @@ export async function vendorRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const { expectedOperatorId, ...input } = rateOperator.parse(req.body);
     const patch = vendorItemPatchSchema.parse(input);
-    const expected = req.headers['if-match'] === undefined ? undefined : rateRevision.parse(req.headers['if-match']);
+    const expected = req.headers['if-match'] === undefined ? undefined : ifMatchRevision.parse(req.headers['if-match']);
     return app.db.transaction(async (tx) => {
       await assertRateEditor(tx, req.user.id, expectedOperatorId);
       const [before] = await tx.select().from(vendorItems).where(eq(vendorItems.id, id)).for('update');
       if (!before) throw new DomainError('NOT_FOUND', 404, 'Vendor rate not found');
-      if (expected !== undefined && Date.parse(expected) !== before.updatedAt.getTime()) {
+      if (revisionChanged(expected, before.updatedAt)) {
         throw conflict('VENDOR_RATE_CHANGED');
       }
       if (patch.gstBps !== undefined) await assertGstRates(tx, [patch.gstBps]);
       const [after] = await tx.update(vendorItems).set({ ...patch,
-        updatedAt: sql`greatest(clock_timestamp(), ${vendorItems.updatedAt} + interval '1 millisecond')`,
+        updatedAt: nextRevision(vendorItems.updatedAt),
       }).where(eq(vendorItems.id, id)).returning();
       await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'vendor_items', entityId: id, before, after });
       return after!;

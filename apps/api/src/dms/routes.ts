@@ -29,6 +29,7 @@ import { assertDocumentOperator, documentRequestFields, documentRequestMissing, 
 import { notify } from '../alerts/notifications.js';
 import { registerEscalationSource, registerEvaluatorStep, resolveEscalation } from '../alerts/escalations.js';
 import { dateText } from '../alerts/text.js';
+import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 export const MAX_DMS_BYTES = 25 * 1024 * 1024;
 const OFFICE: Role[] = ['owner', 'manager', 'accountant'];
@@ -107,13 +108,8 @@ const idParams = z.object({ id: z.string().uuid() });
 const requestUuid = z.string().uuid().transform(value => value.toLowerCase());
 const requestParams = z.object({ requestId: requestUuid }).strict();
 const requestQuery = z.object({ expectedOperatorId: requestUuid.optional() }).strict();
-const revisionHeader = z.string()
-  .regex(/^"[^"]+"$/, 'Use a double-quoted document revision.')
-  .transform(value => value.slice(1, -1))
-  .pipe(z.string().datetime());
-const nextDocumentRevision = () => sql`greatest(clock_timestamp(), ${dmsDocuments.updatedAt} + interval '1 millisecond')`;
 function assertRevision(current: Date, expected?: string) {
-  if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
+  if (revisionChanged(expected, current)) {
     throw conflict('DOCUMENT_CHANGED');
   }
 }
@@ -348,7 +344,7 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
   /** multipart: optional `note` and explicit renewal `expiryDate` fields before the file. */
   app.post('/api/dms/documents/:id/versions', uploaders, async (req, reply) => {
     const { id } = idParams.parse(req.params);
-    const expectedRevision = req.headers['if-match'] === undefined ? undefined : revisionHeader.parse(req.headers['if-match']);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : ifMatchRevision.parse(req.headers['if-match']);
     const doc = await loadDoc(app.db, id);
     if (!canView(req.user, doc)) throw notFound();
     if (!canEdit(req.user, doc)) throw forbidden();
@@ -372,7 +368,7 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
         .insert(dmsVersions)
         .values({ documentId: id, version, filename: cleanFilename(part.filename), mime, size: bytes.length, storageKey, note, uploadedBy: req.user.id })
         .returning();
-      await tx.update(dmsDocuments).set({ currentVersion: version, ...(expiryDate === undefined ? {} : { expiryDate }), updatedAt: nextDocumentRevision() }).where(eq(dmsDocuments.id, id));
+      await tx.update(dmsDocuments).set({ currentVersion: version, ...(expiryDate === undefined ? {} : { expiryDate }), updatedAt: nextRevision(dmsDocuments.updatedAt) }).where(eq(dmsDocuments.id, id));
       if (expiryDate !== undefined && expiryDate !== locked.expiryDate) await resolveEscalation(tx, 'dms_document', id, 'Expiry date changed');
       await writeAudit(tx, { ...auditContext(req), action: 'new_version', entity: 'dms_documents', entityId: id,
         ...(expiryDate === undefined ? {} : { before: { currentVersion: locked.currentVersion, expiryDate: locked.expiryDate } }),
@@ -387,7 +383,7 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
   app.patch('/api/dms/documents/:id', signedIn, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = dmsDocumentPatchSchema.parse(req.body);
-    const expectedRevision = req.headers['if-match'] === undefined ? undefined : revisionHeader.parse(req.headers['if-match']);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : ifMatchRevision.parse(req.headers['if-match']);
     const doc = await loadDoc(app.db, id);
     if (!canView(req.user, doc)) throw notFound();
     if (!canEdit(req.user, doc)) throw forbidden();
@@ -406,7 +402,7 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
           ...rest,
           ...(rest.tags ? { tags: [...new Set(rest.tags)] } : {}),
           ...(archived === undefined ? {} : { archivedAt: archived ? new Date() : null }),
-          updatedAt: nextDocumentRevision(),
+          updatedAt: nextRevision(dmsDocuments.updatedAt),
         })
         .where(eq(dmsDocuments.id, id))
         .returning();

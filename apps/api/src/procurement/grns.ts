@@ -49,6 +49,7 @@ import { lockPurchaseOrderAllocation } from './indentAllocation.js';
 import { reverseMovements } from '../inventory/common.js';
 
 import { findGrnRequest, grnRequestFields, replayGrnRequest } from './grnRequest.js';
+import { nextRevision, ifMatchRevision, revisionChanged } from '../db/revision.js';
 
 const DOC_TYPE = 'grn';
 const idParams = z.object({ id: z.string().uuid() });
@@ -77,9 +78,10 @@ function checkArrivalDate(date: string, orderDate: string) {
 }
 
 // Older open tabs have no revision header. When present it must identify the
-// exact draft the operator reviewed, including changes made on the same date.
+// exact draft the person reviewed, including changes made on the same date. A malformed
+// header is a conflict here (not a 400), as before.
 function checkDeliveryRevision(current: Date, revision?: string) {
-  if (revision !== undefined && revision !== JSON.stringify(current.toISOString()))
+  if (revision !== undefined && revisionChanged(ifMatchRevision.safeParse(revision).data ?? 'malformed', current))
     throw conflict('GRN_CHANGED');
 }
 function checkReviewedDate(saved: string, expected?: string) {
@@ -273,7 +275,7 @@ export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthU
   await tx
     .update(grns)
     .set({ grnDate: merged.grnDate, challanNo: merged.challanNo ?? null, vehicleNo: merged.vehicleNo ?? null, notes: merged.notes ?? null,
-      updatedAt: sql`greatest(clock_timestamp(), ${grns.updatedAt} + interval '1 millisecond')` })
+      updatedAt: nextRevision(grns.updatedAt) })
     .where(eq(grns.id, id));
   await writeLines(tx, id, merged, byId);
   const after = await getGrn(tx, id);

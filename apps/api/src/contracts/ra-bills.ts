@@ -50,19 +50,15 @@ import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { advanceRecovered } from './work-orders.js';
 import { recoveriesByIds, recoveriesOnLiveBills, reopenRaBillRecoveries, settleRaBillRecoveries } from '../inventory/recoveries.js';
+import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const DOC_TYPE = 'ra_bill';
 const OPEN_BILL_INDEX = 'ra_bills_one_open_per_wo';
 const idParams = z.object({ id: z.string().uuid() });
 const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
 const actionBody = z.object({ comment: z.string().max(500).optional() }).strict();
-const revisionHeader = z.string()
-  .regex(/^"[^"]+"$/, 'Use a double-quoted RA bill revision.')
-  .transform(value => value.slice(1, -1))
-  .pipe(z.string().datetime());
-const nextRaRevision = () => sql`greatest(clock_timestamp(), ${raBills.updatedAt} + interval '1 millisecond')`;
 const assertRevision = (current: Date, expected?: string) => {
-  if (expected !== undefined && Date.parse(expected) !== current.getTime()) {
+  if (revisionChanged(expected, current)) {
     throw conflict('RA_BILL_CHANGED');
   }
 };
@@ -450,7 +446,7 @@ export async function updateRaBill(tx: Tx, id: string, patch: RaBillPatch, actor
   await lockRecoveryReservations(tx, merged.deductions);
   const p = await prepareRa(tx, merged, { billId: id });
   assertRevision(locked.updatedAt, expectedRevision);
-  await tx.update(raBills).set({ ...p.header, updatedAt: nextRaRevision() }).where(eq(raBills.id, id));
+  await tx.update(raBills).set({ ...p.header, updatedAt: nextRevision(raBills.updatedAt) }).where(eq(raBills.id, id));
   await writeChildren(tx, id, p);
   const after = await getRaBill(tx, id);
   await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'ra_bills', entityId: id, before: snapshot(before), after: snapshot(after) });
@@ -530,7 +526,7 @@ const docColumns = {
 
 registerDocType<RaDoc>(DOC_TYPE, {
   table: raBills,
-  nextRevision: nextRaRevision,
+  versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(raBills).where(eq(raBills.id, id));
     return r ?? null;
@@ -544,7 +540,7 @@ registerDocType<RaDoc>(DOC_TYPE, {
     const b = await getRaBill(tx, doc.id);
     await lockRecoveryReservations(tx, b.deductions);
     const p = await prepareRa(tx, asInput(b), { billId: doc.id, held: true });
-    await tx.update(raBills).set({ ...p.header, updatedAt: nextRaRevision() }).where(eq(raBills.id, doc.id));
+    await tx.update(raBills).set({ ...p.header, updatedAt: nextRevision(raBills.updatedAt) }).where(eq(raBills.id, doc.id));
     await writeChildren(tx, doc.id, p);
     // A registered contractor's tax invoice number is how its GSTR-1 (and our GSTR-2B) report it.
     if (p.header.gstRegistered && !b.contractorBillNo?.trim()) {
@@ -673,7 +669,7 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/ra-bills/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = raBillPatchSchema.parse(req.body);
-    const expectedRevision = req.headers['if-match'] === undefined ? undefined : revisionHeader.parse(req.headers['if-match']);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : ifMatchRevision.parse(req.headers['if-match']);
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async tx => withPeople(tx, await updateRaBill(tx, id, patch, actor, audit, expectedRevision)));
   });
@@ -682,7 +678,7 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
     const expectedRevision = action === 'submit' && req.headers['if-match'] !== undefined
-      ? revisionHeader.parse(req.headers['if-match']) : undefined;
+      ? ifMatchRevision.parse(req.headers['if-match']) : undefined;
     const { actor, audit } = actorAndAudit(req);
     if (!(await getDocType(DOC_TYPE).load(app.db, id))) throw docNotFound();
     return app.db.transaction(async (tx) => {

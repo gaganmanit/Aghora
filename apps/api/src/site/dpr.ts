@@ -45,6 +45,7 @@ import { grnLines, grns, items, purchaseOrderLines, stockMovements } from '../db
 import { dailyReports, dprAlignments, dprHindrances, dprManpower, dprMaterials, dprWork } from '../db/schema/site.js';
 import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { actorAndAudit, qtyOut, type AuditInfo } from '../procurement/common.js';
+import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const DOC_TYPE = 'dpr';
 const UNIQUE_DAY = 'daily_reports_project_date_unique';
@@ -53,10 +54,6 @@ const hindranceParams = z.object({ id: z.string().uuid() });
 const contextParams = z.object({ id: z.string().uuid(), date: dateSchema });
 const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
 const actionBody = z.object({ comment: z.string().max(500).optional() }).strict();
-const submitRevisionHeader = z.string()
-  .regex(/^"[^"]+"$/, 'Use a double-quoted report revision.')
-  .transform(value => value.slice(1, -1))
-  .pipe(z.string().datetime());
 
 const listQuery = z.object({
   projectId: z.string().uuid().optional(),
@@ -66,7 +63,6 @@ const listQuery = z.object({
 });
 
 // Versions must advance at the millisecond precision returned to browser editors.
-const nextDprRevision = () => sql`greatest(clock_timestamp(), ${dailyReports.updatedAt} + interval '1 millisecond')`;
 
 const reportExists = (date: string) => new DomainError('DPR_EXISTS', 409, `This site already has a daily report for ${date}`);
 
@@ -490,11 +486,11 @@ export async function updateDpr(tx: Tx, id: string, patch: DprPatch, user: AuthU
   const { expectedUpdatedAt, ...changes } = patch;
   // The daily report form has always sent its saved version; a page without one predates it.
   if (!expectedUpdatedAt) throw conflict('DPR_OUTDATED', 'DPR_CHANGED');
-  if (Date.parse(expectedUpdatedAt) !== locked.updatedAt.getTime()) throw conflict('DPR_CHANGED');
+  if (revisionChanged(expectedUpdatedAt, locked.updatedAt)) throw conflict('DPR_CHANGED');
   const before = await getDpr(tx, id);
   const merged = dprCreateSchema.parse({ ...asInput(before), ...changes });
   const p = await prepareDpr(tx, merged, user);
-  await tx.update(dailyReports).set({ ...p.header, updatedAt: nextDprRevision() }).where(eq(dailyReports.id, id));
+  await tx.update(dailyReports).set({ ...p.header, updatedAt: nextRevision(dailyReports.updatedAt) }).where(eq(dailyReports.id, id));
   await writeChildren(tx, id, p);
   const after = await getDpr(tx, id);
   await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'update', entity: 'daily_reports', entityId: id, before: snapshot(before), after: snapshot(after) });
@@ -514,7 +510,7 @@ export async function resolveHindrance(tx: Tx, hindranceId: string, note: string
   if (!h) throw new DomainError('HINDRANCE_NOT_FOUND', 404, 'Blocker not found');
   if (h.status === 'resolved') throw new DomainError('INVALID_TRANSITION', 409, 'This blocker is already resolved');
   await tx.update(dprHindrances).set({ status: 'resolved', resolvedAt: new Date(), resolvedBy: user.id, resolutionNote: note }).where(eq(dprHindrances.id, hindranceId));
-  await tx.update(dailyReports).set({ updatedAt: nextDprRevision() }).where(eq(dailyReports.id, reference.dprId));
+  await tx.update(dailyReports).set({ updatedAt: nextRevision(dailyReports.updatedAt) }).where(eq(dailyReports.id, reference.dprId));
   await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'resolve', entity: 'dpr_hindrances', entityId: hindranceId, before: { status: 'open' }, after: { status: 'resolved', note } });
   return reference.dprId;
 }
@@ -550,7 +546,7 @@ const docColumns = {
 
 registerDocType<DprDoc>(DOC_TYPE, {
   table: dailyReports as never,
-  nextRevision: nextDprRevision,
+  versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(dailyReports).where(eq(dailyReports.id, id));
     return r ? { ...r, journalEntryId: null } : null;
@@ -731,7 +727,7 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
     const expectedRevision = action === 'submit' && req.headers['if-match'] !== undefined
-      ? submitRevisionHeader.parse(req.headers['if-match']) : undefined;
+      ? ifMatchRevision.parse(req.headers['if-match']) : undefined;
     const { actor, audit } = actorAndAudit(req);
     const def = getDocType(DOC_TYPE);
     const doc = await def.load(app.db, id);
@@ -743,7 +739,7 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
         if (!locked) throw docNotFound();
         assertCanRead(def, req.user, locked);
         // Other states and writers retain the workflow's existing authoritative refusal.
-        if (locked.status === 'draft' && locked.createdBy === actor.id && Date.parse(expectedRevision) !== locked.updatedAt.getTime()) {
+        if (locked.status === 'draft' && locked.createdBy === actor.id && revisionChanged(expectedRevision, locked.updatedAt)) {
           throw conflict('DPR_CHANGED');
         }
       }

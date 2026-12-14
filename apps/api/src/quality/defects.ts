@@ -46,6 +46,7 @@ import { actionBody, actionParams, activeProject, idParams } from '../inventory/
 import { actorAndAudit } from '../procurement/common.js';
 
 import { lockHandoverUnits } from './handoverLock.js';
+import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const assigneeUser = alias(users, 'assignee_user');
 const assigneeParty = alias(parties, 'assignee_party');
@@ -66,7 +67,6 @@ const notFound = (what: string) => new DomainError('NOT_FOUND', 404, `${what} no
 
 const fixContext = z.object({ expectedOperatorId: z.string().uuid().optional(), expectedSubjectUpdatedAt: z.string().datetime().optional() }).passthrough();
 const fixActionContext = fixContext.extend({ expectedAttachmentIds: z.array(z.string().uuid()).optional() });
-const fixRevision = z.string().regex(/^"[^"]+"$/, 'Use a double-quoted repair revision.').transform(value => value.slice(1, -1)).pipe(z.string().datetime());
 async function currentFixActor(tx: Tx, user: AuthUser, expectedOperatorId?: string): Promise<AuthUser> {
   if (expectedOperatorId && expectedOperatorId.toLowerCase() !== user.id) throw conflict('RECTIFICATION_OPERATOR_CHANGED');
   // Project assignment writers also lock this user before replacing user_projects.
@@ -117,7 +117,7 @@ async function syncSubject(tx: Tx, subjectType: RectificationSubject, subjectId:
   if (cur!.status === status) return;
   await tx
     .update(table)
-    .set({ status, closedAt: status === 'closed' ? (cur!.closedAt ?? new Date()) : null, updatedAt: sql`greatest(clock_timestamp(), ${table.updatedAt} + interval '1 millisecond')` })
+    .set({ status, closedAt: status === 'closed' ? (cur!.closedAt ?? new Date()) : null, updatedAt: nextRevision(table.updatedAt) })
     .where(eq(table.id, subjectId));
 }
 
@@ -228,7 +228,7 @@ function fixDoc(r: typeof rectifications.$inferSelect | undefined): FixDoc | nul
 
 registerDocType<FixDoc>('rectification', {
   table: rectifications as never,
-  nextRevision: () => sql`greatest(clock_timestamp(), ${rectifications.updatedAt} + interval '1 millisecond')`,
+  versioned: true,
   async load(db, id) {
     const [r] = await db.select().from(rectifications).where(eq(rectifications.id, id));
     return fixDoc(r);
@@ -291,7 +291,7 @@ async function startFix(tx: Tx, subjectType: RectificationSubject, subjectId: st
   const [s] = await tx.select({ id: table.id, projectId: table.projectId, status: table.status, updatedAt: table.updatedAt }).from(table).where(eq(table.id, subjectId)).for('update');
   if (!s) throw notFound(subjectType === 'snag' ? 'Snag' : 'Ticket');
   assertProjectAccess(user, s.projectId);
-  if (expectedSubjectUpdatedAt && Date.parse(expectedSubjectUpdatedAt) !== s.updatedAt.getTime()) throw subjectChanged();
+  if (revisionChanged(expectedSubjectUpdatedAt, s.updatedAt)) throw subjectChanged();
   if (s.status !== 'open') throw new DomainError('NOT_OPEN', 409, s.status === 'closed' ? 'This is already closed' : 'A fix is already waiting to be checked');
   try {
     const [r] = await tx.insert(rectifications).values({ subjectType, subjectId, projectId: s.projectId, note, createdBy: user.id }).returning();
@@ -433,7 +433,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       if (s.status === 'closed') throw new DomainError('NOT_EDITABLE', 409, 'A closed snag cannot be changed');
       const type = patch.assigneeType ?? s.assigneeType;
       if (patch.assigneeType) await checkAssignee(tx, type, patch.assigneeUserId, patch.assigneeContractorId);
-      const set: Record<string, unknown> = { ...patch, updatedAt: sql`greatest(clock_timestamp(), ${snags.updatedAt} + interval '1 millisecond')` };
+      const set: Record<string, unknown> = { ...patch, updatedAt: nextRevision(snags.updatedAt) };
       if (patch.unit) set.unitKey = normalizeKey(patch.unit);
       if (patch.assigneeType) {
         set.assigneeUserId = type === 'user' ? patch.assigneeUserId : null;
@@ -505,7 +505,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       if (t.status === 'closed') throw new DomainError('NOT_EDITABLE', 409, 'A closed ticket cannot be changed');
       if (patch.contractorId) await loadParty(tx, patch.contractorId, ['contractor']);
       const { dueDate, ...rest } = patch;
-      const [after] = await tx.update(dlpTickets).set({ ...rest, ...(dueDate ? { dueDate } : {}), updatedAt: sql`greatest(clock_timestamp(), ${dlpTickets.updatedAt} + interval '1 millisecond')` }).where(eq(dlpTickets.id, id)).returning();
+      const [after] = await tx.update(dlpTickets).set({ ...rest, ...(dueDate ? { dueDate } : {}), updatedAt: nextRevision(dlpTickets.updatedAt) }).where(eq(dlpTickets.id, id)).returning();
       await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'dlp_tickets', entityId: id, before: t, after });
     });
     return getTicket(app.db, id);
@@ -549,7 +549,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
     const { id, action } = actionParams.parse(req.params);
     const { expectedOperatorId, expectedSubjectUpdatedAt, expectedAttachmentIds, ...input } = fixActionContext.parse(req.body ?? {});
     const body = actionBody.parse(input);
-    const expectedRevision = req.headers['if-match'] === undefined ? undefined : fixRevision.parse(req.headers['if-match']);
+    const expectedRevision = req.headers['if-match'] === undefined ? undefined : ifMatchRevision.parse(req.headers['if-match']);
     const { audit } = actorAndAudit(req);
     const def = getDocType('rectification');
     const doc = (await def.load(app.db, id)) as FixDoc | null;
@@ -564,8 +564,8 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       const locked = (await def.loadForUpdate(tx, id)) as FixDoc | null;
       if (!locked) throw docNotFound();
       assertCanRead(def, actor, locked);
-      if (expectedRevision && Date.parse(expectedRevision) !== locked.updatedAt.getTime()) throw conflict('RECTIFICATION_CHANGED');
-      if (expectedSubjectUpdatedAt && Date.parse(expectedSubjectUpdatedAt) !== subject.updatedAt.getTime()) throw subjectChanged();
+      if (revisionChanged(expectedRevision, locked.updatedAt)) throw conflict('RECTIFICATION_CHANGED');
+      if (revisionChanged(expectedSubjectUpdatedAt, subject.updatedAt)) throw subjectChanged();
       if (expectedAttachmentIds) {
         // A draft upload locks this same repair but leaves its revision unchanged.
         // Compare the exact reviewed evidence under that lock, including an empty set.

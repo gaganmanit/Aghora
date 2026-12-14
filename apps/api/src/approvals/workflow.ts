@@ -21,6 +21,7 @@ import { users } from '../db/schema/identity.js';
 import { settings } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
+import { nextRevision } from '../db/revision.js';
 
 /** The workflow columns every registered document table has. */
 export type WorkflowTable = PgTable & {
@@ -73,8 +74,11 @@ export interface DocSummary {
 
 export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
   table: WorkflowTable;
-  /** Documents using updatedAt for edit conflicts can advance it in the database after workflow hooks. */
-  nextRevision?: () => SQL;
+  /**
+   * Documents whose screens send their saved version (updatedAt) back: every workflow step
+   * moves it forward with the shared nextRevision, so an older screen is refused.
+   */
+  versioned?: boolean;
   /** The document, without locking (reads, access checks). */
   load(db: DbOrTx, id: string): Promise<D | null>;
   /** The document with its row locked FOR UPDATE until the transaction ends. */
@@ -277,7 +281,7 @@ export async function transition(
 
   const note = comment?.trim() || null;
   const result: TransitionResult = { docId: doc.id, from: doc.status, to: check.to };
-  const set: Record<string, unknown> = { status: check.to, updatedAt: def.nextRevision?.() ?? new Date() };
+  const set: Record<string, unknown> = { status: check.to, updatedAt: def.versioned ? nextRevision(def.table.updatedAt) : new Date() };
 
   switch (action) {
     case 'submit':

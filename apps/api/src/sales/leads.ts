@@ -32,10 +32,9 @@ import { projects } from '../db/schema/masters.js';
 import { bookings, channelPartners, leadActivities, leadFollowUps, leads, quotations, quotationTiers } from '../db/schema/sales.js';
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from './common.js';
+import { nextRevision, ifMatchRevision, revisionChanged } from '../db/revision.js';
 
 // Previous clients send neither header. New clients pin both values when a form opens.
-const leadRevision = z.string().regex(/^"[^"]+"$/).transform(value => value.slice(1, -1)).pipe(z.string().datetime());
-export const nextLeadRevision = () => sql`greatest(clock_timestamp(), ${leads.updatedAt} + interval '1 millisecond')`;
 
 function checkLeadWrite(req: FastifyRequest, current?: Date) {
   const operator = req.headers['x-expected-operator-id'];
@@ -49,7 +48,7 @@ function checkLeadWrite(req: FastifyRequest, current?: Date) {
     z.undefined().parse(revision);
     return;
   }
-  if (Date.parse(leadRevision.parse(revision)) !== current.getTime()) {
+  if (revisionChanged(ifMatchRevision.parse(revision), current)) {
     throw conflict('LEAD_CHANGED');
   }
 }
@@ -89,7 +88,7 @@ export async function advanceLead(tx: Tx, leadId: string, stage: LeadStage, acto
   const [lead] = await tx.select({ stage: leads.stage }).from(leads).where(eq(leads.id, leadId)).for('update');
   if (!lead || lead.stage === 'won' || lead.stage === 'lost') return;
   if (LEAD_STAGES.indexOf(stage) <= LEAD_STAGES.indexOf(lead.stage)) return;
-  await tx.update(leads).set({ stage, stageChangedAt: new Date(), updatedAt: nextLeadRevision() }).where(eq(leads.id, leadId));
+  await tx.update(leads).set({ stage, stageChangedAt: new Date(), updatedAt: nextRevision(leads.updatedAt) }).where(eq(leads.id, leadId));
   await logActivity(tx, leadId, 'stage', `${LEAD_STAGE_LABEL[lead.stage]} → ${LEAD_STAGE_LABEL[stage]}: ${why}`, actor.id);
 }
 
@@ -359,7 +358,7 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
       await assertRefs(tx, merged);
       await tx
         .update(leads)
-        .set({ ...merged, email: merged.email ?? null, updatedAt: nextLeadRevision() })
+        .set({ ...merged, email: merged.email ?? null, updatedAt: nextRevision(leads.updatedAt) })
         .where(eq(leads.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'leads', entityId: id, before, after: merged });
       return getLead(tx, id);
@@ -380,7 +379,7 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
       if (stage === lead.stage) throw new DomainError('SAME_STAGE', 409, `The lead is already ${LEAD_STAGE_LABEL[stage]}`);
       await tx
         .update(leads)
-        .set({ stage, lostReason: stage === 'lost' ? reason! : null, stageChangedAt: new Date(), updatedAt: nextLeadRevision() })
+        .set({ stage, lostReason: stage === 'lost' ? reason! : null, stageChangedAt: new Date(), updatedAt: nextRevision(leads.updatedAt) })
         .where(eq(leads.id, id));
       if (stage === 'lost') {
         await tx.update(leadFollowUps).set({ status: 'cancelled', doneAt: new Date(), doneBy: actor.id, outcome: 'Lead lost' }).where(and(eq(leadFollowUps.leadId, id), eq(leadFollowUps.status, 'open')));
@@ -402,7 +401,7 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
         if (!lead) throw notFound('Lead');
         const actor = await currentCrmActor(tx, opening);
         await logActivity(tx, id, body.kind, body.body, actor.id);
-        await tx.update(leads).set({ updatedAt: nextLeadRevision() }).where(eq(leads.id, id));
+        await tx.update(leads).set({ updatedAt: nextRevision(leads.updatedAt) }).where(eq(leads.id, id));
         // Logging a site visit on a lead still at new / contacted moves it to Site visit.
         if (body.kind === 'site_visit') await advanceLead(tx, id, 'site_visit', actor, 'site visit logged');
         else if (lead.stage === 'new' && (body.kind === 'call' || body.kind === 'whatsapp' || body.kind === 'meeting')) await advanceLead(tx, id, 'contacted', actor, `${body.kind === 'whatsapp' ? 'WhatsApp' : body.kind} logged`);
@@ -423,7 +422,7 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
         if (!OPEN_LEAD_STAGES.includes(lead.stage)) throw new DomainError('LEAD_CLOSED', 409, 'Follow-ups are for leads still being worked');
         if (body.assignedTo) await assertRefs(tx, { assignedTo: body.assignedTo });
         await addFollowUp(tx, id, body, actor);
-        await tx.update(leads).set({ updatedAt: nextLeadRevision() }).where(eq(leads.id, id));
+        await tx.update(leads).set({ updatedAt: nextRevision(leads.updatedAt) }).where(eq(leads.id, id));
         return getLead(tx, id);
       }),
     );
@@ -447,7 +446,7 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
       await tx.update(leadFollowUps).set({ status: 'done', outcome: body.outcome ?? null, doneAt: new Date(), doneBy: actor.id }).where(eq(leadFollowUps.id, id));
       await logActivity(tx, f.leadId, 'follow_up', `Follow-up done: ${f.purpose}${body.outcome ? ` — ${body.outcome}` : ''}`, actor.id, { type: 'follow_up', id });
       if (body.next) await addFollowUp(tx, f.leadId, body.next, actor);
-      await tx.update(leads).set({ updatedAt: nextLeadRevision() }).where(eq(leads.id, f.leadId));
+      await tx.update(leads).set({ updatedAt: nextRevision(leads.updatedAt) }).where(eq(leads.id, f.leadId));
       return getLead(tx, f.leadId);
     });
   });

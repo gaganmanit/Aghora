@@ -50,7 +50,6 @@ import { activeProject, idParams, reverseMovements, valueOut, withoutMoney, writ
 import { assertTransferOperator, currentTransferOperator, findTransferRequest, transferRequestFields, transferRequestMissing } from './transferRequest.js';
 
 const DOC_TYPE = 'stock_transfer';
-const nextTransferRevision = () => nextRevision(stockTransfers.updatedAt);
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
 const fromP = alias(projects, 'from_p');
 const toP = alias(projects, 'to_p');
@@ -195,7 +194,7 @@ export async function updateTransfer(tx: Tx, id: string, patch: StockTransferPat
   await checkTransfer(tx, merged, current, before.lines.map((l) => l.itemId));
   await tx
     .update(stockTransfers)
-    .set({ fromProjectId: merged.fromProjectId, toProjectId: merged.toProjectId, transferDate: merged.transferDate, vehicleNo: merged.vehicleNo ?? null, note: merged.note ?? null, updatedAt: nextTransferRevision() })
+    .set({ fromProjectId: merged.fromProjectId, toProjectId: merged.toProjectId, transferDate: merged.transferDate, vehicleNo: merged.vehicleNo ?? null, note: merged.note ?? null, updatedAt: nextRevision(stockTransfers.updatedAt) })
     .where(eq(stockTransfers.id, id));
   await writeLines(tx, id, merged);
   const after = await getTransfer(tx, id);
@@ -217,7 +216,7 @@ const docColumns = {
 
 registerDocType<TransferDoc>(DOC_TYPE, {
   table: stockTransfers as never,
-  nextRevision: nextTransferRevision,
+  versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(stockTransfers).where(eq(stockTransfers.id, id));
     return r ?? null;

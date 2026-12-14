@@ -45,6 +45,7 @@ import { getSetting } from '../masters/settings.js';
 import { settings } from '../db/schema/masters.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
 import { advanceLead, logActivity } from './leads.js';
+import { revisionChanged } from '../db/revision.js';
 
 const DOC_TYPE = 'quotation';
 const idParams = z.object({ id: z.string().uuid() });
@@ -280,7 +281,7 @@ export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch,
   if (!locked) throw docNotFound();
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} quotation cannot be edited`);
   if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft quotation');
-  if (patch.expectedUpdatedAt && new Date(patch.expectedUpdatedAt).getTime() !== locked.updatedAt.getTime()) {
+  if (revisionChanged(patch.expectedUpdatedAt, locked.updatedAt)) {
     throw conflict('QUOTE_DRAFT_CHANGED');
   }
   const before = await getQuotation(tx, id);

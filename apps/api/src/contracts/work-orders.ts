@@ -57,6 +57,7 @@ import { users } from '../db/schema/identity.js';
 import { dailyReports, dprWork } from '../db/schema/site.js';
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, forbidden, loadContractor, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
+import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const DOC_TYPE = 'work_order';
 const idParams = z.object({ id: z.string().uuid() });
@@ -74,14 +75,8 @@ interface WoExpectation {
   revision?: string;
   operatorId?: string;
 }
-const revisionHeader = z
-  .string()
-  .max(128)
-  .regex(/^"[^"]+"$/, 'Use a double-quoted work-order revision.')
-  .transform((value) => value.slice(1, -1))
-  .pipe(z.string().datetime({ offset: true }));
 function writeExpectation(headers: FastifyRequest['headers'], creating = false): WoExpectation {
-  const revision = headers['if-match'] === undefined ? undefined : revisionHeader.parse(headers['if-match']);
+  const revision = headers['if-match'] === undefined ? undefined : ifMatchRevision.parse(headers['if-match']);
   const operatorId =
     headers['x-expected-operator-id'] === undefined
       ? undefined
@@ -127,11 +122,10 @@ async function lockedWoActor(tx: Tx, id: string, user: AuthUser, expected: WoExp
   const [locked] = await tx.select({ updatedAt: workOrders.updatedAt }).from(workOrders).where(eq(workOrders.id, id)).for('update');
   if (!locked) throw docNotFound();
   const actor = await currentWoActor(tx, user, expected.operatorId, kind);
-  if (expected.revision !== undefined && Date.parse(expected.revision) !== locked.updatedAt.getTime())
+  if (revisionChanged(expected.revision, locked.updatedAt))
     throw conflict('WO_CHANGED');
   return actor;
 }
-const nextWoRevision = () => sql`greatest(clock_timestamp(), ${workOrders.updatedAt} + interval '1 millisecond')`;
 
 interface PreparedWo {
   header: Omit<typeof workOrders.$inferInsert, 'id' | 'createdBy' | 'status'>;
@@ -210,7 +204,7 @@ async function prepareWo(db: DbOrTx, input: WoCreate, keepItems: string[] = []):
 }
 
 async function saveWo(tx: Tx, id: string, p: PreparedWo) {
-  await tx.update(workOrders).set({ ...p.header, updatedAt: nextWoRevision() }).where(eq(workOrders.id, id));
+  await tx.update(workOrders).set({ ...p.header, updatedAt: nextRevision(workOrders.updatedAt) }).where(eq(workOrders.id, id));
   await tx.delete(workOrderItems).where(eq(workOrderItems.workOrderId, id));
   await tx.insert(workOrderItems).values(p.items.map((i) => ({ ...i, workOrderId: id })));
   await tx.delete(workOrderMilestones).where(eq(workOrderMilestones.workOrderId, id));
@@ -511,7 +505,7 @@ export async function closeWorkOrder(tx: Tx, id: string, reason: string, actor: 
     .where(and(eq(measurementBooks.workOrderId, id), eq(measurementBooks.status, 'posted'), isNull(measurementBooks.raBillId)))
     .limit(1);
   if (unbilled) throw new DomainError('UNBILLED_MEASUREMENTS', 409, 'Review the verified measurements before closing. Include valid work on an RA bill.');
-  await tx.update(workOrders).set({ workStatus: 'closed', closeReason: reason, closedAt: new Date(), updatedAt: nextWoRevision() }).where(eq(workOrders.id, id));
+  await tx.update(workOrders).set({ workStatus: 'closed', closeReason: reason, closedAt: new Date(), updatedAt: nextRevision(workOrders.updatedAt) }).where(eq(workOrders.id, id));
   await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'close', fromStatus: 'posted', toStatus: 'posted', actorId: actor.id, comment: reason });
   await writeAudit(tx, { actor, ...audit, action: 'close', entity: 'work_orders', entityId: id, before: { workStatus: 'open' }, after: { workStatus: 'closed', reason } });
 }
@@ -530,7 +524,7 @@ export async function achieveMilestone(tx: Tx, woId: string, milestoneId: string
     .update(workOrderMilestones)
     .set({ status: 'achieved', achievedOn: input.achievedOn, achievedBy: actor.id, note: input.note ?? null })
     .where(eq(workOrderMilestones.id, milestoneId));
-  await tx.update(workOrders).set({updatedAt:nextWoRevision()}).where(eq(workOrders.id,woId));
+  await tx.update(workOrders).set({updatedAt:nextRevision(workOrders.updatedAt)}).where(eq(workOrders.id,woId));
   await writeAudit(tx, { actor, ...audit, action: 'milestone_achieved', entity: 'work_orders', entityId: woId, before: { milestone: m }, after: { milestoneId, ...input } });
 }
 
@@ -549,7 +543,7 @@ const docColumns = {
 
 registerDocType<WoDoc>(DOC_TYPE, {
   table: workOrders as never,
-  nextRevision:nextWoRevision,
+  versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(workOrders).where(eq(workOrders.id, id));
     return r ? { ...r, journalEntryId: null } : null;

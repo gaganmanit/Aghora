@@ -37,6 +37,7 @@ import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, sumQty, type AuditInfo } from './common.js';
 import { orderedByIndentLine } from './indentAllocation.js';
 import { assertIndentOperator, currentIndentOperator, findIndentRequest, indentRequestFields, indentRequestMissing, visibleIndentProject } from './indentRequest.js';
+import { nextRevision, ifMatchRevision, revisionChanged } from '../db/revision.js';
 
 const DOC_TYPE = 'indent';
 const idParams = z.object({ id: z.string().uuid() });
@@ -50,15 +51,10 @@ const creationSchema = indentCreateSchema.extend({ requestId: requestUuid.option
 });
 const requestParams = z.object({ requestId: requestUuid }).strict();
 const requestQuery = z.object({ expectedOperatorId: requestUuid }).strict();
-const revisionHeader = z.string()
-  .regex(/^"[^"]+"$/, 'Use a double-quoted indent revision.')
-  .transform(value => value.slice(1, -1))
-  .pipe(z.string().datetime());
-const nextIndentRevision = () => sql`greatest(clock_timestamp(), ${indents.updatedAt} + interval '1 millisecond')`;
 function assertRevision(current: Date, header: string | undefined) {
   // The indent form has always sent its saved version; a page without one predates it.
   if (header === undefined) throw conflict('INDENT_OUTDATED', 'INDENT_CHANGED');
-  if (Date.parse(revisionHeader.parse(header)) !== current.getTime()) throw conflict('INDENT_CHANGED');
+  if (revisionChanged(ifMatchRevision.parse(header), current)) throw conflict('INDENT_CHANGED');
 }
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
 
@@ -195,7 +191,7 @@ export async function updateIndent(tx: Tx, id: string, patch: IndentPatch, user:
     ...patch,
   });
   await checkIndent(tx, merged, user, before.lines.map((l) => l.itemId));
-  await tx.update(indents).set({ projectId: merged.projectId, requiredBy: merged.requiredBy, note: merged.note ?? null, updatedAt: nextIndentRevision() }).where(eq(indents.id, id));
+  await tx.update(indents).set({ projectId: merged.projectId, requiredBy: merged.requiredBy, note: merged.note ?? null, updatedAt: nextRevision(indents.updatedAt) }).where(eq(indents.id, id));
   await writeLines(tx, id, merged);
   const after = await getIndent(tx, id);
   await writeAudit(tx, { actor: user, ...audit, action: 'update', entity: 'indents', entityId: id, before, after });
@@ -215,7 +211,7 @@ const docColumns = {
 
 registerDocType<IndentDoc>(DOC_TYPE, {
   table: indents as never,
-  nextRevision: nextIndentRevision,
+  versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(indents).where(eq(indents.id, id));
     return r ? { ...r, journalEntryId: null } : null;

@@ -48,7 +48,8 @@ import { getSetting } from '../masters/settings.js';
 import { createVoucher } from '../vouchers/service.js';
 import { accrueCommission, assertCashBank, cancelCommission, makeEligible, settlement } from './commissions.js';
 import { actorAndAudit, addDays, areaOut, notFound, officeOnly, type AuditInfo } from './common.js';
-import { logActivity, nextLeadRevision } from './leads.js';
+import { logActivity } from './leads.js';
+import { nextRevision } from '../db/revision.js';
 import { assertNegotiatedBooking } from './agreements.js';
 import { assertDevelopment, unitPrice } from './units.js';
 
@@ -142,7 +143,7 @@ async function insertBooking(tx: Tx, b: NewBooking, actor: Actor, audit: AuditIn
   if (b.leadId) {
     const [lead] = await tx.select({ stage: leads.stage }).from(leads).where(eq(leads.id, b.leadId)).for('update');
     if (lead && lead.stage !== 'won') {
-      await tx.update(leads).set({ stage: 'won', lostReason: null, stageChangedAt: new Date(), updatedAt: nextLeadRevision() }).where(eq(leads.id, b.leadId));
+      await tx.update(leads).set({ stage: 'won', lostReason: null, stageChangedAt: new Date(), updatedAt: nextRevision(leads.updatedAt) }).where(eq(leads.id, b.leadId));
     }
     await logActivity(tx, b.leadId, 'booking', `${booked ? 'Booked' : 'Pre-booked'}: ${bookingNo}`, actor.id, { type: 'booking', id });
   }
