@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, isNotNull, isNull, not, sql } from 'drizzle-orm';
 import {
   fyOf,
+  fyRange,
   GST_RECON_TOLERANCE_PAISE,
   Gstr2bFormatError,
   normalizeBillNo,
@@ -144,9 +145,11 @@ interface BookBill {
 
 /**
  * Inward supplies in the books: posted purchase bills from GST-registered suppliers, and posted
- * RA bills of GST-registered contractors (keyed by the contractor's own bill number), across all periods.
+ * RA bills of GST-registered contractors (keyed by the contractor's own bill number), dated from
+ * `from`. A run reads the period's financial year and the one before: input credit on an older
+ * invoice can no longer be claimed, and reading every bill since inception grows without limit.
  */
-async function bookBills(db: DbOrTx): Promise<BookBill[]> {
+async function bookBills(db: DbOrTx, from: string): Promise<BookBill[]> {
   const rows = await db
     .select({
       id: purchaseBills.id,
@@ -166,6 +169,7 @@ async function bookBills(db: DbOrTx): Promise<BookBill[]> {
       and(
         eq(purchaseBills.status, 'posted'),
         isNotNull(parties.gstin),
+        sql`${purchaseBills.billDate} >= ${from}`,
       ),
     )
     .orderBy(asc(purchaseBills.billDate));
@@ -188,6 +192,7 @@ async function bookBills(db: DbOrTx): Promise<BookBill[]> {
         eq(raBills.status, 'posted'),
         eq(raBills.gstRegistered, true),
         isNotNull(parties.gstin),
+        sql`${raBills.billDate} >= ${from}`,
       ),
     )
     .orderBy(asc(raBills.billDate));
@@ -203,6 +208,20 @@ async function bookBills(db: DbOrTx): Promise<BookBill[]> {
   ].sort((a, b) => a.billDate.localeCompare(b.billDate));
 }
 
+/** First day of the financial year before the one `period` (YYYY-MM) falls in. */
+function previousFyStart(period: string): string {
+  const { from } = fyRange(fyOf(`${period}-01`));
+  return `${Number(from.slice(0, 4)) - 1}${from.slice(4)}`;
+}
+
+/**
+ * Supplier invoice numbers restart every financial year, so one number is the same invoice
+ * only in the same year, or a few days apart across 31 March (books 31 Mar, invoice 1 Apr).
+ */
+const NEAR_YEAR_END_DAYS = 7;
+const sameInvoiceWindow = (booksDate: string, portalDate: string) =>
+  fyOf(booksDate) === fyOf(portalDate) || Math.abs(Date.parse(booksDate) - Date.parse(portalDate)) <= NEAR_YEAR_END_DAYS * 86_400_000;
+
 /** The books-side reference of a reconciliation row. */
 const bookRef = (b: BookBill) => (b.kind === 'ra' ? { raBillId: b.id } : { billId: b.id });
 
@@ -212,7 +231,8 @@ type NewItem = typeof gstReconItems.$inferInsert;
 
 /**
  * Rebuilds the reconciliation of a period: each GSTR-2B invoice of the current import is
- * matched to a posted purchase bill or contractor RA bill by supplier GSTIN + bill number (any date: suppliers
+ * matched to a posted purchase bill or contractor RA bill by supplier GSTIN + bill number (same financial
+ * year, or within a week across 31 March; suppliers
  * often report late); then by bill number and amounts under another GSTIN; else it is
  * missing in the books. Bills dated in the period that no current 2B record (of any period)
  * matches are missing in 2B. Values within ₹1 count as equal. The accountant's resolution
@@ -225,7 +245,7 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
     .from(gstr2bImports)
     .where(and(eq(gstr2bImports.period, period), isNull(gstr2bImports.replacedAt)));
   const records = imp ? await tx.select().from(gstr2bRecords).where(eq(gstr2bRecords.importId, imp.id)) : [];
-  const all = await bookBills(tx);
+  const all = await bookBills(tx, previousFyStart(period));
   const byKey = new Map<string, BookBill[]>();
   const byNo = new Map<string, BookBill[]>();
   for (const b of all) {
@@ -240,7 +260,7 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
   // must not let a normalized or wrong-GSTIN fallback take a stronger match.
   const ordered = records.map(r => {
     const candidates = (byKey.get(`${r.ctin}|${r.invoiceNoNorm}`) ?? [])
-      .filter(b => fyOf(b.billDate) === fyOf(r.invoiceDate));
+      .filter(b => sameInvoiceWindow(b.billDate, r.invoiceDate));
     const rank = (b: BookBill) => (b.billNo === r.invoiceNo ? 0 : 2) + (b.billDate === r.invoiceDate ? 0 : 1);
     candidates.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
     return { r, candidates, priority: candidates[0] ? rank(candidates[0]) : 4 };
@@ -287,7 +307,7 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
       }
       continue;
     }
-    const other = (byNo.get(r.invoiceNoNorm) ?? []).find((b) => b.gstin !== r.ctin && !used.has(b.id) && fyOf(b.billDate) === fyOf(r.invoiceDate) && near(b.taxablePaise, r.taxablePaise) && near(b.taxPaise, portalTax));
+    const other = (byNo.get(r.invoiceNoNorm) ?? []).find((b) => b.gstin !== r.ctin && !used.has(b.id) && sameInvoiceWindow(b.billDate, r.invoiceDate) && near(b.taxablePaise, r.taxablePaise) && near(b.taxPaise, portalTax));
     if (other) {
       used.add(other.id);
       items.push({
@@ -323,8 +343,24 @@ export async function reconcilePeriod(tx: Tx, period: string, actor: Actor, audi
       .where(and(isNotNull(gstReconItems.recordId), sql`${gstReconItems.period} <> ${period}`,
         sql`${gstReconItems.booksDate} between ${from} and ${to}`));
     const seen = new Set(elsewhere.map(e => `${e.ctin}|${e.billId ?? e.raBillId}`));
+    // A later month's current 2B import may carry the invoice before that month is reconciled
+    // again (code check 14 Dec, M-2). Its record explains the bill unless that month's
+    // reconciliation already tied the record to a different bill (a reused reference).
+    const records = await tx
+      .select({ id: gstr2bRecords.id, ctin: gstr2bRecords.ctin, no: gstr2bRecords.invoiceNoNorm, date: gstr2bRecords.invoiceDate })
+      .from(gstr2bRecords)
+      .innerJoin(gstr2bImports, eq(gstr2bImports.id, gstr2bRecords.importId))
+      .where(and(isNull(gstr2bImports.replacedAt), sql`${gstr2bRecords.period} <> ${period}`,
+        inArray(gstr2bRecords.invoiceNoNorm, [...new Set(periodBills.map(b => b.billNoNorm))])));
+    const tied = records.length === 0 ? [] : await tx
+      .select({ recordId: gstReconItems.recordId, billId: gstReconItems.billId, raBillId: gstReconItems.raBillId })
+      .from(gstReconItems)
+      .where(inArray(gstReconItems.recordId, records.map(r => r.id)));
+    const tiedTo = new Map(tied.map(t => [t.recordId!, t.billId ?? t.raBillId]));
+    const carried = (b: BookBill) => records.some(r => r.ctin === b.gstin && r.no === b.billNoNorm && sameInvoiceWindow(b.billDate, r.date)
+      && (!tiedTo.get(r.id) || tiedTo.get(r.id) === b.id));
     for (const b of periodBills) {
-      if (seen.has(`${b.gstin}|${b.id}`)) continue;
+      if (seen.has(`${b.gstin}|${b.id}`) || carried(b)) continue;
       items.push({
         period,
         status: 'missing_in_2b',
