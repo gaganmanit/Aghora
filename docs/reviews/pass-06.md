@@ -121,5 +121,43 @@ If a section returns rows, give them to the owner and accountant before the depl
 - The operator checks are unchanged, and daily reports and indents still require a version.
 - The message copy was checked by tests and on the screenshots above. Nobody has walked the site-supervisor flows on a real phone. Some titles, such as "Check-in belongs to an earlier site assignment", should be read by a supervisor.
 - The repair review dialog shows the same sentence in its error banner and its body. This was already so before this pass, and the [attendance](pass-06/attendance-conflict-1440.png) screen repeats the message in the same way.
-- The four older browser specs listed above need updating to the current screens.
+- The four browser failures listed above are explained and fixed in [Browser checks that failed before Pass 6](#browser-checks-that-failed-before-pass-6).
 - Nothing was deployed and no GitHub run was checked in this pass.
+
+## Browser checks that failed before Pass 6
+
+Four Playwright tests failed on a82ddcd and on 0c9756a. Pass 6 said they no longer matched the screens. That was right for one spec only. The other three found a real defect in two screens. It shows only in the development build.
+
+Each failure was reproduced first on a fresh `dev_e2e4` database, with the API on 3600 and the Vite dev server on 5600. The company GSTIN was set to the fixture value through `PUT /api/settings/company.gstin`. Owner self-approval is on by default. The same specs were then run against a production build of the same commit, `vite build` served by `vite preview` on 5601.
+
+| Spec › test | Dev build | Production build |
+| --- | --- | --- |
+| `handover-dlp` › photographed repairs before handover | failed | failed |
+| `repair-recovery` › separate reviewer accepts | failed | passed |
+| `booking-bank-recovery` › releases a discarded bank link once | failed | passed |
+| `booking-bank-recovery` › pending replacement survives an old release | failed | passed |
+
+### `handover-dlp`: stale spec (b)
+
+The test waited for the "Record the fix" dialog to close after "Mark fixed" returned 200. The dialog stayed open and showed "Repair submitted for checking." with a Close button. Later, the test fed a sent-back repair through an `#fix-<id>` file input and a "Mark fixed" button on the page.
+
+Both screens changed on purpose in Pass 4 (cfd2f44). The spec was last edited in 7e29213, before that. Before Pass 4 the dialog closed itself on success. Pass 4 replaced it with `FixRecoveryDialog`. That dialog stays open on its result so a photo it could not confirm can still be downloaded. Pass 4 also removed the separate upload path for a sent-back draft (pass-04.md, "An earlier draft still offered a separate upload path"). A sent-back repair now continues through "Continue repair" in the same dialog. `repair-recovery.spec.ts` was written in the same commit and already asserts the new behaviour. The production build failed in the same way, so this is not a dev-build effect.
+
+The spec now asserts the intended flow, and the checks are stronger than before. Each submit must show "Repair submitted for checking." and no unconfirmed-photo warning. The user closes the dialog. The badge must read "Fixed, to check" and the after-photo must appear on the snag. The sent-back repair is continued through "Continue repair". The test checks that its saved note and photo are shown, then submits it again. The API must return the same repair, submitted, with both photos.
+
+### `repair-recovery` and `booking-bank-recovery`: dev-build defect in the app (c, fixed in the app)
+
+These failures were deterministic, not flaky. In the dev build, the reviewer's "Accept this fix?" dialog said "This review was opened by a different login on this phone or computer", and Accept stayed disabled. Only one person was signed in to that browser. The bank screen showed "Your login, site access or role changed while this bank statement was open" and listed no statement lines, so "Release cancelled voucher" never appeared.
+
+Root cause: `main.tsx` renders the app in `StrictMode`. In the development build React mounts each component, runs its effect cleanups, then mounts it again with the same state. The repair review dialog (`FixesCard.tsx`), the bank page and the bank line check (`bankSafety.ts`) each bump a read epoch in an effect cleanup, so a reply that arrives after unmount cannot publish. The first mount starts the read under epoch 0. The simulated cleanup moves the epoch to 1. When `/api/me` answers, the read's own guard refuses it as a changed login. Nothing reads again: TanStack's `refetch()` joins the read already in flight while the query has no data. The epoch cleanups arrived in the same commits as these specs, cfd2f44 and 17d275a. Those runs used the production stack, where effects run once, so the defect was not seen.
+
+Users of the deployed production build do not hit this today: all three tests pass there. Anyone running the dev server does hit it on every repair review and every bank reconciliation page. It also breaks React's rule that effects must survive a second setup and cleanup. A later React change could make production remount components in the same way. The specs were right, so they are unchanged.
+
+Fix: a new `useRereadAfterRemount` hook (`apps/web/src/remount.ts`). When the same component mounts again, it cancels the refused read and starts a fresh read under the current epoch, once per remount. The epoch bump in the cleanup stays, so a reply that arrives after unmount still cannot publish. The hook is used by the repair review dialog, the bank statement lines and the bank line check. Two new web tests render these screens inside `StrictMode`. Both failed first in the same way as the browser: Accept stayed disabled, and the page showed the login-changed alert with no Release button. Both pass now. Other screens that bump an epoch in a cleanup (work order form, stock transfer form, agreement export) use it only for actions the user starts, not for a read at mount. Their specs pass in the dev build.
+
+### Results after the fixes
+
+- Dev build: the four target specs passed 8 of 8, and 24 of 24 when each was repeated three times. Related specs passed 6 of 6: `finance`, `measurement-billing`, `retention-release` and `site-quality-dashboard`.
+- Production build: those seven specs passed 14 of 14.
+- `pnpm typecheck`: 3 successful. The three changed specs also compile under strict TypeScript.
+- `pnpm -r test` with `TEST_DATABASE_URL=…/test_e2e4`: shared 392, web 1,132 (two new) and API 1,416 tests, all passed.
