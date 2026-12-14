@@ -203,12 +203,19 @@ describe('Saved purchase order revisions', () => {
     const result = await w.db.execute<{ n: number }>(sql`select count(*)::int as n from audit_log where entity='purchase_orders' and entity_id=${id} and action='update'`);
     return result.rows[0]!.n;
   };
-  it('refuses a versionless legacy edit and preserves the saved lines', async () => {
+  // Code check 14 Dec, I-2: a tab opened before the revision check sends no version.
+  // Like vouchers, RA bills and wastage it keeps the earlier behaviour; a sent version is enforced.
+  it('accepts a versionless edit from an older tab and still enforces a version when one is sent', async () => {
     const { id, path, stamp } = await order();
     const before = read(await go(w.accountant, 'GET', path));
-    expect(read(await go(w.accountant, 'PATCH', path, { notes: 'Earlier browser' }), 409).code).toBe('PO_DRAFT_CHANGED');
-    expect(read(await go(w.accountant, 'GET', path))).toMatchObject({ notes: null, updatedAt: stamp, lines: before.lines });
-    expect(await edits(id)).toBe(0);
+    const saved = read(await go(w.accountant, 'PATCH', path, { notes: 'Earlier browser' }));
+    expect(saved.notes).toBe('Earlier browser');
+    expect(saved.lines.map((l: { qty: string }) => l.qty)).toEqual(before.lines.map((l: { qty: string }) => l.qty));
+    expect(Date.parse(saved.updatedAt)).toBeGreaterThan(Date.parse(stamp));
+    expect(await edits(id)).toBe(1);
+    expect(read(await go(w.accountant, 'PATCH', path, { expectedUpdatedAt: stamp, notes: 'Stale tab' }), 409).code).toBe('PO_DRAFT_CHANGED');
+    expect(read(await go(w.accountant, 'GET', path)).notes).toBe('Earlier browser');
+    expect(await edits(id)).toBe(1);
   });
   it('does not replace revised terms or ordered quantities with a stale full-form save', async () => {
     const { id, path, stamp, ind } = await order();

@@ -383,7 +383,8 @@ export async function updatePurchaseOrder(tx: Tx, id: string, patch: PoPatch, ac
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} order cannot be edited`);
   if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft order');
   const { expectedUpdatedAt, ...changes } = patch;
-  if (!expectedUpdatedAt || Date.parse(expectedUpdatedAt) !== locked.updatedAt.getTime()) {
+  // Optional like the other draft editors: a tab from before the check keeps working.
+  if (expectedUpdatedAt !== undefined && Date.parse(expectedUpdatedAt) !== locked.updatedAt.getTime()) {
     throw new DomainError('PO_DRAFT_CHANGED', 409, 'Review the latest saved order before editing. Keep a copy of your changes if you need to reload this page.');
   }
   const before = await getPurchaseOrder(tx, id);
