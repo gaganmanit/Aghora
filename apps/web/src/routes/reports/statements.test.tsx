@@ -63,6 +63,16 @@ describe('Profit and loss', () => {
     expect(within(table).getAllByText('₹1,00,000.00').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Download CSV' })).toBeTruthy();
   });
+
+  it('does not repeat the heading and total when the account group has the same name', async () => {
+    const expenses = [{ accountId: 'g5', code: '5000', name: 'Expenses', amountPaise: 5_000_000, children: [{ accountId: 'a5500', code: '5500', name: 'Site Expenses', amountPaise: 5_000_000 }] }];
+    server.use(http.get('/api/reports/profit-loss', () => HttpResponse.json({ ...pl, expenses, totalExpensePaise: 5_000_000, profitPaise: 15_000_000 })));
+    renderApp('/reports?tab=pl');
+    const table = await screen.findByRole('table', { name: 'Profit and loss' });
+    expect(within(table).getByText('Site Expenses')).toBeTruthy();
+    expect(within(table).getAllByText('Expenses')).toHaveLength(1);
+    expect(within(table).getAllByText('Total expenses')).toHaveLength(1);
+  });
 });
 
 describe('Balance sheet', () => {

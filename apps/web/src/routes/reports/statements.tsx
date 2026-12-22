@@ -7,14 +7,16 @@ import type { BalanceSheetReport, MsmeDuesReport, ProfitLossReport, StatementGro
 import type { Range } from './params';
 
 /** Group rows, then each account under it, then the group's total; a group with no accounts is one line. */
-function groupRows(prefix: string, groups: StatementGroup[]): Row[] {
+/** `section` is the heading already shown above: a group with that same name shows only its accounts. */
+function groupRows(prefix: string, groups: StatementGroup[], section?: string): Row[] {
   const rows: Row[] = [];
   for (const g of groups) {
+    const sameAsSection = !!section && g.name.toLowerCase() === section.toLowerCase();
     if (!g.children?.length) {
       rows.push({ key: `${prefix}-${g.code || g.name}`, cells: [<span className="text-slate-900">{g.name}</span>, signed(g.amountPaise)] });
       continue;
     }
-    rows.push({ key: `${prefix}-g-${g.code}`, kind: 'group', cells: [g.name] });
+    if (!sameAsSection) rows.push({ key: `${prefix}-g-${g.code}`, kind: 'group', cells: [g.name] });
     for (const c of g.children)
       rows.push({
         key: `${prefix}-${c.code}`,
@@ -26,7 +28,7 @@ function groupRows(prefix: string, groups: StatementGroup[]): Row[] {
           signed(c.amountPaise),
         ],
       });
-    rows.push({ key: `${prefix}-s-${g.code}`, kind: 'subtotal', cells: [`Total ${g.name.toLowerCase()}`, signed(g.amountPaise)] });
+    if (!sameAsSection) rows.push({ key: `${prefix}-s-${g.code}`, kind: 'subtotal', cells: [`Total ${g.name.toLowerCase()}`, signed(g.amountPaise)] });
   }
   return rows;
 }
@@ -40,10 +42,10 @@ export function ProfitLossPanel({ range }: { range: Range }) {
       {(d) => {
         const rows: Row[] = [
           { key: 'h-income', kind: 'subtotal', cells: ['Income', ''] },
-          ...groupRows('i', d.income),
+          ...groupRows('i', d.income, 'Income'),
           { key: 't-income', kind: 'subtotal', cells: ['Total income', money(d.totalIncomePaise)] },
           { key: 'h-exp', kind: 'subtotal', cells: ['Expenses', ''] },
-          ...groupRows('e', d.expenses),
+          ...groupRows('e', d.expenses, 'Expenses'),
           { key: 't-exp', kind: 'subtotal', cells: ['Total expenses', money(d.totalExpensePaise)] },
           { key: 'profit', kind: 'total', cells: [d.profitPaise < 0 ? 'Loss' : 'Profit', d.profitPaise < 0 ? <span className="text-red-700">{money(-d.profitPaise)}</span> : money(d.profitPaise)] },
         ];
@@ -79,14 +81,14 @@ export function BalanceSheetPanel({ asOf }: { asOf: string }) {
           <FinTable
             label="Assets"
             cols={[{ label: 'Assets' }, STATEMENT_COLS[1]!]}
-            rows={[...groupRows('a', d.assets), { key: 'total', kind: 'total', cells: ['Total assets', money(d.totalAssetsPaise)] }]}
+            rows={[...groupRows('a', d.assets, 'Assets'), { key: 'total', kind: 'total', cells: ['Total assets', money(d.totalAssetsPaise)] }]}
           />
           <FinTable
             label="Liabilities and partners' funds"
             cols={[{ label: "Liabilities and partners' funds" }, STATEMENT_COLS[1]!]}
             rows={[
               { key: 'h-l', kind: 'subtotal', cells: ['Liabilities', ''] },
-              ...groupRows('l', d.liabilities),
+              ...groupRows('l', d.liabilities, 'Liabilities'),
               { key: 'h-f', kind: 'subtotal', cells: ["Partners' funds", ''] },
               ...groupRows('f', d.funds),
               { key: 'total', kind: 'total', cells: ['Total liabilities and funds', money(d.totalLiabilitiesAndFundsPaise)] },
