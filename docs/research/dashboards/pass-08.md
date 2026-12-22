@@ -184,7 +184,7 @@ where status in ('draft','submitted','verified') and date between $from and $to;
 
 -- direct labour not yet on a wage sheet
 select project_id, count(*) from attendance
-where date between $from and $to and status <> 'absent' and wage_sheet_id is null
+where date between $from and $to and status <> 'A' and wage_sheet_id is null
 group by project_id;
 
 -- bank lines and statement coverage up to month end
