@@ -54,6 +54,9 @@ export const parties = pgTable(
     /** Vendors: name over the shop, credit allowed, and the last physical verification. */
     tradeName: text('trade_name'),
     creditDays: integer('credit_days'),
+    /** Pass 7, 3.6: micro, small or medium enterprise (Udyam), for the 45-day payment watch. */
+    msmeType: text('msme_type', { enum: ['micro', 'small', 'medium'] }),
+    udyamNo: text('udyam_no'),
     verificationStatus: text('verification_status', { enum: VERIFICATION_STATUSES }).notNull().default('unverified'),
     /** The verification visit that set the status (null after a reset or before any visit). */
     verificationId: uuid('verification_id'),
@@ -65,6 +68,8 @@ export const parties = pgTable(
   (t) => [
     check('parties_type_check', sql`${t.type} in ('client', 'vendor', 'contractor', 'labour', 'partner')`),
     check('parties_daily_rate_check', sql`${t.dailyRatePaise} is null or ${t.dailyRatePaise} >= 0`),
+    check('parties_msme_type_check', sql`${t.msmeType} is null or ${t.msmeType} in ('micro', 'small', 'medium')`),
+    check('parties_udyam_no_check', sql`${t.udyamNo} is null or ${t.udyamNo} ~ '^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$'`),
     check('parties_credit_days_check', sql`${t.creditDays} is null or (${t.creditDays} >= 0 and ${t.creditDays} <= 365)`),
     check('parties_verification_status_check', sql`${t.verificationStatus} in ('unverified', 'verified', 'rejected')`),
     check(

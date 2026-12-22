@@ -4,6 +4,23 @@ import { paymentStagesSchema } from "./stages";
 
 export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+/** Udyam registration number of a micro, small or medium enterprise, e.g. UDYAM-MP-12-0012345. */
+export const UDYAM_RE = /^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/;
+export const MSME_TYPES = ["micro", "small", "medium"] as const;
+export type MsmeType = (typeof MSME_TYPES)[number];
+export const MSME_TYPE_LABEL: Record<MsmeType, string> = { micro: "Micro", small: "Small", medium: "Medium" };
+/** Section 43B(h): a purchase from a micro or small supplier paid late is deductible only when paid. */
+export const MSME_NOTE = "Section 43B(h) covers micro and small suppliers. CA to confirm.";
+
+/**
+ * Last day to pay a micro or small supplier's bill: the agreed credit days, at most 45, or 15
+ * days when no credit was agreed (MSMED Act, section 15).
+ */
+export function msmeDueDate(billDate: string, creditDays: number | null): string {
+  const d = new Date(`${billDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + Math.min(creditDays ?? 15, 45));
+  return d.toISOString().slice(0, 10);
+}
 
 export const PROJECT_TYPES = ["turnkey", "development"] as const;
 export const PROJECT_STATUSES = ["active", "closed"] as const;
@@ -39,6 +56,9 @@ const partyFields = {
   tradeName: text(150).nullish(),
   /** Vendors: days of credit allowed on bills. */
   creditDays: z.number().int().min(0).max(365).nullish(),
+  /** Suppliers registered under Udyam: micro, small or medium, and the registration number. */
+  msmeType: z.enum(MSME_TYPES).nullish(),
+  udyamNo: z.preprocess(upper, z.string().regex(UDYAM_RE, "Udyam number looks like UDYAM-MP-12-0012345")).nullish(),
   dailyRatePaise: z.number().int().nullish(),
   profitShareBps: z.number().int().min(0).max(10000).nullish(),
   active: z.boolean().optional(),

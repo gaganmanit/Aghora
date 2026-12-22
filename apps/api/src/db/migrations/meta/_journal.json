@@ -330,6 +330,13 @@
       "when": 1797300600000,
       "tag": "0047_tds_sections",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797300900000,
+      "tag": "0050_party_msme",
+      "breakpoints": true
     }
   ]
 }

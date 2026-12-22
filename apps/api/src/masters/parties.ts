@@ -110,6 +110,8 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
         trade: before.trade,
         tradeName: before.tradeName,
         creditDays: before.creditDays,
+        msmeType: before.msmeType,
+        udyamNo: before.udyamNo,
         dailyRatePaise: before.dailyRatePaise,
         profitShareBps: before.profitShareBps,
         active: before.active,

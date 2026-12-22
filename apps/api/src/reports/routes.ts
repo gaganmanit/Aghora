@@ -5,6 +5,9 @@ import { systemAccount } from '../accounting/accounts.js';
 import { untaggedRetention } from '../accounting/retention.js';
 import { requirePermission } from '../auth/guard.js';
 import { daybook, type DaybookEntry } from './daybook.js';
+import { balanceSheet, profitAndLoss, statementRows } from './financialStatements.js';
+import { tdsRegister } from './tdsRegister.js';
+import { msmeDues } from './msmeDues.js';
 import { gstSummary, type GstSummary } from './gst-summary.js';
 import { invoiceReversals } from './invoiceReversals.js';
 import { inputReversals } from './inputReversals.js';
@@ -44,6 +47,14 @@ const projectCostQuery = z
   .strict()
   .superRefine(ordered);
 const gstQuery = z.object({ month: monthSchema, format }).strict();
+const profitLossQuery = z.object(range).strict().superRefine(ordered);
+const balanceSheetQuery = z.object({ asOf: dateSchema, format }).strict();
+const fySchema = z
+  .string()
+  .regex(/^\d{2}-\d{2}$/, 'Give the financial year as 26-27')
+  .refine((fy) => (Number(fy.slice(0, 2)) + 1) % 100 === Number(fy.slice(3)), 'Give the financial year as 26-27');
+const tdsRegisterQuery = z.object({ fy: fySchema, format }).strict();
+const msmeQuery = z.object({ format }).strict();
 
 /** First day of the Indian financial year (1 April) containing `date`. */
 function fyStart(date: string): string {
@@ -75,7 +86,13 @@ export const CSV_HEADERS = {
   gstSummary: ['Section', 'Rate %', 'Head', 'Taxable', 'Tax'],
   invoiceReversals: ['Month', 'Invoice', 'Invoice date', 'Reversal date', 'CGST', 'SGST', 'IGST'],
   inputReversals: ['Month', 'Source', 'Bill', 'Bill ID', 'Project', 'Project ID', 'Posting date', 'Reversal date', 'Posting entry ID', 'Reversal entry ID', 'CGST', 'SGST', 'IGST'],
+  statement: ['Section', 'Group', 'Code', 'Name', 'Amount'],
+  tdsRegister: ['Month', 'Section', 'Deducted', 'Deposited', 'Short', 'Due on', 'Status'],
+  msmeDues: ['Supplier', 'MSME', 'Udyam number', 'Bill', 'Bill date', 'Unpaid', 'Pay by', 'Days left', 'Status'],
 };
+
+/** Statement rows with the amount in rupees. */
+const money = (rows: Array<[string, string, string, string, number]>) => rows.map(([a, b, c, d, paise]) => [a, b, c, d, rupees(paise)]);
 
 const daybookRows = (entries: DaybookEntry[]) =>
   entries.flatMap((e) =>
@@ -217,5 +234,63 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       return sendCsv(reply, `input-reversals-${month}.csv`, toCsv(CSV_HEADERS.inputReversals, movements));
     }
     return { month, inputReversals: rows };
+  });
+
+  /** Profit and loss for a period (Pass 7, 3.1). */
+  app.get('/api/reports/profit-loss', guard, async (req, reply) => {
+    const q = profitLossQuery.parse(req.query);
+    const report = await profitAndLoss(app.db, q.from, q.to);
+    if (q.format === 'csv') {
+      const rows = money([
+        ...statementRows('Income', report.income),
+        ['Total', '', '', 'Total income', report.totalIncomePaise],
+        ...statementRows('Expenses', report.expenses),
+        ['Total', '', '', 'Total expenses', report.totalExpensePaise],
+        ['Total', '', '', 'Profit', report.profitPaise],
+      ]);
+      return sendCsv(reply, `profit-loss-${q.from}-${q.to}.csv`, toCsv(CSV_HEADERS.statement, rows));
+    }
+    return report;
+  });
+
+  /** Balance sheet as at a date (Pass 7, 3.1). */
+  app.get('/api/reports/balance-sheet', guard, async (req, reply) => {
+    const q = balanceSheetQuery.parse(req.query);
+    const report = await balanceSheet(app.db, q.asOf);
+    if (q.format === 'csv') {
+      const rows = money([
+        ...statementRows('Assets', report.assets),
+        ['Total', '', '', 'Total assets', report.totalAssetsPaise],
+        ...statementRows('Liabilities', report.liabilities),
+        ...statementRows("Partners' funds", report.funds),
+        ['Total', '', '', 'Total liabilities and funds', report.totalLiabilitiesAndFundsPaise],
+      ]);
+      return sendCsv(reply, `balance-sheet-${q.asOf}.csv`, toCsv(CSV_HEADERS.statement, rows));
+    }
+    return report;
+  });
+
+  /** TDS deducted against deposited, by month and section (Pass 7, 3.2). */
+  app.get('/api/reports/tds-register', guard, async (req, reply) => {
+    const q = tdsRegisterQuery.parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const report = await tdsRegister(app.db, q.fy);
+    if (q.format === 'csv') {
+      const rows = report.months.map((m) => [m.month, m.section, rupees(m.deductedPaise), rupees(m.depositedPaise), rupees(m.shortPaise), m.dueOn, m.status]);
+      return sendCsv(reply, `tds-register-${q.fy}.csv`, toCsv(CSV_HEADERS.tdsRegister, rows));
+    }
+    return report;
+  });
+
+  /** Unpaid bills of micro and small suppliers against the 45-day limit (Pass 7, 3.6). */
+  app.get('/api/reports/msme-dues', guard, async (req, reply) => {
+    const q = msmeQuery.parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const report = await msmeDues(app.db);
+    if (q.format === 'csv') {
+      const rows = report.bills.map((b) => [b.partyName, b.msmeType, b.udyamNo ?? '', b.billNo ?? '', b.billDate, rupees(b.outstandingPaise), b.dueDate, b.daysLeft, b.status]);
+      return sendCsv(reply, `msme-dues-${report.today}.csv`, toCsv(CSV_HEADERS.msmeDues, rows));
+    }
+    return report;
   });
 }
