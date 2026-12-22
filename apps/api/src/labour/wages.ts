@@ -14,6 +14,7 @@ import {
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
+import { users } from '../db/schema/identity.js';
 import { attendance, wageSheetLines, wageSheets } from '../db/schema/labour.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { voucherLines, vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
@@ -144,6 +145,8 @@ const headerColumns = {
   docNo: wageSheets.docNo,
   journalEntryId: wageSheets.journalEntryId,
   legacyPayment: wageSheets.legacyPayment,
+  earlierPaymentsConfirmedBy: wageSheets.earlierPaymentsConfirmedBy,
+  earlierPaymentsConfirmedAt: wageSheets.earlierPaymentsConfirmedAt,
   createdBy: wageSheets.createdBy,
   createdAt: wageSheets.createdAt,
   updatedAt: wageSheets.updatedAt,
@@ -180,8 +183,13 @@ export async function getWageSheet(db: DbOrTx, id: string) {
     .innerJoin(vouchers, eq(vouchers.id, wageSheets.paymentVoucherId))
     .where(eq(wageSheets.id, id));
   const live = payment && payment.status !== 'cancelled';
+  const [confirmer] = sheet.earlierPaymentsConfirmedBy
+    ? await db.select({ name: users.name }).from(users).where(eq(users.id, sheet.earlierPaymentsConfirmedBy))
+    : [];
   return {
     ...sheet,
+    /** Who confirmed the earlier payments of a sheet from before Pass 7 were checked (re-review N-2). */
+    earlierPaymentsConfirmedByName: confirmer?.name ?? null,
     lines,
     /** The voucher that pays the sheet, if one was made (Pass 7, 4.5). */
     paymentVoucher: payment ?? null,
@@ -390,57 +398,135 @@ async function openPerParty(db: DbOrTx, partyIds: string[], statuses: DocStatus[
   return out;
 }
 
+export interface EarlierPayment {
+  voucherId: string;
+  docNo: string | null;
+  date: string;
+  status: DocStatus;
+  partyId: string;
+  partyName: string;
+  amountPaise: number;
+}
+
+/** Vouchers (not cancelled) dated from `fromDate` that debit 2120 for any of the labourers: the earlier payments of a pre-Pass 7 sheet. */
+async function earlierPaymentsTo(db: DbOrTx, partyIds: string[], fromDate: string): Promise<EarlierPayment[]> {
+  if (partyIds.length === 0) return [];
+  const payable = (await systemAccount(db, '2120')).id;
+  return db
+    .select({
+      voucherId: vouchers.id,
+      docNo: vouchers.docNo,
+      date: vouchers.date,
+      status: vouchers.status,
+      partyId: sql<string>`${voucherLines.partyId}`,
+      partyName: parties.name,
+      amountPaise: sql<number>`sum(${voucherLines.debitPaise})::bigint`.mapWith(Number),
+    })
+    .from(voucherLines)
+    .innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId))
+    .innerJoin(parties, eq(parties.id, voucherLines.partyId))
+    .where(and(
+      inArray(voucherLines.partyId, partyIds),
+      eq(voucherLines.accountId, payable),
+      sql`${voucherLines.debitPaise} > 0`,
+      ne(vouchers.status, 'cancelled'),
+      sql`${vouchers.date} >= ${fromDate}`,
+    ))
+    .groupBy(vouchers.id, vouchers.docNo, vouchers.date, vouchers.status, voucherLines.partyId, parties.name)
+    .orderBy(asc(vouchers.date), asc(parties.name));
+}
+
 /**
  * What "Pay" would pay on a sheet (Pass 7 review I-5, I-6). Per labourer it pays the sheet's
  * wage, but never more than is still owed on 2120: posted wages less posted payments (kharchi,
- * hand payments) less what other waiting vouchers already pay. It sets off the posted advance
- * less what other waiting vouchers already set off, never more than it pays. For a sheet from
- * before Pass 7 (`legacy`) it also lists the vouchers that paid its labourers from the sheet's
- * first day, for the owner to check.
+ * hand payments) less what other waiting vouchers already pay. Of the part not paid,
+ * `paidPaise` is what posted payments already paid and `waitingPaise` what waiting vouchers
+ * (draft, submitted, verified) are paying. It sets off the posted advance less what other
+ * waiting vouchers already set off, never more than it pays. For a sheet from before Pass 7
+ * (`legacy`) it also lists the vouchers that paid its labourers from the sheet's first day, for
+ * the owner to check, and who confirmed them and when.
  */
 export async function sheetPayable(
   db: DbOrTx,
-  sheet: { id: string; fromDate: string; legacyPayment: boolean; lines: Array<{ partyId: string; partyName: string; amountPaise: number }> },
+  sheet: {
+    id: string;
+    fromDate: string;
+    legacyPayment: boolean;
+    earlierPaymentsConfirmedBy?: string | null;
+    earlierPaymentsConfirmedAt?: Date | null;
+    lines: Array<{ partyId: string; partyName: string; amountPaise: number }>;
+  },
 ) {
   const partyIds = [...new Set(sheet.lines.map((l) => l.partyId))];
   const open = await openPerParty(db, partyIds, LIVE);
-  const left = new Map([...open].map(([p, o]) => [p, { owed: Math.max(0, o.owedPaise - o.waitingPaidPaise), advance: Math.max(0, o.advancePaise - o.waitingSetOffPaise) }]));
+  const left = new Map(
+    [...open].map(([p, o]) => [p, { posted: Math.max(0, o.owedPaise), owed: Math.max(0, o.owedPaise - o.waitingPaidPaise), advance: Math.max(0, o.advancePaise - o.waitingSetOffPaise) }]),
+  );
   const lines = sheet.lines.map((l) => {
     const room = left.get(l.partyId)!;
+    const postedPaise = Math.min(l.amountPaise, room.posted);
     const payPaise = Math.min(l.amountPaise, room.owed);
     const setOffPaise = Math.min(payPaise, room.advance);
+    room.posted -= postedPaise;
     room.owed -= payPaise;
     room.advance -= setOffPaise;
-    return { partyId: l.partyId, partyName: l.partyName, wagePaise: l.amountPaise, paidPaise: l.amountPaise - payPaise, payPaise, advancePaise: setOffPaise };
+    return {
+      partyId: l.partyId,
+      partyName: l.partyName,
+      wagePaise: l.amountPaise,
+      paidPaise: l.amountPaise - postedPaise,
+      waitingPaise: postedPaise - payPaise,
+      payPaise,
+      advancePaise: setOffPaise,
+    };
   });
   const payPaise = lines.reduce((t, l) => t + l.payPaise, 0);
-  let earlierPayments: Array<{ voucherId: string; docNo: string | null; date: string; status: DocStatus; partyId: string; partyName: string; amountPaise: number }> = [];
-  if (sheet.legacyPayment && partyIds.length > 0) {
-    const payable = (await systemAccount(db, '2120')).id;
-    earlierPayments = await db
-      .select({
-        voucherId: vouchers.id,
-        docNo: vouchers.docNo,
-        date: vouchers.date,
-        status: vouchers.status,
-        partyId: sql<string>`${voucherLines.partyId}`,
-        partyName: parties.name,
-        amountPaise: sql<number>`sum(${voucherLines.debitPaise})::bigint`.mapWith(Number),
-      })
-      .from(voucherLines)
-      .innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId))
-      .innerJoin(parties, eq(parties.id, voucherLines.partyId))
-      .where(and(
-        inArray(voucherLines.partyId, partyIds),
-        eq(voucherLines.accountId, payable),
-        sql`${voucherLines.debitPaise} > 0`,
-        ne(vouchers.status, 'cancelled'),
-        sql`${vouchers.date} >= ${sheet.fromDate}`,
-      ))
-      .groupBy(vouchers.id, vouchers.docNo, vouchers.date, vouchers.status, voucherLines.partyId, parties.name)
-      .orderBy(asc(vouchers.date), asc(parties.name));
+  const earlierPayments = sheet.legacyPayment ? await earlierPaymentsTo(db, partyIds, sheet.fromDate) : [];
+  return {
+    legacy: sheet.legacyPayment,
+    confirmedBy: sheet.earlierPaymentsConfirmedBy ?? null,
+    confirmedAt: sheet.earlierPaymentsConfirmedAt ?? null,
+    payPaise,
+    setOffPaise: lines.reduce((t, l) => t + l.advancePaise, 0),
+    paidEarlier: payPaise === 0,
+    lines,
+    earlierPayments,
+  };
+}
+
+/**
+ * The owner's one-time "earlier payments checked" on a posted wage sheet from before Pass 7
+ * (re-review N-2). Records who and when on the sheet and writes an audit row listing the earlier
+ * vouchers the owner was shown. After it, whoever makes payment vouchers (normally the
+ * accountant) presses Pay, and the owner approves that voucher as checker. A second press
+ * changes nothing. 403 FORBIDDEN unless the owner; 409 NOT_LEGACY_WAGE_SHEET unless the sheet is
+ * posted and from before Pass 7.
+ */
+export async function confirmEarlierPayments(tx: Tx, id: string, actor: Actor, audit: AuditInfo = {}) {
+  if (actor.role !== 'owner') throw new DomainError('FORBIDDEN', 403, 'Only the owner confirms the earlier payments of a wage sheet');
+  const [sheet] = await tx.select().from(wageSheets).where(eq(wageSheets.id, id)).for('update');
+  if (!sheet) throw docNotFound();
+  if (sheet.status !== 'posted' || !sheet.legacyPayment) {
+    throw new DomainError('NOT_LEGACY_WAGE_SHEET', 409, ERROR_MESSAGES.NOT_LEGACY_WAGE_SHEET);
   }
-  return { legacy: sheet.legacyPayment, payPaise, setOffPaise: lines.reduce((t, l) => t + l.advancePaise, 0), paidEarlier: payPaise === 0, lines, earlierPayments };
+  if (!sheet.earlierPaymentsConfirmedAt) {
+    const partyIds = (await tx.selectDistinct({ partyId: wageSheetLines.partyId }).from(wageSheetLines).where(eq(wageSheetLines.sheetId, id))).map((r) => r.partyId);
+    const earlier = await earlierPaymentsTo(tx, partyIds, sheet.fromDate);
+    const [row] = await tx
+      .update(wageSheets)
+      .set({ earlierPaymentsConfirmedBy: actor.id, earlierPaymentsConfirmedAt: new Date() })
+      .where(eq(wageSheets.id, id))
+      .returning({ at: wageSheets.earlierPaymentsConfirmedAt });
+    await writeAudit(tx, {
+      actor, ...audit, action: 'confirm_earlier_payments', entity: 'wage_sheets', entityId: id,
+      after: {
+        earlierPaymentsConfirmedBy: actor.id,
+        earlierPaymentsConfirmedAt: row!.at,
+        earlierPayments: earlier.map((e) => ({ voucherId: e.voucherId, docNo: e.docNo, date: e.date, status: e.status, partyId: e.partyId, amountPaise: e.amountPaise })),
+      },
+    });
+  }
+  return getWageSheet(tx, id);
 }
 
 /**
@@ -459,8 +545,10 @@ async function lockLabourers(tx: Tx, partyIds: string[]): Promise<void> {
  * per labourer for what is still owed on the sheet (`sheetPayable`; 409 WAGES_ALREADY_PAID when
  * nothing is); with `setOffAdvances`, Cr 1150 per labourer for the advance not already set off
  * by another waiting voucher, up to the wage; Cr the cash or bank account for the rest (a
- * journal voucher when advances cover it all). A sheet from before Pass 7 needs the owner with
- * `confirmEarlierPayments` (409 WAGES_OWNER_CONFIRM). The labourers are locked first, so two
+ * journal voucher when advances cover it all). A sheet from before Pass 7 needs the owner's
+ * `confirmEarlierPayments` first (409 WAGES_OWNER_CONFIRM); then anyone who makes payment
+ * vouchers presses Pay, so the owner can approve as checker (re-review N-2). The 2120 cap
+ * applies either way. The labourers are locked first, so two
  * presses take turns. The voucher then goes through the normal approval, numbering and period
  * lock. Pressing pay again returns the same voucher (`created: false`) unless it was
  * discarded or cancelled.
@@ -485,9 +573,9 @@ export async function payWageSheet(tx: Tx, id: string, input: WageSheetPay, acto
     .where(eq(wageSheetLines.sheetId, id))
     .orderBy(asc(wageSheetLines.lineNo));
   await lockLabourers(tx, [...new Set(wages.map((l) => l.partyId))]);
-  const plan = await sheetPayable(tx, { id, fromDate: sheet.fromDate, legacyPayment: sheet.legacyPayment, lines: wages });
+  const plan = await sheetPayable(tx, { ...sheet, lines: wages });
   if (plan.payPaise === 0) throw new DomainError('WAGES_ALREADY_PAID', 409, ERROR_MESSAGES.WAGES_ALREADY_PAID);
-  if (sheet.legacyPayment && !(actor.role === 'owner' && input.confirmEarlierPayments === true)) {
+  if (sheet.legacyPayment && !sheet.earlierPaymentsConfirmedAt) {
     throw new DomainError('WAGES_OWNER_CONFIRM', 409, ERROR_MESSAGES.WAGES_OWNER_CONFIRM);
   }
   const lines: VoucherLine[] = [];
@@ -520,7 +608,7 @@ export async function payWageSheet(tx: Tx, id: string, input: WageSheetPay, acto
   await tx.update(wageSheets).set({ paymentVoucherId: voucher.id }).where(eq(wageSheets.id, id));
   await writeAudit(tx, {
     actor, ...audit, action: 'pay', entity: 'wage_sheets', entityId: id,
-    after: { paymentVoucherId: voucher.id, payPaise: plan.payPaise, setOffPaise: setOff, ...(sheet.legacyPayment ? { confirmedEarlierPayments: plan.earlierPayments.map((p) => p.voucherId) } : {}) },
+    after: { paymentVoucherId: voucher.id, payPaise: plan.payPaise, setOffPaise: setOff, ...(sheet.legacyPayment ? { earlierPaymentsConfirmedBy: sheet.earlierPaymentsConfirmedBy } : {}) },
   });
   return { voucher, created: true };
 }

@@ -91,10 +91,8 @@ export type WageSheetCreate = z.infer<typeof wageSheetCreateSchema>;
 
 /** Pay a posted wage sheet in one payment voucher; optionally set off each labourer's open advance (Pass 7, 4.5). */
 /**
- * POST /api/wage-sheets/:id/pay. `confirmEarlierPayments`: the owner has checked the earlier
- * payments to a pre-Pass 7 sheet's labourers (needed for such a sheet only).
+ * POST /api/wage-sheets/:id/pay. A sheet from before Pass 7 is paid only after the owner has
+ * confirmed its earlier payments were checked (POST /api/wage-sheets/:id/confirm-earlier-payments).
  */
-export const wageSheetPaySchema = z
-  .object({ cashBankAccountId: z.string().uuid(), setOffAdvances: z.boolean(), confirmEarlierPayments: z.boolean().optional() })
-  .strict();
+export const wageSheetPaySchema = z.object({ cashBankAccountId: z.string().uuid(), setOffAdvances: z.boolean() }).strict();
 export type WageSheetPay = z.infer<typeof wageSheetPaySchema>;

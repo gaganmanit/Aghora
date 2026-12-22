@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { ERROR_MESSAGES, fyOf } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry } from '../accounting/posting.js';
 import { todayIst } from '../approvals/workflow.js';
+import { auditLog } from '../db/schema/documents.js';
 import { attendance, wageSheets } from '../db/schema/labour.js';
+import { setSetting } from '../masters/settings.js';
 import { parties } from '../db/schema/masters.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { waitForBlocked } from '../test/locks.js';
@@ -107,8 +109,9 @@ describe('pay only what is still owed on a wage sheet (I-5)', () => {
     const payable = ok(await go(w.accountant, 'GET', `/api/wage-sheets/${sheet.id}/payable`));
     expect(payable.lines).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ partyId: a, wagePaise: 50_000, paidPaise: 20_000, payPaise: 30_000 }),
-        expect.objectContaining({ partyId: b, wagePaise: 50_000, paidPaise: 50_000, payPaise: 0 }),
+        expect.objectContaining({ partyId: a, wagePaise: 50_000, paidPaise: 20_000, waitingPaise: 0, payPaise: 30_000 }),
+        // Shown apart in the Pay dialog: paid already (posted) and waiting for approval.
+        expect.objectContaining({ partyId: b, wagePaise: 50_000, paidPaise: 0, waitingPaise: 50_000, payPaise: 0 }),
       ]),
     );
     const v = ok(await pay(sheet.id), 201);
@@ -127,7 +130,7 @@ describe('pay only what is still owed on a wage sheet (I-5)', () => {
     expect(await ledger(a, '2120')).toBe(0);
   });
 
-  it('a sheet approved before Pass 7 needs the owner to confirm, after seeing the earlier payments', async () => {
+  it('a sheet approved before Pass 7 is paid only after the owner confirms the earlier payments were checked', async () => {
     const a = await labourer('Fictional Naresh');
     const b = await labourer('Fictional Paresh');
     const sheet = await postedSheet([a, b]);
@@ -135,13 +138,62 @@ describe('pay only what is still owed on a wage sheet (I-5)', () => {
     await w.db.update(wageSheets).set({ legacyPayment: true }).where(eq(wageSheets.id, sheet.id));
     const earlier = await handVoucher(a, 50_000);
     const payable = ok(await go(w.accountant, 'GET', `/api/wage-sheets/${sheet.id}/payable`));
-    expect(payable).toMatchObject({ legacy: true, payPaise: 50_000, paidEarlier: false });
+    expect(payable).toMatchObject({ legacy: true, payPaise: 50_000, paidEarlier: false, confirmedAt: null, confirmedBy: null });
     expect(payable.earlierPayments).toEqual([expect.objectContaining({ voucherId: earlier, partyId: a, amountPaise: 50_000, status: 'posted' })]);
     expect(ok(await pay(sheet.id), 409)).toEqual({ code: 'WAGES_OWNER_CONFIRM', message: ERROR_MESSAGES.WAGES_OWNER_CONFIRM });
-    // An accountant cannot confirm it; the owner can.
-    expect(ok(await pay(sheet.id, { confirmEarlierPayments: true }), 409).code).toBe('WAGES_OWNER_CONFIRM');
-    const v = ok(await pay(sheet.id, { confirmEarlierPayments: true }, w.owner), 201);
-    expect(linesFor(v, '2120')).toEqual([{ partyId: b, debit: 50_000, credit: 0 }]);
+    expect(ok(await pay(sheet.id, {}, w.owner), 409).code).toBe('WAGES_OWNER_CONFIRM');
+  });
+
+  it('with owner self-approval off, the owner confirms, the accountant pays and the owner approves as checker (re-review N-2)', async () => {
+    await setSetting(w.db, 'approval.owner_self_approve', false);
+    try {
+      const a = await labourer('Fictional Umesh');
+      const b = await labourer('Fictional Ganesh');
+      const sheet = await postedSheet([a, b]);
+      await w.db.update(wageSheets).set({ legacyPayment: true }).where(eq(wageSheets.id, sheet.id));
+      const earlier = await handVoucher(a, 50_000);
+      const confirm = (user: Signed) => go(user, 'POST', `/api/wage-sheets/${sheet.id}/confirm-earlier-payments`, {});
+      for (const user of [w.accountant, w.manager]) expect(ok(await confirm(user), 403).code).toBe('FORBIDDEN');
+
+      const confirmed = ok(await confirm(w.owner));
+      expect(confirmed).toMatchObject({ earlierPaymentsConfirmedBy: w.owner.id, earlierPaymentsConfirmedByName: expect.any(String) });
+      expect(confirmed.earlierPaymentsConfirmedAt).toEqual(expect.any(String));
+      const [row] = await w.db.select().from(auditLog).where(and(eq(auditLog.entity, 'wage_sheets'), eq(auditLog.entityId, sheet.id), eq(auditLog.action, 'confirm_earlier_payments')));
+      expect(row).toMatchObject({ actorId: w.owner.id });
+      expect((row!.after as { earlierPayments: unknown[] }).earlierPayments).toEqual([expect.objectContaining({ voucherId: earlier, partyId: a, amountPaise: 50_000 })]);
+      // A second press changes nothing and writes no second audit row.
+      expect(ok(await confirm(w.owner)).earlierPaymentsConfirmedAt).toBe(confirmed.earlierPaymentsConfirmedAt);
+      expect(ok(await go(w.accountant, 'GET', `/api/wage-sheets/${sheet.id}/payable`))).toMatchObject({ confirmedBy: w.owner.id, confirmedAt: confirmed.earlierPaymentsConfirmedAt });
+
+      // The accountant is the maker; the owner approves as checker.
+      const v = ok(await pay(sheet.id), 201);
+      expect(v.createdBy).toBe(w.accountant.id);
+      expect(linesFor(v, '2120')).toEqual([{ partyId: b, debit: 50_000, credit: 0 }]);
+      expect((await postVoucher(v.id)).status).toBe('posted');
+      expect(await ledger(b, '2120')).toBe(0);
+    } finally {
+      await setSetting(w.db, 'approval.owner_self_approve', true);
+    }
+  });
+
+  it('with owner self-approval on, the owner may confirm, pay and approve the voucher alone', async () => {
+    await setSetting(w.db, 'approval.owner_self_approve', true);
+    const a = await labourer('Fictional Mukesh');
+    const sheet = await postedSheet([a]);
+    await w.db.update(wageSheets).set({ legacyPayment: true }).where(eq(wageSheets.id, sheet.id));
+    ok(await go(w.owner, 'POST', `/api/wage-sheets/${sheet.id}/confirm-earlier-payments`, {}));
+    const v = ok(await pay(sheet.id, {}, w.owner), 201);
+    await attachReceipt(w, v.id, w.owner);
+    ok(await go(w.owner, 'POST', `/api/vouchers/${v.id}/submit`, {}));
+    ok(await go(w.manager, 'POST', `/api/vouchers/${v.id}/verify`, {}));
+    expect(ok(await go(w.owner, 'POST', `/api/vouchers/${v.id}/approve`, {})).status).toBe('posted');
+    expect(await ledger(a, '2120')).toBe(0);
+  });
+
+  it('confirming is for a posted sheet from before Pass 7 only', async () => {
+    const a = await labourer('Fictional Lokesh');
+    const sheet = await postedSheet([a]);
+    expect(ok(await go(w.owner, 'POST', `/api/wage-sheets/${sheet.id}/confirm-earlier-payments`, {}), 409).code).toBe('NOT_LEGACY_WAGE_SHEET');
   });
 
   it('a pre-Pass 7 sheet settled by ordinary vouchers shows as paid and cannot be paid again', async () => {
@@ -150,7 +202,7 @@ describe('pay only what is still owed on a wage sheet (I-5)', () => {
     await w.db.update(wageSheets).set({ legacyPayment: true }).where(eq(wageSheets.id, sheet.id));
     await handVoucher(a, 50_000);
     expect(ok(await go(w.accountant, 'GET', `/api/wage-sheets/${sheet.id}`)).paidEarlier).toBe(true);
-    expect(ok(await pay(sheet.id, { confirmEarlierPayments: true }, w.owner), 409).code).toBe('WAGES_ALREADY_PAID');
+    expect(ok(await pay(sheet.id, {}, w.owner), 409).code).toBe('WAGES_ALREADY_PAID');
   });
 });
 

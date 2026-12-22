@@ -69,16 +69,26 @@ export type WageSheetDetail = WageSheetSummary &
     paymentVoucher?: { id: string; docNo: string | null; status: DocStatus } | null;
     /** Posted with nothing left to pay and no voucher of its own: earlier vouchers paid it. */
     paidEarlier?: boolean;
+    /** From before Pass 7 (migration 0055): paid by ordinary vouchers then, so the owner confirms first. */
+    legacyPayment?: boolean;
+    /** The owner's "earlier payments checked" on such a sheet (re-review N-2). */
+    earlierPaymentsConfirmedBy?: string | null;
+    earlierPaymentsConfirmedAt?: string | null;
+    earlierPaymentsConfirmedByName?: string | null;
   };
 
 /** GET /api/wage-sheets/:id/payable: what Pay would pay (Pass 7 review I-5). */
 export interface WageSheetPayable {
   /** From before Pass 7: the owner confirms after checking `earlierPayments`. */
   legacy: boolean;
+  /** Who confirmed the earlier payments were checked, and when (null until then). */
+  confirmedBy: string | null;
+  confirmedAt: string | null;
   payPaise: number;
   setOffPaise: number;
   paidEarlier: boolean;
-  lines: Array<{ partyId: string; partyName: string; wagePaise: number; paidPaise: number; payPaise: number; advancePaise: number }>;
+  /** Of the wage not paid now: `paidPaise` paid by posted vouchers, `waitingPaise` by vouchers still waiting for approval. */
+  lines: Array<{ partyId: string; partyName: string; wagePaise: number; paidPaise: number; waitingPaise: number; payPaise: number; advancePaise: number }>;
   earlierPayments: Array<{ voucherId: string; docNo: string | null; date: string; status: DocStatus; partyId: string; partyName: string; amountPaise: number }>;
 }
 

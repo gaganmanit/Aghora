@@ -13,6 +13,7 @@ const server = setupServer(),
   voucherId = newId();
 let me = accountant,
   paid: unknown,
+  confirmed: boolean,
   sheet: WageSheetDetail,
   payable: WageSheetPayable;
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   setTokens({ accessToken: 't', refreshToken: 'r' });
   me = accountant;
   paid = undefined;
+  confirmed = false;
   sheet = {
     id: newId(),
     projectId: PROJECT.id,
@@ -49,10 +51,12 @@ beforeEach(() => {
   };
   payable = {
     legacy: false,
+    confirmedBy: null,
+    confirmedAt: null,
     payPaise: 1_050_000,
     setOffPaise: 100_000,
     paidEarlier: false,
-    lines: sheet.lines.map((l) => ({ partyId: l.partyId, partyName: l.partyName, wagePaise: l.amountPaise, paidPaise: 0, payPaise: l.amountPaise, advancePaise: l.partyName === 'Bablu' ? 100_000 : 0 })),
+    lines: sheet.lines.map((l) => ({ partyId: l.partyId, partyName: l.partyName, wagePaise: l.amountPaise, paidPaise: 0, waitingPaise: 0, payPaise: l.amountPaise, advancePaise: l.partyName === 'Bablu' ? 100_000 : 0 })),
     earlierPayments: [],
   };
   server.use(
@@ -67,6 +71,10 @@ beforeEach(() => {
     http.post('/api/wage-sheets/:id/pay', async ({ request }) => {
       paid = await request.json();
       return HttpResponse.json({ id: voucherId, type: 'payment', status: 'draft', docNo: null }, { status: 201 });
+    }),
+    http.post('/api/wage-sheets/:id/confirm-earlier-payments', () => {
+      confirmed = true;
+      return HttpResponse.json({ ...sheet, earlierPaymentsConfirmedBy: me.id, earlierPaymentsConfirmedAt: '2026-12-22T05:00:00.000Z', earlierPaymentsConfirmedByName: 'Owner O' });
     }),
     http.get('/api/vouchers/:id', () => HttpResponse.json({ code: 'STOP', message: 'Voucher page not needed in this test.' }, { status: 404 })),
   );
@@ -106,46 +114,69 @@ it('a manager cannot make payment vouchers', async () => {
   expect(screen.queryByRole('button', { name: 'Pay this wage sheet' })).toBeNull();
 });
 
-it('pays only what is still owed, and shows what earlier vouchers paid', async () => {
+it('pays only what is still owed, and shows paid already and waiting for approval apart', async () => {
   payable = {
     ...payable,
-    payPaise: 770_000,
-    lines: payable.lines.map((l) => (l.partyName === 'Chhotu' ? { ...l, paidPaise: 280_000, payPaise: 0 } : l)),
+    payPaise: 420_000,
+    lines: payable.lines.map((l) =>
+      l.partyName === 'Chhotu' ? { ...l, paidPaise: 280_000, payPaise: 0 } : l.partyName === 'Bablu' ? { ...l, waitingPaise: 350_000, payPaise: 0 } : l,
+    ),
   };
   renderApp(`/labour/wage-sheets/${sheet.id}`);
   await userEvent.click(await screen.findByRole('button', { name: 'Pay this wage sheet' }));
   const d = within(await screen.findByRole('dialog', { name: 'Pay this wage sheet' }));
-  expect(await d.findByText('₹7,700.00 still owed to 2 labourers, in one payment voucher.')).toBeTruthy();
+  expect(await d.findByText('₹4,200.00 still owed to 1 labourer, in one payment voucher.')).toBeTruthy();
+  expect(d.getByRole('columnheader', { name: 'Paid already' })).toBeTruthy();
+  expect(d.getByRole('columnheader', { name: 'Waiting for approval' })).toBeTruthy();
+  // Wage ₹2,800, all of it paid already by posted vouchers.
   const chhotu = within(d.getByRole('row', { name: /Chhotu/ }));
-  // Wage ₹2,800, all of it paid already.
   expect(chhotu.getAllByText('₹2,800.00')).toHaveLength(2);
   expect(chhotu.getByText('Paid')).toBeTruthy();
+  // Wage ₹3,500, all of it on a voucher still waiting for approval: not "paid already".
+  const bablu = within(d.getByRole('row', { name: /Bablu/ }));
+  expect(bablu.getAllByText('₹3,500.00')).toHaveLength(2);
+  expect(bablu.getByText('Waiting')).toBeTruthy();
 });
 
-it('a sheet from before Pass 7 needs the owner to confirm after checking earlier payments', async () => {
+it('a sheet from before Pass 7 waits for the owner to confirm the earlier payments', async () => {
   const earlier = newId();
   payable = { ...payable, legacy: true, earlierPayments: [{ voucherId: earlier, docNo: 'PV/26-27/00012', date: '2026-12-21', status: 'posted', partyId: sheet.lines[0]!.partyId, partyName: 'Ajay', amountPaise: 420_000 }] };
+  sheet = { ...sheet, legacyPayment: true };
   renderApp(`/labour/wage-sheets/${sheet.id}`);
+  // Only the owner gets the confirm action.
   await userEvent.click(await screen.findByRole('button', { name: 'Pay this wage sheet' }));
+  expect(screen.queryByRole('button', { name: 'Confirm earlier payments checked' })).toBeNull();
   const d = within(await screen.findByRole('dialog', { name: 'Pay this wage sheet' }));
   expect(await d.findByText(/PV\/26-27\/00012/)).toBeTruthy();
   await userEvent.selectOptions(await d.findByLabelText('Pay from'), ACCOUNTS.bank.id);
-  // The accountant cannot confirm: only the owner.
-  expect(d.getByText('Only the owner can confirm and pay this sheet.')).toBeTruthy();
+  expect(d.getByText('The owner confirms these were checked before this sheet can be paid.')).toBeTruthy();
   expect((d.getByRole('button', { name: 'Make payment voucher' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it('the owner confirms a sheet from before Pass 7', async () => {
+it('the owner confirms the earlier payments of a sheet from before Pass 7, after seeing them', async () => {
   me = user('owner');
-  payable = { ...payable, legacy: true };
+  const earlier = newId();
+  payable = { ...payable, legacy: true, earlierPayments: [{ voucherId: earlier, docNo: 'PV/26-27/00012', date: '2026-12-21', status: 'posted', partyId: sheet.lines[0]!.partyId, partyName: 'Ajay', amountPaise: 420_000 }] };
+  sheet = { ...sheet, legacyPayment: true };
   renderApp(`/labour/wage-sheets/${sheet.id}`);
+  await userEvent.click(await screen.findByRole('button', { name: 'Confirm earlier payments checked' }));
+  const d = within(await screen.findByRole('dialog', { name: 'Confirm earlier payments checked' }));
+  expect(await d.findByText(/PV\/26-27\/00012/)).toBeTruthy();
+  await userEvent.click(d.getByRole('button', { name: 'I have checked them' }));
+  await waitFor(() => expect(confirmed).toBe(true));
+});
+
+it('once the owner has confirmed, the accountant pays a sheet from before Pass 7', async () => {
+  payable = { ...payable, legacy: true, confirmedBy: newId(), confirmedAt: '2026-12-22T05:00:00.000Z' };
+  sheet = { ...sheet, legacyPayment: true, earlierPaymentsConfirmedAt: '2026-12-22T05:00:00.000Z', earlierPaymentsConfirmedByName: 'Owner O' };
+  renderApp(`/labour/wage-sheets/${sheet.id}`);
+  expect(await screen.findByText('Owner O, 22 Dec 2026')).toBeTruthy();
   await userEvent.click(await screen.findByRole('button', { name: 'Pay this wage sheet' }));
   const d = within(await screen.findByRole('dialog', { name: 'Pay this wage sheet' }));
+  expect(await d.findByText(/Confirmed by Owner O on 22 Dec 2026/)).toBeTruthy();
   await userEvent.selectOptions(await d.findByLabelText('Pay from'), ACCOUNTS.bank.id);
-  expect((d.getByRole('button', { name: 'Make payment voucher' }) as HTMLButtonElement).disabled).toBe(true);
-  await userEvent.click(d.getByRole('checkbox', { name: /I have checked the earlier payments/ }));
   await userEvent.click(d.getByRole('button', { name: 'Make payment voucher' }));
-  await waitFor(() => expect(paid).toEqual({ cashBankAccountId: ACCOUNTS.bank.id, setOffAdvances: true, confirmEarlierPayments: true }));
+  await waitFor(() => expect(paid).toEqual({ cashBankAccountId: ACCOUNTS.bank.id, setOffAdvances: true }));
 });
 
 it('a sheet paid by earlier vouchers shows as paid and offers no pay', async () => {

@@ -17,7 +17,7 @@ import { assertProjectAccess, requirePermission, requireRole } from '../auth/gua
 import { users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
-import { createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable } from './wages.js';
+import { confirmEarlierPayments, createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable } from './wages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const dayParams = z.object({ id: z.string().uuid(), date: dateSchema });
@@ -99,6 +99,16 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
     const { actor, audit } = actorAndAudit(req);
     const { voucher, created } = await app.db.transaction((tx) => payWageSheet(tx, id, body, actor, audit));
     return reply.status(created ? 201 : 200).send(await withPeople(app.db, voucher));
+  });
+
+  /**
+   * The owner's one-time "earlier payments checked" on a sheet from before Pass 7 (re-review N-2):
+   * after it the accountant can press Pay and the owner approves the voucher as checker.
+   */
+  app.post('/api/wage-sheets/:id/confirm-earlier-payments', { preHandler: [app.authenticate, requireRole('owner')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => withPeople(tx, await confirmEarlierPayments(tx, id, actor, audit)));
   });
 
   /** What Pay would pay: per labourer, what is still owed and the advance it sets off (Pass 7 review I-5). */

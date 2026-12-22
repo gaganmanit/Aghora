@@ -214,7 +214,8 @@ export const ERROR_MESSAGES = {
   WAGES_PAID_ELSEWHERE: (name: string) =>
     `This voucher pays ${name} more than is still owed, because another voucher paid part of the wage. Discard it and press Pay on the wage sheet again.`,
   WAGES_OWNER_CONFIRM:
-    'This wage sheet is from before wages were paid from the sheet, so ordinary vouchers may already have paid it. The owner checks the earlier payments shown, then confirms.',
+    'This wage sheet is from before wages were paid from the sheet, so ordinary vouchers may already have paid it. The owner checks the earlier payments shown and confirms them first.',
+  NOT_LEGACY_WAGE_SHEET: 'Only a posted wage sheet from before wages were paid from the sheet needs its earlier payments confirmed.',
   ADVANCE_ALREADY_SET_OFF: (name: string) =>
     `${name}'s advance was already set off or repaid by another voucher. Discard this voucher and press Pay on the wage sheet again.`,
   CONTRACTOR_NOT_ON_SITE: (name: string) => `${name} has no open work order on this site. Choose a contractor working here, or leave it as direct work.`,

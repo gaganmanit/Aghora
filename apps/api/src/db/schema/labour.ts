@@ -53,6 +53,13 @@ export const wageSheets = pgTable(
      * not linked to the sheet: "Pay" needs the owner to confirm after seeing earlier payments.
      */
     legacyPayment: boolean('legacy_payment').notNull().default(false),
+    /**
+     * For a `legacyPayment` sheet: the owner who confirmed the earlier payments to its labourers
+     * were checked, and when (re-review N-2, migration 0057). After that anyone who makes payment
+     * vouchers can press Pay, and the voucher is approved as usual.
+     */
+    earlierPaymentsConfirmedBy: uuid('earlier_payments_confirmed_by').references(() => users.id),
+    earlierPaymentsConfirmedAt: timestamp('earlier_payments_confirmed_at', { withTimezone: true }),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
