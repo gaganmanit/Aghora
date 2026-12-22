@@ -1,4 +1,4 @@
-import { can, RECOVERY } from '@aghora/shared';
+import { can, RECOVERY, type ReceiptTdsSection } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { bookingKey, SALES_ROOT, type BookingDetail } from './types';
 
 export type MoneyOperation = 'receipt' | 'adjust';
 export type BookingMoneyIntent = { date: string; amountPaise: number } & (
-  { kind: 'token' | 'payment'; cashBankAccountId: string; narration: string | null } | { kind: 'advance_adjustment' }
+  { kind: 'token' | 'payment'; cashBankAccountId: string; narration: string | null; tdsPaise?: number; tdsSection?: ReceiptTdsSection } | { kind: 'advance_adjustment' }
 );
 type Saved = { voucherId: string | null; kind?: string; status?: string };
 const memory = new Map<string, string>();

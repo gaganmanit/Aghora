@@ -27,6 +27,7 @@ import {
   registerSaleSchema,
   SALE_PATHS,
   splitByStages,
+  TDS_RECEIVABLE_ACCOUNT,
   TIER_LABEL,
   unitBookingCreateSchema,
   type BookingClient,
@@ -252,7 +253,7 @@ export async function getBooking(db: DbOrTx, id: string) {
     .where(eq(bookingStages.bookingId, id))
     .orderBy(asc(bookingStages.lineNo));
   const receipts = await db
-    .select({ id: bookingReceipts.id, kind: bookingReceipts.kind, amountPaise: bookingReceipts.amountPaise, voucherId: vouchers.id, voucherNo: vouchers.docNo, voucherStatus: vouchers.status, voucherType: vouchers.type, date: vouchers.date, narration: vouchers.narration, createdAt: bookingReceipts.createdAt })
+    .select({ id: bookingReceipts.id, kind: bookingReceipts.kind, amountPaise: bookingReceipts.amountPaise, tdsPaise: bookingReceipts.tdsPaise, tdsSection: bookingReceipts.tdsSection, voucherId: vouchers.id, voucherNo: vouchers.docNo, voucherStatus: vouchers.status, voucherType: vouchers.type, date: vouchers.date, narration: vouchers.narration, createdAt: bookingReceipts.createdAt })
     .from(bookingReceipts)
     .innerJoin(vouchers, eq(vouchers.id, bookingReceipts.voucherId))
     .where(eq(bookingReceipts.bookingId, id))
@@ -570,6 +571,11 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       if (previous) return previous;
       if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
       await assertCashBank(tx, body.cashBankAccountId);
+      // TDS the client deducted: bank gets the net, 1180 the TDS, the client is credited in full (Pass 7, 2.6).
+      const tdsPaise = body.tdsPaise ?? 0;
+      if (tdsPaise >= body.amountPaise) throw new DomainError('TDS_TOO_HIGH', 422, ERROR_MESSAGES.TDS_TOO_HIGH);
+      if (tdsPaise > 0 && !body.tdsSection) throw new DomainError('TDS_SECTION_REQUIRED', 422, ERROR_MESSAGES.TDS_SECTION_REQUIRED);
+      const tdsSection = tdsPaise > 0 ? body.tdsSection! : null;
       const [client] = await tx.select({ name: parties.name }).from(parties).where(eq(parties.id, b.clientPartyId));
       const credit = await systemAccount(tx, body.kind === 'token' ? CLIENT_ADVANCES_ACCOUNT : CLIENT_DEBTORS_ACCOUNT);
       const v = await createVoucher(
@@ -580,14 +586,15 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
           narration: body.narration ?? `${body.kind === 'token' ? 'Token / booking amount' : 'Stage payment'} from ${client!.name} for ${b.bookingNo}`,
           projectId: b.projectId,
           lines: [
-            { accountId: body.cashBankAccountId, debitPaise: body.amountPaise },
+            { accountId: body.cashBankAccountId, debitPaise: body.amountPaise - tdsPaise },
+            ...(tdsPaise > 0 ? [{ accountId: (await systemAccount(tx, TDS_RECEIVABLE_ACCOUNT)).id, partyId: b.clientPartyId, projectId: b.projectId, debitPaise: tdsPaise }] : []),
             { accountId: credit.id, partyId: b.clientPartyId, projectId: b.projectId, creditPaise: body.amountPaise },
           ],
         },
         actor,
         audit,
       );
-      await tx.insert(bookingReceipts).values({ ...fields, bookingId: id, voucherId: v.id, kind: body.kind, amountPaise: body.amountPaise, createdBy: actor.id });
+      await tx.insert(bookingReceipts).values({ ...fields, bookingId: id, voucherId: v.id, kind: body.kind, amountPaise: body.amountPaise, tdsPaise, tdsSection, createdBy: actor.id });
       return { voucherId: v.id };
     });
     return reply.status('replayed' in out ? 200 : 201).send(out);

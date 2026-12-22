@@ -322,6 +322,8 @@ export interface BookingReceipt {
   id: string;
   kind: BookingReceiptKind;
   amountPaise: number;
+  tdsPaise?: number;
+  tdsSection?: '194-IA' | '194C' | null;
   voucherId: string;
   voucherNo: string | null;
   voucherStatus: DocStatus;

@@ -155,3 +155,15 @@ it('removes cached buyer and booking amounts when a preflight discovers loss of 
   expect(sent).toHaveLength(0);
   expect(checks).toHaveLength(0);
 });
+
+// Pass 7, 2.6: TDS the client deducted is sent with the gross amount and its section.
+it('sends the TDS the client deducted with its section',async()=>{
+ lookup={voucherId,kind:'payment',status:'draft'};mount();const d=await receipt();
+ await userEvent.type(d.getByLabelText('TDS deducted by the client'),'2.50');
+ expect(d.getByRole('button',{name:'Create receipt'})).toHaveProperty('disabled',true);
+ await userEvent.selectOptions(d.getByLabelText('TDS section'),'194-IA');
+ expect(d.getByText('Bank gets ₹247.50; ₹2.50 goes to TDS receivable. The client is credited ₹250.00.')).toBeTruthy();
+ await userEvent.click(d.getByRole('button',{name:'Create receipt'}));
+ await d.findByRole('link',{name:'Open voucher'});
+ expect(sent[0]).toMatchObject({amountPaise:25000,tdsPaise:250,tdsSection:'194-IA'});
+});

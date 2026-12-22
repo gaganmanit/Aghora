@@ -421,13 +421,20 @@ export const bookingReceipts = pgTable(
     kind: text('kind', { enum: ['token', 'payment', 'advance_adjustment'] }).notNull(),
     requestId: uuid('request_id'),
     requestFingerprint: text('request_fingerprint'),
+    /** The gross credited to the client. */
     amountPaise: money('amount_paise'),
+    /** TDS the client deducted (Pass 7, 2.6): bank gets amount − tds, 1180 gets tds. */
+    tdsPaise: money('tds_paise').default(0),
+    tdsSection: text('tds_section', { enum: ['194-IA', '194C'] }),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check('booking_receipts_tds_check', sql`${t.tdsPaise} >= 0 and ${t.tdsPaise} < ${t.amountPaise}`),
+    check('booking_receipts_tds_section_check', sql`${t.tdsSection} in ('194-IA', '194C')`),
+    check('booking_receipts_tds_pair_check', sql`(${t.tdsPaise} = 0) = (${t.tdsSection} is null)`),
     check('booking_receipts_kind_check', sql`${t.kind} in ('token', 'payment', 'advance_adjustment')`),
     index('booking_receipts_booking_idx').on(t.bookingId),
     check('booking_receipts_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),

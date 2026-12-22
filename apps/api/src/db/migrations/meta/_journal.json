@@ -309,6 +309,13 @@
       "when": 1797300300000,
       "tag": "0044_quote_cost_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797300400000,
+      "tag": "0045_receipt_tds",
+      "breakpoints": true
     }
   ]
 }

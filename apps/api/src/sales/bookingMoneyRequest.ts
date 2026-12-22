@@ -8,6 +8,8 @@ import { conflict } from '../errors.js';
 type MoneyRequest = {
   date: string;
   amountPaise: number;
+  tdsPaise?: number;
+  tdsSection?: string;
   requestId?: string;
   expectedOperatorId?: string;
 } & ({ kind: 'token' | 'payment'; cashBankAccountId: string; narration?: string | null } | { kind: 'advance_adjustment' });
@@ -35,6 +37,8 @@ export async function moneyRequest(tx: Tx, bookingId: string, actor: string, bod
     bookingId: bookingId.toLowerCase(), actor, kind: body.kind, date: body.date, amountPaise: body.amountPaise,
     cashBankAccountId: body.kind === 'advance_adjustment' ? null : body.cashBankAccountId.toLowerCase(),
     narration: body.kind === 'advance_adjustment' ? null : body.narration ?? null,
+    // Requests without TDS keep the fingerprint they had before Pass 7.
+    ...(body.tdsPaise ? { tdsPaise: body.tdsPaise, tdsSection: body.tdsSection ?? null } : {}),
   })).digest('hex');
   const row = await readMoneyRequest(tx, bookingId, actor, body.requestId);
   if (row && row.requestFingerprint !== requestFingerprint) {

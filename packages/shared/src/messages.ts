@@ -168,4 +168,6 @@ export const ERROR_MESSAGES = {
     `Commission of ${amount} was already paid to ${partner}. If this sale does not go ahead, recover it from the partner.`,
   ANOTHER_SIGNED_COPY: 'Another signed copy is still on record; the booking stays executed.',
   STAGE_NOT_DONE_ON_SITE: 'The site has not recorded this stage as done. Say why you are raising it now.',
+  TDS_TOO_HIGH: 'The TDS must be less than the amount received.',
+  TDS_SECTION_REQUIRED: 'Choose the section the client deducted TDS under: 194-IA or 194C.',
 } as const;

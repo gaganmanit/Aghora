@@ -309,6 +309,10 @@ export const COMMISSION_STATUSES = ["accrued", "eligible", "approved", "paid", "
 export type CommissionStatus = (typeof COMMISSION_STATUSES)[number];
 
 /** Chart codes the sales and JV postings use. */
+/** TDS a client deducts on a booking receipt (Pass 7, 2.6). 194-IA: buying property; 194C: works contract. */
+export const RECEIPT_TDS_SECTIONS = ["194-IA", "194C"] as const;
+export type ReceiptTdsSection = (typeof RECEIPT_TDS_SECTIONS)[number];
+export const TDS_RECEIVABLE_ACCOUNT = "1180";
 export const CLIENT_DEBTORS_ACCOUNT = "1130";
 export const CLIENT_ADVANCES_ACCOUNT = "2160";
 export const TDS_PAYABLE_ACCOUNT = "2140";

@@ -28,7 +28,7 @@ it('keeps every original receipt and voucher field through two migration runs an
     const original = await voucher(actor);
     await db.execute(sql`insert into booking_receipts(booking_id,voucher_id,kind,amount_paise,created_by)
       values(${booking},${original},'token',200000,${actor})`);
-    const snapshot = async () => (await db.execute(sql`select to_jsonb(v) as voucher, to_jsonb(r)-'request_id'-'request_fingerprint' as receipt
+    const snapshot = async () => (await db.execute(sql`select to_jsonb(v) as voucher, to_jsonb(r)-'request_id'-'request_fingerprint'-'tds_paise'-'tds_section' as receipt
       from booking_receipts r join vouchers v on r.voucher_id=v.id where v.id=${original}`)).rows;
     const before = await snapshot();
     expect(before).toHaveLength(1);
@@ -37,6 +37,9 @@ it('keeps every original receipt and voucher field through two migration runs an
       expect(await snapshot()).toEqual(before);
       expect((await db.execute(sql`select request_id,request_fingerprint from booking_receipts where voucher_id=${original}`)).rows)
         .toEqual([{ request_id: null, request_fingerprint: null }]);
+      // Pass 7, 2.6 adds TDS: an existing receipt has none.
+      expect((await db.execute(sql`select tds_paise::int as tds, tds_section from booking_receipts where voucher_id=${original}`)).rows)
+        .toEqual([{ tds: 0, tds_section: null }]);
     }
     const key = randomUUID(), digest = 'a'.repeat(64);
     const insert = async (requestId: string | null, fingerprint: string | null, creator = actor) =>

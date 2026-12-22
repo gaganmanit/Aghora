@@ -9,6 +9,7 @@ import {
   LEAD_STAGES,
   MANUAL_ACTIVITY_KINDS,
   QUOTE_TIERS,
+  RECEIPT_TDS_SECTIONS,
   SALE_PATHS,
   TRANCHE_KINDS,
 } from "../sales";
@@ -329,6 +330,9 @@ export const bookingReceiptSchema = z
     cashBankAccountId: uuid,
     amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
     narration: text(300).nullish(),
+    /** TDS the client deducted, within the gross amount (Pass 7, 2.6). */
+    tdsPaise: paise.optional(),
+    tdsSection: z.enum(RECEIPT_TDS_SECTIONS).optional(),
   })
   .strict()
   .refine(hasMoneyOperator, operatorRequired);
