@@ -408,6 +408,20 @@ describe('GST summary', () => {
       carryForward: { cgst: 0, sgst: 0, igst: 0 },
     });
   });
+
+  it('utilise: debit-note tax above the month\'s input at a head is payable, not a negative carry forward (re-review N-3)', () => {
+    expect(utilise({ cgst: 1000, sgst: 0, igst: 0 }, { cgst: -360, sgst: 0, igst: 0 })).toEqual({
+      utilisation: [],
+      netPayable: { cgst: 1360, sgst: 0, igst: 0 },
+      carryForward: { cgst: 0, sgst: 0, igst: 0 },
+    });
+    // The reversed SGST is payable like any SGST liability, so IGST credit still covers it (Rule 88A).
+    expect(utilise({ cgst: 0, sgst: 0, igst: 0 }, { cgst: 0, sgst: -200, igst: 500 })).toEqual({
+      utilisation: [{ from: 'igst', to: 'sgst', paise: 200 }],
+      netPayable: { cgst: 0, sgst: 0, igst: 0 },
+      carryForward: { cgst: 0, sgst: 0, igst: 300 },
+    });
+  });
 });
 
 describe('CSV export', () => {

@@ -90,10 +90,22 @@ function side(lines: LineRow[]): GstSide {
  * (3) remaining IGST credit against the CGST then SGST shortfall; (4) remaining CGST and
  * SGST credit against the remaining IGST liability. CGST and SGST never cross. Returns
  * what is still payable and the unused credit.
+ *
+ * A head's credit is negative when the month's debit notes give back more input tax than the
+ * month's bills took (goods returned in a later month than the bill). That shortfall is a
+ * reversal of credit already used: it is added to the head's liability and the credit is taken
+ * as 0, so it is paid (or covered by other credit in the order above) and never carried
+ * forward as a negative amount (re-review N-3).
  */
 export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
   const payable = { ...liability };
   const left = { ...credit };
+  for (const h of GST_HEADS) {
+    if (left[h] < 0) {
+      payable[h] += -left[h];
+      left[h] = 0;
+    }
+  }
   const steps: GstUtilisation[] = [];
   const apply = (from: GstHead, to: GstHead) => {
     const used = Math.min(left[from], payable[to]);
