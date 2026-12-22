@@ -1,7 +1,7 @@
 import { can, HINDRANCE_LABEL, type DocStatus } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Camera, CircleAlert, ClipboardCheck, Clock3, NotebookPen, Plus, Scale, TriangleAlert, Users } from 'lucide-react';
+import { Camera, CircleAlert, ClipboardCheck, Clock3, MessageCircle, NotebookPen, Plus, Scale, TriangleAlert, Users } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -98,11 +98,21 @@ export function DprListPage() {
     { header: 'Status', cell: (d) => <DprStatusBadge status={d.status} /> },
   ];
 
-  const newButton = canWrite && (
-    <Link to="/dpr/new" className={buttonClass()}>
-      <Plus className="size-4" aria-hidden="true" />
-      New report
-    </Link>
+  const newButton = (
+    <>
+      {me && me.role !== 'supervisor' && (
+        <Link to="/progress-update" className={buttonClass({ variant: 'secondary' })}>
+          <MessageCircle className="size-4" aria-hidden="true" />
+          Client update
+        </Link>
+      )}
+      {canWrite && (
+        <Link to="/dpr/new" className={buttonClass()}>
+          <Plus className="size-4" aria-hidden="true" />
+          New report
+        </Link>
+      )}
+    </>
   );
 
   return (

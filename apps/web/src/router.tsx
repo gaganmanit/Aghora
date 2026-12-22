@@ -106,6 +106,7 @@ import { RateCardPage } from './routes/sales/RateCardPage';
 import { ReceivablesPage } from './routes/sales/ReceivablesPage';
 import { UnitsPage } from './routes/sales/UnitsPage';
 import { WoVariationPage } from './routes/contracts/WoVariation';
+import { ProgressUpdatePage } from './routes/site/ProgressUpdatePage';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -727,6 +728,7 @@ const newDebitNoteRoute = createRoute({
 });
 const debitNoteDetailRoute = detailRoute('/debit-notes/$id', '/bills', DebitNoteDetailPage);
 const woVariationRoute = detailRoute('/wo-variations/$id', '/work-orders', WoVariationPage);
+const progressUpdateRoute = createRoute({ getParentRoute: () => appRoute, path: '/progress-update', beforeLoad: guardSection('/dpr'), component: ProgressUpdatePage });
 
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
@@ -820,6 +822,7 @@ const routeTree = rootRoute.addChildren([
     debitNoteDetailRoute,
     hiredRoute,
     woVariationRoute,
+    progressUpdateRoute,
     notFoundRoute,
   ]),
 ]);
