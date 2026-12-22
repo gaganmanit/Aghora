@@ -8,7 +8,7 @@ import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, buttonClass, DataTable, formatDate, formatRupees, Money, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, TabLinks, Tabs, type Column } from '../../components/ui';
-import { HIRES_KEY, HireForm, OffHireDialog, type HireRow } from './HireForm';
+import { CorrectHireDialog, HIRES_KEY, HireForm, OffHireDialog, type HireRow } from './HireForm';
 import { useSites } from './parts';
 import { ASSETS_PATH, listKey, type AssetRow } from './types';
 
@@ -174,15 +174,25 @@ export function HiredPage() {
   const [open, setOpen] = useState<'on' | 'all'>('on');
   const [adding, setAdding] = useState(false);
   const [closing, setClosing] = useState<HireRow | null>(null);
+  const [correcting, setCorrecting] = useState<HireRow | null>(null);
+  const corrector = me?.role === 'owner' || me?.role === 'manager';
   const list = useQuery({ queryKey: HIRES_KEY, queryFn: () => api<HireRow[]>('/api/equipment-hires'), refetchOnWindowFocus: 'always' });
   const sites = useSites().data ?? [];
   const rows = (list.data ?? []).filter((h) => (!projectId || h.projectId === projectId) && (open === 'all' || !h.offHire));
-  const offButton = (h: HireRow) =>
-    !h.offHire && (
-      <Button size="sm" variant="secondary" aria-label={`Off hire: ${h.description}`} onClick={() => setClosing(h)}>
-        Off hire
-      </Button>
-    );
+  const offButton = (h: HireRow) => (
+    <div className="flex flex-wrap justify-end gap-1.5">
+      {!h.offHire && (
+        <Button size="sm" variant="secondary" aria-label={`Off hire: ${h.description}`} onClick={() => setClosing(h)}>
+          Off hire
+        </Button>
+      )}
+      {corrector && (
+        <Button size="sm" variant="ghost" aria-label={`Correct: ${h.description}`} onClick={() => setCorrecting(h)}>
+          {h.rateMissing ? 'Enter rate' : 'Correct'}
+        </Button>
+      )}
+    </div>
+  );
   const columns: Column<HireRow>[] = [
     {
       header: 'Equipment',
@@ -205,8 +215,8 @@ export function HiredPage() {
     { header: 'Days', numeric: true, cell: (h) => days(h.daysOnHire) },
     ...(office
       ? [
-          { header: 'Rate', numeric: true, cell: (h: HireRow) => (h.ratePaise ? `${formatRupees(h.ratePaise)}/${h.ratePer}` : '') },
-          { header: 'Expected charge', numeric: true, cell: (h: HireRow) => <Money paise={h.chargePaise ?? 0} /> },
+          { header: 'Rate', numeric: true, cell: (h: HireRow) => (h.ratePaise ? `${formatRupees(h.ratePaise)}/${h.ratePer}` : <Badge tone="amber">Rate to enter</Badge>) },
+          { header: 'Expected charge', numeric: true, cell: (h: HireRow) => (h.chargePaise == null ? '—' : <Money paise={h.chargePaise} />) },
         ]
       : []),
     { header: 'Action', srOnlyHeader: true, cell: (h) => offButton(h) },
@@ -264,15 +274,20 @@ export function HiredPage() {
               </p>
               <p className="mt-0.5 text-label text-slate-500">
                 {formatDate(h.onHire)} to {h.offHire ? formatDate(h.offHire) : 'today'} · {days(h.daysOnHire)}
-                {office && h.chargePaise !== undefined && ` · ${formatRupees(h.chargePaise)}`}
+                {office && h.chargePaise != null && ` · ${formatRupees(h.chargePaise)}`}
+                {office && h.rateMissing && ' · Rate to enter'}
               </p>
             </div>
-            <div className="shrink-0">{h.offHire ? <Badge size="sm">Off hire</Badge> : offButton(h)}</div>
+            <div className="shrink-0">
+              {h.offHire && <Badge size="sm">Off hire</Badge>}
+              {(!h.offHire || corrector) && offButton(h)}
+            </div>
           </div>
         )}
       />
       {adding && <HireForm projectId={projectId || undefined} onClose={() => setAdding(false)} />}
       {closing && <OffHireDialog hire={closing} onClose={() => setClosing(null)} />}
+      {correcting && <CorrectHireDialog hire={correcting} onClose={() => setCorrecting(null)} />}
     </div>
   );
 }

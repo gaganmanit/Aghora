@@ -386,6 +386,13 @@
       "when": 1797301400000,
       "tag": "0055_wage_sheet_legacy_payment",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797301500000,
+      "tag": "0056_equipment_hire_rate_optional",
+      "breakpoints": true
     }
   ]
 }

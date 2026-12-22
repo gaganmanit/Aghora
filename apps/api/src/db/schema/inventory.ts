@@ -429,8 +429,9 @@ export const equipmentHires = pgTable(
       .references(() => parties.id),
     description: text('description').notNull(),
     qty: qty('qty').notNull().default('1'),
-    ratePaise: money('rate_paise'),
-    ratePer: text('rate_per', { enum: ['day', 'month'] }).notNull(),
+    /** Null until the office enters it (a supervisor records a hire without a rate; Pass 7 review I-9). */
+    ratePaise: bigint('rate_paise', { mode: 'number' }),
+    ratePer: text('rate_per', { enum: ['day', 'month'] }),
     onHire: date('on_hire').notNull(),
     offHire: date('off_hire'),
     note: text('note'),
@@ -443,7 +444,8 @@ export const equipmentHires = pgTable(
   (t) => [
     check('equipment_hires_description_check', sql`length(trim(${t.description})) >= 2`),
     check('equipment_hires_qty_check', sql`${t.qty} > 0`),
-    check('equipment_hires_rate_check', sql`${t.ratePaise} > 0`),
+    check('equipment_hires_rate_check', sql`${t.ratePaise} is null or ${t.ratePaise} > 0`),
+    check('equipment_hires_rate_basis_check', sql`${t.ratePaise} is null or ${t.ratePer} is not null`),
     check('equipment_hires_rate_per_check', sql`${t.ratePer} in ('day', 'month')`),
     check('equipment_hires_dates_check', sql`${t.offHire} is null or ${t.offHire} >= ${t.onHire}`),
     index('equipment_hires_project_idx').on(t.projectId),

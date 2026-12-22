@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck, Truck } from 'lucide-react';
+import { CalendarCheck, PencilLine, Truck } from 'lucide-react';
 import { useId, useState } from 'react';
+import { useMe } from '../../auth';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, Dialog, Field, Input, Select, Textarea, toast } from '../../components/ui';
+import { Button, Checkbox, Dialog, Field, Input, Select, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { useSites } from './parts';
 
@@ -17,25 +18,31 @@ export interface HireRow {
   partyName: string;
   description: string;
   qty: string;
-  ratePaise?: number;
-  ratePer?: 'day' | 'month';
+  /** Null until the office enters it; absent for supervisors. */
+  ratePaise?: number | null;
+  ratePer?: 'day' | 'month' | null;
   onHire: string;
   offHire: string | null;
   note: string | null;
   daysOnHire: number;
-  chargePaise?: number;
+  /** Null until the rate is entered; absent for supervisors. */
+  chargePaise?: number | null;
+  rateMissing?: boolean;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export const HIRES_KEY = ['equipment-hires'] as const;
 const QTY_RE = /^\d{1,11}(\.\d{1,3})?$/;
 
 /**
- * A hire recorded at the site: supplier, what is hired and how many, the rate agreed per day or
- * month, and the on-hire date. The rate goes to the office; a supervisor does not see it again.
+ * A hire recorded at the site: supplier, what is hired and how many, and the on-hire date. The
+ * office may also give the rate agreed per day or month, or leave it for later; a supervisor
+ * never enters or sees it (a manager or the owner enters it).
  */
 export function HireForm({ projectId: initialProject, onClose }: { projectId?: string; onClose: () => void }) {
   const qc = useQueryClient(), formId = useId();
+  const office = useMe().data?.role !== 'supervisor';
   const sites = useSites().data ?? [];
   const suppliers = useQuery({ queryKey: [...HIRES_KEY, 'suppliers'], queryFn: () => api<Array<{ id: string; name: string }>>('/api/equipment-hires/suppliers') });
   const [projectId, setProjectId] = useState(initialProject ?? '');
@@ -53,14 +60,18 @@ export function HireForm({ projectId: initialProject, onClose }: { projectId?: s
     party: partyId ? undefined : 'Choose the supplier',
     description: description.trim().length >= 2 ? undefined : 'Say what is hired',
     qty: QTY_RE.test(qty.trim()) && Number(qty) > 0 ? undefined : 'A number',
-    rate: ratePaise !== null && Number.isFinite(ratePaise) && ratePaise > 0 ? undefined : 'Enter the rate agreed',
+    rate: ratePaise === null || (Number.isFinite(ratePaise) && ratePaise > 0) ? undefined : 'Enter the rate agreed, or leave it empty',
   };
   const err = (k: keyof typeof errs) => (tried ? errs[k] : undefined);
   const save = useMutation({
     mutationFn: () =>
       api<HireRow>('/api/equipment-hires', {
         method: 'POST',
-        body: { projectId: site, partyId, description: description.trim(), qty: qty.trim(), ratePaise, ratePer, onHire, note: note.trim() || null },
+        body: {
+          projectId: site, partyId, description: description.trim(), qty: qty.trim(),
+          ...(office ? { ratePaise, ratePer: ratePaise === null ? null : ratePer } : {}),
+          onHire, note: note.trim() || null,
+        },
       }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: HIRES_KEY });
@@ -127,15 +138,19 @@ export function HireForm({ projectId: initialProject, onClose }: { projectId?: s
         <Field label="On hire from">
           <Input type="date" inputSize="lg" value={onHire} max={todayIst()} onChange={(e) => setOnHire(e.target.value)} />
         </Field>
-        <Field label="Rate agreed (₹)" error={err('rate')} hint="Each, for the period chosen. Only the office sees it once saved.">
-          <MoneyInput value={ratePaise} invalid={!!err('rate')} onChange={setRatePaise} />
-        </Field>
-        <Field label="Per">
-          <Select value={ratePer} onChange={(e) => setRatePer(e.target.value as 'day' | 'month')}>
-            <option value="day">Day</option>
-            <option value="month">Month</option>
-          </Select>
-        </Field>
+        {office && (
+          <>
+            <Field label="Rate agreed (₹)" error={err('rate')} hint="Each, for the period chosen. Leave it empty if not known yet: a manager enters it later.">
+              <MoneyInput value={ratePaise} invalid={!!err('rate')} onChange={setRatePaise} />
+            </Field>
+            <Field label="Per">
+              <Select value={ratePer} onChange={(e) => setRatePer(e.target.value as 'day' | 'month')}>
+                <option value="day">Day</option>
+                <option value="month">Month</option>
+              </Select>
+            </Field>
+          </>
+        )}
         <Field label="Note (optional)" className="sm:col-span-2">
           <Textarea rows={2} maxLength={300} value={note} placeholder="e.g. Diesel by us, operator by supplier" onChange={(e) => setNote(e.target.value)} />
         </Field>
@@ -178,6 +193,93 @@ export function OffHireDialog({ hire, onClose }: { hire: HireRow; onClose: () =>
         <Field label="Went back on">
           <Input type="date" inputSize="lg" value={date} min={hire.onHire} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
         </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * The owner or a manager corrects a hire: enters or changes the rate, corrects the dates, or
+ * undoes an off-hire ("Still on hire"), saying why. The saved version goes back, so a hire
+ * changed meanwhile is refused rather than overwritten.
+ */
+export function CorrectHireDialog({ hire, onClose }: { hire: HireRow; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [ratePaise, setRatePaise] = useState<number | null>(hire.ratePaise ?? null);
+  const [ratePer, setRatePer] = useState<'day' | 'month'>(hire.ratePer ?? 'day');
+  const [onHire, setOnHire] = useState(hire.onHire);
+  const [stillOn, setStillOn] = useState(!hire.offHire);
+  const [offHire, setOffHire] = useState(hire.offHire ?? todayIst());
+  const [reason, setReason] = useState('');
+  const [tried, setTried] = useState(false);
+  const change: Record<string, unknown> = {};
+  if (ratePaise !== null && (ratePaise !== hire.ratePaise || ratePer !== hire.ratePer)) Object.assign(change, { ratePaise, ratePer });
+  if (onHire !== hire.onHire) change.onHire = onHire;
+  const nextOff = stillOn ? null : offHire;
+  if (nextOff !== hire.offHire) change.offHire = nextOff;
+  const reasonError = reason.trim().length < 5 ? 'Say why (at least 5 letters)' : undefined;
+  const save = useMutation({
+    mutationFn: () =>
+      api<HireRow>(`/api/equipment-hires/${hire.id}`, {
+        method: 'PATCH',
+        headers: hire.updatedAt ? { 'if-match': JSON.stringify(hire.updatedAt) } : undefined,
+        body: { ...change, reason: reason.trim() },
+      }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: HIRES_KEY });
+      toast.success(`${hire.description} corrected`);
+      onClose();
+    },
+  });
+  const submit = () => {
+    setTried(true);
+    if (save.isPending || reasonError || Object.keys(change).length === 0) return;
+    save.mutate();
+  };
+  return (
+    <Dialog
+      title="Correct this hire"
+      description={`${hire.description} from ${hire.partyName}. The change and the reason are kept in the audit log.`}
+      icon={PencilLine}
+      size="md"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={save.isPending} onClick={submit}>
+            Save correction
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <ErrorBanner error={save.error} />
+        </div>
+        <Field label="Rate agreed (₹)" hint={hire.rateMissing ? 'Not entered yet. No charge is worked out until it is.' : undefined}>
+          <MoneyInput value={ratePaise} onChange={setRatePaise} />
+        </Field>
+        <Field label="Per">
+          <Select value={ratePer} onChange={(e) => setRatePer(e.target.value as 'day' | 'month')}>
+            <option value="day">Day</option>
+            <option value="month">Month</option>
+          </Select>
+        </Field>
+        <Field label="On hire from">
+          <Input type="date" value={onHire} max={todayIst()} onChange={(e) => setOnHire(e.target.value)} />
+        </Field>
+        <Field label="Went back on">
+          <Input type="date" value={stillOn ? '' : offHire} disabled={stillOn} min={onHire} max={todayIst()} onChange={(e) => setOffHire(e.target.value)} />
+        </Field>
+        <div className="sm:col-span-2">
+          <Checkbox label="Still on hire" description={hire.offHire ? 'Undo the off-hire if it was marked by mistake.' : undefined} checked={stillOn} onChange={(e) => setStillOn(e.target.checked)} />
+        </div>
+        <Field label="Why is it corrected?" error={tried ? reasonError : undefined} className="sm:col-span-2">
+          <Textarea rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        {tried && !reasonError && Object.keys(change).length === 0 && <p className="text-sm text-amber-800 sm:col-span-2">Nothing is different yet. Change the rate or a date.</p>}
       </div>
     </Dialog>
   );

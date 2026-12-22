@@ -25,7 +25,7 @@ const plates = {
 };
 let posts: Array<{ url: string; body: unknown }>;
 
-function as(role: 'supervisor' | 'accountant', rows: unknown[]) {
+function as(role: 'supervisor' | 'accountant' | 'manager', rows: unknown[]) {
   server.use(
     http.get('/api/me', () => HttpResponse.json({ ...user(role), projectIds: [PROJECT.id] })),
     http.get('/api/projects', () => HttpResponse.json([PROJECT])),
@@ -70,11 +70,12 @@ describe('Hired equipment', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Hired equipment' });
     await userEvent.selectOptions(within(dialog).getByLabelText('Supplier'), supplier.id);
     await userEvent.type(within(dialog).getByLabelText('What is hired'), 'Concrete mixer');
-    await userEvent.type(within(dialog).getByLabelText(/^Rate agreed/), '800');
-    await userEvent.selectOptions(within(dialog).getByLabelText('Per'), 'day');
+    // The office enters the rate: the site form has no rate.
+    expect(within(dialog).queryByLabelText(/^Rate agreed/)).toBeNull();
+    expect(within(dialog).queryByLabelText('Per')).toBeNull();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save hire' }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]!.body).toEqual({ projectId: PROJECT.id, partyId: supplier.id, description: 'Concrete mixer', qty: '1', ratePaise: 80_000, ratePer: 'day', onHire: today, note: null });
+    expect(posts[0]!.body).toEqual({ projectId: PROJECT.id, partyId: supplier.id, description: 'Concrete mixer', qty: '1', onHire: today, note: null });
 
     await userEvent.click(screen.getByRole('button', { name: 'Off hire: Shuttering plates' }));
     const off = await screen.findByRole('dialog', { name: 'Off hire' });
@@ -92,6 +93,55 @@ describe('Hired equipment', () => {
     expect(row.textContent).toContain('₹4,500/day');
     expect(row.textContent).toContain('₹45,000');
     expect(row.textContent).toContain('10 days');
+  });
+
+  it('the office may leave the rate for later; a hire without one shows the rate is to be entered', async () => {
+    as('accountant', [{ ...plates, ratePaise: null, ratePer: null, chargePaise: null, rateMissing: true }]);
+    server.use(
+      http.post('/api/equipment-hires', async ({ request }) => {
+        posts.push({ url: 'create', body: await request.json() });
+        return HttpResponse.json({ ...plates, id: newId() }, { status: 201 });
+      }),
+    );
+    renderApp('/assets/hired');
+    const list = await screen.findByRole('table', { name: 'Hired equipment' });
+    const row = within(list).getByText('Shuttering plates').closest('tr')!;
+    expect(row.textContent).toContain('Rate to enter');
+    // An accountant records but does not correct hires.
+    expect(within(row).queryByRole('button', { name: /Correct/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Add hire' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Hired equipment' });
+    await userEvent.selectOptions(within(dialog).getByLabelText('Supplier'), supplier.id);
+    await userEvent.type(within(dialog).getByLabelText('What is hired'), 'Tower crane');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save hire' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toMatchObject({ description: 'Tower crane', ratePaise: null, ratePer: null });
+  });
+
+  it('a manager enters the rate and undoes an off-hire, giving the reason', async () => {
+    const off = { ...jcb, ratePaise: null, ratePer: null, chargePaise: null, rateMissing: true, updatedAt: '2026-12-10T05:00:00.000Z' };
+    as('manager', [off]);
+    const patches: Array<{ body: unknown; ifMatch: string | null }> = [];
+    server.use(
+      http.patch(`/api/equipment-hires/${jcb.id}`, async ({ request }) => {
+        patches.push({ body: await request.json(), ifMatch: request.headers.get('if-match') });
+        return HttpResponse.json({ ...off, ratePaise: 450_000, ratePer: 'day', chargePaise: 4_500_000, rateMissing: false });
+      }),
+    );
+    renderApp('/assets/hired');
+    await userEvent.click(await screen.findByRole('tab', { name: /^All/ }));
+    const list = await screen.findByRole('table', { name: 'Hired equipment' });
+    await userEvent.click(within(list).getByRole('button', { name: 'Correct: JCB 3DX with operator' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Correct this hire' });
+    await userEvent.type(within(dialog).getByLabelText(/^Rate agreed/), '4500');
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /Still on hire/ }));
+    await userEvent.type(within(dialog).getByLabelText('Why is it corrected?'), 'Rate from the quote; went back later');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({
+      body: { ratePaise: 450_000, ratePer: 'day', offHire: null, reason: 'Rate from the quote; went back later' },
+      ifMatch: '"2026-12-10T05:00:00.000Z"',
+    });
   });
 
   it('says once that off hire cannot be before on hire', async () => {

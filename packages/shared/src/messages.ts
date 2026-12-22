@@ -88,6 +88,7 @@ export const CONFLICT_MESSAGES = {
   GRN_DATE_CHANGED: 'Someone else changed the date of this delivery. Look at the latest delivery, then try again.',
   GRN_REQUEST_CHANGED: RECOVERY.savedDifferently('delivery'),
   HANDOVER_CHANGED: RECOVERY.changed('handover'),
+  HIRE_CHANGED: RECOVERY.changed('hire'),
   INDENT_ALLOCATION_CHANGED:
     'Another order or delivery used part of this indent while you were working. Reload the indent, check how much is still needed, then save again.',
   INDENT_CHANGED: RECOVERY.changed('indent'),
@@ -198,6 +199,8 @@ export const ERROR_MESSAGES = {
   HIRE_OFF_BEFORE_ON: (onHire: string) => `The off-hire date cannot be before the on-hire date, ${onHire}.`,
   HIRE_ALREADY_OFF: (offHire: string) => `This was already marked off hire on ${offHire}.`,
   HIRE_FUTURE_DATE: 'A hire date cannot be after today.',
+  HIRE_RATE_BY_OFFICE: 'The office enters the hire rate. Save the hire without it.',
+  HIRE_RATE_BASIS: 'Say whether the hire rate is per day or per month.',
   NOT_VARIABLE: 'Only an issued work order that is still open can be varied. A closed or cancelled order cannot.',
   WO_VARIATION_PENDING: 'A variation of this order is already waiting. Approve, reject or discard it first.',
   WO_QTY_BELOW_MEASURED: (line: string, measured: string) => `${line}: ${measured} is already measured, so the quantity cannot go below that.`,

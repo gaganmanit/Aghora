@@ -335,19 +335,43 @@ export function verificationDueOn(lastVerifiedOn: string | null, acquiredOn: str
 export const HIRE_RATE_PER = ["day", "month"] as const;
 export type HireRatePer = (typeof HIRE_RATE_PER)[number];
 
-/** A hire recorded at the site or the office. The rate is kept from supervisors once saved. */
+const hireRate = z.number().int().positive().max(1_000_000_000);
+
+/**
+ * A hire recorded at the site or the office. The office may give the rate now; a supervisor
+ * never does (the office enters it later). A rate needs its basis, day or month.
+ */
 export const hireCreateSchema = z
   .object({
     projectId: z.string().uuid(),
     partyId: z.string().uuid(),
     description: z.string().trim().min(2).max(200),
     qty: positiveQtySchema.default("1"),
-    ratePaise: z.number().int().positive().max(1_000_000_000),
-    ratePer: z.enum(HIRE_RATE_PER),
+    ratePaise: hireRate.nullish(),
+    ratePer: z.enum(HIRE_RATE_PER).nullish(),
     onHire: dateSchema,
     note: z.string().trim().max(300).nullish(),
   })
-  .strict();
+  .strict()
+  .refine((h) => h.ratePaise == null || h.ratePer != null, { path: ["ratePer"], message: "Say whether the rate is per day or per month" });
 export type HireCreate = z.infer<typeof hireCreateSchema>;
 
 export const hireOffSchema = z.object({ offHire: dateSchema }).strict();
+
+/**
+ * PATCH /api/equipment-hires/:id (owner or manager): enter or correct the rate, correct the
+ * dates, quantity or description, or undo an off-hire (`offHire: null`), with the reason.
+ */
+export const hirePatchSchema = z
+  .object({
+    ratePaise: hireRate.optional(),
+    ratePer: z.enum(HIRE_RATE_PER).optional(),
+    qty: positiveQtySchema.optional(),
+    description: z.string().trim().min(2).max(200).optional(),
+    onHire: dateSchema.optional(),
+    offHire: dateSchema.nullable().optional(),
+    reason: z.string().trim().min(5, "Say why the hire is corrected (at least 5 letters)").max(300),
+  })
+  .strict()
+  .refine((p) => Object.keys(p).some((k) => k !== "reason"), { message: "Change the rate, a date, the quantity or the description" });
+export type HirePatch = z.infer<typeof hirePatchSchema>;

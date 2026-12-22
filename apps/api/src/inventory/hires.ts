@@ -1,14 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, hireCreateSchema, hireOffSchema, qtyToMilli, type HireCreate, type HireRatePer } from '@aghora/shared';
+import { ERROR_MESSAGES, hireCreateSchema, hireOffSchema, hirePatchSchema, qtyToMilli, type HireCreate, type HirePatch, type HireRatePer } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
-import { assertProjectAccess, type AuthUser } from '../auth/guard.js';
+import { assertProjectAccess, requireRole, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { equipmentHires } from '../db/schema/inventory.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { DomainError } from '../errors.js';
+import { conflict, DomainError } from '../errors.js';
+import { ifMatchRevision, nextRevision, revisionChanged } from '../db/revision.js';
 import { actorAndAudit, qtyOut, type AuditInfo } from '../procurement/common.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -41,6 +42,7 @@ export function hireCharge(h: { onHire: string; offHire: string | null; ratePais
 type HireRow = typeof equipmentHires.$inferSelect & { projectCode: string; partyName: string };
 
 function view(h: HireRow, asOf: string) {
+  const rated = h.ratePaise !== null && h.ratePer !== null;
   return {
     id: h.id,
     projectId: h.projectId,
@@ -55,8 +57,11 @@ function view(h: HireRow, asOf: string) {
     offHire: h.offHire,
     note: h.note,
     daysOnHire: daysInclusive(h.onHire, h.offHire ?? asOf),
-    chargePaise: hireCharge(h, asOf),
+    /** No charge until the office enters the rate. */
+    chargePaise: rated ? hireCharge({ ...h, ratePaise: h.ratePaise!, ratePer: h.ratePer! }, asOf) : null,
+    rateMissing: !rated,
     createdAt: h.createdAt,
+    updatedAt: h.updatedAt,
   };
 }
 type HireView = ReturnType<typeof view>;
@@ -64,7 +69,7 @@ type HireView = ReturnType<typeof view>;
 /** Supervisors record and close hires but never see what they cost. */
 function forUser(user: AuthUser, h: HireView) {
   if (user.role !== 'supervisor') return h;
-  const { ratePaise: _rate, ratePer: _per, chargePaise: _charge, ...rest } = h;
+  const { ratePaise: _rate, ratePer: _per, chargePaise: _charge, rateMissing: _missing, ...rest } = h;
   return rest;
 }
 
@@ -87,9 +92,16 @@ async function getHire(db: DbOrTx, id: string) {
   return h;
 }
 
-/** Records machinery or shuttering hired for a site: an active project the user is on, an active supplier, dated up to today. */
+/**
+ * Records machinery or shuttering hired for a site: an active project the user is on, an active
+ * supplier, dated up to today. A supervisor gives no rate (HIRE_RATE_BY_OFFICE): the office
+ * enters it later, and no charge is worked out until then.
+ */
 export async function createHire(tx: Tx, input: HireCreate, user: AuthUser, audit: AuditInfo = {}) {
   assertProjectAccess(user, input.projectId);
+  if (user.role === 'supervisor' && (input.ratePaise != null || input.ratePer != null)) {
+    throw new DomainError('HIRE_RATE_BY_OFFICE', 422, ERROR_MESSAGES.HIRE_RATE_BY_OFFICE);
+  }
   const [project] = await tx.select({ status: projects.status }).from(projects).where(eq(projects.id, input.projectId));
   if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
   if (project.status !== 'active') throw new DomainError('PROJECT_CLOSED', 422, 'The project is closed');
@@ -103,8 +115,8 @@ export async function createHire(tx: Tx, input: HireCreate, user: AuthUser, audi
       partyId: input.partyId,
       description: input.description,
       qty: input.qty,
-      ratePaise: input.ratePaise,
-      ratePer: input.ratePer,
+      ratePaise: input.ratePaise ?? null,
+      ratePer: input.ratePer ?? null,
       onHire: input.onHire,
       note: input.note ?? null,
       createdBy: user.id,
@@ -123,16 +135,42 @@ export async function offHire(tx: Tx, id: string, date: string, user: AuthUser, 
   if (locked.offHire) throw new DomainError('HIRE_ALREADY_OFF', 409, ERROR_MESSAGES.HIRE_ALREADY_OFF(locked.offHire));
   if (date < locked.onHire) throw new DomainError('HIRE_OFF_BEFORE_ON', 422, ERROR_MESSAGES.HIRE_OFF_BEFORE_ON(locked.onHire));
   if (date > todayIst()) throw new DomainError('HIRE_FUTURE_DATE', 422, ERROR_MESSAGES.HIRE_FUTURE_DATE);
-  await tx.update(equipmentHires).set({ offHire: date, updatedAt: new Date() }).where(eq(equipmentHires.id, id));
+  await tx.update(equipmentHires).set({ offHire: date, updatedAt: nextRevision(equipmentHires.updatedAt) }).where(eq(equipmentHires.id, id));
   const after = view(await getHire(tx, id), todayIst());
   await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'off_hire', entity: 'equipment_hires', entityId: id, before: { offHire: null }, after: { offHire: date } });
   return after;
 }
 
 /**
+ * Corrects a hire (owner or manager): enters or changes the rate, the dates, quantity or
+ * description, or undoes an off-hire (`offHire: null`). The screen's saved version must still
+ * be current (HIRE_CHANGED); the dates follow the same rules as recording (not after today, off
+ * not before on); a rate needs its basis. Each correction is in the audit log with the reason.
+ */
+export async function correctHire(tx: Tx, id: string, patch: HirePatch, revision: string | undefined, user: AuthUser, audit: AuditInfo = {}) {
+  const [locked] = await tx.select().from(equipmentHires).where(eq(equipmentHires.id, id)).for('update');
+  if (!locked) throw new DomainError('HIRE_NOT_FOUND', 404, 'Hire not found');
+  assertProjectAccess(user, locked.projectId);
+  if (revisionChanged(revision, locked.updatedAt)) throw conflict('HIRE_CHANGED');
+  const { reason, ...change } = patch;
+  const next = { ...locked, ...change };
+  const today = todayIst();
+  if (next.onHire > today || (next.offHire !== null && next.offHire > today)) throw new DomainError('HIRE_FUTURE_DATE', 422, ERROR_MESSAGES.HIRE_FUTURE_DATE);
+  if (next.offHire !== null && next.offHire < next.onHire) throw new DomainError('HIRE_OFF_BEFORE_ON', 422, ERROR_MESSAGES.HIRE_OFF_BEFORE_ON(next.onHire));
+  if (next.ratePaise !== null && next.ratePer === null) throw new DomainError('HIRE_RATE_BASIS', 422, ERROR_MESSAGES.HIRE_RATE_BASIS);
+  const fields = Object.keys(change) as Array<keyof typeof change>;
+  const before = Object.fromEntries(fields.map((k) => [k, locked[k]]));
+  await tx.update(equipmentHires).set({ ...change, updatedAt: nextRevision(equipmentHires.updatedAt) }).where(eq(equipmentHires.id, id));
+  const after = view(await getHire(tx, id), today);
+  const action = change.offHire === null && locked.offHire !== null && fields.length === 1 ? 'undo_off_hire' : 'correct';
+  await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action, entity: 'equipment_hires', entityId: id, before, after: { ...Object.fromEntries(fields.map((k) => [k, next[k]])), reason } });
+  return after;
+}
+
+/**
  * Hired equipment: every role records a hire and marks it off on its sites (supervisors on
- * theirs). The office sees the rate, days on hire and the expected charge; supervisors see the
- * days only.
+ * theirs, without a rate). The office sees the rate, days on hire and the expected charge;
+ * supervisors see the days only. The owner or a manager corrects a hire or undoes an off-hire.
  */
 export async function hireRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/equipment-hires', { preHandler: app.authenticate }, async (req, reply) => {
@@ -163,6 +201,15 @@ export async function hireRoutes(app: FastifyInstance): Promise<void> {
     const { audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => createHire(tx, body, req.user, audit));
     return reply.status(201).send(forUser(req.user, created));
+  });
+
+  app.patch('/api/equipment-hires/:id', { preHandler: [app.authenticate, requireRole('owner', 'manager')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = hirePatchSchema.parse(req.body);
+    const header = req.headers['if-match'];
+    const revision = header === undefined ? undefined : ifMatchRevision.parse(header);
+    const { audit } = actorAndAudit(req);
+    return app.db.transaction((tx) => correctHire(tx, id, body, revision, req.user, audit));
   });
 
   app.post('/api/equipment-hires/:id/off-hire', { preHandler: app.authenticate }, async (req) => {
