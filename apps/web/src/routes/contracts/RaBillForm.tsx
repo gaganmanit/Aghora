@@ -37,6 +37,7 @@ import {
   raKey,
   recoverableKey,
   woKey,
+  type MaterialCheckRow,
   type RaAmounts,
   type RaDetail,
   type RaLine,
@@ -247,7 +248,8 @@ export function RaBillForm({
   const preview = useQuery({
     queryKey: ['ra-preview', woId, billDate],
     queryFn: () => api<RaPreview>(`/api/work-orders/${woId}/ra-preview?billDate=${billDate}`),
-    enabled: !ra && !!woId && /^\d{4}-\d{2}-\d{2}$/.test(billDate),
+    // Not once this form has saved its bill: the measurements are on it now (M-9).
+    enabled: !ra && !savedId && !!woId && /^\d{4}-\d{2}-\d{2}$/.test(billDate),
     retry: false,
   });
   const open = (orders.data ?? []).filter((w) => w.status === 'posted' && w.workStatus === 'open');
@@ -425,6 +427,14 @@ function Terms({
     retry: false,
   });
   const rows = recoveries.data?.recoveries ?? [];
+  // A saved draft has no preview: read its own material check (M-8).
+  const savedCheck = useQuery({
+    queryKey: ['ra-material-check', ra?.id],
+    queryFn: () => api<MaterialCheckRow[]>(`/api/ra-bills/${ra!.id}/material-check`),
+    enabled: !!ra,
+    retry: false,
+  });
+  const materialRows = ra ? savedCheck.data : previewData?.materialCheck;
   // Capture the site identity on selection (or the first read of an existing linked deduction).
   // A refresh validates that identity; it must never replace the user's negotiated reason.
   useEffect(() => {
@@ -549,7 +559,10 @@ function Terms({
       await Promise.all([
         ...CONTRACT_KEYS.map((k) => qc.invalidateQueries({ queryKey: k })),
         qc.invalidateQueries({ queryKey: woKey(woId) }),
-        qc.invalidateQueries({ queryKey: ['ra-preview'] }),
+        // The saved bill now holds the measurements, so a fresh preview would find nothing to
+        // bill (422): mark it stale without reading it again (M-9). The next new bill reads its own.
+        qc.invalidateQueries({ queryKey: ['ra-preview'], refetchType: 'none' }),
+        qc.invalidateQueries({ queryKey: ['ra-material-check'] }),
         qc.invalidateQueries({ queryKey: ['wastage'] }),
       ]);
       toast.success(submit ? `RA bill submitted` : ra ? 'Bill saved' : 'RA bill drafted');
@@ -696,9 +709,9 @@ function Terms({
                     })}
                   </ul>
                 )}
-                {!!previewData?.materialCheck?.length && (
+                {!!materialRows?.length && (
                   <MaterialCheckPanel
-                    rows={previewData.materialCheck}
+                    rows={materialRows}
                     added={deductions.some((d) => d.kind === 'excess_material')}
                     onAdd={(paise, reason) => setDeductions((ds) => [...ds, { key: ++dkey, kind: 'excess_material', reason, amountPaise: paise }])}
                   />

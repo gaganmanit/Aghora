@@ -649,6 +649,17 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/ra-bills', { preHandler: office }, async (req) => listRaBills(app.db, listQuery.parse(req.query)));
 
+  /** Material against the norm for a saved bill (a draft being edited), at its bill date (Pass 7 review M-8). */
+  app.get('/api/ra-bills/:id/material-check', { preHandler: office }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const [bill] = await app.db
+      .select({ workOrderId: raBills.workOrderId, projectId: raBills.projectId, contractorId: raBills.contractorId, billDate: raBills.billDate })
+      .from(raBills)
+      .where(eq(raBills.id, id));
+    if (!bill) throw docNotFound();
+    return materialCheck(app.db, { id: bill.workOrderId, projectId: bill.projectId, contractorId: bill.contractorId }, bill.billDate);
+  });
+
   app.get('/api/ra-bills/:id', { preHandler: office }, async (req, reply) => {
     reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);

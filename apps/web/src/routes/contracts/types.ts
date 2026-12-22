@@ -475,6 +475,8 @@ export interface MaterialCheckRow {
   excessValuePaise: number;
   deductedBeforePaise: number;
   suggestedPaise: number;
+  /** The contractor's orders on the site using this material: above 1, the row is their total and nothing is suggested. */
+  orderCount?: number;
 }
 
 export interface ContractsSummary {

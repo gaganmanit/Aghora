@@ -4,12 +4,16 @@ import { Badge, Button } from '../../components/ui';
 import { fmtQty, qtyUnit } from './parts';
 import type { MaterialCheckRow } from './types';
 
+/** More than one of the contractor's orders uses the material: the row is their total. */
+const shared = (r: MaterialCheckRow) => (r.orderCount ?? 1) > 1;
+
 /** The deduction reason the button writes for a material over its allowance. */
 export const excessReason = (r: MaterialCheckRow) => `${r.itemName}: ${qtyUnit(r.excessQty, r.uom)} over the norm`;
 
 /**
  * Material given to the contractor against what the norm allows for the work measured to date.
  * One button adds an excess-material deduction for what is still to recover; it stays editable.
+ * A material the contractor uses on several orders here shows their total and suggests nothing.
  */
 export function MaterialCheckPanel({ rows, added, onAdd }: { rows: MaterialCheckRow[]; added: boolean; onAdd: (paise: number, reason: string) => void }) {
   const over = rows.filter((r) => r.suggestedPaise > 0);
@@ -38,11 +42,19 @@ export function MaterialCheckPanel({ rows, added, onAdd }: { rows: MaterialCheck
                 <span className="font-medium text-slate-900">{r.itemName}</span>
                 {excess ? <Badge tone="amber" size="sm">{`${qtyUnit(r.excessQty, r.uom)} over`}</Badge> : <Badge tone="green" size="sm">Within the norm</Badge>}
               </div>
+              {shared(r) && <p className="text-label font-medium text-slate-700">{`Contractor total across ${r.orderCount} orders`}</p>}
               <p className="text-label text-slate-600 tabular-nums">
                 {`${qtyUnit(r.issuedQtyToDate, r.uom)} issued · ${qtyUnit(r.allowedQty, r.uom)} allowed`}
                 {` (${fmtQty(r.measuredQtyToDate)} measured × ${fmtQty(r.normQtyPerUnit)} + ${r.tolerancePct}%)`}
               </p>
-              {excess && (
+              {excess && shared(r) && (
+                <p className="text-label text-slate-600 tabular-nums">
+                  {`At ${formatINR(r.avgRatePaise)} a ${r.uom}: ${formatINR(r.excessValuePaise)}`}
+                  {r.deductedBeforePaise > 0 ? ` · ${formatINR(r.deductedBeforePaise)} deducted on earlier bills` : ''}
+                  {'. Not suggested as a deduction: issues do not say which order they were for. Split it between the orders yourself.'}
+                </p>
+              )}
+              {excess && !shared(r) && (
                 <p className="text-label text-slate-600 tabular-nums">
                   {`At ${formatINR(r.avgRatePaise)} a ${r.uom}: ${formatINR(r.excessValuePaise)}`}
                   {r.deductedBeforePaise > 0 ? ` · ${formatINR(r.deductedBeforePaise)} deducted on earlier bills` : ''}

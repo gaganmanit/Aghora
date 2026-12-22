@@ -10,7 +10,7 @@ import { newId, PROJECT, user } from '../../test-fixtures';
 import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { todayIst } from '../../workflow';
 import { RaBillForm } from './RaBillForm';
-import type { RaPreview } from './types';
+import type { RaDetail, RaPreview } from './types';
 
 const server = setupServer(),
   maker = user('accountant');
@@ -58,8 +58,9 @@ const preview: RaPreview = {
   ],
   measurements: [{ id: newId(), docNo: 'MB/26-27/00015', mbDate: date }],
   advance: { agreedPaise: 1000000, outstandingPaise: 1000000, onLedgerPaise: 1000000, defaultPaise: 100000 },
-  materialCheck: [
-    {
+  materialCheck: [],
+};
+const row = {
       itemId: cement,
       itemName: 'Cement OPC 53',
       uom: 'bag',
@@ -74,9 +75,44 @@ const preview: RaPreview = {
       excessValuePaise: 456_000,
       deductedBeforePaise: 200_000,
       suggestedPaise: 256_000,
-    },
-  ],
+      orderCount: 1,
 };
+const savedId = newId();
+const draft = (): RaDetail =>
+  ({
+    ...preview,
+    id: savedId,
+    docNo: null,
+    raSeq: 1,
+    workOrderId: woId,
+    woNo: 'WO/26-27/00015',
+    woTitle: 'Fictional masonry',
+    woDate: date,
+    woValuePaise: 10000000,
+    contractModel: 'labour_only',
+    contractorName: 'Fictional civil works',
+    projectId: PROJECT.id,
+    projectCode: PROJECT.code,
+    projectName: PROJECT.name,
+    billDate: date,
+    fy: '26-27',
+    contractorBillNo: 'FIC-15',
+    placeOfSupply: '23',
+    notes: null,
+    journalEntryId: null,
+    contractor: { name: 'Fictional civil works', gstin: null, pan: null, stateCode: '23', phone: null, address: null },
+    site: { code: PROJECT.code, name: PROJECT.name, siteAddress: 'Fictional site', stateCode: '23' },
+    lines: preview.lines.map((line) => ({ ...line, measureType: 'area' })),
+    deductions: [],
+    cumulativeGrossPaise: preview.grossPaise,
+    attachments: [],
+    history: [],
+    createdBy: maker.id,
+    createdByName: maker.name,
+    createdAt: date + 'T04:30:00Z',
+    updatedAt: date + 'T04:30:00Z',
+    status: 'draft',
+  }) as unknown as RaDetail;
 const wo = {
   id: woId,
   docNo: 'WO/26-27/00015',
@@ -87,6 +123,9 @@ const wo = {
   workStatus: 'open',
 };
 let creates: Array<{ deductions: unknown[] }>;
+let previewReads: number;
+let saveOk: boolean;
+let checkReads: number;
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -94,18 +133,31 @@ beforeEach(() => {
   localStorage.clear();
   setTokens({ accessToken: 'test', refreshToken: 'test' });
   creates = [];
+  preview.materialCheck = [{ ...row }];
+  previewReads = 0;
+  checkReads = 0;
+  saveOk = false;
   server.use(
     http.get('/api/work-orders', () => HttpResponse.json([wo])),
-    http.get('/api/work-orders/:id/ra-preview', () => HttpResponse.json(preview)),
+    http.get('/api/work-orders/:id/ra-preview', () => {
+      previewReads++;
+      return HttpResponse.json(preview);
+    }),
+    http.get('/api/ra-bills/:id/material-check', () => {
+      checkReads++;
+      return HttpResponse.json(preview.materialCheck);
+    }),
+    http.patch('/api/ra-bills/:id', () => HttpResponse.json(draft())),
     http.get('/api/wastage/recoverable', () => HttpResponse.json({ contractorId, totalPaise: 0, recoveries: [] })),
     http.post('/api/ra-bills', async ({ request }) => {
       creates.push((await request.json()) as { deductions: unknown[] });
+      if (saveOk) return HttpResponse.json(draft(), { status: 201 });
       return HttpResponse.json({ code: 'STOP', message: 'Stopped by the test after reading the request.' }, { status: 409 });
     }),
   );
 });
-function mount() {
-  const root = createRootRoute({ component: () => <RaBillForm workOrderId={woId} onSaved={vi.fn()} /> });
+function mount(ra?: RaDetail, onSaved = vi.fn()) {
+  const root = createRootRoute({ component: () => <RaBillForm ra={ra} workOrderId={woId} onSaved={onSaved} /> });
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }) });
   return render(
     <QueryClientProvider client={testQueryClient()}>
@@ -143,4 +195,37 @@ it('within the norm: nothing to add', async () => {
   const panel = await screen.findByRole('region', { name: 'Material against the norm' }, { timeout: 4000 });
   expect(panel.textContent).toContain('Within the norm');
   expect(within(panel).queryByRole('button', { name: 'Add excess material deduction' })).toBeNull();
+}, 20_000);
+
+it('a contractor holding several orders with this material: the contractor total, no deduction offered', async () => {
+  preview.materialCheck = preview.materialCheck!.map((r) => ({ ...r, orderCount: 2, suggestedPaise: 0 }));
+  mount();
+  const panel = await screen.findByRole('region', { name: 'Material against the norm' }, { timeout: 4000 });
+  expect(panel.textContent).toContain('Contractor total across 2 orders');
+  expect(panel.textContent).toContain('Not suggested as a deduction: issues do not say which order they were for.');
+  expect(within(panel).queryByRole('button', { name: 'Add excess material deduction' })).toBeNull();
+}, 20_000);
+
+it('shows the material check while a draft bill is edited, and reads it again after saving', async () => {
+  const onSaved = vi.fn();
+  mount(draft(), onSaved);
+  const panel = await screen.findByRole('region', { name: 'Material against the norm' }, { timeout: 4000 });
+  expect(panel.textContent).toContain('12 bag over');
+  expect(checkReads).toBe(1);
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  await waitFor(() => expect(checkReads).toBe(2));
+}, 20_000);
+
+it('does not read the preview again after a new bill is saved', async () => {
+  saveOk = true;
+  const onSaved = vi.fn();
+  mount(undefined, onSaved);
+  await screen.findByRole('region', { name: 'Material against the norm' }, { timeout: 4000 });
+  expect(previewReads).toBe(1);
+  await userEvent.type(screen.getByPlaceholderText('As on their bill or invoice'), 'FIC-16');
+  await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 200));
+  expect(previewReads).toBe(1);
 }, 20_000);

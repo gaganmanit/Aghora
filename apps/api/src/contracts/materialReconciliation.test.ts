@@ -16,10 +16,10 @@ const ok = (res: { statusCode: number; body: string }, status = 200) => {
 };
 const act = (u: BillWorld['owner'], path: string, id: string, action: string) => call(w.app, u, 'POST', `/api/${path}/${id}/${action}`, {});
 
-/** An issued order for a new contractor: RCC (cement norm) and shuttering (no norm). */
-async function order(name: string, pan: string) {
-  const contractorId = ok(await call(w.app, w.accountant, 'POST', '/api/contractors', { name, pan, profile: { model: 'labour_only' } }), 201).id;
-  const card = ok(await call(w.app, w.accountant, 'POST', '/api/rate-cards', {
+/** An issued order for a new contractor (or another order for `existing`): RCC (cement norm) and shuttering (no norm). */
+async function order(name: string, pan: string, existing?: { contractorId: string; cardId: string }) {
+  const contractorId = existing?.contractorId ?? ok(await call(w.app, w.accountant, 'POST', '/api/contractors', { name, pan, profile: { model: 'labour_only' } }), 201).id;
+  const card = existing ? ok(await call(w.app, w.accountant, 'GET', `/api/rate-cards/${existing.cardId}`)) : ok(await call(w.app, w.accountant, 'POST', '/api/rate-cards', {
     contractorId,
     title: 'Labour rates',
     validFrom: '2026-11-01',
@@ -35,7 +35,7 @@ async function order(name: string, pan: string) {
   ok(await act(w.accountant, 'work-orders', wo.id, 'submit'));
   ok(await act(w.manager, 'work-orders', wo.id, 'verify'));
   const issued = ok(await act(w.owner, 'work-orders', wo.id, 'approve'));
-  return { contractorId, woId: wo.id as string, rcc: issued.items[0].id as string, shutter: issued.items[1].id as string };
+  return { contractorId, cardId: card.id as string, woId: wo.id as string, rcc: issued.items[0].id as string, shutter: issued.items[1].id as string };
 }
 
 async function verifiedMb(woId: string, date: string, lines: unknown[]) {
@@ -108,6 +108,33 @@ describe('material against the norm on the running bill', () => {
     await verifiedMb(a.woId, TODAY, [{ woItemId: a.shutter, location: 'Slab 2', description: 'Shuttering', nos: '1', length: '10', breadth: '1' }]);
     const [row] = await check(a.woId);
     expect(row).toMatchObject({ excessValuePaise: 456_000, deductedBeforePaise: 200_000, suggestedPaise: 256_000 });
+  });
+
+  it('a contractor with two orders using the same material: the contractor total, and no automatic deduction', async () => {
+    const one = await order('Gupta Builders', 'ABCPG1234K');
+    const two = await order('Gupta Builders', 'ABCPG1234K', one);
+    await verifiedMb(one.woId, '2026-12-10', [{ woItemId: one.rcc, location: 'Slab 1', description: 'Slab', nos: '1', length: '25', breadth: '1', height: '1' }]);
+    await verifiedMb(two.woId, '2026-12-10', [{ woItemId: two.rcc, location: 'Plinth', description: 'Plinth beams', nos: '1', length: '10', breadth: '1', height: '1' }]);
+    // 300 bags to the contractor: 200 + 80 expected across both orders, 288.4 allowed.
+    await cementUsed('2026-12-12', one.contractorId, '300');
+    for (const woId of [one.woId, two.woId]) {
+      const [row] = await check(woId);
+      expect(row).toMatchObject({
+        orderCount: 2, measuredQtyToDate: '35.000', expectedQty: '280.000', allowedQty: '288.400',
+        issuedQtyToDate: '300.000', excessQty: '11.600', excessValuePaise: 440_800, suggestedPaise: 0,
+      });
+    }
+  });
+
+  it('a draft bill being edited has its own material check', async () => {
+    const d = await order('Mishra Masonry', 'ABCPM1234K');
+    await verifiedMb(d.woId, '2026-12-10', [{ woItemId: d.rcc, location: 'Slab 1', description: 'Slab', nos: '1', length: '25', breadth: '1', height: '1' }]);
+    await cementUsed('2026-12-13', d.contractorId, '210');
+    const before = await check(d.woId);
+    expect(before[0]).toMatchObject({ orderCount: 1, excessQty: '4.000', suggestedPaise: 152_000 });
+    const ra = ok(await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: d.woId, billDate: TODAY, deductions: [] }), 201);
+    expect(ok(await call(w.app, w.accountant, 'GET', `/api/ra-bills/${ra.id}/material-check`))).toEqual(before);
+    expect((await call(w.app, w.supervisor, 'GET', `/api/ra-bills/${ra.id}/material-check`)).statusCode).toBe(403);
   });
 
   it('within allowance suggests nothing', async () => {
