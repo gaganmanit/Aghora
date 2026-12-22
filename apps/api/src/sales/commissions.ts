@@ -7,6 +7,7 @@ import {
   COMMISSION_PREFIX,
   COMMISSION_STATUSES,
   commissionPaySchema,
+  ERROR_MESSAGES,
   formatINR,
   roundDiv,
   TDS_PAYABLE_ACCOUNT,
@@ -95,6 +96,7 @@ export async function partnerParty(tx: Tx, partnerId: string): Promise<string> {
 async function assertCommissionVoucher(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void> {
   const [c] = await tx.select().from(commissions).where(eq(commissions.voucherId, doc.id));
   if (!c) return;
+  await assertSignedCopyOnRecord(tx, c.bookingId);
   const [partner] = await tx.select({ name: channelPartners.name, partyId: channelPartners.partyId }).from(channelPartners).where(eq(channelPartners.id, c.channelPartnerId));
   const payable = (await systemAccount(tx, COMMISSION_PAYABLE_ACCOUNT)).id;
   const debits = lines.filter((l) => l.debitPaise > 0);
@@ -113,6 +115,32 @@ async function assertCommissionVoucher(tx: Tx, doc: VoucherDoc, lines: VoucherLi
 }
 
 registerVoucherGuard({ beforeSubmit: assertCommissionVoucher, beforeApprove: assertCommissionVoucher });
+
+/**
+ * A booking whose last signed copy was withdrawn is back to waiting (pre_booking). Its
+ * approved commission keeps its journal, but no money goes out until a signed copy is on
+ * record again (Pass 7, 2.1).
+ */
+async function assertSignedCopyOnRecord(tx: Tx, bookingId: string): Promise<void> {
+  const [b] = await tx.select({ stage: bookings.stage }).from(bookings).where(eq(bookings.id, bookingId));
+  if (b?.stage === 'pre_booking') throw new DomainError('SIGNED_COPY_REQUIRED', 409, ERROR_MESSAGES.SIGNED_COPY_REQUIRED);
+}
+
+/**
+ * The booking's last signed copy is withdrawn (Pass 7, 2.1). The caller holds the booking lock.
+ * A payment voucher in progress refuses the withdrawal; an eligible commission goes back to
+ * accrued; an approved one stays approved, journal and all. A paid one is never reversed here.
+ * Returns the paid commission, if any, so the caller can flag it.
+ */
+export async function undoEligibility(tx: Tx, bookingId: string): Promise<{ netPaise: number; partnerName: string } | null> {
+  const c = await lockedCommission(tx, eq(commissions.bookingId, bookingId));
+  if (!c) return null;
+  if (c.status === 'approved' && c.voucherId) throw new DomainError('COMMISSION_PAYMENT_PENDING', 409, ERROR_MESSAGES.COMMISSION_PAYMENT_PENDING);
+  if (c.status === 'eligible') await tx.update(commissions).set({ status: 'accrued', updatedAt: new Date() }).where(eq(commissions.id, c.id));
+  if (c.status !== 'paid') return null;
+  const [partner] = await tx.select({ name: channelPartners.name }).from(channelPartners).where(eq(channelPartners.id, c.channelPartnerId));
+  return { netPaise: c.netPaise, partnerName: partner!.name };
+}
 
 /** The agreement is executed: an accrued commission becomes eligible for approval. */
 export async function makeEligible(tx: Tx, bookingId: string): Promise<void> {
@@ -262,6 +290,7 @@ export async function commissionRoutes(app: FastifyInstance): Promise<void> {
       if (!c) throw notFound('Commission');
       if (c.status !== 'approved') throw new DomainError('NOT_APPROVED', 409, c.status === 'paid' ? 'This commission is paid' : 'Approve the commission before paying it');
       if (c.voucherId) throw new DomainError('PAYMENT_IN_PROGRESS', 409, 'A payment voucher for this commission already exists');
+      await assertSignedCopyOnRecord(tx, c.bookingId);
       const [b] = await tx.select({ bookingNo: bookings.bookingNo, projectId: bookings.projectId, stage: bookings.stage })
         .from(bookings).where(eq(bookings.id, c.bookingId));
       if (!b) throw notFound('Booking');

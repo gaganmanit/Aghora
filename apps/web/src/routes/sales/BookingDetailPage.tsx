@@ -271,7 +271,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
               canWithdraw={live && me.role === 'owner' && writable}
               canRecord={live && canApprove && writable}
               onRecord={() => setModal('agreement')}
-              onChanged={() => done('Signed copy withdrawn. Record the correct copy.')}
+              onChanged={(notice) => done(notice ?? 'Signed copy withdrawn. The booking waits for the signed agreement.')}
             />
           )}
           <Card flush>

@@ -54,7 +54,8 @@ it('lets only an owner withdraw the signed copy, with a reason, and keeps the fi
   await fail(await withdraw(w.accountant, b.id), 403, 'FORBIDDEN');
   await fail(await withdraw(w.owner, b.id, 'no'), 400, 'VALIDATION');
   const after = await ok(await withdraw(w.owner, b.id));
-  expect(after.stage).toBe('booked');
+  // The last copy is gone, so the booking waits for the signed agreement again (Pass 7, 2.1).
+  expect(after).toMatchObject({ stage: 'pre_booking', agreementDate: null });
   expect(after.signedAgreement).toBeNull();
   expect(after.withdrawnSignedAgreements).toEqual([expect.objectContaining({
     sha256: digest, reason: 'Uploaded the unsigned draft by mistake', withdrawnBy: w.owner.id,
@@ -73,7 +74,7 @@ it('lets only an owner withdraw the signed copy, with a reason, and keeps the fi
   await fail(await withdraw(w.owner, b.id), 404, 'NO_SIGNED_COPY');
 });
 
-it('takes the correct copy after a withdrawal, once, without executing the booking again', async () => {
+it('takes the correct copy after a withdrawal, once, and executes the booking again with it', async () => {
   const { b, fields, wrong, q } = await booked();
   const onFile = async () => (await ok(await go(w.owner, 'GET', `/api/quotations/${q.id}/agreement`))).signedCopyOnFile;
   const summary = async () => (await ok(await go(w.owner, 'GET', '/api/agreements'))).find((a: { quotationId: string }) => a.quotationId === q.id);
@@ -94,12 +95,10 @@ it('takes the correct copy after a withdrawal, once, without executing the booki
   const downloaded = await go(w.accountant, 'GET', `/api/bookings/${b.id}/signed-agreement`);
   expect(downloaded.rawPayload.equals(right)).toBe(true);
   await fail(await uploadSignedAgreement(w.app, w.owner, b.id, fields), 409, 'INVALID_TRANSITION');
+  // The corrected copy executes the booking through the normal path (Pass 7, 2.1).
   const executions = await w.db.select().from(auditLog)
     .where(and(eq(auditLog.entity, 'bookings'), eq(auditLog.entityId, b.id), eq(auditLog.action, 'agreement')));
-  expect(executions).toHaveLength(1);
-  const replacements = await w.db.select().from(auditLog)
-    .where(and(eq(auditLog.entity, 'bookings'), eq(auditLog.entityId, b.id), eq(auditLog.action, 'replace_signed_copy')));
-  expect(replacements).toHaveLength(1);
+  expect(executions).toHaveLength(2);
 });
 
 it('lets only one of two concurrent withdrawals through', async () => {

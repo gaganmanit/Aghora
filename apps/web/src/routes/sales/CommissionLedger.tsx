@@ -1,4 +1,4 @@
-import { bpsPct, can, formatINR, type CommissionStatus, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
+import { bpsPct, can, ERROR_MESSAGES, formatINR, type CommissionStatus, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { BadgeCheck, Banknote, Coins } from 'lucide-react';
@@ -130,6 +130,8 @@ export function CommissionLedger({ partnerId, rows: given }: { partnerId?: strin
           >
             Approve
           </Button>
+        ) : c.status === 'approved' && !c.voucherId && canPay && c.bookingStage === 'pre_booking' ? (
+          <p className="max-w-48 text-label text-amber-800">{ERROR_MESSAGES.SIGNED_COPY_REQUIRED}</p>
         ) : c.status === 'approved' && !c.voucherId && canPay ? (
           <Button
             size="sm"

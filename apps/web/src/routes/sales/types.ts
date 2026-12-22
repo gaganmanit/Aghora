@@ -386,6 +386,10 @@ export interface BookingDetail {
   stages: BookingStageRow[];
   receipts: BookingReceipt[];
   commission: (Omit<Commission, 'bookingNo' | 'bookingStage' | 'projectCode' | 'unitNo' | 'clientName'> & { tdsBps: number }) | null;
+  /** COMMISSION_ALREADY_PAID: the partner was paid, then the last signed copy was withdrawn. */
+  warnings?: Array<'COMMISSION_ALREADY_PAID'>;
+  /** Set by a withdrawal that left another signed copy on record. */
+  notice?: string;
   money: {
     agreementValuePaise: number;
     gstPaise: number;

@@ -277,11 +277,11 @@ test('negotiates products, services and sections and records a checked copy afte
   await expect(confirmWithdraw).toBeEnabled();
   await page.screenshot({ path: info.outputPath('withdraw-signed-copy-mobile.png'), animations: 'disabled' });
   await confirmWithdraw.click();
-  await expect(page.getByText('The signed copy was withdrawn')).toBeVisible();
+  await expect(page.getByText('Waiting for the signed agreement')).toBeVisible();
   await expect(button('Download signed PDF')).toHaveCount(0);
   await mobileWidth(page);
   await page.screenshot({ path: info.outputPath('withdrawn-signed-copy-mobile.png') });
-  await button('Record the correct signed copy').click();
+  await button('Record signed copy').click();
   const correct = page.getByRole('dialog', { name: 'Record signed agreement' });
   const corrected = new jsPDF();
   corrected.text(['LOCAL TEST ONLY', client, 'Corrected signed copy'], 15, 20);

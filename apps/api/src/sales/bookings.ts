@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
 import { assertMoneyOperator, moneyRequest, readMoneyRequest } from './bookingMoneyRequest.js';
 import { MAX_FILE_BYTES } from '../files/routes.js';
-import { awaitsCorrectedCopy, readSignedCopy, registerSignedDownload, retainSignedCopy, signedAgreementDetails, signedCopyRequired } from './signedAgreement.js';
+import { readSignedCopy, registerSignedDownload, retainSignedCopy, signedAgreementDetails, signedCopyRequired } from './signedAgreement.js';
 import { and, asc, desc, eq, getTableColumns, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -261,6 +261,8 @@ export async function getBooking(db: DbOrTx, id: string) {
     stages: stageRows,
     receipts,
     commission: commission ?? null,
+    /** Codes the booking page explains. COMMISSION_ALREADY_PAID: paid, then the last signed copy was withdrawn. */
+    warnings: b.stage === 'pre_booking' && commission?.status === 'paid' ? ['COMMISSION_ALREADY_PAID' as const] : [],
     money: {
       agreementValuePaise: b.agreementValuePaise,
       gstPaise: gst.gstPaise,
@@ -435,17 +437,11 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
       const b = await lockBooking(tx, id);
-      // After an owner withdrew a wrong upload, the corrected copy is recorded on the
-      // executed booking without executing it again (code check 14 Dec, M-8).
-      const correcting = !!signed && (await awaitsCorrectedCopy(tx, b));
-      if (b.stage !== 'pre_booking' && !correcting) throw new DomainError('INVALID_TRANSITION', 409, b.stage === 'booked' ? 'The agreement is already executed' : 'The booking is cancelled');
+      // A booking whose last signed copy was withdrawn is a pre-booking again: the corrected
+      // copy executes it through this same path, with its own date (Pass 7, 2.1).
+      if (b.stage !== 'pre_booking') throw new DomainError('INVALID_TRANSITION', 409, b.stage === 'booked' ? 'The agreement is already executed' : 'The booking is cancelled');
       if (agreementDate < b.bookingDate) throw new DomainError('BAD_DATE', 422, 'The agreement cannot be dated before the booking');
       await assertAgreementApproval(tx, b, actor);
-      if (correcting) {
-        const proof = await retainSignedCopy(tx, b, actor.id, signed!);
-        await writeAudit(tx, { actor, ...audit, action: 'replace_signed_copy', entity: 'bookings', entityId: id, after: proof });
-        return;
-      }
       if (b.kind === 'turnkey' && !signed) throw signedCopyRequired();
       const proof = signed ? await retainSignedCopy(tx, b, actor.id, signed) : {};
       await tx.update(bookings).set({ stage: 'booked', agreementDate, holdUntil: null, updatedAt: new Date() }).where(eq(bookings.id, id));

@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { api, apiBlob, ApiError } from '../../api';
-import { renderWithQuery } from '../../test-utils';
+import { expectEachMessageOnce, renderWithQuery } from '../../test-utils';
 import { SignedAgreementCard, SignedAgreementDialog, SignedDownloadButton } from './SignedAgreement';
 import { todayIst } from '../../workflow';
 import type { BookingDetail } from './types';
@@ -197,11 +197,32 @@ it('after a withdrawal, keeps the withdrawn copy listed and asks for the correct
   const u = userEvent.setup();
   const record = vi.fn();
   const withdrawn = { ...recorded, reason: 'Unsigned draft uploaded', withdrawnBy: 'owner', withdrawnByName: 'Owner user', withdrawnAt: '2026-12-12T05:00:00Z' };
-  renderWithQuery(<SignedAgreementCard booking={{ ...booking, stage: 'booked', agreementDate: todayIst(), signedAgreement: null, withdrawnSignedAgreements: [withdrawn] }} canRecord onRecord={record} />);
-  expect(screen.getByText('The signed copy was withdrawn')).toBeTruthy();
+  renderWithQuery(<SignedAgreementCard booking={{ ...booking, stage: 'pre_booking', agreementDate: null, signedAgreement: null, withdrawnSignedAgreements: [withdrawn] }} canRecord onRecord={record} />);
   expect(screen.queryByRole('button', { name: 'Download signed PDF' })).toBeNull();
   expect(screen.getByText(/Unsigned draft uploaded/)).toBeTruthy();
   expect(screen.getByText(/Withdrawn by Owner user/)).toBeTruthy();
-  await u.click(screen.getByRole('button', { name: 'Record the correct signed copy' }));
+  await u.click(screen.getByRole('button', { name: 'Record signed copy' }));
   expect(record).toHaveBeenCalledOnce();
+});
+
+// Pass 7, 2.1: withdrawing the last copy undoes the execution.
+const withdrawnCopy = { ...recorded, reason: 'Unsigned draft uploaded', withdrawnBy: 'owner', withdrawnByName: 'Owner user', withdrawnAt: '2026-12-12T05:00:00Z' };
+
+it('after withdrawing the last copy the page says the agreement is waiting', () => {
+  renderWithQuery(<SignedAgreementCard booking={{ ...booking, stage: 'pre_booking', agreementDate: null, signedAgreement: null, withdrawnSignedAgreements: [withdrawnCopy] }} canRecord onRecord={() => {}} />);
+  expect(screen.getByText('Waiting for the signed agreement')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Record signed copy' })).toBeTruthy();
+});
+
+it('paid commission warning is shown once', () => {
+  const paid = {
+    ...booking, stage: 'pre_booking' as const, agreementDate: null, signedAgreement: null, withdrawnSignedAgreements: [withdrawnCopy],
+    channelPartner: { id: 'p1', name: 'Fictional Realty', firmName: null, phone: '9800000000' },
+    commission: { netPaise: 1666000, status: 'paid' } as BookingDetail['commission'],
+    warnings: ['COMMISSION_ALREADY_PAID' as const],
+  };
+  const { container } = renderWithQuery(<SignedAgreementCard booking={paid} canRecord onRecord={() => {}} />);
+  const text = 'Commission of ₹16,660.00 was already paid to Fictional Realty. If this sale does not go ahead, recover it from the partner.';
+  expect(screen.getAllByText(text)).toHaveLength(1);
+  expectEachMessageOnce(container);
 });

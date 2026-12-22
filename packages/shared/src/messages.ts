@@ -161,4 +161,10 @@ export const RECOVERY_JARGON = [
  */
 export const ERROR_MESSAGES = {
   QA_PASS_REQUIRED: (stage: string) => `Inspect and pass ${stage} before marking it done or billing it.`,
+  // Pass 7, Group 2: quotation, sales and bookings, JV.
+  COMMISSION_PAYMENT_PENDING: 'A commission payment for this booking is in progress. Discard it first, then withdraw the copy.',
+  SIGNED_COPY_REQUIRED: 'Record the corrected signed agreement before paying this commission.',
+  COMMISSION_ALREADY_PAID: (amount: string, partner: string) =>
+    `Commission of ${amount} was already paid to ${partner}. If this sale does not go ahead, recover it from the partner.`,
+  ANOTHER_SIGNED_COPY: 'Another signed copy is still on record; the booking stays executed.',
 } as const;

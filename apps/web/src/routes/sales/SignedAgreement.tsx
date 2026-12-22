@@ -1,4 +1,4 @@
-import { formatINR, TIER_LABEL } from '@aghora/shared';
+import { ERROR_MESSAGES, formatINR, TIER_LABEL } from '@aghora/shared';
 import { useMutation } from '@tanstack/react-query';
 import { Download, FileSignature, Undo2 } from 'lucide-react';
 import { useState } from 'react';
@@ -37,19 +37,19 @@ export function SignedDownloadButton({ bookingId, bookingNo }: { bookingId: stri
  * An owner withdraws a wrongly uploaded signed copy, with a reason (code check 14 Dec, M-8).
  * The file stays on record; it only stops counting as the signed copy.
  */
-function WithdrawDialog({ booking, onClose, onDone }: { booking: BookingDetail; onClose: () => void; onDone: () => void | Promise<void> }) {
+function WithdrawDialog({ booking, onClose, onDone }: { booking: BookingDetail; onClose: () => void; onDone: (notice?: string) => void | Promise<void> }) {
   const [reason, setReason] = useState('');
   const ready = reason.trim().length >= 5;
   const withdraw = useMutation({
     mutationFn: () => api<BookingDetail>(`/api/bookings/${booking.id}/signed-agreement/withdraw`, { method: 'POST', body: { reason: reason.trim() } }),
-    onSuccess: () => onDone(),
+    onSuccess: (saved) => onDone(saved.notice),
   });
   return (
     <Dialog
       title="Withdraw wrong upload?"
       size="md"
       icon={Undo2}
-      description="Use this only when the uploaded PDF is the wrong file. It stays on record with your reason, but no longer counts as the signed copy. Then record the correct copy."
+      description="Use this only when the uploaded PDF is the wrong file. It stays on record with your reason, but no longer counts as the signed copy. If it is the only copy, the booking waits for the signed agreement again and a partner’s commission cannot be paid until you record the correct copy."
       onClose={withdraw.isPending ? () => {} : onClose}
       footer={
         <>
@@ -80,13 +80,19 @@ export function SignedAgreementCard({
   canWithdraw?: boolean;
   canRecord?: boolean;
   onRecord?: () => void;
-  onChanged?: () => void | Promise<void>;
+  onChanged?: (notice?: string) => void | Promise<void>;
 }) {
   const proof = booking.signedAgreement;
   const withdrawn = booking.withdrawnSignedAgreements ?? [];
   const [withdrawing, setWithdrawing] = useState(false);
+  const paid = booking.warnings?.includes('COMMISSION_ALREADY_PAID') && booking.commission;
   return (
     <Card title="Signed agreement" bodyClassName="space-y-3">
+      {paid && (
+        <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          {ERROR_MESSAGES.COMMISSION_ALREADY_PAID(formatINR(paid.netPaise), booking.channelPartner?.name ?? 'the partner')}
+        </p>
+      )}
       {proof ? (
         <>
           <p className="text-sm text-slate-600">
@@ -127,13 +133,13 @@ export function SignedAgreementCard({
         </>
       ) : withdrawn.length > 0 ? (
         <>
-          <p className="text-sm font-medium text-slate-800">The signed copy was withdrawn</p>
+          <p className="text-sm font-medium text-slate-800">Waiting for the signed agreement</p>
           <p className="text-sm text-slate-600">
-            The uploaded PDF was the wrong file. The booking stays booked. Record the correct signed copy.
+            The uploaded PDF was the wrong file and was withdrawn. The booking is not executed until the correct signed copy is recorded. The client’s scope stays reserved.
           </p>
           {canRecord && onRecord && (
             <Button icon={FileSignature} onClick={onRecord}>
-              Record the correct signed copy
+              Record signed copy
             </Button>
           )}
         </>
@@ -169,9 +175,9 @@ export function SignedAgreementCard({
         <WithdrawDialog
           booking={booking}
           onClose={() => setWithdrawing(false)}
-          onDone={async () => {
+          onDone={async (notice) => {
             setWithdrawing(false);
-            await onChanged?.();
+            await onChanged?.(notice);
           }}
         />
       )}
