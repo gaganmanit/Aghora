@@ -5,6 +5,7 @@ import { SalesFollowUp } from './SalesFollowUp';
 import { SupplierReview } from './SupplierReview';
 import { SiteQuality } from './SiteQuality';
 import { ProjectPerformance } from './ProjectPerformance';
+import { SiteDay } from './SiteDay';
 
 /**
  * Every dashboard design the app can show. Each pass may add one; none is ever removed, so
@@ -79,6 +80,14 @@ export const DESIGNS: readonly DashboardDesign[] = [
     sources: 'docs/research/dashboards/pass-05.md',
     thumbnail: '/dashboard-designs/supplier-review.svg',
     component: SupplierReview,
+  },
+  {
+    id: 'site-day', name: 'Site day', pass: 7,
+    description: 'Did each active site report today, who was there, and what stopped work. No money is shown.',
+    highlights: ['Sites reported, people recorded, open blockers', 'Each site: report, direct labour, contractors, last 7 days', 'Blockers, material checks and reports to review'],
+    sources: 'docs/research/dashboards/pass-07.md',
+    thumbnail: '/dashboard-designs/site-day.svg',
+    component: SiteDay,
   },
 ];
 

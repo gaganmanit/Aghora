@@ -260,3 +260,27 @@ describe('Supervisor sites', () => {
     expect(attendance).toEqual([]);
   });
 });
+
+describe('Design 7', () => {
+  it('design 7 is listed and renders', async () => {
+    expect(designById('site-day')).toMatchObject({ id: 'site-day', name: 'Site day', pass: 7, sources: 'docs/research/dashboards/pass-07.md' });
+    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7]);
+    renderApp('/settings');
+    const card = await screen.findByRole('listitem', { name: 'Site day design' });
+    expect(within(card).getByText('Pass 7')).toBeTruthy();
+    expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=site-day');
+    for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
+  });
+
+  it('renders Site day as the chosen design', async () => {
+    design = { userDesign: 'site-day', companyDefault: 'classic', effective: 'site-day' };
+    server.use(
+      http.get('/api/dashboard/site-day', () =>
+        HttpResponse.json({ date: '2026-12-22', isToday: true, activeProjects: 0, reported: 0, peopleRecorded: 0, openBlockers: 0, hoursLostOpen: 0, awaitingReview: 0, sites: [], blockers: [], materialChecks: [], review: [] }),
+      ),
+    );
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Site day' })).toBeTruthy();
+    expect(await screen.findByText('No active sites.')).toBeTruthy();
+  });
+});
