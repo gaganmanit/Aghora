@@ -16,6 +16,7 @@ import { ApprovalsPage } from './routes/approvals/ApprovalsPage';
 import { BillDetailPage } from './routes/bills/BillDetailPage';
 import { BillsPage } from './routes/bills/BillsPage';
 import { NewBillPage } from './routes/bills/NewBillPage';
+import { DebitNoteDetailPage, DebitNotesPage, NewDebitNotePage } from './routes/bills/DebitNotes';
 import { InvoiceDetailPage } from './routes/invoices/InvoiceDetailPage';
 import { InvoicePrintPage } from './routes/invoices/InvoicePrintPage';
 import { InvoicesPage } from './routes/invoices/InvoicesPage';
@@ -710,6 +711,20 @@ const unitsRoute = createRoute({
   },
 });
 
+// Pass 7 Group 3: supplier debit notes, inside the Bills section.
+const debitNotesRoute = createRoute({ getParentRoute: () => appRoute, path: '/debit-notes', beforeLoad: guardSection('/bills'), component: DebitNotesPage });
+const newDebitNoteRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/debit-notes/new',
+  beforeLoad: guardCreate('/bills', 'bills.create', '/debit-notes'),
+  validateSearch: (s: Record<string, unknown>): { billId?: string } => uuidSearch('billId')(s),
+  component: function NewDebitNoteRoute() {
+    const { billId } = newDebitNoteRoute.useSearch();
+    return <NewDebitNotePage key={billId ?? ''} billId={billId ?? ''} />;
+  },
+});
+const debitNoteDetailRoute = detailRoute('/debit-notes/$id', '/bills', DebitNoteDetailPage);
+
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
 
@@ -797,6 +812,9 @@ const routeTree = rootRoute.addChildren([
     partnerDetailRoute,
     jvDetailRoute,
     jvApprovalRoute,
+    debitNotesRoute,
+    newDebitNoteRoute,
+    debitNoteDetailRoute,
     notFoundRoute,
   ]),
 ]);

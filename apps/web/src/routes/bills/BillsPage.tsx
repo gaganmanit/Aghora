@@ -1,7 +1,7 @@
 import { can, type DocStatus } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Plus, ReceiptIndianRupee } from 'lucide-react';
+import { FileMinus, Plus, ReceiptIndianRupee } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -73,12 +73,18 @@ export function BillsPage() {
         title="Purchase bills"
         description="Bills from suppliers and contractors, with GST and TDS."
         actions={
-          canCreate && (
-            <Link to="/bills/new" className={buttonClass()}>
-              <Plus className="size-4" aria-hidden="true" />
-              New bill
+          <>
+            <Link to="/debit-notes" className={buttonClass({ variant: 'secondary' })}>
+              <FileMinus className="size-4" aria-hidden="true" />
+              Debit notes
             </Link>
-          )
+            {canCreate && (
+              <Link to="/bills/new" className={buttonClass()}>
+                <Plus className="size-4" aria-hidden="true" />
+                New bill
+              </Link>
+            )}
+          </>
         }
       />
       <DocStatusTabs value={status} onChange={setStatus} rows={list.data ? filtered : undefined} />

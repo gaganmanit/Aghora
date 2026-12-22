@@ -6,6 +6,8 @@ import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
  * (the API strips rates, amounts, taxes, totals, TDS and attachments).
  */
 export interface BillLineRow {
+  /** Bill line id (a debit note names the line it takes from). */
+  id?: string;
   lineNo: number;
   description: string;
   hsnSac: string | null;
@@ -94,6 +96,10 @@ export interface BillDetail extends BillSummary, DocCreator {
   match?: BillMatch | null;
   attachments?: Attachment[];
   history: HistoryStep[];
+  /** Debit notes against the bill that are not cancelled (office view). */
+  debitNotes?: Array<{ id: string; docNo: string | null; date: string; status: DocStatus; reason: string; totalPaise: number }>;
+  /** Total of the approved ones. */
+  debitNotesPaise?: number;
 }
 
 /** Query keys: one bill, and every bill list. */

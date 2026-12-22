@@ -1,7 +1,7 @@
 import { can, formatINR } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CalendarDays, FolderKanban, Hash, MapPin, Pencil, Percent, ShoppingCart, Truck, UserRound } from 'lucide-react';
+import { CalendarDays, FileMinus, FolderKanban, Hash, MapPin, Pencil, Percent, ShoppingCart, Truck, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -11,6 +11,7 @@ import { DocLoadError } from '../../components/DocLoadError';
 import {
   BackLink,
   Button,
+  buttonClass,
   Callout,
   Card,
   DataTable,
@@ -27,6 +28,7 @@ import { accountLabel, bpsLabel, byId, projectLabel, useAccounts, useParties, us
 import { stateLabel } from '../../states';
 import { BillForm } from './BillForm';
 import { BillTotals } from './BillTotals';
+import { BillDebitNotes, mayMakeDebitNote } from './DebitNotes';
 import { MatchPanel } from './MatchPanel';
 import { billKey, formatQty, type BillDetail, type BillLineRow } from './types';
 
@@ -149,8 +151,14 @@ function BillView({ b }: { b: BillDetail }) {
           </>
         }
         actions={
-          office && ((isDraft && isCreator) || workflow.buttons) ? (
+          office && ((isDraft && isCreator) || workflow.buttons || mayMakeDebitNote(b, me.role)) ? (
             <>
+              {mayMakeDebitNote(b, me.role) && (
+                <Link to="/debit-notes/new" search={{ billId: b.id }} className={buttonClass({ variant: 'secondary' })}>
+                  <FileMinus className="size-4" aria-hidden="true" />
+                  Make debit note
+                </Link>
+              )}
               {isDraft && isCreator && (
                 <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
                   Edit draft
@@ -260,6 +268,7 @@ function BillView({ b }: { b: BillDetail }) {
         </div>
 
         <div className="min-w-0 space-y-5">
+          {office && <BillDebitNotes bill={b} />}
           {office && b.attachments && (
             <Card title={<span id="files-h">Bill photo</span>} aria-labelledby="files-h" bodyClassName="space-y-4 p-4 md:p-5">
               {isDraft && b.attachments.length === 0 ? (
