@@ -69,8 +69,8 @@ async function failCreate(body: Record<string, unknown>, status: number, code: s
 }
 
 describe('settings', () => {
-  it('seeds tds.sections with 194C rates', async () => {
-    expect(await getSetting(w.db, 'tds.sections')).toEqual({ '194C-IND': 100, '194C-OTH': 200 });
+  it('seeds tds.sections with 194C, 194J and 194I rates', async () => {
+    expect(await getSetting(w.db, 'tds.sections')).toEqual({ '194C-IND': 100, '194C-OTH': 200, '194J-PROF': 1000, '194J-TECH': 200, '194I-PM': 200, '194I-LB': 1000 });
     const bad = await go(w.owner, 'PUT', '/api/settings/tds.sections', { value: { '194C-IND': -1, '194C-OTH': 200 } });
     expect(bad.statusCode).toBe(400);
     const ok = await go(w.owner, 'PUT', '/api/settings/tds.sections', { value: { '194C-IND': 100, '194C-OTH': 200 } });
