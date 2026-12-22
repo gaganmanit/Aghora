@@ -88,7 +88,12 @@ function deriveState<T extends { gstin?: string | null; stateCode?: string | nul
 }
 
 export const partyCreateSchema = z
-  .object({ type: z.enum(PARTY_TYPES), ...partyFields })
+  .object({
+    type: z.enum(PARTY_TYPES),
+    ...partyFields,
+    /** Create even though a party with the same GSTIN or PAN exists (after PARTY_POSSIBLE_DUPLICATE). */
+    confirmDuplicate: z.boolean().optional(),
+  })
   .strict()
   .superRefine(partyRules)
   .transform(deriveState);

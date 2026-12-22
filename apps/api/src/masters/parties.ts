@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { PARTY_TYPES, partyCreateSchema, partyPatchSchema } from '@aghora/shared';
+import { ERROR_MESSAGES, PARTY_TYPES, partyCreateSchema, partyPatchSchema } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
@@ -54,6 +54,31 @@ async function createPartnerLedgers(tx: DbOrTx, party: { id: string; name: strin
   }
 }
 
+const withoutConfirm = <T extends { confirmDuplicate?: boolean }>({ confirmDuplicate: _c, ...rest }: T) => rest;
+
+/** The PAN a party trades under: its own, else the one inside its GSTIN. */
+const panOf = (p: { pan?: string | null; gstin?: string | null }) => p.pan ?? p.gstin?.slice(2, 12) ?? null;
+
+/**
+ * Parties that are likely the same as a new one: the same GSTIN, or the same PAN (given, or
+ * inside the GSTIN) under a different GSTIN, such as a branch in another state.
+ */
+async function possibleDuplicates(db: DbOrTx, p: { gstin?: string | null; pan?: string | null }) {
+  const pan = panOf(p);
+  if (!p.gstin && !pan) return [];
+  return db
+    .select({ id: parties.id, name: parties.name, type: parties.type, gstin: parties.gstin, pan: parties.pan })
+    .from(parties)
+    .where(
+      or(
+        p.gstin ? eq(parties.gstin, p.gstin) : undefined,
+        pan ? or(eq(parties.pan, pan), sql`substr(${parties.gstin}, 3, 10) = ${pan}`) : undefined,
+      ),
+    )
+    // The same GSTIN first, then the same PAN.
+    .orderBy(sql`${parties.gstin} is not distinct from ${p.gstin ?? null} desc`, parties.name);
+}
+
 export async function partyRoutes(app: FastifyInstance): Promise<void> {
   const write = [app.authenticate, requirePermission('masters.write')];
 
@@ -81,11 +106,21 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/parties', { preHandler: write }, async (req, reply) => {
-    const body = partyCreateSchema.parse(req.body);
+    const { confirmDuplicate, ...body } = partyCreateSchema.parse(req.body);
+    const matches = await possibleDuplicates(app.db, body);
+    if (matches.length > 0 && confirmDuplicate !== true) {
+      // A warning, not a refusal: branches can share a PAN. The screen asks "Create anyway?".
+      return reply.status(409).send({
+        code: 'PARTY_POSSIBLE_DUPLICATE',
+        message: ERROR_MESSAGES.PARTY_POSSIBLE_DUPLICATE(matches.map((m) => m.name).join(', ')),
+        details: { matches },
+      });
+    }
     const created = await app.db.transaction(async (tx) => {
       const [row] = await tx.insert(parties).values(body).returning();
       if (row!.type === 'partner') await createPartnerLedgers(tx, row!);
-      await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'parties', entityId: row!.id, after: row });
+      const after = matches.length > 0 ? { ...row, confirmedDuplicate: true, matches: matches.map((m) => m.id) } : row;
+      await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'parties', entityId: row!.id, after });
       return row!;
     });
     return reply.status(201).send(created);
@@ -123,7 +158,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
       const reverify = identityChanged && before.verificationStatus === 'verified';
       const [after] = await tx
         .update(parties)
-        .set({ ...merged, ...(identityChanged ? { verificationRevision: randomUUID() } : {}), ...(reverify ? { verificationStatus: 'unverified' as const, verificationId: null } : {}) })
+        .set({ ...withoutConfirm(merged), ...(identityChanged ? { verificationRevision: randomUUID() } : {}), ...(reverify ? { verificationStatus: 'unverified' as const, verificationId: null } : {}) })
         .where(eq(parties.id, id))
         .returning();
       if (reverify) {

@@ -172,4 +172,20 @@ export const ERROR_MESSAGES = {
   TDS_SECTION_REQUIRED: 'Choose the section the client deducted TDS under: 194-IA or 194C.',
   UNIT_LANDOWNER_SHARE: "This unit is the landowners' share and cannot be sold.",
   NOT_REVENUE_SHARE: 'A landowner statement is for a revenue-share JV. This JV shares area: see the landowner units.',
+  // Pass 7, Group 3: accounts and tax, procurement, vendors and items.
+  PARTY_POSSIBLE_DUPLICATE: (names: string) =>
+    `${names} already has this GSTIN or PAN. Check it is not the same party before you create another.`,
+  ITEM_POSSIBLE_DUPLICATE: (names: string) =>
+    `${names} has nearly the same name. Use that item, or create this one only if it is different.`,
+  NOT_AMENDABLE: 'Only an issued order that is still open can be changed. Cancelled and short-closed orders cannot.',
+  PO_QTY_BELOW_RECEIVED: (line: string, received: string) => `${line}: ${received} has already been received, so the quantity cannot go below that.`,
+  PO_RATE_BILLED: (line: string) => `${line} has already been billed, so its rate cannot change.`,
+  PO_AMENDMENT_PENDING: 'A change to this order is already waiting for approval. Approve or reject it first.',
+  PO_NO_AMENDMENT: 'There is no change waiting for approval on this order.',
+  PO_AMENDMENT_UNCHANGED: 'Nothing is different from the order as it stands. Change a quantity or a rate, or add a line.',
+  DEBIT_NOTE_EXCEEDS_BILL: (line: string) => `${line}: this is more than was billed, counting the debit notes already made.`,
+  DEBIT_NOTE_BILL_NOT_POSTED: 'A debit note can be made only against an approved bill.',
+  DEBIT_NOTE_EMPTY_LINE: (line: string) => `${line}: give the quantity returned or the amount claimed.`,
+  DEBIT_NOTE_TDS: 'TDS on the original bill is unchanged. CA to confirm.',
+  BILL_HAS_DEBIT_NOTES: 'This bill has debit notes. Cancel or discard them first, then cancel the bill.',
 } as const;

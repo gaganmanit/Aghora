@@ -23,7 +23,8 @@ const read = (r: { statusCode: number; body: string; json(): any }, status = 200
 const create = () =>
   call(w.app, w.accountant, 'POST', '/api/items', {
     code: 'ITEM-REVIEW-' + ++seq,
-    name: 'Fictional reviewed item',
+    // Distinct names: a nearly identical name asks "Create anyway?" (Pass 7, 3.7).
+    name: 'Fictional reviewed item ' + seq,
     category: 'material',
     uom: 'bag',
     gstBps: 1800,

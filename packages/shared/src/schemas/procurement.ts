@@ -112,7 +112,26 @@ const itemFields = {
   active: z.boolean().optional(),
 };
 
-export const itemCreateSchema = z.object(itemFields).strict();
+export const itemCreateSchema = z
+  .object({
+    ...itemFields,
+    /** Create even though an item with nearly the same name exists (after ITEM_POSSIBLE_DUPLICATE). */
+    confirmDuplicate: z.boolean().optional(),
+  })
+  .strict();
+
+/**
+ * An item name as compared for likely duplicates: lower case, "&" as "and", punctuation and
+ * all spaces removed, "kgs" as "kg". "PPC cement, 50 kg" and "PPC Cement 50kg" are the same.
+ */
+export function normaliseItemName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, "")
+    .replace(/kgs/g, "kg");
+}
 export type ItemCreate = z.infer<typeof itemCreateSchema>;
 
 export const itemPatchSchema = z

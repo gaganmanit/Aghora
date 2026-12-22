@@ -11,7 +11,7 @@ const read = (r: { statusCode: number; body: string; json(): any }, status = 200
 beforeAll(async () => { w = await billWorld(); }, 60_000);
 afterAll(async () => { await w?.ctx.close(); });
 async function rate() {
-  const item = read(await call(w.app, w.accountant, 'POST', '/api/items', { code: 'RATE-REV-' + ++sequence, name: 'Fictional rate revision item', category: 'material', uom: 'bag', gstBps: 1800 }), 201);
+  const item = read(await call(w.app, w.accountant, 'POST', '/api/items', { code: 'RATE-REV-' + ++sequence, name: 'Fictional rate revision item ' + sequence, category: 'material', uom: 'bag', gstBps: 1800 }), 201);
   return read(await call(w.app, w.accountant, 'POST', '/api/vendor-items', { vendorId: w.vendorId, itemId: item.id, ratePaise: 38000, gstBps: 1800, preferredRank: 1, validFrom: date }), 201);
 }
 const patch = (r: { id: string; updatedAt: string }, body: object, actor: Signed = w.accountant, revision: string | undefined = r.updatedAt) => w.app.inject({

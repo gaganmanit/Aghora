@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ITEM_CATEGORIES, can, itemCreateSchema, itemPatchSchema, type ItemCreate } from '@aghora/shared';
+import { ERROR_MESSAGES, ITEM_CATEGORIES, can, itemCreateSchema, itemPatchSchema, normaliseItemName, type ItemCreate } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { assertGstRates } from '../bills/common.js';
@@ -160,21 +160,37 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/items', { preHandler: write }, async (req, reply) => {
-    const body = itemCreateSchema.parse(req.body);
+    const { confirmDuplicate, ...body } = itemCreateSchema.parse(req.body);
     const expected =
       req.headers['x-expected-operator-id'] === undefined ? undefined : z.string().uuid().parse(req.headers['x-expected-operator-id']);
     try {
-      const row = await app.db.transaction(async (tx) => {
+      const result = await app.db.transaction(async (tx) => {
         const actor = await currentItemEditor(tx, req.user.id, expected);
+        // A taken code is a refusal (ITEM_CODE_TAKEN); a similar name only a warning, after it.
+        const [sameCode] = await tx.select({ id: items.id }).from(items).where(eq(items.code, body.code));
+        if (sameCode) throw new DomainError('ITEM_CODE_TAKEN', 409, 'An item with this code already exists');
+        const key = normaliseItemName(body.name);
+        const matches = (await tx.select({ id: items.id, code: items.code, name: items.name, active: items.active }).from(items).orderBy(asc(items.name)))
+          .filter((i) => normaliseItemName(i.name) === key);
+        if (matches.length > 0 && confirmDuplicate !== true) return { matches, created: null };
         await assertGstRates(tx, [body.gstBps]);
         const [created] = await tx
           .insert(items)
           .values({ ...body, hsnSac: body.hsnSac ?? null, reorderLevel: body.reorderLevel ?? null })
           .returning();
-        await writeAudit(tx, { ...auditContext(req), actor, action: 'create', entity: 'items', entityId: created!.id, after: created });
-        return created!;
+        const after = matches.length > 0 ? { ...created, confirmedDuplicate: true, matches: matches.map((m) => m.id) } : created;
+        await writeAudit(tx, { ...auditContext(req), actor, action: 'create', entity: 'items', entityId: created!.id, after });
+        return { matches, created: created! };
       });
-      return reply.status(201).send(itemOut(row));
+      if (!result.created) {
+        // A warning, not a refusal: the screen shows the match and asks "Create anyway?".
+        return reply.status(409).send({
+          code: 'ITEM_POSSIBLE_DUPLICATE',
+          message: ERROR_MESSAGES.ITEM_POSSIBLE_DUPLICATE(result.matches.map((m) => `${m.name} (${m.code})`).join(', ')),
+          details: { matches: result.matches },
+        });
+      }
+      return reply.status(201).send(itemOut(result.created));
     } catch (err) {
       throw codeTaken(err);
     }
