@@ -56,9 +56,12 @@ export function UnitsPage({ projectId: initialProject, leadId }: { projectId?: s
   const canBook = !!me && can(me.role, 'bookings.manage');
 
   const units = list.data ?? [];
-  const count = (s: UnitStatus) => units.filter((u) => u.status === s).length;
+  // Units kept for the landowners are not stock for sale (Pass 7, 2.7).
+  const forSale = (u: UnitRow) => u.share !== 'landowner';
+  const count = (s: UnitStatus) => units.filter((u) => u.status === s && (s !== 'available' || forSale(u))).length;
   const rows = tab === 'all' ? units : units.filter((u) => u.status === tab);
-  const availableValue = units.filter((u) => u.status === 'available').reduce((s, u) => s + u.listPricePaise, 0);
+  const availableValue = units.filter((u) => u.status === 'available' && forSale(u)).reduce((s, u) => s + u.listPricePaise, 0);
+  const landownerCount = units.filter((u) => !forSale(u)).length;
   const soldValue = units.filter((u) => u.status === 'booked' || u.status === 'sold').reduce((s, u) => s + (u.agreementValuePaise ?? 0), 0);
 
   const show = (u: UnitRow, m: 'view' | 'book' = 'view') => {
@@ -121,7 +124,7 @@ export function UnitsPage({ projectId: initialProject, leadId }: { projectId?: s
             </Field>
           </div>
           <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard label="Available" icon={Building2} tone="green" loading={!list.data} value={count('available')} sub={`${compactINR(availableValue)} at list price`} />
+            <StatCard label="Available" icon={Building2} tone="green" loading={!list.data} value={count('available')} sub={`${compactINR(availableValue)} at list price${landownerCount ? ` · ${landownerCount} kept for the landowners` : ''}`} />
             <StatCard label="Held on token" icon={Tag} tone="amber" loading={!list.data} value={count('held')} sub="Pre-bookings awaiting agreement" />
             <StatCard label="Booked" icon={UserRound} tone="blue" loading={!list.data} value={count('booked')} sub="Agreement executed" />
             <StatCard label="Sold" icon={Layers} tone="violet" loading={!list.data} value={count('sold')} sub={`${compactINR(soldValue)} booked and sold`} />

@@ -68,3 +68,10 @@ it('a manager marks an available unit as the landowners\' share', async () => {
   await waitFor(() => expect(patches).toHaveLength(1));
   expect(patches[0]).toMatchObject({ share: 'landowner', landownerNote: 'Fictional allotment' });
 });
+
+it('counts only units for sale as available stock', async () => {
+  units = [base, { ...base, id: newId(), unitNo: 'L-102', share: 'landowner' }];
+  renderApp('/units?projectId=' + project.id);
+  await screen.findByRole('button', { name: /Unit L-102/ });
+  expect(screen.getByText("₹48 L at list price · 1 kept for the landowners")).toBeTruthy();
+});
