@@ -180,6 +180,11 @@ export const ERROR_MESSAGES = {
   NOT_AMENDABLE: 'Only an issued order that is still open can be changed. Cancelled and short-closed orders cannot.',
   PO_QTY_BELOW_RECEIVED: (line: string, received: string) => `${line}: ${received} has already been received, so the quantity cannot go below that.`,
   PO_RATE_BILLED: (line: string) => `${line} has already been billed, so its rate cannot change.`,
+  PO_RATE_RECEIVED: (line: string) =>
+    `${line}: goods have already been received at the order rate, so its rate cannot change. For a price difference on what came, make a debit note; for the rest, make a new order.`,
+  PO_QTY_BELOW_BILLED: (line: string, billed: string) => `${line}: ${billed} has already been billed, so the quantity cannot go below that.`,
+  PO_AMENDMENT_CHANGED:
+    'The change waiting on this order is not the one on your screen. It was withdrawn or replaced. Look at the latest change, then decide again.',
   PO_AMENDMENT_PENDING: 'A change to this order is already waiting for approval. Approve or reject it first.',
   PO_NO_AMENDMENT: 'There is no change waiting for approval on this order.',
   PO_AMENDMENT_UNCHANGED: 'Nothing is different from the order as it stands. Change a quantity or a rate, or add a line.',

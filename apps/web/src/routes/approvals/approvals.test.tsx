@@ -86,6 +86,16 @@ describe('Approvals inbox', () => {
     expect(await (await card(/Purchase bill Shree Traders/)).findByRole('button', { name: 'Approve' })).toBeTruthy();
   });
 
+  it('lists a change waiting on an issued purchase order, to review on the order before deciding', async () => {
+    const change: InboxItem = { ...bill, id: newId(), docType: 'purchase_order', status: 'posted', pendingChange: true, narration: 'Change to PO/26-27/00001 (Shree Cement): Slab grew' };
+    server.use(http.get('/api/approvals/inbox', () => HttpResponse.json([change, bill])));
+    renderApp('/approvals');
+    const row = await card(/Purchase order change Change to PO\/26-27\/00001/);
+    expect(row.getByRole('link', { name: 'Review change' }).getAttribute('href')).toBe('/purchase-orders/' + change.id);
+    expect(row.getByText('Change waiting')).toBeTruthy();
+    expect(row.queryByRole('button', { name: /approve|reject|verify/i })).toBeNull();
+  });
+
   it('lists a voucher and a purchase bill, each linking to its detail screen', async () => {
     renderApp('/approvals');
     const v = await card(/Voucher Site diesel/);

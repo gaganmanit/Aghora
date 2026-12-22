@@ -65,7 +65,7 @@ describe('Change an issued purchase order', () => {
       http.get('/api/purchase-orders/po-1', () => HttpResponse.json(current)),
       http.post('/api/purchase-orders/po-1/amend', async ({ request }) => {
         body = (await request.json()) as Record<string, unknown>;
-        current = po({ pendingAmendment: { reason: 'Slab needs more cement', lines: [{ lineId: 'l1', qty: '150', ratePaise: 38_000 }], proposedBy: MANAGER.id, proposedAt: NOW, oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000 } });
+        current = po({ pendingAmendment: { reason: 'Slab needs more cement', lines: [{ lineId: 'l1', qty: '150', ratePaise: 38_000 }], id: 'amend-1', proposedBy: MANAGER.id, proposedAt: NOW, oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000 } });
         return HttpResponse.json(current);
       }),
     );
@@ -108,32 +108,53 @@ describe('Change an issued purchase order', () => {
 
   it('lets the owner approve a waiting change, and lists the amendment with its date and reason', async () => {
     as(OWNER);
-    let current = po({ pendingAmendment: { reason: 'Slab needs more cement', lines: [{ lineId: 'l1', qty: '150', ratePaise: 38_000 }], proposedBy: MANAGER.id, proposedAt: NOW, oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000 } });
-    let approved = false;
+    let current = po({ pendingAmendment: { reason: 'Slab needs more cement', lines: [{ lineId: 'l1', qty: '150', ratePaise: 38_000 }], id: 'amend-1', proposedBy: MANAGER.id, proposedAt: NOW, oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000 } });
+    let approved: unknown;
     server.use(
       http.get('/api/purchase-orders/po-1', () => HttpResponse.json(current)),
-      http.post('/api/purchase-orders/po-1/amendment/approve', () => {
-        approved = true;
-        current = po({ amendmentNo: 1, totalPaise: 6_726_000, amendments: [{ amendmentNo: 1, reason: 'Slab needs more cement', oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000, createdBy: MANAGER.id, createdAt: NOW, approvedBy: OWNER.id, approvedAt: '2026-12-13T06:00:00.000Z' }] });
+      http.post('/api/purchase-orders/po-1/amendment/approve', async ({ request }) => {
+        approved = await request.json();
+        // Approved at 01:30 on 13 Dec in India, still 12 Dec in UTC.
+        current = po({ amendmentNo: 1, totalPaise: 6_726_000, amendments: [{ amendmentNo: 1, reason: 'Slab needs more cement', oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000, createdBy: MANAGER.id, createdAt: NOW, approvedBy: OWNER.id, approvedAt: '2026-12-12T20:00:00.000Z' }] });
         return HttpResponse.json(current);
       }),
     );
     renderApp('/purchase-orders/po-1');
     const pending = await screen.findByRole('region', { name: 'Change waiting for approval' });
     await userEvent.click(within(pending).getByRole('button', { name: 'Approve change' }));
-    await waitFor(() => expect(approved).toBe(true));
+    // The decision names the change the screen showed.
+    await waitFor(() => expect(approved).toEqual({ amendmentId: 'amend-1' }));
     expect(await screen.findByText('Amendment 1, 13 Dec 2026: Slab needs more cement')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Change waiting for approval' })).toBeNull();
+  });
+
+  it('shows the day the change was proposed in India', async () => {
+    as(OWNER);
+    // 00:30 on 13 Dec in India.
+    server.use(http.get('/api/purchase-orders/po-1', () => HttpResponse.json(po({ pendingAmendment: { id: 'amend-1', reason: 'Late night change', lines: [{ lineId: 'l1', qty: '150', ratePaise: 38_000 }], proposedBy: MANAGER.id, proposedAt: '2026-12-12T19:00:00.000Z', oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000 } }))));
+    renderApp('/purchase-orders/po-1');
+    const pending = await screen.findByRole('region', { name: 'Change waiting for approval' });
+    expect(within(pending).getByText('Proposed on 13 Dec 2026')).toBeTruthy();
+  });
+
+  it('keeps the rate of a line already received', async () => {
+    as(MANAGER);
+    server.use(http.get('/api/purchase-orders/po-1', () => HttpResponse.json(po())));
+    renderApp('/purchase-orders/po-1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Change order' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Change this order' });
+    expect((within(dialog).getByLabelText('Cement OPC 53 rate') as HTMLInputElement).disabled).toBe(true);
+    expect(within(dialog).getByText('Received; for a price difference make a debit note')).toBeTruthy();
   });
 
   it('asks why when a change is rejected', async () => {
     as(OWNER);
     let comment: unknown;
-    const pendingPo = po({ pendingAmendment: { reason: 'Slab needs more cement', lines: [{ lineId: 'l1', qty: '150', ratePaise: 38_000 }], proposedBy: newId(), proposedAt: NOW, oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000 } });
+    const pendingPo = po({ pendingAmendment: { reason: 'Slab needs more cement', lines: [{ lineId: 'l1', qty: '150', ratePaise: 38_000 }], id: 'amend-1', proposedBy: newId(), proposedAt: NOW, oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000 } });
     server.use(
       http.get('/api/purchase-orders/po-1', () => HttpResponse.json(pendingPo)),
       http.post('/api/purchase-orders/po-1/amendment/reject', async ({ request }) => {
-        comment = ((await request.json()) as { comment?: string }).comment;
+        comment = await request.json();
         return HttpResponse.json(po());
       }),
     );
@@ -143,7 +164,7 @@ describe('Change an issued purchase order', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Reject this change?' });
     await userEvent.type(within(dialog).getByLabelText('Reason'), 'Use the next order');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Reject change' }));
-    await waitFor(() => expect(comment).toBe('Use the next order'));
+    await waitFor(() => expect(comment).toEqual({ amendmentId: 'amend-1', comment: 'Use the next order' }));
   });
 });
 
@@ -152,7 +173,7 @@ describe('Printed order', () => {
     as(OWNER);
     server.use(
       http.get('/api/purchase-orders/po-1', () =>
-        HttpResponse.json(po({ amendmentNo: 1, amendments: [{ amendmentNo: 1, reason: 'Slab needs more cement', approvedAt: '2026-12-13T06:00:00.000Z' }] })),
+        HttpResponse.json(po({ amendmentNo: 1, amendments: [{ amendmentNo: 1, reason: 'Slab needs more cement', approvedAt: '2026-12-12T19:00:00.000Z' }] })),
       ),
     );
     renderApp('/purchase-orders/po-1/print');

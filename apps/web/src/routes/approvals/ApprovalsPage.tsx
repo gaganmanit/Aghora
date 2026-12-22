@@ -7,7 +7,7 @@ import { api } from '../../api';
 import { AttachmentList } from '../../components/Attachments';
 import { DocIcon } from '../../components/DocIcon';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { buttonClass, Card, EmptyState, formatDate, formatRupees, PageHeader, Skeleton, StatusBadge, Tabs } from '../../components/ui';
+import { Badge, buttonClass, Card, EmptyState, formatDate, formatRupees, PageHeader, Skeleton, StatusBadge, Tabs } from '../../components/ui';
 import { inboxQuery, WorkflowActions, type InboxItem } from '../../components/WorkflowActions';
 import { byId, projectLabel, useProjects } from '../../masterData';
 import { DOC_API_PATH, DOC_DETAIL_ROUTE, DOC_LABEL, showsAmount, type Attachment } from '../../workflow';
@@ -25,7 +25,9 @@ function DocFiles({ item }: { item: InboxItem }) {
 
 function InboxRow({ item, project }: { item: InboxItem; project: string }) {
   const [showFiles, setShowFiles] = useState(false);
-  const label = DOC_LABEL[item.docType];
+  const label = item.pendingChange ? `${DOC_LABEL[item.docType]} change` : DOC_LABEL[item.docType];
+  // A change to an issued order is read on the order, with its before and after, then decided there.
+  const reviewOnly = item.pendingChange || item.docType === 'rectification' || item.docType === 'work_order' || item.docType === 'jv_approval';
   return (
     <li className="px-4 py-4 md:px-5" aria-label={`${label} ${item.narration}`}>
       <div className="flex gap-3 md:gap-4">
@@ -41,7 +43,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1.5">
               {showsAmount(item.docType, item.amountPaise) && <p className="text-base font-semibold text-slate-900 tabular-nums">{formatINR(item.amountPaise)}</p>}
-              <StatusBadge status={item.status} size="sm" />
+              {item.pendingChange ? <Badge tone="amber">Change waiting</Badge> : <StatusBadge status={item.status} size="sm" />}
             </div>
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
@@ -51,7 +53,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
                 params={{ id: item.id }}
                 className={buttonClass({ variant: 'ghost', size: 'sm', className: '-ml-2.5 text-blue-700 hover:text-blue-800' })}
               >
-                {item.docType === 'rectification' ? 'Review repair' : item.docType === 'work_order' ? 'Review work order' : item.docType === 'jv_approval' ? 'Review JV approval' : 'Open ' + sentenceLower(label)}
+                {item.pendingChange ? 'Review change' : item.docType === 'rectification' ? 'Review repair' : item.docType === 'work_order' ? 'Review work order' : item.docType === 'jv_approval' ? 'Review JV approval' : 'Open ' + sentenceLower(label)}
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </Link>
               <button
@@ -65,7 +67,7 @@ function InboxRow({ item, project }: { item: InboxItem; project: string }) {
               </button>
             </div>
             {/* These decisions require reviewed evidence or scope and a version absent from the inbox. */}
-            {item.docType !== 'rectification' && item.docType !== 'work_order' && item.docType !== 'jv_approval' && <WorkflowActions docType={item.docType} doc={item} only={['verify', 'approve', 'reject']} awaitingMe />}
+            {!reviewOnly && <WorkflowActions docType={item.docType} doc={item} only={['verify', 'approve', 'reject']} awaitingMe />}
           </div>
           {showFiles && (
             <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">

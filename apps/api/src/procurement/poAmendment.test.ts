@@ -46,8 +46,19 @@ async function issued(received = '60') {
 }
 
 const amend = (actor: Signed, po: { id: string }, body: Record<string, unknown>) => go(actor, 'POST', `/api/purchase-orders/${po.id}/amend`, body);
-const decide = (actor: Signed, po: { id: string }, decision: 'approve' | 'reject', comment?: string) =>
-  go(actor, 'POST', `/api/purchase-orders/${po.id}/amendment/${decision}`, comment ? { comment } : {});
+/** Decides the change waiting now (its id read fresh), or the one named by `amendmentId`. */
+const decide = async (actor: Signed, po: { id: string }, decision: 'approve' | 'reject', comment?: string, amendmentId?: string) => {
+  const id = amendmentId ?? (await go(w.accountant, 'GET', `/api/purchase-orders/${po.id}`)).json().pendingAmendment?.id ?? '00000000-0000-4000-8000-000000000000';
+  return go(actor, 'POST', `/api/purchase-orders/${po.id}/amendment/${decision}`, { amendmentId: id, ...(comment ? { comment } : {}) });
+};
+/** The vendor's Goods Received Not Billed (2170) balance on this order's postings, debit minus credit. */
+const grniBalance = async () =>
+  Number((await w.db.execute(sql`select coalesce(sum(debit_paise - credit_paise), 0)::bigint as n from journal_lines where account_id = ${grniId} and party_id = ${w.vendorId}`)).rows[0]!.n);
+const bill = (po: any, qty: string, ratePaise = 38_000) =>
+  go(w.accountant, 'POST', '/api/purchase-bills', {
+    partyId: w.vendorId, projectId: w.projectId, billNo: `AMEND-${++sequence}`, billDate: date, placeOfSupply: '23', purchaseOrderId: po.id,
+    lines: [{ description: 'Cement', accountId: grniId, qty, unit: 'bag', ratePaise, gstBps: 1800, poLineId: po.lines[0].id }],
+  });
 
 describe('changing an issued purchase order', () => {
   it('raise quantity after part receipt', async () => {
@@ -88,12 +99,9 @@ describe('changing an issued purchase order', () => {
   });
 
   it('cannot change a billed rate', async () => {
-    const po = await issued('60');
-    const bill = read(await go(w.accountant, 'POST', '/api/purchase-bills', {
-      partyId: w.vendorId, projectId: w.projectId, billNo: `AMEND-${++sequence}`, billDate: date, placeOfSupply: '23', purchaseOrderId: po.id,
-      lines: [{ description: 'Cement', accountId: grniId, qty: '60', unit: 'bag', ratePaise: 38_000, gstBps: 1800, poLineId: po.lines[0].id }],
-    }), 201);
-    expect(bill.id).toBeTruthy();
+    // Billed ahead of delivery: nothing received yet, the bill still fixes the rate.
+    const po = await issued('0');
+    expect(read(await bill(po, '60'), 201).id).toBeTruthy();
     expect(read(await amend(w.accountant, po, { reason: 'Steel rate up', lines: [{ lineId: po.lines[0].id, qty: '100', ratePaise: 40_000 }] }), 422).code).toBe('PO_RATE_BILLED');
     // A new line at its own rate is fine.
     const added = read(await amend(w.accountant, po, { reason: 'Sand for plaster', lines: [{ itemId: sandId, qty: '200', ratePaise: 6_000 }] }));
@@ -133,6 +141,103 @@ describe('changing an issued purchase order', () => {
   it('a supervisor cannot change an order', async () => {
     const po = await issued('0');
     expect((await amend(w.supervisor, po, { reason: 'More bags', lines: [{ lineId: po.lines[0].id, qty: '120', ratePaise: 38_000 }] })).statusCode).toBe(403);
+  });
+
+  it('a supervisor\'s order list carries no rate or total of a waiting change', async () => {
+    const po = await issued('0');
+    read(await amend(w.accountant, po, { reason: 'More bags at a new rate', lines: [{ lineId: po.lines[0].id, qty: '120', ratePaise: 39_000 }] }));
+    const list = read(await go(w.supervisor, 'GET', '/api/purchase-orders'));
+    const row = list.find((r: any) => r.id === po.id);
+    expect(row).toBeTruthy();
+    expect(row.hasPendingAmendment).toBe(true);
+    expect(row.pendingAmendment).toBeUndefined();
+    expect(JSON.stringify(list)).not.toMatch(/ratePaise|TotalPaise/);
+    // The office list still has the change.
+    const office = read(await go(w.accountant, 'GET', '/api/purchase-orders')).find((r: any) => r.id === po.id);
+    expect(office.pendingAmendment).toMatchObject({ newTotalPaise: 5_522_400 });
+    read(await decide(w.manager, po, 'reject', 'Not now'));
+  });
+
+  it('cannot change the rate of a received line, so goods received not billed clears', async () => {
+    const before = await grniBalance();
+    const po = await issued('60');
+    const res = read(await amend(w.accountant, po, { reason: 'Cement rate up', lines: [{ lineId: po.lines[0].id, qty: '100', ratePaise: 40_000 }] }), 422);
+    expect(res.code).toBe('PO_RATE_RECEIVED');
+    expect(res.message).toBe(ERROR_MESSAGES.PO_RATE_RECEIVED('Line 1'));
+    expect(res.message).toMatch(/debit note/);
+    expect(res.message).toMatch(/new order/);
+    // Received and billed at the order rate: 2170 nets to zero for this order.
+    const saved = read(await bill(po, '60'), 201);
+    read(await upload(w.app, w.accountant, { docType: 'purchase_bill', docId: saved.id }, { filename: 'bill.jpg', content: SAMPLE.jpeg }), 201);
+    for (const [actor, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) {
+      read(await go(actor, 'POST', `/api/purchase-bills/${saved.id}/${action}`, {}));
+    }
+    expect(await grniBalance()).toBe(before);
+  });
+
+  it('a rate change proposed before delivery is refused at approval once goods arrive', async () => {
+    const po = await issued('0');
+    read(await amend(w.accountant, po, { reason: 'Cement rate up', lines: [{ lineId: po.lines[0].id, qty: '100', ratePaise: 40_000 }] }));
+    const grn = read(await go(w.supervisor, 'POST', '/api/grns', { purchaseOrderId: po.id, grnDate: date, lines: [{ poLineId: po.lines[0].id, receivedQty: '10' }] }), 201);
+    read(await go(w.supervisor, 'POST', `/api/grns/${grn.id}/submit`, {}));
+    expect(read(await decide(w.manager, po, 'approve'), 422).code).toBe('PO_RATE_RECEIVED');
+  });
+
+  it('cannot bring the quantity below what is billed', async () => {
+    const po = await issued('0');
+    // Billed ahead of delivery.
+    read(await bill(po, '100'), 201);
+    const res = read(await amend(w.accountant, po, { reason: 'Less needed', lines: [{ lineId: po.lines[0].id, qty: '10', ratePaise: 38_000 }] }), 422);
+    expect(res.code).toBe('PO_QTY_BELOW_BILLED');
+    expect(res.message).toBe(ERROR_MESSAGES.PO_QTY_BELOW_BILLED('Line 1', '100 bag'));
+  });
+
+  it('a quantity cut proposed before billing is refused at approval once billed', async () => {
+    const po = await issued('0');
+    read(await amend(w.accountant, po, { reason: 'Less needed', lines: [{ lineId: po.lines[0].id, qty: '10', ratePaise: 38_000 }] }));
+    read(await bill(po, '50'), 201);
+    expect(read(await decide(w.manager, po, 'approve'), 422).code).toBe('PO_QTY_BELOW_BILLED');
+  });
+
+  it('an approver on a stale screen cannot approve a different change', async () => {
+    const po = await issued('0');
+    const a = read(await amend(w.accountant, po, { reason: 'Twenty more bags', lines: [{ lineId: po.lines[0].id, qty: '120', ratePaise: 38_000 }] }));
+    const seen = a.pendingAmendment.id;
+    expect(seen).toMatch(/^[0-9a-f-]{36}$/);
+    // The proposer withdraws A and proposes B while the manager's screen still shows A.
+    read(await decide(w.accountant, po, 'reject', 'Wrong count', seen));
+    const b = read(await amend(w.accountant, po, { reason: 'Many more bags', lines: [{ lineId: po.lines[0].id, qty: '200', ratePaise: 38_000 }] }));
+    expect(b.pendingAmendment.id).not.toBe(seen);
+    const stale = read(await decide(w.manager, po, 'approve', undefined, seen), 409);
+    expect(stale.code).toBe('PO_AMENDMENT_CHANGED');
+    expect(stale.message).toBe(ERROR_MESSAGES.PO_AMENDMENT_CHANGED);
+    expect(read(await decide(w.manager, po, 'reject', 'Stale', seen), 409).code).toBe('PO_AMENDMENT_CHANGED');
+    // Without the change's id the decision is refused outright.
+    expect((await go(w.manager, 'POST', `/api/purchase-orders/${po.id}/amendment/approve`, {})).statusCode).toBe(400);
+    expect(read(await go(w.accountant, 'GET', `/api/purchase-orders/${po.id}`))).toMatchObject({ amendmentNo: 0, totalPaise: 4_484_000 });
+    expect(read(await decide(w.manager, po, 'approve', undefined, b.pendingAmendment.id)).amendmentNo).toBe(1);
+  });
+
+  it('a waiting change is in the approvers\' inbox', async () => {
+    const po = await issued('0');
+    const inbox = async (actor: Signed) => read(await go(actor, 'GET', '/api/approvals/inbox')).filter((d: any) => d.id === po.id);
+    expect(await inbox(w.manager)).toEqual([]);
+    read(await amend(w.accountant, po, { reason: 'Twenty more bags', lines: [{ lineId: po.lines[0].id, qty: '120', ratePaise: 38_000 }] }));
+    const [row] = await inbox(w.manager);
+    expect(row).toMatchObject({ docType: 'purchase_order', status: 'posted', pendingChange: true, amountPaise: 5_380_800 });
+    expect(row.narration).toMatch(/Twenty more bags/);
+    expect(await inbox(w.owner)).toHaveLength(1);
+    // Over the owner limit: only the owner's inbox.
+    read(await decide(w.manager, po, 'reject', 'Redo'));
+    expect(await inbox(w.manager)).toEqual([]);
+    read(await amend(w.accountant, po, { reason: 'Whole building now', lines: [{ lineId: po.lines[0].id, qty: '300', ratePaise: 38_000 }] }));
+    expect(await inbox(w.manager)).toEqual([]);
+    expect(await inbox(w.owner)).toHaveLength(1);
+    // The proposer does not see their own change to approve.
+    const mine = read(await go(w.manager, 'POST', '/api/purchase-orders', { vendorId: w.vendorId, projectId: w.projectId, poDate: date, lines: [{ itemId, qty: '5', ratePaise: 38_000, gstBps: 1800 }] }), 201);
+    expect(mine.id).toBeTruthy();
+    read(await decide(w.owner, po, 'approve'));
+    expect(await inbox(w.owner)).toEqual([]);
   });
 
   it('amendment rows cannot be edited', async () => {

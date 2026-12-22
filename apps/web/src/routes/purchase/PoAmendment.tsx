@@ -7,7 +7,7 @@ import { useMe } from '../../auth';
 import { CommentDialog } from '../../components/CommentDialog';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, Callout, Dialog, Field, formatDate, IconButton, Input, Select, Textarea, toast } from '../../components/ui';
+import { Button, Callout, Dialog, Field, formatIstDate, IconButton, Input, Select, Textarea, toast } from '../../components/ui';
 import { useVendorItems } from './parts';
 import { refreshProcurement } from './refresh';
 import { poKey, qtyUnit, type PoDetail } from './types';
@@ -28,8 +28,8 @@ interface NewLine {
 
 /**
  * "Change order": new quantities and rates for an issued order, and items to add. Nothing
- * changes until the change is approved. A quantity cannot go below what was received, and a
- * billed line keeps its rate.
+ * changes until the change is approved. A quantity cannot go below what was received or
+ * billed, and a received or billed line keeps its rate.
  */
 export function PoAmendDialog({ po, onClose }: { po: PoDetail; onClose: () => void }) {
   const qc = useQueryClient();
@@ -89,9 +89,14 @@ export function PoAmendDialog({ po, onClose }: { po: PoDetail; onClose: () => vo
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {po.lines.map((l, i) => {
             const d = drafts[i]!;
-            const billed = Number(l.billedQty ?? 0) > 0;
+            const billedQty = Number(l.billedQty ?? 0);
+            const billed = billedQty > 0;
             const received = Number(l.receivedQty);
-            const low = QTY.test(d.qty.trim()) && Number(d.qty) < received;
+            // The rate stays once goods came in (they were booked at it) or a bill used it.
+            const rateFixed = received > 0 || billed;
+            const floor = Math.max(received, billedQty);
+            const floorText = billedQty > received ? `${qtyUnit(l.billedQty ?? '0', l.unit)} billed` : `${qtyUnit(l.receivedQty, l.unit)} received`;
+            const low = QTY.test(d.qty.trim()) && Number(d.qty) < floor;
             const set = (patch: Partial<Draft>) => setDrafts((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
             return (
               <li key={l.id} className="grid gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_8rem_9rem] sm:items-start">
@@ -99,11 +104,11 @@ export function PoAmendDialog({ po, onClose }: { po: PoDetail; onClose: () => vo
                   <p className="font-medium text-slate-900">{l.description}</p>
                   <p className="text-label text-slate-500">Now {qtyUnit(l.qty, l.unit)} @ {formatINR(l.ratePaise ?? 0)}</p>
                 </div>
-                <Field label="Quantity" compact error={tried && !QTY.test(d.qty.trim()) ? 'A quantity, up to 3 decimals' : low ? `Not below ${qtyUnit(l.receivedQty, l.unit)}` : undefined} hint={received > 0 ? `${qtyUnit(l.receivedQty, l.unit)} received; cannot go below that` : undefined}>
+                <Field label="Quantity" compact error={tried && !QTY.test(d.qty.trim()) ? 'A quantity, up to 3 decimals' : low ? `Not below ${floorText.replace(/ (billed|received)$/, '')}` : undefined} hint={floor > 0 ? `${floorText}; cannot go below that` : undefined}>
                   <Input aria-label={`${l.description} quantity`} inputMode="decimal" className="tabular-nums" value={d.qty} onChange={(e) => set({ qty: e.target.value })} />
                 </Field>
-                <Field label="Rate" compact hint={billed ? 'Billed; rate fixed' : undefined}>
-                  <MoneyInput aria-label={`${l.description} rate`} value={d.ratePaise} disabled={billed} onChange={(v) => set({ ratePaise: v })} />
+                <Field label="Rate" compact hint={received > 0 ? 'Received; for a price difference make a debit note' : billed ? 'Billed; rate fixed' : undefined}>
+                  <MoneyInput aria-label={`${l.description} rate`} value={d.ratePaise} disabled={rateFixed} onChange={(v) => set({ ratePaise: v })} />
                 </Field>
               </li>
             );
@@ -171,7 +176,8 @@ export function PendingAmendment({ po }: { po: PoDetail }) {
   const approver = me.role === 'owner' || me.role === 'manager';
   const decide = useMutation({
     mutationFn: ({ decision, comment }: { decision: 'approve' | 'reject'; comment?: string }) =>
-      api<PoDetail>(`/api/purchase-orders/${po.id}/amendment/${decision}`, { method: 'POST', body: comment ? { comment } : {} }),
+      // Names the change on this screen, so a change replaced meanwhile is refused, not decided.
+      api<PoDetail>(`/api/purchase-orders/${po.id}/amendment/${decision}`, { method: 'POST', body: { amendmentId: pending.id, ...(comment ? { comment } : {}) } }),
     onSuccess: async (saved, { decision }) => {
       qc.setQueryData(poKey(po.id), saved);
       await refreshProcurement(qc);
@@ -188,7 +194,7 @@ export function PendingAmendment({ po }: { po: PoDetail }) {
         <div className="min-w-0 space-y-1">
           <p className="font-semibold text-amber-950">A change to this order is waiting for approval</p>
           <p className="text-sm text-amber-950">{pending.reason}</p>
-          <p className="text-label text-amber-900">Proposed on {formatDate(pending.proposedAt)}</p>
+          <p className="text-label text-amber-900">Proposed on {formatIstDate(pending.proposedAt)}</p>
         </div>
         <p className="text-sm font-semibold text-slate-900 tabular-nums">
           {formatINR(pending.oldTotalPaise)} → {formatINR(pending.newTotalPaise)}
@@ -236,7 +242,7 @@ export function PendingAmendment({ po }: { po: PoDetail }) {
   );
 }
 
-/** "Amendment {n}, {date}: {reason}" for each accepted change, oldest first. */
+/** "Amendment {n}, {date}: {reason}" for each accepted change, oldest first; the day is India's. */
 export function amendmentLines(po: Pick<PoDetail, 'amendments'>): string[] {
-  return (po.amendments ?? []).map((a) => `Amendment ${a.amendmentNo}, ${formatDate(a.approvedAt ?? a.createdAt ?? '')}: ${a.reason}`);
+  return (po.amendments ?? []).map((a) => `Amendment ${a.amendmentNo}, ${formatIstDate(a.approvedAt ?? a.createdAt ?? '')}: ${a.reason}`);
 }

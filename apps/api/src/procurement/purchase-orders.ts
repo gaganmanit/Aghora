@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
@@ -33,7 +34,10 @@ import {
   getDocType,
   historyOf,
   registerDocType,
+  registerInboxSource,
+  todayIst,
   transition,
+  type InboxItem,
   withPeople,
   type DocSummary,
   type WorkflowDoc,
@@ -509,8 +513,9 @@ type OrderShape = {
 
 /**
  * Checks a change against the order as it stands now and works out the order after it: a
- * line's quantity never below what was received (PO_QTY_BELOW_RECEIVED), its rate fixed once
- * any of it is billed (PO_RATE_BILLED), a new line's item active and agreed with the vendor
+ * line's quantity never below what was received (PO_QTY_BELOW_RECEIVED) or billed, counting
+ * draft bills (PO_QTY_BELOW_BILLED), its rate fixed once any of it is received
+ * (PO_RATE_RECEIVED) or billed (PO_RATE_BILLED), a new line's item active and agreed with the vendor
  * (VENDOR_ITEM_NOT_MAPPED), and something must differ (PO_AMENDMENT_UNCHANGED). Taxes and
  * totals are worked out again with the order's own maths.
  */
@@ -522,11 +527,18 @@ async function planAmendment(db: DbOrTx, po: PurchaseOrderDetail, change: Pick<P
     const line = byId.get(l.lineId);
     if (!line) throw new DomainError('BAD_PO_LINE', 422, 'A line is not from this purchase order');
     const name = `Line ${line.lineNo}`;
+    const billed = aggregateQtyToMilli(line.billedQty);
     if (qtyToMilli(l.qty) < qtyToMilli(line.receivedQty)) {
       throw new DomainError('PO_QTY_BELOW_RECEIVED', 422, ERROR_MESSAGES.PO_QTY_BELOW_RECEIVED(name, `${trimQty(line.receivedQty)} ${line.unit}`));
     }
-    if (l.ratePaise !== line.ratePaise && aggregateQtyToMilli(line.billedQty) > 0n) {
-      throw new DomainError('PO_RATE_BILLED', 422, ERROR_MESSAGES.PO_RATE_BILLED(name));
+    if (qtyToMilli(l.qty) < billed) {
+      throw new DomainError('PO_QTY_BELOW_BILLED', 422, ERROR_MESSAGES.PO_QTY_BELOW_BILLED(name, `${trimQty(line.billedQty)} ${line.unit}`));
+    }
+    if (l.ratePaise !== line.ratePaise) {
+      // The delivery credited 2170 at the order rate and the bill clears it at the order rate,
+      // so a received line keeps its rate; a price difference goes on a debit note.
+      if (qtyToMilli(line.receivedQty) > 0n) throw new DomainError('PO_RATE_RECEIVED', 422, ERROR_MESSAGES.PO_RATE_RECEIVED(name));
+      if (billed > 0n) throw new DomainError('PO_RATE_BILLED', 422, ERROR_MESSAGES.PO_RATE_BILLED(name));
     }
     wanted.set(line.id, { qty: l.qty, ratePaise: l.ratePaise });
   }
@@ -582,6 +594,7 @@ export async function proposeAmendment(tx: Tx, id: string, input: PoAmend, actor
   const po = await getPurchaseOrder(tx, id);
   const plan = await planAmendment(tx, po, input);
   const pending: PendingPoAmendment = {
+    id: randomUUID(),
     reason: input.reason,
     lines: input.lines,
     proposedBy: actor.id,
@@ -595,17 +608,19 @@ export async function proposeAmendment(tx: Tx, id: string, input: PoAmend, actor
 }
 
 /**
- * Accepts or rejects the waiting change. Approval follows the order's own rule (the owner, or a
+ * Accepts or rejects the waiting change, which must be the one the screen showed (`amendmentId`,
+ * PO_AMENDMENT_CHANGED otherwise). Approval follows the order's own rule (the owner, or a
  * manager who did not propose it within the owner limit: OWNER_APPROVAL_REQUIRED above it),
  * checks the change again against what has since been received and billed, applies it under
  * the order lock, numbers it, and keeps the before and after. A rejection needs a comment and
  * may come from the owner, a manager or the person who proposed it.
  */
-export async function decideAmendment(tx: Tx, id: string, decision: 'approve' | 'reject', comment: string | undefined, actor: Actor, audit: AuditInfo = {}) {
+export async function decideAmendment(tx: Tx, id: string, decision: 'approve' | 'reject', amendmentId: string, comment: string | undefined, actor: Actor, audit: AuditInfo = {}) {
   const locked = await lockPurchaseOrderAllocation(tx, id);
   if (!locked) throw docNotFound();
   const pending = locked.pendingAmendment;
   if (!pending) throw new DomainError('PO_NO_AMENDMENT', 409, ERROR_MESSAGES.PO_NO_AMENDMENT);
+  if (pending.id !== amendmentId) throw new DomainError('PO_AMENDMENT_CHANGED', 409, ERROR_MESSAGES.PO_AMENDMENT_CHANGED);
   const note = comment?.trim() || null;
   if (decision === 'reject') {
     if (actor.role !== 'owner' && actor.role !== 'manager' && actor.id !== pending.proposedBy) throw forbidden();
@@ -653,6 +668,42 @@ export async function decideAmendment(tx: Tx, id: string, decision: 'approve' | 
   await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'amend_approve', fromStatus: 'posted', toStatus: 'posted', actorId: actor.id, comment: note ?? `Amendment ${amendmentNo}: ${pending.reason}` });
   await writeAudit(tx, { actor, ...audit, action: 'amend_approve', entity: 'purchase_orders', entityId: id, before: plan.before, after: { ...plan.after, amendmentNo, reason: pending.reason } });
 }
+
+/**
+ * Changes waiting on issued orders that this user may approve (the same rule as the approval
+ * itself), for the Approvals inbox. The amount is the order total after the change.
+ */
+async function pendingChangesFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]> {
+  if (user.role !== 'owner' && user.role !== 'manager') return [];
+  const rows = await db
+    .select({ id: purchaseOrders.id, docNo: purchaseOrders.docNo, projectId: purchaseOrders.projectId, pending: purchaseOrders.pendingAmendment, vendorName: parties.name })
+    .from(purchaseOrders)
+    .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))
+    .where(and(eq(purchaseOrders.status, 'posted'), ne(purchaseOrders.receiptStatus, 'short_closed'), sql`${purchaseOrders.pendingAmendment} is not null`));
+  if (rows.length === 0) return [];
+  const proposers = [...new Set(rows.map((r) => r.pending!.proposedBy))];
+  const roleById = new Map((await db.select({ id: users.id, role: users.role }).from(users).where(inArray(users.id, proposers))).map((u) => [u.id, u.role]));
+  const ownerSelfApprove = (await getSetting<boolean>(db, 'approval.owner_self_approve')) === true;
+  const threshold = await getSetting<number | null>(db, 'po.owner_approval_threshold_paise');
+  return rows.flatMap((r) => {
+    const p = r.pending!;
+    const ok = checkDocTransition(DOC_TYPE, user.role, 'approve', {
+      status: 'verified',
+      isCreator: p.proposedBy === user.id,
+      creatorRole: roleById.get(p.proposedBy) ?? 'accountant',
+      ownerSelfApprove,
+      amountPaise: p.newTotalPaise,
+      ownerApprovalThresholdPaise: threshold,
+    }).ok;
+    if (!ok) return [];
+    const proposedAt = new Date(p.proposedAt);
+    return [{
+      docType: DOC_TYPE, id: r.id, status: 'posted' as const, date: todayIst(proposedAt), amountPaise: p.newTotalPaise,
+      narration: `Change to ${r.docNo ?? 'order'} (${r.vendorName}): ${p.reason}`, projectId: r.projectId, createdBy: p.proposedBy, createdAt: proposedAt, pendingChange: true,
+    }];
+  });
+}
+registerInboxSource(pendingChangesFor);
 
 type PoDoc = WorkflowDoc & { vendorId: string; poDate: string };
 
@@ -779,7 +830,8 @@ export async function purchaseOrderRoutes(app: FastifyInstance): Promise<void> {
     const q = listQuery.parse(req.query);
     if (req.user.role === 'supervisor') {
       const rows = await listPurchaseOrders(app.db, { ...q, status: 'posted', projectIds: req.user.projectIds });
-      return rows.map((r) => omit(r, MONEY_HEADER));
+      // A waiting change carries rates and totals: the supervisor learns only that one waits.
+      return rows.map(({ pendingAmendment, ...r }) => ({ ...omit(r, MONEY_HEADER), hasPendingAmendment: pendingAmendment != null }));
     }
     return listPurchaseOrders(app.db, q);
   });
@@ -823,10 +875,10 @@ export async function purchaseOrderRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/purchase-orders/:id/amendment/:decision', { preHandler: office }, async (req) => {
     const { id, decision } = z.object({ id: z.string().uuid(), decision: z.enum(['approve', 'reject']) }).parse(req.params);
-    const { comment } = poAmendmentDecisionSchema.parse(req.body ?? {});
+    const { amendmentId, comment } = poAmendmentDecisionSchema.parse(req.body ?? {});
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
-      await decideAmendment(tx, id, decision, comment, actor, audit);
+      await decideAmendment(tx, id, decision, amendmentId, comment, actor, audit);
       return withPeople(tx, await getPurchaseOrder(tx, id));
     });
   });

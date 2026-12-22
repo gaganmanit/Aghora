@@ -374,6 +374,17 @@ export function onTransition(listener: TransitionListener): void {
 
 export interface InboxItem extends DocSummary {
   docType: DocType;
+  /** A change waiting on an issued document (a purchase order change), not a workflow step. */
+  pendingChange?: boolean;
+}
+
+/** Waiting items that are not workflow steps (e.g. a change to an issued order), per user. */
+export type InboxSource = (db: DbOrTx, user: AuthUser) => Promise<InboxItem[]>;
+const inboxSources: InboxSource[] = [];
+
+/** Adds `source`'s items to every approver's inbox; the source decides who may act. */
+export function registerInboxSource(source: InboxSource): void {
+  if (!inboxSources.includes(source)) inboxSources.push(source);
 }
 
 /** Setting `po.owner_approval_threshold_paise`, with the document total, for the amount-based rules. */
@@ -402,6 +413,7 @@ async function approvalThreshold(db: DbOrTx): Promise<number | null> {
  * Each is also checked against the
  * workflow rules (e.g. the owner's own documents need owner self-approval) and the
  * type's read rule (`mayRead`), so the inbox never lists a document the user cannot open.
+ * Registered inbox sources add the changes waiting on issued documents (`pendingChange`).
  */
 export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]> {
   // Managers also approve some verified documents (purchase orders within the limit).
@@ -426,6 +438,8 @@ export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]>
   const ownerVerifiesAll = user.role === 'owner' && !(await hasActiveManager(db));
   const threshold = await approvalThreshold(db);
 
+  const extra: InboxItem[] = [];
+  for (const source of inboxSources) extra.push(...(await source(db, user)));
   return candidates
     .filter((d) => {
       const creatorRole = roleById.get(d.createdBy)!;
@@ -446,6 +460,7 @@ export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]>
         ...d.rules,
       }).ok;
     })
+    .concat(extra)
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.getTime() - b.createdAt.getTime());
 }
 
@@ -476,6 +491,7 @@ export async function approvalRoutes(app: FastifyInstance): Promise<void> {
         projectId: d.projectId,
         createdBy: d.createdBy,
         createdAt: d.createdAt,
+        ...(d.pendingChange ? { pendingChange: true } : {}),
       }));
     },
   );

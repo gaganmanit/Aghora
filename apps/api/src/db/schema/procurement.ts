@@ -218,6 +218,8 @@ export type PurchaseOrder = typeof purchaseOrders.$inferSelect;
 
 /** A change to an issued order waiting for approval (stored on the order). */
 export interface PendingPoAmendment {
+  /** Names this change, so a decision on a screen showing an earlier change is refused. */
+  id: string;
   reason: string;
   lines: Array<{ lineId?: string; itemId?: string; qty: string; ratePaise: number; gstBps?: number }>;
   proposedBy: string;

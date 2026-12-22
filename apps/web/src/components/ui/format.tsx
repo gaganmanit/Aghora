@@ -11,6 +11,18 @@ export function formatDate(iso: string | null | undefined): string {
   return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`;
 }
 
+/**
+ * The day in India of an instant: "2026-12-12T19:00:00Z" (00:30 on 13 Dec in India) →
+ * "13 Dec 2026". A plain date ("2026-12-12") is shown as it is.
+ */
+export function formatIstDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return formatDate(iso);
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return iso;
+  return formatDate(new Date(at + 330 * 60_000).toISOString().slice(0, 10));
+}
+
 /** "2026-12-12" → "12 Dec" (lists where the year is obvious). */
 export function formatDateShort(iso: string | null | undefined): string {
   return formatDate(iso).replace(/ \d{4}$/, '');

@@ -46,5 +46,10 @@ export const poAmendSchema = z
   });
 export type PoAmend = z.infer<typeof poAmendSchema>;
 
-/** Approve or reject a waiting change; a rejection needs a comment. */
-export const poAmendmentDecisionSchema = z.object({ comment: z.string().trim().max(500).optional() }).strict();
+/**
+ * Approve or reject a waiting change; a rejection needs a comment. `amendmentId` is the id of
+ * the change the screen showed: a different change waiting now is refused (PO_AMENDMENT_CHANGED).
+ */
+export const poAmendmentDecisionSchema = z
+  .object({ amendmentId: uuid, comment: z.string().trim().max(500).optional() })
+  .strict();

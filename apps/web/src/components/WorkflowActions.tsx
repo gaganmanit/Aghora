@@ -23,6 +23,8 @@ export interface InboxItem {
   projectId: string | null;
   createdBy: string;
   createdAt: string;
+  /** A change waiting on an issued document (a purchase order change), decided on its page. */
+  pendingChange?: boolean;
 }
 
 export const inboxQuery = queryOptions({ queryKey: ['approvals'], queryFn: () => api<InboxItem[]>('/api/approvals/inbox') });

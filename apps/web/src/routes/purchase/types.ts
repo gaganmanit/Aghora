@@ -237,6 +237,8 @@ export interface PoDetail extends PoSummary {
   amendmentNo?: number;
   /** A change waiting for approval (office roles only). */
   pendingAmendment?: {
+    /** Sent back with the decision, so a change replaced meanwhile is refused. */
+    id: string;
     reason: string;
     lines: Array<{ lineId?: string; itemId?: string; qty: string; ratePaise: number; gstBps?: number }>;
     proposedBy: string;
