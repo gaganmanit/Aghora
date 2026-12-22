@@ -198,7 +198,7 @@ function Inner({
         go(true);
       }}
     >
-      {!needsReview && <ErrorBanner error={save.error} />}
+      {!needsReview && <ErrorBanner error={save.error} shownBelow={actorId !== operatorId ? ['INDENT_OPERATOR_CHANGED'] : undefined} />}
       {actorId !== operatorId && <p role="alert">{RECOVERY.otherLogin('indent')}</p>}
       {base && (needsReview || stale) && operatorId === actorId && (
         <Card title="The saved indent changed" description="Your entries are still below. Review the latest copy before saving.">

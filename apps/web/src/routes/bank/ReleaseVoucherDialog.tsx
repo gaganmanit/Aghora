@@ -36,7 +36,8 @@ export function ReleaseVoucherDialog({ pin, onClose }: { pin: BankPin; onClose: 
     <div className="space-y-3">
       {uncertain && <Callout tone="warning" title="Release not confirmed">Check the statement line before trying again.</Callout>}
       {safety.released && <Callout tone="success" title="Link is already released">This line has no voucher link. Close this window to reconcile it.</Callout>}
-      <ErrorBanner error={checkError ?? run.error ?? safety.query.error} />
+      {/* "Release not confirmed" above already says to check the line first. */}
+      <ErrorBanner error={checkError ?? run.error ?? safety.query.error} shownBelow={uncertain && !checkError ? ['BANK_RESPONSE_MISMATCH'] : undefined} />
       {safety.line && <p>{formatDate(safety.line.date)} · {safety.line.description} · {formatRupees(safety.line.amountPaise)}</p>}
       <Button variant="secondary" disabled={run.isPending} loading={check.isPending || safety.query.isFetching} onClick={() => { if (!lock.current) { lock.current = true; check.mutate(); } }}>Check statement line</Button>
     </div>

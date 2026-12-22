@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { setTokens } from '../../api';
 import { makeRouter } from '../../router';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { IndentForm } from './IndentForm';
 import { indentKey, ITEMS_KEY, type IndentDetail, type Item } from './types';
 
@@ -138,6 +138,7 @@ it('rechecks the operator before writing a draft', async () => {
   server.use(http.get('/api/me', () => HttpResponse.json(user('manager'))));
   await userEvent.click(button('Submit'));
   await screen.findByText(/indent was opened by a different login/);
+  expectEachMessageOnce(document.body);
   preserved();
   expect(writes).toHaveLength(0);
   expect(submits).toHaveLength(0);
@@ -251,6 +252,8 @@ it.each(['saved', 'missing', 'other owner'])('checks an interrupted new request 
     expect(attempts[1]).toEqual(attempts[0]);
   } else if (outcome === 'other owner') {
     await screen.findByText(/unexpected answer/);
+    expect(screen.getAllByText(/before (making another request|you try again)/)).toHaveLength(1);
+    expectEachMessageOnce(document.body);
     expect(saved).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Retry as draft' })).toBeNull();
     expect(attempts).toHaveLength(1);

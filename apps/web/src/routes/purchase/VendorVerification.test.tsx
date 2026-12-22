@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { setTokens } from '../../api';
 import { newId, SETTINGS, user } from '../../test-fixtures';
 import { makeRouter } from '../../router';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { vendorKey, type VendorProfile, type VendorVisit } from './types';
 
 const server = setupServer();
@@ -64,6 +64,7 @@ it.each(['create', 'record'] as const)('pins the visit opening revision and reco
   else server.use(http.post('/api/vendor-verifications/' + visitId + '/record', () => { recorded++; return stale(); }));
   await userEvent.click(within(drawer).getByRole('button', { name: 'Mark verified' }));
   await within(drawer).findByText('Vendor details changed');
+  expectEachMessageOnce(screen.getByRole('dialog', { name: 'Record a visit' }));
   expect(created[0]).toMatchObject({ expectedVerificationRevision: revision });
   expect(discarded).toBe(0);
   expect(created).toHaveLength(1);
@@ -117,6 +118,7 @@ it('checks a lost record response by reading the vendor and leaves its recorded 
   await userEvent.click(within(drawer).getByRole('button', { name: 'Mark verified' }));
   await userEvent.click(await within(drawer).findByRole('button', { name: 'Check visit result' }));
   expect(await within(drawer).findByText('Visit recorded')).toBeTruthy();
+  expectEachMessageOnce(screen.getByRole('dialog', { name: 'Record a visit' }));
   expect(discarded).toBe(0);
   expect(recorded).toBe(1);
   expect(created).toHaveLength(1);
@@ -196,4 +198,39 @@ it('keeps a short bank account identifier fully masked in the visit and profile'
   const { drawer } = await open();
   expect(drawer.textContent).toContain('A/c ••••');
   expect(document.body.textContent).not.toContain('••••7654');
+});
+
+it('uploads the shrunk photo', async () => {
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 4000, height: 3000, close: () => {} })));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({ drawImage: () => {} }) as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, cb) {
+    cb(new Blob([`${this.width}x${this.height}`], { type: 'image/jpeg' }));
+  });
+  // The file handed to the upload's form data.
+  const sent: File[] = [];
+  const append = FormData.prototype.append as (name: string, value: string | Blob, filename?: string) => void;
+  vi.spyOn(FormData.prototype, 'append').mockImplementation(function (this: FormData, name: string, value: string | Blob, filename?: string) {
+    if (name === 'file') sent.push(value as File);
+    if (filename === undefined) append.call(this, name, value);
+    else append.call(this, name, value, filename);
+  });
+  server.use(
+    http.post('/api/files', () => {
+      return HttpResponse.json(attachment, { status: 201 });
+    }),
+  );
+  const qc = testQueryClient();
+  const router = makeRouter(qc, createMemoryHistory({ initialEntries: ['/vendors/' + id] }));
+  render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+  await userEvent.click(await screen.findByRole('button', { name: 'Record visit' }));
+  const drawer = await screen.findByRole('dialog', { name: 'Record a visit' });
+  await userEvent.upload(within(drawer).getByLabelText(/Take a photo/), new File([new Uint8Array(2048)], 'IMG_2.jpg', { type: 'image/jpeg' }));
+  await userEvent.click(within(drawer).getByRole('button', { name: "Use this phone's location" }));
+  await userEvent.click(within(drawer).getByRole('button', { name: 'Mark verified' }));
+  await waitFor(() => expect(recorded).toBe(1));
+  vi.unstubAllGlobals();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.name).toBe('IMG_2.jpg');
+  expect(sent[0]!.type).toBe('image/jpeg');
+  expect(await sent[0]!.text()).toBe('1600x1200');
 });

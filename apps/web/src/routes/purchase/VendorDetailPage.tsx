@@ -26,6 +26,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { AttachmentList, uploadAttachment } from '../../components/Attachments';
+import { shrinkPhoto } from '../../components/shrinkPhoto';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import {
@@ -387,7 +388,7 @@ function VisitDrawer({ vendor, onClose }: { vendor: VendorProfile; onClose: () =
         body: { outcome, note: note.trim() || null, ...(fix ?? {}), expectedVerificationRevision: basis.verificationRevision },
       });
       setAttempt({ id: created.id, stage: 'upload' });
-      for (const f of photos) await uploadAttachment('vendor_verification', created.id, f);
+      for (const f of photos) await uploadAttachment('vendor_verification', created.id, await shrinkPhoto(f));
       setAttempt({ id: created.id, stage: 'record' });
       return api<VendorProfile>(`/api/vendor-verifications/${created.id}/record`, { method: 'POST', body: {} });
     },

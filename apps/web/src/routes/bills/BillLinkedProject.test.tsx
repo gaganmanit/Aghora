@@ -6,7 +6,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { ACCOUNTS, newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { BillForm } from './BillForm';
 import type { BillDetail } from './types';
 const server = setupServer(),
@@ -191,7 +191,7 @@ it('retains local notes and prevents a linked save after the order project read 
   await act(async () => {
     await v.qc.refetchQueries({ queryKey: ['po-billable', poId] });
   });
-  await screen.findByText('Order check unavailable');
+  await screen.findByText('Order check unavailable'); expectEachMessageOnce(document.body);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save draft' }).matches(':disabled')).toBe(true));
   expect(screen.getByLabelText('Notes')).toHaveProperty('value', 'Retained after interrupted order check');
   expect(patches).toEqual([]);

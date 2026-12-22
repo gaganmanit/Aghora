@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { setTokens } from '../../api';
 import { makeRouter } from '../../router';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { PoForm } from './PoForm';
 import { poKey, type Item, type PoDetail, type VendorRow } from './types';
 
@@ -82,7 +82,7 @@ it('preserves null dates and terms and sends the captured original timestamp wit
 it('keeps entered fields on background revision changes, compares both copies, and adopts only by an explicit action without saving', async () => {
   const { update } = open(); await edit();
   current = fresh(); update(current);
-  await screen.findByText('Saved order changed'); retained();
+  await screen.findByText('Saved order changed'); expectEachMessageOnce(document.body); retained();
   expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
   await userEvent.click(screen.getByRole('button', { name: 'Check saved order' }));
   const entered = await screen.findByRole('region', { name: 'Your entered order' });
@@ -115,7 +115,7 @@ it.each(['conflict', 'network'] as const)('retains every entry and blocks blind 
   expect(reads).toHaveLength(0); expect(writes[0]?.body.expectedUpdatedAt).toBe(T0);
   readFails = true;
   await userEvent.click(screen.getByRole('button', { name: 'Check saved order' }));
-  await screen.findByText('Could not check the saved order'); retained();
+  await screen.findByText('Could not check the saved order'); expectEachMessageOnce(document.body); retained();
   expect(screen.queryByRole('button', { name: 'Use saved order' })).toBeNull();
   readFails = false;
   await userEvent.click(screen.getByRole('button', { name: 'Check saved order' }));
@@ -126,7 +126,7 @@ it.each(['conflict', 'network'] as const)('retains every entry and blocks blind 
 it('keeps entries and blocks saving while the explicit saved-order GET is delayed', async () => {
   const { update } = open(); await edit();
   current = fresh(); update(current);
-  await screen.findByText('Saved order changed');
+  await screen.findByText('Saved order changed'); expectEachMessageOnce(document.body);
   let resolve!: (value: Response) => void;
   server.use(http.get('/api/purchase-orders/:id', () => new Promise<Response>(done => { resolve = done; })));
   await userEvent.click(screen.getByRole('button', { name: 'Check saved order' }));
@@ -146,7 +146,7 @@ it.each(['background', 'patch'] as const)('keeps entered data when the order is 
   }
   await screen.findByRole('button', { name: 'Check saved order' }); retained();
   await userEvent.click(screen.getByRole('button', { name: 'Check saved order' }));
-  await screen.findByText('Order is no longer a draft'); retained();
+  await screen.findByText('Order is no longer a draft'); expectEachMessageOnce(document.body); retained();
   expect(screen.queryByRole('button', { name: 'Use saved order' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
   expect(writes).toHaveLength(stage === 'background' ? 0 : 1);
@@ -155,7 +155,7 @@ it.each(['background', 'patch'] as const)('keeps entered data when the order is 
 it('pins the original ID and version when the source prop switches to another order', async () => {
   const { update } = open(); await edit();
   update({ ...current, id: newId(), updatedAt: T1 });
-  await screen.findByText('Saved order changed'); retained();
+  await screen.findByText('Saved order changed'); expectEachMessageOnce(document.body); retained();
   await userEvent.click(screen.getByRole('button', { name: 'Check saved order' }));
   await screen.findByRole('region', { name: 'Saved order' });
   expect(screen.queryByRole('button', { name: 'Use saved order' })).toBeNull();
@@ -168,7 +168,7 @@ it.each(['wrong id', 'missing timestamp'] as const)('refuses to adopt a saved re
   server.use(http.get('/api/purchase-orders/:id', () => HttpResponse.json(malformed === 'wrong id' ? { ...current, id: newId() } : { ...current, updatedAt: null })));
   await screen.findByRole('button', { name: 'Check saved order' });
   await userEvent.click(screen.getByRole('button', { name: 'Check saved order' }));
-  await screen.findByText('Could not check the saved order'); retained();
+  await screen.findByText('Could not check the saved order'); expectEachMessageOnce(document.body); retained();
   expect(screen.queryByRole('button', { name: 'Use saved order' })).toBeNull();
   expect(writes).toHaveLength(0);
 });
@@ -180,7 +180,7 @@ it('retains an already open routed editor through a transient background detail 
   await userEvent.click(await screen.findByRole('button', { name: 'Edit draft' })); await edit();
   readFails = true;
   await act(async () => { await qc.refetchQueries({ queryKey: poKey(id) }); });
-  await screen.findByText('Could not refresh this purchase order'); retained();
+  await screen.findByText('Could not refresh this purchase order'); expectEachMessageOnce(document.body); retained();
   expect(writes).toHaveLength(0);
 });
 
@@ -241,7 +241,7 @@ it('never offers an earlier server revision for adoption after observing a more 
   const newer = fresh();
   update(newer);
   await userEvent.click(await screen.findByRole('button', { name: 'Check saved order' }));
-  await screen.findByText('Could not check the saved order');
+  await screen.findByText('Could not check the saved order'); expectEachMessageOnce(document.body);
   retained();
   expect(screen.queryByRole('button', { name: 'Use saved order' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Keep my changes' })).toBeNull();

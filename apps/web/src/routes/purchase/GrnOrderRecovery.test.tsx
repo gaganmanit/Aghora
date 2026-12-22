@@ -6,7 +6,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PROJECT, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { GrnForm } from './GrnForm';
 import { PO_LISTS_KEY, poKey, type PoDetail, type PoSummary } from './types';
 
@@ -81,7 +81,7 @@ it('keeps a closed selected order visible and requires an explicit successful re
   order = { ...order, status: 'cancelled' };
   orderList = [];
   await act(async () => { await qc.refetchQueries({ queryKey: PO_LISTS_KEY }); await qc.refetchQueries({ queryKey: poKey(id) }); });
-  await screen.findByText('Order no longer open for delivery');
+  await screen.findByText('Order no longer open for delivery'); expectEachMessageOnce(document.body);
   expect(screen.getByRole('region', { name: 'Delivery order recovery' })).toBe(document.activeElement);
   retained();
   expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
@@ -102,14 +102,14 @@ it.each(['create', 'submit'] as const)('blocks repeated %s after PO_NOT_OPEN, pr
   else server.use(http.post('/api/grns/' + draftId + '/submit', () => { submits++; return notOpen(); }));
   const { onDone } = await open();
   await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
-  await screen.findByText('Order no longer open for delivery');
+  await screen.findByText('Order no longer open for delivery'); expectEachMessageOnce(document.body);
   expect(screen.getByRole('region', { name: 'Delivery order recovery' })).toBe(document.activeElement);
   retained();
   expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
   expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', true);
   detailFails = true;
   await userEvent.click(screen.getByRole('button', { name: 'Check order again' }));
-  await screen.findByText('Could not check this purchase order');
+  await screen.findByText('Could not check this purchase order'); expectEachMessageOnce(document.body);
   retained();
   expect(creates).toHaveLength(1);
   expect(onDone).not.toHaveBeenCalled();
@@ -139,7 +139,7 @@ it('reuses a saved draft and uploaded evidence after an ordinary failed post', a
   }));
   const { onDone } = await open();
   await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
-  await screen.findByText('Delivery remains a draft');
+  await screen.findByText('Delivery remains a draft'); expectEachMessageOnce(document.body);
   expect(submits).toBe(1);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', false));
   retained();
@@ -156,7 +156,7 @@ it('describes a delayed eligibility check as checking after a read failure witho
   const { qc } = await open();
   detailFails = true;
   await act(async () => { await qc.refetchQueries({ queryKey: poKey(id) }); });
-  await screen.findByText('Could not check this purchase order');
+  await screen.findByText('Could not check this purchase order'); expectEachMessageOnce(document.body);
   let resolve!: (response: Response) => void;
   server.use(http.get('/api/purchase-orders/' + id, () => new Promise<Response>(done => { resolve = done; })));
   await userEvent.click(screen.getByRole('button', { name: 'Check order again' }));
@@ -186,7 +186,7 @@ it('requires a complete eligible response on recheck instead of trusting an unkn
   server.use(http.post('/api/grns', () => HttpResponse.json({ code: 'PO_NOT_OPEN', message: 'The order is no longer open.' }, { status: 409 })));
   await open();
   await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
-  await screen.findByText('Order no longer open for delivery');
+  await screen.findByText('Order no longer open for delivery'); expectEachMessageOnce(document.body);
   server.use(http.get('/api/purchase-orders/' + id, () => {
     const { status: _status, receiptStatus: _receiptStatus, ...legacy } = order;
     return HttpResponse.json(legacy);
@@ -244,7 +244,7 @@ it('keeps writes blocked during automatic readback and uses a GET-only manual ch
   expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
   order = { ...order, receiptStatus: 'received' };
   await act(async () => { await qc.refetchQueries({ queryKey: poKey(id) }); resolve(new HttpResponse(null, { status: 503 })); });
-  await screen.findByText('Delivery status not confirmed');
+  await screen.findByText('Delivery status not confirmed'); expectEachMessageOnce(document.body);
   expect(screen.getByRole('region', { name: 'Delivery recovery' })).toBe(document.activeElement);
   retained();
   expect(onDone).not.toHaveBeenCalled();
@@ -272,7 +272,7 @@ it.each(['wrong id', 'wrong order', 'wrong quantities', 'cancelled', 'unknown'] 
   );
   const { qc, onDone } = await open();
   await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
-  await screen.findByText('Delivery status not confirmed');
+  await screen.findByText('Delivery status not confirmed'); expectEachMessageOnce(document.body);
   retained();
   expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', true);
   expect(screen.getByRole('button', { name: 'Save draft' })).toHaveProperty('disabled', true);
@@ -320,7 +320,7 @@ it.each(['patch', 'submit'] as const)('recovers a matching posted GRN when a con
   );
   const { onDone } = await open();
   await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
-  await screen.findByText('Delivery remains a draft');
+  await screen.findByText('Delivery remains a draft'); expectEachMessageOnce(document.body);
   expect(onDone).not.toHaveBeenCalled();
   retained();
   await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
@@ -330,4 +330,35 @@ it.each(['patch', 'submit'] as const)('recovers a matching posted GRN when a con
   expect(patches).toHaveLength(1);
   expect(submits).toBe(stage === 'patch' ? 1 : 2);
   expect(uploads).toBe(1);
+});
+
+it('uploads the shrunk photo', async () => {
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 4000, height: 3000, close: () => {} })));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({ drawImage: () => {} }) as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, cb) {
+    cb(new Blob([`${this.width}x${this.height}`], { type: 'image/jpeg' }));
+  });
+  // The file handed to the upload's form data.
+  const sent: File[] = [];
+  const append = FormData.prototype.append as (name: string, value: string | Blob, filename?: string) => void;
+  vi.spyOn(FormData.prototype, 'append').mockImplementation(function (this: FormData, name: string, value: string | Blob, filename?: string) {
+    if (name === 'file') sent.push(value as File);
+    if (filename === undefined) append.call(this, name, value);
+    else append.call(this, name, value, filename);
+  });
+  server.use(
+    http.post('/api/files', () => {
+      return HttpResponse.json({ id: newId(), filename: 'IMG_3.jpg', mime: 'image/jpeg', size: 9, uploadedBy: newId(), at: '2026-12-13T04:00:00Z' }, { status: 201 });
+    }),
+  );
+  const qc = testQueryClient(), onDone = vi.fn();
+  render(<QueryClientProvider client={qc}><GrnForm poId={id} onDone={onDone} /></QueryClientProvider>);
+  await userEvent.type(await screen.findByLabelText('Fictional cement received now'), '10');
+  await userEvent.upload(screen.getByLabelText(/Take a photo/), new File([new Uint8Array(2048)], 'IMG_3.jpg', { type: 'image/jpeg' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
+  await waitFor(() => expect(onDone).toHaveBeenCalled());
+  vi.unstubAllGlobals();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.name).toBe('IMG_3.jpg');
+  expect(await sent[0]!.text()).toBe('1600x1200');
 });

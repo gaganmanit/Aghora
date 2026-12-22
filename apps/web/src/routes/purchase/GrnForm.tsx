@@ -6,6 +6,7 @@ import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { forgetGrnRequest, keepGrnRequest, readGrnRequest } from './grnRequest';
 import { uploadAttachment } from '../../components/Attachments';
+import { shrinkPhoto } from '../../components/shrinkPhoto';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, Callout, Card, cn, EmptyState, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
@@ -350,7 +351,8 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
       setDraft({ id, uploaded, date, revision });
       for (const f of photos.slice(uploaded)) {
         if (!mounted.current) return { saved: null, post };
-        await uploadAttachment('grn', id, f);
+        // A phone photo goes up smaller; the form keeps the original for a retry.
+        await uploadAttachment('grn', id, await shrinkPhoto(f));
         uploaded += 1;
         setDraft({ id, uploaded, date, revision });
       }

@@ -6,7 +6,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PROJECT, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { shiftDays, todayIst } from '../../workflow';
 import { GrnForm } from './GrnForm';
 import { PO_LISTS_KEY, poKey, type PoDetail, type PoSummary } from './types';
@@ -105,7 +105,7 @@ it('keeps all entered fields and File objects, locks the order and reads explici
   expect(lookups).toHaveLength(0); expect(uploads).toBe(0);
   lookupFails = true;
   await userEvent.click(screen.getByRole('button', { name: 'Check delivery request' }));
-  await screen.findByText('Could not check this delivery request'); retained();
+  await screen.findByText('Could not check this delivery request'); expectEachMessageOnce(document.body); retained();
   expect(creates).toHaveLength(1);
   lookupFails = false; lookup = saved();
   await userEvent.click(screen.getByRole('button', { name: 'Check delivery request' }));
@@ -172,7 +172,7 @@ it('restores only the scoped reference after reload and offers review only for a
   first.unmount();
   const onDone = vi.fn();
   render(<QueryClientProvider client={testQueryClient()}><GrnForm poId={id} onDone={onDone} /></QueryClientProvider>);
-  await screen.findByText(/entries and photos are not restored after a reload/);
+  await screen.findByText(/entries and photos are not restored after a reload/); expectEachMessageOnce(document.body);
   await userEvent.click(await screen.findByRole('button', { name: 'Check delivery request' }));
   await screen.findByRole('link', { name: 'Open saved delivery' });
   expect(screen.queryByRole('button', { name: 'Continue saved delivery' })).toBeNull();
@@ -211,7 +211,7 @@ it.each([false, true])('distinguishes fresh versus replayed retry after reload a
 it('keeps a request changed rejection unresolved and reads instead of creating a new reference', async () => {
   server.use(http.post('/api/grns', async ({ request }) => { creates.push(await request.json() as Record<string, unknown>); return HttpResponse.json({ code: 'GRN_REQUEST_CHANGED', message: 'Request payload changed.' }, { status: 409 }); }));
   await open(); await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
-  await screen.findByText('Delivery request changed'); retained();
+  await screen.findByText('Delivery request changed'); expectEachMessageOnce(document.body); retained();
   expect(sessionStorage.getItem(keyFor())).toBe(creates[0]?.requestId);
   expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', true);
   expect(creates).toHaveLength(1);
@@ -265,7 +265,7 @@ it('keeps one request in memory across a remount when browser storage is unavail
   const first = await open();
   await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
   await screen.findByRole('button', { name: 'Check delivery request' });
-  await screen.findByText(/Keep this form open until the request is confirmed/);
+  await screen.findByText(/Keep this form open until the request is confirmed/); expectEachMessageOnce(document.body);
   const originalKey = creates[0]?.requestId;
   expect(originalKey).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/i));
   first.unmount();
@@ -317,7 +317,7 @@ it('clears obsolete retry rejection only after a successful explicit PO eligibil
   await open(); await userEvent.click(screen.getByRole('button', { name: 'Record delivery' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Check delivery request' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Retry delivery request' }));
-  await screen.findByText('Order no longer open for delivery'); retained();
+  await screen.findByText('Order no longer open for delivery'); expectEachMessageOnce(document.body); retained();
   expect(sessionStorage.getItem(keyFor())).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Check order again' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Record delivery' })).toHaveProperty('disabled', false));

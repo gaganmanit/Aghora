@@ -153,7 +153,8 @@ export function VendorRateDrawer({ vendor, row, concealed = false, onAuthorized,
       {(blocked || check.error || save.error) && <Button variant="secondary" loading={check.isPending} disabled={save.isPending} onClick={checkSaved}>Check saved rate</Button>}
       {!hidden && !review && <Button type="submit" form={formId} disabled={blocked || working || !Object.keys(dirty).length} loading={save.isPending}>{base ? 'Save rate' : 'Add rate'}</Button>}
     </>}>
-    <ErrorBanner error={check.error || save.error} />
+    {/* The hidden-edits note below says the other-login message itself. */}
+    <ErrorBanner error={check.error || save.error} shownBelow={hidden ? ['VENDOR_RATE_OPERATOR_CHANGED'] : undefined} />
     {hidden ? <Callout tone="warning" title="You signed in as someone else">{RECOVERY.keptHere} {RECOVERY.otherLogin('supplier rate')}</Callout>
       : <>
         {(blocked || save.error) && !review && <Callout tone="warning">Your entries are kept. Check the current supplier rate before continuing.</Callout>}

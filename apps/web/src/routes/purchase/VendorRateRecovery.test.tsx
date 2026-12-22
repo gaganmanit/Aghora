@@ -9,7 +9,7 @@ import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
 import { makeRouter } from '../../router';
 import { newId, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { testQueryClient, expectEachMessageOnce } from '../../test-utils';
 import { vendorKey, type VendorProfile } from './types';
 
 const server = setupServer(), owner = user('owner');
@@ -118,6 +118,8 @@ it.each(['other operator', 'site role'] as const)('hides private rate edits afte
   actor = reason === 'site role' ? { ...owner, role: 'supervisor' } : user('owner');
   await userEvent.click(drawer.getByRole('button', { name: 'Save rate' }));
   await waitFor(() => expect(screen.queryByLabelText('Preference')).toBeNull());
+  expectEachMessageOnce(document.body);
+  if (reason === 'other operator') expect(screen.getAllByText(/was opened by a different login/)).toHaveLength(1);
   if (reason === 'site role') expect(screen.queryByText('₹380.00')).toBeNull();
   expect(writes).toHaveLength(0);
   actor = owner;

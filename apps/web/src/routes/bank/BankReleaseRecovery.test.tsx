@@ -10,7 +10,7 @@ import { setTokens } from '../../api';
 import { formatRupees } from '../../components/ui';
 import { makeRouter } from '../../router';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { BANK_ACCOUNTS, BANK_LINES, BOOK_LINES, BRS } from '../streamd.fixtures';
 import type { BankAccount, StatementLine } from './types';
 const server = setupServer(), original = user('accountant'), bank = BANK_ACCOUNTS[0]!;
@@ -242,4 +242,17 @@ it.each(['role', 'actor'] as const)('never publishes older authority after cache
   expect(qc.getQueryData(['me'])).toMatchObject({ id: newer.id, role: newer.role });
   expect(dialog.getByRole('button', { name: 'Release link' })).toHaveProperty('disabled', true);
   expect(dialog.queryByText('Fictional cancelled bank charge')).toBeNull(); expect(writes).toEqual([]);
+});
+it('says an unexpected release reply once', async () => {
+  server.use(
+    http.post('/api/bank/lines/:id/release-voucher', async ({ request }) => {
+      writes.push({ path: new URL(request.url).pathname, body: await request.json() as Record<string, unknown> });
+      return HttpResponse.json({ ...line, accountId: bank.id, status: 'matched' });
+    }),
+  );
+  const dialog = await openRelease();
+  await userEvent.click(dialog.getByRole('button', { name: 'Release link' }));
+  await dialog.findByText('Release not confirmed');
+  expect(dialog.getAllByText(/before (you )?try(ing)? again/)).toHaveLength(1);
+  expectEachMessageOnce(document.body);
 });

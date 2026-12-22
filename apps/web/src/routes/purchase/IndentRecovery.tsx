@@ -109,10 +109,13 @@ export function IndentRecovery({ actor, checkOperator, onSaved, error }: {
       onSaved(saved);
     },
   });
+  const shown = check.error ?? (check.isIdle ? error : undefined);
+  // An unexpected reply already says to check the saved indent: it replaces the card's own line.
+  const unexpected = shown instanceof ApiError && shown.code === 'INDENT_UNCONFIRMED';
   return (
-    <Card title="Check the original indent" description="The first save is unconfirmed. Check for the saved indent before making another request.">
+    <Card title="Check the original indent" description={unexpected ? undefined : 'The first save is unconfirmed. Check for the saved indent before making another request.'}>
       <div className="space-y-3">
-        <ErrorBanner error={check.error ?? (check.isIdle ? error : undefined)} />
+        <ErrorBanner error={shown} />
         {retryId && <p className="text-sm">No matching indent is visible. You can retry the same request as a draft. Review it before submitting.</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" disabled={check.isPending} onClick={() => check.mutate(false)}>Check saved request</Button>

@@ -209,6 +209,9 @@ export function VoucherEdit({
       }
     },
   };
+  const checkShown = (!showingReview || review?.status !== 'draft') && (stale || !!review || !!readError || base.status !== 'draft');
+  const shownError = error ?? readError;
+  const changedError = shownError instanceof ApiError && shownError.code === 'VOUCHER_CHANGED' ? shownError : null;
   return (
     <Context.Provider value={context}>
       {privateNow ? (
@@ -225,8 +228,9 @@ export function VoucherEdit({
         </Callout>
       ) : (
         <>
-          <ErrorBanner error={error ?? readError} />
-          {(!showingReview || review?.status !== 'draft') && (stale || !!review || !!readError || base.status !== 'draft') && (
+          {/* A "changed" refusal is said once, inside the check callout. */}
+          <ErrorBanner error={error ?? readError} shownBelow={checkShown ? ['VOUCHER_CHANGED'] : undefined} />
+          {checkShown && (
             <Callout
               title="Check the saved voucher"
               action={
@@ -235,7 +239,11 @@ export function VoucherEdit({
                 </Button>
               }
             >
-              Your entries are kept. Review the current supplier, accounts and amounts before continuing.
+              {changedError ? (
+                <p className="recovery">{changedError.message}</p>
+              ) : (
+                'Your entries are kept. Review the current supplier, accounts and amounts before continuing.'
+              )}
             </Callout>
           )}
           {showingReview && review && (

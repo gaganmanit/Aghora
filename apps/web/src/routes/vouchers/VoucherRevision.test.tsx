@@ -1,3 +1,4 @@
+import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { focusManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -7,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
 import { ACCOUNTS, newId, PARTIES, PROJECT, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { VoucherForm } from './VoucherForm';
 import { VoucherDetailPage } from './VoucherDetailPage';
 import type { VoucherDetail } from './types';
@@ -87,7 +88,7 @@ beforeEach(() => {
       calls.push({ headers: request.headers, body: await request.json() });
       if (mode !== 'ok')
         return HttpResponse.json(
-          { code: mode === 'actor' ? 'VOUCHER_OPERATOR_CHANGED' : 'VOUCHER_CHANGED', message: 'Voucher changed' },
+          { code: mode === 'actor' ? 'VOUCHER_OPERATOR_CHANGED' : 'VOUCHER_CHANGED', message: mode === 'actor' ? CONFLICT_MESSAGES.VOUCHER_OPERATOR_CHANGED : CONFLICT_MESSAGES.VOUCHER_CHANGED },
           { status: 409 },
         );
       saved = { ...saved, ...calls.at(-1)!.body, updatedAt: r2 };
@@ -174,9 +175,11 @@ it('retains entries after stale PATCH without automatically retrying', async () 
   await screen.findByRole('button', { name: 'Check saved voucher' });
   expect(screen.getByLabelText('Narration')).toHaveProperty('value', 'My unsent narration');
   expect(calls).toHaveLength(1);
-  expect(screen.queryAllByText('Voucher changed')).toHaveLength(1);
+  expect(screen.queryAllByText(CONFLICT_MESSAGES.VOUCHER_CHANGED)).toHaveLength(1);
+  expect(screen.getAllByText(/Your entries are/)).toHaveLength(1);
+  expectEachMessageOnce(document.body);
   await check();
-  expect(screen.queryAllByText('Voucher changed')).toHaveLength(0);
+  expect(screen.queryAllByText(CONFLICT_MESSAGES.VOUCHER_CHANGED)).toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Check saved voucher' })).toBeNull();
   expect(calls).toHaveLength(1);
 });
@@ -186,6 +189,8 @@ it('conceals edits on wrong account and restores them only after an authorised e
   actor = other;
   await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   await waitFor(() => expect(screen.queryByLabelText('Narration')).toBeNull());
+  expect(screen.getAllByText(/Your entries are/)).toHaveLength(1);
+  expectEachMessageOnce(document.body);
   expect(calls).toEqual([]);
   actor = operator;
   await check();
@@ -283,6 +288,8 @@ it('checks a changed account on refocus and conceals privately held edits', asyn
     focusManager.setFocused(true);
   });
   await waitFor(() => expect(screen.queryByLabelText('Narration')).toBeNull());
+  expect(screen.getAllByText(/Your entries are/)).toHaveLength(1);
+  expectEachMessageOnce(document.body);
   expect(calls).toEqual([]);
 });
 it.each(['payment', 'contra'] as const)(
