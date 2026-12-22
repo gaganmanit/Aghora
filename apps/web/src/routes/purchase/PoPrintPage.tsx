@@ -6,6 +6,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, Callout, formatDate, LoadingState, LogoMark } from '../../components/ui';
 import { bpsLabel, docSettings, useSettings } from '../../masterData';
 import { stateLabel } from '../../states';
+import { amendmentLines } from './PoAmendment';
 import { fmtQty, poKey, type PoDetail, type PoLine } from './types';
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
@@ -142,6 +143,16 @@ export function PoPrintPage({ id }: { id: string }) {
               <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Amount in words</p>
               <p className="mt-0.5 font-medium">{amountInWords(po.totalPaise)}</p>
             </div>
+            {amendmentLines(po).length > 0 && (
+              <div className="rounded border border-slate-300 px-3 py-2 print:border-slate-500">
+                <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Changes to this order</p>
+                {amendmentLines(po).map((line) => (
+                  <p key={line} className="mt-0.5">
+                    {line}
+                  </p>
+                ))}
+              </div>
+            )}
             {po.terms && (
               <div className="rounded border border-slate-300 px-3 py-2 print:border-slate-500">
                 <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Terms</p>

@@ -233,6 +233,27 @@ export interface PoDetail extends PoSummary {
   bills?: Array<{ id: string; billNo: string; billDate: string; status: DocStatus; docNo: string | null; totalPaise: number }>;
   attachments?: Attachment[];
   history: HistoryStep[];
+  /** Accepted changes so far (0 for an order never changed). */
+  amendmentNo?: number;
+  /** A change waiting for approval (office roles only). */
+  pendingAmendment?: {
+    reason: string;
+    lines: Array<{ lineId?: string; itemId?: string; qty: string; ratePaise: number; gstBps?: number }>;
+    proposedBy: string;
+    proposedAt: string;
+    oldTotalPaise: number;
+    newTotalPaise: number;
+  } | null;
+  amendments?: Array<{
+    amendmentNo: number;
+    reason: string;
+    oldTotalPaise?: number;
+    newTotalPaise?: number;
+    createdBy?: string;
+    createdAt?: string;
+    approvedBy?: string | null;
+    approvedAt: string | null;
+  }>;
 }
 
 /** GET /api/purchase-orders/:id/billable */

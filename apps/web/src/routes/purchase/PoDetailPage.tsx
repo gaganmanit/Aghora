@@ -1,7 +1,7 @@
 import { can, formatINR } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CalendarClock, CalendarDays, CircleSlash, Clock3, FolderKanban, MapPin, PackageCheck, Pencil, Printer, ReceiptIndianRupee, Truck, UserRound } from 'lucide-react';
+import { CalendarClock, CalendarDays, CircleSlash, Clock3, FilePen, FolderKanban, MapPin, PackageCheck, Pencil, Printer, ReceiptIndianRupee, Truck, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
@@ -28,13 +28,14 @@ import {
 import { useWorkflowActions, useWorkflowContext } from '../../components/WorkflowActions';
 import { bpsLabel } from '../../masterData';
 import { stateLabel } from '../../states';
+import { amendmentLines, PendingAmendment, PoAmendDialog } from './PoAmendment';
 import { PoForm, PoTotals } from './PoForm';
 import { pctOf, PoStatusBadge, ProgressBar, QtyOf, VerificationBadge } from './parts';
 import { isOverdue } from './PurchaseOrdersPage';
 import { refreshProcurement } from './refresh';
 import { poKey, PURCHASE_ORDERS_PATH, qtyUnit, type PoDetail, type PoLine } from './types';
 
-const PO_STEPS = { approve: 'Approved and issued', cancel: 'Cancelled' };
+const PO_STEPS = { approve: 'Approved and issued', cancel: 'Cancelled', amend: 'Change proposed', amend_approve: 'Change approved', amend_reject: 'Change rejected' };
 const poStatusOf = (s: string) => (s === 'posted' ? 'issued' : s);
 const lineTax = (l: PoLine) => (l.cgstPaise ?? 0) + (l.sgstPaise ?? 0) + (l.igstPaise ?? 0);
 
@@ -63,6 +64,7 @@ function PoView({ po }: { po: PoDetail }) {
   const ctx = useWorkflowContext();
   const [editing, setEditing] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [amending, setAmending] = useState(false);
   const office = me.role !== 'supervisor';
   const hasMoney = po.totalPaise !== undefined;
   const isDraft = po.status === 'draft';
@@ -157,6 +159,9 @@ function PoView({ po }: { po: PoDetail }) {
   const sum = (pick: (l: PoLine) => number) => po.lines.reduce((s, l) => s + pick(l), 0);
   const mayReceive = open && can(me.role, 'grn.create');
   const mayShortClose = open && (me.role === 'owner' || me.role === 'manager');
+  // An issued order that is not short-closed can be changed; the change waits for approval.
+  const mayAmend = issued && hasMoney && po.receiptStatus !== 'short_closed' && !po.pendingAmendment && can(me.role, 'purchase.manage');
+  const amended = amendmentLines(po);
 
   return (
     <div>
@@ -178,6 +183,11 @@ function PoView({ po }: { po: PoDetail }) {
             {isDraft && isCreator && office && (
               <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
                 Edit draft
+              </Button>
+            )}
+            {mayAmend && (
+              <Button variant="secondary" icon={FilePen} onClick={() => setAmending(true)}>
+                Change order
               </Button>
             )}
             {mayShortClose && (
@@ -204,6 +214,7 @@ function PoView({ po }: { po: PoDetail }) {
       {office && workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
 
       <div className="-mt-1 mb-5 space-y-3 empty:hidden">
+        {po.pendingAmendment && office && <PendingAmendment po={po} />}
         {!issued && po.status !== 'cancelled' && po.vendor.verificationStatus && po.vendor.verificationStatus !== 'verified' && (
           <Callout tone="warning" title={`${po.vendorName} is not verified`}>
             <p>
@@ -319,6 +330,16 @@ function PoView({ po }: { po: PoDetail }) {
             )}
           </Card>
 
+          {amended.length > 0 && (
+            <Card title="Changes" description="Each change was approved before it applied.">
+              <ul className="space-y-1.5 text-sm text-slate-700">
+                {amended.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
           {po.terms && (
             <Card title="Terms">
               <p className="text-sm whitespace-pre-wrap text-slate-700">{po.terms}</p>
@@ -388,6 +409,7 @@ function PoView({ po }: { po: PoDetail }) {
         </div>
       </div>
 
+      {amending && <PoAmendDialog po={po} onClose={() => setAmending(false)} />}
       {closing && (
         <CommentDialog
           title="Short-close this order?"
