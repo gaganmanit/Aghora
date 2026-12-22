@@ -130,7 +130,7 @@ export function LinesForm({
               {...register('narration')}
             />
           </FormField>
-          {type !== 'journal' && <InstrumentField registration={register('instrumentRef')} error={errors.instrumentRef?.message} />}
+          {type !== 'journal' && <InstrumentField {...register('instrumentRef')} error={errors.instrumentRef?.message} />}
         </FormSection>
 
         <fieldset className="min-w-0 border-t border-slate-200 pt-5">

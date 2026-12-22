@@ -1,4 +1,4 @@
-import type { DocStatus, MatchStatus, TdsSection } from '@aghora/shared';
+import type { DocStatus, MatchStatus, PayStatus, TdsSection } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 /**
@@ -58,6 +58,8 @@ export interface BillSummary {
   totalPaise?: number;
   tdsPaise?: number;
   payablePaise?: number;
+  /** Pass 8, 1.2: a posted bill's pay status (office list only). */
+  payStatus?: { status: PayStatus; openPaise: number } | null;
   journalEntryId?: string | null;
 }
 

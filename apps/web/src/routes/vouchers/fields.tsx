@@ -1,4 +1,3 @@
-import type { UseFormRegisterReturn } from 'react-hook-form';
 import { Field as FormField, Input } from '../../components/ui';
 import { projectLabel } from '../../masterData';
 import type { Account, Party, Project } from '../masters/types';
@@ -30,10 +29,13 @@ export function ProjectOptions({ projects, includeClosed, selected }: { projects
 
 
 /** Pass 8, 1.1: the cheque or UTR number of a payment, receipt or contra (optional, up to 40 characters). */
-export function InstrumentField({ registration, error }: { registration: UseFormRegisterReturn; error?: string }) {
+export function InstrumentField({
+  error,
+  ...input
+}: { error?: string } & React.InputHTMLAttributes<HTMLInputElement> & { ref?: React.Ref<HTMLInputElement> }) {
   return (
     <FormField label="Cheque / UTR no." hint="Optional" error={error}>
-      <Input autoComplete="off" maxLength={40} aria-invalid={!!error} {...registration} />
+      <Input autoComplete="off" maxLength={40} aria-invalid={!!error} {...input} />
     </FormField>
   );
 }

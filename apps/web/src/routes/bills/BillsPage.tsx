@@ -17,8 +17,11 @@ import {
   Select,
   StatusBadge,
   TableToolbar,
+  Tabs,
   type Column,
 } from '../../components/ui';
+import { BillsToPay } from './BillsToPay';
+import { PayStatusBadge } from './PayBillDialog';
 import { byId, useParties, useProjects } from '../../masterData';
 import { BILL_LISTS_KEY, type BillSummary } from './types';
 
@@ -30,6 +33,7 @@ export function BillsPage() {
   const [projectId, setProjectId] = useState('');
   const [partyId, setPartyId] = useState('');
   const [q, setQ] = useState('');
+  const [view, setView] = useState<'all' | 'to_pay'>('all');
   const list = useQuery({ queryKey: [...BILL_LISTS_KEY, {}], queryFn: () => api<BillSummary[]>('/api/purchase-bills') });
   const projectRows = useProjects().data ?? [];
   const projects = byId(projectRows);
@@ -64,7 +68,15 @@ export function BillsPage() {
     { header: 'Entry', hideOnSmall: true, cell: (b) => (b.docNo ? <span className="whitespace-nowrap text-slate-500 tabular-nums">{b.docNo}</span> : <span className="text-slate-300">—</span>) },
     { header: 'Total', numeric: true, cell: (b) => <Money paise={b.totalPaise} className="font-medium" /> },
     { header: 'Payable', numeric: true, cell: (b) => <Money paise={b.payablePaise} className="text-slate-600" /> },
-    { header: 'Status', cell: (b) => <StatusBadge status={b.status} /> },
+    {
+      header: 'Status',
+      cell: (b) => (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <StatusBadge status={b.status} />
+          {b.payStatus && <PayStatusBadge status={b.payStatus.status} openPaise={b.payStatus.openPaise} size="sm" />}
+        </span>
+      ),
+    },
   ];
 
   return (
@@ -87,67 +99,86 @@ export function BillsPage() {
           </>
         }
       />
-      <DocStatusTabs value={status} onChange={setStatus} rows={list.data ? filtered : undefined} />
-      <ErrorBanner error={list.error} />
-      <DataTable
-        label="Purchase bills"
-        columns={columns}
-        rows={rows}
-        rowKey={(b) => b.id}
-        loading={list.isPending}
-        onRowClick={(b) => void navigate({ to: '/bills/$id', params: { id: b.id } })}
-        pageSize={25}
-        toolbar={
-          <TableToolbar>
-            <SearchInput value={q} onChange={setQ} placeholder="Search bill no., entry or supplier" label="Search bills" />
-            <Select aria-label="Project" wrapperClassName="min-w-0 flex-1 sm:w-52 sm:flex-none" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-              <option value="">All projects</option>
-              {projectRows.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
-            </Select>
-            <Select aria-label="Supplier" wrapperClassName="min-w-0 flex-1 sm:w-56 sm:flex-none" value={partyId} onChange={(e) => setPartyId(e.target.value)}>
-              <option value="">All suppliers</option>
-              {suppliers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </Select>
-          </TableToolbar>
-        }
-        empty={
-          filtering
-            ? { icon: ReceiptIndianRupee, title: 'No bills match', description: 'Try a different status, filter or search.' }
-            : {
-                icon: ReceiptIndianRupee,
-                title: 'No purchase bills yet',
-                description: 'Enter supplier and contractor bills to track costs and input GST.',
-                action: canCreate && (
-                  <Link to="/bills/new" className={buttonClass()}>
-                    <Plus className="size-4" aria-hidden="true" />
-                    New bill
-                  </Link>
-                ),
-              }
-        }
-        mobileCard={(b) => (
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate text-[15px] font-medium text-slate-900">{b.partyName}</p>
-              <p className="mt-0.5 truncate text-label text-slate-500">
-                {b.billNo} · {formatDate(b.billDate)}
-              </p>
-            </div>
-            <div className="flex shrink-0 flex-col items-end gap-1.5">
-              <Money paise={b.totalPaise} className="text-[15px] font-semibold text-slate-900" />
-              <StatusBadge status={b.status} size="sm" />
-            </div>
-          </div>
-        )}
-      />
+      {me && me.role !== 'supervisor' && (
+        <Tabs
+          label="Bills"
+          tabs={[
+            { id: 'all', label: 'All bills' },
+            { id: 'to_pay', label: 'Bills to pay' },
+          ]}
+          value={view}
+          onChange={setView}
+          className="mb-4"
+        />
+      )}
+      {view === 'to_pay' ? (
+        <BillsToPay />
+      ) : (
+        <>
+          <DocStatusTabs value={status} onChange={setStatus} rows={list.data ? filtered : undefined} />
+          <ErrorBanner error={list.error} />
+          <DataTable
+            label="Purchase bills"
+            columns={columns}
+            rows={rows}
+            rowKey={(b) => b.id}
+            loading={list.isPending}
+            onRowClick={(b) => void navigate({ to: '/bills/$id', params: { id: b.id } })}
+            pageSize={25}
+            toolbar={
+              <TableToolbar>
+                <SearchInput value={q} onChange={setQ} placeholder="Search bill no., entry or supplier" label="Search bills" />
+                <Select aria-label="Project" wrapperClassName="min-w-0 flex-1 sm:w-52 sm:flex-none" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                  <option value="">All projects</option>
+                  {projectRows.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </Select>
+                <Select aria-label="Supplier" wrapperClassName="min-w-0 flex-1 sm:w-56 sm:flex-none" value={partyId} onChange={(e) => setPartyId(e.target.value)}>
+                  <option value="">All suppliers</option>
+                  {suppliers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </TableToolbar>
+            }
+            empty={
+              filtering
+                ? { icon: ReceiptIndianRupee, title: 'No bills match', description: 'Try a different status, filter or search.' }
+                : {
+                    icon: ReceiptIndianRupee,
+                    title: 'No purchase bills yet',
+                    description: 'Enter supplier and contractor bills to track costs and input GST.',
+                    action: canCreate && (
+                      <Link to="/bills/new" className={buttonClass()}>
+                        <Plus className="size-4" aria-hidden="true" />
+                        New bill
+                      </Link>
+                    ),
+                  }
+            }
+            mobileCard={(b) => (
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-[15px] font-medium text-slate-900">{b.partyName}</p>
+                  <p className="mt-0.5 truncate text-label text-slate-500">
+                    {b.billNo} · {formatDate(b.billDate)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <Money paise={b.totalPaise} className="text-[15px] font-semibold text-slate-900" />
+                  <StatusBadge status={b.status} size="sm" />
+                  {b.payStatus && <PayStatusBadge status={b.payStatus.status} openPaise={b.payStatus.openPaise} size="sm" />}
+                </div>
+              </div>
+            )}
+          />
+        </>
+      )}
     </div>
   );
 }

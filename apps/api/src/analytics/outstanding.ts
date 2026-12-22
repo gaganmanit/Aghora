@@ -79,6 +79,9 @@ async function allocate(
   return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.date.localeCompare(b.date) || created.get(a.id)! - created.get(b.id)! || a.id.localeCompare(b.id));
 }
 
+/** Pass 8, 1.2: the first-in-first-out allocation, for the payables helper (bills/payables.ts). */
+export { allocate as allocateOpen };
+
 /** Opt in to dated supplier review; forecasts retain known future documents and settlements. */
 export interface OpenBillOptions { asOf?: string; vendorsOnly?: boolean }
 

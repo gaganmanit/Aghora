@@ -352,7 +352,7 @@ function SimpleVoucherForm({
               <ProjectOptions projects={projects} includeClosed={retention} selected={values.projectId} />
             </Select>
           </FormField>
-          <InstrumentField registration={register('instrumentRef')} error={errors.instrumentRef?.message} />
+          <InstrumentField {...register('instrumentRef')} error={errors.instrumentRef?.message} />
           {retention && values.counter === 'party' && party?.type === 'contractor' && (
             <RetentionPreview contractorId={party.id} projectId={values.projectId} date={values.date} amountPaise={values.amountPaise} />
           )}
@@ -524,7 +524,7 @@ function ContraForm({
               )}
             />
           </FormField>
-          <InstrumentField registration={register('instrumentRef')} error={errors.instrumentRef?.message} />
+          <InstrumentField {...register('instrumentRef')} error={errors.instrumentRef?.message} />
           <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
             <Textarea
               rows={2}

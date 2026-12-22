@@ -8,6 +8,8 @@ import {
   purchaseBillPatchSchema,
   debitNoteCreateSchema,
   debitNotePatchSchema,
+  payablePaySchema,
+  payablesDueQuery,
   salesInvoiceCreateSchema,
   salesInvoicePatchSchema,
   type DocStatus,
@@ -28,6 +30,8 @@ import {
   openGrns,
   updatePurchaseBill,
 } from './purchase.js';
+import { draftPayablePayment, payableFor, payablesDue, payStatuses } from './payables.js';
+import { todayIst } from '../approvals/workflow.js';
 import { createDebitNote, getDebitNote, listDebitNotes, noteSummaryWithoutMoney, noteWithoutMoney, updateDebitNote } from './debitNotes.js';
 import {
   createSalesInvoice,
@@ -140,6 +144,24 @@ export async function billRoutes(app: FastifyInstance): Promise<void> {
     const q = openGrnsQuery.parse(req.query);
     return openGrns(app.db, q.partyId, [q.projectId], q.excludeBillId);
   });
+  /** Pass 8, 1.2: what is paid and open on a bill, and what Pay would pay now. */
+  app.get('/api/purchase-bills/:id/payable', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    return payableFor(app.db, 'purchase_bill', id);
+  });
+  /** Pass 8, 1.2: drafts a payment voucher for what can be paid on the bill now (first in, first out). */
+  app.post('/api/purchase-bills/:id/pay', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const body = payablePaySchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const voucher = await app.db.transaction((tx) => draftPayablePayment(tx, 'purchase_bill', id, body, actor, audit));
+    return reply.status(201).send(await withPeople(app.db, voucher));
+  });
+  /** Pass 8, 1.2: open bills (purchase and RA) due within `days`, MSME micro and small suppliers first. Office only. */
+  app.get('/api/payables/due', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req) => {
+    const { days } = payablesDueQuery.parse(req.query);
+    return payablesDue(app.db, days, todayIst());
+  });
   docRoutes(app, {
     path: '/api/purchase-bills',
     docType: 'purchase_bill',
@@ -148,7 +170,12 @@ export async function billRoutes(app: FastifyInstance): Promise<void> {
     create: createPurchaseBill,
     update: updatePurchaseBill,
     get: getPurchaseBill,
-    list: listPurchaseBills,
+    // Pass 8, 1.2: each posted bill's pay status for the list badge (the supervisor's view drops it).
+    list: async (db, filter) => {
+      const rows = await listPurchaseBills(db, filter);
+      const pay = await payStatuses(db, rows);
+      return rows.map((r) => ({ ...r, payStatus: pay.get(r.id) ?? null }));
+    },
     withoutMoney: billWithoutMoney,
     rowWithoutMoney: billSummaryWithoutMoney,
   });

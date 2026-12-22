@@ -221,4 +221,6 @@ export const ERROR_MESSAGES = {
   CONTRACTOR_NOT_ON_SITE: (name: string) => `${name} has no open work order on this site. Choose a contractor working here, or leave it as direct work.`,
   // Pass 8, Group 1: accounts and tax, procurement, vendors and items.
   INSTRUMENT_NOT_FOR_JOURNAL: 'A journal moves no money, so it has no cheque or UTR number. Remove the number, or make a payment, receipt or contra.',
+  NOTHING_LEFT_TO_PAY: 'Nothing is left to pay on this bill now. Earlier payments, or a payment voucher still waiting for approval, cover it.',
+  PAY_MORE_THAN_DUE: (amount: string) => `This is more than can be paid on this bill now. Pay ${amount} or less.`,
 } as const;

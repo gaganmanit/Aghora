@@ -1,7 +1,7 @@
 import { can, formatINR } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CalendarDays, FileMinus, FolderKanban, Hash, MapPin, Pencil, Percent, ShoppingCart, Truck, UserRound } from 'lucide-react';
+import { CalendarDays, FileMinus, FolderKanban, Hash, IndianRupee, MapPin, Pencil, Percent, ShoppingCart, Truck, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -30,6 +30,7 @@ import { BillForm } from './BillForm';
 import { BillTotals } from './BillTotals';
 import { BillDebitNotes, mayMakeDebitNote } from './DebitNotes';
 import { MatchPanel } from './MatchPanel';
+import { PayBillDialog, PayStatusBadge, usePayable } from './PayBillDialog';
 import { billKey, formatQty, type BillDetail, type BillLineRow } from './types';
 
 // The section routes are built from NAV_ITEMS, so their paths are plain strings to the router's types.
@@ -83,6 +84,10 @@ function BillView({ b }: { b: BillDetail }) {
         }
       : undefined,
   });
+  // Pass 8, 1.2: paid, part paid or unpaid, and Pay from the bill's page (office; payment makers pay).
+  const [paying, setPaying] = useState(false);
+  const payable = usePayable(`/api/purchase-bills/${b.id}/payable`, billKey(b.id), office && b.status === 'posted' && hasMoney);
+  const mayPay = !!payable.data && payable.data.payNowPaise > 0 && can(me.role, 'vouchers.create');
   const party = parties.get(b.partyId);
   const projectName = (pid: string | null) => (pid && projects.get(pid) ? projectLabel(projects.get(pid)!) : '');
 
@@ -136,7 +141,12 @@ function BillView({ b }: { b: BillDetail }) {
       <PageHeader
         eyebrow={<BackLink to={BILLS_PATH}>All bills</BackLink>}
         title={`Purchase bill ${b.billNo}`}
-        badge={<StatusBadge status={b.status} />}
+        badge={
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <StatusBadge status={b.status} />
+            {payable.data && <PayStatusBadge status={payable.data.status} openPaise={payable.data.openPaise} />}
+          </span>
+        }
         meta={
           <>
             <span className="font-medium text-slate-700">{b.partyName}</span>
@@ -151,8 +161,13 @@ function BillView({ b }: { b: BillDetail }) {
           </>
         }
         actions={
-          office && ((isDraft && isCreator) || workflow.buttons || mayMakeDebitNote(b, me.role)) ? (
+          office && ((isDraft && isCreator) || workflow.buttons || mayMakeDebitNote(b, me.role) || mayPay) ? (
             <>
+              {mayPay && (
+                <Button icon={IndianRupee} onClick={() => setPaying(true)}>
+                  Pay
+                </Button>
+              )}
               {mayMakeDebitNote(b, me.role) && (
                 <Link to="/debit-notes/new" search={{ billId: b.id }} className={buttonClass({ variant: 'secondary' })}>
                   <FileMinus className="size-4" aria-hidden="true" />
@@ -170,6 +185,15 @@ function BillView({ b }: { b: BillDetail }) {
         }
       />
       {office && workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+      {paying && (
+        <PayBillDialog
+          title={`Pay bill ${b.billNo}`}
+          payablePath={`/api/purchase-bills/${b.id}/payable`}
+          payPath={`/api/purchase-bills/${b.id}/pay`}
+          queryKey={billKey(b.id)}
+          onClose={() => setPaying(false)}
+        />
+      )}
 
       {b.match && <div className="mb-5 min-w-0"><MatchPanel match={b.match} status={b.status} /></div>}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
