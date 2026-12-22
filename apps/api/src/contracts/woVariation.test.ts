@@ -59,7 +59,7 @@ describe('work order variation', () => {
       lines: [{ rateItemId: card.items[1]!.id, qty: '12' }],
     }), 201);
     expect(v).toMatchObject({ variationNo: 1, status: 'draft', workOrderId: wo.id });
-    expect(v.lines).toEqual([expect.objectContaining({ woItemId: null, description: 'Chajja 0.6 m', unit: 'rm', qty: '12.000', ratePaise: 45_000 })]);
+    expect(v.lines).toEqual([expect.objectContaining({ woItemId: null, description: 'Chajja 0.6 m', unit: 'rm', qty: '12.000', ratePaise: 45_000, cardRatePaise: 45_000 })]);
 
     // One variation at a time.
     const second = await call(w.app, w.accountant, 'POST', `/api/work-orders/${wo.id}/variations`, { reason: 'Another change', lines: [{ woItemId: wo.items[0]!.id, qty: '110' }] });

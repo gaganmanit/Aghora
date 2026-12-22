@@ -100,8 +100,8 @@ const variation = (status: WoVariation['status'] = 'submitted'): WoVariationDeta
   projectCode: PROJECT.code,
   contractorName: 'Ram Civil Works',
   lines: [
-    { lineNo: 1, woItemId: itemId, rateItemId: null, newItemId: null, isNew: false, description: 'Brickwork 230 mm', unit: 'cum', qty: '45.000', ratePaise: 45_000, prevQty: status === 'posted' ? '40.000' : null, orderQty: '40.000' },
-    { lineNo: 2, woItemId: null, rateItemId: chajja, newItemId: null, isNew: true, description: 'Chajja 0.6 m', unit: 'rm', qty: '12.000', ratePaise: 45_000, prevQty: null, orderQty: null },
+    { lineNo: 1, woItemId: itemId, rateItemId: null, newItemId: null, isNew: false, description: 'Brickwork 230 mm', unit: 'cum', qty: '45.000', ratePaise: 45_000, cardRatePaise: null, prevQty: status === 'posted' ? '40.000' : null, orderQty: '40.000' },
+    { lineNo: 2, woItemId: null, rateItemId: chajja, newItemId: null, isNew: true, description: 'Chajja 0.6 m', unit: 'rm', qty: '12.000', ratePaise: 45_000, cardRatePaise: 45_000, prevQty: null, orderQty: null },
   ],
   history: [],
 });
@@ -185,6 +185,35 @@ it('variation page shows the order quantity against the new one, with approval',
   expect(within(table).getByText('Chajja 0.6 m').closest('tr')?.textContent).toContain('New item');
   expect(screen.getByRole('button', { name: 'Verify' })).toBeTruthy();
   expectEachMessageOnce(container);
+});
+
+it('approving at rate-card rates asks no note; a changed rate needs one', async () => {
+  let approved: unknown;
+  let detail = variation('verified');
+  server.use(
+    http.get('/api/wo-variations/' + varId, () => HttpResponse.json(detail)),
+    http.post('/api/wo-variations/' + varId + '/approve', async ({ request }) => {
+      approved = await request.json();
+      return HttpResponse.json(variation('posted'));
+    }),
+  );
+  const first = renderApp('/wo-variations/' + varId);
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve variation' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).queryByRole('textbox')).toBeNull();
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Approve variation' }));
+  await waitFor(() => expect(approved).toEqual({}));
+  first.unmount();
+
+  approved = undefined;
+  detail = { ...variation('verified'), lines: variation('verified').lines.map((l) => (l.isNew ? { ...l, ratePaise: 50_000 } : l)) };
+  renderApp('/wo-variations/' + varId);
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve variation' }));
+  const again = await screen.findByRole('dialog');
+  expect(within(again).getByRole('textbox')).toBeTruthy();
+  await userEvent.click(within(again).getByRole('button', { name: 'Approve variation' }));
+  expect(await within(again).findByText('Enter a reason')).toBeTruthy();
+  expect(approved).toBeUndefined();
 });
 
 it('print lists approved variations', async () => {

@@ -199,19 +199,22 @@ function VariationView({ v }: { v: WoVariationDetail }) {
   const qc = useQueryClient();
   const delta = v.lines.reduce((s, l) => s + lineChange(l), 0);
   const posted = v.status === 'posted';
+  const offCard = v.lines.filter((l) => l.cardRatePaise !== null && l.cardRatePaise !== l.ratePaise).map((l) => l.description);
   const workflow = useWorkflowActions({
     docType: 'wo_variation',
     doc: { ...v, amountPaise: delta },
     only: ['submit', 'verify', 'approve', 'reject', 'discard'],
     labels: { approve: 'Approve variation' },
     dialogs: {
-      approve: {
-        title: 'Approve this variation?',
-        description: 'The order takes the new quantities and items at once. If a new item is priced away from the rate card, say why the rate is agreed.',
-        label: 'Note (needed when a rate differs from the rate card)',
-        confirm: 'Approve variation',
-        comment: true,
-      },
+      approve: offCard.length
+        ? {
+            title: 'Approve this variation?',
+            description: `The order takes the new quantities and items at once. ${offCard.join(', ')}: the rate differs from the rate card.`,
+            label: 'Why is this rate agreed?',
+            confirm: 'Approve variation',
+            comment: true,
+          }
+        : { title: 'Approve this variation?', description: 'The order takes the new quantities and items at once.', confirm: 'Approve variation', comment: false },
     },
     onDone: () => {
       void qc.invalidateQueries({ queryKey: woKey(v.workOrderId) });

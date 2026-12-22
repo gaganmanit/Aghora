@@ -136,6 +136,10 @@ export async function getVariation(db: DbOrTx, id: string) {
   if (!v) throw docNotFound();
   const lines = await storedLines(db, id);
   const current = await currentQty(db, lines.flatMap((l) => (l.woItemId ? [l.woItemId] : [])));
+  const cardIds = lines.flatMap((l) => (l.rateItemId ? [l.rateItemId] : []));
+  const card = new Map(
+    cardIds.length ? (await db.select({ id: rateCardItems.id, ratePaise: rateCardItems.ratePaise }).from(rateCardItems).where(inArray(rateCardItems.id, cardIds))).map((r) => [r.id, r.ratePaise]) : [],
+  );
   return {
     ...v,
     lines: lines.map((l) => ({
@@ -148,6 +152,8 @@ export async function getVariation(db: DbOrTx, id: string) {
       unit: l.unit,
       qty: qtyOut(l.qty)!,
       ratePaise: l.ratePaise,
+      /** New items: the rate card's rate, so the approver sees when the agreed rate differs. */
+      cardRatePaise: l.rateItemId ? (card.get(l.rateItemId) ?? null) : null,
       /** The order's quantity this line replaced (once approved). */
       prevQty: qtyOut(l.prevQty),
       /** Before approval: the order's quantity now. */

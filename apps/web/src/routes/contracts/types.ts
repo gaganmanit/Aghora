@@ -526,6 +526,8 @@ export interface WoVariationLine {
   unit: string;
   qty: string;
   ratePaise: number;
+  /** New items: the rate card's rate (a different agreed rate needs the approver's reason). */
+  cardRatePaise: number | null;
   /** The order's quantity this line replaced, once approved. */
   prevQty: string | null;
   /** Before approval: the order's quantity now. */
