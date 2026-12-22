@@ -9,10 +9,13 @@ import { ME_KEY } from '../../auth';
 import { uploadAttachment } from '../../components/Attachments';
 import { currentPosition } from '../../geolocation';
 import { newId, PROJECT, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { testQueryClient, expectEachMessageOnceOnPage } from '../../test-utils';
 import type { Attachment } from '../../workflow';
 import { GroupPhoto } from './GroupPhoto';
 import type { AttendanceDayRecord } from './types';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 vi.mock('../../geolocation', () => ({ currentPosition: vi.fn() }));
 vi.mock('../../components/Attachments', () => ({ uploadAttachment: vi.fn(), AttachmentList: ({ files }: {files: Attachment[]}) => <div>{files.map(f => <span key={f.id}>Saved {f.filename}</span>)}</div> }));
 const server = setupServer(), owner = user('owner'), date = '2026-12-13';

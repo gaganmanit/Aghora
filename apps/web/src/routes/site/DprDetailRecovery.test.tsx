@@ -9,8 +9,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { setTokens } from '../../api';
 import { makeRouter } from '../../router';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { testQueryClient, expectEachMessageOnceOnPage } from '../../test-utils';
 import { dprKey, type DprDetail } from './types';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 
 // A stateful child isolates the detail page's mount/prop contract. Real form recovery
 // has its own tests; remounting this child would lose the same local values and File objects.

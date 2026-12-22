@@ -9,10 +9,13 @@ import { setTokens } from '../../api';
 import { uploadAttachment } from '../../components/Attachments';
 import { makeRouter } from '../../router';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { testQueryClient, expectEachMessageOnceOnPage } from '../../test-utils';
 import { todayIst, type Attachment } from '../../workflow';
 import { WastageForm } from './WastageForm';
 import { docKey, type WastageDetail } from './types';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 vi.mock('../../components/Attachments', async (original) => ({
   ...(await original<typeof import('../../components/Attachments')>()),
   uploadAttachment: vi.fn((await original<typeof import('../../components/Attachments')>()).uploadAttachment),

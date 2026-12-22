@@ -8,9 +8,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { setTokens } from '../../api';
 import { makeRouter } from '../../router';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { testQueryClient, expectEachMessageOnceOnPage } from '../../test-utils';
 import type { Project } from '../masters/types';
 import type { ProjectTask } from './types';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 const server = setupServer(),
   a = { ...PROJECT, id: newId(), code: 'FIC-A', name: 'Fictional original site' },
   b = { ...PROJECT, id: newId(), code: 'FIC-B', name: 'Fictional other site' };

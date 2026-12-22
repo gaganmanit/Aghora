@@ -6,6 +6,7 @@ import { api, ApiError, type SessionUser } from '../../api';
 import { ME_KEY, useMe } from '../../auth';
 import { AttachmentList, uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { shrinkPhoto } from '../../components/shrinkPhoto';
 import { Button, Card, Spinner } from '../../components/ui';
 import { currentPosition } from '../../geolocation';
 import type { Attachment } from '../../workflow';
@@ -108,7 +109,8 @@ export function useGroupPhotoWork({ projectId, date, canMark }: GroupPhotoProps)
         await ensure(candidate, epoch);
         const f = candidate.files[candidate.next]!;
         candidate.attempted = candidate.next;
-        const attachment = await uploadAttachment('attendance_day', candidate.dayId!, f, key(f), candidate.operatorId);
+        // The upload key stays the picked file's, so a retry of a shrunk copy is the same upload.
+        const attachment = await uploadAttachment('attendance_day', candidate.dayId!, await shrinkPhoto(f), key(f), candidate.operatorId);
         // A late result must not publish saved evidence into a changed operator's view.
         await ensure(candidate, epoch);
         if (attachment.uploadedBy !== candidate.operatorId) throw new Error(RECOVERY.unexpectedReply('group photo'));

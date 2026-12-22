@@ -10,6 +10,10 @@ import { makeRouter } from '../../router';
 import { newId, PROJECT, user } from '../../test-fixtures';
 import { todayIst } from '../../workflow';
 import type { StockBalance } from './types';
+import { expectEachMessageOnceOnPage } from '../../test-utils';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 
 const server = setupServer(), owner = user('owner'), itemId = newId(), date = todayIst();
 const storageKey = 'aghora.stock-issue.v1.' + owner.id;

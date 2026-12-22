@@ -528,7 +528,8 @@ export function WastageForm({ initial: observed, readError, onDone }: { initial?
           </fieldset>
         </Card>
       </fieldset>
-      <ErrorBanner error={save.error} />
+      {/* While the recovery card is open it explains the failed save; the banner would repeat it. */}
+      {!(recovery || blocked) && <ErrorBanner error={save.error} />}
       <StickyBar>
         <div className="flex items-center justify-end gap-3">
           <Button

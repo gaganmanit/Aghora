@@ -9,6 +9,10 @@ import { newId, PROJECT, user } from '../../test-fixtures';
 import { todayIst } from '../../workflow';
 import { TransferForm } from './TransferForm';
 import type { TransferDetail } from './types';
+import { expectEachMessageOnceOnPage } from '../../test-utils';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 vi.mock('@tanstack/react-router', async original => ({ ...await original<typeof import('@tanstack/react-router')>(), useNavigate: () => vi.fn(), Link: ({ to, children, ...props }: { to: string; children: import('react').ReactNode }) => <a href={to} {...props}>{children}</a> }));
 const server = setupServer(), owner = user('owner'), a = { ...PROJECT, id: newId(), code: 'TR-A', name: 'Fictional sending site' }, b = { ...PROJECT, id: newId(), code: 'TR-B', name: 'Fictional receiving site' }, itemId = newId();
 const stamp = '2026-12-13T01:00:00.000Z';

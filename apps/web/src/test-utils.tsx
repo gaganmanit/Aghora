@@ -41,3 +41,14 @@ export function expectEachMessageOnce(container: HTMLElement): void {
     throw new Error(`This message is shown twice: "${text}"`);
   }
 }
+
+/**
+ * `expectEachMessageOnce` over the whole page (dialogs included), leaving out toasts: they are
+ * passing notices, and one test's toast can still be on screen in the next. For an `afterEach`
+ * in a screen's recovery tests: whatever state a test ends in says each thing once.
+ */
+export function expectEachMessageOnceOnPage(): void {
+  const page = document.body.cloneNode(true) as HTMLElement;
+  page.querySelectorAll('div[aria-live="polite"].fixed').forEach((toasts) => toasts.remove());
+  expectEachMessageOnce(page);
+}

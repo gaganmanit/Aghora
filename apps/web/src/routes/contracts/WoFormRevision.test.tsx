@@ -7,11 +7,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { testQueryClient, expectEachMessageOnceOnPage } from '../../test-utils';
 import { todayIst } from '../../workflow';
 import { WoForm } from './WoForm';
 import { woKey, type WoDetail } from './types';
 import { WoDetailPage } from './WoDetailPage';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
   Link: ({ to, children, ...props }: { to: string; children: import('react').ReactNode }) => (

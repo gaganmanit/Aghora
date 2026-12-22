@@ -7,11 +7,14 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PROJECT, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { testQueryClient, expectEachMessageOnceOnPage } from '../../test-utils';
 import { todayIst } from '../../workflow';
 import { DprForm } from './DprForm';
 import { dprContextKey, dprKey, type DprContext, type DprDetail } from './types';
 import type { Attachment } from '../../workflow';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 
 const server = setupServer(),
   owner = user('owner'),

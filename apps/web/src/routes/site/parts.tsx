@@ -9,6 +9,7 @@ import { Badge, Card, cn, IconButton, Select, StatusBadge, type SelectProps } fr
 import { useProjects } from '../../masterData';
 import type { Attachment } from '../../workflow';
 import { DPR_SUMMARY_KEY, type Contractor, type DprKpis, type Person } from './types';
+import { shrinkPhoto } from '../../components/shrinkPhoto';
 
 // Site screens of two modules share this folder: daily progress reports (first half) and site
 // stock control and assets (second half).
@@ -259,7 +260,8 @@ export function PhotoPicker({
           onChange={(e) => {
             const picked = Array.from(e.target.files ?? []);
             e.target.value = '';
-            onChange([...files, ...picked]);
+            // Phone photos are shrunk before they are kept, so a site upload stays small.
+            void Promise.all(picked.map((f) => shrinkPhoto(f))).then((small) => onChange([...files, ...small]));
           }}
         />
       </label>

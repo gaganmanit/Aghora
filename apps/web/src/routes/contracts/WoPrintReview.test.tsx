@@ -9,8 +9,11 @@ import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
 import { makeRouter } from '../../router';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { testQueryClient, expectEachMessageOnceOnPage } from '../../test-utils';
 import { woKey, type WoDetail } from './types';
+
+// Pass 7 (4.9): whatever state a test ends in, the screen says each thing once.
+afterEach(() => expectEachMessageOnceOnPage());
 
 const server = setupServer(),
   owner = user('owner'),
