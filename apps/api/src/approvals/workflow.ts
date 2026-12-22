@@ -376,6 +376,8 @@ export interface InboxItem extends DocSummary {
   docType: DocType;
   /** A change waiting on an issued document (a purchase order change), not a workflow step. */
   pendingChange?: boolean;
+  /** For a pending change: what it adds to (or, negative, takes off) the document's amount. `amountPaise` is the total after it. */
+  changePaise?: number;
 }
 
 /** Waiting items that are not workflow steps (e.g. a change to an issued order), per user. */
@@ -491,7 +493,7 @@ export async function approvalRoutes(app: FastifyInstance): Promise<void> {
         projectId: d.projectId,
         createdBy: d.createdBy,
         createdAt: d.createdAt,
-        ...(d.pendingChange ? { pendingChange: true } : {}),
+        ...(d.pendingChange ? { pendingChange: true, changePaise: d.changePaise ?? 0 } : {}),
       }));
     },
   );

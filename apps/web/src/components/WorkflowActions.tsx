@@ -25,6 +25,17 @@ export interface InboxItem {
   createdAt: string;
   /** A change waiting on an issued document (a purchase order change), decided on its page. */
   pendingChange?: boolean;
+  /** For a pending change: what it adds to the document's amount (negative when it lowers it). `amountPaise` is the total after it. */
+  changePaise?: number;
+}
+
+/**
+ * The money waiting for approval in `items`: a document's amount, but for a change to an issued
+ * order only what the change adds (a change that lowers the order adds nothing), not the order's
+ * whole new total, which was approved before.
+ */
+export function inboxAmountPaise(items: InboxItem[]): number {
+  return items.reduce((t, d) => t + (d.pendingChange ? Math.max(0, d.changePaise ?? 0) : d.amountPaise), 0);
 }
 
 export const inboxQuery = queryOptions({ queryKey: ['approvals'], queryFn: () => api<InboxItem[]>('/api/approvals/inbox') });

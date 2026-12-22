@@ -8,7 +8,7 @@ import { AttachmentList } from '../../components/Attachments';
 import { DocIcon } from '../../components/DocIcon';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, buttonClass, Card, EmptyState, formatDate, formatRupees, PageHeader, Skeleton, StatusBadge, Tabs } from '../../components/ui';
-import { inboxQuery, WorkflowActions, type InboxItem } from '../../components/WorkflowActions';
+import { inboxAmountPaise, inboxQuery, WorkflowActions, type InboxItem } from '../../components/WorkflowActions';
 import { byId, projectLabel, useProjects } from '../../masterData';
 import { DOC_API_PATH, DOC_DETAIL_ROUTE, DOC_LABEL, showsAmount, type Attachment } from '../../workflow';
 
@@ -124,7 +124,7 @@ export function ApprovalsPage() {
   const [type, setType] = useState<DocType | ''>('');
   const items = inbox.data ?? [];
   const shown = items.filter((i) => !type || i.docType === type);
-  const total = items.reduce((s, i) => s + i.amountPaise, 0);
+  const total = inboxAmountPaise(items);
 
   const tabs = [
     { id: '' as const, label: 'All', count: items.length },

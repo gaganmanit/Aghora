@@ -24,7 +24,7 @@ import {
 import { api } from '../api';
 import { useMe, type SessionUser } from '../auth';
 import { DocIcon, DOC_TONE } from '../components/DocIcon';
-import { inboxQuery, type InboxItem } from '../components/WorkflowActions';
+import { inboxAmountPaise, inboxQuery, type InboxItem } from '../components/WorkflowActions';
 import { Badge } from '../components/ui/Badge';
 import { buttonClass } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -118,7 +118,17 @@ export const viewAll = (to: string, label: string) => (
   </Link>
 );
 
-export type ActionRow = { docType: DocType; id: string; status: DocStatus; date: string; amountPaise: number; narration: string; projectId: string | null };
+export type ActionRow = {
+  docType: DocType;
+  id: string;
+  status: DocStatus;
+  date: string;
+  amountPaise: number;
+  narration: string;
+  projectId: string | null;
+  /** A change waiting on an issued order: its status is still "posted", so it shows "Change waiting" instead. */
+  pendingChange?: boolean;
+};
 
 export function ActionList({ items, loading, projectCode, emptyText }: { items: ActionRow[]; loading: boolean; projectCode: (id: string | null) => string; emptyText: string }) {
   if (loading) return <ListSkeleton />;
@@ -137,13 +147,20 @@ export function ActionList({ items, loading, projectCode, emptyText }: { items: 
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-slate-900">{d.narration}</p>
               <p className="mt-0.5 truncate text-label text-slate-500">
-                {DOC_LABEL[d.docType]} · {formatDateShort(d.date)}
+                {DOC_LABEL[d.docType]}
+                {d.pendingChange ? ' change' : ''} · {formatDateShort(d.date)}
                 {projectCode(d.projectId) && ` · ${projectCode(d.projectId)}`}
               </p>
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1">
               {showsAmount(d.docType, d.amountPaise) && <span className="text-sm font-semibold text-slate-900 tabular-nums">{formatRupees(d.amountPaise)}</span>}
-              <StatusBadge status={d.status} size="sm" />
+              {d.pendingChange ? (
+                <Badge tone="amber" size="sm">
+                  Change waiting
+                </Badge>
+              ) : (
+                <StatusBadge status={d.status} size="sm" />
+              )}
             </div>
           </Link>
         </li>
@@ -317,7 +334,7 @@ function OfficeDashboard({ me }: { me: SessionUser }) {
 
   const pendingItems: InboxItem[] = inbox.data ?? [];
   const pendingCount = approver ? pendingItems.length : s ? s.openCounts.submitted + s.openCounts.verified : 0;
-  const pendingAmount = approver ? pendingItems.reduce((sum, d) => sum + d.amountPaise, 0) : 0;
+  const pendingAmount = approver ? inboxAmountPaise(pendingItems) : 0;
   const actionItems: ActionRow[] = approver ? pendingItems.slice(0, 5) : (s?.open ?? []);
 
   return (

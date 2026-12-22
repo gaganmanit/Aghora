@@ -227,7 +227,7 @@ describe('changing an issued purchase order', () => {
     expect(await inbox(w.manager)).toEqual([]);
     read(await amend(w.accountant, po, { reason: 'Twenty more bags', lines: [{ lineId: po.lines[0].id, qty: '120', ratePaise: 38_000 }] }));
     const [row] = await inbox(w.manager);
-    expect(row).toMatchObject({ docType: 'purchase_order', status: 'posted', pendingChange: true, amountPaise: 5_380_800 });
+    expect(row).toMatchObject({ docType: 'purchase_order', status: 'posted', pendingChange: true, amountPaise: 5_380_800, changePaise: 896_800 });
     expect(row.narration).toMatch(/Twenty more bags/);
     expect(await inbox(w.owner)).toHaveLength(1);
     // Over the owner limit: only the owner's inbox.

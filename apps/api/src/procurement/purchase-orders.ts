@@ -671,7 +671,8 @@ export async function decideAmendment(tx: Tx, id: string, decision: 'approve' | 
 
 /**
  * Changes waiting on issued orders that this user may approve (the same rule as the approval
- * itself), for the Approvals inbox. The amount is the order total after the change.
+ * itself), for the Approvals inbox. The amount is the order total after the change, and
+ * `changePaise` the difference the change makes to it.
  */
 async function pendingChangesFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]> {
   if (user.role !== 'owner' && user.role !== 'manager') return [];
@@ -700,6 +701,7 @@ async function pendingChangesFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[
     return [{
       docType: DOC_TYPE, id: r.id, status: 'posted' as const, date: todayIst(proposedAt), amountPaise: p.newTotalPaise,
       narration: `Change to ${r.docNo ?? 'order'} (${r.vendorName}): ${p.reason}`, projectId: r.projectId, createdBy: p.proposedBy, createdAt: proposedAt, pendingChange: true,
+      changePaise: p.newTotalPaise - p.oldTotalPaise,
     }];
   });
 }

@@ -41,7 +41,7 @@ import { useState } from 'react';
 import { api } from '../api';
 import { useMe, type SessionUser } from '../auth';
 import { bpsPct, compactRupees, Meter, monthLabel, Sparkline } from '../components/charts';
-import { inboxQuery } from '../components/WorkflowActions';
+import { inboxAmountPaise, inboxQuery } from '../components/WorkflowActions';
 import { Badge, buttonClass, Card, cn, EmptyState, formatDateShort, formatRupees, Select, Skeleton, StatCard, useIsMobile } from '../components/ui';
 import { useProjects } from '../masterData';
 import { ActionList, Greeting, ListSkeleton, partOfDay, viewAll } from '../routes/dashboard';
@@ -661,7 +661,7 @@ function OfficeView({ me }: { me: SessionUser }) {
   const items = p
     ? attentionItems(me.role, p, {
         approvals: approver ? inbox.data?.length : undefined,
-        approvalsPaise: inbox.data?.reduce((t, d) => t + d.amountPaise, 0),
+        approvalsPaise: inbox.data && inboxAmountPaise(inbox.data),
         itcAtRiskPaise: gst.data?.reconciliation.itcAtRiskPaise,
         itcIssues: gst.data?.reconciliation.openIssues,
         gstPeriod,

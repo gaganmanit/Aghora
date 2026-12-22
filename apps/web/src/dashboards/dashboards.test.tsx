@@ -108,6 +108,33 @@ describe('Dashboard design registry', () => {
 });
 
 describe('Dashboard page', () => {
+  it('shows a waiting PO change as "Change waiting", and adds only what the change adds to the approvals total', async () => {
+    const base = { projectId: PROJECT.id, createdBy: manager.id, createdAt: '2026-12-11T05:00:00.000Z', date: '2026-12-11' };
+    const bill = { ...base, docType: 'purchase_bill', id: 'b1', status: 'verified', amountPaise: 11_800_00, narration: 'Shree Traders cement bill' };
+    // The order was ₹44,808 and was approved before; the change adds ₹9,000 (new total ₹53,808).
+    const change = { ...base, docType: 'purchase_order', id: 'p1', status: 'posted', amountPaise: 53_808_00, changePaise: 9_000_00, pendingChange: true, narration: 'Change to PO/26-27/00001 (Shree Cement): Slab grew' };
+    // A change that lowers an order adds nothing.
+    const lower = { ...change, id: 'p2', amountPaise: 30_000_00, changePaise: -14_808_00, narration: 'Change to PO/26-27/00002 (Shree Cement): Fewer bags' };
+    server.use(http.get('/api/approvals/inbox', () => HttpResponse.json([bill, change, lower])));
+    renderApp('/');
+    expect(await screen.findByText('₹20,800 waiting for you')).toBeTruthy();
+    const row = (await screen.findByText(/Slab grew/)).closest('a')!;
+    expect(within(row).getByText('Change waiting')).toBeTruthy();
+    expect(within(row).queryByText('Approved')).toBeNull();
+    expect(within(row).getByText(/Purchase order change/)).toBeTruthy();
+  });
+
+  it('Procurement control adds only a PO change\'s difference to "Waiting for your approval"', async () => {
+    design = { userDesign: 'procurement-control', companyDefault: 'classic', effective: 'procurement-control' };
+    const base = { projectId: PROJECT.id, createdBy: manager.id, createdAt: '2026-12-11T05:00:00.000Z', date: '2026-12-11' };
+    const change = { ...base, docType: 'purchase_order', id: 'p1', status: 'posted', amountPaise: 53_808_00, changePaise: 9_000_00, pendingChange: true, narration: 'Change to PO/26-27/00001 (Shree Cement): Slab grew' };
+    server.use(http.get('/api/approvals/inbox', () => HttpResponse.json([change])));
+    renderApp('/');
+    const card = await screen.findByRole('region', { name: 'Needs your approval' });
+    expect(await within(card).findByText('Change waiting')).toBeTruthy();
+    expect(await screen.findByText('₹9,000')).toBeTruthy();
+  });
+
   it('shows Classic when that is the effective design', async () => {
     renderApp('/');
     expect(await screen.findByText(/Cash & bank|Cash and bank/)).toBeTruthy();

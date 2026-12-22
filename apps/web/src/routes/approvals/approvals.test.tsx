@@ -87,9 +87,11 @@ describe('Approvals inbox', () => {
   });
 
   it('lists a change waiting on an issued purchase order, to review on the order before deciding', async () => {
-    const change: InboxItem = { ...bill, id: newId(), docType: 'purchase_order', status: 'posted', pendingChange: true, narration: 'Change to PO/26-27/00001 (Shree Cement): Slab grew' };
+    const change: InboxItem = { ...bill, id: newId(), docType: 'purchase_order', status: 'posted', pendingChange: true, changePaise: 1_000_00, narration: 'Change to PO/26-27/00001 (Shree Cement): Slab grew' };
     server.use(http.get('/api/approvals/inbox', () => HttpResponse.json([change, bill])));
     renderApp('/approvals');
+    // The bill's ₹11,800 and only the ₹1,000 the change adds, not the order's whole new total.
+    expect(await screen.findByText('2 documents worth ₹12,800 waiting for you, oldest first.')).toBeTruthy();
     const row = await card(/Purchase order change Change to PO\/26-27\/00001/);
     expect(row.getByRole('link', { name: 'Review change' }).getAttribute('href')).toBe('/purchase-orders/' + change.id);
     expect(row.getByText('Change waiting')).toBeTruthy();
