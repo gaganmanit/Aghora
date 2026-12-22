@@ -1,5 +1,7 @@
 /** API client: bearer auth, single-flight token refresh, one retry after a 401. */
 
+import { clearAttendanceDrafts } from './routes/labour/attendanceDraft';
+
 export interface SessionUser {
   id: string;
   name: string;
@@ -252,8 +254,22 @@ export async function exchangeSsoCode(code: string): Promise<void> {
   setTokens({ accessToken: res.accessToken, refreshToken: res.refreshToken });
 }
 
+/** The user id (`sub`) an access token names, without checking it; null if unreadable. */
+function subjectOf(token: string | undefined): string | null {
+  try {
+    const part = token?.split('.')[1];
+    if (!part) return null;
+    const sub = (JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) as { sub?: unknown }).sub;
+    return typeof sub === 'string' ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function logout(): Promise<void> {
   const tokens = getTokens();
+  const userId = subjectOf(tokens?.accessToken);
+  if (userId) clearAttendanceDrafts(userId);
   clearSession();
   if (!tokens) return;
   try {

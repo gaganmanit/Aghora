@@ -1,4 +1,3 @@
-import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { Lock, RefreshCw } from 'lucide-react';
 import { Button } from '../../components/ui';
 import type { RowState } from './attendanceDraft';
@@ -41,13 +40,10 @@ export function AttendanceReview({
         <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
         {name}
       </h3>
-      <p className="mt-1">
-        {locked
-          ? 'The wage sheet now locks this mark. Contact the office for a correction.'
-          : unavailable
-            ? 'This worker is no longer available to mark.'
-            : CONFLICT_MESSAGES.ATTENDANCE_CHANGED}
-      </p>
+      {/* A changed mark is explained once, above the cards (ATTENDANCE_CHANGED). */}
+      {(locked || unavailable) && (
+        <p className="mt-1">{locked ? 'The wage sheet now locks this mark. Contact the office for a correction.' : 'This worker is no longer available to mark.'}</p>
+      )}
       <dl className="my-3 grid gap-2 md:grid-cols-2">
         <div className="rounded-lg border border-amber-200 bg-white p-2.5">
           <dt className="text-xs font-semibold text-slate-500">Saved</dt>

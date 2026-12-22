@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { focusManager } from '@tanstack/react-query';
+import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { setTokens } from '../../api';
 import { newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
 import { formatDate } from '../../components/ui';
@@ -382,7 +383,9 @@ describe('Attendance', () => {
     await waitFor(() => expect(present.getAttribute('aria-pressed')).toBe('true'));
     await u.click(screen.getByRole('button', { name: 'Ramesh absent' }));
     await u.click(screen.getByRole('button', { name: 'Save attendance (1)' }));
-    await screen.findByText('Someone changed this attendance');
+    // Said once, above the review card; the server's own wording is not repeated in a banner.
+    await screen.findByText(CONFLICT_MESSAGES.ATTENDANCE_CHANGED);
+    expect(screen.queryByText('Someone changed this attendance')).toBeNull();
     expect((screen.getByRole('button', { name: /Save attendance/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByLabelText('Ramesh overtime hours').textContent).toBe('OT 1.0 h');
     expect((present as HTMLButtonElement).disabled).toBe(true);

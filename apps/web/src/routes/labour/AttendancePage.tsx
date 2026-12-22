@@ -150,6 +150,8 @@ function AttendanceDay({
   );
   const stateOf = (id: string) => (review.has(id) ? currentMark(id) : (edits[id]?.mark ?? currentMark(id)));
   const unlocked = rows.filter((r) => activeIds.has(r.id) && !isLocked(r.id) && !review.has(r.id));
+  /** Review cards for marks someone else changed: their one explanation sits above the cards. */
+  const changedOnServer = !unavailable && [...review].some((id) => !isLocked(id) && activeIds.has(id));
   const pending = unlocked.filter((r) => edits[r.id]);
   const changes = pending.length;
   const names = new Map(rows.map((r) => [r.id, r.name]));
@@ -394,7 +396,7 @@ function AttendanceDay({
             )}
           </div>
 
-          <ErrorBanner error={save.error} />
+          <ErrorBanner error={save.error} shownBelow={changedOnServer ? ['ATTENDANCE_CHANGED'] : undefined} />
           {restored && (
             <Callout role="status" title="Unsaved attendance restored">
               <p>Review these edits before saving.</p>
@@ -436,9 +438,10 @@ function AttendanceDay({
           )}
           {dirty && !canRecover && (
             <Callout tone="warning" role="alert">
-              Keep this page open until you save. This tab could not store your edits for recovery.
+              Keep this page open until you save. This device could not store your edits for recovery.
             </Callout>
           )}
+          {changedOnServer && <p className="recovery rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 ring-1 ring-amber-200">{CONFLICT_MESSAGES.ATTENDANCE_CHANGED}</p>}
           <div id="attendance-reviews" className="space-y-3 empty:hidden">
             {!unavailable &&
               [...review].map((id) => (

@@ -23,11 +23,26 @@ export function matchesMark(first: RowState | null, second: RowState | null) {
   return first?.status === second?.status && first?.ot === second?.ot && first?.taskId === second?.taskId;
 }
 
-/** Keep tab recovery scoped to the active operator and work day. No names, location, photos or rates. */
+/** A draft older than this is dropped on read: yesterday's unsaved marks are still offered, last week's are not. */
+export const DRAFT_TTL_MS = 48 * 3600_000;
+const PREFIX = 'aghora.attendance.v1.';
+const storedSchema = z.object({ savedAt: z.number(), marks: draftSchema }).strict();
+
+/**
+ * Recovery survives the app closing (localStorage), scoped to the operator and work day, for 48
+ * hours. No names, location, photos or rates.
+ */
 function readDraft(key: string | null): Draft {
   if (!key) return {};
   try {
-    return draftSchema.parse(JSON.parse(sessionStorage.getItem(key) ?? '{}'));
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const stored = storedSchema.parse(JSON.parse(raw));
+    if (Date.now() - stored.savedAt > DRAFT_TTL_MS) {
+      localStorage.removeItem(key);
+      return {};
+    }
+    return stored.marks;
   } catch {
     return {};
   }
@@ -36,17 +51,28 @@ function readDraft(key: string | null): Draft {
 function storeDraft(key: string | null, draft: Draft) {
   if (!key) return true;
   try {
-    if (Object.keys(draft).length) sessionStorage.setItem(key, JSON.stringify(draft));
-    else sessionStorage.removeItem(key);
+    if (Object.keys(draft).length) localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), marks: draft }));
+    else localStorage.removeItem(key);
     return true;
   } catch {
     // A full storage area must not resurrect an older copy of these edits.
     try {
-      sessionStorage.removeItem(key);
+      localStorage.removeItem(key);
     } catch {
       /* Storage access disabled. */
     }
     return false;
+  }
+}
+
+/** On sign-out: this user's unsaved attendance leaves the device. */
+export function clearAttendanceDrafts(userId: string) {
+  try {
+    const mine = `${PREFIX}${userId}.`;
+    const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((k): k is string => !!k?.startsWith(mine));
+    for (const k of keys) localStorage.removeItem(k);
+  } catch {
+    /* Storage access disabled. */
   }
 }
 

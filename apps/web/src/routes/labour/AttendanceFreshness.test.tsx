@@ -4,11 +4,14 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { makeRouter } from '../../router';
 import { newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
 import { todayIst } from '../../workflow';
+import { CONFLICT_MESSAGES } from '@aghora/shared';
+import { expectEachMessageOnce } from '../../test-utils';
+import { logout } from '../../api';
 import { DPR_LISTS_KEY, DPR_SUMMARY_KEY, dprContextKey, dprKey, tasksKey } from '../site/types';
 
 vi.mock('../../geolocation', () => ({ currentPosition: async () => ({}) }));
@@ -124,7 +127,7 @@ it.each([403, 404])('purges a denied %s grid, keeps edits private across 503 and
   await waitFor(() => expect(client.getQueryData(gridKey)).toBeUndefined());
   expect(client.getQueryData(tasksKey(PROJECT.id))).toBeUndefined();
   expect(client.getQueryData(unrelated)).toEqual(other);
-  expect(sessionStorage.getItem(draftKey)).toContain('"ot":2');
+  expect(localStorage.getItem(draftKey)).toContain('"ot":2');
   response = 503;
   await userEvent.click(screen.getByRole('button', { name: 'Retry attendance' }));
   await screen.findByText('Cannot check this day');
@@ -133,7 +136,7 @@ it.each([403, 404])('purges a denied %s grid, keeps edits private across 503 and
   mount(client);
   await screen.findByText('Cannot check this day');
   privateUi();
-  expect(sessionStorage.getItem(draftKey)).toContain('"ot":2');
+  expect(localStorage.getItem(draftKey)).toContain('"ot":2');
   response = 0;
   await waitFor(() => expect(screen.getByRole('button', { name: 'Retry attendance' })).toHaveProperty('disabled', false));
   await userEvent.click(screen.getByRole('button', { name: 'Retry attendance' }));
@@ -141,4 +144,60 @@ it.each([403, 404])('purges a denied %s grid, keeps edits private across 503 and
   expect(screen.getByLabelText(worker.name + ' overtime hours').textContent).toContain('2.0');
   expect(screen.getByRole('button', { name: 'Save attendance (1)' })).toHaveProperty('disabled', false);
   expect(saved).toBe(false);
+});
+
+describe('the draft survives the app closing (Pass 7, 4.6)', () => {
+  const draftKey = () => `aghora.attendance.v1.${staff.id}.${PROJECT.id}.${day}`;
+  const crew = [worker, { ...worker, id: newId(), name: 'Second fictional worker' }, { ...worker, id: newId(), name: 'Third fictional worker' }];
+
+  it('marks survive closing the app', async () => {
+    server.use(http.get('/api/parties', () => HttpResponse.json(crew)));
+    mount();
+    for (const w of crew) await userEvent.click(await screen.findByRole('button', { name: w.name + ' present' }));
+    expect(screen.getByRole('button', { name: 'Save attendance (3)' })).toBeTruthy();
+    view.unmount();
+    sessionStorage.clear();
+    mount();
+    expect(await screen.findByText('Unsaved attendance restored')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save attendance (3)' })).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(draftKey())!)).toMatchObject({ savedAt: expect.any(Number), marks: expect.any(Object) });
+  });
+
+  it('draft older than 48 hours is dropped', async () => {
+    const marks = { [worker.id]: { mark: { status: 'P', ot: 0, taskId: null }, expected: null } };
+    localStorage.setItem(draftKey(), JSON.stringify({ savedAt: Date.now() - 49 * 3600_000, marks }));
+    mount();
+    expect(await screen.findByRole('button', { name: worker.name + ' present' })).toBeTruthy();
+    expect(screen.queryByText('Unsaved attendance restored')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save attendance' })).toBeTruthy();
+    expect(localStorage.getItem(draftKey())).toBeNull();
+  });
+
+  it('conflict message appears once', async () => {
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: worker.name + ' present' }));
+    // Someone else marks the worker absent before this save arrives.
+    server.use(
+      http.put('/api/projects/:id/attendance/:date', () => HttpResponse.json({ code: 'ATTENDANCE_CHANGED', message: CONFLICT_MESSAGES.ATTENDANCE_CHANGED }, { status: 409 })),
+      http.get('/api/projects/:id/attendance', () =>
+        HttpResponse.json({ projectId: PROJECT.id, from: day, to: day, labourers: [{ partyId: worker.id, name: worker.name, days: { [day]: { status: 'A', otHours: '0.0', outsideGeofence: false, locked: false } } }] }),
+      ),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Save attendance (1)' }));
+    expect(await screen.findByRole('region', { name: worker.name + ' attendance review' })).toBeTruthy();
+    expect(screen.getAllByText(CONFLICT_MESSAGES.ATTENDANCE_CHANGED)).toHaveLength(1);
+    expectEachMessageOnce(view.container);
+  });
+
+  it("signing out removes this user's drafts only", async () => {
+    const mine = draftKey(), theirs = `aghora.attendance.v1.${newId()}.${PROJECT.id}.${day}`;
+    localStorage.setItem(mine, '{}');
+    localStorage.setItem(theirs, '{}');
+    const payload = btoa(JSON.stringify({ sub: staff.id })).replace(/=+$/, '');
+    setTokens({ accessToken: `x.${payload}.y`, refreshToken: 'r' });
+    server.use(http.post('/api/auth/logout', () => HttpResponse.json({})));
+    await logout();
+    expect(localStorage.getItem(mine)).toBeNull();
+    expect(localStorage.getItem(theirs)).toBe('{}');
+  });
 });
