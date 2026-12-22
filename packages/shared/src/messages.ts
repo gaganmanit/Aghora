@@ -206,5 +206,12 @@ export const ERROR_MESSAGES = {
   NOT_POSTED: 'Only an approved wage sheet can be paid. Approve it first.',
   WAGE_PAYMENT_ACCOUNT: 'Choose a cash or bank account to pay from.',
   WAGE_SHEET_PAID: (voucherNo: string | null) => `This wage sheet is being paid by ${voucherNo ?? 'a draft payment voucher'}. Discard or cancel that voucher first.`,
+  WAGES_ALREADY_PAID: 'Nothing is left to pay on this wage sheet. Earlier payment vouchers already paid these wages.',
+  WAGES_PAID_ELSEWHERE: (name: string) =>
+    `This voucher pays ${name} more than is still owed, because another voucher paid part of the wage. Discard it and press Pay on the wage sheet again.`,
+  WAGES_OWNER_CONFIRM:
+    'This wage sheet is from before wages were paid from the sheet, so ordinary vouchers may already have paid it. The owner checks the earlier payments shown, then confirms.',
+  ADVANCE_ALREADY_SET_OFF: (name: string) =>
+    `${name}'s advance was already set off or repaid by another voucher. Discard this voucher and press Pay on the wage sheet again.`,
   CONTRACTOR_NOT_ON_SITE: (name: string) => `${name} has no open work order on this site. Choose a contractor working here, or leave it as direct work.`,
 } as const;

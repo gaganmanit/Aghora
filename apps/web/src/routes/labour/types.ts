@@ -67,7 +67,20 @@ export type WageSheetDetail = WageSheetSummary &
     history: HistoryStep[];
     /** The voucher that pays the sheet, once made (Pass 7, 4.5). */
     paymentVoucher?: { id: string; docNo: string | null; status: DocStatus } | null;
+    /** Posted with nothing left to pay and no voucher of its own: earlier vouchers paid it. */
+    paidEarlier?: boolean;
   };
+
+/** GET /api/wage-sheets/:id/payable: what Pay would pay (Pass 7 review I-5). */
+export interface WageSheetPayable {
+  /** From before Pass 7: the owner confirms after checking `earlierPayments`. */
+  legacy: boolean;
+  payPaise: number;
+  setOffPaise: number;
+  paidEarlier: boolean;
+  lines: Array<{ partyId: string; partyName: string; wagePaise: number; paidPaise: number; payPaise: number; advancePaise: number }>;
+  earlierPayments: Array<{ voucherId: string; docNo: string | null; date: string; status: DocStatus; partyId: string; partyName: string; amountPaise: number }>;
+}
 
 export interface LabourBalance {
   wagesPostedPaise: number;

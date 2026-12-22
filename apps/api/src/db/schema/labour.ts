@@ -48,6 +48,11 @@ export const wageSheets = pgTable(
       .references(() => journalEntries.id),
     /** The one payment voucher that pays the sheet (Pass 7, 4.5); a discarded one is replaced. */
     paymentVoucherId: uuid('payment_voucher_id').references(() => vouchers.id),
+    /**
+     * The sheet existed before Pass 7 (migration 0055), when wages were paid by ordinary vouchers
+     * not linked to the sheet: "Pay" needs the owner to confirm after seeing earlier payments.
+     */
+    legacyPayment: boolean('legacy_payment').notNull().default(false),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),

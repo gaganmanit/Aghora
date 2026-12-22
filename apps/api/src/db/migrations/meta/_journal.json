@@ -379,6 +379,13 @@
       "when": 1797301300000,
       "tag": "0054_wage_sheet_payment",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797301400000,
+      "tag": "0055_wage_sheet_legacy_payment",
+      "breakpoints": true
     }
   ]
 }
