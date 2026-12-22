@@ -25,3 +25,4 @@ export * from "./schemas/workspace";
 export * from "./agreements";
 export * from "./csv";
 export * from "./messages";
+export * from "./schemas/poAmendments";

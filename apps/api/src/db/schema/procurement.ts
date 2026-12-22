@@ -7,6 +7,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   numeric,
   pgTable,
   text,
@@ -194,6 +195,9 @@ export const purchaseOrders = pgTable(
     receiptStatus: text('receipt_status', { enum: PO_RECEIPT_STATUSES }).notNull().default('open'),
     shortCloseReason: text('short_close_reason'),
     issuedAt: timestamp('issued_at', { withTimezone: true }),
+    /** Pass 7, 3.4: changes accepted since issue, and a proposed change waiting for approval. */
+    amendmentNo: integer('amendment_no').notNull().default(0),
+    pendingAmendment: jsonb('pending_amendment').$type<PendingPoAmendment>(),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -211,6 +215,46 @@ export const purchaseOrders = pgTable(
   ],
 );
 export type PurchaseOrder = typeof purchaseOrders.$inferSelect;
+
+/** A change to an issued order waiting for approval (stored on the order). */
+export interface PendingPoAmendment {
+  reason: string;
+  lines: Array<{ lineId?: string; itemId?: string; qty: string; ratePaise: number; gstBps?: number }>;
+  proposedBy: string;
+  proposedAt: string;
+  oldTotalPaise: number;
+  newTotalPaise: number;
+}
+
+/** Append-only (trigger): each accepted change of an issued order, numbered from 1 per order. */
+export const purchaseOrderAmendments = pgTable(
+  'purchase_order_amendments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    poId: uuid('po_id')
+      .notNull()
+      .references(() => purchaseOrders.id),
+    amendmentNo: integer('amendment_no').notNull(),
+    reason: text('reason').notNull(),
+    before: jsonb('before').notNull(),
+    after: jsonb('after').notNull(),
+    oldTotalPaise: money('old_total_paise'),
+    newTotalPaise: money('new_total_paise'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    approvedBy: uuid('approved_by')
+      .notNull()
+      .references(() => users.id),
+    approvedAt: timestamp('approved_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('purchase_order_amendments_po_no_unique').on(t.poId, t.amendmentNo),
+    check('purchase_order_amendments_no_check', sql`${t.amendmentNo} >= 1`),
+    check('purchase_order_amendments_reason_check', sql`length(trim(${t.reason})) >= 5`),
+  ],
+);
 
 export const purchaseOrderLines = pgTable(
   'purchase_order_lines',
