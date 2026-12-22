@@ -721,6 +721,8 @@ it.each([413, 415])('allows replacing the rejected photo after upload status %s 
   await userEvent.click(screen.getByRole('button', { name: 'Remove photo 1' }));
   expect(screen.queryByRole('img', { name: 'Photo 1' })).toBeNull();
   await userEvent.upload(screen.getByLabelText(/Take a photo/), new File([bytes], 'replacement.jpg', { type: 'image/jpeg' }));
+  // The picker prepares (shrinks) the photo before adding it, so wait for it to appear.
+  await screen.findByRole('img', { name: 'Photo 1' });
   retained();
   expect(creates).toHaveLength(1);
   expect(uploads).toBe(1);
