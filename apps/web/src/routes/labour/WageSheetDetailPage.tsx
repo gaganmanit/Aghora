@@ -1,12 +1,16 @@
-import { formatINR } from '@aghora/shared';
-import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
-import { CalendarRange, Clock, FolderKanban, Hash, IndianRupee, UserRound, Users } from 'lucide-react';
+import { can, formatINR } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { Banknote, CalendarRange, Clock, FolderKanban, Hash, IndianRupee, UserRound, Users } from 'lucide-react';
+import { useState } from 'react';
 import { useMe } from '../../auth';
 import { api } from '../../api';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
-import { BackLink, Card, DataTable, DetailList, DocPageSkeleton, FootCell, formatDate, PageHeader, StatusBadge, type Column } from '../../components/ui';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { BackLink, Button, buttonClass, Card, Checkbox, DataTable, DetailList, Dialog, DocPageSkeleton, Field, FootCell, formatDate, PageHeader, Select, StatusBadge, toast, type Column } from '../../components/ui';
+import { useAccounts } from '../../masterData';
+import { cashBankAccounts } from '../vouchers/fields';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { wageSheetKey, type WageSheetDetail, type WageSheetLine } from './types';
 
@@ -41,6 +45,10 @@ export function WageSheetDetailPage({ id }: { id: string }) {
 
 function SheetView({ s }: { s: WageSheetDetail }) {
   const navigate = useNavigate();
+  const me = useMe().data!;
+  const [paying, setPaying] = useState(false);
+  const payment = s.paymentVoucher && s.paymentVoucher.status !== 'cancelled' ? s.paymentVoucher : null;
+  const mayPay = s.status === 'posted' && !payment && can(me.role, 'vouchers.create');
   const workflow = useWorkflowActions({ docType: 'wage_sheet', doc: s, onDone: (a) => a === 'discard' && void navigate({ to: '/labour/wage-sheets' }) });
   const sum = (pick: (l: WageSheetLine) => number) => s.lines.reduce((t, l) => t + pick(l), 0);
   return (
@@ -58,8 +66,26 @@ function SheetView({ s }: { s: WageSheetDetail }) {
             <span className="font-medium text-slate-700 tabular-nums">{formatINR(s.totalPaise)}</span>
           </>
         }
-        actions={workflow.buttons ?? undefined}
+        actions={
+          workflow.buttons || mayPay || payment ? (
+            <>
+              {workflow.buttons}
+              {payment && (
+                <Link to="/vouchers/$id" params={{ id: payment.id }} className={buttonClass({ variant: 'secondary' })}>
+                  <Banknote className="size-4" aria-hidden="true" />
+                  {payment.status === 'posted' ? `Paid by ${payment.docNo}` : 'Payment voucher (awaiting approval)'}
+                </Link>
+              )}
+              {mayPay && (
+                <Button icon={Banknote} onClick={() => setPaying(true)}>
+                  Pay this wage sheet
+                </Button>
+              )}
+            </>
+          ) : undefined
+        }
       />
+      {paying && <PayDialog s={s} onClose={() => setPaying(false)} />}
       {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
@@ -107,5 +133,60 @@ function SheetView({ s }: { s: WageSheetDetail }) {
         <DocHistory history={s.history} />
       </div>
     </div>
+  );
+}
+
+/** One payment voucher for the whole sheet, optionally setting off open advances; it then goes for approval. */
+function PayDialog({ s, onClose }: { s: WageSheetDetail; onClose: () => void }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const accounts = cashBankAccounts(useAccounts().data ?? []);
+  const [account, setAccount] = useState('');
+  const [setOff, setSetOff] = useState(true);
+  const pay = useMutation({
+    mutationFn: () => api<{ id: string }>(`/api/wage-sheets/${s.id}/pay`, { method: 'POST', body: { cashBankAccountId: account, setOffAdvances: setOff } }),
+    onSuccess: async (v) => {
+      await qc.invalidateQueries({ queryKey: wageSheetKey(s.id) });
+      toast.success('Payment voucher made. It goes for approval like any payment.');
+      onClose();
+      void navigate({ to: '/vouchers/$id', params: { id: v.id } });
+    },
+  });
+  return (
+    <Dialog
+      title="Pay this wage sheet"
+      description={`${formatINR(s.totalPaise)} to ${s.lines.length} ${s.lines.length === 1 ? 'labourer' : 'labourers'}, in one payment voucher.`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={pay.isPending} disabled={!account} onClick={() => pay.mutate()}>
+            Make payment voucher
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Pay from">
+          <Select value={account} onChange={(e) => setAccount(e.target.value)}>
+            <option value="">Choose cash or bank</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.code} {a.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Checkbox
+          label="Set off open advances"
+          description="Each labourer's open advance is recovered from their wage, never more than the wage."
+          checked={setOff}
+          onChange={(e) => setSetOff(e.target.checked)}
+        />
+        <ErrorBanner error={pay.error} />
+      </div>
+    </Dialog>
   );
 }

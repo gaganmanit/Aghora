@@ -198,5 +198,8 @@ export const ERROR_MESSAGES = {
   WO_VARIATION_UNCHANGED: (line: string) => `${line}: the quantity is the same as on the order. Change it or remove the line.`,
   WO_VARIATION_ITEM_ON_ORDER: (line: string) => `${line} is already on the order. Change its quantity instead of adding it again.`,
   WO_VARIATION_KEPT: 'An approved variation stays on record. Make another variation to change the order back.',
+  NOT_POSTED: 'Only an approved wage sheet can be paid. Approve it first.',
+  WAGE_PAYMENT_ACCOUNT: 'Choose a cash or bank account to pay from.',
+  WAGE_SHEET_PAID: (voucherNo: string | null) => `This wage sheet is being paid by ${voucherNo ?? 'a draft payment voucher'}. Discard or cancel that voucher first.`,
   CONTRACTOR_NOT_ON_SITE: (name: string) => `${name} has no open work order on this site. Choose a contractor working here, or leave it as direct work.`,
 } as const;

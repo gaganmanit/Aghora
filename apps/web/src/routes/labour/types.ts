@@ -61,7 +61,13 @@ export interface WageSheetLine {
   amountPaise: number;
 }
 
-export type WageSheetDetail = WageSheetSummary & DocCreator & { lines: WageSheetLine[]; history: HistoryStep[] };
+export type WageSheetDetail = WageSheetSummary &
+  DocCreator & {
+    lines: WageSheetLine[];
+    history: HistoryStep[];
+    /** The voucher that pays the sheet, once made (Pass 7, 4.5). */
+    paymentVoucher?: { id: string; docNo: string | null; status: DocStatus } | null;
+  };
 
 export interface LabourBalance {
   wagesPostedPaise: number;

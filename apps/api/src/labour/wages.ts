@@ -1,5 +1,5 @@
-import { and, asc, between, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import { WAGE_SHEET_PREFIX, wageAmount, type DocStatus, type WageSheetCreate } from '@aghora/shared';
+import { and, asc, between, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { ERROR_MESSAGES, WAGE_SHEET_PREFIX, wageAmount, type DocStatus, type VoucherLine, type WageSheetCreate, type WageSheetPay } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
 import {
@@ -16,6 +16,8 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { attendance, wageSheetLines, wageSheets } from '../db/schema/labour.js';
 import { parties, projects } from '../db/schema/masters.js';
+import { vouchers } from '../db/schema/vouchers.js';
+import { createVoucher, getVoucher } from '../vouchers/service.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 
@@ -171,9 +173,16 @@ export async function getWageSheet(db: DbOrTx, id: string) {
     .innerJoin(parties, eq(parties.id, wageSheetLines.partyId))
     .where(eq(wageSheetLines.sheetId, id))
     .orderBy(asc(wageSheetLines.lineNo));
+  const [payment] = await db
+    .select({ id: vouchers.id, docNo: vouchers.docNo, status: vouchers.status })
+    .from(wageSheets)
+    .innerJoin(vouchers, eq(vouchers.id, wageSheets.paymentVoucherId))
+    .where(eq(wageSheets.id, id));
   return {
     ...sheet,
     lines,
+    /** The voucher that pays the sheet, if one was made (Pass 7, 4.5). */
+    paymentVoucher: payment ?? null,
     attachments: await attachmentsOf(db, DOC_TYPE, id),
     history: await historyOf(db, DOC_TYPE, id),
   };
@@ -296,6 +305,16 @@ registerDocType<WageSheetDoc>(DOC_TYPE, {
     );
   },
 
+  // A sheet with a live payment voucher stays: discard or cancel the voucher first.
+  async beforeCancel(tx, doc) {
+    const [paid] = await tx
+      .select({ docNo: vouchers.docNo })
+      .from(wageSheets)
+      .innerJoin(vouchers, eq(vouchers.id, wageSheets.paymentVoucherId))
+      .where(and(eq(wageSheets.id, doc.id), ne(vouchers.status, 'cancelled')));
+    if (paid) throw new DomainError('WAGE_SHEET_PAID', 409, ERROR_MESSAGES.WAGE_SHEET_PAID(paid.docNo));
+  },
+
   // A cancelled (reversed) or discarded sheet lets go of its attendance: it can be edited
   // and billed again.
   async onCancelled(tx, doc) {
@@ -322,3 +341,62 @@ registerDocType<WageSheetDoc>(DOC_TYPE, {
       .where(inArray(wageSheets.status, statuses));
   },
 });
+
+/**
+ * Pays a posted wage sheet (409 NOT_POSTED otherwise) in one draft payment voucher: Dr 2120
+ * per labourer for the sheet's wage; with `setOffAdvances`, Cr 1150 per labourer for the open
+ * advance up to the wage; Cr the cash or bank account for the rest (a journal voucher when
+ * advances cover it all). The voucher then goes through the normal approval, numbering and
+ * period lock. Pressing pay again returns the same voucher (`created: false`) unless it was
+ * discarded or cancelled.
+ */
+export async function payWageSheet(tx: Tx, id: string, input: WageSheetPay, actor: Actor, audit: AuditInfo = {}) {
+  const [sheet] = await tx.select().from(wageSheets).where(eq(wageSheets.id, id)).for('update');
+  if (!sheet) throw docNotFound();
+  if (sheet.status !== 'posted') throw new DomainError('NOT_POSTED', 409, ERROR_MESSAGES.NOT_POSTED);
+  if (sheet.paymentVoucherId) {
+    const [v] = await tx.select({ status: vouchers.status }).from(vouchers).where(eq(vouchers.id, sheet.paymentVoucherId));
+    if (v && v.status !== 'cancelled') return { voucher: await getVoucher(tx, sheet.paymentVoucherId), created: false };
+  }
+  const [cash] = await tx.select({ id: accounts.id, isCashBank: accounts.isCashBank }).from(accounts).where(eq(accounts.id, input.cashBankAccountId));
+  if (!cash?.isCashBank) throw new DomainError('WAGE_PAYMENT_ACCOUNT', 422, ERROR_MESSAGES.WAGE_PAYMENT_ACCOUNT);
+
+  const payable = (await systemAccount(tx, '2120')).id;
+  const advances = (await systemAccount(tx, '1150')).id;
+  const wages = await tx
+    .select({ partyId: wageSheetLines.partyId, name: parties.name, amountPaise: wageSheetLines.amountPaise })
+    .from(wageSheetLines)
+    .innerJoin(parties, eq(parties.id, wageSheetLines.partyId))
+    .where(eq(wageSheetLines.sheetId, id))
+    .orderBy(asc(wageSheetLines.lineNo));
+  const lines: VoucherLine[] = [];
+  let setOff = 0;
+  for (const l of wages) lines.push({ accountId: payable, partyId: l.partyId, debitPaise: l.amountPaise, narration: `Wages: ${l.name}` });
+  if (input.setOffAdvances) {
+    for (const l of wages) {
+      const open = Math.max(0, (await labourBalance(tx, l.partyId)).advancesPaise);
+      const amount = Math.min(open, l.amountPaise);
+      if (amount > 0) {
+        setOff += amount;
+        lines.push({ accountId: advances, partyId: l.partyId, creditPaise: amount, narration: `Advance set off: ${l.name}` });
+      }
+    }
+  }
+  const cashPaise = sheet.totalPaise - setOff;
+  if (cashPaise > 0) lines.push({ accountId: cash.id, creditPaise: cashPaise });
+  const voucher = await createVoucher(
+    tx,
+    {
+      type: cashPaise > 0 ? 'payment' : 'journal',
+      date: todayIst(),
+      narration: `Wages ${sheet.docNo} (${sheet.fromDate} to ${sheet.toDate})${setOff > 0 ? ', advances set off' : ''}`,
+      projectId: sheet.projectId,
+      lines,
+    },
+    actor,
+    audit,
+  );
+  await tx.update(wageSheets).set({ paymentVoucherId: voucher.id }).where(eq(wageSheets.id, id));
+  await writeAudit(tx, { actor, ...audit, action: 'pay', entity: 'wage_sheets', entityId: id, after: { paymentVoucherId: voucher.id, setOffPaise: setOff } });
+  return { voucher, created: true };
+}

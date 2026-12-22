@@ -88,3 +88,7 @@ export const wageSheetCreateSchema = z
   .strict()
   .refine(fromNotAfterTo, { message: "from must not be after to", path: ["to"] });
 export type WageSheetCreate = z.infer<typeof wageSheetCreateSchema>;
+
+/** Pay a posted wage sheet in one payment voucher; optionally set off each labourer's open advance (Pass 7, 4.5). */
+export const wageSheetPaySchema = z.object({ cashBankAccountId: z.string().uuid(), setOffAdvances: z.boolean() }).strict();
+export type WageSheetPay = z.infer<typeof wageSheetPaySchema>;

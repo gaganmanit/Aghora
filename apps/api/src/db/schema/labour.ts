@@ -17,7 +17,7 @@ import {
 import { journalEntries } from './accounting.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
-import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
+import { DOC_STATUSES, postedCheckSql, vouchers } from './vouchers.js';
 import { projectTasks } from './site.js';
 
 export const ATTENDANCE_STATUSES = ['P', 'H', 'A'] as const;
@@ -46,6 +46,8 @@ export const wageSheets = pgTable(
     journalEntryId: uuid('journal_entry_id')
       .unique()
       .references(() => journalEntries.id),
+    /** The one payment voucher that pays the sheet (Pass 7, 4.5); a discarded one is replaced. */
+    paymentVoucherId: uuid('payment_voucher_id').references(() => vouchers.id),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),

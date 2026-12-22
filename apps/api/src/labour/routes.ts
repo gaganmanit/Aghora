@@ -9,6 +9,7 @@ import {
   can,
   dateSchema,
   wageSheetCreateSchema,
+  wageSheetPaySchema,
 } from '@aghora/shared';
 import { assertCanRead, docNotFound, getDocType, transition, withPeople } from '../approvals/workflow.js';
 import { auditContext } from '../audit/audit.js';
@@ -16,7 +17,7 @@ import { assertProjectAccess, requirePermission, requireRole } from '../auth/gua
 import { users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
-import { createWageSheet, getWageSheet, labourBalance, listWageSheets } from './wages.js';
+import { createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet } from './wages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const dayParams = z.object({ id: z.string().uuid(), date: dateSchema });
@@ -89,6 +90,15 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
       return createWageSheet(tx, body, { id: actor.id, role: current.role }, audit);
     });
     return reply.status(201).send(await withPeople(app.db, created));
+  });
+
+  /** One payment voucher for a posted sheet; the same one again on a repeat (Pass 7, 4.5). */
+  app.post('/api/wage-sheets/:id/pay', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const body = wageSheetPaySchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const { voucher, created } = await app.db.transaction((tx) => payWageSheet(tx, id, body, actor, audit));
+    return reply.status(created ? 201 : 200).send(await withPeople(app.db, voucher));
   });
 
   app.post('/api/wage-sheets/:id/:action', { preHandler: office }, async (req) => {
