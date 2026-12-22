@@ -1,5 +1,5 @@
 import { PERMISSIONS } from '@aghora/shared';
-import { and, inArray, sql } from 'drizzle-orm';
+import { and, inArray, sql, type SQL } from 'drizzle-orm';
 import { escalationTickets as tickets, notifications as notes } from '../db/schema/alerts.js';
 import { measurementBooks } from '../db/schema/contracts.js';
 import { users, userProjects } from '../db/schema/identity.js';
@@ -7,7 +7,24 @@ import { assetVerifications, assetWriteoffs, stockAudits, stockTransfers, wastag
 import { grns, indents } from '../db/schema/procurement.js';
 import { dlpTickets, handovers, qaInspections, rectifications, snags, warranties } from '../db/schema/quality.js';
 import { attendanceDays, dailyReports } from '../db/schema/site.js';
-import { notificationScope as documentScope } from '../dms/visibility.js';
+import { notificationScope as documentScope, ticketScope } from '../dms/visibility.js';
+
+/** A ticket a supervisor may see: a document they can open, or one of their sites, never money. */
+function supervisorTicket(assigned: SQL) {
+  return sql`(${tickets.entityType} = 'dms_document' or
+    (${tickets.entityType} not in ('gst_recon_item', 'bank_statement_line') and ${tickets.source} <> 'demand_overdue'
+      and ${tickets.projectId} in (${assigned})))`;
+}
+
+/**
+ * Escalation tickets a user may see in a summary: office roles see every ticket, supervisors
+ * those of `supervisorTicket`. Document tickets also follow the document's own access.
+ */
+export function ticketVisibility(userId: string) {
+  const assigned = sql`select ${userProjects.projectId} from ${userProjects} where ${userProjects.userId} = ${userId}`;
+  return and(ticketScope(userId), sql`exists (select 1 from ${users} where ${users.id} = ${userId} and ${users.active}
+    and (${users.role} <> 'supervisor' or ${supervisorTicket(assigned)}))`);
+}
 
 /**
  * Delivery is historical. A supervisor's site access is checked again on every
@@ -41,9 +58,7 @@ export function notificationScope(userId: string) {
       then ${inArray(users.role, [...PERMISSIONS['reports.view']])} else true end) and
     (${users.role} <> 'supervisor' or case
       when ${notes.entityType} = 'escalation_ticket' then exists (select 1 from ${tickets} where ${tickets.id} = ${entity}
-        and (${tickets.entityType} = 'dms_document' or
-          (${tickets.entityType} not in ('gst_recon_item', 'bank_statement_line') and ${tickets.source} <> 'demand_overdue'
-            and ${tickets.projectId} in (${assigned}))))
+        and ${supervisorTicket(assigned)})
       when ${notes.kind} = 'approval_request' then false
       when ${notes.kind} = 'approval_decision' then (${currentSite}) in (${assigned})
       else true end))`);

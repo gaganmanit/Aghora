@@ -11,3 +11,47 @@ export const dateText = (iso: string | null): string => {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   return y && m && d ? `${d} ${MONTHS[m - 1]} ${y}` : iso;
 };
+
+/** What one source contributes to the daily summary: a count, and site codes or an amount. */
+export interface SummaryLine {
+  source: string;
+  count: number;
+  codes?: string[];
+  amountPaise?: number;
+}
+
+const SUMMARY_LABEL: Array<[source: string, label: string]> = [
+  ['dpr_missing', 'Daily reports missing'],
+  ['demand_overdue', 'Client demands overdue'],
+  ['approval_pending', 'Approvals waiting'],
+  ['snag_overdue', 'Snags past due'],
+  ['qa_failure_open', 'Failed inspections not re-inspected'],
+  ['document_expiry', 'Documents expiring or expired'],
+  ['bank_unreconciled', 'Bank entries not matched'],
+  ['gst_mismatch', 'GST differences to check'],
+];
+export const SUMMARY_LIMIT = 1000;
+const MORE = '…and more in the app';
+
+/**
+ * Today's summary as plain text for a WhatsApp message: one line per non-empty count, at
+ * most 1,000 characters. Sources not named above are counted together as other alerts.
+ */
+export function summaryText(lines: readonly SummaryLine[]): string {
+  const known = new Map(SUMMARY_LABEL);
+  const by = new Map(lines.filter((l) => l.count > 0).map((l) => [l.source, l]));
+  const out: string[] = [];
+  for (const [source, label] of SUMMARY_LABEL) {
+    const l = by.get(source);
+    if (!l) continue;
+    const detail = l.codes?.length ? ` (${l.codes.join(', ')})` : l.amountPaise ? ` (${rupeesText(l.amountPaise)})` : '';
+    out.push(`${label}: ${l.count}${detail}`);
+  }
+  const other = lines.filter((l) => !known.has(l.source)).reduce((n, l) => n + l.count, 0);
+  if (other > 0) out.push(`Other alerts: ${other}`);
+  const text = out.length ? out.join('\n') : 'Nothing needs attention today.';
+  if (text.length <= SUMMARY_LIMIT) return text;
+  const room = text.slice(0, SUMMARY_LIMIT - MORE.length);
+  const cut = Math.max(room.lastIndexOf(', '), room.lastIndexOf('\n'));
+  return `${room.slice(0, cut + (room[cut] === ',' ? 2 : 1))}${MORE}`;
+}

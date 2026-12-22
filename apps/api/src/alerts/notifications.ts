@@ -1,15 +1,17 @@
-import { notificationScope } from './visibility.js';
+import { notificationScope, ticketVisibility } from './visibility.js';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { checkDocTransition, pendingAction, type DocStatus, type DocType, type Role, type TransitionContext } from '@aghora/shared';
 import { getDocType, onTransition, type TransitionEvent } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
-import { notifications } from '../db/schema/alerts.js';
+import { escalationTickets, notifications } from '../db/schema/alerts.js';
+import { projects } from '../db/schema/masters.js';
+import { openInvoices } from '../analytics/outstanding.js';
 import { userProjects, users } from '../db/schema/identity.js';
 import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
-import { rupeesText } from './text.js';
+import { rupeesText, summaryText, type SummaryLine } from './text.js';
 
 export const NOTIFICATION_SEVERITIES = ['info', 'success', 'warning', 'critical'] as const;
 export type Severity = (typeof NOTIFICATION_SEVERITIES)[number];
@@ -252,6 +254,32 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
       nextCursor: last ? last.position + '~' + last.id : null,
       unreadCount: await unreadCount(app.db, req.user.id),
     };
+  });
+
+  /**
+   * Today's summary of open escalations, as plain text to share on WhatsApp. Each person sees
+   * only the tickets they may see: a supervisor's has their own sites and no money.
+   */
+  app.get('/api/alerts/summary-text', signedIn, async (req) => {
+    const rows = await app.db
+      .select({ source: escalationTickets.source, entityId: escalationTickets.entityId, code: projects.code })
+      .from(escalationTickets)
+      .leftJoin(projects, eq(projects.id, escalationTickets.projectId))
+      .where(and(eq(escalationTickets.status, 'open'), ticketVisibility(req.user.id)))
+      .orderBy(projects.code);
+    const lines = new Map<string, SummaryLine>();
+    for (const r of rows) {
+      const line = lines.get(r.source) ?? { source: r.source, count: 0 };
+      line.count++;
+      if (r.source === 'dpr_missing' && r.code) line.codes = [...new Set([...(line.codes ?? []), r.code])];
+      lines.set(r.source, line);
+    }
+    const demands = lines.get('demand_overdue');
+    if (demands) {
+      const ids = new Set(rows.filter((r) => r.source === 'demand_overdue').map((r) => r.entityId));
+      demands.amountPaise = (await openInvoices(app.db)).filter((o) => ids.has(o.id)).reduce((s, o) => s + o.outstandingPaise, 0);
+    }
+    return { text: summaryText([...lines.values()]) };
   });
 
   app.get('/api/notifications/unread-count', signedIn, async (req) => ({ count: await unreadCount(app.db, req.user.id) }));

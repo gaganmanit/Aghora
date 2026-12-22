@@ -1,7 +1,7 @@
 import { can, ROLES, type Role } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowRight, BellRing, CircleCheckBig, Eye, Pencil, Play, Plus, Siren, TriangleAlert } from 'lucide-react';
+import { ArrowRight, BellRing, CircleCheckBig, Eye, MessageCircle, Pencil, Play, Plus, Siren, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -176,6 +176,8 @@ export function EscalationsPage() {
   const rules = useQuery({ queryKey: [...KEY, 'rules'], queryFn: () => api<Rule[]>('/api/escalations/rules') });
   const sources = useQuery({ queryKey: [...KEY, 'sources'], queryFn: () => api<Array<{ id: string; label: string }>>('/api/escalations/sources') });
   const open = useQuery({ queryKey: [...KEY, 'tickets', 'open'], queryFn: () => api<Ticket[]>('/api/escalations/tickets?status=open') });
+  // Read ahead so the button opens WhatsApp straight from the tap (a browser blocks a late window).
+  const summary = useQuery({ queryKey: [...KEY, 'summary-text'], queryFn: () => api<{ text: string }>('/api/alerts/summary-text') });
   const resolved = useQuery({ queryKey: [...KEY, 'tickets', 'all'], enabled: tab === 'resolved', queryFn: () => api<Ticket[]>('/api/escalations/tickets?status=resolved') });
   const evaluate = useMutation({
     mutationFn: () => api<{ rules: number; opened: number; escalated: number; resolved: number; alerts: number }>('/api/escalations/evaluate', { method: 'POST' }),
@@ -294,6 +296,15 @@ export function EscalationsPage() {
             <Button variant="secondary" icon={Play} loading={evaluate.isPending} onClick={() => evaluate.mutate()}>
               Run check now
             </Button>
+            <Button
+              variant="secondary"
+              icon={MessageCircle}
+              disabled={!summary.data || summary.isFetching}
+              title="Opens WhatsApp with today's summary. You choose who gets it and press Send."
+              onClick={() => summary.data && window.open(`https://wa.me/?text=${encodeURIComponent(summary.data.text)}`, '_blank', 'noopener')}
+            >
+              Send today's summary on WhatsApp
+            </Button>
             {manage && (
               <Button icon={Plus} onClick={() => setEditing('new')}>
                 New rule
@@ -303,7 +314,7 @@ export function EscalationsPage() {
         }
       />
       <div className="space-y-5">
-        <ErrorBanner error={rules.error ?? open.error ?? evaluate.error ?? ack.error} />
+        <ErrorBanner error={rules.error ?? open.error ?? evaluate.error ?? ack.error ?? summary.error} />
         <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
           <StatCard label="Open escalations" value={tickets.length} sub={tickets.length === 0 ? 'Nothing overdue' : 'Across all rules'} icon={BellRing} tone={tickets.length ? 'amber' : 'green'} loading={open.isPending} />
           <StatCard label="Level 1" value={byLevel(1)} sub="First reminder" icon={TriangleAlert} tone="amber" loading={open.isPending} />
