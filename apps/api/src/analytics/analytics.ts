@@ -11,7 +11,9 @@ import { bankStatementLines } from '../db/schema/bank.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { projects } from '../db/schema/masters.js';
 import { deliveryValuePaise } from '../procurement/deliveryValue.js';
-import { purchaseOrders } from '../db/schema/procurement.js';
+import { purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
+import { raBills, workOrders } from '../db/schema/contracts.js';
+import { bookings } from '../db/schema/sales.js';
 import { parties } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { docLabel } from '../alerts/notifications.js';
@@ -54,6 +56,28 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
     .where(and(inArray(journalLines.projectId, ids), lte(journalEntries.date, f.to), sql`(${accounts.code} like '5%' or ${accounts.code} like '12%' or ${accounts.code} = '4100')`))
     .groupBy(journalLines.projectId, accounts.code);
   const budgets = await db.select().from(projectBudgets).where(inArray(projectBudgets.projectId, ids));
+  // Committed (Pass 7): what issued orders still owe, before GST. Material: the undelivered
+  // quantity of each posted purchase order line that is not short-closed. Subcontract: an open
+  // issued work order's value less the gross of its posted running bills.
+  const material = await db
+    .select({ projectId: purchaseOrders.projectId, paise: sql<string>`coalesce(sum(round(greatest(${purchaseOrderLines.qty} - ${purchaseOrderLines.receivedQty}, 0) * ${purchaseOrderLines.ratePaise})), 0)::text` })
+    .from(purchaseOrderLines)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderLines.poId))
+    .where(and(inArray(purchaseOrders.projectId, ids), eq(purchaseOrders.status, 'posted'), sql`${purchaseOrders.receiptStatus} <> 'short_closed'`))
+    .groupBy(purchaseOrders.projectId);
+  const billed = sql`coalesce((select sum(${raBills.grossPaise}) from ${raBills} where ${raBills.workOrderId} = ${workOrders.id} and ${raBills.status} = 'posted'), 0)`;
+  const subcontract = await db
+    .select({ projectId: workOrders.projectId, paise: sql<string>`coalesce(sum(greatest(${workOrders.valuePaise} - ${billed}, 0)), 0)::text` })
+    .from(workOrders)
+    .where(and(inArray(workOrders.projectId, ids), eq(workOrders.status, 'posted'), eq(workOrders.workStatus, 'open')))
+    .groupBy(workOrders.projectId);
+  const contracts = await db
+    .select({ projectId: bookings.projectId, paise: sql<string>`sum(${bookings.agreementValuePaise})::text` })
+    .from(bookings)
+    .where(and(inArray(bookings.projectId, ids), sql`${bookings.stage} <> 'cancelled'`))
+    .groupBy(bookings.projectId);
+  const byProject = (rows: Array<{ projectId: string; paise: string }>) => new Map(rows.map((r) => [r.projectId, Number(r.paise)]));
+  const [materialBy, subcontractBy, contractBy] = [byProject(material), byProject(subcontract), byProject(contracts)];
   return list.map((p) => {
     const actual: Record<BudgetHead, number> = { material: 0, labour: 0, subcontract: 0, assets: 0, wastage: 0, other: 0 };
     let revenue = 0;
@@ -64,8 +88,14 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
       if (h) actual[h] += l.net;
     }
     const budget = new Map(budgets.filter((b) => b.projectId === p.id).map((b) => [b.head as BudgetHead, b.amountPaise]));
-    const heads = BUDGET_HEADS.map((head) => ({ head, budgetPaise: budget.get(head) ?? 0, actualPaise: actual[head] }));
+    const committedMaterialPaise = materialBy.get(p.id) ?? 0;
+    const committedSubcontractPaise = subcontractBy.get(p.id) ?? 0;
+    const committed: Partial<Record<BudgetHead, number>> = { material: committedMaterialPaise, subcontract: committedSubcontractPaise };
+    const heads = BUDGET_HEADS.map((head) => ({ head, budgetPaise: budget.get(head) ?? 0, actualPaise: actual[head], committedPaise: committed[head] ?? 0 }));
     const updated = budgets.filter((b) => b.projectId === p.id).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+    const actualPaise = heads.reduce((s, h) => s + h.actualPaise, 0);
+    const projectedCostPaise = actualPaise + committedMaterialPaise + committedSubcontractPaise;
+    const contractValuePaise = contractBy.get(p.id) ?? null;
     return {
       projectId: p.id,
       projectCode: p.code,
@@ -73,7 +103,13 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
       status: p.status,
       heads,
       budgetPaise: heads.reduce((s, h) => s + h.budgetPaise, 0),
-      actualPaise: heads.reduce((s, h) => s + h.actualPaise, 0),
+      actualPaise,
+      committedMaterialPaise,
+      committedSubcontractPaise,
+      projectedCostPaise,
+      /** Agreement value of the project's live bookings; null when there is none. */
+      contractValuePaise,
+      expectedMarginPaise: contractValuePaise === null ? null : contractValuePaise - projectedCostPaise,
       revenuePaise: revenue,
       hasBudget: budget.size > 0,
       budgetUpdatedAt: updated?.updatedAt ?? null,

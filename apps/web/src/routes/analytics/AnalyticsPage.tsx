@@ -11,7 +11,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, Card, cn, EmptyState, formatDate, formatRupees, Input, PageHeader, Select, Skeleton, StatCard } from '../../components/ui';
 import { useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
-import { BudgetDialog, ForecastChart, ModuleTiles, monthRows } from './parts';
+import { BudgetDialog, CostOutlook, ForecastChart, ModuleTiles, monthRows } from './parts';
 import type { Analytics, BudgetRow } from './types';
 
 type Preset = 'fy' | 'last-fy' | 'quarter' | '6m' | 'custom';
@@ -73,6 +73,7 @@ function BudgetTable({ rows, canEdit, onEdit }: { rows: BudgetRow[]; canEdit: bo
                 </Button>
               )}
             </div>
+            <CostOutlook row={p} className="mb-4 rounded-lg bg-slate-50 px-3 py-2.5" />
             <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
               {p.heads.map((h) => {
                 const over = h.budgetPaise > 0 && h.actualPaise > h.budgetPaise;
@@ -86,6 +87,7 @@ function BudgetTable({ rows, canEdit, onEdit }: { rows: BudgetRow[]; canEdit: bo
                       </span>
                     </div>
                     <Meter value={h.actualPaise} max={h.budgetPaise || Math.max(h.actualPaise, 1)} tone={h.budgetPaise > 0 ? (h.actualPaise / h.budgetPaise > 0.85 ? 'amber' : 'blue') : 'slate'} label={`${BUDGET_HEAD_LABEL[h.head]} spent against budget`} />
+                    {!!h.committedPaise && <p className="mt-1 text-label text-slate-500">Committed {compactRupees(h.committedPaise)} more</p>}
                   </div>
                 );
               })}

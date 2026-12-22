@@ -74,6 +74,19 @@ it('shows real budget overruns and missing budgets, with filtered project drilld
   expect(link.getAttribute('href')).toContain('to=');
   expect(await screen.findByRole('link', { name: /BK\/26-27\/00001/ })).toBeTruthy();
 });
+it('shows committed cost and the expected margin against the booking', async () => {
+  budgets[0] = { ...budgets[0]!, committedMaterialPaise: 2_280_000, committedSubcontractPaise: 3_600_000, projectedCostPaise: 16_880_000, contractValuePaise: 300_000_000, expectedMarginPaise: 283_120_000 } as (typeof budgets)[number];
+  try {
+    renderApp('/');
+    const comparison = await screen.findByRole('region', { name: 'Project comparison' });
+    const outlook = (await within(comparison).findAllByRole('group', { name: 'Cost outlook' }))[0]!;
+    expect(within(outlook).getByText('Committed').nextElementSibling?.textContent).toBe('₹58,800');
+    expect(within(outlook).getByText('Expected margin').nextElementSibling?.textContent).toBe('₹28,31,200');
+  } finally {
+    budgets[0] = row(PROJECT, 10000000, 11000000, 14000000);
+  }
+});
+
 it('shows retrieval failures without reporting zero cost', async () => {
   server.use(http.get('/api/analytics', () => HttpResponse.json({ code: 'OFFLINE', message: 'Analysis unavailable' }, { status: 503 })));
   renderApp('/');

@@ -6,10 +6,19 @@ export interface BudgetRow {
   projectCode: string;
   projectName: string;
   status: string;
-  heads: Array<{ head: BudgetHead; budgetPaise: number; actualPaise: number }>;
+  heads: Array<{ head: BudgetHead; budgetPaise: number; actualPaise: number; committedPaise?: number }>;
   budgetPaise: number;
   actualPaise: number;
   revenuePaise: number;
+  /** Open purchase orders not yet delivered, before GST (Pass 7; absent from older servers). */
+  committedMaterialPaise?: number;
+  /** Issued work orders not yet billed. */
+  committedSubcontractPaise?: number;
+  /** Actual plus committed. */
+  projectedCostPaise?: number;
+  /** Agreement value of the live bookings; null when there is none. */
+  contractValuePaise?: number | null;
+  expectedMarginPaise?: number | null;
   hasBudget: boolean;
   budgetUpdatedAt: string | null;
 }

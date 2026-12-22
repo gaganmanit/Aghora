@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { monthLabel } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, Dialog, Field, formatDate, formatRupees, Input, toast } from '../../components/ui';
+import { Button, cn, Dialog, Field, formatDate, formatRupees, Input, toast } from '../../components/ui';
 import { ModuleTilesCard, useModuleSummaries } from '../../dashboards/modules';
 import type { Analytics, BudgetRow } from './types';
 
@@ -141,3 +141,30 @@ export function ModuleTiles() {
 }
 
 export const monthRows = (a: Analytics) => a.cashflow.months.map((m) => ({ label: monthLabel(m.month), inflow: m.inflowPaise, outflow: m.outflowPaise }));
+
+/**
+ * Where a project's cost is heading: actual cost, what open orders and unbilled work still
+ * commit, the expected cost, and the margin against the live bookings' agreement value.
+ */
+export function CostOutlook({ row, className }: { row: BudgetRow; className?: string }) {
+  if (row.projectedCostPaise === undefined) return null;
+  const committed = (row.committedMaterialPaise ?? 0) + (row.committedSubcontractPaise ?? 0);
+  const margin = row.expectedMarginPaise ?? null;
+  const items: Array<[label: string, value: string, hint: string, tone?: string]> = [
+    ['Actual', formatRupees(row.actualPaise), 'Posted so far'],
+    ['Committed', formatRupees(committed), 'Ordered or given out, not yet billed'],
+    ['Expected cost', formatRupees(row.projectedCostPaise), 'Actual plus committed'],
+    ['Contract value', row.contractValuePaise == null ? 'No booking yet' : formatRupees(row.contractValuePaise), 'Agreed with the client'],
+    ['Expected margin', margin === null ? 'Not known' : formatRupees(margin), 'Contract value less expected cost', margin !== null && margin < 0 ? 'text-red-700' : undefined],
+  ];
+  return (
+    <dl role="group" aria-label="Cost outlook" className={cn('grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3 xl:grid-cols-5', className)}>
+      {items.map(([label, value, hint, tone]) => (
+        <div key={label} title={hint} className="min-w-0">
+          <dt className="text-label text-slate-500">{label}</dt>
+          <dd className={cn('mt-0.5 font-semibold tabular-nums text-slate-900', tone)}>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

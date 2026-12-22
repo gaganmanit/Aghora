@@ -8,6 +8,7 @@ import { Meter, useSearchParam } from '../components/charts';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { Badge, Button, Card, EmptyState, Field, formatDate, Input, PageHeader, Select, Skeleton, StatCard } from '../components/ui';
 import { useProjects } from '../masterData';
+import { CostOutlook } from '../routes/analytics/parts';
 import type { Analytics, BudgetRow } from '../routes/analytics/types';
 import { SupervisorDashboard } from '../routes/dashboard';
 import type { BookingRow } from '../routes/sales/types';
@@ -186,6 +187,7 @@ function OfficePerformance() {
                           <p className="mt-1 font-semibold tabular-nums text-slate-900">{formatINR(row.revenuePaise)}</p>
                         </div>
                       </div>
+                      <CostOutlook row={row} className="rounded-lg bg-slate-50 px-3 py-2.5" />
                       {row.hasBudget && (
                         <div>
                           <Meter

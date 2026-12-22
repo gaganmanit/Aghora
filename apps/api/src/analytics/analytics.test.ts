@@ -53,12 +53,12 @@ describe('project budgets', () => {
     const row = await ok(await go(w.owner, 'PUT', `/api/projects/${w.projectId}/budget`, body));
     expect(row).toMatchObject({ projectCode: 'P-1', hasBudget: true, budgetPaise: 140_000_000, actualPaise: 25_000_000 });
     expect(row.heads).toEqual([
-      { head: 'material', budgetPaise: 100_000_000, actualPaise: 20_000_000 },
-      { head: 'labour', budgetPaise: 40_000_000, actualPaise: 5_000_000 },
-      { head: 'subcontract', budgetPaise: 0, actualPaise: 0 },
-      { head: 'assets', budgetPaise: 0, actualPaise: 0 },
-      { head: 'wastage', budgetPaise: 0, actualPaise: 0 },
-      { head: 'other', budgetPaise: 0, actualPaise: 0 },
+      { head: 'material', budgetPaise: 100_000_000, actualPaise: 20_000_000, committedPaise: 0 },
+      { head: 'labour', budgetPaise: 40_000_000, actualPaise: 5_000_000, committedPaise: 0 },
+      { head: 'subcontract', budgetPaise: 0, actualPaise: 0, committedPaise: 0 },
+      { head: 'assets', budgetPaise: 0, actualPaise: 0, committedPaise: 0 },
+      { head: 'wastage', budgetPaise: 0, actualPaise: 0, committedPaise: 0 },
+      { head: 'other', budgetPaise: 0, actualPaise: 0, committedPaise: 0 },
     ]);
     const again = await ok(await go(w.owner, 'PUT', `/api/projects/${w.projectId}/budget`, { lines: [{ head: 'material', amountPaise: 90_000_000 }] }));
     expect(again.budgetPaise).toBe(90_000_000);
