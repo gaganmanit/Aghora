@@ -42,7 +42,8 @@ export function notificationScope(userId: string) {
     (${users.role} <> 'supervisor' or case
       when ${notes.entityType} = 'escalation_ticket' then exists (select 1 from ${tickets} where ${tickets.id} = ${entity}
         and (${tickets.entityType} = 'dms_document' or
-          (${tickets.entityType} not in ('gst_recon_item', 'bank_statement_line') and ${tickets.projectId} in (${assigned}))))
+          (${tickets.entityType} not in ('gst_recon_item', 'bank_statement_line') and ${tickets.source} <> 'demand_overdue'
+            and ${tickets.projectId} in (${assigned}))))
       when ${notes.kind} = 'approval_request' then false
       when ${notes.kind} = 'approval_decision' then (${currentSite}) in (${assigned})
       else true end))`);

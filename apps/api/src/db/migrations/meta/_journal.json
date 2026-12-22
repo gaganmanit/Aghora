@@ -288,6 +288,13 @@
       "when": 1797300000000,
       "tag": "0040_qa_billing_stages",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797300100000,
+      "tag": "0041_pass07_escalation_rules",
+      "breakpoints": true
     }
   ]
 }

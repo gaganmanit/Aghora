@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { billingStageRoutes } from './billingStages.js';
 import { defectRoutes } from './defects.js';
+import './escalationSources.js';
 import { qualityGateRoutes } from './gate.js';
 import { handoverRoutes } from './handovers.js';
 import { qaInspectionRoutes } from './inspections.js';

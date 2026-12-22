@@ -31,6 +31,7 @@ import { users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { activeUsersWithRoles, docLabel, docLink, notify } from './notifications.js';
+import { siteAndMoneySources } from './siteAndMoneySources.js';
 
 export type EscalationRule = typeof escalationRules.$inferSelect;
 
@@ -283,6 +284,10 @@ registerEscalationSource('approval_pending', {
     return items;
   },
 });
+
+// --- built-in sources: silent sites and overdue client demands (Pass 7) -----------------------
+
+for (const [id, source] of Object.entries(siteAndMoneySources())) registerEscalationSource(id, source);
 
 // --- routes ------------------------------------------------------------------------------------
 
