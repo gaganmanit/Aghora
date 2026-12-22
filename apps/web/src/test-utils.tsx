@@ -21,3 +21,23 @@ export function renderApp(path: string) {
     </QueryClientProvider>,
   );
 }
+
+/**
+ * Fails when a screen says the same thing twice: the text of every alert, status and
+ * `.recovery` element of at least 20 characters must appear once. An element inside another
+ * collected element with the same text counts once.
+ */
+export function expectEachMessageOnce(container: HTMLElement): void {
+  const seen = new Map<string, Element>();
+  for (const el of container.querySelectorAll('[role=alert], [role=status], .recovery')) {
+    const text = (el.textContent ?? '').trim().replace(/\s+/g, ' ');
+    if (text.length < 20) continue;
+    const first = seen.get(text);
+    if (!first) {
+      seen.set(text, el);
+      continue;
+    }
+    if (first.contains(el) || el.contains(first)) continue;
+    throw new Error(`This message is shown twice: "${text}"`);
+  }
+}

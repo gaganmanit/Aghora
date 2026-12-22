@@ -5,10 +5,11 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { StrictMode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { RECOVERY } from '@aghora/shared';
 import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
 import { newId, PROJECT, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { FixesCard } from './FixesCard';
 import { docKey, type Fix } from './types';
 vi.mock('./FixRecoveryDialog',()=>({FixRecoveryDialog:({existingFixId,subjectId,projectId}:{existingFixId?:string;subjectId:string;projectId:string})=><div role="dialog" aria-label="Existing repair recovery" data-subject={subjectId} data-project={projectId}>{existingFixId}<input aria-label="Local repair evidence"/></div>}));
@@ -65,6 +66,11 @@ it('refuses a silent operator switch and keeps the original comment privately fo
  const qc=mount();const d=await open();await userEvent.type(d.getByLabelText('Comment (optional)'),'Original operator review');actor=user('manager');await userEvent.click(d.getByRole('button',{name:'Accept'}));
  await waitFor(()=>expect(d.queryByLabelText('Comment (optional)')).toBeNull());expect(writes).toEqual([]);expect(d.queryByRole('region',{name:'Current saved repair'})).toBeNull();
  actor=owner;act(()=>qc.setQueryData(ME_KEY,owner));await check();await waitFor(()=>expect(d.getByLabelText('Comment (optional)')).toHaveProperty('value','Original operator review'));expect(writes).toEqual([]);
+});
+it('review dialog states the other-login message once',async()=>{
+ mount();const d=await open();actor=user('manager');await userEvent.click(d.getByRole('button',{name:'Accept'}));
+ await waitFor(()=>expect(d.queryByLabelText('Comment (optional)')).toBeNull());expect(writes).toEqual([]);
+ expectEachMessageOnce(document.body);expect(screen.getAllByText(RECOVERY.otherLogin('repair review'))).toHaveLength(1);
 });
 it('does not overwrite a newer same-ID permission loss with a delayed account reply',async()=>{
  let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let waiting=false;

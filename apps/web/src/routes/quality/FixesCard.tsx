@@ -74,7 +74,7 @@ type RepairDetail = Fix & { projectId: string; subjectType: RectificationSubject
 type ReviewPin = { nonce: string; actorId: string; fix: Fix; subject: RectificationSubject; subjectId: string; projectId: string; subjectRevision?: string; action: RepairAction };
 const validRevision = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const actorState = (actor?: SessionUser) => JSON.stringify(actor ? [actor.id, actor.active, actor.role, actor.projectIds] : null);
-const actorChanged = () => new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', RECOVERY.otherLogin('review'));
+const actorChanged = () => new ApiError(409, 'RECTIFICATION_OPERATOR_CHANGED', RECOVERY.otherLogin('repair review'));
 const wrongRepair = () => new ApiError(502, 'RECTIFICATION_IDENTITY', RECOVERY.notChecked('repair'));
 const evidence = (fix: Fix) => JSON.stringify({ id: fix.id, createdBy: fix.createdBy, status: fix.status, note: fix.note, updatedAt: fix.updatedAt,
   files: fix.attachments.map(file => [file.id,file.filename,file.mime,file.size,file.uploadedBy,file.at]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))) });
@@ -173,8 +173,8 @@ function RepairReviewDialog({pin,onClose}:{pin:ReviewPin;onClose:()=>void}) {
     <Button disabled={!ready} loading={writing} variant={pin.action==='approve'?'primary':'danger'} onClick={()=>void write()}>{confirmLabel}</Button>
   </>}>
     <div className="space-y-4 [overflow-wrap:anywhere]">
-      <ErrorBanner error={error||current.error}/>
-      {concealed?<p>{RECOVERY.keptHere} {RECOVERY.otherLogin('repair review')}</p>:<>
+      <ErrorBanner error={error||current.error} shownBelow={concealed?['RECTIFICATION_OPERATOR_CHANGED']:undefined}/>
+      {concealed?<div><p>{RECOVERY.keptHere}</p><p className="recovery">{RECOVERY.otherLogin('repair review')}</p></div>:<>
         {current.isFetching&&<p>Checking the current repair…</p>}
         {shown&&<section aria-label="Current saved repair" className="space-y-3">
           <p className="font-medium">{shown.note}</p><p className="text-sm">Current repair status: {shown.status}</p>

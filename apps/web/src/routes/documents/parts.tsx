@@ -350,8 +350,8 @@ function UploadEditor({ place, me, onClose, onSaved, onPending }: { place: Place
             </div>
           </div>
         )}
-        {!sameActor && <Callout tone="warning" title="You signed in as someone else">{RECOVERY.otherLogin('document upload')}</Callout>}
-        {showErrorBanner && <ErrorBanner error={resultError} />}
+        {!sameActor && <Callout tone="warning" title="You signed in as someone else"><p className="recovery">{RECOVERY.otherLogin('document upload')}</p></Callout>}
+        {showErrorBanner && <ErrorBanner error={resultError} shownBelow={!sameActor ? ['DOCUMENT_OPERATOR_CHANGED'] : undefined} />}
         {!!recovery.error && <Button variant="secondary" onClick={() => { try { const record = readDocumentUpload(actorId); if (record) restore(record); else setRecovery({ pending: null, error: null }); } catch (error) { setRecovery(previous => ({ ...previous, error })); } }}>Try again</Button>}
         {!reveal && sameActor && <p className="text-sm text-slate-600">{RECOVERY.checkingAccess('document upload')}</p>}
         {reveal && <>

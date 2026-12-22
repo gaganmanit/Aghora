@@ -12,8 +12,12 @@ const CODE_FIELDS: Record<string, string> = {
   EMAIL_TAKEN: 'email',
 };
 
-/** Shows an API error's message; when given react-hook-form's setError, also marks the fields it names. */
-export function ErrorBanner({ error, setError }: { error: unknown; setError?: SetError }) {
+/**
+ * Shows an API error's message; when given react-hook-form's setError, also marks the fields it names.
+ * `shownBelow` lists error codes the screen body already explains with its own recovery text:
+ * for those the banner shows nothing, so each thing is said once.
+ */
+export function ErrorBanner({ error, setError, shownBelow }: { error: unknown; setError?: SetError; shownBelow?: readonly string[] }) {
   useEffect(() => {
     if (!(error instanceof ApiError) || !setError) return;
     for (const [name, msgs] of Object.entries(error.fields ?? {})) {
@@ -24,6 +28,7 @@ export function ErrorBanner({ error, setError }: { error: unknown; setError?: Se
   }, [error, setError]);
 
   if (!error) return null;
+  if (error instanceof ApiError && shownBelow?.includes(error.code)) return null;
   const message = error instanceof ApiError ? error.message : 'Something went wrong. Check your connection and try again.';
   return (
     <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800">

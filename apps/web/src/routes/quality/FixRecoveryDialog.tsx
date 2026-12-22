@@ -210,8 +210,8 @@ export function FixRecoveryDialog({ subject, subjectId, projectId, existingFixId
     }}>Mark fixed</Button>}
   </>}>
     <div className="space-y-4 [overflow-wrap:anywhere]">
-      <ErrorBanner error={visibleError} />
-      {concealed ? <Callout title="You signed in as someone else">{RECOVERY.keptHere} {RECOVERY.otherLogin('repair')}</Callout> : <>
+      <ErrorBanner error={visibleError} shownBelow={concealed ? ['RECTIFICATION_OPERATOR_CHANGED'] : undefined} />
+      {concealed ? <Callout title="You signed in as someone else"><p>{RECOVERY.keptHere}</p><p className="recovery">{RECOVERY.otherLogin('repair')}</p></Callout> : <>
         {done ? <>
           <Callout tone="success">{done === 'submitted' ? 'Repair submitted for checking.' : 'Repair accepted.'}</Callout>
           {unconfirmedPhotos.length > 0 && <section aria-label="Unconfirmed local repair photos" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
