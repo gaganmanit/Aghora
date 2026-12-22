@@ -157,6 +157,9 @@ function Counter({ label, value, sub, to }: { label: string; value: ReactNode; s
   );
 }
 
+/** The API sends at most 50 blockers and 50 reports to review, oldest first: say so when a list is cut (re-review N-5). */
+const capNote = (shown: number, total: number) => `Showing first ${shown} of ${total}, oldest first`;
+
 function SiteDayBody({ data, me }: { data: SiteDayRead; me: SessionUser }) {
   const mobile = useIsMobile();
   const shownBlockers = data.blockers.length;
@@ -183,7 +186,7 @@ function SiteDayBody({ data, me }: { data: SiteDayRead; me: SessionUser }) {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Section title={`Open blockers (${data.openBlockers})`} open={!mobile} empty={shownBlockers === 0 ? 'No open blockers.' : null}
-          note={shownBlockers < data.openBlockers ? `Showing the oldest ${shownBlockers} of ${data.openBlockers}` : undefined}>
+          note={shownBlockers < data.openBlockers ? capNote(shownBlockers, data.openBlockers) : undefined}>
           {data.blockers.map((b) => (
             <li key={b.id}>
               <Link to="/dpr/$id" params={{ id: b.dprId }} className="flex flex-wrap gap-x-2 px-4 py-2.5 text-sm hover:bg-slate-50">
@@ -213,7 +216,8 @@ function SiteDayBody({ data, me }: { data: SiteDayRead; me: SessionUser }) {
       </div>
 
       {data.review && (
-        <Section id="review" title={`Awaiting review (${data.awaitingReview ?? data.review.length})`} open={!mobile} empty={data.review.length === 0 ? 'No reports waiting.' : null}>
+        <Section id="review" title={`Awaiting review (${data.awaitingReview ?? data.review.length})`} open={!mobile} empty={data.review.length === 0 ? 'No reports waiting.' : null}
+          note={data.awaitingReview !== null && data.review.length > 0 && data.review.length < data.awaitingReview ? capNote(data.review.length, data.awaitingReview) : undefined}>
           {data.review.map((r) => (
             <li key={r.id}>
               <Link to="/dpr/$id" params={{ id: r.id }} className="flex flex-wrap gap-x-3 px-4 py-2.5 text-sm hover:bg-slate-50">

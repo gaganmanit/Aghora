@@ -128,13 +128,22 @@ describe('Site day', () => {
   it('lists blockers, material checks and reports to review, each opening its daily report', async () => {
     renderApp('/');
     const blockers = await screen.findByRole('region', { name: 'Open blockers (4)' });
-    expect(within(blockers).getByText('Showing the oldest 2 of 4')).toBeTruthy();
+    // The list is capped (at 50 in the API): it says so.
+    expect(within(blockers).getByText('Showing first 2 of 4, oldest first')).toBeTruthy();
     expect(within(blockers).getByRole('link', { name: /Cement not received/ }).getAttribute('href')).toBe('/dpr/r-twr');
     expect(within(blockers).getByRole('link', { name: /Cement not received/ }).textContent).toMatch(/19 Dec.*TWR.*Material.*6 h/);
     const checks = screen.getByRole('region', { name: 'Material checks (1)' });
     expect(within(checks).getByRole('link', { name: /Steel/ }).textContent).toMatch(/MAL.*Steel.*Gupta Plaster Works.*14% over/);
     const review = screen.getByRole('region', { name: 'Awaiting review (2)' });
     expect(within(review).getByRole('link', { name: /DPR\/26-27\/00029/ }).getAttribute('href')).toBe('/dpr/r-old');
+    expect(within(review).queryByText(/Showing first/)).toBeNull();
+  });
+
+  it('says when the reports to review are capped', async () => {
+    body = { ...read, awaitingReview: 73 };
+    renderApp('/');
+    const review = await screen.findByRole('region', { name: 'Awaiting review (73)' });
+    expect(within(review).getByText(`Showing first ${read.review!.length} of 73, oldest first`)).toBeTruthy();
   });
 
   it('says plainly when there are no blockers or checks', async () => {
