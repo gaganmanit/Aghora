@@ -277,6 +277,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
   const [date, setDate] = useState(initialIntent?.date ?? todayIst());
   const [qty, setQty] = useState(initialIntent?.qty ?? '');
   const [note, setNote] = useState(initialIntent?.note ?? '');
+  const [contractorId, setContractorId] = useState(initialIntent?.contractorId ?? '');
   const [tried, setTried] = useState(false);
   const [verifiedAccess, setVerifiedAccess] = useState(!initialIntent);
   const [privateRequest, setPrivateRequest] = useState(false);
@@ -291,8 +292,16 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
     itemId: !itemId || !bal ? 'Choose the item' : undefined,
     qty: !/^\d{1,11}(\.\d{1,3})?$/.test(qty.trim()) || n <= 0 ? 'Enter the quantity used' : bal && n > Number(bal.qty) ? `Only ${qtyUnit(bal.qty, bal.uom)} at site` : undefined,
   };
+  // Only contractors with an issued, open work order on the site can be given material.
+  const siteOrders = useQuery({
+    queryKey: [...STOCK_KEY, 'open-orders', actorId, projectId],
+    queryFn: () => api<Array<{ contractorId: string; contractorName: string }>>(`/api/work-orders?projectId=${projectId}&open=true`),
+    enabled: !!projectId && !intent,
+  });
+  const contractors = [...new Map((siteOrders.data ?? []).map((wo) => [wo.contractorId, wo.contractorName])).entries()];
+  if (intent?.contractorId && !contractors.some(([id]) => id === intent.contractorId)) contractors.push([intent.contractorId, intent.contractorName ?? 'Contractor']);
   const adopt = (record: StockIssueIntent) => {
-    setIntent(record); setProjectId(record.projectId); setItemId(record.itemId); setDate(record.date); setQty(record.qty); setNote(record.note ?? '');
+    setIntent(record); setProjectId(record.projectId); setItemId(record.itemId); setDate(record.date); setQty(record.qty); setNote(record.note ?? ''); setContractorId(record.contractorId ?? '');
     onPending(record);
   };
   const checkAccess = async (target: string) => {
@@ -336,6 +345,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
       postStarted.current = true;
       const receipt = await api<StockIssueReceipt>('/api/stock/issues', { method: 'POST', body: {
         projectId: record.projectId, itemId: record.itemId, date: record.date, qty: record.qty, note: record.note,
+        ...(record.contractorId ? { contractorId: record.contractorId } : {}),
         requestId: record.requestId, expectedOperatorId: actorId,
       } });
       await confirmed(receipt, record);
@@ -384,8 +394,10 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
     event.preventDefault(); setTried(true);
     if (actionStarted.current || intent || busy || contextError || Object.values(errs).some(Boolean) || !bal) return;
     actionStarted.current = true; check.reset();
+    const given = contractors.find(([id]) => id === contractorId);
     save.mutate({ version: 1, actorId, requestId: crypto.randomUUID(), projectId, itemId, date, qty: qty.trim(), note: note.trim() || null,
-      projectCode: bal.projectCode, projectName: bal.projectName, itemName: bal.itemName, uom: bal.uom });
+      projectCode: bal.projectCode, projectName: bal.projectName, itemName: bal.itemName, uom: bal.uom,
+      ...(given ? { contractorId: given[0], contractorName: given[1] } : {}) });
   };
   const err = (key: keyof typeof errs) => tried && !intent ? errs[key] : undefined;
   const selectedSite = intent ? { id: intent.projectId, code: intent.projectCode, name: intent.projectName } : null;
@@ -411,7 +423,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
       <ErrorBanner error={check.error ?? save.error ?? contextError} />
       {!reveal && <p className="text-sm text-slate-600">{RECOVERY.checkingAccess('stock issue')}</p>}
       {reveal && <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
-        <Field label="Site" error={err('projectId')}><Select value={projectId} disabled={frozen} aria-invalid={!!err('projectId')} onChange={event => { setProjectId(event.target.value); setItemId(''); }}>
+        <Field label="Site" error={err('projectId')}><Select value={projectId} disabled={frozen} aria-invalid={!!err('projectId')} onChange={event => { setProjectId(event.target.value); setItemId(''); setContractorId(''); }}>
           <option value="">Choose the site</option>{availableSites.map(p => <option key={p.id} value={p.id}>{p.code} {p.name}</option>)}
         </Select></Field>
         <Field label="Date"><Input type="date" value={date} disabled={frozen} max={todayIst()} onChange={event => setDate(event.target.value)} /></Field>
@@ -425,6 +437,13 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
           <Input inputMode="decimal" inputSize="lg" className="text-right text-lg font-semibold tabular-nums" value={qty} disabled={frozen} aria-invalid={!!err('qty')} onChange={event => setQty(event.target.value)} />
         </Field>
         <Field label="Used for (optional)"><Input inputSize="lg" maxLength={300} value={note} disabled={frozen} placeholder="e.g. Slab, 3rd floor" onChange={event => setNote(event.target.value)} /></Field>
+        <Field label="Given to (contractor)" className="sm:col-span-2"
+          hint={siteOrders.isError ? 'Contractors could not be loaded. The issue can still be recorded as direct work.' : 'The daily report starts with this split.'}>
+          <Select value={contractorId} disabled={frozen || !projectId} onChange={event => setContractorId(event.target.value)}>
+            <option value="">Direct work (no contractor)</option>
+            {contractors.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select>
+        </Field>
       </form>}
     </div>
   </Dialog>;
@@ -488,6 +507,7 @@ function MovementsDrawer({ balance, actorId, office, onClose, onIssue }: { balan
                   {m.createdByName}
                   {office && m.valuePaise !== undefined ? ` · ${formatINR(Math.abs(m.valuePaise))}` : ''}
                 </p>
+                {m.contractorName && <p className="mt-1 text-sm text-slate-600">Given to {m.contractorName}</p>}
                 {m.note && <p className="mt-1 text-sm text-slate-600">{m.note}</p>}
               </div>
             </li>

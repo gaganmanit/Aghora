@@ -188,4 +188,6 @@ export const ERROR_MESSAGES = {
   DEBIT_NOTE_EMPTY_LINE: (line: string) => `${line}: give the quantity returned or the amount claimed.`,
   DEBIT_NOTE_TDS: 'TDS on the original bill is unchanged. CA to confirm.',
   BILL_HAS_DEBIT_NOTES: 'This bill has debit notes. Cancel or discard them first, then cancel the bill.',
+  // Pass 7, Group 4: stock and assets, contracts, direct labour, site reporting.
+  CONTRACTOR_NOT_ON_SITE: (name: string) => `${name} has no open work order on this site. Choose a contractor working here, or leave it as direct work.`,
 } as const;

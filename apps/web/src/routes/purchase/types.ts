@@ -378,6 +378,9 @@ export interface StockMovement {
   sourceId: string | null;
   sourceNo: string | null;
   note: string | null;
+  /** An issue to work: the contractor given the material. */
+  contractorId?: string | null;
+  contractorName?: string | null;
   createdByName: string;
   createdAt: string;
 }

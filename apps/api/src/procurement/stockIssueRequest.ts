@@ -18,6 +18,8 @@ export function stockIssueRequestFields(input: StockIssue, actorId: string) {
   const requestFingerprint = createHash('sha256').update(JSON.stringify({
     actorId: actorId.toLowerCase(), projectId: input.projectId.toLowerCase(), itemId: input.itemId.toLowerCase(),
     date: input.date, qty: milliToQty(qtyToMilli(input.qty)), note: input.note?.trim() ?? null,
+    // Named only when given, so an issue to direct work keeps the fingerprint it always had.
+    ...(input.contractorId ? { contractorId: input.contractorId.toLowerCase() } : {}),
   })).digest('hex');
   return { requestId: input.requestId.toLowerCase(), requestFingerprint };
 }

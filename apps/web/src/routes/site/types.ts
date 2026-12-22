@@ -159,6 +159,15 @@ export interface DprContext {
   direct: Array<{ trade: string; headcount: number }>;
   received: Receipt[];
   issued: Issue[];
+  /** The day's issues by who was given the material (null: direct work). */
+  issuedByContractor?: Array<{ itemId: string; contractorId: string | null; qty: string }>;
+  /** The latest submitted report before this day, for "Start from the last report". */
+  previous?: {
+    date: string;
+    crews: Array<{ contractorId: string; trade: string; headcount: number }>;
+    machinery: string | null;
+    workLines: Array<{ woItemId: string | null; description: string }>;
+  } | null;
   openHindrances: OpenHindrance[];
   woItems: Array<{
     id: string;

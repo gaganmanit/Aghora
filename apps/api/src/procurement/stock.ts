@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  ERROR_MESSAGES,
   MATERIALS_ACCOUNT,
   milliToQty,
   qtyToMilli,
@@ -17,8 +18,9 @@ import { postEntry, type Actor } from '../accounting/posting.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
+import { workOrders } from '../db/schema/contracts.js';
 import { users } from '../db/schema/identity.js';
-import { projects } from '../db/schema/masters.js';
+import { parties, projects } from '../db/schema/masters.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from './common.js';
@@ -63,6 +65,21 @@ export function unitCost(valuePaise: number, qtyMilli: bigint): number {
 }
 
 /**
+ * The contractor named on an issue must be an active contractor with an issued, open work order
+ * on the site (CONTRACTOR_NOT_ON_SITE).
+ */
+async function assertContractorOnSite(tx: Tx, projectId: string, contractorId: string) {
+  const [c] = await tx.select({ name: parties.name, type: parties.type, active: parties.active }).from(parties).where(eq(parties.id, contractorId));
+  if (!c || c.type !== 'contractor') throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown contractor');
+  const [wo] = await tx
+    .select({ id: workOrders.id })
+    .from(workOrders)
+    .where(and(eq(workOrders.projectId, projectId), eq(workOrders.contractorId, contractorId), eq(workOrders.status, 'posted'), eq(workOrders.workStatus, 'open')))
+    .limit(1);
+  if (!c.active || !wo) throw new DomainError('CONTRACTOR_NOT_ON_SITE', 422, ERROR_MESSAGES.CONTRACTOR_NOT_ON_SITE(c.name));
+}
+
+/**
  * Material issued to work at a site: valued at the weighted average cost of the item at that
  * project (the whole remaining value when the last of it is issued, so no paise are left
  * behind), written to the stock ledger as ISSUE, and posted as an ST journal entry: Dr 5100
@@ -77,6 +94,7 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
   const [project] = await tx.select({ code: projects.code, status: projects.status }).from(projects).where(eq(projects.id, input.projectId));
   if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
   const item = (await loadItems(tx, [input.itemId], { allowInactive: [input.itemId] })).get(input.itemId)!;
+  if (input.contractorId) await assertContractorOnSite(tx, input.projectId, input.contractorId);
   await lockStock(tx, input.projectId, input.itemId);
   const bal = await stockBalance(tx, input.projectId, input.itemId);
   const want = qtyToMilli(input.qty);
@@ -124,6 +142,7 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
       sourceNo: entry?.entryNo ?? null,
       note: input.note ?? null,
       journalEntryId: entry?.entryId ?? null,
+      contractorId: input.contractorId ?? null,
       createdBy: user.id,
       ...stockIssueRequestFields(input, user.id),
     })
@@ -200,6 +219,8 @@ export async function stockMovementRows(db: DbOrTx, f: { projectId?: string; ite
       sourceId: stockMovements.sourceId,
       sourceNo: stockMovements.sourceNo,
       note: stockMovements.note,
+      contractorId: stockMovements.contractorId,
+      contractorName: sql<string | null>`(select p.name from parties p where p.id = ${stockMovements.contractorId})`,
       createdByName: users.name,
       createdAt: stockMovements.createdAt,
     })

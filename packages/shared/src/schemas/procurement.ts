@@ -328,6 +328,8 @@ export const stockIssueSchema = z
     date: dateSchema,
     qty: positiveQtySchema,
     note: text(300).nullish(),
+    /** The labour contractor given the material (one with an open work order on the site); absent or null is direct work. */
+    contractorId: uuid.transform((id) => id.toLowerCase()).nullish(),
     requestId: uuid.transform((id) => id.toLowerCase()).optional(),
     expectedOperatorId: uuid.transform((id) => id.toLowerCase()).optional(),
   })

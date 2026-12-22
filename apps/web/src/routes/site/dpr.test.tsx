@@ -217,6 +217,61 @@ describe('Daily report', () => {
     expect(posts).toHaveLength(0);
   });
 
+  it('new report starts with issued material', async () => {
+    asUser('supervisor');
+    server.use(
+      http.get(`/api/projects/${PROJECT.id}/dpr-context/:date`, () =>
+        HttpResponse.json({
+          ...context,
+          issued: [{ itemId: cement.id, itemName: cement.name, uom: 'bag', qty: '50.000' }],
+          issuedByContractor: [
+            { itemId: cement.id, contractorId: ramesh.id, qty: '40.000' },
+            { itemId: cement.id, contractorId: null, qty: '10.000' },
+          ],
+        }),
+      ),
+      http.get('/api/contractors', () => HttpResponse.json([ramesh])),
+      http.get('/api/norms', () => HttpResponse.json([norm])),
+    );
+    renderApp(`/dpr/new?projectId=${PROJECT.id}`);
+
+    await screen.findByText('Mason');
+    const items = screen.getAllByLabelText('Material') as HTMLSelectElement[];
+    expect(items.map((s) => s.value)).toEqual([cement.id, cement.id]);
+    expect((screen.getAllByLabelText('Qty (bag)') as HTMLInputElement[]).map((i) => i.value)).toEqual(['40', '10']);
+    await waitFor(() => expect((screen.getAllByLabelText('Used by') as HTMLSelectElement[]).map((s) => s.value)).toEqual([ramesh.id, '']));
+  });
+
+  it('draft with rows is not overwritten', async () => {
+    const me = asUser('supervisor');
+    const draft = detail({
+      status: 'draft',
+      docNo: null,
+      createdBy: me.id,
+      materials: [{ lineNo: 1, itemId: cement.id, itemName: cement.name, uom: 'bag', qty: '5.000', contractorId: ramesh.id, contractorName: ramesh.name, note: null }],
+    });
+    server.use(
+      http.get('/api/dpr/dpr-1', () => HttpResponse.json(draft)),
+      http.get(`/api/projects/${PROJECT.id}/dpr-context/:date`, () =>
+        HttpResponse.json({
+          ...context,
+          existing: { id: 'dpr-1', status: 'draft' },
+          issuedByContractor: [
+            { itemId: cement.id, contractorId: ramesh.id, qty: '20.000' },
+            { itemId: cement.id, contractorId: null, qty: '6.000' },
+          ],
+        }),
+      ),
+      http.get('/api/contractors', () => HttpResponse.json([ramesh])),
+      http.get('/api/norms', () => HttpResponse.json([norm])),
+    );
+    renderApp('/dpr/dpr-1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit draft' }));
+    await screen.findByLabelText('Material');
+    expect(screen.getAllByLabelText('Material')).toHaveLength(1);
+    expect((screen.getByLabelText('Qty (bag)') as HTMLInputElement).value).toBe('5.000');
+  });
+
   it('shows the contractor alignment: over the norm in red, material with no norm as such', async () => {
     asUser('manager');
     server.use(http.get('/api/dpr/dpr-1', () => HttpResponse.json(detail())));

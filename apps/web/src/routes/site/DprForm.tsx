@@ -1,7 +1,7 @@
-import { HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type HindranceCategory, type Weather, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
+import { HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type HindranceCategory, type Weather, RECOVERY, CONFLICT_MESSAGES, trimQty } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Boxes, ClipboardList, HardHat, Minus, Plus, Send, Trash2, TriangleAlert, Truck } from 'lucide-react';
+import { Boxes, ClipboardList, Copy, HardHat, Minus, Plus, Send, Trash2, TriangleAlert, Truck } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, apiBlob, ApiError } from '../../api';
 import { useMe } from '../../auth';
@@ -9,7 +9,7 @@ import { identicalPhoto, initialResolutions, reportBody, resolutionState, sameRe
 import { AttachmentList, uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { PhotoPicker, usePreviews } from '../../components/PhotoPicker';
-import { Button, Callout, Card, cn, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
+import { Button, Callout, Card, cn, Field, formatDateShort, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
 import type { Project } from '../masters/types';
 import { todayIst } from '../../workflow';
@@ -142,14 +142,17 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
         }))
       : [],
   );
+  // A new report starts with the day's issues split as they were given out; a saved draft keeps its own rows.
   const [mats, setMats] = useState<Mat[]>(() =>
-    (dpr?.materials ?? []).map((m) => ({
-      key: k(),
-      itemId: m.itemId,
-      qty: m.qty,
-      contractorId: m.contractorId ?? '',
-      note: m.note ?? null,
-    })),
+    dpr
+      ? dpr.materials.map((m) => ({
+          key: k(),
+          itemId: m.itemId,
+          qty: m.qty,
+          contractorId: m.contractorId ?? '',
+          note: m.note ?? null,
+        }))
+      : (ctx.issuedByContractor ?? []).map((i) => ({ key: k(), itemId: i.itemId, qty: trimQty(i.qty), contractorId: i.contractorId ?? '', note: null })),
   );
   const [blocks, setBlocks] = useState<Block[]>(() =>
     (dpr?.hindrances ?? []).map((h) => ({
@@ -414,6 +417,22 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
     notice.current?.focus({ preventScroll: true }); notice.current?.scrollIntoView?.({ block: 'start' });
   }, [reason, blocked, check.status]);
 
+  // "Start from the last report": only on a new report that has nothing typed yet (issued material
+  // is filled in for the supervisor and does not count). Photos, weather, blockers and quantities stay out.
+  const previous = !dpr ? ctx.previous ?? null : null;
+  const untouched = crews.length === 0 && work.length === 0 && blocks.length === 0 && !machinery.trim() && !notes.trim() && photos.length === 0;
+  const copyPrevious = () => {
+    if (!previous) return;
+    setCrews(previous.crews.map((c) => ({ key: k(), contractorId: c.contractorId, trade: c.trade, headcount: c.headcount, note: null })));
+    setMachinery(previous.machinery ?? '');
+    setWork(
+      previous.workLines.map((l) => {
+        const i = l.woItemId ? woItem.get(l.woItemId) : undefined;
+        return { key: k(), activity: l.description, location: '', woItemId: i?.id ?? '', contractorId: i?.contractorId ?? '', qty: '', uom: i?.uom ?? '', pct: '', normId: i?.normId ?? '' };
+      }),
+    );
+  };
+
   const setW = (key: number, p: Partial<Work>) => setWork((ws) => ws.map((w) => (w.key === key ? { ...w, ...p } : w)));
   const pickWoItem = (key: number, id: string) => {
     const i = woItem.get(id);
@@ -472,6 +491,14 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
         {photos.length > 0 && <div className="flex flex-wrap gap-3 text-sm">{previews.map((url, index) => <a key={url} href={url} download={photos[index]?.name} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">Save photo {index + 1}</a>)}</div>}
       </section>}
       <fieldset disabled={save.isPending || check.isPending} className="space-y-5">
+      {previous && untouched && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-blue-50/70 p-3 ring-1 ring-blue-200">
+          <p className="text-sm text-blue-950">Same crews and work as the last report? Copy them, then change what is different today.</p>
+          <Button variant="secondary" icon={Copy} className="min-h-11 w-full sm:w-auto" onClick={copyPrevious}>
+            Start from {formatDateShort(previous.date)} report
+          </Button>
+        </div>
+      )}
       <Card title="Weather">
         <div role="radiogroup" aria-label="Weather" className="grid grid-cols-4 gap-2 sm:grid-cols-7">
           {WEATHER.map((w) => {

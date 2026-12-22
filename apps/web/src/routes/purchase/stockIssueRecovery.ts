@@ -7,10 +7,13 @@ const intentSchema = z.object({
   projectId: z.string().uuid(), itemId: z.string().uuid(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   qty: z.string().regex(/^\d{1,11}(\.\d{1,3})?$/).refine(qty => qtyToMilli(qty) > 0n), note: z.string().max(300).nullable(),
   projectCode: z.string().max(100), projectName: z.string().max(300), itemName: z.string().max(300), uom: z.string().max(20),
+  /** The labour contractor given the material (Pass 7); absent on requests kept before it. */
+  contractorId: z.string().uuid().nullable().optional(), contractorName: z.string().max(300).nullable().optional(),
 }).strict();
 export type StockIssueIntent = z.infer<typeof intentSchema>;
 export interface StockIssueReceipt {
   id: string; createdBy: string; requestId: string; projectId: string; itemId: string; date: string; qty: string; note: string | null;
+  contractorId?: string | null;
 }
 export const stockIssueStorageKey = (actorId: string) => 'aghora.stock-issue.v1.' + actorId;
 
@@ -55,6 +58,7 @@ export function assertStockIssueReceipt(row: StockIssueReceipt, intent: StockIss
     matches = !!row && z.string().uuid().safeParse(row.id).success &&
       row.createdBy === intent.actorId && row.requestId === intent.requestId && row.projectId === intent.projectId &&
       row.itemId === intent.itemId && row.date === intent.date && row.note === intent.note &&
+      (row.contractorId ?? null) === (intent.contractorId ?? null) &&
       /^-\d{1,11}(\.\d{1,3})?$/.test(row.qty) && qtyToMilli(row.qty) === -qtyToMilli(intent.qty);
   } catch { /* A malformed receipt leaves the request unconfirmed. */ }
   if (!matches) throw new ApiError(502, 'STOCK_ISSUE_RESPONSE_MISMATCH', RECOVERY.unexpectedReply('stock issue'));

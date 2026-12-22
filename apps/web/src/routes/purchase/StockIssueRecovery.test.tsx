@@ -29,6 +29,7 @@ beforeEach(() => {
     http.get('/api/me', () => HttpResponse.json(actor)), http.get('/api/projects', () => HttpResponse.json(projects)),
     http.get('/api/dashboard/design', () => HttpResponse.json({ userDesign: null, companyDefault: 'classic', effective: 'classic' })),
     http.get('/api/approvals/inbox', () => HttpResponse.json([])), http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+    http.get('/api/work-orders', () => HttpResponse.json([])),
     http.get('/api/stock/balances', () => failBalances ? HttpResponse.json({ code: 'OFFLINE', message: 'Stock check interrupted' }, { status: 503 }) : HttpResponse.json(balances)),
     http.post('/api/stock/issues', async ({ request }) => {
       const body = await request.json() as Issue; requests.push(body);

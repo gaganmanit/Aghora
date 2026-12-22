@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, between, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, between, desc, eq, inArray, lt, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
@@ -136,6 +136,52 @@ export async function issuesOn(db: DbOrTx, projectId: string, date: string) {
     .groupBy(stockMovements.itemId, items.name, items.uom)
     .orderBy(asc(items.name));
   return rows.map((r) => ({ ...r, qty: qtyOut(r.qty)! }));
+}
+
+/**
+ * The same day's issues split by who was given the material: one entry per item and contractor
+ * named at issue (null: direct work), by item name, the named contractors first.
+ */
+export async function issuesByContractorOn(db: DbOrTx, projectId: string, date: string) {
+  const rows = await db
+    .select({
+      itemId: stockMovements.itemId,
+      contractorId: stockMovements.contractorId,
+      qty: sql<string>`(-sum(${stockMovements.qty}))::numeric(14,3)::text`,
+    })
+    .from(stockMovements)
+    .innerJoin(items, eq(items.id, stockMovements.itemId))
+    .leftJoin(parties, eq(parties.id, stockMovements.contractorId))
+    .where(and(eq(stockMovements.projectId, projectId), eq(stockMovements.date, date), eq(stockMovements.type, 'ISSUE')))
+    .groupBy(stockMovements.itemId, items.name, stockMovements.contractorId, parties.name)
+    .orderBy(asc(items.name), sql`${stockMovements.contractorId} is null`, asc(parties.name));
+  return rows.map((r) => ({ itemId: r.itemId, contractorId: r.contractorId, qty: qtyOut(r.qty)! }));
+}
+
+/**
+ * What "Start from the last report" copies: the latest submitted (or reviewed) report of the
+ * site before `date`: its contractor crews with headcounts, the machinery, and the work lines
+ * without quantities. Never photos, weather, blockers or material.
+ */
+export async function previousReport(db: DbOrTx, projectId: string, date: string) {
+  const [last] = await db
+    .select({ id: dailyReports.id, date: dailyReports.reportDate, machinery: dailyReports.machinery })
+    .from(dailyReports)
+    .where(and(eq(dailyReports.projectId, projectId), lt(dailyReports.reportDate, date), inArray(dailyReports.status, ['submitted', 'posted'])))
+    .orderBy(desc(dailyReports.reportDate))
+    .limit(1);
+  if (!last) return null;
+  const crews = await db
+    .select({ contractorId: dprManpower.contractorId, trade: dprManpower.trade, headcount: dprManpower.headcount })
+    .from(dprManpower)
+    .where(and(eq(dprManpower.dprId, last.id), eq(dprManpower.source, 'contractor')))
+    .orderBy(asc(dprManpower.lineNo));
+  const workLines = await db
+    .select({ woItemId: dprWork.woItemId, description: dprWork.activity })
+    .from(dprWork)
+    .where(eq(dprWork.dprId, last.id))
+    .orderBy(asc(dprWork.lineNo));
+  return { date: last.date, crews: crews.map((c) => ({ ...c, contractorId: c.contractorId! })), machinery: last.machinery, workLines };
 }
 
 // --- preparing a report -------------------------------------------------------------------------------
@@ -678,8 +724,10 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
       direct: await directManpower(app.db, id, date),
       received: await receiptsOn(app.db, id, date),
       issued: await issuesOn(app.db, id, date),
+      issuedByContractor: await issuesByContractorOn(app.db, id, date),
       openHindrances: await openHindrances(app.db, id),
       woItems,
+      previous: await previousReport(app.db, id, date),
     };
   });
 

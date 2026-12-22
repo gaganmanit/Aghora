@@ -391,12 +391,15 @@ export const stockMovements = pgTable(
     requestId: uuid('request_id'),
     requestFingerprint: text('request_fingerprint'),
     journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
+    /** An issue to work: the labour contractor who took it; null is direct work (Pass 7, 4.1). */
+    contractorId: uuid('contractor_id').references(() => parties.id),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check('stock_movements_contractor_check', sql`${t.contractorId} is null or ${t.type} = 'ISSUE'`),
     check('stock_movements_type_check', sql`${t.type} in ('GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT')`),
     check('stock_movements_qty_check', sql`${t.qty} <> 0`),
     check('stock_movements_unit_cost_check', sql`${t.unitCostPaise} >= 0`),
