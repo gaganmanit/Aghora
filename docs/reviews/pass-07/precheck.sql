@@ -1,4 +1,5 @@
--- Pass 7 production pre-check (review of 20 Dec 2026: M-12, migrations 0040-0056, I-5).
+-- Pass 7 production pre-check (review of 20 Dec 2026: M-12, migrations 0040-0057, I-5;
+-- re-review of 22 Dec 2026: N-2, N-4).
 -- READ ONLY. Run before deploying, against the database as it is (before the migrations), e.g.
 --   docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f - < precheck.sql
 -- The transaction is read-only and ends in ROLLBACK: it cannot change data. Every query uses
@@ -43,8 +44,9 @@ select value from settings where key = 'tds.sections';
 
 -- 5. I-5, wage sheets. Before Pass 7 a posted wage sheet was paid by ordinary payment vouchers
 --    with no link to the sheet. Migration 0055 marks every sheet not cancelled as paid the old
---    way: "Pay" on it then pays only what is still owed to each labourer (account 2120) and
---    needs the owner to confirm after seeing the earlier payments.
+--    way: "Pay" on it then pays only what is still owed to each labourer (account 2120), and
+--    only after the owner has used "Confirm earlier payments checked" on the sheet (N-2,
+--    migration 0057). Then the accountant pays and the owner approves the voucher as checker.
 \echo '== 5a. Wage sheets by status (0055 marks every one not cancelled)'
 select status, count(*) as sheets, coalesce(sum(total_paise), 0) as total_paise
 from wage_sheets group by status order by status;
@@ -145,5 +147,24 @@ union all select 'parties', count(*) from parties
 union all select 'stock_movements', count(*) from stock_movements
 union all select 'units', count(*) from units
 union all select 'wage_sheets', count(*) from wage_sheets;
+
+-- 8. N-2: whether the owner may approve a voucher the owner made. Either way a legacy wage sheet
+--    can be paid (owner confirms, accountant pays, owner approves); with true the owner may also
+--    do it alone. Note the value for the deploy record.
+\echo '== 8. Owner self-approval setting'
+select value from settings where key='approval.owner_self_approve';
+
+-- 9. N-4: migration 0057 gives an id to a waiting PO change saved without one. The column
+--    starts with migration 0048, so before the deploy it is missing and there is nothing to do.
+\echo '== 9. Waiting PO changes without an id (0057 fills them; expect the column to be missing)'
+select exists (
+  select 1 from information_schema.columns
+  where table_schema = 'public' and table_name = 'purchase_orders' and column_name = 'pending_amendment'
+) as has_pending_change \gset
+\if :has_pending_change
+select count(*) as pending_without_id from purchase_orders where pending_amendment is not null and not (pending_amendment ? 'id');
+\else
+\echo 'No pending_amendment column yet: nothing to fill.'
+\endif
 
 rollback;
