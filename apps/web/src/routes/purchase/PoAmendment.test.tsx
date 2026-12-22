@@ -106,6 +106,29 @@ describe('Change an issued purchase order', () => {
     expectEachMessageOnce(document.body);
   });
 
+  it('does not send a quantity below what was received', async () => {
+    as(MANAGER);
+    let sent = 0;
+    server.use(
+      http.get('/api/purchase-orders/po-1', () => HttpResponse.json(po())),
+      http.post('/api/purchase-orders/po-1/amend', () => {
+        sent += 1;
+        return HttpResponse.json(po());
+      }),
+    );
+    renderApp('/purchase-orders/po-1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Change order' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Change this order' });
+    const qty = within(dialog).getByLabelText('Cement OPC 53 quantity');
+    await userEvent.clear(qty);
+    await userEvent.type(qty, '50');
+    await userEvent.type(within(dialog).getByLabelText('Why is the order changing?'), 'Less needed now');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send for approval' }));
+    expect(within(dialog).getByText('Not below 60 bag')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).toBe(0);
+  });
+
   it('lets the owner approve a waiting change, and lists the amendment with its date and reason', async () => {
     as(OWNER);
     let current = po({ pendingAmendment: { reason: 'Slab needs more cement', lines: [{ lineId: 'l1', qty: '150', ratePaise: 38_000 }], id: 'amend-1', proposedBy: MANAGER.id, proposedAt: NOW, oldTotalPaise: 4_484_000, newTotalPaise: 6_726_000 } });

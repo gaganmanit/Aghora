@@ -48,7 +48,12 @@ export function PoAmendDialog({ po, onClose }: { po: PoDetail; onClose: () => vo
     }),
     ...added.flatMap((a) => (a.itemId && QTY.test(a.qty.trim()) && Number(a.qty) > 0 && a.ratePaise ? [{ itemId: a.itemId, qty: a.qty.trim(), ratePaise: a.ratePaise }] : [])),
   ];
-  const badQty = drafts.some((d) => !QTY.test(d.qty.trim())) || added.some((a) => !a.itemId || !QTY.test(a.qty.trim()) || Number(a.qty) <= 0 || !a.ratePaise);
+  // A quantity cannot go below what came in or was billed (the server refuses it too).
+  const floorOf = (lineId: string) => {
+    const l = po.lines.find((x) => x.id === lineId)!;
+    return Math.max(Number(l.receivedQty ?? 0), Number(l.billedQty ?? 0));
+  };
+  const badQty = drafts.some((d) => !QTY.test(d.qty.trim()) || Number(d.qty) < floorOf(d.lineId)) || added.some((a) => !a.itemId || !QTY.test(a.qty.trim()) || Number(a.qty) <= 0 || !a.ratePaise);
   const reasonError = reason.trim().length < 5 ? 'Say why the order is changing (at least 5 letters)' : undefined;
 
   const send = useMutation({
