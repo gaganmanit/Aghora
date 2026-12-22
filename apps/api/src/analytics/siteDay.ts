@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, between, desc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, between, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { dateSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { attendance } from '../db/schema/labour.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { dailyReports, dprManpower } from '../db/schema/site.js';
+import { dailyReports, dprHindrances, dprManpower } from '../db/schema/site.js';
 import { dprSummary } from '../site/summary.js';
 
 const REPORTED = ['submitted', 'posted'] as const;
@@ -15,6 +15,33 @@ function minusDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - days);
   return d.toISOString().slice(0, 10);
+}
+
+async function blockersOpenOn(db: DbOrTx, ids: string[], date: string) {
+  if (!ids.length) return [];
+  return db
+    .select({
+      id: dprHindrances.id,
+      dprId: dprHindrances.dprId,
+      projectId: dailyReports.projectId,
+      projectCode: projects.code,
+      reportDate: dailyReports.reportDate,
+      category: dprHindrances.category,
+      description: dprHindrances.description,
+      hoursLost: dprHindrances.hoursLost,
+    })
+    .from(dprHindrances)
+    .innerJoin(dailyReports, eq(dailyReports.id, dprHindrances.dprId))
+    .innerJoin(projects, eq(projects.id, dailyReports.projectId))
+    .where(
+      and(
+        inArray(dailyReports.projectId, ids),
+        inArray(dailyReports.status, REPORTED),
+        lte(dailyReports.reportDate, date),
+        or(isNull(dprHindrances.resolvedAt), sql`(${dprHindrances.resolvedAt} at time zone 'Asia/Kolkata')::date > ${date}::date`),
+      ),
+    )
+    .orderBy(asc(dailyReports.reportDate), asc(dprHindrances.lineNo));
 }
 
 /**
@@ -27,8 +54,9 @@ export async function siteDay(db: DbOrTx, date: string, projectIds?: string[], t
   const s = await dprSummary(db, projectIds, date);
   const ids = s.projects.map((p) => p.projectId);
   const isToday = date === today;
-  // A past date shows what was reported up to that day.
-  const blockers = isToday ? s.blockers : s.blockers.filter((b) => b.reportDate <= date);
+  // A past date shows the blockers open at the end of that day: reported by then and not yet
+  // resolved (resolved on a later IST day, or still open now).
+  const blockers = isToday ? s.blockers : await blockersOpenOn(db, ids, date);
   const materialChecks = isToday ? s.variances : s.variances.filter((v) => v.reportDate <= date);
 
   const direct = ids.length
@@ -126,7 +154,7 @@ export async function siteDay(db: DbOrTx, date: string, projectIds?: string[], t
     hoursLostOpen: isToday ? s.hoursLostOpen : blockers.reduce((n, b) => n + Number(b.hoursLost ?? 0), 0),
     awaitingReview: projectIds ? null : s.awaitingReview,
     sites,
-    blockers,
+    blockers: blockers.slice(0, 50),
     materialChecks,
     review: projectIds ? null : review,
   };

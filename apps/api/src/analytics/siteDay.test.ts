@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { todayIst } from '../approvals/workflow.js';
 import { attendance } from '../db/schema/labour.js';
 import { parties } from '../db/schema/masters.js';
@@ -139,5 +140,29 @@ describe('GET /api/dashboard/site-day', () => {
   it('a supervisor with no assigned project sees no site', async () => {
     const body = ok(await call(w.app, unassigned, 'GET', '/api/dashboard/site-day'));
     expect(body).toMatchObject({ activeProjects: 0, reported: 0, peopleRecorded: 0, sites: [], blockers: [], review: null });
+  });
+
+  it('a past date counts the blockers open on that day, including ones resolved since', async () => {
+    const older = (await w.db.select({ id: dailyReports.id }).from(dailyReports).where(eq(dailyReports.docNo, 'DPR/26-27/00005')))[0]!.id;
+    // Reported 3 days ago, resolved 2 days ago: closed before yesterday.
+    await w.db.insert(dprHindrances).values({
+      dprId: older, lineNo: 1, category: 'weather', description: 'Rain stopped work', hoursLost: '4',
+      status: 'resolved', resolvedAt: new Date(`${day(2)}T12:00:00+05:30`), resolvedBy: w.owner.id,
+    });
+    // Reported yesterday, resolved today: it was open yesterday.
+    await w.db.insert(dprHindrances).values({
+      dprId: yesterdayReport, lineNo: 1, category: 'drawing', description: 'Drawing awaited', hoursLost: '2',
+      status: 'resolved', resolvedAt: new Date(), resolvedBy: w.owner.id,
+    });
+    const past = ok(await call(w.app, w.owner, 'GET', `/api/dashboard/site-day?date=${day(1)}`));
+    expect(past.blockers.map((b: any) => b.description)).toEqual(['Drawing awaited']);
+    expect(past).toMatchObject({ openBlockers: 1, hoursLostOpen: 2 });
+    expect(site(past, 'P-1').openBlockers).toBe(1);
+    // Three days ago the rain blocker was open; resolved on a day means closed by the end of that day.
+    const before = ok(await call(w.app, w.owner, 'GET', `/api/dashboard/site-day?date=${day(3)}`));
+    expect(before.blockers.map((b: any) => b.description)).toEqual(['Rain stopped work']);
+    // Today shows only what is open now.
+    const now = ok(await call(w.app, w.owner, 'GET', '/api/dashboard/site-day'));
+    expect(now.blockers.map((b: any) => b.description)).toEqual(['Cement not received']);
   });
 });
