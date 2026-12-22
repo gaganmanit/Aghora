@@ -240,7 +240,7 @@ export interface QuoteDetail extends DocCreator {
   tiers: QuoteTierLine[];
   extras: QuoteExtra[];
   stages: PaymentStage[];
-  versions: { id: string; version: number; status: DocStatus; outcome: QuoteOutcome | null; quoteDate: string; createdAt: string }[];
+  versions: { id: string; version: number; status: DocStatus; outcome: QuoteOutcome | null; quoteDate: string; createdAt: string; sentAt?: string | null; validUntil?: string }[];
   superseded: boolean;
   newerVersionId: string | null;
   booking: { id: string; bookingNo: string; stage: BookingStage } | null;

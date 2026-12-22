@@ -62,8 +62,8 @@ const sectionOrder = (s: string) => {
  * TDS deducted against TDS deposited, by month and section, for one financial year.
  * Deducted: credits to 2140 TDS Payable from posted purchase bills and RA bills (their
  * section) and commissions (194H), less the reversal of a cancelled one, in the month of the
- * original posting. Deposited: every other debit to 2140 (the challan payments), applied to
- * the oldest unpaid month first, across years, so March's TDS paid in April counts.
+ * original posting. Deposited: every other debit to 2140 (the challan payments), less the
+ * reversals of cancelled ones, applied to the oldest unpaid month first, across years, so March's TDS paid in April counts.
  * A month is overdue when something is short and `today` is after its due date.
  */
 export async function tdsRegister(db: DbOrTx, fy: string, today = todayIst()): Promise<TdsRegister> {
@@ -76,6 +76,7 @@ export async function tdsRegister(db: DbOrTx, fy: string, today = todayIst()): P
       partyId: journalLines.partyId,
       debit: journalLines.debitPaise,
       credit: journalLines.creditPaise,
+      reversal: sql<boolean>`${journalEntries.reversalOf} is not null`,
       billSection: purchaseBills.tdsSection,
       raSection: raBills.tdsSection,
     })
@@ -92,8 +93,10 @@ export async function tdsRegister(db: DbOrTx, fy: string, today = todayIst()): P
   let deposits = 0;
   for (const l of lines) {
     const document = DEDUCTING_SOURCES.includes(l.sourceType);
-    if (!document && l.debit > 0) {
-      deposits += l.debit;
+    // A challan payment (a debit), or the reversal of one (a credit undoing it): deposits, debit
+    // minus credit. A hand-posted credit is a deduction under "Other", and its reversal undoes it.
+    if (!document && (l.reversal ? l.credit > 0 : l.debit > 0)) {
+      deposits += l.debit - l.credit;
       continue;
     }
     const section = l.sourceType === 'commission' ? COMMISSION_SECTION : (l.billSection ?? l.raSection ?? OTHER_SECTION);

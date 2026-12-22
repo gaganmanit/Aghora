@@ -410,7 +410,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                         Version {v.version}
                         <span className="ml-2 text-label font-normal text-slate-500">{formatDate(v.quoteDate)}</span>
                       </span>
-                      <QuoteStatusBadge quote={{ status: v.status, outcome: v.outcome, sentAt: null, validUntil: '9999-12-31' }} size="sm" />
+                      <QuoteStatusBadge quote={{ status: v.status, outcome: v.outcome, sentAt: v.sentAt ?? null, validUntil: v.validUntil ?? '9999-12-31' }} size="sm" />
                     </Link>
                   </li>
                 ))}

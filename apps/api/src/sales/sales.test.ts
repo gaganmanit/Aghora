@@ -237,6 +237,9 @@ describe('three-tier quotations', () => {
     const old = await ok(await go(w.accountant, 'GET', `/api/quotations/${v1.id}`));
     expect(old).toMatchObject({ outcome: 'superseded', superseded: true, newerVersionId: v2.id });
     expect(old.versions.map((v: { version: number }) => v.version)).toEqual([1, 2]);
+    // Each version carries when it was sent and how long it is valid, for its status badge.
+    expect(old.versions[0]).toMatchObject({ sentAt: expect.any(String), validUntil: old.validUntil });
+    expect(old.versions[1]).toMatchObject({ sentAt: null, validUntil: approved.validUntil });
     await fails(await go(w.accountant, 'POST', `/api/quotations/${v1.id}/accept`, { tier: 'smart' }), 409, 'SUPERSEDED');
     v1 = v2;
   });

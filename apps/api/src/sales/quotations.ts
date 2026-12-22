@@ -164,7 +164,7 @@ export async function getQuotation(db: DbOrTx, id: string) {
   const stages = await db.select().from(quotationStages).where(eq(quotationStages.quotationId, id)).orderBy(asc(quotationStages.lineNo));
   const versions = q.docNo
     ? await db
-        .select({ id: quotations.id, version: quotations.version, status: quotations.status, outcome: quotations.outcome, quoteDate: quotations.quoteDate, createdAt: quotations.createdAt })
+        .select({ id: quotations.id, version: quotations.version, status: quotations.status, outcome: quotations.outcome, quoteDate: quotations.quoteDate, createdAt: quotations.createdAt, sentAt: quotations.sentAt, validUntil: quotations.validUntil })
         .from(quotations)
         .where(eq(quotations.docNo, q.docNo))
         .orderBy(asc(quotations.version))

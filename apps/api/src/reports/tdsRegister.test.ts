@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { postEntry } from '../accounting/posting.js';
+import { postEntry, reverseEntry } from '../accounting/posting.js';
 import { parties } from '../db/schema/masters.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld } from '../test/fixtures.js';
 import { tdsRegister } from './tdsRegister.js';
@@ -24,7 +24,7 @@ const work = (ratePaise: number) => [{ description: 'Brickwork', accountId: w.A[
 
 /** TDS paid to the government: Dr 2140, Cr cash. */
 async function deposit(date: string, paise: number) {
-  await w.db.transaction((tx) =>
+  return w.db.transaction((tx) =>
     postEntry(
       tx,
       {
@@ -83,6 +83,16 @@ describe('TDS register', () => {
 
     const late = november(await tdsRegister(w.db, '26-27', '2026-12-08'));
     expect(late.find((m) => m.shortPaise > 0)!.status).toBe('overdue');
+  });
+
+  it('a cancelled challan payment reduces deposits and is not a deduction', async () => {
+    // A second challan of ₹1,000 is paid on 6 December and cancelled the same day.
+    const before = await tdsRegister(w.db, '26-27', '2026-12-08');
+    const paid = await deposit('2026-12-06', 100_000);
+    await w.db.transaction((tx) => reverseEntry(tx, paid.entryId, { date: '2026-12-06', reason: 'Challan entered twice' }, { id: w.owner.id, role: 'owner' }));
+    const after = await tdsRegister(w.db, '26-27', '2026-12-08');
+    expect(after.months.some((m) => m.section === 'Other')).toBe(false);
+    expect(after.months).toEqual(before.months);
   });
 
   it('March TDS is due 30 April', async () => {

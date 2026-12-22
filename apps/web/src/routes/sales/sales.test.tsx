@@ -546,6 +546,24 @@ describe('Client proposal', () => {
     expect(await screen.findByText('A newer version exists')).toBeTruthy();
   });
 
+  it('shows a sent version as sent and an expired one as expired in the Versions list', async () => {
+    const sent = sampleQuotation({ id: newId(), version: 1, acceptedTier: null, outcome: null, sentAt: '2026-11-02T05:00:00Z', validUntil: '2026-12-01' });
+    const current = sampleQuotation({ id: newId(), version: 2, acceptedTier: null, outcome: null, sentAt: '2026-12-20T05:00:00Z', validUntil: '2099-12-31' });
+    current.versions = [sent, current].map(({ id, version, status, outcome, quoteDate, createdAt, sentAt, validUntil }) =>
+      ({ id, version, status, outcome, quoteDate, createdAt, sentAt, validUntil }));
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('owner'))),
+      http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+      http.get(`/api/quotations/${current.id}`, () => HttpResponse.json(current)),
+    );
+    renderApp(`/quotations/${current.id}`);
+    const v1 = await screen.findByRole('link', { name: /Version 1/ });
+    const v2 = screen.getByRole('link', { name: /Version 2/ });
+    expect(v1.textContent).toContain('Expired');
+    expect(v2.textContent).toContain('Sent');
+    expect(v2.textContent).not.toContain('not sent');
+  });
+
   it('prints cover, all three tiers side by side, specifications, the stage split and the standard terms', async () => {
     const id = newId();
     const tierLine = (tier: QuoteTierLine['tier'], label: string, ratePaise: number): QuoteTierLine => {
