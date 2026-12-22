@@ -126,6 +126,9 @@ export type FollowUpStatus = (typeof FOLLOW_UP_STATUSES)[number];
 // --- quotations --------------------------------------------------------------------------------
 
 /** What happened to an approved quotation with the client. */
+/** Days after sending a quotation that a call is booked for the lead's owner (Pass 7, 2.3). */
+export const QUOTE_FOLLOW_UP_DAYS = 3;
+
 export const QUOTE_OUTCOMES = ["accepted", "declined", "superseded"] as const;
 export type QuoteOutcome = (typeof QUOTE_OUTCOMES)[number];
 

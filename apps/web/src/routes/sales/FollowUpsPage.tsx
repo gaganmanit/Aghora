@@ -9,7 +9,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, buttonClass, Checkbox, cn, DataTable, Dialog, Field, formatDate, Input, PageHeader, Tabs, Textarea, toast, type Column } from '../../components/ui';
 import { shiftDays, todayIst } from '../../workflow';
 import { CrmTabs } from './LeadsPage';
-import { LeadStageBadge } from './parts';
+import { LeadStageBadge, useSalesSummary } from './parts';
 import { FOLLOW_UPS_KEY, SALES_ROOT, type FollowUp } from './types';
 
 type View = 'overdue' | 'today' | 'upcoming' | 'done';
@@ -20,6 +20,16 @@ const lateLabel = (today: string, due: string) => {
   return `${n} day${n === 1 ? '' : 's'} late`;
 };
 
+/** Sent quotations still open that lapse within a week (Pass 7, 2.3). */
+export function QuotesEndingThisWeek({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <p role="status" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      Quotes ending this week: {count}. Call these clients before the quotations lapse.
+    </p>
+  );
+}
+
 export function FollowUpsPage() {
   const me = useMe().data;
   const [view, setView] = useState<View>('overdue');
@@ -29,6 +39,7 @@ export function FollowUpsPage() {
     queryKey: [...FOLLOW_UPS_KEY, 'open'],
     queryFn: () => api<FollowUp[]>('/api/follow-ups?view=open'),
   });
+  const summary = useSalesSummary();
   const today = todayIst();
   const open = counts.data ?? [];
   const canAct = !!me && can(me.role, 'crm.manage');
@@ -97,6 +108,7 @@ export function FollowUpsPage() {
       <PageHeader title="Leads" description="Everyone who asked about a house or a unit, from first call to booking." />
       <CrmTabs />
       <Tabs label="Follow-ups" tabs={tabs} value={view} onChange={setView} />
+      <QuotesEndingThisWeek count={summary.data?.quotes.quotesExpiringIn7Days ?? 0} />
       <ErrorBanner error={q.error} />
       <DataTable
         label="Follow-ups"

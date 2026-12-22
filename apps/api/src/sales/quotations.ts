@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, gt, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lte, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
@@ -22,6 +22,8 @@ import {
   type QuotationCreate,
   type QuotationPatch,
   marginBps,
+  OPEN_LEAD_STAGES,
+  QUOTE_FOLLOW_UP_DAYS,
   type QuoteTier,
   type Role,
 } from '@aghora/shared';
@@ -41,12 +43,12 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { bookings, leads, quotationExtras, quotationFloors, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
+import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
 import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { settings } from '../db/schema/masters.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
-import { advanceLead, logActivity } from './leads.js';
+import { addFollowUp, advanceLead, logActivity } from './leads.js';
 import { revisionChanged } from '../db/revision.js';
 import { seesCost } from './tiers.js';
 
@@ -328,6 +330,22 @@ export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch,
   return after;
 }
 
+/**
+ * Sending books "Call about QT-0007 v2" for the lead's owner, QUOTE_FOLLOW_UP_DAYS later but
+ * never after the validity date, unless an open call is already due by then (Pass 7, 2.3).
+ * The caller holds the lead lock.
+ */
+async function bookQuoteCall(tx: Tx, q: QuotationDetail, actor: Actor): Promise<void> {
+  const [lead] = await tx.select({ stage: leads.stage, assignedTo: leads.assignedTo }).from(leads).where(eq(leads.id, q.leadId));
+  if (!lead || !OPEN_LEAD_STAGES.includes(lead.stage)) return;
+  const soon = addDays(todayIst(), QUOTE_FOLLOW_UP_DAYS);
+  const dueDate = q.validUntil < soon ? q.validUntil : soon;
+  const [already] = await tx.select({ id: leadFollowUps.id }).from(leadFollowUps)
+    .where(and(eq(leadFollowUps.leadId, q.leadId), eq(leadFollowUps.status, 'open'), lte(leadFollowUps.dueDate, dueDate))).limit(1);
+  if (already) return;
+  await addFollowUp(tx, q.leadId, { dueDate, purpose: `Call about ${q.docNo} v${q.version}`, assignedTo: lead.assignedTo ?? actor.id }, actor);
+}
+
 /** An approved quotation still open with the client: not superseded, no outcome. */
 function assertOpen(q: QuotationDetail, what: string): void {
   if (q.status !== 'posted') throw new DomainError('NOT_APPROVED', 409, `Only an approved quotation can be ${what}`);
@@ -496,6 +514,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       await tx.update(quotations).set({ sentAt: new Date(), sentBy: actor.id, updatedAt: new Date() }).where(eq(quotations.id, id));
       await logActivity(tx, q.leadId, 'quote', `Quotation ${q.docNo}${q.version > 1 ? ` v${q.version}` : ''} sent to the client`, actor.id, { type: 'quotation', id });
       await advanceLead(tx, q.leadId, 'quoted', actor, `quotation ${q.docNo} sent`);
+      await bookQuoteCall(tx, q, actor);
       await writeAudit(tx, { actor, ...audit, action: 'send', entity: 'quotations', entityId: id });
       return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
     });

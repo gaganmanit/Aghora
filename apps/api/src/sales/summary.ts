@@ -5,7 +5,7 @@ import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { bookings, leadFollowUps, leads, quotations, quotationTiers, units } from '../db/schema/sales.js';
 import { commissionTotals } from './commissions.js';
-import { monthStart, officeOnly } from './common.js';
+import { addDays, monthStart, officeOnly } from './common.js';
 import { receivablesAging } from './receivables.js';
 
 /**
@@ -52,6 +52,10 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
     ))
     .where(and(eq(quotations.status, 'posted'), isNotNull(quotations.sentAt), or(open, won)));
   const [awaiting] = await db.select({ n: sql<number>`count(*)::int` }).from(quotations).where(eq(quotations.status, 'submitted'));
+  // Sent, still open with the client, and lapsing within a week (Pass 7, 2.3).
+  const [expiring] = await db.select({ n: sql<number>`count(*)::int` }).from(quotations)
+    .innerJoin(leads, eq(leads.id, quotations.leadId))
+    .where(and(eq(quotations.status, 'posted'), isNotNull(quotations.sentAt), open, lte(quotations.validUntil, addDays(today, 7))));
 
   const closed = leadsByStage.won + leadsByStage.lost;
   const month = monthStart(today);
@@ -77,6 +81,7 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
     quotes: {
       awaitingApproval: awaiting?.n ?? 0,
       ...sent!,
+      quotesExpiringIn7Days: expiring?.n ?? 0,
     },
     /** Won leads as a share of leads closed (won + lost), in basis points; null before any closes. */
     conversionBps: closed === 0 ? null : Math.round((leadsByStage.won * 10000) / closed),

@@ -473,7 +473,7 @@ export interface SalesSummary {
   asOf: string;
   leads: { byStage: Record<LeadStage, number>; open: number; total: number };
   followUps: { overdue: number; dueToday: number };
-  quotes: { awaitingApproval: number; sentOpen: number; sentOpenValuePaise: number; won: number; wonValuePaise: number };
+  quotes: { awaitingApproval: number; sentOpen: number; sentOpenValuePaise: number; won: number; wonValuePaise: number; quotesExpiringIn7Days?: number };
   conversionBps: number | null;
   bookings: { thisMonth: number; thisMonthValuePaise: number; preBookings: number; expiredHolds: number };
   units: Record<UnitStatus, number>;

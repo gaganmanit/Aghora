@@ -265,7 +265,7 @@ export async function createLead(tx: Tx, input: LeadCreate, actor: Actor, audit:
   return after;
 }
 
-async function addFollowUp(tx: Tx, leadId: string, f: FollowUpCreate, actor: Actor) {
+export async function addFollowUp(tx: Tx, leadId: string, f: FollowUpCreate, actor: Actor) {
   const [row] = await tx
     .insert(leadFollowUps)
     .values({ leadId, dueDate: f.dueDate, purpose: f.purpose, assignedTo: f.assignedTo ?? actor.id, createdBy: actor.id })
