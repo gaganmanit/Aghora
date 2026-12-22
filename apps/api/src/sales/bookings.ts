@@ -378,6 +378,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       const [unit] = await tx.select().from(units).where(eq(units.id, body.unitId)).for('update');
       if (!unit) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown unit');
       if (unit.status !== 'available') throw new DomainError('UNIT_NOT_AVAILABLE', 409, `Unit ${unit.unitNo} is ${unit.status}`);
+      if (unit.share === 'landowner') throw new DomainError('UNIT_LANDOWNER_SHARE', 409, ERROR_MESSAGES.UNIT_LANDOWNER_SHARE);
       await assertDevelopment(tx, unit.projectId);
       await assertPartner(tx, body.channelPartnerId);
       if (body.leadId) {

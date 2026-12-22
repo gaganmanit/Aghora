@@ -47,6 +47,7 @@ import { approvalActions } from '../db/schema/documents.js';
 import { jvAgreements, jvApprovals, jvLandowners, jvTranchePayments, jvTranches } from '../db/schema/jv.js';
 import { users } from '../db/schema/identity.js';
 import { projects } from '../db/schema/masters.js';
+import { units } from '../db/schema/sales.js';
 import { accounts } from '../db/schema/accounting.js';
 import { vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
 import { DomainError, conflict } from '../errors.js';
@@ -213,12 +214,30 @@ export async function listAgreements(db: DbOrTx, today = todayIst()) {
   });
 }
 
+/**
+ * Pass 7, 2.7: for an area-share JV, the landowners' units on the linked project against the
+ * area agreed (round(total saleable × owner share)). Null for a revenue share or no project.
+ */
+async function landownerArea(db: DbOrTx, row: { shareModel: string; ownerShareBps: number; projectId: string | null }) {
+  if (row.shareModel !== 'area' || !row.projectId) return { landownerAreaSqft: null, targetAreaSqft: null, totalSaleableSqft: null };
+  const [sum] = await db
+    .select({
+      total: sql<string>`coalesce(sum(${units.areaSqft}), 0)`,
+      landowner: sql<string>`coalesce(sum(${units.areaSqft}) filter (where ${units.share} = 'landowner'), 0)`,
+    })
+    .from(units)
+    .where(eq(units.projectId, row.projectId));
+  const totalSaleableSqft = Number(sum!.total);
+  return { landownerAreaSqft: Number(sum!.landowner), targetAreaSqft: Math.round((totalSaleableSqft * row.ownerShareBps) / 10000), totalSaleableSqft };
+}
+
 export async function getAgreement(db: DbOrTx, id: string, today = todayIst()) {
   const [row] = await db.select(agreementColumns).from(jvAgreements).leftJoin(projects, eq(projects.id, jvAgreements.projectId)).where(eq(jvAgreements.id, id));
   if (!row) throw notFound('JV agreement');
   const owners = await db.select().from(jvLandowners).where(eq(jvLandowners.agreementId, id)).orderBy(asc(jvLandowners.lineNo));
   return {
     ...row,
+    ...(await landownerArea(db, row)),
     areaSqft: areaOut(row.areaSqft)!,
     landowners: owners.map(({ agreementId: _a, ...o }) => o),
     tranches: await tranchesOf(db, [id], today),

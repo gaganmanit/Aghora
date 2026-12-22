@@ -264,6 +264,9 @@ export interface UnitRow {
   facing: string | null;
   notes: string | null;
   status: UnitStatus;
+  /** Pass 7, 2.7: 'landowner' units are kept for the landowners and never sold. */
+  share?: 'sale' | 'landowner';
+  landownerNote?: string | null;
   bookingId: string | null;
   bookingNo: string | null;
   holdUntil: string | null;

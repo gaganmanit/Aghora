@@ -291,6 +291,9 @@ export const SQFT_PER_ACRE = 43_560;
 
 export const UNIT_STATUSES = ["available", "held", "booked", "sold"] as const;
 export type UnitStatus = (typeof UNIT_STATUSES)[number];
+/** Pass 7, 2.7: a unit is for sale, or kept for the landowners under an area-share JV. */
+export const UNIT_SHARES = ["sale", "landowner"] as const;
+export type UnitShare = (typeof UNIT_SHARES)[number];
 export const UNIT_STATUS_LABEL: Record<UnitStatus, string> = { available: "Available", held: "Held (token)", booked: "Booked", sold: "Sold" };
 
 /** pre_booking: token / EOI received, scope or unit held; booked: agreement executed. */

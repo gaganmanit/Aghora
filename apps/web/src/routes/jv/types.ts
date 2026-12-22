@@ -102,6 +102,10 @@ export interface JvDetail extends Omit<JvRow, 'landowners' | 'scheduledPaise' | 
   landowners: Landowner[];
   tranches: Tranche[];
   approvals: JvApprovalRow[];
+  /** Pass 7, 2.7: area-share JVs only; null for a revenue share or no linked project. */
+  landownerAreaSqft?: number | null;
+  targetAreaSqft?: number | null;
+  totalSaleableSqft?: number | null;
 }
 
 export interface JvApprovalDetail extends JvApprovalRow, DocCreator {

@@ -170,4 +170,6 @@ export const ERROR_MESSAGES = {
   STAGE_NOT_DONE_ON_SITE: 'The site has not recorded this stage as done. Say why you are raising it now.',
   TDS_TOO_HIGH: 'The TDS must be less than the amount received.',
   TDS_SECTION_REQUIRED: 'Choose the section the client deducted TDS under: 194-IA or 194C.',
+  UNIT_LANDOWNER_SHARE: "This unit is the landowners' share and cannot be sold.",
+  NOT_REVENUE_SHARE: 'A landowner statement is for a revenue-share JV. This JV shares area: see the landowner units.',
 } as const;

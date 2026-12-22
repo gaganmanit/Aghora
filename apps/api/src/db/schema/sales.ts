@@ -23,6 +23,7 @@ export const LEAD_STAGES = ['new', 'contacted', 'site_visit', 'quoted', 'negotia
 export const LEAD_SOURCES = ['walk_in', 'referral', 'website', 'social', 'channel_partner', 'hoarding', 'phone', 'other'] as const;
 export const SALE_PATHS = ['turnkey', 'unit'] as const;
 export const UNIT_STATUSES = ['available', 'held', 'booked', 'sold'] as const;
+export const UNIT_SHARES = ['sale', 'landowner'] as const;
 export const BOOKING_STAGES = ['pre_booking', 'booked', 'cancelled'] as const;
 export const COMMISSION_STATUSES = ['accrued', 'eligible', 'approved', 'paid', 'cancelled'] as const;
 
@@ -321,6 +322,9 @@ export const units = pgTable(
     facing: text('facing'),
     notes: text('notes'),
     status: text('status', { enum: UNIT_STATUSES }).notNull().default('available'),
+    /** 'landowner': kept for the landowners under an area-share JV; never sold. */
+    share: text('share', { enum: UNIT_SHARES }).notNull().default('sale'),
+    landownerNote: text('landowner_note'),
     /** The live booking (pre-booking or booked) holding the unit. */
     bookingId: uuid('booking_id'),
     ...created(),
@@ -329,6 +333,7 @@ export const units = pgTable(
     unique('units_project_no_unique').on(t.projectId, t.unitNo),
     check('units_status_check', sql`${t.status} in ('available', 'held', 'booked', 'sold')`),
     check('units_booking_check', sql`(${t.status} = 'available') = (${t.bookingId} is null)`),
+    check('units_share_check', sql`${t.share} in ('sale', 'landowner')`),
     check('units_rate_check', sql`${t.ratePaise} > 0 and ${t.otherChargesPaise} >= 0`),
     index('units_project_idx').on(t.projectId),
   ],

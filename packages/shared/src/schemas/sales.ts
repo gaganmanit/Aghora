@@ -12,6 +12,7 @@ import {
   RECEIPT_TDS_SECTIONS,
   SALE_PATHS,
   TRANCHE_KINDS,
+  UNIT_SHARES,
 } from "../sales";
 import { dateSchema } from "./accounting";
 import { bankSchema, gstinSchema, panSchema } from "./masters";
@@ -251,7 +252,7 @@ export const unitBulkSchema = z
   .strict()
   .refine((b) => new Set(b.units.map((u) => u.unitNo.toUpperCase())).size === b.units.length, "Unit numbers must be unique");
 export const unitPatchSchema = z
-  .object(unitFields)
+  .object({ ...unitFields, share: z.enum(UNIT_SHARES), landownerNote: text(300).nullish() })
   .partial()
   .strict()
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");

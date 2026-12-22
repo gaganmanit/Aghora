@@ -288,6 +288,7 @@ function JvView({ jv }: { jv: JvDetail }) {
               ]}
             />
           </Card>
+          {jv.shareModel === 'area' && jv.totalSaleableSqft != null && <LandownerUnits jv={jv} />}
           <Card title="Landowners" bodyClassName="p-0">
             <ul className="divide-y divide-slate-100">
               {jv.landowners.map((o) => (
@@ -310,6 +311,24 @@ function JvView({ jv }: { jv: JvDetail }) {
       {paying && <PayTrancheDialog t={jv.tranches.find(t => t.id === paying.id) ?? paying} closed={closed} jvId={jv.id} onClose={() => setPaying(null)} />}
       {addingApproval && <AddApprovalDialog jv={jv} onClose={() => setAddingApproval(false)} />}
     </div>
+  );
+}
+
+const sqftNo = (n: number) => n.toLocaleString('en-IN');
+
+/** Pass 7, 2.7: units marked for the landowners on the linked project, against the area agreed. */
+function LandownerUnits({ jv }: { jv: JvDetail }) {
+  const allotted = jv.landownerAreaSqft ?? 0, target = jv.targetAreaSqft ?? 0;
+  const short = target - allotted;
+  return (
+    <Card title="Landowners’ area">
+      <p className="text-sm text-slate-800 tabular-nums">
+        Landowner units {sqftNo(allotted)} of {sqftNo(target)} sq ft agreed ({bpsPct(jv.ownerShareBps)} of {sqftNo(jv.totalSaleableSqft ?? 0)})
+      </p>
+      <p className="mt-1 text-label text-slate-500">
+        {short > 0 ? `Mark ${sqftNo(short)} sq ft more as the landowners' share on the units page.` : short < 0 ? `${sqftNo(-short)} sq ft more than agreed is marked for the landowners.` : 'The landowners have their agreed area.'}
+      </p>
+    </Card>
   );
 }
 

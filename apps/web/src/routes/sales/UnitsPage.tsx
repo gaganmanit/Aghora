@@ -10,6 +10,7 @@ import { MoneyInput } from '../../components/MoneyInput';
 import {
   Button,
   Callout,
+  Checkbox,
   cn,
   DataTable,
   DetailList,
@@ -81,7 +82,7 @@ export function UnitsPage({ projectId: initialProject, leadId }: { projectId?: s
     { header: 'Facing', hideOnSmall: true, cell: (u) => u.facing ?? '—' },
     { header: 'List price', numeric: true, cell: (u) => formatINR(u.listPricePaise) },
     { header: 'Buyer', hideOnSmall: true, cell: (u) => (u.buyerName ? <span className="text-slate-800">{u.buyerName}</span> : <span className="text-slate-300">—</span>) },
-    { header: 'Status', cell: (u) => <UnitStatusBadge status={u.status} /> },
+    { header: 'Status', cell: (u) => (u.share === 'landowner' ? <span className="text-label font-medium text-amber-800">{LANDOWNER_LABEL}</span> : <UnitStatusBadge status={u.status} />) },
   ];
 
   const actions = canManage && projectId && (
@@ -261,7 +262,7 @@ function UnitGrid({ units, onOpen }: { units: UnitRow[]; onOpen: (u: UnitRow, m?
                       key={u.id}
                       type="button"
                       onClick={() => onOpen(u)}
-                      aria-label={`Unit ${u.unitNo}, ${u.unitType}, ${UNIT_STATUS_LABEL[u.status]}`}
+                      aria-label={`Unit ${u.unitNo}, ${u.unitType}, ${UNIT_STATUS_LABEL[u.status]}${u.share === 'landowner' ? ", landowners' share" : ''}`}
                       className={cn('min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none', UNIT_TILE[u.status])}
                     >
                       <span className="flex items-center justify-between gap-1">
@@ -272,7 +273,7 @@ function UnitGrid({ units, onOpen }: { units: UnitRow[]; onOpen: (u: UnitRow, m?
                         <span className="truncate">{u.unitType}</span>
                         <span className="shrink-0 tabular-nums">{Number(u.areaSqft).toLocaleString('en-IN')} ft²</span>
                       </span>
-                      <span className="block truncate text-label font-medium tabular-nums">{u.buyerName ?? compactINR(u.listPricePaise)}</span>
+                      <span className="block truncate text-label font-medium tabular-nums">{u.share === 'landowner' ? LANDOWNER_LABEL : (u.buyerName ?? compactINR(u.listPricePaise))}</span>
                     </button>
                   ))}
                 </div>
@@ -303,6 +304,7 @@ function UnitDrawer({
   onClose: () => void;
 }) {
   const available = unit.status === 'available';
+  const landowner = unit.share === 'landowner';
   return (
     <Drawer
       title={`Unit ${unit.unitNo}`}
@@ -315,7 +317,7 @@ function UnitDrawer({
               Edit
             </Button>
           )}
-          {available && canBook && (
+          {available && canBook && !landowner && (
             <Button icon={Building2} onClick={onBook}>
               {leadName ? `Book for ${leadName}` : 'Book this unit'}
             </Button>
@@ -333,6 +335,12 @@ function UnitDrawer({
           <UnitStatusBadge status={unit.status} />
           {unit.holdUntil && unit.status === 'held' && <span className="text-label text-slate-500">Held until {formatDate(unit.holdUntil)}</span>}
         </div>
+        {landowner && (
+          <Callout tone="warning">
+            <p>{LANDOWNER_LABEL}. This unit is kept for the landowners and is not for sale.</p>
+            {unit.landownerNote && <p className="mt-1 whitespace-pre-wrap">{unit.landownerNote}</p>}
+          </Callout>
+        )}
         <div className="rounded-xl border border-slate-200">
           <DetailList
             columns={2}
@@ -364,7 +372,11 @@ interface UnitDraft {
   otherPaise: number | null;
   facing: string;
   notes: string;
+  landowner: boolean;
+  landownerNote: string;
 }
+
+const LANDOWNER_LABEL = "Landowners' share";
 
 function UnitFormDrawer({ projectId, unit, onClose }: { projectId: string; unit?: UnitRow; onClose: () => void }) {
   const qc = useQueryClient();
@@ -379,6 +391,8 @@ function UnitFormDrawer({ projectId, unit, onClose }: { projectId: string; unit?
     otherPaise: unit?.otherChargesPaise ?? 0,
     facing: unit?.facing ?? '',
     notes: unit?.notes ?? '',
+    landowner: unit?.share === 'landowner',
+    landownerNote: unit?.landownerNote ?? '',
   });
   const [tried, setTried] = useState(false);
   const set = (p: Partial<UnitDraft>) => setD((x) => ({ ...x, ...p }));
@@ -394,11 +408,13 @@ function UnitFormDrawer({ projectId, unit, onClose }: { projectId: string; unit?
     facing: orNull(d.facing),
     notes: orNull(d.notes),
   };
+  // The landowners' share is set on an existing unit (owner or manager, while it is available).
+  const shareFields = unit?.share !== undefined || d.landowner ? { share: d.landowner ? ('landowner' as const) : ('sale' as const), landownerNote: d.landowner ? orNull(d.landownerNote) : null } : {};
   const parsed = unitCreateSchema.safeParse({ projectId, ...fields });
   const errors = tried ? fieldErrors(parsed.error) : {};
   const price = parsed.success ? Math.round(Number(fields.areaSqft) * (fields.ratePaise / 100)) * 100 + fields.otherChargesPaise : null;
   const save = useMutation({
-    mutationFn: () => (unit ? api(`/api/units/${unit.id}`, { method: 'PATCH', body: fields }) : api('/api/units', { method: 'POST', body: { projectId, ...fields } })),
+    mutationFn: () => (unit ? api(`/api/units/${unit.id}`, { method: 'PATCH', body: { ...fields, ...shareFields } }) : api('/api/units', { method: 'POST', body: { projectId, ...fields } })),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: UNITS_KEY });
       toast.success(unit ? `Unit ${fields.unitNo} saved` : `Unit ${fields.unitNo} added`);
@@ -468,6 +484,21 @@ function UnitFormDrawer({ projectId, unit, onClose }: { projectId: string; unit?
         <Field label="Notes" className="sm:col-span-2">
           <Textarea rows={2} value={d.notes} maxLength={500} onChange={(e) => set({ notes: e.target.value })} />
         </Field>
+        {unit && (
+          <div className="sm:col-span-2">
+            <Checkbox
+              label="Keep for the landowners"
+              description="Their share under the JV agreement. It cannot be booked or sold."
+              checked={d.landowner}
+              onChange={(e) => set({ landowner: e.target.checked })}
+            />
+            {d.landowner && (
+              <Field label="Landowner note" hint="Optional. For example, the schedule in the JV agreement.">
+                <Input value={d.landownerNote} maxLength={300} onChange={(e) => set({ landownerNote: e.target.value })} />
+              </Field>
+            )}
+          </div>
+        )}
         <datalist id="unit-types">
           {['1BHK', '2BHK', '3BHK', '4BHK duplex', 'Row house', 'Plot', 'Shop'].map((t) => (
             <option key={t} value={t} />

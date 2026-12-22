@@ -43,6 +43,8 @@ export async function listUnits(db: DbOrTx, f: z.infer<typeof listQuery>) {
       facing: units.facing,
       notes: units.notes,
       status: units.status,
+      share: units.share,
+      landownerNote: units.landownerNote,
       bookingId: units.bookingId,
       bookingNo: bookings.bookingNo,
       holdUntil: bookings.holdUntil,
