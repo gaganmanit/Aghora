@@ -107,6 +107,8 @@ export interface VendorProfile {
   address: string | null;
   bank: { accountName?: string; accountNo: string; ifsc: string; bankName?: string } | null;
   creditDays: number | null;
+  msmeType?: 'micro' | 'small' | 'medium' | null;
+  udyamNo?: string | null;
   verificationStatus: VerificationStatus;
   verificationId: string | null;
   active: boolean;

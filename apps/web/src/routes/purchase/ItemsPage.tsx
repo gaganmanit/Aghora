@@ -1,7 +1,7 @@
 import { can, ITEM_CATEGORIES, type ItemCategory, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Boxes, Plus } from 'lucide-react';
+import { Boxes, CopyPlus, Plus } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, getTokens, type SessionUser } from '../../api';
 import { ME_KEY, useMe } from '../../auth';
@@ -13,6 +13,7 @@ import {
   Callout,
   Checkbox,
   DataTable,
+  Dialog,
   Drawer,
   Field,
   Input,
@@ -250,8 +251,10 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
     return { fresh, ctx };
   };
   const attempt = useRef<Context | null>(null);
+  // A likely duplicate name is a question, not an error: the dialog asks once, then sends confirmDuplicate.
+  const [duplicate, setDuplicate] = useState<string | null>(null);
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (confirmDuplicate?: boolean) => {
       const ctx = await authorize();
       attempt.current = ctx;
       const body = {
@@ -263,6 +266,7 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
         gstBps: Number(v.gstBps),
         reorderLevel: v.reorderLevel.trim() || null,
         ...(original ? { active: v.active } : {}),
+        ...(!original && confirmDuplicate ? { confirmDuplicate: true } : {}),
       };
       let basis = base;
       if (basis && !validItemRevision(basis)) {
@@ -310,7 +314,10 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
       return saved;
     },
     onError: (error) => {
-      if (!original) return;
+      if (!original) {
+        if (error instanceof ApiError && error.code === 'ITEM_POSSIBLE_DUPLICATE') setDuplicate(error.message);
+        return;
+      }
       if (
         !(error instanceof ApiError) ||
         error.status >= 500 ||
@@ -401,7 +408,7 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
     )
       return;
     busy.current = true;
-    save.mutate();
+    save.mutate(false);
   };
   const err = (k: keyof typeof errs) => (tried ? errs[k] : undefined);
 
@@ -440,7 +447,7 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
               </Callout>
             )
           )}
-          {!needsCheck && <ErrorBanner error={save.error} />}
+          {!needsCheck && <ErrorBanner error={save.error} shownBelow={['ITEM_POSSIBLE_DUPLICATE']} />}
           {needsCheck && original && sameId && (
             <div className="space-y-2">
               <p className="text-sm text-slate-600">Your entries are kept. Check the saved item before saving again.</p>
@@ -595,6 +602,34 @@ export function ItemDrawer({ item, onClose, onSaved }: { item?: ReviewedItem; on
           )}
         </fieldset>
       </form>
+      {duplicate && (
+        <Dialog
+          title="This may be an item you already have"
+          icon={CopyPlus}
+          onClose={() => setDuplicate(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setDuplicate(null)}>
+                Go back
+              </Button>
+              <Button
+                onClick={() => {
+                  setDuplicate(null);
+                  if (busy.current) return;
+                  busy.current = true;
+                  save.mutate(true);
+                }}
+              >
+                Create anyway
+              </Button>
+            </>
+          }
+        >
+          <Callout tone="warning" role="status">
+            {duplicate}
+          </Callout>
+        </Dialog>
+      )}
     </Drawer>
   );
 }

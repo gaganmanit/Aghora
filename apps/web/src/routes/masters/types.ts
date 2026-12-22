@@ -16,6 +16,8 @@ export interface Party {
   /** Shop or brand name (vendors, contractors). */
   tradeName?: string | null;
   creditDays?: number | null;
+  msmeType?: 'micro' | 'small' | 'medium' | null;
+  udyamNo?: string | null;
   verificationStatus?: 'unverified' | 'verified' | 'rejected';
   active: boolean;
 }

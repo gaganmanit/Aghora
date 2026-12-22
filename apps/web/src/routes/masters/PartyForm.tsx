@@ -1,13 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { partyCreateSchema, type PartyType } from '@aghora/shared';
+import { MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, type MsmeType, type PartyType } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Controller, useForm, type Resolver } from 'react-hook-form';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Landmark, Phone, UserRound } from 'lucide-react';
+import { CopyPlus, Landmark, Phone, UserRound } from 'lucide-react';
 import { MoneyInput } from '../../components/MoneyInput';
 import { PercentInput } from '../../components/PercentInput';
-import { Button, Field as FormField, FormActions, FormSection, Input, Textarea, toast } from '../../components/ui';
+import { Button, Callout, Dialog, Field as FormField, FormActions, FormSection, Input, Select, Textarea, toast } from '../../components/ui';
 import type { Party } from './types';
 
 /** Form state in the same shape the API takes: money in paise, profit share in bps, blanks as null. */
@@ -25,6 +26,9 @@ interface PartyValues {
   profitShareBps: number | null;
   /** Typed text; sent as whole days. */
   creditDays: string;
+  /** '' when the supplier is not registered under MSME. */
+  msmeType: MsmeType | '';
+  udyamNo: string | null;
   bank: { accountName: string; accountNo: string; ifsc: string; bankName: string };
 }
 
@@ -49,6 +53,8 @@ export function toPartyPayload(v: PartyValues) {
     dailyRatePaise: v.type === 'labour' ? v.dailyRatePaise : null,
     profitShareBps: v.type === 'partner' ? v.profitShareBps : null,
     creditDays: isSupplier(v.type) && v.creditDays.trim() !== '' ? Number(v.creditDays.trim()) : null,
+    msmeType: isSupplier(v.type) && v.msmeType ? v.msmeType : null,
+    udyamNo: isSupplier(v.type) ? blank(v.udyamNo) : null,
     bank: bankUsed
       ? {
           ...(blank(b.accountName) ? { accountName: b.accountName.trim() } : {}),
@@ -97,6 +103,8 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
       dailyRatePaise: party?.dailyRatePaise ?? null,
       profitShareBps: party?.profitShareBps ?? null,
       creditDays: party?.creditDays != null ? String(party.creditDays) : '',
+      msmeType: party?.msmeType ?? '',
+      udyamNo: party?.udyamNo ?? '',
       bank: {
         accountName: party?.bank?.accountName ?? '',
         accountNo: party?.bank?.accountNo ?? '',
@@ -106,8 +114,11 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
     },
   });
 
+  type Payload = ReturnType<typeof toPartyPayload> & { confirmDuplicate?: true };
+  // A likely duplicate (same GSTIN or PAN) is a question, not an error: the dialog asks once.
+  const [duplicate, setDuplicate] = useState<{ message: string; payload: Payload } | null>(null);
   const save = useMutation({
-    mutationFn: (payload: ReturnType<typeof toPartyPayload>) => {
+    mutationFn: (payload: Payload) => {
       if (!party) return api<Party>('/api/parties', { method: 'POST', body: payload });
       const { type: _type, ...patch } = payload;
       return api<Party>(`/api/parties/${party.id}`, { method: 'PATCH', body: patch });
@@ -118,17 +129,20 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
       if (type === 'partner') await qc.invalidateQueries({ queryKey: ['accounts'] });
       onDone();
     },
+    onError: (e, payload) => {
+      if (e instanceof ApiError && e.code === 'PARTY_POSSIBLE_DUPLICATE') setDuplicate({ message: e.message, payload });
+    },
   });
 
   // The resolver hands back the parsed (uppercased, state-derived) payload.
-  const onSubmit = handleSubmit((data) => save.mutate(data as unknown as ReturnType<typeof toPartyPayload>));
+  const onSubmit = handleSubmit((data) => save.mutate(data as unknown as Payload));
   const err = (name: string) => (errors as Record<string, { message?: string } | undefined>)[name]?.message;
 
   const kind = { client: 'Client', vendor: 'Vendor', contractor: 'Contractor', labour: 'Labourer', partner: 'Partner' }[type];
 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
-      <ErrorBanner error={save.error} setError={setError as never} />
+      <ErrorBanner error={save.error} setError={setError as never} shownBelow={['PARTY_POSSIBLE_DUPLICATE']} />
       <FormSection title={kind} description={type === 'labour' ? 'Name, trade and the daily wage used on wage sheets.' : 'Legal name and tax registration as printed on documents.'} icon={UserRound}>
         <FormField label="Name" error={errors.name?.message} className="sm:col-span-2">
           <Input aria-invalid={!!errors.name} {...register('name')} />
@@ -148,9 +162,24 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
               <Input inputMode="numeric" aria-invalid={!!errors.stateCode} {...register('stateCode')} />
             </FormField>
             {isSupplier(type) && (
-              <FormField label="Credit days" hint="Days allowed to pay a bill (optional)" error={err('creditDays')}>
-                <Input inputMode="numeric" className="tabular-nums" aria-invalid={!!err('creditDays')} {...register('creditDays')} />
-              </FormField>
+              <>
+                <FormField label="Credit days" hint="Days allowed to pay a bill (optional)" error={err('creditDays')}>
+                  <Input inputMode="numeric" className="tabular-nums" aria-invalid={!!err('creditDays')} {...register('creditDays')} />
+                </FormField>
+                <FormField label="MSME type" hint="Micro and small suppliers must be paid within 45 days">
+                  <Select {...register('msmeType')}>
+                    <option value="">Not registered</option>
+                    {MSME_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {MSME_TYPE_LABEL[t]}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField label="Udyam number" hint="As on the Udyam certificate (optional)" error={err('udyamNo')} className="sm:col-span-2">
+                  <Input className="uppercase" placeholder="UDYAM-MP-12-0012345" aria-invalid={!!err('udyamNo')} {...register('udyamNo')} />
+                </FormField>
+              </>
             )}
           </>
         )}
@@ -219,6 +248,34 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
           {save.isPending ? 'Saving…' : party ? 'Save changes' : 'Create'}
         </Button>
       </FormActions>
+      {duplicate && (
+        <Dialog
+          title="This may be a party you already have"
+          icon={CopyPlus}
+          onClose={() => setDuplicate(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setDuplicate(null)}>
+                Go back
+              </Button>
+              <Button
+                loading={save.isPending}
+                onClick={() => {
+                  const payload = { ...duplicate.payload, confirmDuplicate: true as const };
+                  setDuplicate(null);
+                  save.mutate(payload);
+                }}
+              >
+                Create anyway
+              </Button>
+            </>
+          }
+        >
+          <Callout tone="warning" role="status">
+            {duplicate.message}
+          </Callout>
+        </Dialog>
+      )}
     </form>
   );
 }

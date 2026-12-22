@@ -1,5 +1,5 @@
 import { measuredPosition } from '../../geolocation';
-import { can, formatINR, RECOVERY } from '@aghora/shared';
+import { can, formatINR, MSME_TYPE_LABEL, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -7,6 +7,7 @@ import {
   CircleCheck,
   CircleX,
   Clock3,
+  Store,
   Contact,
   ExternalLink,
   FileBadge,
@@ -201,6 +202,12 @@ function VendorView({ v, hidden, onRateChecked }: { v: VendorProfile; hidden: bo
                   sub: v.bank ? [v.bank.ifsc, v.bank.bankName].filter(Boolean).join(' · ') : undefined,
                 },
                 { label: 'Credit', icon: Clock3, value: v.creditDays != null ? `${v.creditDays} days` : <span className="text-slate-400">Not set</span> },
+                {
+                  label: 'MSME',
+                  icon: Store,
+                  value: v.msmeType ? MSME_TYPE_LABEL[v.msmeType] : <span className="text-slate-400">Not registered</span>,
+                  sub: v.msmeType && v.msmeType !== 'medium' ? `${v.udyamNo ?? 'Udyam number not given'} · pay within ${Math.min(v.creditDays ?? 15, 45)} days` : (v.udyamNo ?? undefined),
+                },
                 {
                   label: 'Open orders',
                   icon: ShoppingCart,
