@@ -417,7 +417,8 @@ function OfficeDashboard({ me }: { me: SessionUser }) {
 export function SupervisorDashboard({ me }: { me: SessionUser }) {
   const today = todayIst();
   const projects = useProjects();
-  const mine = (projects.data ?? []).filter((p) => p.status === 'active' && (me.projectIds.length === 0 || me.projectIds.includes(p.id)));
+  // Only the sites the supervisor is assigned to; no assignment means no site (as /api/dpr/summary).
+  const mine = (projects.data ?? []).filter((p) => p.status === 'active' && me.projectIds.includes(p.id));
   const labourers = useQuery({ queryKey: ['parties', 'labour'], queryFn: () => api<Party[]>('/api/parties?type=labour') });
   const grids = useQueries({
     queries: mine.map((p) => ({

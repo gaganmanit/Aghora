@@ -241,3 +241,22 @@ it('keeps analytics module totals separate across account and access changes, in
     expect(reads).toBe(2);
   } finally { view.unmount(); qc.clear(); }
 });
+
+describe('Supervisor sites', () => {
+  it('a supervisor with no assigned project sees no site, even when a project list is at hand', async () => {
+    const attendance: string[] = [];
+    design = { userDesign: null, companyDefault: 'project-performance', effective: 'project-performance' };
+    server.use(
+      http.get('/api/me', () => HttpResponse.json({ ...user('supervisor'), projectIds: [] })),
+      http.get('/api/parties', () => HttpResponse.json([])),
+      http.get('/api/projects/:id/attendance', ({ request }) => {
+        attendance.push(request.url);
+        return HttpResponse.json({ labourers: [] });
+      }),
+    );
+    renderApp('/');
+    expect(await screen.findByText('No sites assigned')).toBeTruthy();
+    expect(screen.queryByText(PROJECT.name)).toBeNull();
+    expect(attendance).toEqual([]);
+  });
+});
