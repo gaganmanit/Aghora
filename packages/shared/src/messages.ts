@@ -219,4 +219,6 @@ export const ERROR_MESSAGES = {
   ADVANCE_ALREADY_SET_OFF: (name: string) =>
     `${name}'s advance was already set off or repaid by another voucher. Discard this voucher and press Pay on the wage sheet again.`,
   CONTRACTOR_NOT_ON_SITE: (name: string) => `${name} has no open work order on this site. Choose a contractor working here, or leave it as direct work.`,
+  // Pass 8, Group 1: accounts and tax, procurement, vendors and items.
+  INSTRUMENT_NOT_FOR_JOURNAL: 'A journal moves no money, so it has no cheque or UTR number. Remove the number, or make a payment, receipt or contra.',
 } as const;

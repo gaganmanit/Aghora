@@ -17,6 +17,8 @@ export interface VoucherSummary {
   date: string;
   narration: string;
   projectId: string | null;
+  /** Cheque or UTR number (payment, receipt and contra). */
+  instrumentRef?: string | null;
   status: DocStatus;
   docNo: string | null;
   journalEntryId: string | null;

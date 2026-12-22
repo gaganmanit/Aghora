@@ -180,6 +180,8 @@ export async function bookLines(db: DbOrTx, f: { accountId: string; from?: strin
       narration: journalEntries.narration,
       sourceType: journalEntries.sourceType,
       sourceId: journalEntries.sourceId,
+      /** Pass 8, 1.1: the voucher's cheque or UTR number, when the entry is a voucher's. */
+      instrumentRef: sql<string | null>`(select v.instrument_ref from vouchers v where v.journal_entry_id = ${journalEntries.id})`,
       amountPaise: sql<number>`(${journalLines.debitPaise} - ${journalLines.creditPaise})::bigint`.mapWith(Number),
       counterparty: sql<string | null>`(select p.name from journal_lines o join parties p on p.id = o.party_id where o.entry_id = ${journalEntries.id} and o.id <> ${journalLines.id} limit 1)`,
       statementLineId: sql<string | null>`(select b.id from bank_statement_lines b where b.journal_line_id = ${journalLines.id})`,
@@ -229,8 +231,16 @@ export async function statementLines(db: DbOrTx, f: { accountId: string; status?
 
 const dayDiff = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
 
-/** Whether the statement reference (cheque / UTR number) shows up in the book entry. */
-function refHit(ref: string | null, description: string, book: { entryNo: string; narration: string }): boolean {
+/**
+ * Whether the statement reference (cheque / UTR number) shows up in the book entry: it equals
+ * the voucher's cheque or UTR number (Pass 8, 1.1), or appears in the entry number or narration.
+ */
+function refHit(ref: string | null, description: string, book: { entryNo: string; narration: string; instrumentRef: string | null }): boolean {
+  const instrument = norm(book.instrumentRef ?? '');
+  if (instrument) {
+    const words = [ref ?? '', ...description.split(/[\s/:-]+/)].map(norm);
+    if (norm(ref ?? '') === instrument || words.some((t) => t.length >= 5 && t === instrument)) return true;
+  }
   const hay = norm(`${book.entryNo} ${book.narration}`);
   const tokens = [ref ?? '', ...description.split(/[\s/:-]+/)].map(norm).filter((t) => t.length >= 5 && /\d/.test(t));
   return tokens.some((t) => hay.includes(t.replace(/^0+/, '')));

@@ -7,7 +7,7 @@ import { MoneyInput } from '../../components/MoneyInput';
 import { Button, cn, Field as FormField, FormSection, IconButton, Input, Select, Textarea } from '../../components/ui';
 import { accountLabel } from '../../masterData';
 import { todayIst } from '../../workflow';
-import { ProjectOptions, type Refs } from './fields';
+import { instrumentError, instrumentOf, InstrumentField, ProjectOptions, type Refs } from './fields';
 import { buildGridLines, gridRowError, gridTotals, orphanAmountError, type GridLine } from './lines';
 import type { VoucherDetail } from './types';
 import { fieldError, headerErrors, resolverFrom, useSaveVoucher } from './useSaveVoucher';
@@ -15,6 +15,7 @@ import { fieldError, headerErrors, resolverFrom, useSaveVoucher } from './useSav
 interface LinesValues {
   date: string;
   narration: string;
+  instrumentRef?: string;
   lines: GridLine[];
 }
 
@@ -48,6 +49,8 @@ export function LinesForm({
     () =>
       resolverFrom<LinesValues>((v) => {
         const e: Record<string, unknown> = headerErrors(v);
+        const instrument = instrumentError(v.instrumentRef);
+        if (instrument) e.instrumentRef = fieldError(instrument);
         const rowErrors = v.lines.map((r) => {
           const msg = gridRowError(r, accounts, parties);
           return msg ? { accountId: fieldError(msg) } : undefined;
@@ -68,6 +71,7 @@ export function LinesForm({
     defaultValues: {
       date: voucher?.date ?? todayIst(),
       narration: voucher?.narration ?? '',
+      instrumentRef: voucher?.instrumentRef ?? '',
       lines: initialLines && initialLines.length > 0 ? initialLines : [blankLine(), blankLine()],
     },
   });
@@ -85,6 +89,7 @@ export function LinesForm({
     date: header.date ?? '',
     narration: header.narration ?? '',
     projectId: voucher?.projectId ?? null,
+    ...(type === 'journal' ? {} : { instrumentRef: instrumentOf(header.instrumentRef) }),
     lines: buildGridLines(rows),
   });
   const onSubmit = handleSubmit((v) =>
@@ -93,6 +98,7 @@ export function LinesForm({
       date: v.date,
       narration: v.narration.trim(),
       projectId: voucher?.projectId ?? null,
+      ...(type === 'journal' ? {} : { instrumentRef: instrumentOf(v.instrumentRef) }),
       lines: buildGridLines(v.lines),
     }),
   );
@@ -124,6 +130,7 @@ export function LinesForm({
               {...register('narration')}
             />
           </FormField>
+          {type !== 'journal' && <InstrumentField registration={register('instrumentRef')} error={errors.instrumentRef?.message} />}
         </FormSection>
 
         <fieldset className="min-w-0 border-t border-slate-200 pt-5">

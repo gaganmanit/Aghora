@@ -31,6 +31,8 @@ const voucherFields = {
   date: dateSchema,
   narration: z.string().trim().min(1).max(500),
   projectId: uuid.nullish(),
+  /** Pass 8, 1.1: cheque or UTR number; payment, receipt and contra only (the API refuses it on a journal). */
+  instrumentRef: z.string().trim().min(1).max(40).nullish(),
   lines: z.array(voucherLineSchema).min(2, "A voucher needs at least two lines").max(200),
 };
 

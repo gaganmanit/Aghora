@@ -28,6 +28,8 @@ export const vouchers = pgTable(
     date: date('date').notNull(),
     narration: text('narration').notNull(),
     projectId: uuid('project_id').references(() => projects.id),
+    /** Pass 8, 1.1: cheque or UTR number (payment, receipt and contra only), as typed. */
+    instrumentRef: text('instrument_ref'),
     status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
     docNo: text('doc_no').unique(),
     journalEntryId: uuid('journal_entry_id')
@@ -43,6 +45,7 @@ export const vouchers = pgTable(
     check('vouchers_type_check', sql`${t.type} in ('payment', 'receipt', 'contra', 'journal')`),
     check('vouchers_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
     check('vouchers_posted_check', postedCheckSql(t)),
+    check('vouchers_instrument_ref_check', sql`${t.instrumentRef} is null or length(${t.instrumentRef}) between 1 and 40`),
     index('vouchers_status_idx').on(t.status),
     index('vouchers_date_idx').on(t.date),
   ],

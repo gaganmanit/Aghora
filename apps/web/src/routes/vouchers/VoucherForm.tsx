@@ -8,7 +8,7 @@ import { MoneyInput } from '../../components/MoneyInput';
 import { Button, cn, Field as FormField, FormActions, FormSection, Input, LoadingState, Select, Textarea } from '../../components/ui';
 import { accountLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
-import { cashBankAccounts, ProjectOptions, type Refs } from './fields';
+import { cashBankAccounts, instrumentError, instrumentOf, InstrumentField, ProjectOptions, type Refs } from './fields';
 import { RetentionPreview } from './RetentionPreview';
 import { VoucherEdit } from './VoucherEdit';
 import { LinesForm } from './LinesForm';
@@ -157,6 +157,8 @@ function SimpleVoucherForm({
           e.projectId = fieldError(`${target.name} needs a project`);
         const amount = amountError(v.amountPaise);
         if (amount) e.amountPaise = fieldError(amount);
+        const instrument = instrumentError(v.instrumentRef);
+        if (instrument) e.instrumentRef = fieldError(instrument);
         return e as FieldErrors<SimpleValues>;
       }),
     [kind, accounts, parties],
@@ -181,6 +183,7 @@ function SimpleVoucherForm({
       accountId: '',
       projectId: '',
       amountPaise: null,
+      instrumentRef: '',
     },
   });
   const values = useWatch({ control }) as SimpleValues;
@@ -192,6 +195,7 @@ function SimpleVoucherForm({
     date: values.date,
     narration: values.narration,
     projectId: values.projectId || null,
+    instrumentRef: instrumentOf(values.instrumentRef),
     lines: target ? buildSimpleLines(kind, values, target) : [],
   });
   const onSubmit = handleSubmit((v) => {
@@ -201,6 +205,7 @@ function SimpleVoucherForm({
       date: v.date,
       narration: v.narration.trim(),
       projectId: v.projectId || null,
+      instrumentRef: instrumentOf(v.instrumentRef),
       lines: buildSimpleLines(kind, v, t),
     });
   });
@@ -347,6 +352,7 @@ function SimpleVoucherForm({
               <ProjectOptions projects={projects} includeClosed={retention} selected={values.projectId} />
             </Select>
           </FormField>
+          <InstrumentField registration={register('instrumentRef')} error={errors.instrumentRef?.message} />
           {retention && values.counter === 'party' && party?.type === 'contractor' && (
             <RetentionPreview contractorId={party.id} projectId={values.projectId} date={values.date} amountPaise={values.amountPaise} />
           )}
@@ -449,6 +455,8 @@ function ContraForm({
         else if (v.toAccountId === v.fromAccountId) e.toAccountId = fieldError('Choose a different account');
         const amount = amountError(v.amountPaise);
         if (amount) e.amountPaise = fieldError(amount);
+        const instrument = instrumentError(v.instrumentRef);
+        if (instrument) e.instrumentRef = fieldError(instrument);
         return e as FieldErrors<ContraValues>;
       }),
     [],
@@ -460,7 +468,7 @@ function ContraForm({
     formState: { errors },
   } = useForm<ContraValues>({
     resolver,
-    defaultValues: initial ?? { date: todayIst(), narration: '', fromAccountId: '', toAccountId: '', amountPaise: null },
+    defaultValues: initial ?? { date: todayIst(), narration: '', fromAccountId: '', toAccountId: '', amountPaise: null, instrumentRef: '' },
   });
   const values = useWatch({ control }) as ContraValues;
   const save = useSaveVoucher(voucher, onSaved, {
@@ -468,10 +476,18 @@ function ContraForm({
     date: values.date,
     narration: values.narration,
     projectId: null,
+    instrumentRef: instrumentOf(values.instrumentRef),
     lines: buildContraLines(values),
   });
   const onSubmit = handleSubmit((v) =>
-    save.mutate({ type: 'contra', date: v.date, narration: v.narration.trim(), projectId: null, lines: buildContraLines(v) }),
+    save.mutate({
+      type: 'contra',
+      date: v.date,
+      narration: v.narration.trim(),
+      projectId: null,
+      instrumentRef: instrumentOf(v.instrumentRef),
+      lines: buildContraLines(v),
+    }),
   );
   const options = cashAccounts.map((a) => (
     <option key={a.id} value={a.id}>
@@ -508,6 +524,7 @@ function ContraForm({
               )}
             />
           </FormField>
+          <InstrumentField registration={register('instrumentRef')} error={errors.instrumentRef?.message} />
           <FormField label="Narration" error={errors.narration?.message} className="sm:col-span-2">
             <Textarea
               rows={2}

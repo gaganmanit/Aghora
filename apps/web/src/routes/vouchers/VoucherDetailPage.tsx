@@ -154,6 +154,10 @@ function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: u
                       icon: FolderKanban,
                       value: projectIds.length ? projectIds.map(projectName).join(', ') : <span className="text-slate-400">None</span>,
                     },
+                    !!v.instrumentRef && {
+                      label: 'Cheque / UTR no.',
+                      value: <span className="font-mono">{v.instrumentRef}</span>,
+                    },
                     v.createdByName && {
                       label: 'Created by',
                       icon: UserRound,

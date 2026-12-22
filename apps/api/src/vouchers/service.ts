@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import {
+  ERROR_MESSAGES,
   VOUCHER_PREFIX,
   can,
   voucherAmountPaise,
@@ -143,6 +144,7 @@ export async function listVouchers(db: DbOrTx, filter: { status?: DocStatus; typ
       date: vouchers.date,
       narration: vouchers.narration,
       projectId: vouchers.projectId,
+      instrumentRef: vouchers.instrumentRef,
       status: vouchers.status,
       docNo: vouchers.docNo,
       journalEntryId: vouchers.journalEntryId,
@@ -171,8 +173,16 @@ async function insertLines(tx: Tx, voucherId: string, lines: readonly VoucherLin
   );
 }
 
+/** Pass 8, 1.1: a cheque or UTR number belongs on money moving through cash or bank only. */
+function assertInstrument(v: { type: VoucherType; instrumentRef?: string | null }): void {
+  if (v.type === 'journal' && v.instrumentRef) {
+    throw new DomainError('INSTRUMENT_NOT_FOR_JOURNAL', 422, ERROR_MESSAGES.INSTRUMENT_NOT_FOR_JOURNAL);
+  }
+}
+
 /** Creates a draft voucher (already parsed with voucherCreateSchema) after checking its shape. */
 export async function createVoucher(tx: Tx, input: VoucherCreate, actor: Actor, audit: AuditInfo = {}): Promise<VoucherDetail> {
+  assertInstrument(input);
   await assertVoucherShape(tx, input);
   const [row] = await tx
     .insert(vouchers)
@@ -181,6 +191,7 @@ export async function createVoucher(tx: Tx, input: VoucherCreate, actor: Actor, 
       date: input.date,
       narration: input.narration,
       projectId: input.projectId ?? null,
+      instrumentRef: input.instrumentRef ?? null,
       createdBy: actor.id,
     })
     .returning();
@@ -228,6 +239,7 @@ export async function updateVoucher(
     date: before.date,
     narration: before.narration,
     projectId: before.projectId,
+    instrumentRef: before.instrumentRef,
     lines: before.lines.map((l) => ({
       accountId: l.accountId,
       partyId: l.partyId,
@@ -237,6 +249,7 @@ export async function updateVoucher(
     })),
     ...patch,
   });
+  assertInstrument(merged);
   await assertVoucherShape(tx, merged);
   await tx
     .update(vouchers)
@@ -245,6 +258,7 @@ export async function updateVoucher(
       date: merged.date,
       narration: merged.narration,
       projectId: merged.projectId ?? null,
+      instrumentRef: merged.instrumentRef ?? null,
       updatedAt: nextRevision(vouchers.updatedAt),
     })
     .where(eq(vouchers.id, id));

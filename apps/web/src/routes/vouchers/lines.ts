@@ -49,6 +49,8 @@ export interface SimpleValues {
   accountId: string;
   projectId: string;
   amountPaise: number | null;
+  /** Cheque or UTR number; blank for none. */
+  instrumentRef?: string;
 }
 
 export interface ContraValues {
@@ -57,6 +59,7 @@ export interface ContraValues {
   fromAccountId: string;
   toAccountId: string;
   amountPaise: number | null;
+  instrumentRef?: string;
 }
 
 /** One row of the free lines grid. */
@@ -74,6 +77,8 @@ export interface VoucherPayload {
   date: string;
   narration: string;
   projectId: string | null;
+  /** Payment, receipt and contra only. */
+  instrumentRef?: string | null;
   lines: VoucherLine[];
 }
 
@@ -197,6 +202,7 @@ export function simpleFromVoucher(kind: SimpleKind, v: VoucherDetail, accounts: 
     accountId: other.partyId ? '' : other.accountId,
     projectId: other.projectId ?? v.projectId ?? '',
     amountPaise: v.amountPaise,
+    instrumentRef: v.instrumentRef ?? '',
   };
   // Only if the form would rebuild the same lines.
   return counterAccount(kind, values, accounts, parties)?.id === other.accountId ? values : null;
@@ -207,5 +213,5 @@ export function contraFromVoucher(v: VoucherDetail): ContraValues | null {
   const from = v.lines.find((l) => l.creditPaise > 0);
   if (v.lines.length !== 2 || !to || !from) return null;
   if (v.projectId || v.lines.some((l) => l.projectId || l.partyId || l.narration)) return null;
-  return { date: v.date, narration: v.narration, fromAccountId: from.accountId, toAccountId: to.accountId, amountPaise: v.amountPaise };
+  return { date: v.date, narration: v.narration, fromAccountId: from.accountId, toAccountId: to.accountId, amountPaise: v.amountPaise, instrumentRef: v.instrumentRef ?? '' };
 }
