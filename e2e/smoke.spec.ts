@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
 /**
@@ -21,7 +22,12 @@ const MANAGER = { name: `Manager ${RUN}`, phone: randomPhone(), password: 'manag
 const ACCOUNTANT = { name: `Accountant ${RUN}`, phone: randomPhone(), password: 'accountant-pass-1', role: 'accountant' };
 
 const PROJECT = { code: `SMK-${RUN}`.slice(0, 20), name: `Smoke Site ${RUN}` };
-const VENDOR = { name: `Smoke Cement ${RUN}`, gstin: '23ABCDE1234F1Z5' };
+/** A PAN unique to this run: a fixed GSTIN's PAN would match an earlier run's party in a shared database. */
+const uniquePan = () => {
+  const letter = () => String.fromCharCode(65 + randomInt(26));
+  return `${letter()}${letter()}${letter()}C${letter()}${String(randomInt(10_000)).padStart(4, '0')}${letter()}`;
+};
+const VENDOR = { name: `Smoke Cement ${RUN}`, gstin: `23${uniquePan()}1Z5` };
 const LABOURER = { name: `Ramesh ${RUN}`, trade: 'Mason' };
 const BILL_NO = `INV-${RUN}`;
 

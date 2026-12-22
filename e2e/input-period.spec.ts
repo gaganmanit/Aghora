@@ -1,7 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { photo } from './asset-fixture';
+
+/** A PAN unique to this run: a fixed GSTIN's PAN would match an earlier run's party in a shared database. */
+const uniquePan = () => {
+  const letter = () => String.fromCharCode(65 + randomInt(26));
+  return `${letter()}${letter()}${letter()}C${letter()}${String(randomInt(10_000)).padStart(4, '0')}${letter()}`;
+};
 
 test.use({ serviceWorkers: 'block', actionTimeout: 12_000 });
 
@@ -78,7 +84,8 @@ test('traces supplier and contractor input tax through posting and reversal mont
   };
 
   // An interstate supplier gives a distinct IGST amount including paise.
-  const vendor = await api('parties', { type: 'vendor', name: 'Fictional supplier ' + run, stateCode: '27', gstin: '27ABCDE1234F1Z5' });
+  const pan = uniquePan();
+  const vendor = await api('parties', { type: 'vendor', name: 'Fictional supplier ' + run, stateCode: '27', gstin: `27${pan}1Z5` });
   const purchase = await api('purchase-bills', {
     partyId: vendor.id, billNo: 'INPUT-' + run, billDate: postingDate, projectId: project.id, placeOfSupply: '23',
     lines: [{ description: 'Fictional cement', hsnSac: '2523', accountId: materials.id, qty: '10', unit: 'bag', ratePaise: 35_005, gstBps: 1800, itcEligible: true }],
@@ -88,7 +95,7 @@ test('traces supplier and contractor input tax through posting and reversal mont
 
   // A same-state contractor earns input credit on ten square metres of measured work.
   const contractor = await api('contractors', {
-    name: 'Fictional civil contractor ' + run, stateCode: '23', gstin: '23ABCDE1234F1Z5',
+    name: 'Fictional civil contractor ' + run, stateCode: '23', gstin: `23${pan}1Z5`,
     profile: { model: 'sqft_rate', defaultRetentionBps: 0, tdsSection: null },
   });
   const card = await api<WithItems>('rate-cards', {
