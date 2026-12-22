@@ -456,6 +456,25 @@ export interface RaPreview extends RaAmounts {
     onLedgerPaise: number;
     defaultPaise: number;
   };
+  /** Material against the norm, per material a norm on the order names (Pass 7, 4.4). */
+  materialCheck?: MaterialCheckRow[];
+}
+
+export interface MaterialCheckRow {
+  itemId: string;
+  itemName: string;
+  uom: string;
+  normQtyPerUnit: string;
+  tolerancePct: number;
+  measuredQtyToDate: string;
+  expectedQty: string;
+  allowedQty: string;
+  issuedQtyToDate: string;
+  excessQty: string;
+  avgRatePaise: number;
+  excessValuePaise: number;
+  deductedBeforePaise: number;
+  suggestedPaise: number;
 }
 
 export interface ContractsSummary {

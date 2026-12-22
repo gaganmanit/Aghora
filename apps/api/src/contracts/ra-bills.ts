@@ -49,6 +49,7 @@ import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { advanceRecovered } from './work-orders.js';
+import { materialCheck } from './materialCheck.js';
 import { recoveriesByIds, recoveriesOnLiveBills, reopenRaBillRecoveries, settleRaBillRecoveries } from '../inventory/recoveries.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
@@ -642,6 +643,7 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
       })),
       measurements: sheets,
       advance: p.advance,
+      materialCheck: await materialCheck(app.db, { id, projectId: p.header.projectId, contractorId: p.header.contractorId }, p.header.billDate),
     };
   });
 

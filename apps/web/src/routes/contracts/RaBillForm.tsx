@@ -44,6 +44,7 @@ import {
   type Recoverable,
   type WoSummary,
 } from './types';
+import { MaterialCheckPanel } from './MaterialCheckPanel';
 
 interface DeductionValues {
   key: number;
@@ -694,6 +695,13 @@ function Terms({
                       );
                     })}
                   </ul>
+                )}
+                {!!previewData?.materialCheck?.length && (
+                  <MaterialCheckPanel
+                    rows={previewData.materialCheck}
+                    added={deductions.some((d) => d.kind === 'excess_material')}
+                    onAdd={(paise, reason) => setDeductions((ds) => [...ds, { key: ++dkey, kind: 'excess_material', reason, amountPaise: paise }])}
+                  />
                 )}
                 <SiteRecoveries
                   rows={rows}
