@@ -21,7 +21,9 @@ import {
   type DocStatus,
   type QuotationCreate,
   type QuotationPatch,
+  marginBps,
   type QuoteTier,
+  type Role,
 } from '@aghora/shared';
 import { nextNumber } from '../accounting/numbering.js';
 import type { Actor } from '../accounting/posting.js';
@@ -46,6 +48,7 @@ import { settings } from '../db/schema/masters.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
 import { advanceLead, logActivity } from './leads.js';
 import { revisionChanged } from '../db/revision.js';
+import { seesCost } from './tiers.js';
 
 const DOC_TYPE = 'quotation';
 const idParams = z.object({ id: z.string().uuid() });
@@ -69,7 +72,7 @@ type Input = Omit<QuotationCreate, 'leadId'>;
  * input; extras are the same for every tier; GST at setting `sales.gst_bps`. The discount is
  * the deepest cut of a quoted rate below its list rate.
  */
-async function prepare(db: Tx, leadId: string, input: Input): Promise<Prepared> {
+async function prepare(db: Tx, leadId: string, input: Input, costs?: Map<QuoteTier, number | null>): Promise<Prepared> {
   const [lead] = await db.select({ path: leads.path, stage: leads.stage }).from(leads).where(eq(leads.id, leadId));
   if (!lead) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown lead');
   if (lead.path !== 'turnkey') throw new DomainError('LEAD_NOT_TURNKEY', 422, 'Three-tier quotations are for turnkey construction leads');
@@ -92,6 +95,8 @@ async function prepare(db: Tx, leadId: string, input: Input): Promise<Prepared> 
       tagline: list.tagline,
       listRatePaise: list.ratePaise,
       ratePaise: quoted.ratePaise,
+      // Our cost is taken from the card when the quotation is made, then kept (Pass 7, 2.2).
+      costRatePaise: costs ? (costs.get(tier) ?? null) : (list.costRatePaise ?? null),
       specs: list.specs,
       constructionPaise: a.constructionPaise,
       extrasPaise: a.extrasPaise,
@@ -173,7 +178,8 @@ export async function getQuotation(db: DbOrTx, id: string) {
     builtUpSqft: areaOut(q.builtUpSqft)!,
     lead: lead!,
     floors: floors.map((f) => ({ name: f.name, areaSqft: areaOut(f.areaSqft)! })),
-    tiers: tiers.map(({ id: _id, quotationId: _q, ...t }) => t),
+    // Our cost never travels with the commercial document (Pass 7, 2.2): see presentQuotation.
+    tiers: tiers.map(({ id: _id, quotationId: _q, costRatePaise: _cost, ...t }) => t),
     extras: extras.map((e) => ({ description: e.description, qty: areaOut(e.qty)!, unit: e.unit, ratePaise: e.ratePaise, amountPaise: e.amountPaise })),
     stages: stages.map((s) => ({ name: s.name, bps: s.bps })),
     versions,
@@ -186,6 +192,29 @@ export async function getQuotation(db: DbOrTx, id: string) {
   };
 }
 export type QuotationDetail = Awaited<ReturnType<typeof getQuotation>>;
+
+/** The cost per sq ft each tier of a quotation was made with. */
+async function quotationCosts(db: DbOrTx, id: string): Promise<Map<QuoteTier, number | null>> {
+  const rows = await db.select({ tier: quotationTiers.tier, cost: quotationTiers.costRatePaise }).from(quotationTiers).where(eq(quotationTiers.quotationId, id));
+  return new Map(rows.map((r) => [r.tier, r.cost]));
+}
+
+/**
+ * What a reader receives: owners and managers also get each tier's cost and margin (display
+ * only; it never blocks approval). Print and PDF never do (Pass 7, 2.2).
+ */
+async function presentQuotation(db: DbOrTx, q: QuotationDetail, role: Role, print = false) {
+  const withNames = await withPeople(db, q);
+  if (print || !seesCost(role)) return withNames;
+  const costs = await quotationCosts(db, q.id);
+  return {
+    ...withNames,
+    tiers: q.tiers.map((t) => {
+      const costRatePaise = costs.get(t.tier) ?? null;
+      return { ...t, costRatePaise, marginBps: marginBps(t.ratePaise, costRatePaise) };
+    }),
+  };
+}
 
 function asInput(q: QuotationDetail): Input {
   return {
@@ -262,7 +291,7 @@ async function lockQuotationLead(tx: DbOrTx, id: string) {
 export async function createQuotation(tx: Tx, input: QuotationCreate, actor: Actor, audit: AuditInfo = {}, from?: { docNo: string; version: number; parentId: string }) {
   const { leadId, ...rest } = input;
   await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, leadId)).for('no key update');
-  const p = await prepare(tx, leadId, rest);
+  const p = await prepare(tx, leadId, rest, from ? await quotationCosts(tx, from.parentId) : undefined);
   if (input.pricingBasis) assertReviewedPricing(p, input.pricingBasis);
   const [row] = await tx
     .insert(quotations)
@@ -288,7 +317,7 @@ export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch,
   const { expectedUpdatedAt: _expected, ...values } = patch;
   const merged = quotationCreateSchema.parse({ leadId: locked.leadId, ...asInput(before), ...values });
   const { leadId, ...rest } = merged;
-  const p = await prepare(tx, leadId, rest);
+  const p = await prepare(tx, leadId, rest, await quotationCosts(tx, id));
   // Older tabs have no explicit review token and can save only while the snapshot still matches.
   assertReviewedPricing(p, patch.pricingBasis ?? quotationPricing(before.gstBps, before.tiers));
   const updatedAt = new Date(Math.max(Date.now(), locked.updatedAt.getTime() + 1));
@@ -344,7 +373,7 @@ registerDocType<QuoteDoc>(DOC_TYPE, {
   async beforeSubmit(tx, doc) {
     const q = await getQuotation(tx, doc.id);
     if (q.validUntil < todayIst()) throw new DomainError('QUOTE_EXPIRED', 422, 'The validity date has passed; set a new one before submitting');
-    const p = await prepare(tx, q.leadId, asInput(q));
+    const p = await prepare(tx, q.leadId, asInput(q), await quotationCosts(tx, doc.id));
     assertReviewedPricing(p, quotationPricing(q.gstBps, q.tiers));
     await tx.update(quotations).set({ ...p.header, updatedAt: new Date() }).where(eq(quotations.id, doc.id));
     await saveChildren(tx, doc.id, p);
@@ -418,20 +447,23 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/quotations', { preHandler: readers }, async (req) => listQuotations(app.db, listQuery.parse(req.query)));
 
-  app.get('/api/quotations/:id', { preHandler: readers }, async (req) => withPeople(app.db, await getQuotation(app.db, idParams.parse(req.params).id)));
+  app.get('/api/quotations/:id', { preHandler: readers }, async (req) => {
+    const { print } = z.object({ print: z.enum(['1']).optional() }).parse(req.query);
+    return presentQuotation(app.db, await getQuotation(app.db, idParams.parse(req.params).id), req.user.role, !!print);
+  });
 
   app.post('/api/quotations', { preHandler: writers }, async (req, reply) => {
     const body = quotationCreateSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => createQuotation(tx, body, actor, audit));
-    return reply.status(201).send(await withPeople(app.db, created));
+    return reply.status(201).send(await presentQuotation(app.db, created, req.user.role));
   });
 
   app.patch('/api/quotations/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = quotationPatchSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
-    return withPeople(app.db, await app.db.transaction((tx) => updateQuotation(tx, id, patch, actor, audit)));
+    return presentQuotation(app.db, await app.db.transaction((tx) => updateQuotation(tx, id, patch, actor, audit)), req.user.role);
   });
 
   app.post('/api/quotations/:id/revise', { preHandler: writers }, async (req, reply) => {
@@ -450,7 +482,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       // The rate card may have moved: tiers start from the old quoted rates; the form shows the new list rates.
       return createQuotation(tx, quotationCreateSchema.parse(input), actor, audit, { docNo: q.docNo!, version: q.version + 1, parentId: q.id });
     });
-    return reply.status(201).send(await withPeople(app.db, created));
+    return reply.status(201).send(await presentQuotation(app.db, created, req.user.role));
   });
 
   app.post('/api/quotations/:id/send', { preHandler: writers }, async (req) => {
@@ -465,7 +497,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       await logActivity(tx, q.leadId, 'quote', `Quotation ${q.docNo}${q.version > 1 ? ` v${q.version}` : ''} sent to the client`, actor.id, { type: 'quotation', id });
       await advanceLead(tx, q.leadId, 'quoted', actor, `quotation ${q.docNo} sent`);
       await writeAudit(tx, { actor, ...audit, action: 'send', entity: 'quotations', entityId: id });
-      return withPeople(tx, await getQuotation(tx, id));
+      return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
     });
   });
 
@@ -486,7 +518,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       await logActivity(tx, q.leadId, 'quote', `Client accepted the ${TIER_LABEL[tier]} tier of ${q.docNo}${note ? `: ${note}` : ''}`, actor.id, { type: 'quotation', id });
       await advanceLead(tx, q.leadId, 'negotiation', actor, `${TIER_LABEL[tier]} tier accepted`);
       await writeAudit(tx, { actor, ...audit, action: 'accept', entity: 'quotations', entityId: id, after: { tier, note: note ?? null } });
-      return withPeople(tx, await getQuotation(tx, id));
+      return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
     });
   });
 
@@ -502,7 +534,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       await tx.update(quotations).set({ outcome: 'declined', outcomeAt: new Date(), outcomeBy: actor.id, outcomeNote: reason, updatedAt: new Date() }).where(eq(quotations.id, id));
       await logActivity(tx, q.leadId, 'quote', `Client declined ${q.docNo}: ${reason}`, actor.id, { type: 'quotation', id });
       await writeAudit(tx, { actor, ...audit, action: 'decline', entity: 'quotations', entityId: id, after: { reason } });
-      return withPeople(tx, await getQuotation(tx, id));
+      return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
     });
   });
 
@@ -514,7 +546,7 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     if (!current) throw docNotFound();
     return app.db.transaction(async (tx) => {
       await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
-      return withPeople(tx, await getQuotation(tx, id));
+      return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
     });
   });
 }

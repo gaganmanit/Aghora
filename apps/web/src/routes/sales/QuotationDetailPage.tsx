@@ -1,5 +1,5 @@
 import { specification } from './proposal';
-import { bpsPct, can, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL, type QuoteTier } from '@aghora/shared';
+import { bpsPct, can, formatINR, marginLabel, QUOTE_TIERS, splitByStages, TIER_LABEL, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarClock, CalendarDays, Check, CircleX, Compass, CopyPlus, Handshake, MapPin, Pencil, Printer, Ruler, ScrollText, Send, ThumbsUp, UserRound } from 'lucide-react';
@@ -199,6 +199,17 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
             </p>
           </Callout>
         )}
+        {(quote.status === 'submitted' || quote.status === 'verified') && quote.tiers.some((t) => t.costRatePaise !== undefined) && (
+          <Callout tone="info" title="Margin on our cost (not printed)">
+            <ul className="space-y-0.5">
+              {quote.tiers.map((t) => (
+                <li key={t.tier}>
+                  {TIER_LABEL[t.tier]}: {marginLabel(t.ratePaise, t.costRatePaise ?? null)}
+                </li>
+              ))}
+            </ul>
+          </Callout>
+        )}
         {quote.superseded && quote.newerVersionId && (
           <Callout tone="info" title="A newer version exists">
             <p>
@@ -287,6 +298,11 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                         <dd>{formatINR(t.cgstPaise + t.sgstPaise)}</dd>
                       </div>
                     </dl>
+                    {t.costRatePaise !== undefined && (
+                      <p className="mt-3 border-t border-dashed border-slate-200 pt-2 text-label text-slate-600" title="Shown to owners and managers only. Never printed.">
+                        {marginLabel(t.ratePaise, t.costRatePaise)}
+                      </p>
+                    )}
                   </div>
                 </div>
               );

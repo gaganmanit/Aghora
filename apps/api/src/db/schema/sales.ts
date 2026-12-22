@@ -37,11 +37,17 @@ export const quoteTiers = pgTable(
     label: text('label').notNull(),
     tagline: text('tagline'),
     ratePaise: money('rate_paise'),
+    /** Our cost per sq ft (Pass 7, 2.2): owner-entered, never printed. Null: not known. */
+    costRatePaise: bigint('cost_rate_paise', { mode: 'number' }),
     specs: jsonb('specs').$type<SpecRow[]>().notNull(),
     updatedBy: uuid('updated_by').references(() => users.id),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check('quote_tiers_tier_check', sql`${t.tier} in ('essential', 'smart', 'premium')`), check('quote_tiers_rate_check', sql`${t.ratePaise} > 0`)],
+  (t) => [
+    check('quote_tiers_tier_check', sql`${t.tier} in ('essential', 'smart', 'premium')`),
+    check('quote_tiers_rate_check', sql`${t.ratePaise} > 0`),
+    check('quote_tiers_cost_rate_check', sql`${t.costRatePaise} is null or ${t.costRatePaise} >= 0`),
+  ],
 );
 
 /**
@@ -247,6 +253,8 @@ export const quotationTiers = pgTable(
     tagline: text('tagline'),
     listRatePaise: money('list_rate_paise'),
     ratePaise: money('rate_paise'),
+    /** The rate card's cost when this quotation was made (Pass 7, 2.2). Never printed. */
+    costRatePaise: bigint('cost_rate_paise', { mode: 'number' }),
     specs: jsonb('specs').$type<SpecRow[]>().notNull(),
     constructionPaise: money('construction_paise'),
     extrasPaise: money('extras_paise'),
@@ -256,7 +264,11 @@ export const quotationTiers = pgTable(
     roundOffPaise: bigint('round_off_paise', { mode: 'number' }).notNull(),
     totalPaise: money('total_paise'),
   },
-  (t) => [unique('quotation_tiers_tier_unique').on(t.quotationId, t.tier), check('quotation_tiers_rate_check', sql`${t.ratePaise} > 0`)],
+  (t) => [
+    unique('quotation_tiers_tier_unique').on(t.quotationId, t.tier),
+    check('quotation_tiers_rate_check', sql`${t.ratePaise} > 0`),
+    check('quotation_tiers_cost_rate_check', sql`${t.costRatePaise} is null or ${t.costRatePaise} >= 0`),
+  ],
 );
 
 export const quotationExtras = pgTable(

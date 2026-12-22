@@ -46,6 +46,11 @@ export function RateCardPage() {
                   <span className="ml-1 text-sm font-normal text-slate-500">per sq ft</span>
                 </p>
                 {t.tagline && <p className="mt-1 text-sm text-slate-600">{t.tagline}</p>}
+                {t.costRatePaise !== undefined && (
+                  <p className="mt-2 text-label text-slate-600">
+                    Our cost: {t.costRatePaise == null ? 'not entered' : `${formatINR(t.costRatePaise).replace(/\.00$/, '')} per sq ft`} · never printed
+                  </p>
+                )}
               </header>
               <dl className="flex-1 divide-y divide-slate-100 text-sm">
                 {t.specs.map((s, i) => (
@@ -128,10 +133,15 @@ interface SpecDraft extends SpecRow {
 function TierDrawer({ tier, onClose }: { tier: RateTier; onClose: () => void }) {
   const qc = useQueryClient();
   const [rate, setRate] = useState<number | null>(tier.ratePaise);
+  const [cost, setCost] = useState<number | null>(tier.costRatePaise ?? null);
   const [tagline, setTagline] = useState(tier.tagline ?? '');
   const [specs, setSpecs] = useState<SpecDraft[]>(() => tier.specs.map((s) => ({ ...s, key: specKey++ })));
   const [submitted, setSubmitted] = useState(false);
-  const body = { ratePaise: rate ?? 0, tagline: tagline.trim() || null, specs: specs.map(({ label, value }) => ({ label: label.trim(), value: value.trim() })) };
+  const body = {
+    ratePaise: rate ?? 0, tagline: tagline.trim() || null, specs: specs.map(({ label, value }) => ({ label: label.trim(), value: value.trim() })),
+    // Only a reader who was given the cost sends it back; otherwise it stays as it is.
+    ...(tier.costRatePaise !== undefined ? { costRatePaise: cost } : {}),
+  };
   const parsed = tierUpdateSchema.safeParse(body);
   const errors = submitted && !parsed.success ? fieldErrors(parsed.error) : {};
   const save = useMutation({
@@ -176,6 +186,11 @@ function TierDrawer({ tier, onClose }: { tier: RateTier; onClose: () => void }) 
           <Field label="Tagline" hint="One line under the tier name" error={errors.tagline}>
             <Input value={tagline} maxLength={160} onChange={(e) => setTagline(e.target.value)} />
           </Field>
+          {tier.costRatePaise !== undefined && (
+            <Field label="Our cost per sq ft (never printed)" hint="Owners and managers see the margin on each quotation. Leave empty if not known." error={errors.costRatePaise}>
+              <MoneyInput aria-label="Our cost per sq ft (never printed)" value={cost} onChange={setCost} invalid={!!errors.costRatePaise} />
+            </Field>
+          )}
         </div>
         <div>
           <div className="mb-2 flex items-center justify-between">

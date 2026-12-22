@@ -47,6 +47,8 @@ export const tierUpdateSchema = z
     ratePaise: z.number().int().min(100).max(100_000_000),
     tagline: z.string().trim().max(160).nullish(),
     specs: z.array(specRowSchema).min(1, "Give at least one specification").max(25),
+    /** Our cost per sq ft, never printed (Pass 7, 2.2). Left out: unchanged; null: not known. */
+    costRatePaise: z.number().int().min(0).max(100_000_000).nullish(),
   })
   .strict();
 export type TierUpdate = z.infer<typeof tierUpdateSchema>;

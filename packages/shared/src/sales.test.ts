@@ -6,6 +6,8 @@ import {
   checkDocTransition,
   DEFAULT_PAYMENT_STAGES,
   discountBps,
+  marginBps,
+  marginLabel,
   gstOn,
   openItemsFifo,
   paymentStagesSchema,
@@ -146,5 +148,19 @@ describe("JV approval sign-off rules", () => {
     expect(checkDocTransition("jv_approval", "manager", "approve", ctx("verified")).ok).toBe(false);
     expect(checkDocTransition("jv_approval", "owner", "approve", ctx("verified")).ok).toBe(true);
     expect(checkDocTransition("jv_approval", "owner", "discard", ctx("draft")).ok).toBe(false);
+  });
+});
+
+describe("quotation margin (Pass 7, 2.2)", () => {
+  it("marginBps rounds and handles zero rate", () => {
+    expect(marginBps(220000, 180000)).toBe(1818);
+    expect(marginBps(200000, 199990)).toBe(1);
+    expect(marginBps(200000, 210000)).toBe(-500);
+    expect(marginBps(220000, null)).toBeNull();
+    expect(marginBps(0, 100)).toBeNull();
+  });
+  it("says the margin in plain words", () => {
+    expect(marginLabel(220000, 180000)).toBe("Margin 18.2% (₹400 per sq ft)");
+    expect(marginLabel(220000, null)).toBe("Margin not known");
   });
 });

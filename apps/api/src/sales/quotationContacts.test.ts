@@ -50,7 +50,9 @@ describe('Approved quotation contact details', () => {
     result(await go(w.accountant, 'PATCH', '/api/leads/' + leadId, { name: 'Fictional current customer', email: 'current@example.com', location: 'Current site' }));
     await setCompany({ ...company, companyName: 'Fictional current contractor', companyAddress: 'Current office' });
     const current = await get(q.id);
-    expect(current).toMatchObject({ status: 'posted', docNo: approved.docNo, version: 1, tiers: approved.tiers, documentContacts: { client, company } });
+    // The owner also sees cost and margin (Pass 7, 2.2); the accountant reads the same tiers without them.
+    const tiers = approved.tiers.map(({ costRatePaise: _c, marginBps: _m, ...t }: Record<string, unknown>) => t);
+    expect(current).toMatchObject({ status: 'posted', docNo: approved.docNo, version: 1, tiers, documentContacts: { client, company } });
     expect(current.lead).toMatchObject({ name: 'Fictional current customer', email: 'current@example.com', location: 'Current site' });
     const listing = result(await go(w.accountant, 'GET', '/api/quotations?leadId=' + leadId));
     expect(listing[0]).not.toHaveProperty('documentContacts');

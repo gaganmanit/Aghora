@@ -120,3 +120,25 @@ it.each([false, true])('uses the final status after a slow draft company check, 
     expect(build).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled', documentContacts: sampleDocumentContacts }), expect.anything(), expect.any(String));
   }
 });
+
+it('reads the print copy of the quotation, which never carries our cost', async () => {
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+  const quote = sampleQuotation({ documentContacts: sampleDocumentContacts });
+  const urls: string[] = [];
+  server.use(
+    http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
+    http.get('/api/quotations/:id', ({ request }) => { urls.push(new URL(request.url).search); return HttpResponse.json(quote); }),
+  );
+  const renderer = await import('./quotationPdf');
+  const buildPdf = renderer.buildQuotationPdf;
+  const saved: string[] = [];
+  vi.spyOn(renderer, 'buildQuotationPdf').mockImplementation((current, settings, today) => {
+    const pdf = buildPdf(current, settings, today);
+    pdf.save = ((filename: string) => { saved.push(filename); return pdf; }) as typeof pdf.save;
+    return pdf;
+  });
+  renderWithQuery(<QuotationPdfButton quote={quote} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(urls).toEqual(['?print=1']);
+});

@@ -10,7 +10,7 @@ import { BackLink, Button, cn, formatDate, LoadingState, LogoMark } from '../../
 import { docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
-import { quoteKey, sqft, type QuoteDetail } from './types';
+import { quotePrintKey, quotePrintPath, sqft, type QuoteDetail } from './types';
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
 const num = `${cell} text-right tabular-nums whitespace-nowrap`;
@@ -29,7 +29,7 @@ function previewBasis(quote: QuoteDetail, settings: Map<string, unknown> | undef
 
 function PrintPreview({ id }: { id: string }) {
   const q = useQuery({
-    queryKey: quoteKey(id), queryFn: async () => checkQuotationId(id, await api<QuoteDetail>(`/api/quotations/${id}`)),
+    queryKey: quotePrintKey(id), queryFn: async () => checkQuotationId(id, await api<QuoteDetail>(quotePrintPath(id))),
     retry: false, refetchOnWindowFocus: 'always',
   });
   const settingsQ = useSettings(!!q.data && !q.data.documentContacts);

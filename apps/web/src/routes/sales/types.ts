@@ -33,6 +33,9 @@ export const leadKey = (id: string) => ['sales', 'lead', id] as const;
 export const FOLLOW_UPS_KEY = ['sales', 'follow-ups'] as const;
 export const QUOTES_KEY = ['docs', 'quotation'] as const;
 export const quoteKey = (id: string) => ['doc', 'quotation', id] as const;
+/** The print copy: never carries our cost or margin (Pass 7, 2.2). */
+export const quotePrintKey = (id: string) => ['doc', 'quotation', id, 'print'] as const;
+export const quotePrintPath = (id: string) => `/api/quotations/${id}?print=1`;
 export const TIERS_KEY = ['sales', 'tiers'] as const;
 export const BOOKINGS_KEY = ['sales', 'bookings'] as const;
 export const bookingKey = (id: string) => ['sales', 'booking', id] as const;
@@ -144,6 +147,8 @@ export interface RateTier {
   label: string;
   tagline: string | null;
   ratePaise: number;
+  /** Owners and managers only: our cost per sq ft, never printed (Pass 7, 2.2). */
+  costRatePaise?: number | null;
   specs: SpecRow[];
   updatedBy: string | null;
   updatedAt: string;
@@ -177,6 +182,9 @@ export interface QuoteTierLine {
   tagline: string | null;
   listRatePaise: number;
   ratePaise: number;
+  /** Owners and managers only, never on the print copy (Pass 7, 2.2). */
+  costRatePaise?: number | null;
+  marginBps?: number | null;
   specs: SpecRow[];
   constructionPaise: number;
   extrasPaise: number;

@@ -1,4 +1,4 @@
-import { roundDiv } from "./money";
+import { formatINR, roundDiv } from "./money";
 import { daysBetween } from "./schemas/inventory";
 
 /**
@@ -231,6 +231,22 @@ export function tierAmounts(input: { builtUpSqft: string; ratePaise: number; ext
 export function discountBps(listRatePaise: number, quotedRatePaise: number): number {
   if (listRatePaise <= 0 || quotedRatePaise >= listRatePaise) return 0;
   return roundDiv(BigInt(listRatePaise - quotedRatePaise) * 10000n, BigInt(listRatePaise));
+}
+
+/**
+ * Margin of a quoted rate over our cost per sq ft, in basis points of the rate (Pass 7, 2.2):
+ * null when the cost is not known or the rate is not positive. Shown to the approver only.
+ */
+export function marginBps(ratePaise: number, costRatePaise: number | null): number | null {
+  if (costRatePaise == null || ratePaise <= 0) return null;
+  return Math.round(((ratePaise - costRatePaise) * 10000) / ratePaise);
+}
+
+/** "Margin 18.2% (₹400 per sq ft)", or "Margin not known". Never printed. */
+export function marginLabel(ratePaise: number, costRatePaise: number | null): string {
+  const bps = marginBps(ratePaise, costRatePaise);
+  if (bps === null || costRatePaise == null) return "Margin not known";
+  return `Margin ${Number((bps / 100).toFixed(1))}% (${formatINR(ratePaise - costRatePaise).replace(/\.00$/, "")} per sq ft)`;
 }
 
 /**

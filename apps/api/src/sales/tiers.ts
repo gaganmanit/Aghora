@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { QUOTE_TIERS, tierUpdateSchema } from '@aghora/shared';
+import { QUOTE_TIERS, tierUpdateSchema, type Role } from '@aghora/shared';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
@@ -10,16 +10,20 @@ import { actorAndAudit, notFound, officeOnly } from './common.js';
 
 const tierParams = z.object({ tier: z.enum(QUOTE_TIERS) });
 
-/** The rate card, cheapest tier first. */
-export async function listTiers(db: DbOrTx) {
+/** The rate card, cheapest tier first. Our cost per sq ft only for owners and managers (Pass 7, 2.2). */
+export async function listTiers(db: DbOrTx, role?: Role) {
   const rows = await db.select().from(quoteTiers).orderBy(asc(quoteTiers.ratePaise));
   const order = new Map(QUOTE_TIERS.map((t, i) => [t, i]));
-  return rows.sort((a, b) => order.get(a.tier)! - order.get(b.tier)!);
+  const sorted = rows.sort((a, b) => order.get(a.tier)! - order.get(b.tier)!);
+  return seesCost(role) ? sorted : sorted.map(({ costRatePaise: _cost, ...t }) => t);
 }
 
-/** Rate card: the office reads it; the owner changes a tier's rate and spec sheet (audited). */
+/** Owners and managers see our cost and the margin; nobody else, and never on paper. */
+export const seesCost = (role: Role | undefined) => role === 'owner' || role === 'manager';
+
+/** Rate card: the office reads it; the owner changes a tier's rate, cost and spec sheet (audited). */
 export async function tierRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/quote-tiers', { preHandler: officeOnly(app) }, async () => listTiers(app.db));
+  app.get('/api/quote-tiers', { preHandler: officeOnly(app) }, async (req) => listTiers(app.db, req.user.role));
 
   app.put('/api/quote-tiers/:tier', { preHandler: [app.authenticate, requirePermission('rates.manage')] }, async (req) => {
     const { tier } = tierParams.parse(req.params);
@@ -30,7 +34,11 @@ export async function tierRoutes(app: FastifyInstance): Promise<void> {
       if (!before) throw notFound('Tier');
       const [after] = await tx
         .update(quoteTiers)
-        .set({ ratePaise: body.ratePaise, tagline: body.tagline ?? null, specs: body.specs, updatedBy: actor.id, updatedAt: new Date() })
+        .set({
+          ratePaise: body.ratePaise, tagline: body.tagline ?? null, specs: body.specs,
+          ...(body.costRatePaise === undefined ? {} : { costRatePaise: body.costRatePaise }),
+          updatedBy: actor.id, updatedAt: new Date(),
+        })
         .where(eq(quoteTiers.tier, tier))
         .returning();
       await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'quote_tiers', entityId: tier, before, after });
