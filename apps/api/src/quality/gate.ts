@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { normalizeMilestone, QA_STAGE_LABEL } from '@aghora/shared';
+import { ERROR_MESSAGES, normalizeMilestone, QA_STAGE_LABEL } from '@aghora/shared';
 import { requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { workOrderMilestones, workOrders } from '../db/schema/contracts.js';
 import { qaInspectionItems, qaInspections } from '../db/schema/quality.js';
 import { DomainError } from '../errors.js';
+import { requiredStagesWithoutPass } from './billingStages.js';
 
 const gateQuery = z.object({ projectId: z.string().uuid(), milestone: z.string().trim().min(1).max(100).optional() });
 
@@ -142,10 +143,16 @@ export async function assertWorkOrderQuality(db: Tx, wo: WorkOrderScope, milesto
   if (milestones.length === 0) return;
   await lockQualityProject(db, wo.projectId);
   const gate = await qualityGateForWorkOrder(db, wo, milestones);
-  if (!gate.blocked) return;
-  const failed = new Set(gate.failures.map((f) => normalizeMilestone(f.milestone ?? '')));
-  const held = [...new Set(milestones.filter((m) => failed.has(normalizeMilestone(m))))];
-  throw new DomainError('QA_GATE_BLOCKED', 409, 'Work on ' + held.map((name) => '"' + name + '"').join(', ') + ' is held by quality. ' + gate.reasons.join('; '));
+  if (gate.blocked) {
+    const failed = new Set(gate.failures.map((f) => normalizeMilestone(f.milestone ?? '')));
+    const held = [...new Set(milestones.filter((m) => failed.has(normalizeMilestone(m))))];
+    throw new DomainError('QA_GATE_BLOCKED', 409, 'Work on ' + held.map((name) => '"' + name + '"').join(', ') + ' is held by quality. ' + gate.reasons.join('; '));
+  }
+  // Stages the project ticked as needing a passed inspection (Pass 7): a pass of this
+  // contractor's work, or of the whole site, must be signed off first.
+  const keys = [...new Set(milestones.map(normalizeMilestone).filter(Boolean))];
+  const missing = await requiredStagesWithoutPass(db, wo.projectId, keys, await concerning(db, wo, keys));
+  if (missing.length) throw new DomainError('QA_PASS_REQUIRED', 409, ERROR_MESSAGES.QA_PASS_REQUIRED(missing.join(', ')));
 }
 
 /** 409 QA_GATE_BLOCKED when a failed inspection holds the milestone (used by the sales invoice approval). */

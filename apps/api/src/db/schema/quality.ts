@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -354,4 +355,20 @@ export const warranties = pgTable(
     index('warranties_project_idx').on(t.projectId),
     index('warranties_ends_idx').on(t.endsOn),
   ],
+);
+
+/** Stages of a project that need a passed inspection before they are marked done or billed (Pass 7). */
+export const qaBillingStages = pgTable(
+  'qa_billing_stages',
+  {
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    /** As `normalizeMilestone` gives it. */
+    milestoneKey: text('milestone_key').notNull(),
+    milestoneName: text('milestone_name').notNull(),
+    requiredBy: uuid('required_by').references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: 'qa_billing_stages_pkey', columns: [t.projectId, t.milestoneKey] })],
 );

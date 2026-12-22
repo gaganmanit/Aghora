@@ -314,3 +314,9 @@ export const dlpTicketPatchSchema = z
   .strict()
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");
 export type DlpTicketPatch = z.infer<typeof dlpTicketPatchSchema>;
+
+// --- stages that need a passed inspection before billing (Pass 7) ------------------------------
+
+/** The whole list of a project's stages that need a passed inspection; it replaces the saved list. */
+export const qaBillingStagesSchema = z.object({ names: z.array(text(100)).max(50) }).strict();
+export type QaBillingStages = z.infer<typeof qaBillingStagesSchema>;

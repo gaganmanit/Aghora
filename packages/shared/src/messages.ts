@@ -154,3 +154,11 @@ export const RECOVERY_JARGON = [
   /could not be confirmed/i,
   /kept privately/i,
 ] as const;
+
+/**
+ * One plain sentence for each error code that is not a "changed while open" conflict
+ * (Pass 7 on). The API sends these; screens may show them directly.
+ */
+export const ERROR_MESSAGES = {
+  QA_PASS_REQUIRED: (stage: string) => `Inspect and pass ${stage} before marking it done or billing it.`,
+} as const;

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { billingStageRoutes } from './billingStages.js';
 import { defectRoutes } from './defects.js';
 import { qualityGateRoutes } from './gate.js';
 import { handoverRoutes } from './handovers.js';
@@ -16,4 +17,5 @@ export async function qualityRoutes(app: FastifyInstance): Promise<void> {
   await app.register(handoverRoutes);
   await app.register(warrantyRoutes);
   await app.register(qualitySummaryRoutes);
+  await app.register(billingStageRoutes);
 }

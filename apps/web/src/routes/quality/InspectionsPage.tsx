@@ -10,6 +10,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, DataTable, Dialog, Field, formatDate, Input, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, Tabs, Textarea, type Column } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { SiteSelect, useSites } from '../site/parts';
+import { BillingStagesCard } from './BillingStagesCard';
 import { QualityFigures, QualityTabs } from './parts';
 import { docKey, listKey, type InspectionDetail, type InspectionRow, type TemplateRow } from './types';
 
@@ -26,6 +27,7 @@ export function InspectionsPage() {
   const list = useQuery({ queryKey: listKey('qa_inspection'), queryFn: () => api<InspectionRow[]>('/api/qa-inspections') });
   const sites = useSites().data ?? [];
   const canInspect = !!me && can(me.role, 'quality.inspect');
+  const site = projectId || (sites.length === 1 ? sites[0]!.id : '');
   const filtered = (list.data ?? []).filter((r) => (!projectId || r.projectId === projectId) && matches(q, r.docNo, r.templateName, r.location, r.milestone, r.projectCode, QA_STAGE_LABEL[r.stage]));
   const inTab = (r: InspectionRow, t: Tab) => (t === 'open' ? r.open : r.status === t);
   const rows = filtered.filter((r) => !tab || inTab(r, tab));
@@ -89,6 +91,7 @@ export function InspectionsPage() {
     <div>
       <PageHeader title="Quality" description="Check each stage against its checklist before the next one starts. A failed check holds its billing milestone." actions={newButton} tabs={<QualityTabs />} />
       <QualityFigures focus="inspections" />
+      {site ? <BillingStagesCard key={site} projectId={site} /> : sites.length > 1 && <p className="mb-4 text-sm text-slate-500">Choose a site below to see the stages that need a passed inspection before billing.</p>}
       <Tabs label="Status" tabs={tabs} value={tab} onChange={setTab} className="mb-4" />
       <ErrorBanner error={list.error} />
       <DataTable

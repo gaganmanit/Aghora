@@ -281,6 +281,13 @@
       "when": 1797220263532,
       "tag": "0039_signed_agreement_withdrawals",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0040_qa_billing_stages",
+      "breakpoints": true
     }
   ]
 }
