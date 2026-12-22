@@ -175,7 +175,7 @@ function SiteDayBody({ data, me }: { data: SiteDayRead; me: SessionUser }) {
         <ul className="divide-y divide-slate-100">
           {data.sites.map((site) => (
             <li key={site.projectId}>
-              <SiteCard site={site} isToday={data.isToday} me={me} />
+              <SiteCard site={site} date={data.date} isToday={data.isToday} me={me} />
             </li>
           ))}
         </ul>
@@ -242,7 +242,7 @@ function Section({ id, title, open, empty, note, children }: { id?: string; titl
   );
 }
 
-function SiteCard({ site, isToday, me }: { site: SiteRow; isToday: boolean; me: SessionUser }) {
+function SiteCard({ site, date, isToday, me }: { site: SiteRow; date: string; isToday: boolean; me: SessionUser }) {
   const [state, tone] = reportState(site, isToday);
   const [expanded, setExpanded] = useState(false);
   const reportedDays = site.days.filter((d) => d.reported).length;
@@ -306,7 +306,7 @@ function SiteCard({ site, isToday, me }: { site: SiteRow; isToday: boolean; me: 
           )
         )}
         {can(me.role, 'attendance.mark') && (
-          <Link to={LABOUR_PATH} aria-label={`Attendance for ${site.code}`} className={buttonClass({ size: 'sm', variant: 'secondary' })}>
+          <Link to={LABOUR_PATH} search={{ projectId: site.projectId, date } as never} aria-label={`Attendance for ${site.code}`} className={buttonClass({ size: 'sm', variant: 'secondary' })}>
             Attendance
           </Link>
         )}

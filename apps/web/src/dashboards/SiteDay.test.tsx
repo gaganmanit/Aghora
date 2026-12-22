@@ -97,7 +97,7 @@ describe('Site day', () => {
     expect(twr.textContent).toContain('Contractors: no report yet');
     expect(twr.textContent).toContain('5 of 7 days');
     expect(within(twr).getByRole('link', { name: 'Start report for TWR' }).getAttribute('href')).toBe('/dpr/new?projectId=tower');
-    expect(within(twr).getByRole('link', { name: 'Attendance for TWR' }).getAttribute('href')).toBe('/labour');
+    expect(within(twr).getByRole('link', { name: 'Attendance for TWR' }).getAttribute('href')).toBe('/labour?projectId=tower&date=2026-12-22');
     expect(within(twr).getByRole('link', { name: /Last report 21 Dec/ }).getAttribute('href')).toBe('/dpr/r-twr');
 
     const vil = siteRow('VIL');

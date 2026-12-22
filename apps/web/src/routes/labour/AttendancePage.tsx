@@ -18,6 +18,7 @@ import { LabourTabs } from './LabourTabs';
 import { PageHeader } from '../../components/ui/PageHeader';
 import type { AttendanceGrid, MarkResult } from './types';
 import { useGroupPhotoWork } from '../site/GroupPhoto';
+import { useSearchParam } from '../../components/charts';
 import { dprContextKey, DPR_LISTS_KEY, DPR_SUMMARY_KEY, tasksKey, type DprDetail, type ProjectTask } from '../site/types';
 
 const LAST_PROJECT_KEY = 'aghora.attendance.project';
@@ -41,8 +42,12 @@ export function AttendancePage() {
   const today = todayIst();
   const projects = useProjects();
   const projectRows = projects.data ?? [];
-  const [chosen, setChosen] = useState(() => localStorage.getItem(LAST_PROJECT_KEY) ?? '');
-  const [date, setDate] = useState(today);
+  // A link (Site day's "Attendance") may name the site and day: ?projectId=&date=. A site the user
+  // cannot see falls back below; a day after today is ignored.
+  const linkedProject = useSearchParam('projectId');
+  const linkedDate = useSearchParam('date');
+  const [chosen, setChosen] = useState(() => linkedProject ?? localStorage.getItem(LAST_PROJECT_KEY) ?? '');
+  const [date, setDate] = useState(() => (linkedDate && /^\d{4}-\d{2}-\d{2}$/.test(linkedDate) && linkedDate <= today ? linkedDate : today));
   const projectId = projectRows.some((p) => p.id === chosen) ? chosen : (projectRows[0]?.id ?? '');
   const draftKey = me && canMark && projectId ? `aghora.attendance.v1.${me.id}.${projectId}.${date}` : null;
   const operatorId = me?.id;
