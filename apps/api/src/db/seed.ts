@@ -116,8 +116,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'approval.owner_self_approve': true,
   'labour.hours_per_day': 8,
   'labour.ot_multiplier': 1,
-  /** TDS rate (bps) per section, applied to a purchase bill's taxable value. */
-  'tds.sections': { '194C-IND': 100, '194C-OTH': 200 },
+  /** TDS rate (bps) per section, applied to a purchase bill's taxable value. 194J and 194I: CA to confirm. */
+  'tds.sections': { '194C-IND': 100, '194C-OTH': 200, '194J-PROF': 1000, '194J-TECH': 200, '194I-PM': 200, '194I-LB': 1000 },
   /** POs above ₹1,00,000 need the owner's approval; a manager approves the rest. */
   'po.owner_approval_threshold_paise': 10_000_000,
   'grn.over_receipt_tolerance_pct': 5,

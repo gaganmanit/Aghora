@@ -82,7 +82,7 @@ export const purchaseBills = pgTable(
   (t) => [
     check('purchase_bills_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
     check('purchase_bills_posted_check', postedCheckSql(t)),
-    check('purchase_bills_tds_section_check', sql`${t.tdsSection} is null or ${t.tdsSection} in ('194C-IND', '194C-OTH')`),
+    check('purchase_bills_tds_section_check', sql`${t.tdsSection} is null or ${t.tdsSection} in ('194C-IND', '194C-OTH', '194J-PROF', '194J-TECH', '194I-PM', '194I-LB')`),
     // One live bill per supplier, financial year and bill number (case/punctuation-insensitive).
     uniqueIndex('purchase_bills_party_fy_bill_no_unique')
       .on(t.partyId, t.fy, t.billNoNorm)

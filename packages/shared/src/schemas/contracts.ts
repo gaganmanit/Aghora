@@ -3,7 +3,7 @@ import { computeLine } from "../gst";
 import { roundDiv } from "../money";
 import { tdsAmount } from "../tds";
 import { dateSchema } from "./accounting";
-import { MAX_LINE_PAISE, TDS_SECTIONS } from "./bills";
+import { CONTRACT_TDS_SECTIONS, MAX_LINE_PAISE } from "./bills";
 import { gstinSchema, panSchema } from "./masters";
 import { milliToQty, positiveQtySchema, qtyToMilli } from "./procurement";
 
@@ -95,7 +95,7 @@ export const contractorProfileSchema = z
     trades: text(200).nullish(),
     /** Defaults for new work orders. */
     defaultRetentionBps: bps.default(500),
-    tdsSection: z.enum(TDS_SECTIONS).nullish(),
+    tdsSection: z.enum(CONTRACT_TDS_SECTIONS).nullish(),
     notes: text(1000).nullish(),
   })
   .strict();
@@ -125,7 +125,7 @@ export const contractorCreateSchema = z
 export type ContractorCreate = z.infer<typeof contractorCreateSchema>;
 
 /** TDS section under 194C from a PAN: individuals and HUFs (4th letter P or H) pay 1%, others 2%. */
-export function tdsSectionForPan(pan: string | null | undefined): (typeof TDS_SECTIONS)[number] | null {
+export function tdsSectionForPan(pan: string | null | undefined): (typeof CONTRACT_TDS_SECTIONS)[number] | null {
   if (!pan || pan.length < 4) return null;
   return pan[3] === "P" || pan[3] === "H" ? "194C-IND" : "194C-OTH";
 }
@@ -228,7 +228,7 @@ const woFields = {
   advancePaise: paise.default(0),
   /** Share of each bill's gross recovered against the advance until it is cleared. */
   advanceRecoveryBps: bps.default(0),
-  tdsSection: z.enum(TDS_SECTIONS).nullish(),
+  tdsSection: z.enum(CONTRACT_TDS_SECTIONS).nullish(),
   terms: text(4000).nullish(),
   items: z.array(woItemSchema).min(1, "A work order needs at least one scope item").max(200),
   milestones: z.array(milestoneSchema).max(50).default([]),

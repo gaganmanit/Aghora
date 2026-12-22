@@ -10,13 +10,39 @@ export const SALES_INVOICE_PREFIX = "SI";
 export const DEFAULT_SAC = "9954";
 
 /** TDS sections a purchase bill can deduct under; rates (bps) come from setting `tds.sections`. */
-export const TDS_SECTIONS = ["194C-IND", "194C-OTH"] as const;
+export const TDS_SECTIONS = ["194C-IND", "194C-OTH", "194J-PROF", "194J-TECH", "194I-PM", "194I-LB"] as const;
 export type TdsSection = (typeof TDS_SECTIONS)[number];
+
+/** Work orders and RA bills deduct under 194C only (contractors). */
+export const CONTRACT_TDS_SECTIONS = ["194C-IND", "194C-OTH"] as const satisfies readonly TdsSection[];
+export type ContractTdsSection = (typeof CONTRACT_TDS_SECTIONS)[number];
+
+/** What each section is for, as the bill form lists it. The 194J and 194I rates are for the CA to confirm. */
+export const TDS_SECTION_LABEL: Record<TdsSection, string> = {
+  "194C-IND": "194C contractor (individual or HUF)",
+  "194C-OTH": "194C contractor (firm or company)",
+  "194J-PROF": "194J professional fees 10%",
+  "194J-TECH": "194J technical services 2%",
+  "194I-PM": "194I machinery or equipment hire 2%",
+  "194I-LB": "194I land or building rent 10%",
+};
+
+/** Sections whose rates the CA has not confirmed yet (the bill form shows "CA to confirm rate"). */
+export const TDS_SECTIONS_CA_TO_CONFIRM: readonly TdsSection[] = ["194J-PROF", "194J-TECH", "194I-PM", "194I-LB"];
 
 const bps = z.number().int().min(0).max(10000);
 
-/** Value of setting `tds.sections`: basis points per section, e.g. {"194C-IND":100,"194C-OTH":200}. */
-export const tdsSectionsSchema = z.object({ "194C-IND": bps, "194C-OTH": bps }).strict();
+/** Value of setting `tds.sections`: basis points per section, e.g. {"194C-IND":100,"194C-OTH":200,"194J-PROF":1000}. */
+export const tdsSectionsSchema = z
+  .object({
+    "194C-IND": bps,
+    "194C-OTH": bps,
+    "194J-PROF": bps.optional(),
+    "194J-TECH": bps.optional(),
+    "194I-PM": bps.optional(),
+    "194I-LB": bps.optional(),
+  })
+  .strict();
 
 /** Largest taxable value of one line (₹1,000 crore), so document totals stay exact integers. */
 export const MAX_LINE_PAISE = 10_000_000_000_000;

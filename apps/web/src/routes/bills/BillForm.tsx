@@ -1,4 +1,4 @@
-import { formatINR, normalizeBillNo, TDS_SECTIONS, type TdsSection, RECOVERY } from '@aghora/shared';
+import { formatINR, normalizeBillNo, TDS_SECTION_LABEL, TDS_SECTIONS, TDS_SECTIONS_CA_TO_CONFIRM, type TdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
@@ -403,12 +403,16 @@ function BillFormInner({
               <StateOptions />
             </Select>
           </FormField>
-          <FormField label="TDS section" error={errors.tdsSection?.message}>
+          <FormField
+            label="TDS section"
+            error={errors.tdsSection?.message}
+            hint={values.tdsSection && TDS_SECTIONS_CA_TO_CONFIRM.includes(values.tdsSection) ? 'CA to confirm rate' : undefined}
+          >
             <Select aria-invalid={!!errors.tdsSection} {...register('tdsSection')}>
               <option value="">No TDS</option>
               {tdsChoices.map((t: TdsSection) => (
                 <option key={t} value={t}>
-                  {t} ({bpsLabel(settings.tdsSections[t]!)})
+                  {TDS_SECTION_LABEL[t]} ({bpsLabel(settings.tdsSections[t]!)})
                 </option>
               ))}
             </Select>
