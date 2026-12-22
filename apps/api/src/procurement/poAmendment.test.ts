@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { ERROR_MESSAGES } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { todayIst } from '../approvals/workflow.js';
 import { parties } from '../db/schema/masters.js';
+import { MIGRATIONS_DIR } from '../db/migrate.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 
 let w: BillWorld;
@@ -243,5 +246,34 @@ describe('changing an issued purchase order', () => {
   it('amendment rows cannot be edited', async () => {
     await expect(w.db.execute(sql`update purchase_order_amendments set reason = 'changed later'`)).rejects.toMatchObject({ cause: { code: '23001' } });
     await expect(w.db.execute(sql`delete from purchase_order_amendments`)).rejects.toMatchObject({ cause: { code: '23001' } });
+  });
+});
+
+describe('migration 0057 (re-review N-4)', () => {
+  const backfill = readFileSync(join(MIGRATIONS_DIR, '0057_pass7_rereview_fixes.sql'), 'utf8');
+  const run = async () => {
+    for (const statement of backfill.split('--> statement-breakpoint')) if (statement.trim()) await w.db.execute(sql.raw(statement));
+  };
+  const pendingId = async (id: string) =>
+    (await w.db.execute<{ id: string | null }>(sql`select pending_amendment->>'id' as id from purchase_orders where id = ${id}`)).rows[0]!.id;
+
+  it('gives an id to a waiting change saved before changes had one, and a second run changes nothing', async () => {
+    const po = await issued('0');
+    read(await amend(w.accountant, po, { reason: 'Saved before ids', lines: [{ lineId: po.lines[0].id, qty: '110', ratePaise: 38_000 }] }));
+    const other = await issued('0');
+    read(await amend(w.accountant, other, { reason: 'Already has an id', lines: [{ lineId: other.lines[0].id, qty: '105', ratePaise: 38_000 }] }));
+    const kept = await pendingId(other.id);
+    // As written by c7eff2b: no id, so it could be neither approved nor rejected.
+    await w.db.execute(sql`update purchase_orders set pending_amendment = pending_amendment - 'id' where id = ${po.id}`);
+    expect(await pendingId(po.id)).toBeNull();
+
+    await run();
+    const given = await pendingId(po.id);
+    expect(given).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await pendingId(other.id)).toBe(kept);
+    await run();
+    expect(await pendingId(po.id)).toBe(given);
+    expect(read(await decide(w.manager, po, 'approve', undefined, given!)).amendmentNo).toBe(1);
+    read(await decide(w.manager, other, 'reject', 'Not needed'));
   });
 });
