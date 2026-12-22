@@ -18,7 +18,7 @@ import { JvForm } from './JvForm';
 import { AuthorityBadge, JvStatusBadge, SignOffBadge, TrancheBadge } from './parts';
 import { trancheBody, trancheDraft, TrancheFields, type TrancheDraft } from './TrancheFields';
 import { paymentRequestKey, readPaymentRequest } from './paymentRequest';
-import { acres, JV_PATH, JV_ROOT, jvKey, type JvDetail, type Tranche } from './types';
+import { acres, JV_PATH, JV_ROOT, jvKey, landownerStatementKey, type JvDetail, type LandownerStatement, type Tranche } from './types';
 
 const inr = (p: number) => formatINR(p).replace(/\.00$/, '');
 
@@ -289,6 +289,7 @@ function JvView({ jv }: { jv: JvDetail }) {
             />
           </Card>
           {jv.shareModel === 'area' && jv.totalSaleableSqft != null && <LandownerUnits jv={jv} />}
+          {jv.shareModel === 'revenue' && <LandownerStatementCard jvId={jv.id} />}
           <Card title="Landowners" bodyClassName="p-0">
             <ul className="divide-y divide-slate-100">
               {jv.landowners.map((o) => (
@@ -328,6 +329,40 @@ function LandownerUnits({ jv }: { jv: JvDetail }) {
       <p className="mt-1 text-label text-slate-500">
         {short > 0 ? `Mark ${sqftNo(short)} sq ft more as the landowners' share on the units page.` : short < 0 ? `${sqftNo(-short)} sq ft more than agreed is marked for the landowners.` : 'The landowners have their agreed area.'}
       </p>
+    </Card>
+  );
+}
+
+/** Pass 7, 2.8: what a revenue-share JV owes the landowners from posted collections, less the advance. */
+function LandownerStatementCard({ jvId }: { jvId: string }) {
+  const q = useQuery({ queryKey: landownerStatementKey(jvId), queryFn: () => api<LandownerStatement>(`/api/jv/${jvId}/landowner-statement`) });
+  const s = q.data;
+  const row = (label: string, value: number, strong = false) => (
+    <div className="flex items-baseline justify-between gap-3 py-1.5">
+      <dt className={cn('text-sm', strong ? 'font-semibold text-slate-900' : 'text-slate-600')}>{label}</dt>
+      <dd className={cn('text-sm tabular-nums', strong ? 'font-semibold text-slate-900' : 'text-slate-800')}>{formatINR(value)}</dd>
+    </div>
+  );
+  return (
+    <Card title="Landowner statement" titleId="landowner-statement" aria-labelledby="landowner-statement" description="From posted receipts on the linked project">
+      {q.error ? (
+        <ErrorBanner error={q.error} />
+      ) : !s ? (
+        <p className="text-sm text-slate-500">Loading…</p>
+      ) : (
+        <>
+          <dl className="divide-y divide-slate-100">
+            {row('Collected from buyers', s.collectionsPaise)}
+            {row(`Landowners’ share (${bpsPct(s.shareBps)})`, s.sharePaise)}
+            {row('Less advance paid', s.advancePaidPaise)}
+            {row(s.balancePaise < 0 ? 'Advance not yet earned' : 'Due to the landowners', Math.abs(s.balancePaise), true)}
+          </dl>
+          {s.depositPaidPaise > 0 && <p className="mt-2 text-label text-slate-500">Refundable deposit paid {formatINR(s.depositPaidPaise)} is not deducted.</p>}
+          <Callout tone="warning" className="mt-3">
+            <p>{s.note}</p>
+          </Callout>
+        </>
+      )}
     </Card>
   );
 }

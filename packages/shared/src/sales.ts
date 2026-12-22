@@ -460,3 +460,6 @@ export const DEFAULT_QUOTE_TERMS = [
   "Construction time is counted from the plinth stage and excludes delays from late payments, client changes or force majeure.",
   "This quotation is valid until the date shown. A civil labour contract or construction agreement will be signed on booking.",
 ].join("\n");
+
+/** Pass 7, 2.8: the tax point on money paid to landowners under a revenue-share JV (the CA confirms it). */
+export const LANDOWNER_TDS_NOTE = "TDS under 194-IC at 10% applies to money paid to the landowners. CA to confirm.";

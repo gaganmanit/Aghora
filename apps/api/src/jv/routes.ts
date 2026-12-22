@@ -7,6 +7,7 @@ import {
   can,
   daysBetween,
   DEFAULT_JV_APPROVALS,
+  ERROR_MESSAGES,
   fyOf,
   JV_AGREEMENT_PREFIX,
   JV_ADVANCE_ACCOUNT,
@@ -14,6 +15,7 @@ import {
   JV_APPROVAL_LABEL,
   JV_DEPOSIT_ACCOUNT,
   JV_SIGNOFF_PREFIX,
+  LANDOWNER_TDS_NOTE,
   jvApprovalCreateSchema,
   jvApprovalPatchSchema,
   jvCreateSchema,
@@ -47,7 +49,7 @@ import { approvalActions } from '../db/schema/documents.js';
 import { jvAgreements, jvApprovals, jvLandowners, jvTranchePayments, jvTranches } from '../db/schema/jv.js';
 import { users } from '../db/schema/identity.js';
 import { projects } from '../db/schema/masters.js';
-import { units } from '../db/schema/sales.js';
+import { bookingReceipts, bookings, units } from '../db/schema/sales.js';
 import { accounts } from '../db/schema/accounting.js';
 import { vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
 import { DomainError, conflict } from '../errors.js';
@@ -245,6 +247,39 @@ export async function getAgreement(db: DbOrTx, id: string, today = todayIst()) {
   };
 }
 export type JvDetail = Awaited<ReturnType<typeof getAgreement>>;
+
+/**
+ * Pass 7, 2.8: a revenue-share JV's statement for the landowners. Collections are posted booking
+ * receipts (token and payment, gross of client TDS) on the JV's project; the share less the posted
+ * advance is the balance. The refundable deposit is shown but not subtracted. Read only.
+ */
+export async function landownerStatement(db: DbOrTx, id: string) {
+  const [jv] = await db.select().from(jvAgreements).where(eq(jvAgreements.id, id));
+  if (!jv) throw notFound('JV agreement');
+  if (jv.shareModel !== 'revenue') throw new DomainError('NOT_REVENUE_SHARE', 409, ERROR_MESSAGES.NOT_REVENUE_SHARE);
+  const [sum] = jv.projectId
+    ? await db
+        .select({ total: sql<string>`coalesce(sum(${bookingReceipts.amountPaise}), 0)` })
+        .from(bookingReceipts)
+        .innerJoin(vouchers, eq(vouchers.id, bookingReceipts.voucherId))
+        .innerJoin(bookings, eq(bookings.id, bookingReceipts.bookingId))
+        .where(and(eq(bookings.projectId, jv.projectId), eq(vouchers.status, 'posted'), inArray(bookingReceipts.kind, ['token', 'payment'])))
+    : [{ total: '0' }];
+  const tranches = await tranchesOf(db, [id], todayIst());
+  const paid = (kind: string) => tranches.filter((t) => t.kind === kind).reduce((s, t) => s + t.paidPaise, 0);
+  const collectionsPaise = Number(sum!.total);
+  const sharePaise = Math.round((collectionsPaise * jv.ownerShareBps) / 10000);
+  const advancePaidPaise = paid('advance');
+  return {
+    collectionsPaise,
+    shareBps: jv.ownerShareBps,
+    sharePaise,
+    advancePaidPaise,
+    depositPaidPaise: paid('deposit'),
+    balancePaise: sharePaise - advancePaidPaise,
+    note: LANDOWNER_TDS_NOTE,
+  };
+}
 
 async function saveOwners(tx: Tx, agreementId: string, owners: JvCreate['landowners']): Promise<void> {
   await tx.delete(jvLandowners).where(eq(jvLandowners.agreementId, agreementId));
@@ -449,6 +484,7 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/jv/summary', { preHandler: readers }, async () => jvSummary(app.db));
   app.get('/api/jv', { preHandler: readers }, async () => listAgreements(app.db));
   app.get('/api/jv/:id', { preHandler: readers }, async (req) => getAgreement(app.db, idParams.parse(req.params).id));
+  app.get('/api/jv/:id/landowner-statement', { preHandler: readers }, async (req) => landownerStatement(app.db, idParams.parse(req.params).id));
 
   app.post('/api/jv', { preHandler: writers }, async (req, reply) => {
     const body = jvCreateSchema.parse(req.body);

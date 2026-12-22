@@ -126,3 +126,15 @@ export interface JvSummary {
 
 /** Acres from sq ft, for land people think of in acres. */
 export const acres = (sqft: string | number) => `${(Number(sqft) / 43_560).toLocaleString('en-IN', { maximumFractionDigits: 2 })} acres`;
+
+/** Pass 7, 2.8: GET /api/jv/:id/landowner-statement (revenue-share JVs). */
+export interface LandownerStatement {
+  collectionsPaise: number;
+  shareBps: number;
+  sharePaise: number;
+  advancePaidPaise: number;
+  depositPaidPaise: number;
+  balancePaise: number;
+  note: string;
+}
+export const landownerStatementKey = (id: string) => [...jvKey(id), 'landowner-statement'] as const;

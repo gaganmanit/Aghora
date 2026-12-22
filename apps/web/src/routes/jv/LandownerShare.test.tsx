@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
@@ -36,4 +36,22 @@ it('an area-share JV shows the landowner units against the area agreed', async (
   renderApp('/jv/' + id);
   const line = await screen.findByText(/^Landowner units/);
   expect(line.textContent).toBe('Landowner units 2,400 of 2,400 sq ft agreed (40% of 6,000)');
+});
+
+it('a revenue-share JV shows the landowner statement with the TDS point for the CA', async () => {
+  current = { ...current, shareModel: 'revenue', ownerShareBps: 3000, landownerAreaSqft: null, targetAreaSqft: null, totalSaleableSqft: null };
+  server.use(http.get(`/api/jv/${id}/landowner-statement`, () => HttpResponse.json({
+    collectionsPaise: 1_000_000_000, shareBps: 3000, sharePaise: 300_000_000, advancePaidPaise: 100_000_000, depositPaidPaise: 50_000_000, balancePaise: 200_000_000,
+    note: 'TDS under 194-IC at 10% applies to money paid to the landowners. CA to confirm.',
+  })));
+  renderApp('/jv/' + id);
+  const card = await screen.findByRole('region', { name: 'Landowner statement' });
+  await within(card).findByText('Due to the landowners');
+  expect(card.textContent).toContain('Collected from buyers₹1,00,00,000.00');
+  expect(card.textContent).toContain('Landowners’ share (30%)₹30,00,000.00');
+  expect(card.textContent).toContain('Less advance paid₹10,00,000.00');
+  expect(card.textContent).toContain('Due to the landowners₹20,00,000.00');
+  expect(card.textContent).toContain('Refundable deposit paid ₹5,00,000.00 is not deducted.');
+  expect(card.textContent).toContain('CA to confirm');
+  expect(screen.queryByText(/^Landowner units/)).toBeNull();
 });
