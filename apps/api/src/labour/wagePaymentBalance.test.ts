@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
-import { ERROR_MESSAGES } from '@aghora/shared';
+import { ERROR_MESSAGES, fyOf } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry } from '../accounting/posting.js';
 import { todayIst } from '../approvals/workflow.js';
 import { attendance, wageSheets } from '../db/schema/labour.js';
 import { parties } from '../db/schema/masters.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
+import { waitForBlocked } from '../test/locks.js';
 
 /**
  * Pass 7 review I-5 and I-6: "Pay" pays only what is still owed on the sheet, and an advance is
@@ -192,5 +193,39 @@ describe('an advance is set off once (I-6)', () => {
     const refused = ok(await go(w.owner, 'POST', `/api/vouchers/${v.id}/approve`, {}), 409);
     expect(refused).toEqual({ code: 'ADVANCE_ALREADY_SET_OFF', message: ERROR_MESSAGES.ADVANCE_ALREADY_SET_OFF('Fictional Tinku') });
     expect(await ledger(a, '1150')).toBe(0);
+  });
+});
+
+describe('a wage voucher and an ordinary payment approved at once (re-review N-1)', () => {
+  it('do not deadlock on the labourer row', async () => {
+    const a = await labourer('Fictional Golu');
+    const first = await postedSheet([a]);
+    await postedSheet([a]); // a second week, still owed: the ordinary payment pays it
+    const wage = ok(await pay(first.id), 201);
+    const hand = await handVoucher(a, 50_000, { post: false });
+    for (const id of [wage.id, hand]) {
+      await attachReceipt(w, id);
+      ok(await go(w.accountant, 'POST', `/api/vouchers/${id}/submit`, {}));
+      ok(await go(w.manager, 'POST', `/api/vouchers/${id}/verify`, {}));
+    }
+    // Hold the PV series. The ordinary approval queues on it first; the wage approval then
+    // locks the labourer (its guard) and queues behind. Once the series is let go, the
+    // ordinary approval writes its journal line for the labourer while the wage approval
+    // holds the labourer's row and waits for the series. FOR UPDATE on the labourer
+    // blocked that line's foreign-key check, and Postgres killed one of the two.
+    let ordinary!: ReturnType<typeof go>;
+    let wageApproval!: ReturnType<typeof go>;
+    await w.db.transaction(async (tx) => {
+      await tx.execute(sql`insert into number_series (prefix, fy, next) values ('PV', ${fyOf(todayIst())}, 1) on conflict do nothing`);
+      await tx.execute(sql`select next from number_series where prefix = 'PV' and fy = ${fyOf(todayIst())} for update`);
+      ordinary = go(w.owner, 'POST', `/api/vouchers/${hand}/approve`, {});
+      await waitForBlocked(w.db, { count: 1, what: 'the ordinary approval' });
+      wageApproval = go(w.owner, 'POST', `/api/vouchers/${wage.id}/approve`, {});
+      await waitForBlocked(w.db, { count: 2, what: 'the wage approval' });
+    });
+    const [r1, r2] = await Promise.all([ordinary, wageApproval]);
+    expect(ok(r1).status).toBe('posted');
+    expect(ok(r2).status).toBe('posted');
+    expect(await ledger(a, '2120')).toBe(0);
   });
 });

@@ -443,10 +443,15 @@ export async function sheetPayable(
   return { legacy: sheet.legacyPayment, payPaise, setOffPaise: lines.reduce((t, l) => t + l.advancePaise, 0), paidEarlier: payPaise === 0, lines, earlierPayments };
 }
 
-/** Locks the labourers' party rows in one order, so Pay and the wage voucher checks take turns per labourer. */
+/**
+ * Locks the labourers' party rows in one order, so Pay and the wage voucher checks take turns per
+ * labourer. NO KEY UPDATE, not UPDATE (re-review N-1): it still makes two of these wait for each
+ * other, but lets the foreign-key check of a journal or voucher line for the labourer (KEY SHARE)
+ * through, so an ordinary payment that holds the PV series is not deadlocked against a wage voucher.
+ */
 async function lockLabourers(tx: Tx, partyIds: string[]): Promise<void> {
   if (partyIds.length === 0) return;
-  await tx.select({ id: parties.id }).from(parties).where(inArray(parties.id, partyIds)).orderBy(asc(parties.id)).for('update');
+  await tx.select({ id: parties.id }).from(parties).where(inArray(parties.id, partyIds)).orderBy(asc(parties.id)).for('no key update');
 }
 
 /**
