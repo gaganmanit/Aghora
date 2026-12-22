@@ -749,7 +749,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                 </Select>
               </Field>
               <IconButton icon={Trash2} label={`Remove material ${n + 1}`} className="size-11 sm:order-last" onClick={() => setMats((ms) => ms.filter((x) => x.key !== m.key))} />
-              <Field compact label={`Qty${it ? ` (${it.uom})` : ''}`} error={e.qty}>
+              <Field compact className="col-span-2 sm:col-span-1" label={`Qty${it ? ` (${it.uom})` : ''}`} error={e.qty}>
                 <Input
                   inputMode="decimal"
                   inputSize="lg"
@@ -759,7 +759,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                   onChange={(ev) => setMats((ms) => ms.map((x) => (x.key === m.key ? { ...x, qty: ev.target.value } : x)))}
                 />
               </Field>
-              <Field compact label="Used by">
+              <Field compact className="col-span-2 sm:col-span-1" label="Used by">
                 <Select className="min-h-11" value={m.contractorId} onChange={(ev) => setMats((ms) => ms.map((x) => (x.key === m.key ? { ...x, contractorId: ev.target.value } : x)))}>
                   <option value="">Direct work</option>
                   {contractors.map((x) => (
