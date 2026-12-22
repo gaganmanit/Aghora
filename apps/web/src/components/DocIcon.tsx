@@ -32,6 +32,7 @@ export const DOC_ICON: Record<DocType, LucideIcon> = {
   jv_approval: LandPlot,
   channel_partner: Handshake,
   debit_note: ReceiptText,
+  wo_variation: FileSignature,
 };
 
 /** Soft tint per document type, so lists of mixed documents scan quickly. */
@@ -64,6 +65,7 @@ export const DOC_TONE: Record<DocType, string> = {
   jv_approval: 'bg-lime-50 text-lime-700',
   channel_partner: 'bg-fuchsia-50 text-fuchsia-600',
   debit_note: 'bg-amber-50 text-amber-700',
+  wo_variation: 'bg-orange-50 text-orange-600',
 };
 
 /** The document type's icon in a tinted square. */

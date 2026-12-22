@@ -250,6 +250,8 @@ export interface WoDetail extends WoSummary {
   advanceOutstandingPaise?: number;
   advancePaidPaise?: number;
   hasRateOverride?: boolean;
+  /** Office only: the order's variations, oldest first (Pass 7, 4.3). */
+  variations?: WoVariation[];
   attachments: Attachment[];
   history: HistoryStep[];
 }
@@ -491,3 +493,43 @@ export const woDisplayStatus = (w: Pick<WoSummary, 'status' | 'workStatus'>) => 
 /** A measurement sheet once verified: waiting to be billed, on a bill still in approval, or billed (the bill posted). */
 export const mbDisplayStatus = (m: Pick<MbSummary, 'status' | 'raBillId' | 'raBillNo'>) =>
   m.status === 'posted' ? (m.raBillId ? (m.raBillNo ? 'billed' : 'in_billing') : 'verified_mb') : m.status;
+
+export const woVariationKey = (id: string) => ['doc', 'wo_variation', id] as const;
+
+/** One line of a work order variation: a new quantity for an order item, or a new rate-card item. */
+export interface WoVariationLine {
+  lineNo: number;
+  woItemId: string | null;
+  rateItemId: string | null;
+  newItemId: string | null;
+  isNew: boolean;
+  description: string;
+  unit: string;
+  qty: string;
+  ratePaise: number;
+  /** The order's quantity this line replaced, once approved. */
+  prevQty: string | null;
+  /** Before approval: the order's quantity now. */
+  orderQty: string | null;
+}
+
+export interface WoVariation extends DocCreator {
+  id: string;
+  workOrderId: string;
+  variationNo: number;
+  reason: string;
+  status: DocStatus;
+  docNo: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lines: WoVariationLine[];
+}
+
+export interface WoVariationDetail extends WoVariation {
+  woNo: string | null;
+  woTitle: string;
+  projectId: string;
+  projectCode: string;
+  contractorName: string;
+  history: HistoryStep[];
+}

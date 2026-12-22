@@ -236,6 +236,20 @@ function WorkOrderPreview({ id }: { id: string }) {
           ) : null}
         </div>
 
+        {wo.variations?.some((v) => v.status === 'posted') && (
+          <div className="mt-4 rounded border border-slate-300 px-3 py-2 print:border-slate-500">
+            <p className={boxTitle}>Variations approved</p>
+            <ul className="mt-0.5 space-y-0.5">
+              {wo.variations
+                .filter((v) => v.status === 'posted')
+                .map((v) => (
+                  <li key={v.id}>{`Variation ${v.variationNo}: ${v.reason}`}</li>
+                ))}
+            </ul>
+            <p className="mt-0.5 text-[11px] text-slate-600">The scope above already includes these changes.</p>
+          </div>
+        )}
+
         {wo.terms && (
           <div className="mt-4 rounded border border-slate-300 px-3 py-2 print:border-slate-500">
             <p className={boxTitle}>Terms and conditions</p>

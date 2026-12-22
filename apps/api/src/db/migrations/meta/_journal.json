@@ -365,6 +365,13 @@
       "when": 1797301100000,
       "tag": "0052_equipment_hires",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797301200000,
+      "tag": "0053_work_order_variations",
+      "breakpoints": true
     }
   ]
 }

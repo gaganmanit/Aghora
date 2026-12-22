@@ -111,6 +111,7 @@ const TYPE_TAB: Record<DocType, string> = {
   jv_approval: 'JV approvals',
   channel_partner: 'Channel partners',
   debit_note: 'Debit notes',
+  wo_variation: 'Work order variations',
 };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */

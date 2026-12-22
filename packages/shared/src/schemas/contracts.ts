@@ -444,3 +444,30 @@ export function defaultAdvanceRecovery(grossPaise: number, recoveryBps: number, 
   if (outstandingPaise <= 0 || recoveryBps <= 0) return 0;
   return Math.min(outstandingPaise, roundDiv(BigInt(grossPaise) * BigInt(recoveryBps), 10000n));
 }
+
+// --- work order variation (Pass 7, 4.3) -----------------------------------------------------------
+
+/**
+ * One line of a variation: a new quantity for an item already on the order (`woItemId`), or a new
+ * item from the order's rate card (`rateItemId`, with an optional description and agreed rate).
+ */
+export const woVariationLineSchema = z
+  .object({
+    woItemId: uuid.optional(),
+    rateItemId: uuid.optional(),
+    description: text(300).optional(),
+    qty: positiveQtySchema,
+    ratePaise: z.number().int().positive().max(MAX_LINE_PAISE).optional(),
+  })
+  .strict()
+  .refine((l) => !!l.woItemId !== !!l.rateItemId, { message: "Choose an item on the order, or a new item from the rate card" });
+export type WoVariationLine = z.infer<typeof woVariationLineSchema>;
+
+export const woVariationCreateSchema = z
+  .object({
+    reason: z.string().trim().min(5, "Say why the order changes, in a few words").max(500),
+    lines: z.array(woVariationLineSchema).min(1).max(50),
+  })
+  .strict()
+  .refine((v) => new Set(v.lines.map((l) => l.woItemId ?? l.rateItemId)).size === v.lines.length, { path: ["lines"], message: "Each item can be on one line" });
+export type WoVariationCreate = z.infer<typeof woVariationCreateSchema>;

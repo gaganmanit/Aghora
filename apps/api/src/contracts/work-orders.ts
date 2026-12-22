@@ -58,6 +58,7 @@ import { dailyReports, dprWork } from '../db/schema/site.js';
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, forbidden, loadContractor, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
+import { variationsOf } from './variations.js';
 
 const DOC_TYPE = 'work_order';
 const idParams = z.object({ id: z.string().uuid() });
@@ -383,6 +384,8 @@ export async function getWorkOrder(db: DbOrTx, id: string) {
     advanceOutstandingPaise: Math.max(0, h.advancePaise - recovered),
     advancePaidPaise: Math.max(0, await partyBalance(db, CONTRACTOR_ADVANCES_ACCOUNT, h.contractorId)),
     hasRateOverride: items.some((i) => i.rateOverride),
+    /** Variations not discarded (Pass 7, 4.3): approved ones changed the items above. */
+    variations: await variationsOf(db, id),
     attachments: await attachmentsOf(db, DOC_TYPE, id),
     history: await historyOf(db, DOC_TYPE, id),
   };
@@ -424,7 +427,7 @@ const MONEY_ITEM = ['ratePaise', 'cardRatePaise', 'amountPaise', 'verifiedValueP
 
 /** A work order as a supervisor sees it: scope and quantities, no rates, values or bills. */
 export function woWithoutMoney(wo: WorkOrderDetail) {
-  const { raBills: _b, attachments: _a, contractor, ...rest } = wo;
+  const { raBills: _b, attachments: _a, variations: _v, contractor, ...rest } = wo;
   return {
     ...omit(rest, MONEY_HEADER),
     contractor: { name: contractor.name, phone: contractor.phone },
@@ -453,7 +456,7 @@ function asInput(wo: WorkOrderDetail): WoCreate {
   };
 }
 
-const snapshot = (wo: WorkOrderDetail) => omit(wo, ['attachments', 'history', 'measurements', 'raBills']);
+const snapshot = (wo: WorkOrderDetail) => omit(wo, ['attachments', 'history', 'measurements', 'raBills', 'variations']);
 
 export async function createWorkOrder(tx: Tx, input: WoCreate, actor: Actor, audit: AuditInfo = {}) {
   const p = await prepareWo(tx, input);

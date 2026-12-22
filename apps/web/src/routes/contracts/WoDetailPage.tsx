@@ -55,6 +55,7 @@ import { todayIst } from '../../workflow';
 import { MbStatusBadge, pct, qtyUnit, ScopeBar, ScopeLegend, WoStatusBadge } from './parts';
 import { CONTRACT_KEYS, WORK_ORDERS_PATH, woKey, type Milestone, type WoDetail, type WoItem } from './types';
 import { WoForm } from './WoForm';
+import { openVariation, VariationsCard, VaryOrderButton } from './WoVariation';
 
 const WO_STEPS = { approve: 'Approved and issued', cancel: 'Cancelled' };
 const woStatusOf = (s: string) => (s === 'posted' ? 'issued' : s);
@@ -184,6 +185,8 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
   }, [needsBilling]);
   const mayMeasure = open && can(me.role, 'mb.record');
   const mayBill = open && can(me.role, 'ra_bills.create');
+  /** One variation at a time, on an issued open order (Pass 7, 4.3). */
+  const mayVary = open && hasMoney && can(me.role, 'contracts.manage') && !openVariation(wo);
   /** One bill at a time per order: while one is in progress, point to it instead of offering a new one. */
   const openRa = wo.raBills?.find((r) => r.status === 'draft' || r.status === 'submitted' || r.status === 'verified');
   const verifiedPct = hasMoney && wo.valuePaise ? pct(wo.verifiedValuePaise ?? 0, wo.valuePaise) : undefined;
@@ -278,6 +281,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
               </Link>
             )}
             {office && workflow.buttons}
+            {mayVary && <VaryOrderButton wo={wo} />}
             {mayBill && openRa && (
               <Link to="/ra-bills/$id" params={{ id: openRa.id }} className={buttonClass({ variant: mayMeasure ? 'secondary' : 'primary' })}>
                 <Calculator className="size-4" aria-hidden="true" />
@@ -527,6 +531,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
               </ol>
             </Card>
           )}
+          {wo.variations && wo.variations.length > 0 && <VariationsCard variations={wo.variations} />}
           {issued && (
             <Card title="Measurements" description={wo.measurements.length ? undefined : 'None recorded yet.'} bodyClassName="p-0">
               {wo.measurements.length > 0 && (

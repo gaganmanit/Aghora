@@ -192,5 +192,11 @@ export const ERROR_MESSAGES = {
   HIRE_OFF_BEFORE_ON: (onHire: string) => `The off-hire date cannot be before the on-hire date, ${onHire}.`,
   HIRE_ALREADY_OFF: (offHire: string) => `This was already marked off hire on ${offHire}.`,
   HIRE_FUTURE_DATE: 'A hire date cannot be after today.',
+  NOT_VARIABLE: 'Only an issued work order that is still open can be varied. A closed or cancelled order cannot.',
+  WO_VARIATION_PENDING: 'A variation of this order is already waiting. Approve, reject or discard it first.',
+  WO_QTY_BELOW_MEASURED: (line: string, measured: string) => `${line}: ${measured} is already measured, so the quantity cannot go below that.`,
+  WO_VARIATION_UNCHANGED: (line: string) => `${line}: the quantity is the same as on the order. Change it or remove the line.`,
+  WO_VARIATION_ITEM_ON_ORDER: (line: string) => `${line} is already on the order. Change its quantity instead of adding it again.`,
+  WO_VARIATION_KEPT: 'An approved variation stays on record. Make another variation to change the order back.',
   CONTRACTOR_NOT_ON_SITE: (name: string) => `${name} has no open work order on this site. Choose a contractor working here, or leave it as direct work.`,
 } as const;

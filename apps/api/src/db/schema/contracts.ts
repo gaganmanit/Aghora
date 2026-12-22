@@ -424,3 +424,61 @@ export const raBillDeductions = pgTable(
     check('ra_bill_deductions_amount_check', sql`${t.amountPaise} > 0`),
   ],
 );
+
+/**
+ * A variation of an issued, open work order (Pass 7, 4.3): extra items or changed quantities with
+ * a reason, approved like the order. Numbered per order; on approval its lines change the order's
+ * items, each keeping the quantity it replaced (prev_qty).
+ */
+export const workOrderVariations = pgTable(
+  'work_order_variations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workOrderId: uuid('work_order_id')
+      .notNull()
+      .references(() => workOrders.id),
+    variationNo: integer('variation_no').notNull(),
+    reason: text('reason').notNull(),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    docNo: text('doc_no').unique(),
+    journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('work_order_variations_no_unique').on(t.workOrderId, t.variationNo),
+    check('work_order_variations_no_check', sql`${t.variationNo} >= 1`),
+    check('work_order_variations_reason_check', sql`length(trim(${t.reason})) >= 5`),
+    statusCheck('work_order_variations_status_check', t.status),
+    check('work_order_variations_posted_check', sql`(${t.status} = 'posted') = (${t.docNo} is not null)`),
+    index('work_order_variations_wo_idx').on(t.workOrderId),
+  ],
+);
+
+/** A line of a variation: a changed quantity of an order item, or a new item from the order's rate card. */
+export const workOrderVariationLines = pgTable(
+  'work_order_variation_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    variationId: uuid('variation_id')
+      .notNull()
+      .references(() => workOrderVariations.id),
+    lineNo: integer('line_no').notNull(),
+    woItemId: uuid('wo_item_id').references(() => workOrderItems.id),
+    rateItemId: uuid('rate_item_id').references(() => rateCardItems.id),
+    description: text('description').notNull(),
+    unit: text('unit').notNull(),
+    qty: qty('qty').notNull(),
+    ratePaise: money('rate_paise'),
+    prevQty: qty('prev_qty'),
+    newItemId: uuid('new_item_id').references(() => workOrderItems.id),
+  },
+  (t) => [
+    unique('work_order_variation_lines_line_unique').on(t.variationId, t.lineNo),
+    check('work_order_variation_lines_qty_check', sql`${t.qty} > 0 and ${t.ratePaise} > 0`),
+    check('work_order_variation_lines_kind_check', sql`(${t.woItemId} is null) <> (${t.rateItemId} is null)`),
+  ],
+);
