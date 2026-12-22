@@ -4,6 +4,7 @@ import { REPORT_TABS, type ReportSearch } from './types';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const FY = /^\d{2}-\d{2}$/;
 
 /** Reads the URL's search params defensively: anything malformed is dropped. */
 export function validateSearch(raw: Record<string, unknown>): ReportSearch {
@@ -13,6 +14,7 @@ export function validateSearch(raw: Record<string, unknown>): ReportSearch {
     return v && DATE.test(v) ? v : undefined;
   };
   const month = str('month');
+  const fy = str('fy');
   const tab = REPORT_TABS.find((t) => t.id === raw.tab)?.id;
   return {
     tab,
@@ -22,6 +24,8 @@ export function validateSearch(raw: Record<string, unknown>): ReportSearch {
     accountId: str('accountId'),
     partyId: str('partyId'),
     projectId: str('projectId'),
+    asOf: date('asOf'),
+    fy: fy && FY.test(fy) && (Number(fy.slice(0, 2)) + 1) % 100 === Number(fy.slice(3)) ? fy : undefined,
   };
 }
 

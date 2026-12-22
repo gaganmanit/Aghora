@@ -13,7 +13,7 @@ import { drCr, marginPct, qs, type Range } from './params';
 import type { DaybookReport, GstSide, GstSummary, Head, HeadAmounts, InputReversal, InvoiceReversal, LedgerReport, ProjectCostReport, TrialBalanceReport } from './types';
 
 /** Loads one report as JSON; `enabled` false keeps it idle until its filters are complete. */
-function useReport<T>(name: string, params: Record<string, string | undefined>, enabled = true) {
+export function useReport<T>(name: string, params: Record<string, string | undefined>, enabled = true) {
   const query = qs(params);
   const path = `/api/reports/${name}?${query}`;
   const csvPath = `/api/reports/${name}?${query}&format=csv`;
@@ -26,10 +26,10 @@ function useReport<T>(name: string, params: Record<string, string | undefined>, 
   return { result, csvPath };
 }
 
-const period = (r: { from: string; to: string }) => `${formatDate(r.from)} – ${formatDate(r.to)}`;
+export const period = (r: { from: string; to: string }) => `${formatDate(r.from)} – ${formatDate(r.to)}`;
 
 /** Frame shared by every report: a card with title, period, status and the CSV button; skeleton while loading. */
-function ReportBody<T>({
+export function ReportBody<T>({
   state,
   csvPath,
   title,
@@ -86,7 +86,7 @@ function ReportBody<T>({
 
 // --- a financial table --------------------------------------------------------------------------
 
-interface Col {
+export interface Col {
   label: string;
   numeric?: boolean;
   /** Hidden below the sm breakpoint (the value is shown elsewhere on phones). */
@@ -96,7 +96,7 @@ interface Col {
   className?: string;
 }
 type RowKind = 'line' | 'group' | 'subtotal' | 'total' | 'entry';
-interface Row {
+export interface Row {
   key: string;
   kind?: RowKind;
   cells: ReactNode[];
@@ -106,7 +106,7 @@ interface Row {
  * Report table: group rows (shaded caption), line rows, subtotals (semibold, ruled) and a
  * grand total (bold, double top rule). Amount columns are right-aligned with tabular figures.
  */
-function FinTable({ cols, rows, label, empty, minWidth }: { cols: Col[]; rows: Row[]; label: string; empty?: string; minWidth?: string }) {
+export function FinTable({ cols, rows, label, empty, minWidth }: { cols: Col[]; rows: Row[]; label: string; empty?: string; minWidth?: string }) {
   if (rows.length === 0) return <EmptyState compact icon={FileSearch} title={empty ?? 'Nothing in this period.'} />;
   return (
     <div className="relative overflow-x-auto">
@@ -169,14 +169,14 @@ function FinTable({ cols, rows, label, empty, minWidth }: { cols: Col[]; rows: R
   );
 }
 
-const money = (paise: number) => formatINR(paise);
-const amt = (paise: number) => (paise ? money(paise) : '');
+export const money = (paise: number) => formatINR(paise);
+export const amt = (paise: number) => (paise ? money(paise) : '');
 /** A signed amount: negative in red parentheses. */
-const signed = (paise: number) =>
+export const signed = (paise: number) =>
   paise < 0 ? <span className="text-red-700">({money(-paise)})</span> : money(paise);
 const upper = (h: string) => h.toUpperCase();
 
-function Pill({ tone, icon: Icon, children, role }: { tone: 'green' | 'red'; icon: LucideIcon; children: ReactNode; role?: 'status' | 'alert' }) {
+export function Pill({ tone, icon: Icon, children, role }: { tone: 'green' | 'red'; icon: LucideIcon; children: ReactNode; role?: 'status' | 'alert' }) {
   return (
     <span
       role={role}

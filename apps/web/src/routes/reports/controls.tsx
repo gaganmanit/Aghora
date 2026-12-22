@@ -1,9 +1,11 @@
+import { fyOf } from '@aghora/shared';
 import { useMutation } from '@tanstack/react-query';
 import { Download, Search } from 'lucide-react';
 import { useState } from 'react';
 import { apiDownload, ApiError } from '../../api';
 import { Button, cn, FilterField, Input, Select, toast } from '../../components/ui';
 import { accountLabel } from '../../masterData';
+import { todayIst } from '../../workflow';
 import type { Account } from '../masters/types';
 import { quickRanges, type Range } from './params';
 
@@ -43,6 +45,32 @@ export function MonthPicker({ value, onChange }: { value: string; onChange: (m: 
   return (
     <FilterField label="Month" className="w-full sm:w-48">
       <Input type="month" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} />
+    </FilterField>
+  );
+}
+
+export function AsOfPicker({ value, onChange }: { value: string; onChange: (d: string) => void }) {
+  return (
+    <FilterField label="As on" className="w-full sm:w-44">
+      <Input type="date" className="tabular-nums" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} />
+    </FilterField>
+  );
+}
+
+/** The current and the five earlier financial years, as "26-27". */
+export function FyPicker({ value, onChange }: { value: string; onChange: (fy: string) => void }) {
+  const start = Number(fyOf(todayIst()).slice(0, 2));
+  const years = Array.from({ length: 6 }, (_, i) => `${String((start - i + 100) % 100).padStart(2, '0')}-${String((start - i + 101) % 100).padStart(2, '0')}`);
+  if (!years.includes(value)) years.unshift(value);
+  return (
+    <FilterField label="Financial year" className="w-full sm:w-44">
+      <Select value={value} onChange={(e) => onChange(e.target.value)}>
+        {years.map((y) => (
+          <option key={y} value={y}>
+            FY 20{y}
+          </option>
+        ))}
+      </Select>
     </FilterField>
   );
 }

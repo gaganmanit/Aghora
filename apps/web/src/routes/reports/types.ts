@@ -124,6 +124,10 @@ export const REPORT_TABS = [
   { id: 'project', label: 'Project cost' },
   { id: 'gst', label: 'GST summary' },
   { id: 'retention', label: 'Retention to tag' },
+  { id: 'pl', label: 'Profit and loss' },
+  { id: 'bs', label: 'Balance sheet' },
+  { id: 'tds', label: 'TDS register' },
+  { id: 'msme', label: 'Small supplier dues' },
 ] as const;
 export type ReportTab = (typeof REPORT_TABS)[number]['id'];
 
@@ -136,4 +140,62 @@ export interface ReportSearch {
   accountId?: string;
   partyId?: string;
   projectId?: string;
+  /** Balance sheet date. */
+  asOf?: string;
+  /** Financial year as "26-27" (TDS register). */
+  fy?: string;
+}
+
+/** One line of a statement: an account group with its accounts, or a single line. */
+export interface StatementGroup {
+  accountId: string | null;
+  code: string;
+  name: string;
+  amountPaise: number;
+  children?: StatementGroup[];
+}
+export interface ProfitLossReport {
+  from: string;
+  to: string;
+  income: StatementGroup[];
+  expenses: StatementGroup[];
+  totalIncomePaise: number;
+  totalExpensePaise: number;
+  profitPaise: number;
+}
+export interface BalanceSheetReport {
+  asOf: string;
+  fyStart: string;
+  assets: StatementGroup[];
+  liabilities: StatementGroup[];
+  funds: StatementGroup[];
+  profitThisYearPaise: number;
+  profitEarlierYearsPaise: number;
+  totalAssetsPaise: number;
+  totalLiabilitiesAndFundsPaise: number;
+}
+export interface TdsRegisterReport {
+  fy: string;
+  today: string;
+  months: Array<{ month: string; section: string; deductedPaise: number; depositedPaise: number; shortPaise: number; dueOn: string; status: 'paid' | 'due' | 'overdue' }>;
+  parties: Array<{ partyId: string; name: string; pan: string | null; section: string; deductedPaise: number; note: string | null }>;
+}
+export interface MsmeDuesReport {
+  today: string;
+  note: string;
+  bills: Array<{
+    billId: string;
+    billNo: string | null;
+    billDate: string;
+    partyId: string;
+    partyName: string;
+    msmeType: 'micro' | 'small' | 'medium';
+    udyamNo: string | null;
+    creditDays: number | null;
+    outstandingPaise: number;
+    dueDate: string;
+    daysLeft: number;
+    status: 'Due' | 'Late';
+  }>;
+  mediumSuppliers: Array<{ partyId: string; name: string }>;
 }

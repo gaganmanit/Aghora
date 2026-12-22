@@ -1,12 +1,15 @@
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { ArrowRightLeft, BookOpen, BookText, Building2, Landmark, Receipt, Scale } from 'lucide-react';
+import { fyOf } from '@aghora/shared';
+import { ArrowRightLeft, BookOpen, BookText, Building2, FileCheck2, Landmark, Percent, Receipt, Scale, Store, TrendingUp } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Card, PageHeader, Tabs } from '../../components/ui';
+import { todayIst } from '../../workflow';
 import { projectLabel, useAccounts, useParties, useProjects } from '../../masterData';
-import { AccountPicker, MonthPicker, OptionSelect, RangePicker } from './controls';
+import { AccountPicker, AsOfPicker, FyPicker, MonthPicker, OptionSelect, RangePicker } from './controls';
 import { monthOf, rangeOf } from './params';
 import { DaybookPanel, GstPanel, LedgerPanel, ProjectCostPanel, TrialBalancePanel } from './panels';
 import { RetentionTagPanel } from './RetentionTagPanel';
+import { BalanceSheetPanel, MsmeDuesPanel, ProfitLossPanel, TdsRegisterPanel } from './statements';
 import { REPORT_TABS, type ReportSearch, type ReportTab } from './types';
 
 const ICONS: Record<ReportTab, LucideIcon> = {
@@ -17,6 +20,10 @@ const ICONS: Record<ReportTab, LucideIcon> = {
   project: Building2,
   gst: Receipt,
   retention: ArrowRightLeft,
+  pl: TrendingUp,
+  bs: FileCheck2,
+  tds: Percent,
+  msme: Store,
 };
 const TABS = REPORT_TABS.map((t) => ({ ...t, icon: ICONS[t.id] }));
 
@@ -41,7 +48,9 @@ export function ReportsPage() {
     set({ tab: next, accountId: undefined });
 
   const ledgerAccounts = (accounts.data ?? []).filter((a) => !a.isGroup && a.active && (tab !== 'cashbank' || a.isCashBank));
-  const dated = tab === 'daybook' || tab === 'ledger' || tab === 'cashbank' || tab === 'trial' || tab === 'project';
+  const dated = tab === 'daybook' || tab === 'ledger' || tab === 'cashbank' || tab === 'trial' || tab === 'project' || tab === 'pl';
+  const asOf = search.asOf ?? todayIst();
+  const fy = search.fy ?? fyOf(todayIst());
 
   const projectOptions = (projects.data ?? []).map((p) => ({ id: p.id, label: projectLabel(p) }));
 
@@ -50,9 +59,11 @@ export function ReportsPage() {
       <PageHeader title="Reports" description="Books of account, balances, project costing and GST for any period." />
       <Tabs tabs={TABS} value={tab} onChange={switchTab} label="Reports" />
 
-      {tab !== 'retention' && <Card flush className="mb-5" bodyClassName="flex flex-wrap items-end gap-3 p-4">
+      {tab !== 'retention' && tab !== 'msme' && <Card flush className="mb-5" bodyClassName="flex flex-wrap items-end gap-3 p-4">
         {dated && <RangePicker value={range} onChange={(r) => set(r)} />}
         {tab === 'gst' && <MonthPicker value={monthOf(search)} onChange={(month) => set({ month })} />}
+        {tab === 'bs' && <AsOfPicker value={asOf} onChange={(d) => set({ asOf: d })} />}
+        {tab === 'tds' && <FyPicker value={fy} onChange={(v) => set({ fy: v })} />}
         {(tab === 'ledger' || tab === 'cashbank') && (
           <>
             <div className="hidden basis-full md:block" aria-hidden="true" />
@@ -86,6 +97,10 @@ export function ReportsPage() {
       {tab === 'project' && <ProjectCostPanel range={range} projectId={search.projectId ?? ''} />}
       {tab === 'gst' && <GstPanel month={monthOf(search)} />}
       {tab === 'retention' && <RetentionTagPanel />}
+      {tab === 'pl' && <ProfitLossPanel range={range} />}
+      {tab === 'bs' && <BalanceSheetPanel asOf={asOf} />}
+      {tab === 'tds' && <TdsRegisterPanel fy={fy} />}
+      {tab === 'msme' && <MsmeDuesPanel />}
     </div>
   );
 }
