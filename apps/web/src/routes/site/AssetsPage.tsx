@@ -1,13 +1,14 @@
 import { can, type AssetCondition } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ArchiveX, CalendarClock, Plus, Wrench } from 'lucide-react';
+import { ArchiveX, CalendarClock, Plus, Truck, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, buttonClass, DataTable, formatDate, Money, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, TabLinks, Tabs, type Column } from '../../components/ui';
+import { Badge, Button, buttonClass, DataTable, formatDate, formatRupees, Money, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, TabLinks, Tabs, type Column } from '../../components/ui';
+import { HIRES_KEY, HireForm, OffHireDialog, type HireRow } from './HireForm';
 import { useSites } from './parts';
 import { ASSETS_PATH, listKey, type AssetRow } from './types';
 
@@ -18,6 +19,7 @@ export function AssetTabs() {
       links={[
         { to: ASSETS_PATH, label: 'Register', icon: Wrench, exact: true },
         { to: `${ASSETS_PATH}/write-offs`, label: 'Write-offs', icon: ArchiveX },
+        { to: `${ASSETS_PATH}/hired`, label: 'Hired', icon: Truck },
       ]}
     />
   );
@@ -158,3 +160,119 @@ export function AssetsPage() {
   );
 }
 
+
+const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
+
+/**
+ * Machinery and shuttering on hire at the sites: who supplied it, since when, and whether it has
+ * gone back. The office also sees the rate and the charge so far, to check the hire bill.
+ */
+export function HiredPage() {
+  const me = useMe().data;
+  const office = !!me && me.role !== 'supervisor';
+  const [projectId, setProjectId] = useState('');
+  const [open, setOpen] = useState<'on' | 'all'>('on');
+  const [adding, setAdding] = useState(false);
+  const [closing, setClosing] = useState<HireRow | null>(null);
+  const list = useQuery({ queryKey: HIRES_KEY, queryFn: () => api<HireRow[]>('/api/equipment-hires'), refetchOnWindowFocus: 'always' });
+  const sites = useSites().data ?? [];
+  const rows = (list.data ?? []).filter((h) => (!projectId || h.projectId === projectId) && (open === 'all' || !h.offHire));
+  const offButton = (h: HireRow) =>
+    !h.offHire && (
+      <Button size="sm" variant="secondary" aria-label={`Off hire: ${h.description}`} onClick={() => setClosing(h)}>
+        Off hire
+      </Button>
+    );
+  const columns: Column<HireRow>[] = [
+    {
+      header: 'Equipment',
+      cell: (h) => (
+        <div className="min-w-40">
+          <p className="font-medium text-slate-900">
+            {h.description}
+            {Number(h.qty) !== 1 && <span className="ml-1.5 font-normal text-slate-500">× {Number(h.qty)}</span>}
+          </p>
+          <p className="text-label text-slate-500">{h.partyName}</p>
+        </div>
+      ),
+    },
+    { header: 'Site', cell: (h) => <span className="font-medium whitespace-nowrap text-slate-700">{h.projectCode}</span> },
+    { header: 'On hire', cell: (h) => <span className="whitespace-nowrap">{formatDate(h.onHire)}</span> },
+    {
+      header: 'Off hire',
+      cell: (h) => (h.offHire ? <span className="whitespace-nowrap">{formatDate(h.offHire)}</span> : <Badge tone="amber">Still on hire</Badge>),
+    },
+    { header: 'Days', numeric: true, cell: (h) => days(h.daysOnHire) },
+    ...(office
+      ? [
+          { header: 'Rate', numeric: true, cell: (h: HireRow) => (h.ratePaise ? `${formatRupees(h.ratePaise)}/${h.ratePer}` : '') },
+          { header: 'Expected charge', numeric: true, cell: (h: HireRow) => <Money paise={h.chargePaise ?? 0} /> },
+        ]
+      : []),
+    { header: 'Action', srOnlyHeader: true, cell: (h) => offButton(h) },
+  ];
+  const addButton = (
+    <Button icon={Plus} onClick={() => setAdding(true)}>
+      Add hire
+    </Button>
+  );
+  return (
+    <div>
+      <PageHeader title="Site assets" description="Machinery and shuttering on hire: mark each off hire the day it goes back, so it stops costing money." actions={addButton} tabs={<AssetTabs />} />
+      <Tabs
+        label="Hire status"
+        tabs={[
+          { id: 'on' as const, label: 'On hire', count: list.data ? (list.data ?? []).filter((h) => !h.offHire && (!projectId || h.projectId === projectId)).length : undefined },
+          { id: 'all' as const, label: 'All' },
+        ]}
+        value={open}
+        onChange={setOpen}
+        className="mb-4"
+      />
+      <ErrorBanner error={list.error} />
+      <DataTable
+        label="Hired equipment"
+        columns={columns}
+        rows={rows}
+        rowKey={(h) => h.id}
+        loading={list.isPending}
+        pageSize={25}
+        toolbar={
+          sites.length > 1 && (
+            <TableToolbar>
+              <Select aria-label="Site" wrapperClassName="min-w-0 flex-1 sm:w-56 sm:flex-none" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                <option value="">All sites</option>
+                {sites.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+              </Select>
+            </TableToolbar>
+          )
+        }
+        empty={{ icon: Truck, title: open === 'on' ? 'Nothing on hire' : 'No hires recorded', description: 'Record a JCB, mixer or shuttering the day it comes to site.', action: addButton }}
+        mobileCard={(h) => (
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[15px] font-medium text-slate-900">
+                {h.description}
+                {Number(h.qty) !== 1 && <span className="font-normal text-slate-500"> × {Number(h.qty)}</span>}
+              </p>
+              <p className="mt-0.5 text-label text-slate-500">
+                {h.partyName} · {h.projectCode}
+              </p>
+              <p className="mt-0.5 text-label text-slate-500">
+                {formatDate(h.onHire)} to {h.offHire ? formatDate(h.offHire) : 'today'} · {days(h.daysOnHire)}
+                {office && h.chargePaise !== undefined && ` · ${formatRupees(h.chargePaise)}`}
+              </p>
+            </div>
+            <div className="shrink-0">{h.offHire ? <Badge size="sm">Off hire</Badge> : offButton(h)}</div>
+          </div>
+        )}
+      />
+      {adding && <HireForm projectId={projectId || undefined} onClose={() => setAdding(false)} />}
+      {closing && <OffHireDialog hire={closing} onClose={() => setClosing(null)} />}
+    </div>
+  );
+}

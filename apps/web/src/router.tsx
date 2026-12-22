@@ -54,7 +54,7 @@ import { TicketDetailPage, TicketsPage } from './routes/quality/TicketPages';
 import { WarrantiesPage } from './routes/quality/WarrantiesPage';
 import { AssetDetailPage } from './routes/site/AssetDetailPage';
 import { NewAssetPage } from './routes/site/AssetForm';
-import { AssetsPage } from './routes/site/AssetsPage';
+import { AssetsPage, HiredPage } from './routes/site/AssetsPage';
 import { AuditDetailPage } from './routes/site/AuditDetailPage';
 import { AuditsPage } from './routes/site/AuditsPage';
 import { ReconciliationPage } from './routes/site/ReconciliationPage';
@@ -577,6 +577,7 @@ const assetDetailRoute = createRoute({
   },
 });
 const writeoffsRoute = createRoute({ getParentRoute: () => appRoute, path: '/assets/write-offs', beforeLoad: assets, component: WriteoffsPage });
+const hiredRoute = createRoute({ getParentRoute: () => appRoute, path: '/assets/hired', beforeLoad: assets, component: HiredPage });
 const writeoffDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/assets/write-offs/$id',
@@ -815,6 +816,7 @@ const routeTree = rootRoute.addChildren([
     debitNotesRoute,
     newDebitNoteRoute,
     debitNoteDetailRoute,
+    hiredRoute,
     notFoundRoute,
   ]),
 ]);

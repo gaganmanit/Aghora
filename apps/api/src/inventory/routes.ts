@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { assetRoutes } from './assets.js';
 import { stockAuditRoutes } from './audits.js';
+import { hireRoutes } from './hires.js';
 import { reconciliationRoutes } from './reconciliation.js';
 import { sitePeopleRoutes } from './people.js';
 import { recoveryRoutes } from './recoveries.js';
@@ -18,4 +19,5 @@ export async function inventoryRoutes(app: FastifyInstance): Promise<void> {
   await app.register(assetRoutes);
   await app.register(inventorySummaryRoutes);
   await app.register(sitePeopleRoutes);
+  await app.register(hireRoutes);
 }

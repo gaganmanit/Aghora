@@ -329,3 +329,25 @@ export function verificationDueOn(lastVerifiedOn: string | null, acquiredOn: str
   return d.toISOString().slice(0, 10);
 }
 
+
+// --- hired equipment (Pass 7, 4.2) --------------------------------------------------------------
+
+export const HIRE_RATE_PER = ["day", "month"] as const;
+export type HireRatePer = (typeof HIRE_RATE_PER)[number];
+
+/** A hire recorded at the site or the office. The rate is kept from supervisors once saved. */
+export const hireCreateSchema = z
+  .object({
+    projectId: z.string().uuid(),
+    partyId: z.string().uuid(),
+    description: z.string().trim().min(2).max(200),
+    qty: positiveQtySchema.default("1"),
+    ratePaise: z.number().int().positive().max(1_000_000_000),
+    ratePer: z.enum(HIRE_RATE_PER),
+    onHire: dateSchema,
+    note: z.string().trim().max(300).nullish(),
+  })
+  .strict();
+export type HireCreate = z.infer<typeof hireCreateSchema>;
+
+export const hireOffSchema = z.object({ offHire: dateSchema }).strict();

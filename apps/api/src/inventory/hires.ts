@@ -1,0 +1,175 @@
+import type { FastifyInstance } from 'fastify';
+import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
+import { z } from 'zod';
+import { ERROR_MESSAGES, hireCreateSchema, hireOffSchema, qtyToMilli, type HireCreate, type HireRatePer } from '@aghora/shared';
+import { todayIst } from '../approvals/workflow.js';
+import { writeAudit } from '../audit/audit.js';
+import { assertProjectAccess, type AuthUser } from '../auth/guard.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { equipmentHires } from '../db/schema/inventory.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { DomainError } from '../errors.js';
+import { actorAndAudit, qtyOut, type AuditInfo } from '../procurement/common.js';
+
+const idParams = z.object({ id: z.string().uuid() });
+const listQuery = z.object({ projectId: z.string().uuid().optional() });
+
+const DAY_MS = 86_400_000;
+
+/** Days from `from` to `to`, both counted (0 when `to` is before `from`). */
+function daysInclusive(from: string, to: string): number {
+  const n = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS) + 1;
+  return Math.max(0, n);
+}
+
+/** A whole-paise share, half up: numerator / denominator. */
+function roundDiv(numerator: bigint, denominator: bigint): number {
+  return Number((2n * numerator + denominator) / (2n * denominator));
+}
+
+/**
+ * The expected hire charge up to `asOf` (or the off-hire date): days on hire counted inclusive,
+ * `(offHire ?? asOf) − onHire + 1`. A day rate is days × rate × qty; a month rate is charged by
+ * the day with a month as 30 days, rounded to the paisa.
+ */
+export function hireCharge(h: { onHire: string; offHire: string | null; ratePaise: number; ratePer: HireRatePer; qty: string }, asOf: string): number {
+  const days = BigInt(daysInclusive(h.onHire, h.offHire ?? asOf));
+  const value = days * BigInt(h.ratePaise) * qtyToMilli(h.qty);
+  return roundDiv(value, h.ratePer === 'day' ? 1000n : 30_000n);
+}
+
+type HireRow = typeof equipmentHires.$inferSelect & { projectCode: string; partyName: string };
+
+function view(h: HireRow, asOf: string) {
+  return {
+    id: h.id,
+    projectId: h.projectId,
+    projectCode: h.projectCode,
+    partyId: h.partyId,
+    partyName: h.partyName,
+    description: h.description,
+    qty: qtyOut(h.qty)!,
+    ratePaise: h.ratePaise,
+    ratePer: h.ratePer,
+    onHire: h.onHire,
+    offHire: h.offHire,
+    note: h.note,
+    daysOnHire: daysInclusive(h.onHire, h.offHire ?? asOf),
+    chargePaise: hireCharge(h, asOf),
+    createdAt: h.createdAt,
+  };
+}
+type HireView = ReturnType<typeof view>;
+
+/** Supervisors record and close hires but never see what they cost. */
+function forUser(user: AuthUser, h: HireView) {
+  if (user.role !== 'supervisor') return h;
+  const { ratePaise: _rate, ratePer: _per, chargePaise: _charge, ...rest } = h;
+  return rest;
+}
+
+const columns = { hire: equipmentHires, projectCode: projects.code, partyName: parties.name };
+
+async function loadHires(db: DbOrTx, where: SQL | undefined): Promise<HireRow[]> {
+  const rows = await db
+    .select(columns)
+    .from(equipmentHires)
+    .innerJoin(projects, eq(projects.id, equipmentHires.projectId))
+    .innerJoin(parties, eq(parties.id, equipmentHires.partyId))
+    .where(where)
+    .orderBy(asc(projects.code), desc(equipmentHires.onHire), asc(equipmentHires.description));
+  return rows.map((r) => ({ ...r.hire, projectCode: r.projectCode, partyName: r.partyName }));
+}
+
+async function getHire(db: DbOrTx, id: string) {
+  const [h] = await loadHires(db, eq(equipmentHires.id, id));
+  if (!h) throw new DomainError('HIRE_NOT_FOUND', 404, 'Hire not found');
+  return h;
+}
+
+/** Records machinery or shuttering hired for a site: an active project the user is on, an active supplier, dated up to today. */
+export async function createHire(tx: Tx, input: HireCreate, user: AuthUser, audit: AuditInfo = {}) {
+  assertProjectAccess(user, input.projectId);
+  const [project] = await tx.select({ status: projects.status }).from(projects).where(eq(projects.id, input.projectId));
+  if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
+  if (project.status !== 'active') throw new DomainError('PROJECT_CLOSED', 422, 'The project is closed');
+  const [party] = await tx.select({ type: parties.type, active: parties.active }).from(parties).where(eq(parties.id, input.partyId));
+  if (!party || party.type !== 'vendor' || !party.active) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Choose an active supplier');
+  if (input.onHire > todayIst()) throw new DomainError('HIRE_FUTURE_DATE', 422, ERROR_MESSAGES.HIRE_FUTURE_DATE);
+  const [row] = await tx
+    .insert(equipmentHires)
+    .values({
+      projectId: input.projectId,
+      partyId: input.partyId,
+      description: input.description,
+      qty: input.qty,
+      ratePaise: input.ratePaise,
+      ratePer: input.ratePer,
+      onHire: input.onHire,
+      note: input.note ?? null,
+      createdBy: user.id,
+    })
+    .returning({ id: equipmentHires.id });
+  const after = view(await getHire(tx, row!.id), todayIst());
+  await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'create', entity: 'equipment_hires', entityId: row!.id, after });
+  return after;
+}
+
+/** Marks a hire off: once only (HIRE_ALREADY_OFF), not before it came on hire (HIRE_OFF_BEFORE_ON) and not after today. */
+export async function offHire(tx: Tx, id: string, date: string, user: AuthUser, audit: AuditInfo = {}) {
+  const [locked] = await tx.select().from(equipmentHires).where(eq(equipmentHires.id, id)).for('update');
+  if (!locked) throw new DomainError('HIRE_NOT_FOUND', 404, 'Hire not found');
+  assertProjectAccess(user, locked.projectId);
+  if (locked.offHire) throw new DomainError('HIRE_ALREADY_OFF', 409, ERROR_MESSAGES.HIRE_ALREADY_OFF(locked.offHire));
+  if (date < locked.onHire) throw new DomainError('HIRE_OFF_BEFORE_ON', 422, ERROR_MESSAGES.HIRE_OFF_BEFORE_ON(locked.onHire));
+  if (date > todayIst()) throw new DomainError('HIRE_FUTURE_DATE', 422, ERROR_MESSAGES.HIRE_FUTURE_DATE);
+  await tx.update(equipmentHires).set({ offHire: date, updatedAt: new Date() }).where(eq(equipmentHires.id, id));
+  const after = view(await getHire(tx, id), todayIst());
+  await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'off_hire', entity: 'equipment_hires', entityId: id, before: { offHire: null }, after: { offHire: date } });
+  return after;
+}
+
+/**
+ * Hired equipment: every role records a hire and marks it off on its sites (supervisors on
+ * theirs). The office sees the rate, days on hire and the expected charge; supervisors see the
+ * days only.
+ */
+export async function hireRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/equipment-hires', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const q = listQuery.parse(req.query);
+    if (q.projectId) assertProjectAccess(req.user, q.projectId);
+    const sup = req.user.role === 'supervisor';
+    if (sup && req.user.projectIds.length === 0) return [];
+    const rows = await loadHires(
+      app.db,
+      and(q.projectId ? eq(equipmentHires.projectId, q.projectId) : undefined, sup ? inArray(equipmentHires.projectId, req.user.projectIds) : undefined),
+    );
+    const today = todayIst();
+    return rows.map((h) => forUser(req.user, view(h, today)));
+  });
+
+  /** Suppliers a hire can be from (supervisors cannot read the party master). */
+  app.get('/api/equipment-hires/suppliers', { preHandler: app.authenticate }, async () =>
+    app.db
+      .select({ id: parties.id, name: parties.name })
+      .from(parties)
+      .where(and(eq(parties.type, 'vendor'), eq(parties.active, true)))
+      .orderBy(asc(parties.name)),
+  );
+
+  app.post('/api/equipment-hires', { preHandler: app.authenticate }, async (req, reply) => {
+    const body = hireCreateSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    const created = await app.db.transaction((tx) => createHire(tx, body, req.user, audit));
+    return reply.status(201).send(forUser(req.user, created));
+  });
+
+  app.post('/api/equipment-hires/:id/off-hire', { preHandler: app.authenticate }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = hireOffSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    const saved = await app.db.transaction((tx) => offHire(tx, id, body.offHire, req.user, audit));
+    return forUser(req.user, saved);
+  });
+}

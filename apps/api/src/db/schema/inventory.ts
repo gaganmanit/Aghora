@@ -415,3 +415,37 @@ export const assetWriteoffs = pgTable(
     index('asset_writeoffs_asset_idx').on(t.assetId),
   ],
 );
+
+/** Machinery or shuttering hired for a site (Pass 7, 4.2): the charge runs from on-hire to off-hire, both days counted. */
+export const equipmentHires = pgTable(
+  'equipment_hires',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    description: text('description').notNull(),
+    qty: qty('qty').notNull().default('1'),
+    ratePaise: money('rate_paise'),
+    ratePer: text('rate_per', { enum: ['day', 'month'] }).notNull(),
+    onHire: date('on_hire').notNull(),
+    offHire: date('off_hire'),
+    note: text('note'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('equipment_hires_description_check', sql`length(trim(${t.description})) >= 2`),
+    check('equipment_hires_qty_check', sql`${t.qty} > 0`),
+    check('equipment_hires_rate_check', sql`${t.ratePaise} > 0`),
+    check('equipment_hires_rate_per_check', sql`${t.ratePer} in ('day', 'month')`),
+    check('equipment_hires_dates_check', sql`${t.offHire} is null or ${t.offHire} >= ${t.onHire}`),
+    index('equipment_hires_project_idx').on(t.projectId),
+  ],
+);

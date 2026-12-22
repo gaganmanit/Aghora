@@ -358,6 +358,13 @@
       "when": 1797301000000,
       "tag": "0051_stock_issue_contractor",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797301100000,
+      "tag": "0052_equipment_hires",
+      "breakpoints": true
     }
   ]
 }
