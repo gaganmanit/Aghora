@@ -203,7 +203,7 @@ function LeadFields({
           save.mutate();
         }}
       >
-        <ErrorBanner error={save.error} />
+        <ErrorBanner error={save.error} shownBelow={needsCheck && checkSaved ? ['LEAD_CHANGED'] : undefined} />
         {needsCheck && checkSaved && (
           <Callout
             tone="warning"
@@ -215,7 +215,14 @@ function LeadFields({
               </Button>
             }
           >
-            Your entries are still here. Checking does not submit them.
+            {save.error instanceof ApiError && save.error.code === 'LEAD_CHANGED' ? (
+              <>
+                <p className="recovery">{save.error.message}</p>
+                <p>Checking does not submit them.</p>
+              </>
+            ) : (
+              'Your entries are still here. Checking does not submit them.'
+            )}
           </Callout>
         )}
         {changed && !readFailed && (

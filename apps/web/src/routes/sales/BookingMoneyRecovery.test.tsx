@@ -7,7 +7,8 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { ACCOUNTS, newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
+import { RECOVERY } from '@aghora/shared';
 import { makeRouter } from '../../router';
 import { todayIst } from '../../workflow';
 import type { BookingDetail } from './types';
@@ -76,6 +77,8 @@ it('restores receipt recovery after reload on a cancelled booking without offeri
 it('blocks stale cached actor creation and retains its opaque reference',async()=>{
  const {qc}=mount();const d=await receipt();actor=user('owner');setTokens({accessToken:'fictional-other-money',refreshToken:'fictional-other-refresh'});
  await userEvent.click(d.getByRole('button',{name:'Create receipt'}));await waitFor(()=>expect(qc.isMutating()).toBe(0));expect(sent).toHaveLength(0);await d.findByText('You signed in as someone else');expect(d.queryByLabelText('Narration (optional)')).toBeNull();
+ // Pass 7, 2.9: the other-login sentence is said once, in the body, not again in a banner.
+ expect(document.body.textContent!.split(RECOVERY.otherLogin('booking payment')).length-1).toBe(1);expectEachMessageOnce(document.body);
  const refs=Array.from({length:sessionStorage.length},(_,i)=>sessionStorage.getItem(sessionStorage.key(i)!)!);expect(refs).toHaveLength(1);expect(refs[0]).toMatch(/^[\da-f-]{36}$/i);
 });
 it('does not disclose a delayed recovery result after an account change',async()=>{

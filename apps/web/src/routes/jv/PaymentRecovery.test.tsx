@@ -7,7 +7,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { ACCOUNTS, newId, SETTINGS, user } from '../../test-fixtures';
-import { renderApp, testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, renderApp, testQueryClient } from '../../test-utils';
 import { makeRouter } from '../../router';
 import type { JvDetail, Tranche } from './types';
 
@@ -382,6 +382,8 @@ it.each(['POST','GET'])('preserves the opening nonce and blocks writes after an 
  const key=String(sent[0]!.requestId);expect(sessionStorage.getItem(`aghora.jv-payment.${owner.id}.${trancheId}`)).toBe(key);
  expect(within(dialog).queryByLabelText('Narration (optional)')).toBeNull();expect(within(dialog).queryByRole('button',{name:'Retry payment request'})).toBeNull();
  expect(sent).toHaveLength(1);expect(checks).toBe(method==='POST'?0:1);
+ // Pass 7, 2.9: the body explains the other login; no banner says it again.
+ expect(within(dialog).queryByText('The signed-in account changed.')).toBeNull();expectEachMessageOnce(dialog);
 });
 it('does not post when the same operator lost voucher creation permission before preflight',async()=>{
  let actor=owner;server.use(http.get('/api/me',()=>HttpResponse.json(actor)));

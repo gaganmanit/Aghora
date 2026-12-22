@@ -282,7 +282,7 @@ function PayDialog({ c, latest, checked, queryKey, partnerId, checking, failed, 
         <CancelledVoucher c={shown} allowed={canReadVoucher} />
         {!available && <p role="status" className="text-sm text-slate-600">{feedback}</p>}
         <Button variant="secondary" size="sm" loading={checking} disabled={pay.isPending} onClick={check}>Check payable</Button>
-        <ErrorBanner error={pay.error} />
+        <ErrorBanner error={pay.error} shownBelow={!available ? ['COMMISSION_CHANGED'] : undefined} />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Date">
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />

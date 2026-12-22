@@ -5,7 +5,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, SETTINGS, user } from '../../test-fixtures';
-import { renderApp } from '../../test-utils';
+import { expectEachMessageOnce, renderApp } from '../../test-utils';
 import type { JvDetail, Tranche } from './types';
 
 const server = setupServer(), owner = user('owner');
@@ -68,6 +68,7 @@ it('retains negotiated fields after a concurrent posted-payment conflict and a f
   await userEvent.click(fields.getByRole('button', { name: 'Save tranche' }));
   const review = await fields.findByRole('button', { name: 'Review saved tranche' });
   expect(sent).toHaveLength(1);
+  expectEachMessageOnce(dialog);
   expect((fields.getByRole('button', { name: 'Save tranche' }) as HTMLButtonElement).disabled).toBe(true);
   server.use(http.get('/api/jv/' + id, () => new HttpResponse(null, { status: 503 })));
   await userEvent.click(review);

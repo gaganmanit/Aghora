@@ -9,6 +9,7 @@ import { setTokens } from '../../api';
 import { ACCOUNTS, newId, user } from '../../test-fixtures';
 import { CommissionLedger } from './CommissionLedger';
 import { todayIst } from '../../workflow';
+import { expectEachMessageOnce } from '../../test-utils';
 import { COMMISSIONS_KEY, type Commission } from './types';
 
 vi.mock('@tanstack/react-router', async (original) => ({
@@ -205,6 +206,9 @@ it('checks a new pending voucher even before the refreshed dialog has rendered',
   await waitFor(() => expect(client.isMutating()).toBe(0));
   expect(pay).toHaveProperty('disabled', true);
   expect(writes).toEqual([]);
+  // Pass 7, 2.9: the status line already says the commission changed; no second banner says it again.
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+  expectEachMessageOnce(dialog);
 });
 
 it('checks cached invalidation synchronously before posting from an already-open dialog', async () => {

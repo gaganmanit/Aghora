@@ -134,7 +134,7 @@ export function AgreementPage({ id }: { id: string }) {
   const unavailable = hardError || (!memory && result.error);
   const recovery = unavailable ? <div className="space-y-3">
     <DocLoadError error={unavailable} backTo="/agreements" backLabel="All agreements" />
-    <ErrorBanner error={checkError} />
+    <ErrorBanner error={checkError} shownBelow={unavailable instanceof ApiError ? [unavailable.code] : undefined} />
     <Button variant="secondary" onClick={() => { void check().catch(() => {}); }} loading={checking}>Check agreement</Button>
   </div> : null;
   if (!memory) {
@@ -378,7 +378,7 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
           </>
         }
       />
-      <ErrorBanner error={save.error || historic.error || download.error || check.error} />
+      <ErrorBanner error={save.error || historic.error || download.error || check.error} shownBelow={operatorChanged ? ['AGREEMENT_OPERATOR_CHANGED'] : undefined} />
       {blocked && <Callout tone="warning" title={operatorChanged ? 'You signed in as someone else' : !sameSaved ? 'Saved agreement changed' : 'Agreement check needed'}
         action={<div className="flex flex-wrap gap-2">
           <Button variant="secondary" loading={check.isPending || fetching} disabled={busy || operatorChanged} onClick={() => check.mutate()}>Check agreement</Button>
@@ -389,7 +389,7 @@ function AgreementEditor({ initial, settings, allowed, operator, readError, fetc
             save.reset(); download.reset(); historic.reset();
           }}>Load latest saved agreement</Button>}
         </div>}>
-        {operatorChanged ? RECOVERY.otherLogin('agreement')
+        {operatorChanged ? <p className="recovery">{RECOVERY.otherLogin('agreement')}</p>
           : !sameSaved ? 'Your local prices and wording are kept. Check the saved revision and quotation status before continuing.'
             : 'Your local prices and wording are kept. Saving and downloads are paused until the saved agreement is confirmed.'}
       </Callout>}

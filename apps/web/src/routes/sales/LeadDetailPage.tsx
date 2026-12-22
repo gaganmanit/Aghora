@@ -388,7 +388,8 @@ function LostDialog({ onClose, onConfirm, pending, error, blocked }: { blocked: 
       }
     >
       <div className="space-y-3">
-        <ErrorBanner error={error} />
+        {/* The page behind already shows a stage error; the dialog adds only what to do next. */}
+        <ErrorBanner error={error} shownBelow={blocked ? ['LEAD_CHANGED'] : undefined} />
         {blocked && <Callout tone="warning" title="Review the lead again">Close this dialog and check the latest details before marking the lead lost.</Callout>}
         <div className="flex flex-wrap gap-1.5">
           {reasons.map((r) => (

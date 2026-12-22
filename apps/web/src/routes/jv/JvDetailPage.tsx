@@ -447,7 +447,7 @@ function TrancheDrawer({ jv, tranche, onClose }: { jv: JvDetail; tranche?: Tranc
       }
     >
       <div className="space-y-4">
-        {!(save.error instanceof ApiError && save.error.code === 'TRANCHE_KIND_POSTED') && <ErrorBanner error={save.error} />}
+        <ErrorBanner error={save.error} shownBelow={['TRANCHE_KIND_POSTED']} />
         {(postedKind || kindConflict) && <div ref={reviewRef} tabIndex={-1} className="scroll-mt-5 rounded-lg outline-none">
           <Callout tone={kindConflict ? 'warning' : 'info'} role={kindConflict ? 'alert' : undefined} title={kindConflict ? 'Payment needs review' : 'Payment kind is fixed'}
             action={kindConflict ? <>
@@ -639,8 +639,8 @@ function PayTrancheDialog({ t, closed, jvId, onClose }: { t: Tranche; closed: bo
       }
     >
       <div className="space-y-3">
-        {!resolved && !waiting && <ErrorBanner error={businessError ? pay.error : check.error ?? (!requestId ? pay.error : null)} />}
-        {privateDraft ? <Callout tone="warning" title="You signed in as someone else">{RECOVERY.keptHere} {RECOVERY.otherLogin('payment')}</Callout>
+        {!resolved && !waiting && <ErrorBanner error={businessError ? pay.error : check.error ?? (!requestId ? pay.error : null)} shownBelow={privateDraft ? ['JV_PAYMENT_OPERATOR_CHANGED'] : undefined} />}
+        {privateDraft ? <Callout tone="warning" title="You signed in as someone else"><p>{RECOVERY.keptHere}</p><p className="recovery">{RECOVERY.otherLogin('payment')}</p></Callout>
           : resolved ? (
           <Callout tone="success" title="Payment request found" action={<Link to="/vouchers/$id" params={{ id: resolved }} className="font-semibold underline">Open voucher</Link>}>
             Review the voucher and its current status before continuing.

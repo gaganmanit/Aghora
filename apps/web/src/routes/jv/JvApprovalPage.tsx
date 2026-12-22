@@ -237,7 +237,7 @@ function ApprovalView({
               )
             }
           />
-          <ErrorBanner error={error} />
+          <ErrorBanner error={error} shownBelow={needsReview ? ['JV_APPROVAL_CHANGED'] : undefined} />
           <div className="-mt-1 mb-5 space-y-3 empty:hidden">
             {needsReview && (
               <Callout
@@ -476,7 +476,7 @@ function AuthorityForm({
         </div>
       }
     >
-      <ErrorBanner error={error} />
+      <ErrorBanner error={error} shownBelow={stale || a.status !== 'draft' ? ['JV_APPROVAL_CHANGED'] : undefined} />
       {(stale || a.status !== 'draft') && (
         <Callout
           title="Saved approval changed"

@@ -1,4 +1,4 @@
-import { defaultAgreement, type AgreementState } from '@aghora/shared';
+import { defaultAgreement, RECOVERY, type AgreementState } from '@aghora/shared';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -10,7 +10,7 @@ import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
 import { makeRouter } from '../../router';
 import { PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { sampleQuotation } from './pdf/quotationPdf.fixture';
 
 const pdf = vi.hoisted(() => { const save=vi.fn(); return { save, build:vi.fn<(...args: unknown[]) => {save:typeof save} | Promise<{save:typeof save}>>(()=>({save})) }; });
@@ -148,6 +148,12 @@ it('blocks the previous operator and keeps the local terms when another authoriz
   act(() => { qc.setQueryData(ME_KEY, user('owner')); });
   await waitFor(() => expect(screen.queryByLabelText('Section text')).toBeNull());
   expect(writes).toHaveLength(0);
+  // Pass 7, 2.9: checking again as the other account says the other-login sentence once.
+  server.use(http.get('/api/me', () => HttpResponse.json(user('owner'))));
+  await userEvent.click(screen.getByRole('button', { name: 'Check agreement' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Check agreement' })).toHaveProperty('disabled', false));
+  expect(screen.getAllByText(RECOVERY.otherLogin('agreement'))).toHaveLength(1);
+  expectEachMessageOnce(document.body);
 });
 
 it('recovers the shared identity query after a transient profile failure before enabling saved terms', async () => {

@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
 import { newId, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { JvApprovalPage } from './JvApprovalPage';
 import { jvApprovalKey, type JvApprovalDetail } from './types';
 vi.mock('@tanstack/react-router', async (original) => ({
@@ -161,6 +161,9 @@ it('refreshes stale writes without dropping local entries', async () => {
   await screen.findByRole('button', { name: 'Review saved approval' });
   expect(screen.getByLabelText('Reference / order no.')).toHaveProperty('value', 'My retained reference');
   expect(calls).toHaveLength(1);
+  // Pass 7, 2.9: the "Saved approval changed" note explains the refusal; no banner repeats it.
+  expect(screen.queryByText('Approval changed')).toBeNull();
+  expectEachMessageOnce(document.body);
 });
 it('conceals a definitive read loss through later transient failures without losing private edits', async () => {
   const qc = mount();
@@ -326,6 +329,7 @@ it('keeps a stale sign-off refusal visible until the revised evidence has been r
   const review = await screen.findByRole('button', { name: 'Continue after review' });
   expect(screen.getByText('Approval changed')).toBeTruthy();
   expect(calls).toHaveLength(1);
+  expectEachMessageOnce(document.body);
   await userEvent.click(review);
   expect(calls).toHaveLength(1);
   mode = 'ok';

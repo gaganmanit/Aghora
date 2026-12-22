@@ -9,7 +9,8 @@ import { setTokens } from '../../api';
 import { ME_KEY } from '../../auth';
 import { makeRouter } from '../../router';
 import { newId, SETTINGS, user } from '../../test-fixtures';
-import { testQueryClient } from '../../test-utils';
+import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
+import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { LeadForm } from './LeadForm';
 import { leadKey, type LeadDetail } from './types';
 
@@ -172,6 +173,16 @@ it('requires deliberate replacement when both notes changed after a 409', async 
   expect(writes).toHaveLength(1);
 });
 
+it('says once that the entries are kept when a save meets a changed lead', async () => {
+  await edit();
+  server.use(http.patch('/api/leads/:id', () => HttpResponse.json({ code: 'LEAD_CHANGED', message: CONFLICT_MESSAGES.LEAD_CHANGED }, { status: 409 })));
+  await userEvent.click(button('Save changes'));
+  await screen.findByText(CONFLICT_MESSAGES.LEAD_CHANGED);
+  const drawer = screen.getByRole('dialog');
+  expect(drawer.textContent!.split('Your entries are still here').length - 1).toBe(1);
+  expectEachMessageOnce(drawer);
+});
+
 it('never redisplays denied contact details on a later outage', async () => {
   await edit();
   failure = 403;
@@ -204,6 +215,15 @@ it('pins the opening account and version when closing follow-ups on loss', async
   await userEvent.click(button('Mark lost'));
   await waitFor(() => expect(writes).toHaveLength(1));
   expectPinned();
+});
+
+it('states a refused loss once, with the review note in the dialog', async () => {
+  await openLoss();
+  server.use(http.post('/api/leads/:id/stage', () => HttpResponse.json({ code: 'LEAD_CHANGED', message: CONFLICT_MESSAGES.LEAD_CHANGED }, { status: 409 })));
+  await userEvent.click(button('Mark lost'));
+  await screen.findByText('Review the lead again');
+  expect(screen.getAllByText(CONFLICT_MESSAGES.LEAD_CHANGED)).toHaveLength(1);
+  expectEachMessageOnce(document.body);
 });
 
 it('does not accept an old loss reason after another tab changes the lead', async () => {

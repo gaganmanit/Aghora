@@ -1,3 +1,4 @@
+import { ERROR_MESSAGES } from '@aghora/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -5,7 +6,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { renderApp } from '../../test-utils';
+import { expectEachMessageOnce, renderApp } from '../../test-utils';
 import { todayIst } from '../../workflow';
 import type { BookingDetail } from './types';
 
@@ -126,4 +127,22 @@ it('shows when the site did the stage and needs no reason', async () => {
   const dialog = await screen.findByRole('dialog', { name: 'Raise the Plinth demand' });
   expect(within(dialog).queryByLabelText('Why raise it now?')).toBeNull();
   expect(within(dialog).getByRole('button', { name: 'Create demand' })).toHaveProperty('disabled', false);
+});
+
+it('says once why a reason is needed when the server refuses an early demand', async () => {
+  const b = booking();
+  b.stages[0] = { ...b.stages[0]!, invoiceId: null, invoiceNo: null, invoiceStatus: null, demandedAt: null, siteDone: null };
+  server.use(
+    http.get('/api/bookings/' + b.id, () => HttpResponse.json(b)),
+    http.post('/api/bookings/' + b.id + '/stages/' + b.stages[0]!.id + '/demand', () =>
+      HttpResponse.json({ code: 'STAGE_NOT_DONE_ON_SITE', message: ERROR_MESSAGES.STAGE_NOT_DONE_ON_SITE }, { status: 422 })),
+  );
+  renderApp('/bookings/' + b.id);
+  await userEvent.click(await screen.findByRole('button', { name: 'Raise demand' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Raise the Plinth demand' });
+  await userEvent.type(within(dialog).getByLabelText('Why raise it now?'), 'Fictional early reason');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Create demand' }));
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Create demand' })).toHaveProperty('disabled', false));
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+  expectEachMessageOnce(dialog);
 });

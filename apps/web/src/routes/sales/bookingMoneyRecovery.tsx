@@ -143,8 +143,8 @@ export function BookingMoneyFeedback({ flow }: { flow: BookingMoneyFlow }) {
     }
   }, [flow.waiting, flow.key, flow.privateDraft, flow.blocked, flow.found?.voucherId, flow.error]);
   return <section ref={notice} tabIndex={-1} aria-label="Booking payment recovery" className="scroll-mt-20 space-y-3 outline-none [overflow-wrap:anywhere]">
-    {!flow.waiting && <ErrorBanner error={flow.error} />}
-    {flow.privateDraft ? <Callout tone="warning" title="You signed in as someone else">{RECOVERY.keptHere} {RECOVERY.otherLogin('booking payment')}</Callout>
+    {!flow.waiting && <ErrorBanner error={flow.error} shownBelow={flow.privateDraft ? ['BOOKING_MONEY_OPERATOR_CHANGED'] : undefined} />}
+    {flow.privateDraft ? <Callout tone="warning" title="You signed in as someone else"><p>{RECOVERY.keptHere}</p><p className="recovery">{RECOVERY.otherLogin('booking payment')}</p></Callout>
       : flow.found?.voucherId ? <Callout tone="success" title="Saved request found" action={<Link to="/vouchers/$id" params={{ id: flow.found.voucherId }} className="font-semibold underline">Open voucher</Link>}>Review the voucher and its current status before continuing.</Callout>
         : flow.waiting ? <Callout role="status">{flow.saving ? 'Saving the request…' : 'Checking the saved request…'}</Callout>
           : flow.blocked && !flow.key ? <Callout tone="info" title="Check booking details">Your entries are kept. Check the booking before creating a voucher.</Callout>

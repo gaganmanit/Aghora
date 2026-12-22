@@ -6,7 +6,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { setTokens } from '../../api';
 import { PROJECT, SETTINGS, user } from '../../test-fixtures';
-import { renderApp } from '../../test-utils';
+import { expectEachMessageOnce, renderApp } from '../../test-utils';
 import { sampleQuotation } from './pdf/quotationPdf.fixture';
 
 const server = setupServer();
@@ -91,6 +91,7 @@ it('keeps edits visible after a conflict and prevents a stale download', async (
   expect(await screen.findByText('Another revision was saved.')).toBeTruthy();
   expect((screen.getByLabelText('Description') as HTMLInputElement).value).toBe('Landscape design');
   expect(screen.queryByRole('button', { name: 'PDF for signing' })).toBeNull();
+  expectEachMessageOnce(document.body);
 });
 
 it('displays a booked revision without edit controls', async () => {
