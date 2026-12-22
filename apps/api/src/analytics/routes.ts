@@ -9,6 +9,7 @@ import { projectBudgets } from '../db/schema/analytics.js';
 import { projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { analytics, budgetVsActual } from './analytics.js';
+import { siteDayRoutes } from './siteDay.js';
 
 const analyticsQuery = z
   .object({
@@ -24,6 +25,7 @@ const idParams = z.object({ id: z.string().uuid() });
 /** M13 executive analytics and project budgets (read: reports.view; budgets: budgets.manage). */
 export async function analyticsRoutes(app: FastifyInstance): Promise<void> {
   const readers = [app.authenticate, requirePermission('reports.view')];
+  await siteDayRoutes(app);
 
   app.get('/api/analytics', { preHandler: readers }, async (req) => analytics(app.db, req.user, analyticsQuery.parse(req.query)));
 
