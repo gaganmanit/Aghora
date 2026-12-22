@@ -191,3 +191,61 @@ export const salesInvoiceLines = pgTable(
 );
 
 export type SalesInvoiceLineRow = typeof salesInvoiceLines.$inferSelect;
+
+/**
+ * Pass 7, 3.5: a supplier debit note against a posted bill (goods returned or a price agreed
+ * down). Approved like a bill; posting numbers it in the DN series.
+ */
+export const debitNotes = pgTable(
+  'debit_notes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    billId: uuid('bill_id')
+      .notNull()
+      .references(() => purchaseBills.id),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    projectId: uuid('project_id').references(() => projects.id),
+    date: date('date').notNull(),
+    reason: text('reason').notNull(),
+    interState: boolean('inter_state').notNull(),
+    taxablePaise: money('taxable_paise'),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+    totalPaise: money('total_paise'),
+    ...workflowColumns(),
+  },
+  (t) => [
+    check('debit_notes_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
+    check('debit_notes_posted_check', postedCheckSql(t)),
+    check('debit_notes_reason_check', sql`length(trim(${t.reason})) >= 3`),
+    index('debit_notes_bill_idx').on(t.billId),
+    index('debit_notes_status_idx').on(t.status),
+  ],
+);
+
+/** A line of a debit note: the bill line, and the quantity returned (null for a price claim). */
+export const debitNoteLines = pgTable(
+  'debit_note_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    debitNoteId: uuid('debit_note_id')
+      .notNull()
+      .references(() => debitNotes.id),
+    billLineId: uuid('bill_line_id')
+      .notNull()
+      .references(() => purchaseBillLines.id),
+    qty: numeric('qty', { precision: 14, scale: 3 }),
+    taxablePaise: money('taxable_paise'),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+  },
+  (t) => [
+    unique('debit_note_lines_note_line_unique').on(t.debitNoteId, t.billLineId),
+    check('debit_note_lines_qty_check', sql`${t.qty} is null or ${t.qty} > 0`),
+    index('debit_note_lines_bill_line_idx').on(t.billLineId),
+  ],
+);

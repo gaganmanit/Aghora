@@ -26,3 +26,4 @@ export * from "./agreements";
 export * from "./csv";
 export * from "./messages";
 export * from "./schemas/poAmendments";
+export * from "./schemas/debitNotes";

@@ -6,6 +6,8 @@ import {
   dateSchema,
   purchaseBillCreateSchema,
   purchaseBillPatchSchema,
+  debitNoteCreateSchema,
+  debitNotePatchSchema,
   salesInvoiceCreateSchema,
   salesInvoicePatchSchema,
   type DocStatus,
@@ -26,6 +28,7 @@ import {
   openGrns,
   updatePurchaseBill,
 } from './purchase.js';
+import { createDebitNote, getDebitNote, listDebitNotes, noteSummaryWithoutMoney, noteWithoutMoney, updateDebitNote } from './debitNotes.js';
 import {
   createSalesInvoice,
   getSalesInvoice,
@@ -130,7 +133,7 @@ function docRoutes<C, P, D extends DocWithHistory, R>(app: FastifyInstance, api:
   });
 }
 
-/** Purchase bills (/api/purchase-bills) and sales invoices (/api/sales-invoices). */
+/** Purchase bills (/api/purchase-bills), supplier debit notes (/api/debit-notes) and sales invoices (/api/sales-invoices). */
 export async function billRoutes(app: FastifyInstance): Promise<void> {
   /** A vendor's goods received and not billed on a project, per order (the bill form warns with these). */
   app.get('/api/purchase-bills/open-grns', { preHandler: [app.authenticate, requirePermission('bills.create')] }, async (req) => {
@@ -148,6 +151,18 @@ export async function billRoutes(app: FastifyInstance): Promise<void> {
     list: listPurchaseBills,
     withoutMoney: billWithoutMoney,
     rowWithoutMoney: billSummaryWithoutMoney,
+  });
+  docRoutes(app, {
+    path: '/api/debit-notes',
+    docType: 'debit_note',
+    createSchema: debitNoteCreateSchema,
+    patchSchema: debitNotePatchSchema,
+    create: createDebitNote,
+    update: updateDebitNote,
+    get: getDebitNote,
+    list: listDebitNotes,
+    withoutMoney: noteWithoutMoney,
+    rowWithoutMoney: noteSummaryWithoutMoney,
   });
   docRoutes(app, {
     path: '/api/sales-invoices',

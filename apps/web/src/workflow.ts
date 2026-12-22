@@ -29,6 +29,7 @@ export const DOC_API_PATH: Record<DocType, string> = {
   quotation: '/api/quotations',
   jv_approval: '/api/jv/approvals',
   channel_partner: '/api/channel-partners',
+  debit_note: '/api/debit-notes',
 };
 
 export const DOC_LABEL: Record<DocType, string> = {
@@ -59,6 +60,7 @@ export const DOC_LABEL: Record<DocType, string> = {
   quotation: 'Quotation',
   jv_approval: 'JV approval',
   channel_partner: 'Channel partner',
+  debit_note: 'Debit note',
 };
 
 /** Screen that shows one document of each type (a route with an `$id` param). */
@@ -90,6 +92,7 @@ export const DOC_DETAIL_ROUTE: Record<DocType, string> = {
   quotation: '/quotations/$id',
   jv_approval: '/jv/approvals/$id',
   channel_partner: '/channel-partners/$id',
+  debit_note: '/debit-notes/$id',
 };
 
 export const ACTION_LABEL: Record<Action, string> = {

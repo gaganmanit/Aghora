@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import {
   aggregateQtyToMilli,
+  ERROR_MESSAGES,
   formatINR,
   fyOf,
   normalizeBillNo,
@@ -30,7 +31,7 @@ import {
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
-import { purchaseBillLines, purchaseBills, type PurchaseBillLineRow } from '../db/schema/bills.js';
+import { debitNotes, purchaseBillLines, purchaseBills, type PurchaseBillLineRow } from '../db/schema/bills.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -305,6 +306,7 @@ async function linesOf(db: DbOrTx, billId: string): Promise<PurchaseBillLineRow[
 
 function lineDto(l: PurchaseBillLineRow) {
   return {
+    id: l.id,
     lineNo: l.lineNo,
     description: l.description,
     hsnSac: l.hsnSac,
@@ -366,9 +368,17 @@ export async function getPurchaseBill(db: DbOrTx, id: string) {
     .where(eq(purchaseBills.id, id));
   if (!bill) throw docNotFound();
   const lines = (await linesOf(db, id)).map(lineDto);
+  const notes = await db
+    .select({ id: debitNotes.id, docNo: debitNotes.docNo, date: debitNotes.date, status: debitNotes.status, reason: debitNotes.reason, totalPaise: debitNotes.totalPaise })
+    .from(debitNotes)
+    .where(and(eq(debitNotes.billId, id), ne(debitNotes.status, 'cancelled')))
+    .orderBy(asc(debitNotes.date), asc(debitNotes.createdAt));
   return {
     ...bill,
     lines,
+    /** Live debit notes against this bill (Pass 7, 3.5); the posted ones lower what the supplier is owed. */
+    debitNotes: notes,
+    debitNotesPaise: notes.filter((n) => n.status === 'posted').reduce((sum, n) => sum + n.totalPaise, 0),
     match: await billMatch(db, { id, purchaseOrderId: bill.purchaseOrderId, lines }),
     attachments: await attachmentsOf(db, DOC_TYPE, id),
     history: await historyOf(db, DOC_TYPE, id),
@@ -430,7 +440,7 @@ export function billSummaryWithoutMoney(bill: Awaited<ReturnType<typeof listPurc
 }
 
 function snapshot(bill: PurchaseBillDetail) {
-  const { attachments: _files, history: _history, match: _match, ...rest } = bill;
+  const { attachments: _files, history: _history, match: _match, debitNotes: _notes, debitNotesPaise: _notesPaise, ...rest } = bill;
   return rest;
 }
 
@@ -626,6 +636,12 @@ registerDocType<BillDoc>(DOC_TYPE, {
       entityId: doc.id,
       after: { comment, match: bill.match },
     });
+  },
+
+  // A bill with live debit notes is cancelled only after them (their entries reverse its own).
+  async beforeCancel(tx, doc) {
+    const [note] = await tx.select({ id: debitNotes.id }).from(debitNotes).where(and(eq(debitNotes.billId, doc.id), ne(debitNotes.status, 'cancelled'))).limit(1);
+    if (note) throw new DomainError('BILL_HAS_DEBIT_NOTES', 409, ERROR_MESSAGES.BILL_HAS_DEBIT_NOTES);
   },
 
   async post(tx, doc, actor) {

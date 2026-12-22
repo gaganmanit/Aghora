@@ -122,6 +122,7 @@ export const DOC_TYPES = [
   "quotation",
   "jv_approval",
   "channel_partner",
+  "debit_note",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -154,6 +155,7 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   quotation: "quotes.create",
   jv_approval: "jv.manage",
   channel_partner: "partners.manage",
+  debit_note: "bills.create",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
