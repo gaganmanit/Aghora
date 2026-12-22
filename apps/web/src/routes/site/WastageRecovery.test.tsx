@@ -202,7 +202,8 @@ it.each([413, 415, 422])('allows replacing a definitively rejected %s photo afte
   expect(screen.getByRole('button', { name: 'Remove photo 1' })).toHaveProperty('disabled', false);
   await userEvent.click(screen.getByRole('button', { name: 'Remove photo 1' }));
   await userEvent.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, b);
-  expect(screen.getByRole('img', { name: 'Photo 1' })).toBeTruthy();
+  // Photos are shrunk before they are shown, so the new one appears a moment later.
+  expect(await screen.findByRole('img', { name: 'Photo 1' })).toBeTruthy();
   expect(uploads).toBe(1);
   const rejectedKey = vi.mocked(uploadAttachment).mock.calls[0]![3];
   mode = 'ok';
