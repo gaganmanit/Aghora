@@ -32,6 +32,7 @@ import { ConvertDrawer } from './ConvertDrawer';
 import { QuoteStatusBadge, TierChip, tierStyle } from './parts';
 import { QuotationForm } from './QuotationForm';
 import { readPreview, rememberPreview, TierChoice } from './TierChoice';
+import { QuotationChangesSection } from './QuotationChanges';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
 import { bookingBlockReason, leadKey, quoteDisplayStatus, quoteKey, QUOTATIONS_PATH, QUOTES_KEY, SALES_ROOT, sqft, type LeadDetail, type QuoteDetail } from './types';
 
@@ -252,6 +253,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
+          <QuotationChangesSection id={quote.id} revised={!!quote.parentId} />
           <section aria-label="Tier prices" className="space-y-2">
             {!accepted && <p className="text-sm text-slate-600" id="preview-hint">Choose a tier to compare payment stages. Client acceptance is recorded separately.</p>}
             <div role={accepted ? undefined : 'radiogroup'} aria-label={accepted ? undefined : 'Preview tier'} aria-describedby={accepted ? undefined : 'preview-hint'} className="grid gap-4 md:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">

@@ -3,7 +3,10 @@ import { and, asc, desc, eq, gt, inArray, lte, ne, sql, type SQL } from 'drizzle
 import { z } from 'zod';
 import {
   ACTIONS,
+  bpsPct,
   DOC_STATUSES,
+  formatINR,
+  formatSqft,
   discountBps,
   extraLinePaise,
   fyOf,
@@ -240,6 +243,65 @@ const snapshot = (q: QuotationDetail) => {
   return rest;
 };
 
+/** The business fields two versions of a quotation are compared on (Pass 7, 2.4). */
+export interface QuotationSnapshot {
+  validUntil: string;
+  terms: string | null;
+  tiers: ReadonlyArray<{ tier: QuoteTier; ratePaise: number }>;
+  floors: ReadonlyArray<{ name: string; areaSqft: string }>;
+  extras: ReadonlyArray<{ description: string; qty: string; unit: string; ratePaise: number }>;
+  stages: ReadonlyArray<{ name: string; bps: number }>;
+}
+export interface QuotationChange { field: string; label: string; from: string | null; to: string | null }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const longDate = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+const rupees = (paise: number) => formatINR(paise).replace(/\.00$/, '');
+const qtyText = (qty: string) => Number(qty).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+const key = (name: string) => name.trim().toLowerCase();
+
+/**
+ * What changed from `prev` to `next`, in plain words: tier rates, the area of each floor,
+ * extras (by name), payment stages (by name and share), validity and terms. Read-only; no table.
+ */
+export function quotationChanges(prev: QuotationSnapshot, next: QuotationSnapshot): QuotationChange[] {
+  const out: QuotationChange[] = [];
+  const add = (field: string, label: string, from: string | null, to: string | null) => { if (from !== to) out.push({ field, label, from, to }); };
+  for (const tier of QUOTE_TIERS) {
+    const a = prev.tiers.find((t) => t.tier === tier), b = next.tiers.find((t) => t.tier === tier);
+    if (a && b) add(`tiers.${tier}.ratePaise`, `${TIER_LABEL[tier]} rate`, `${rupees(a.ratePaise)} per sq ft`, `${rupees(b.ratePaise)} per sq ft`);
+  }
+  /** Matches rows by name: changed and removed ones in the old order, then added ones. */
+  function byName<T extends { name: string }>(field: string, kind: string, a: readonly T[], b: readonly T[], text: (r: T) => string, changed: (x: T, y: T) => void) {
+    for (const x of a) {
+      const y = b.find((r) => key(r.name) === key(x.name));
+      if (y) changed(x, y);
+      else add(`${field}.${x.name}`, `${kind} removed`, text(x), null);
+    }
+    for (const y of b) if (!a.some((r) => key(r.name) === key(y.name))) add(`${field}.${y.name}`, `${kind} added`, null, text(y));
+  }
+  byName('floors', 'Floor', prev.floors, next.floors, (f) => `${f.name}, ${formatSqft(f.areaSqft)}`,
+    (x, y) => add(`floors.${x.name}.areaSqft`, `${x.name} area`, formatSqft(x.areaSqft), formatSqft(y.areaSqft)));
+  const named = (rows: QuotationSnapshot['extras']) => rows.map((e) => ({ ...e, name: e.description }));
+  byName('extras', 'Extra', named(prev.extras), named(next.extras), (e) => `${e.description}, ${qtyText(e.qty)} ${e.unit}`, (x, y) => {
+    add(`extras.${x.name}.qty`, `${x.name} quantity`, `${qtyText(x.qty)} ${x.unit}`, `${qtyText(y.qty)} ${y.unit}`);
+    add(`extras.${x.name}.ratePaise`, `${x.name} rate`, `${rupees(x.ratePaise)} per ${x.unit}`, `${rupees(y.ratePaise)} per ${y.unit}`);
+  });
+  byName('stages', 'Stage', prev.stages, next.stages, (st) => `${st.name}, ${bpsPct(st.bps)}`,
+    (x, y) => add(`stages.${x.name}.bps`, `${x.name} share`, bpsPct(x.bps), bpsPct(y.bps)));
+  add('validUntil', 'Valid until', longDate(prev.validUntil), longDate(next.validUntil));
+  add('terms', 'Terms', prev.terms?.trim() || null, next.terms?.trim() || null);
+  return out;
+}
+
+/** The version this one was revised from, and what changed since; null for a first version. */
+async function changesFromPrevious(db: DbOrTx, id: string) {
+  const next = await getQuotation(db, id);
+  if (!next.parentId) return { against: null, changes: [] };
+  const prev = await getQuotation(db, next.parentId);
+  return { against: { id: prev.id, version: prev.version }, changes: quotationChanges(prev, next) };
+}
+
 /** Quotations newest first, each with its three tier totals. */
 export async function listQuotations(db: DbOrTx, f: { status?: DocStatus; leadId?: string }) {
   const conds: Array<SQL | undefined> = [f.status ? eq(quotations.status, f.status) : undefined, f.leadId ? eq(quotations.leadId, f.leadId) : undefined];
@@ -469,6 +531,8 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     const { print } = z.object({ print: z.enum(['1']).optional() }).parse(req.query);
     return presentQuotation(app.db, await getQuotation(app.db, idParams.parse(req.params).id), req.user.role, !!print);
   });
+
+  app.get('/api/quotations/:id/changes', { preHandler: readers }, async (req) => changesFromPrevious(app.db, idParams.parse(req.params).id));
 
   app.post('/api/quotations', { preHandler: writers }, async (req, reply) => {
     const body = quotationCreateSchema.parse(req.body);
