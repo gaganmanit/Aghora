@@ -6,6 +6,7 @@ import type { Attachment } from '../workflow';
 import { ErrorBanner } from './ErrorBanner';
 import { FileText, ImageOff, Paperclip, Upload } from 'lucide-react';
 import { Spinner } from './ui/Spinner';
+import { shrinkPhoto } from './shrinkPhoto';
 
 const TILE = 'flex size-24 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 shadow-xs transition-[border-color,box-shadow] hover:border-slate-300 hover:shadow-sm md:size-28';
 
@@ -107,8 +108,16 @@ export function uploadAttachment(docType: DocType, docId: string, file: File, re
 
 /** Camera / file picker that attaches photos or PDFs to a draft document. */
 export function FileCapture({ docType, docId, inputId, onUploaded }: { docType: DocType; docId: string; inputId: string; onUploaded: () => void }) {
+  const [preparing, setPreparing] = useState(false);
   const upload = useMutation({
-    mutationFn: async (files: File[]) => {
+    mutationFn: async (picked: File[]) => {
+      setPreparing(true);
+      let files: File[];
+      try {
+        files = await Promise.all(picked.map((f) => shrinkPhoto(f)));
+      } finally {
+        setPreparing(false);
+      }
       for (const f of files) await uploadAttachment(docType, docId, f);
     },
     onSettled: onUploaded,
@@ -125,7 +134,7 @@ export function FileCapture({ docType, docId, inputId, onUploaded }: { docType: 
           <label htmlFor={inputId} className="block cursor-pointer text-sm font-medium text-slate-900 after:absolute after:inset-0">
             Add a photo or PDF
           </label>
-          <p className="text-label text-slate-500">{upload.isPending ? 'Uploading…' : 'Take a photo on a phone, or choose a JPG, PNG or PDF'}</p>
+          <p className="text-label text-slate-500">{preparing ? 'Preparing photo…' : upload.isPending ? 'Uploading…' : 'Take a photo on a phone, or choose a JPG, PNG or PDF'}</p>
         </div>
         <input
           id={inputId}

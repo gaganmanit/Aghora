@@ -2,6 +2,8 @@ import { Camera, Trash2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { cn } from './ui/cn';
 import { IconButton } from './ui/IconButton';
+import { Spinner } from './ui/Spinner';
+import { shrinkPhoto } from './shrinkPhoto';
 
 /** Object URLs for picked files, revoked when the list changes or the component unmounts. */
 export function usePreviews(files: File[]): string[] {
@@ -38,6 +40,16 @@ export function PhotoPicker({
 }) {
   const id = useId();
   const previews = usePreviews(photos);
+  const [preparing, setPreparing] = useState(false);
+  const pick = async (picked: File[]) => {
+    setPreparing(true);
+    try {
+      const files = await Promise.all(picked.map((f) => shrinkPhoto(f)));
+      onChange(single ? files.slice(0, 1) : [...photos, ...files]);
+    } finally {
+      setPreparing(false);
+    }
+  };
   return (
     <div className="space-y-3">
       {previews.length > 0 && (
@@ -66,11 +78,13 @@ export function PhotoPicker({
         )}
       >
         <span className="flex size-9 items-center justify-center rounded-lg bg-white text-blue-600 shadow-xs ring-1 ring-slate-200">
-          <Camera className="size-4" aria-hidden="true" />
+          {preparing ? <Spinner /> : <Camera className="size-4" aria-hidden="true" />}
         </span>
         <span className="text-sm">
           <span className="block font-medium text-slate-900">{photos.length ? (single ? 'Retake the photo' : 'Take another photo') : 'Take a photo'}</span>
-          <span className="block text-label text-slate-500">{hint}</span>
+          <span className="block text-label text-slate-500" role={preparing ? 'status' : undefined}>
+            {preparing ? 'Preparing photo…' : hint}
+          </span>
         </span>
         <input
           id={id}
@@ -78,11 +92,12 @@ export function PhotoPicker({
           accept="image/*"
           capture="environment"
           multiple={!single}
+          disabled={preparing}
           className="sr-only"
           onChange={(e) => {
             const files = Array.from(e.target.files ?? []);
             e.target.value = '';
-            if (files.length) onChange(single ? files.slice(0, 1) : [...photos, ...files]);
+            if (files.length) void pick(files);
           }}
         />
       </label>
