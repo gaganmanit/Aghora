@@ -1,6 +1,6 @@
 import { and, asc, between, eq, sql, type SQLWrapper } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
-import { purchaseBillLines, purchaseBills, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
+import { debitNoteLines, debitNotes, purchaseBillLines, purchaseBills, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
 import { raBillLines, raBills } from '../db/schema/contracts.js';
 
 export const GST_HEADS = ['cgst', 'sgst', 'igst'] as const;
@@ -31,7 +31,10 @@ export interface GstUtilisation {
 export interface GstSummary {
   month: string;
   output: GstSide;
+  /** Input credit net of the month's debit notes (so it ties to 1170-1172). */
   input: GstSide;
+  /** Input credit given back on the month's posted debit notes, already taken off `input`. */
+  debitNotes: GstSide;
   utilisation: GstUtilisation[];
   netPayable: HeadAmounts;
   carryForward: HeadAmounts;
@@ -113,7 +116,8 @@ export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
 /**
  * GST for a month: output tax from posted sales invoices (by invoice date) and input tax
  * from posted purchase bills (by bill date), ITC-eligible lines only, and from posted RA
- * bills of GST-registered contractors on projects that allow ITC. Cancelled documents
+ * bills of GST-registered contractors on projects that allow ITC, less the input tax given
+ * back on posted debit notes (by note date, ITC-eligible bill lines). Cancelled documents
  * are excluded (only status 'posted' counts).
  */
 export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary> {
@@ -176,7 +180,25 @@ export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary>
     )
     .groupBy(raBillLines.gstBps, raBills.interState);
 
+  // Debit notes give back input credit (Cr 1170-1172 on approval) for ITC-eligible bill lines,
+  // by note date, at the bill line's rate (Pass 7 review I-7).
+  const dn = await db
+    .select({
+      gstBps: purchaseBillLines.gstBps,
+      interState: debitNotes.interState,
+      taxable: sum(debitNoteLines.taxablePaise),
+      cgst: sum(debitNoteLines.cgstPaise),
+      sgst: sum(debitNoteLines.sgstPaise),
+      igst: sum(debitNoteLines.igstPaise),
+    })
+    .from(debitNoteLines)
+    .innerJoin(debitNotes, eq(debitNotes.id, debitNoteLines.debitNoteId))
+    .innerJoin(purchaseBillLines, eq(purchaseBillLines.id, debitNoteLines.billLineId))
+    .where(and(eq(debitNotes.status, 'posted'), eq(purchaseBillLines.itcEligible, true), between(debitNotes.date, from, to)))
+    .groupBy(purchaseBillLines.gstBps, debitNotes.interState);
+  const negate = (l: LineRow): LineRow => ({ ...l, taxable: -l.taxable, cgst: -l.cgst, sgst: -l.sgst, igst: -l.igst });
+
   const output = side(out);
-  const input = side([...inn, ...ra]);
-  return { month, output, input, ...utilise(output.totals, input.totals) };
+  const input = side([...inn, ...ra, ...dn.map(negate)]);
+  return { month, output, input, debitNotes: side(dn), ...utilise(output.totals, input.totals) };
 }

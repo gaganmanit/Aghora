@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { ERROR_MESSAGES } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
+import { gstSummary } from '../reports/gst-summary.js';
+import { createDebitNote } from './debitNotes.js';
+import { backendPid, waitForBlocked } from '../test/locks.js';
 import { parties } from '../db/schema/masters.js';
 import { stockMovements } from '../db/schema/procurement.js';
 import { billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
@@ -113,13 +116,6 @@ describe('supplier debit note', () => {
     expect(res.code).toBe('DEBIT_NOTE_BILL_NOT_POSTED');
   });
 
-  it('respects the period lock', async () => {
-    read(await go(w.owner, 'POST', '/api/periods/2027-01/lock', {}));
-    const late = read(await note([{ billLineId, taxablePaise: 1_000 }], { date: '2027-01-05' }), 201);
-    for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify']] as const) read(await go(user, 'POST', `/api/debit-notes/${late.id}/${action}`, {}));
-    expect(read(await go(w.owner, 'POST', `/api/debit-notes/${late.id}/approve`, {}), 422).code).toBe('PERIOD_LOCKED');
-  });
-
   it('cancel reverses it', async () => {
     const res = read(await go(w.owner, 'POST', `/api/debit-notes/${returned.id}/cancel`, { comment: 'Supplier took the bags back unpaid', date: '2026-12-12' }));
     expect(res.status).toBe('cancelled');
@@ -131,5 +127,75 @@ describe('supplier debit note', () => {
     // The bill itself waits until its notes are gone.
     const billCancel = read(await go(w.owner, 'POST', `/api/purchase-bills/${bill.id}/cancel`, { comment: 'Wrong supplier' }), 409);
     expect(billCancel.code).toBe('BILL_HAS_DEBIT_NOTES');
+  });
+
+  it('the GST summary deducts debit notes and ties to the ledger', async () => {
+    // Posted in December: the bill (CGST ₹6,840 at 200 bags), the price claim, and the cancelled
+    // return with its reversal. The summary's input credit is what 1170-1172 hold for the month.
+    const ledger = async (code: string) => {
+      const id = (await systemAccount(w.db, code)).id;
+      const r = await w.db.execute(sql`select coalesce(sum(l.debit_paise - l.credit_paise), 0)::bigint as n from journal_lines l join journal_entries e on e.id = l.entry_id
+        where l.account_id = ${id} and e.date between '2026-12-01' and '2026-12-31'`);
+      return Number(r.rows[0]!.n);
+    };
+    const summary = await gstSummary(w.db, '2026-12');
+    expect(summary.input.totals).toEqual({ cgst: await ledger('1170'), sgst: await ledger('1171'), igst: await ledger('1172') });
+    expect(summary.input.totals.cgst).toBeLessThan(684_000);
+    expect(summary.debitNotes.totals.cgst).toBe(684_000 - summary.input.totals.cgst);
+    const csv = await go(w.accountant, 'GET', '/api/reports/gst-summary?month=2026-12&format=csv');
+    expect(csv.body).toMatch(/\ndebit_notes,18,cgst,/);
+  });
+
+  it('a return takes goods out of stock at the order rate, and the rest of the bill rate goes to materials', async () => {
+    // Ordered at ₹380, billed at ₹400 (₹200 variance in 5100), all 10 bags returned.
+    const grni = (await systemAccount(w.db, '2170')).id;
+    let po = read(await go(w.accountant, 'POST', '/api/purchase-orders', { vendorId: w.vendorId, projectId: w.projectId, poDate: '2026-12-01', lines: [{ itemId, qty: '10', ratePaise: 38_000, gstBps: 1800 }] }), 201);
+    for (const [actor, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) po = read(await go(actor, 'POST', `/api/purchase-orders/${po.id}/${action}`, {}));
+    const grn = read(await go(w.supervisor, 'POST', '/api/grns', { purchaseOrderId: po.id, grnDate: '2026-12-02', lines: [{ poLineId: po.lines[0].id, receivedQty: '10' }] }), 201);
+    read(await go(w.supervisor, 'POST', `/api/grns/${grn.id}/submit`, {}));
+    const draft = read(await go(w.accountant, 'POST', '/api/purchase-bills', {
+      partyId: w.vendorId, projectId: w.projectId, billNo: 'SC-777', billDate: '2026-12-03', placeOfSupply: '23', purchaseOrderId: po.id,
+      lines: [{ description: 'Cement PPC', hsnSac: '2523', accountId: grni, qty: '10', unit: 'bag', ratePaise: 40_000, gstBps: 1800, poLineId: po.lines[0].id }],
+    }), 201);
+    read(await upload(w.app, w.accountant, { docType: 'purchase_bill', docId: draft.id }, { filename: 'b.jpg', content: SAMPLE.jpeg }), 201);
+    read(await go(w.accountant, 'POST', `/api/purchase-bills/${draft.id}/submit`, {}));
+    read(await go(w.manager, 'POST', `/api/purchase-bills/${draft.id}/verify`, {}));
+    read(await go(w.owner, 'POST', `/api/purchase-bills/${draft.id}/approve`, { comment: 'Supplier price went up' }));
+    const dear = read(await go(w.accountant, 'GET', `/api/purchase-bills/${draft.id}`));
+    const back = read(await go(w.accountant, 'POST', '/api/debit-notes', { billId: dear.id, date: '2026-12-10', reason: 'All bags returned', lines: [{ billLineId: dear.lines[0].id, qty: '10' }] }), 201);
+    const posted = await approve(back.id);
+    const lines = await entryLines(w.db, posted.journalEntryId);
+    expect(lines.filter((l) => l.code === '1195').map((l) => [l.debit, l.credit])).toEqual([[0, 380_000]]);
+    expect(lines.filter((l) => l.code === '5100').map((l) => [l.debit, l.credit])).toEqual([[0, 20_000]]);
+    expect(await stockOf(back.id)).toEqual([{ qty: '-10.000', value: -380_000, type: 'ADJUSTMENT' }]);
+  });
+
+  it('two notes written at the same moment cannot take more than the line billed', async () => {
+    // 180 of the first bill's 200 bags are still free (the draft return above takes 20): each
+    // note alone fits, both together do not. The first holds the bill until it commits.
+    const input = { billId: bill.id, date: '2026-12-10', reason: 'Damaged bags returned', lines: [{ billLineId, qty: '100' }] };
+    let second!: Promise<{ statusCode: number; body: string; json(): any }>;
+    const first = await w.db.transaction(async (tx) => {
+      const made = await createDebitNote(tx, input, { id: w.accountant.id, role: 'accountant' });
+      const holder = await backendPid(tx);
+      second = note(input.lines);
+      await waitForBlocked(w.db, { by: holder, what: 'the second debit note' });
+      return made;
+    });
+    expect(read(await second, 422).code).toBe('DEBIT_NOTE_EXCEEDS_BILL');
+    // Discard the one that was saved, so later tests start from the same place.
+    read(await go(w.accountant, 'POST', `/api/debit-notes/${first.id}/discard`, {}));
+  });
+
+  it('cannot be dated after today', async () => {
+    const res = read(await note([{ billLineId, taxablePaise: 1_000 }], { date: '2099-01-05' }), 422);
+    expect(res).toEqual({ code: 'FUTURE_DATE', message: ERROR_MESSAGES.DEBIT_NOTE_FUTURE_DATE });
+  });
+
+  it('respects the period lock', async () => {
+    const late = read(await note([{ billLineId, taxablePaise: 1_000 }], { date: '2026-12-15' }), 201);
+    for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify']] as const) read(await go(user, 'POST', `/api/debit-notes/${late.id}/${action}`, {}));
+    read(await go(w.owner, 'POST', '/api/periods/2026-12/lock', {}));
+    expect(read(await go(w.owner, 'POST', `/api/debit-notes/${late.id}/approve`, {}), 422).code).toBe('PERIOD_LOCKED');
   });
 });

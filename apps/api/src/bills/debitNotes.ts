@@ -7,6 +7,7 @@ import {
   MATERIALS_ACCOUNT,
   milliToQty,
   qtyToMilli,
+  qtyValuePaise,
   SITE_STOCK_ACCOUNT,
   trimQty,
   type DebitNoteCreate,
@@ -15,7 +16,7 @@ import {
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, reverseEntry, type Actor, type PostLine } from '../accounting/posting.js';
-import { docNotFound, historyOf, registerDocType, type DocSummary, type WorkflowDoc } from '../approvals/workflow.js';
+import { docNotFound, historyOf, registerDocType, todayIst, type DocSummary, type WorkflowDoc } from '../approvals/workflow.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { debitNoteLines, debitNotes, purchaseBillLines, purchaseBills } from '../db/schema/bills.js';
@@ -36,17 +37,20 @@ interface PreparedNote {
 
 /**
  * Checks a note against its bill and works out its amounts: the bill is posted
- * (DEBIT_NOTE_BILL_NOT_POSTED), the note not dated before it (BAD_DATE), each line one of the
+ * (DEBIT_NOTE_BILL_NOT_POSTED), the note not dated before it (BAD_DATE) or after today
+ * (FUTURE_DATE), each line one of the
  * bill's, and what all live notes take from a line (quantity and taxable value) stays within
  * what the line billed (DEBIT_NOTE_EXCEEDS_BILL). A returned quantity is valued at the bill
  * rate; GST follows the bill line's rate and the bill's place of supply.
  */
 async function prepareNote(db: DbOrTx, input: DebitNoteCreate, selfId?: string): Promise<PreparedNote> {
-  // Share-lock the bill: it cannot be cancelled while a note against it is being written.
-  const [bill] = await db.select().from(purchaseBills).where(eq(purchaseBills.id, input.billId)).for('share');
+  // Lock the bill: it cannot be cancelled while a note against it is being written, and two
+  // notes against it are written one after the other, so together they stay within the bill.
+  const [bill] = await db.select().from(purchaseBills).where(eq(purchaseBills.id, input.billId)).for('update');
   if (!bill) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown bill');
   if (bill.status !== 'posted') throw new DomainError('DEBIT_NOTE_BILL_NOT_POSTED', 422, ERROR_MESSAGES.DEBIT_NOTE_BILL_NOT_POSTED);
   if (input.date < bill.billDate) throw new DomainError('BAD_DATE', 422, `A debit note cannot be dated before its bill (${bill.billDate})`);
+  if (input.date > todayIst()) throw new DomainError('FUTURE_DATE', 422, ERROR_MESSAGES.DEBIT_NOTE_FUTURE_DATE);
   const billLines = new Map(
     (await db.select().from(purchaseBillLines).where(eq(purchaseBillLines.billId, bill.id))).map((l) => [l.id, l]),
   );
@@ -230,7 +234,7 @@ export async function updateDebitNote(tx: Tx, id: string, patch: DebitNotePatch,
 /** Goods a note takes back out of site stock: its lines with a quantity on a purchase-order line. */
 async function returnedGoods(db: DbOrTx, noteId: string) {
   return db
-    .select({ itemId: purchaseOrderLines.itemId, itemName: items.name, uom: items.uom, qty: debitNoteLines.qty, ratePaise: purchaseBillLines.ratePaise, valuePaise: debitNoteLines.taxablePaise })
+    .select({ itemId: purchaseOrderLines.itemId, itemName: items.name, uom: items.uom, qty: debitNoteLines.qty, ratePaise: purchaseOrderLines.ratePaise })
     .from(debitNoteLines)
     .innerJoin(purchaseBillLines, eq(purchaseBillLines.id, debitNoteLines.billLineId))
     .innerJoin(purchaseOrderLines, eq(purchaseOrderLines.id, purchaseBillLines.poLineId))
@@ -243,13 +247,20 @@ async function returnedGoods(db: DbOrTx, noteId: string) {
  * Journal lines of a note, the bill's in reverse: Dr 2110 the supplier for the total; Cr each
  * bill line's ledger for its taxable value (plus the tax when the bill took no input credit);
  * Cr 1170/1171/1172 the input GST. A purchase-order line's goods sit in site stock, so a
- * returned quantity credits 1195 Site Stock and a price claim credits 5100 Materials, as the
- * bill's variance from the order rate did.
+ * returned quantity credits 1195 Site Stock at the order rate (what the delivery put in) and
+ * 5100 Materials with the rest of the bill rate, and a price claim credits 5100, as the bill's
+ * variance from the order rate did.
  */
 async function noteJournalLines(db: DbOrTx, note: DebitNoteDetail): Promise<PostLine[]> {
   const id = async (code: string) => (await systemAccount(db, code)).id;
   const billLines = new Map(
     (await db.select().from(purchaseBillLines).where(inArray(purchaseBillLines.id, note.lines.map((l) => l.billLineId)))).map((l) => [l.id, l]),
+  );
+  const poLineIds = [...billLines.values()].map((l) => l.poLineId).filter((x): x is string => !!x);
+  const poRate = new Map(
+    poLineIds.length
+      ? (await db.select({ id: purchaseOrderLines.id, ratePaise: purchaseOrderLines.ratePaise }).from(purchaseOrderLines).where(inArray(purchaseOrderLines.id, poLineIds))).map((r) => [r.id, r.ratePaise])
+      : [],
   );
   const out: PostLine[] = [{ accountId: await id('2110'), partyId: note.partyId, debitPaise: note.totalPaise }];
   const itc = { cgst: 0, sgst: 0, igst: 0 };
@@ -266,8 +277,13 @@ async function noteJournalLines(db: DbOrTx, note: DebitNoteDetail): Promise<Post
     const untaxed = bl.itcEligible ? 0 : tax;
     if (bl.poLineId) {
       if (l.qty !== null) {
-        out.push({ accountId: await id(SITE_STOCK_ACCOUNT), ...project, creditPaise: l.taxablePaise });
-        if (untaxed > 0) out.push({ accountId: await id(MATERIALS_ACCOUNT), ...project, creditPaise: untaxed });
+        // Stock goes out at the order rate it came in at; the bill's difference from that rate
+        // went to 5100 on the bill, so it comes back from 5100 (M-1).
+        const stock = qtyValuePaise(qtyToMilli(l.qty), poRate.get(bl.poLineId)!);
+        if (stock > 0) out.push({ accountId: await id(SITE_STOCK_ACCOUNT), ...project, creditPaise: stock });
+        const rest = l.taxablePaise - stock + untaxed;
+        if (rest > 0) out.push({ accountId: await id(MATERIALS_ACCOUNT), ...project, creditPaise: rest });
+        if (rest < 0) out.push({ accountId: await id(MATERIALS_ACCOUNT), ...project, debitPaise: -rest });
       } else {
         out.push({ accountId: await id(MATERIALS_ACCOUNT), ...project, creditPaise: l.taxablePaise + untaxed });
       }
@@ -302,8 +318,9 @@ async function moveReturnedGoods(tx: Tx, note: { id: string; docNo: string | nul
       date,
       type: 'ADJUSTMENT',
       qty: milliToQty(BigInt(direction) * want),
+      // At the order rate the delivery put the goods into stock at (M-1).
       unitCostPaise: g.ratePaise,
-      valuePaise: direction * g.valuePaise,
+      valuePaise: direction * qtyValuePaise(want, g.ratePaise),
       sourceType: DOC_TYPE,
       sourceId: note.id,
       sourceNo: note.docNo,

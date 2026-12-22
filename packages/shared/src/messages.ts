@@ -192,6 +192,7 @@ export const ERROR_MESSAGES = {
   DEBIT_NOTE_BILL_NOT_POSTED: 'A debit note can be made only against an approved bill.',
   DEBIT_NOTE_EMPTY_LINE: (line: string) => `${line}: give the quantity returned or the amount claimed.`,
   DEBIT_NOTE_TDS: 'TDS on the original bill is unchanged. CA to confirm.',
+  DEBIT_NOTE_FUTURE_DATE: 'A debit note cannot be dated after today.',
   BILL_HAS_DEBIT_NOTES: 'This bill has debit notes. Cancel or discard them first, then cancel the bill.',
   // Pass 7, Group 4: stock and assets, contracts, direct labour, site reporting.
   HIRE_OFF_BEFORE_ON: (onHire: string) => `The off-hire date cannot be before the on-hire date, ${onHire}.`,

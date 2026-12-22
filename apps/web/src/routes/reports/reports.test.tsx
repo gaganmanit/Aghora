@@ -206,6 +206,26 @@ describe('Project cost and GST', () => {
     expect(within(screen.getByRole('region', { name: 'Carry forward' })).getByText('₹5.55')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Utilisation' })).getByText('₹12.34')).toBeTruthy();
     expect(month).toBe(previousMonth(rangeOf({}).to));
+    // No debit notes this month: no section for them.
+    expect(screen.queryByRole('region', { name: 'Less: debit notes' })).toBeNull();
+  });
+
+  it('shows the input credit given back on debit notes, already taken off input', async () => {
+    asUser('owner');
+    const side = { rows: [{ gstBps: 1800, head: 'cgst', taxablePaise: 1000000, taxPaise: 90000 }], totals: { cgst: 90000, sgst: 90000, igst: 0 } };
+    server.use(
+      http.get('/api/reports/gst-summary', () =>
+        HttpResponse.json({
+          month: '2026-11', output: side, input: side,
+          debitNotes: { rows: [{ gstBps: 1800, head: 'cgst', taxablePaise: 200000, taxPaise: 36000 }], totals: { cgst: 36000, sgst: 36000, igst: 0 } },
+          utilisation: [], netPayable: { cgst: 0, sgst: 0, igst: 0 }, carryForward: { cgst: 0, sgst: 0, igst: 0 },
+        }),
+      ),
+    );
+    renderApp('/reports?tab=gst&month=2026-11');
+    const dn = await screen.findByRole('region', { name: 'Less: debit notes' });
+    expect(within(dn).getByText('₹360.00')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Input tax credit (purchases, less debit notes)' })).toBeTruthy();
   });
 });
 

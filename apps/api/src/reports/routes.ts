@@ -132,11 +132,15 @@ const projectCostRows = (r: ProjectCostReport) =>
     ];
   });
 
-/** Sections: output, input (per rate and head), utilisation (Head = "igst>cgst"), net_payable, carry_forward. */
+/**
+ * Sections: output, input (per rate and head, net of debit notes), debit_notes (the input given
+ * back, already taken off input), utilisation (Head = "igst>cgst"), net_payable, carry_forward.
+ */
 const gstRows = (r: GstSummary) => [
   ...(['output', 'input'] as const).flatMap((s) =>
     r[s].rows.map((x) => [s, rupees(x.gstBps).replace(/\.00$/, ''), x.head, rupees(x.taxablePaise), rupees(x.taxPaise)]),
   ),
+  ...r.debitNotes.rows.map((x) => ['debit_notes', rupees(x.gstBps).replace(/\.00$/, ''), x.head, rupees(x.taxablePaise), rupees(x.taxPaise)]),
   ...r.utilisation.map((u) => ['utilisation', '', `${u.from}>${u.to}`, '', rupees(u.paise)]),
   ...(['netPayable', 'carryForward'] as const).flatMap((s) =>
     (['cgst', 'sgst', 'igst'] as const).map((h) => [s === 'netPayable' ? 'net_payable' : 'carry_forward', '', h, '', rupees(r[s][h])]),

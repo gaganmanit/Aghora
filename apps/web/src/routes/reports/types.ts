@@ -108,7 +108,10 @@ export interface InputReversal {
 export interface GstSummary {
   month: string;
   output: GstSide;
+  /** Net of the month's debit notes. */
   input: GstSide;
+  /** Input credit given back on the month's debit notes (already taken off `input`). */
+  debitNotes?: GstSide;
   utilisation: Array<{ from: Head; to: Head; paise: number }>;
   netPayable: HeadAmounts;
   carryForward: HeadAmounts;

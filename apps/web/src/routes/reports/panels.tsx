@@ -533,7 +533,8 @@ export function GstPanel({ month }: { month: string }) {
       {(g) => (
         <div className="divide-y divide-slate-200">
           <GstSection title="Output tax (sales)" side={g.output} />
-          <GstSection title="Input tax credit (purchases)" side={g.input} />
+          <GstSection title={g.debitNotes?.rows.length ? 'Input tax credit (purchases, less debit notes)' : 'Input tax credit (purchases)'} side={g.input} />
+          {!!g.debitNotes?.rows.length && <GstSection title="Less: debit notes" side={g.debitNotes} />}
           <section aria-label="Utilisation">
             <h3 className="px-5 pt-5 pb-2 text-sm font-semibold text-slate-900">Credit utilisation</h3>
             <FinTable
