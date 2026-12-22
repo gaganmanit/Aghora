@@ -152,7 +152,7 @@ it('retains posted advance and ledger history on the cancelled booking without t
 it('refuses cancellation until the stage invoice is discarded and retains the original invoice reference', async () => {
   const u = await unit();
   const b = ok(await hold(u.id), 201);
-  const demand = ok(await go(w.accountant, 'POST', `/api/bookings/${b.id}/stages/${b.stages[0].id}/demand`, { invoiceDate: date }), 201);
+  const demand = ok(await go(w.accountant, 'POST', `/api/bookings/${b.id}/stages/${b.stages[0].id}/demand`, { invoiceDate: date, earlyReason: 'Fictional booking stage' }), 201);
   const refused = await cancel(b.id);
   expect(refused.statusCode).toBe(409);
   expect(refused.json().code).toBe('BOOKING_HAS_INVOICES');

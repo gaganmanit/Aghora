@@ -90,3 +90,40 @@ it.each(['cancelled booking', 'manager access'] as const)('keeps the old invoice
   expect(await screen.findByRole('link', { name: 'SI/26-27/0001' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Raise demand' })).toBeNull();
 });
+
+// Pass 7, 2.5: a stage the site has not recorded as done asks why before the demand.
+it('asks why when the site has not done the stage, and sends the reason', async () => {
+  const b = booking();
+  b.stages[0] = { ...b.stages[0]!, invoiceId: null, invoiceNo: null, invoiceStatus: null, demandedAt: null, siteDone: null };
+  let sent: unknown;
+  server.use(
+    http.get('/api/bookings/' + b.id, () => HttpResponse.json(b)),
+    http.post('/api/bookings/' + b.id + '/stages/' + b.stages[0]!.id + '/demand', async ({ request }) => {
+      sent = await request.json();
+      return HttpResponse.json({ invoiceId: newId() }, { status: 201 });
+    }),
+  );
+  renderApp('/bookings/' + b.id);
+  expect(await screen.findByText('Not done on site yet')).toBeTruthy();
+  await userEvent.click(screen.getByRole('button', { name: 'Raise demand' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Raise the Plinth demand' });
+  expect(within(dialog).getByText('The site has not recorded this stage as done. Say why you are raising it now.')).toBeTruthy();
+  const create = within(dialog).getByRole('button', { name: 'Create demand' });
+  expect(create).toHaveProperty('disabled', true);
+  await userEvent.type(within(dialog).getByLabelText('Why raise it now?'), 'Client asked for the bill early');
+  expect(create).toHaveProperty('disabled', false);
+  await userEvent.click(create);
+  await waitFor(() => expect(sent).toMatchObject({ earlyReason: 'Client asked for the bill early' }));
+});
+
+it('shows when the site did the stage and needs no reason', async () => {
+  const b = booking();
+  b.stages[0] = { ...b.stages[0]!, invoiceId: null, invoiceNo: null, invoiceStatus: null, demandedAt: null, siteDone: { source: 'milestone', date: '2026-12-14' } };
+  server.use(http.get('/api/bookings/' + b.id, () => HttpResponse.json(b)));
+  renderApp('/bookings/' + b.id);
+  expect(await screen.findByText('Done on site 14 Dec')).toBeTruthy();
+  await userEvent.click(screen.getByRole('button', { name: 'Raise demand' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Raise the Plinth demand' });
+  expect(within(dialog).queryByLabelText('Why raise it now?')).toBeNull();
+  expect(within(dialog).getByRole('button', { name: 'Create demand' })).toHaveProperty('disabled', false);
+});

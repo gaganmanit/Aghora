@@ -388,8 +388,8 @@ describe('unit sales, channel partners and commission', () => {
   it('stage demand → draft GST sales invoice through the existing flow; advance adjusted by journal', async () => {
     const b = await ok(await go(w.accountant, 'GET', `/api/bookings/${bookingId}`));
     const stage = b.stages[0];
-    const d = await ok(await go(w.accountant, 'POST', `/api/bookings/${bookingId}/stages/${stage.id}/demand`, { invoiceDate: today, dueDate: addDays(today, 7) }), 201);
-    await fails(await go(w.accountant, 'POST', `/api/bookings/${bookingId}/stages/${stage.id}/demand`, { invoiceDate: today }), 409, 'ALREADY_DEMANDED');
+    const d = await ok(await go(w.accountant, 'POST', `/api/bookings/${bookingId}/stages/${stage.id}/demand`, { invoiceDate: today, dueDate: addDays(today, 7), earlyReason: 'Fictional booking stage' }), 201);
+    await fails(await go(w.accountant, 'POST', `/api/bookings/${bookingId}/stages/${stage.id}/demand`, { invoiceDate: today, earlyReason: 'Fictional booking stage' }), 409, 'ALREADY_DEMANDED');
     const inv = await ok(await go(w.accountant, 'GET', `/api/sales-invoices/${d.invoiceId}`));
     expect(inv).toMatchObject({ status: 'draft', partyId: b.clientPartyId, projectId: devProjectId, taxablePaise: 40_000_000, cgstPaise: 1_000_000, sgstPaise: 1_000_000, totalPaise: 42_000_000 });
     for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) {

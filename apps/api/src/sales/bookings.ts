@@ -16,6 +16,8 @@ import {
   CLIENT_DEBTORS_ACCOUNT,
   DEFAULT_SAC,
   demandCreateSchema,
+  ERROR_MESSAGES,
+  normalizeMilestone,
   can,
   formatINR,
   fyOf,
@@ -151,6 +153,32 @@ async function insertBooking(tx: Tx, b: NewBooking, actor: Actor, audit: AuditIn
   return id;
 }
 
+export type SiteDone = { source: 'milestone' | 'inspection'; date: string } | null;
+
+/**
+ * When the site recorded each stage of a project as done (Pass 7, 2.5): achieved work-order
+ * milestones and posted passing inspections, matched by normalised stage name. Earliest wins.
+ */
+async function siteEvidence(db: DbOrTx, projectId: string): Promise<(stage: string) => SiteDone> {
+  const rows = await db.execute<{ key: string; source: 'milestone' | 'inspection'; date: string }>(sql`
+    select m.name as key, 'milestone' as source, min(m.achieved_on)::text as date
+    from work_order_milestones m join work_orders wo on wo.id = m.work_order_id
+    where wo.project_id = ${projectId} and wo.status <> 'cancelled' and m.status = 'achieved'
+    group by 1
+    union all
+    select q.milestone_key, 'inspection', min(q.inspection_date)::text
+    from qa_inspections q
+    where q.project_id = ${projectId} and q.status = 'posted' and q.result = 'pass' and q.milestone_key is not null
+    group by 1`);
+  const best = new Map<string, NonNullable<SiteDone>>();
+  for (const r of rows.rows) {
+    const key = normalizeMilestone(r.key);
+    const seen = best.get(key);
+    if (!seen || r.date < seen.date) best.set(key, { source: r.source, date: r.date });
+  }
+  return (stage) => best.get(normalizeMilestone(stage)) ?? null;
+}
+
 const moneySum = (expr: SQL) => sql<number>`coalesce(${expr}, 0)::bigint`.mapWith(Number);
 
 /** Bookings with client, project, unit, partner, and what is demanded (posted invoices) and received (posted receipts). */
@@ -239,12 +267,15 @@ export async function getBooking(db: DbOrTx, id: string) {
   const tokenPaise = posted('token');
   const adjustedPaise = posted('advance_adjustment');
   const gst = gstOn(b.agreementValuePaise, b.gstBps);
+  const doneOnSite = await siteEvidence(db, b.projectId);
   const stageRows = stages.map((s) => {
     const live = s.invoiceId && s.invoiceStatus !== 'cancelled';
     const g = gstOn(s.amountPaise, b.gstBps);
     return {
       ...s,
       gstPaise: g.gstPaise,
+      /** When the site recorded this stage as done, if it has (Pass 7, 2.5). */
+      siteDone: doneOnSite(s.name),
       /** pending: not demanded; demanded: invoice in approval; invoiced: invoice posted. */
       state: !live ? 'pending' : s.invoiceStatus === 'posted' ? 'invoiced' : 'demanded',
     };
@@ -615,6 +646,10 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         if (inv && inv.status !== 'cancelled') throw new DomainError('ALREADY_DEMANDED', 409, `The ${s.name} stage is already demanded`);
       }
       if (body.dueDate && body.dueDate < body.invoiceDate) throw new DomainError('BAD_DATE', 422, 'The due date cannot be before the demand date');
+      // A stage the site has not recorded as done needs a reason, kept with the demand (Pass 7, 2.5).
+      const early = (await siteEvidence(tx, b.projectId))(s.name) ? null : (body.earlyReason?.trim() ?? '');
+      if (early !== null && early.length < 5) throw new DomainError('STAGE_NOT_DONE_ON_SITE', 422, ERROR_MESSAGES.STAGE_NOT_DONE_ON_SITE);
+      const earlyNote = early ? `Raised before site completion: ${early}` : null;
       const [project] = await tx.select({ stateCode: projects.stateCode }).from(projects).where(eq(projects.id, b.projectId));
       const [unit] = b.unitId ? await tx.select({ unitNo: units.unitNo }).from(units).where(eq(units.id, b.unitId)) : [];
       const invoice = await createSalesInvoice(
@@ -625,14 +660,14 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
           invoiceDate: body.invoiceDate,
           // Construction services are supplied where the property is.
           placeOfSupply: project!.stateCode,
-          notes: `Demand under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}: stage ${s.lineNo} of the payment schedule${body.dueDate ? `, due ${body.dueDate}` : ''}`,
+          notes: `Demand under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}: stage ${s.lineNo} of the payment schedule${body.dueDate ? `, due ${body.dueDate}` : ''}${earlyNote ? `. ${earlyNote}` : ''}`,
           lines: [{ description: `${s.name} stage (${s.bps / 100}% of the agreement value) under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}`, sac: DEFAULT_SAC, taxablePaise: s.amountPaise, gstBps: b.gstBps }],
         },
         actor,
         audit,
       );
       await tx.update(bookingStages).set({ salesInvoiceId: invoice.id, demandedAt: new Date(), dueDate: body.dueDate ?? null }).where(eq(bookingStages.id, stageId));
-      if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Demand raised for the ${s.name} stage of ${b.bookingNo}`, actor.id, { type: 'booking', id });
+      if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Demand raised for the ${s.name} stage of ${b.bookingNo}${earlyNote ? `. ${earlyNote}` : ''}`, actor.id, { type: 'booking', id });
       return { invoiceId: invoice.id };
     });
     return reply.status(201).send(out);

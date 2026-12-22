@@ -49,7 +49,7 @@ async function adjustable() {
   const paid = read(await receipt(b.id, { ...body(), amountPaise: 200_000 }), 201);
   await postVoucher(paid.voucherId);
   read(await go(w.owner, 'POST', `/api/bookings/${b.id}/agreement`, { agreementDate: date }));
-  const demand = read(await go(w.accountant, 'POST', `/api/bookings/${b.id}/stages/${b.stages[0].id}/demand`, { invoiceDate: date }), 201);
+  const demand = read(await go(w.accountant, 'POST', `/api/bookings/${b.id}/stages/${b.stages[0].id}/demand`, { invoiceDate: date, earlyReason: 'Fictional booking stage' }), 201);
   for (const [actor, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const)
     read(await go(actor, 'POST', `/api/sales-invoices/${demand.invoiceId}/${action}`, {}));
   expect(read(await go(w.accountant, 'GET', `/api/bookings/${b.id}`)).money).toMatchObject({ advanceHeldPaise: 200_000, outstandingPaise: 1_000_000 });

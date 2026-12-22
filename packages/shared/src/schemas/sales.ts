@@ -334,7 +334,12 @@ export const bookingReceiptSchema = z
   .refine(hasMoneyOperator, operatorRequired);
 export type BookingReceiptInput = z.infer<typeof bookingReceiptSchema>;
 
-export const demandCreateSchema = z.object({ invoiceDate: dateSchema, dueDate: dateSchema.nullish() }).strict();
+export const demandCreateSchema = z.object({
+  invoiceDate: dateSchema,
+  dueDate: dateSchema.nullish(),
+  /** Why the stage is demanded before the site recorded it as done (Pass 7, 2.5). */
+  earlyReason: z.string().max(300).optional(),
+}).strict();
 export const advanceAdjustSchema = z.object({
   ...bookingMoneyRequest, date: dateSchema, amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
 }).strict().refine(hasMoneyOperator, operatorRequired);

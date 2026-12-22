@@ -1,4 +1,4 @@
-import { bpsPct, BOOKING_RECEIPT_KINDS, can, formatINR, TIER_LABEL, type BookingReceiptKind, RECOVERY } from '@aghora/shared';
+import { bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, TIER_LABEL, type BookingReceiptKind, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -40,6 +40,7 @@ import {
   DropdownMenu,
   Field,
   formatDate,
+  formatDateShort,
   Input,
   PageHeader,
   SegmentedTabs,
@@ -215,6 +216,11 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                       {bpsPct(s.bps)} · {formatINR(s.amountPaise)} + GST {formatINR(s.gstPaise)}
                       {s.dueDate ? ` · due ${formatDate(s.dueDate)}` : ''}
                     </p>
+                    {s.siteDone !== undefined && (
+                      <p className={cn('text-label', s.siteDone ? 'text-emerald-700' : 'text-slate-500')} title={s.siteDone ? (s.siteDone.source === 'milestone' ? 'Work-order stage marked done' : 'Passed inspection') : undefined}>
+                        {s.siteDone ? `Done on site ${formatDateShort(s.siteDone.date)}` : 'Not done on site yet'}
+                      </p>
+                    )}
                   </div>
                   <div className="ml-11 flex flex-wrap items-center gap-3 sm:ml-0">
                     {s.invoiceId ? (
@@ -374,6 +380,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           path={`/api/bookings/${b.id}/stages/${modal.demand.id}/demand`}
           field="invoiceDate"
           due
+          askWhy={modal.demand.siteDone === null}
           onClose={() => setModal(null)}
           onDone={() => done(`${modal.demand.name} demand raised as a draft invoice`)}
         />
@@ -409,6 +416,7 @@ function DateDialog({
   field,
   note,
   due,
+  askWhy,
   onClose,
   onDone,
 }: {
@@ -422,15 +430,19 @@ function DateDialog({
   field: string;
   note?: boolean;
   due?: boolean;
+  /** The site has not recorded the stage as done: ask why it is demanded now (Pass 7, 2.5). */
+  askWhy?: boolean;
   onClose: () => void;
   onDone: () => Promise<void>;
 }) {
   const [date, setDate] = useState(initial ?? todayIst());
   const [dueDate, setDue] = useState('');
   const [text, setText] = useState('');
+  const [why, setWhy] = useState('');
   const bad = min && date < min ? `Cannot be before ${formatDate(min)}` : dueDate && dueDate < date ? 'The due date cannot be before the demand' : null;
+  const whyMissing = !!askWhy && why.trim().length < 5;
   const save = useMutation({
-    mutationFn: () => api(path, { method: 'POST', body: { [field]: date, ...(note ? { note: text.trim() || null } : {}), ...(due ? { dueDate: dueDate || null } : {}) } }),
+    mutationFn: () => api(path, { method: 'POST', body: { [field]: date, ...(note ? { note: text.trim() || null } : {}), ...(due ? { dueDate: dueDate || null } : {}), ...(askWhy ? { earlyReason: why.trim() } : {}) } }),
     onSuccess: onDone,
   });
   return (
@@ -443,14 +455,22 @@ function DateDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={save.isPending} disabled={!date || !!bad} onClick={() => save.mutate()}>
+          <Button loading={save.isPending} disabled={!date || !!bad || whyMissing} onClick={() => save.mutate()}>
             {confirm}
           </Button>
         </>
       }
     >
       <div className="space-y-3">
-        <ErrorBanner error={save.error} />
+        <ErrorBanner error={save.error} shownBelow={askWhy ? ['STAGE_NOT_DONE_ON_SITE'] : undefined} />
+        {askWhy && (
+          <>
+            <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ERROR_MESSAGES.STAGE_NOT_DONE_ON_SITE}</p>
+            <Field label="Why raise it now?" required hint="At least 5 characters. It goes on the invoice notes and the lead's history.">
+              <Textarea aria-label="Why raise it now?" rows={2} maxLength={300} value={why} onChange={(e) => setWhy(e.target.value)} />
+            </Field>
+          </>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={label} error={bad && !dueDate ? bad : undefined}>
             <Input type="date" value={date} min={min} onChange={(e) => setDate(e.target.value)} />

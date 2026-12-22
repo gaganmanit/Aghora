@@ -33,7 +33,7 @@ async function booking() {
   }), 201);
 }
 const demand = (b: { id: string; stages: { id: string }[] }, user = w.accountant) =>
-  post(user, `/api/bookings/${b.id}/stages/${b.stages[0]!.id}/demand`, { invoiceDate: date });
+  post(user, `/api/bookings/${b.id}/stages/${b.stages[0]!.id}/demand`, { invoiceDate: date, earlyReason: 'Fictional booking stage' });
 
 it('replaces a cancelled posted stage invoice while retaining its original accounting record', async () => {
   const b = await booking();

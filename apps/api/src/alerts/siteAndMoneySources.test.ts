@@ -70,7 +70,7 @@ describe('Client demand past due', () => {
     const b = ok(await post(w.accountant, '/api/bookings', {
       unitId: unit.id, client: { partyId: w.clientId }, bookingDate: '2026-12-01', agreementValuePaise: 10_000_000, gstBps: 500, stages: [{ name: 'Plinth', bps: 10000 }],
     }), 201);
-    const { invoiceId } = ok(await post(w.accountant, `/api/bookings/${b.id}/stages/${b.stages[0].id}/demand`, { invoiceDate: '2026-12-01', dueDate: '2026-12-10' }), 201);
+    const { invoiceId } = ok(await post(w.accountant, `/api/bookings/${b.id}/stages/${b.stages[0].id}/demand`, { invoiceDate: '2026-12-01', dueDate: '2026-12-10', earlyReason: 'Fictional booking stage' }), 201);
     for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) ok(await post(user, `/api/sales-invoices/${invoiceId}/${action}`));
 
     await evaluateEscalations(w.db, new Date('2026-12-10T12:00:00Z'));

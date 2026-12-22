@@ -314,6 +314,8 @@ export interface BookingStageRow {
   invoiceDate: string | null;
   invoiceTotalPaise: number | null;
   state: 'pending' | 'demanded' | 'invoiced';
+  /** When the site recorded the stage as done (Pass 7, 2.5); left out by older servers. */
+  siteDone?: { source: 'milestone' | 'inspection'; date: string } | null;
 }
 
 export interface BookingReceipt {

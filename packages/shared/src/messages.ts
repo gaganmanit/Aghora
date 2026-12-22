@@ -167,4 +167,5 @@ export const ERROR_MESSAGES = {
   COMMISSION_ALREADY_PAID: (amount: string, partner: string) =>
     `Commission of ${amount} was already paid to ${partner}. If this sale does not go ahead, recover it from the partner.`,
   ANOTHER_SIGNED_COPY: 'Another signed copy is still on record; the booking stays executed.',
+  STAGE_NOT_DONE_ON_SITE: 'The site has not recorded this stage as done. Say why you are raising it now.',
 } as const;

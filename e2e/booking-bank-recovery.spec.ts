@@ -38,7 +38,7 @@ for (const kind of ['token', 'advance_adjustment'] as const) {
       await photo('voucher', collect.voucherId);
       for (const action of ['submit', 'verify', 'approve']) await request('vouchers/' + collect.voucherId + '/' + action, {});
       await request(path + '/agreement', { agreementDate: today });
-      const invoice = await request<{ invoiceId: string }>(path + '/stages/' + booking.stages[0]!.id + '/demand', { invoiceDate: today });
+      const invoice = await request<{ invoiceId: string }>(path + '/stages/' + booking.stages[0]!.id + '/demand', { invoiceDate: today, earlyReason: 'Fictional booking stage' });
       for (const action of ['submit', 'verify', 'approve']) await request('sales-invoices/' + invoice.invoiceId + '/' + action, {});
     }
     const width = adjusting ? 1440 : 390;
