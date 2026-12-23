@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   aggregateQtyToMilli,
@@ -18,6 +18,9 @@ import {
   withinOrder,
   type GrnCreate,
   type GrnPatch,
+  ERROR_MESSAGES,
+  grnWithoutOrderSchema,
+  type GrnWithoutOrder,
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
@@ -47,6 +50,8 @@ import { lockStock } from './stock.js';
 import { billedByLine, receiptStatusOf } from './purchase-orders.js';
 import { lockPurchaseOrderAllocation } from './indentAllocation.js';
 import { reverseMovements } from '../inventory/common.js';
+import { loadParty } from '../bills/common.js';
+import { loadItems } from './common.js';
 
 import { findGrnRequest, grnRequestFields, replayGrnRequest } from './grnRequest.js';
 import { nextRevision, ifMatchRevision, revisionChanged } from '../db/revision.js';
@@ -57,6 +62,8 @@ const listQuery = z.object({
   status: z.enum(['draft', 'posted']).optional(),
   projectId: z.string().uuid().optional(),
   purchaseOrderId: z.string().uuid().optional(),
+  /** Pass 9, 1.5: drafts recorded without an order, still waiting for one. */
+  waitingForOrder: z.enum(['true']).optional(),
 });
 
 const cancelBody = z.object({ reason: z.string().trim().min(1, 'Give a reason').max(500), date: dateSchema.optional() }).strict();
@@ -145,7 +152,7 @@ export async function getGrn(db: DbOrTx, id: string) {
       updatedAt: grns.updatedAt,
     })
     .from(grns)
-    .innerJoin(purchaseOrders, eq(purchaseOrders.id, grns.purchaseOrderId))
+    .leftJoin(purchaseOrders, eq(purchaseOrders.id, grns.purchaseOrderId))
     .innerJoin(projects, eq(projects.id, grns.projectId))
     .innerJoin(parties, eq(parties.id, grns.vendorId))
     .where(eq(grns.id, id));
@@ -156,8 +163,9 @@ export async function getGrn(db: DbOrTx, id: string) {
       poLineId: grnLines.poLineId,
       itemId: grnLines.itemId,
       itemCode: items.code,
-      description: purchaseOrderLines.description,
-      unit: purchaseOrderLines.unit,
+      // A delivery waiting for its order has no order line: the item names it (Pass 9, 1.5).
+      description: sql<string>`coalesce(${purchaseOrderLines.description}, ${items.name})`,
+      unit: sql<string>`coalesce(${purchaseOrderLines.unit}, ${items.uom})`,
       orderedQty: purchaseOrderLines.qty,
       poReceivedQty: purchaseOrderLines.receivedQty,
       ratePaise: purchaseOrderLines.ratePaise,
@@ -166,33 +174,34 @@ export async function getGrn(db: DbOrTx, id: string) {
       rejectReason: grnLines.rejectReason,
     })
     .from(grnLines)
-    .innerJoin(purchaseOrderLines, eq(purchaseOrderLines.id, grnLines.poLineId))
+    .leftJoin(purchaseOrderLines, eq(purchaseOrderLines.id, grnLines.poLineId))
     .innerJoin(items, eq(items.id, grnLines.itemId))
     .where(eq(grnLines.grnId, id))
     .orderBy(asc(grnLines.lineNo));
   const lines = rows.map((r) => {
     const accepted = qtyToMilli(r.receivedQty) - qtyToMilli(r.rejectedQty);
     // Accepted before this GRN: the order line's running total, less this GRN once it is posted.
-    const before = qtyToMilli(r.poReceivedQty) - (h.status === 'posted' ? accepted : 0n);
+    const before = r.poReceivedQty === null ? null : qtyToMilli(r.poReceivedQty) - (h.status === 'posted' ? accepted : 0n);
     return {
       ...r,
-      orderedQty: qtyOut(r.orderedQty)!,
+      orderedQty: qtyOut(r.orderedQty),
       poReceivedQty: undefined,
-      previouslyAcceptedQty: milliToQty(before),
+      previouslyAcceptedQty: before === null ? null : milliToQty(before),
       receivedQty: qtyOut(r.receivedQty)!,
       rejectedQty: qtyOut(r.rejectedQty)!,
       acceptedQty: milliToQty(accepted),
-      valuePaise: qtyValuePaise(accepted, r.ratePaise),
+      valuePaise: r.ratePaise === null ? null : qtyValuePaise(accepted, r.ratePaise),
     };
   });
-  return { ...h, lines, attachments: await attachmentsOf(db, DOC_TYPE, id), history: await historyOf(db, DOC_TYPE, id) };
+  return { ...h, waitingForOrder: h.purchaseOrderId === null, lines, attachments: await attachmentsOf(db, DOC_TYPE, id), history: await historyOf(db, DOC_TYPE, id) };
 }
 export type GrnDetail = Awaited<ReturnType<typeof getGrn>>;
 
-export async function listGrns(db: DbOrTx, f: { status?: 'draft' | 'posted'; projectId?: string; purchaseOrderId?: string; projectIds?: string[] }) {
+export async function listGrns(db: DbOrTx, f: { status?: 'draft' | 'posted'; projectId?: string; purchaseOrderId?: string; projectIds?: string[]; waitingForOrder?: 'true' }) {
   if (f.projectIds?.length === 0) return [];
   const conds: Array<SQL | undefined> = [
     f.status ? eq(grns.status, f.status) : inArray(grns.status, ['draft', 'posted']),
+    f.waitingForOrder ? and(isNull(grns.purchaseOrderId), eq(grns.status, 'draft')) : undefined,
     f.projectId ? eq(grns.projectId, f.projectId) : undefined,
     f.purchaseOrderId ? eq(grns.purchaseOrderId, f.purchaseOrderId) : undefined,
     f.projectIds ? inArray(grns.projectId, f.projectIds) : undefined,
@@ -216,9 +225,12 @@ export async function listGrns(db: DbOrTx, f: { status?: 'draft' | 'posted'; pro
       createdAt: grns.createdAt,
       itemsSummary: sql<string>`(select string_agg(i.name, ', ' order by l.line_no) from ${grnLines} l join ${items} i on i.id = l.item_id where l.grn_id = ${grns.id} and l.received_qty > 0)`,
       hasRejection: sql<boolean>`exists (select 1 from ${grnLines} l where l.grn_id = ${grns.id} and l.rejected_qty > 0)`,
+      // Pass 9, 1.5: the live order made from a delivery that waits for one.
+      orderId: sql<string | null>`(select o.id from purchase_orders o where o.from_grn_id = ${grns.id} and o.status <> 'cancelled' limit 1)`,
+      orderStatus: sql<string | null>`(select o.status from purchase_orders o where o.from_grn_id = ${grns.id} and o.status <> 'cancelled' limit 1)`,
     })
     .from(grns)
-    .innerJoin(purchaseOrders, eq(purchaseOrders.id, grns.purchaseOrderId))
+    .leftJoin(purchaseOrders, eq(purchaseOrders.id, grns.purchaseOrderId))
     .innerJoin(projects, eq(projects.id, grns.projectId))
     .innerJoin(parties, eq(parties.id, grns.vendorId))
     .where(and(...conds))
@@ -250,6 +262,40 @@ export async function createGrn(tx: Tx, input: GrnCreate, user: AuthUser, audit:
   return after;
 }
 
+/**
+ * Pass 9, 1.5: a delivery recorded with no order (grn.create on the user's sites): an active
+ * supplier, active items and the quantities received. It saves as a draft that waits for the
+ * office's order; no rate is asked or kept.
+ */
+export async function createGrnWithoutOrder(tx: Tx, input: GrnWithoutOrder, user: AuthUser, audit: AuditInfo = {}): Promise<GrnDetail> {
+  assertProjectAccess(user, input.projectId);
+  const [project] = await tx.select({ id: projects.id, status: projects.status }).from(projects).where(eq(projects.id, input.projectId));
+  if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
+  if (project.status !== 'active') throw new DomainError('PROJECT_CLOSED', 422, 'The project is closed');
+  await loadParty(tx, input.vendorId, ['vendor']);
+  await loadItems(tx, input.lines.map((l) => l.itemId));
+  if (input.grnDate > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'A delivery cannot be received in the future.');
+  const [row] = await tx
+    .insert(grns)
+    .values({
+      purchaseOrderId: null,
+      projectId: input.projectId,
+      vendorId: input.vendorId,
+      grnDate: input.grnDate,
+      challanNo: input.challanNo ?? null,
+      vehicleNo: input.vehicleNo ?? null,
+      notes: input.notes ?? null,
+      createdBy: user.id,
+    })
+    .returning({ id: grns.id });
+  await tx.insert(grnLines).values(
+    input.lines.map((l, i) => ({ grnId: row!.id, lineNo: i + 1, poLineId: null, itemId: l.itemId, receivedQty: l.qtyReceived, rejectedQty: '0' })),
+  );
+  const after = await getGrn(tx, row!.id);
+  await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'grns', entityId: row!.id, after });
+  return after;
+}
+
 export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthUser, audit: AuditInfo = {}, revision?: string) {
   const [locked] = await tx.select().from(grns).where(eq(grns.id, id)).for('update');
   if (!locked) throw docNotFound();
@@ -260,13 +306,31 @@ export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthU
   checkReviewedDate(locked.grnDate, expectedGrnDate);
   checkDeliveryRevision(locked.updatedAt, revision);
   const before = await getGrn(tx, id);
+  if (locked.purchaseOrderId === null) {
+    // Pass 9, 1.5: a delivery waiting for its order keeps its items; the details can be corrected.
+    if (changes.lines) throw new DomainError('GRN_WAITING_LINES', 409, ERROR_MESSAGES.GRN_WAITING_LINES);
+    if (changes.grnDate && changes.grnDate > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'A delivery cannot be received in the future.');
+    await tx
+      .update(grns)
+      .set({
+        ...(changes.grnDate ? { grnDate: changes.grnDate } : {}),
+        ...(changes.challanNo !== undefined ? { challanNo: changes.challanNo ?? null } : {}),
+        ...(changes.vehicleNo !== undefined ? { vehicleNo: changes.vehicleNo ?? null } : {}),
+        ...(changes.notes !== undefined ? { notes: changes.notes ?? null } : {}),
+        updatedAt: nextRevision(grns.updatedAt),
+      })
+      .where(eq(grns.id, id));
+    const after = await getGrn(tx, id);
+    await writeAudit(tx, { actor: user, ...audit, action: 'update', entity: 'grns', entityId: id, before, after });
+    return after;
+  }
   const merged = grnCreateSchema.parse({
-    purchaseOrderId: before.purchaseOrderId,
+    purchaseOrderId: before.purchaseOrderId!,
     grnDate: before.grnDate,
     challanNo: before.challanNo,
     vehicleNo: before.vehicleNo,
     notes: before.notes,
-    lines: before.lines.map((l) => ({ poLineId: l.poLineId, receivedQty: l.receivedQty, rejectedQty: l.rejectedQty, rejectReason: l.rejectReason })),
+    lines: before.lines.map((l) => ({ poLineId: l.poLineId!, receivedQty: l.receivedQty, rejectedQty: l.rejectedQty, rejectReason: l.rejectReason })),
     ...changes,
   });
   // Existing drafts already block cancellation. Do not take an order lock while
@@ -293,13 +357,20 @@ export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthU
  * number of its date's FY. Not a maker-checker document: the audit row records who posted it.
  */
 export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: AuditInfo = {}, expectedGrnDate?: string, revision?: string) {
-  const [reference] = await tx.select({ orderId: grns.purchaseOrderId }).from(grns).where(eq(grns.id, id));
+  const [reference] = await tx.select({ orderId: grns.purchaseOrderId, projectId: grns.projectId, status: grns.status }).from(grns).where(eq(grns.id, id));
   if (!reference) throw docNotFound();
+  if (reference.orderId === null) {
+    // Pass 9, 1.5: it waits for the office's order (the database refuses it too).
+    assertProjectAccess(user, reference.projectId);
+    if (reference.status === 'draft') throw new DomainError('GRN_NEEDS_ORDER', 409, ERROR_MESSAGES.GRN_NEEDS_ORDER);
+    throw new DomainError('INVALID_TRANSITION', 409, 'This delivery is already discarded');
+  }
   await lockPurchaseOrderAllocation(tx, reference.orderId);
   const [g] = await tx.select().from(grns).where(eq(grns.id, id)).for('update');
   if (!g) throw docNotFound();
   assertProjectAccess(user, g.projectId);
   if (g.status !== 'draft') throw new DomainError('INVALID_TRANSITION', 409, `This delivery is already ${g.status === 'posted' ? 'posted' : 'discarded'}`);
+  if (g.purchaseOrderId !== reference.orderId) throw conflict('GRN_CHANGED');
   checkReviewedDate(g.grnDate, expectedGrnDate);
   checkDeliveryRevision(g.updatedAt, revision);
   const po = await openOrder(tx, g.purchaseOrderId, 'update');
@@ -320,7 +391,7 @@ export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: Audit
   let total = 0;
   const movements: Array<{ itemId: string; accepted: bigint; ratePaise: number; value: number }> = [];
   for (const l of lines) {
-    const pl = poLineById.get(l.poLineId)!;
+    const pl = poLineById.get(l.poLineId!)!;
     const accepted = qtyToMilli(l.receivedQty) - qtyToMilli(l.rejectedQty);
     const ordered = qtyToMilli(pl.qty);
     const already = qtyToMilli(pl.receivedQty);
@@ -413,10 +484,11 @@ export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: Audit
 async function cancelGrn(tx: Tx, id: string, actor: Actor, reason: string, date: string) {
   const [g] = await tx.select().from(grns).where(eq(grns.id, id));
   if (!g) throw docNotFound();
-  const [po] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, g.purchaseOrderId)).for('update');
+  // A posted delivery always has its order (grns_order_needed_check).
+  const [po] = await tx.select().from(purchaseOrders).where(eq(purchaseOrders.id, g.purchaseOrderId!)).for('update');
   const poLines = await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, po!.id)).for('update');
   const lines = await tx.select().from(grnLines).where(eq(grnLines.grnId, id));
-  const billed = await billedByLine(tx, lines.map((l) => l.poLineId));
+  const billed = await billedByLine(tx, lines.map((l) => l.poLineId!));
   const back = new Map<string, { received: bigint; rejected: bigint }>();
   for (const l of lines) {
     const pl = poLines.find((p) => p.id === l.poLineId)!;
@@ -457,7 +529,7 @@ registerDocType<GrnDoc>(DOC_TYPE, {
   async loadForUpdate(tx, id) {
     const [reference] = await tx.select({ orderId: grns.purchaseOrderId }).from(grns).where(eq(grns.id, id));
     if (!reference) return null;
-    await lockPurchaseOrderAllocation(tx, reference.orderId);
+    if (reference.orderId) await lockPurchaseOrderAllocation(tx, reference.orderId);
     const [r] = await tx.select(docColumns).from(grns).where(eq(grns.id, id)).for('update');
     return r ?? null;
   },
@@ -512,6 +584,12 @@ export async function grnRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/grns', { preHandler: writers }, async (req, reply) => {
+    if ((req.body as { withoutOrder?: unknown } | null)?.withoutOrder !== undefined) {
+      const input = grnWithoutOrderSchema.parse(req.body);
+      const { audit } = actorAndAudit(req);
+      const made = await app.db.transaction((tx) => createGrnWithoutOrder(tx, input, req.user, audit));
+      return reply.status(201).send(await view(req.user, made));
+    }
     const body = grnCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => createGrn(tx, body, req.user, audit));

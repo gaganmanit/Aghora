@@ -290,6 +290,8 @@ export const ERROR_MESSAGES = {
   GRN_NEEDS_ORDER: 'This delivery is waiting for an order. The office makes the order from it, and once that order is approved the delivery can be posted.',
   GRN_ALREADY_ORDERED: 'An order has already been made from this delivery. Open that order, or cancel it first.',
   GRN_ORDER_NOT_FROM_DELIVERY: 'The order does not match this delivery. Its supplier, site and items must be the same as the delivery.',
+  GRN_ORDER_DATE: (date: string) => `Date the order on or before the delivery's date, ${date}.`,
+  GRN_WAITING_LINES: 'The items of a delivery waiting for an order cannot be changed. Discard it and record it again.',
   PO_NOT_APPROVED: 'Only an approved order can be sent to the supplier.',
   GSTIN_PAN_MISMATCH: (pan: string) => `The PAN in this GSTIN is ${pan}. Correct the PAN or the GSTIN.`,
   GSTIN_CHECK_CHARACTER: 'The last character of this GSTIN does not fit the rest. Check this GSTIN on the GST portal.',

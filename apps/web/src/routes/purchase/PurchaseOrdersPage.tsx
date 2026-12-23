@@ -1,19 +1,19 @@
 import { can } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Plus, ShoppingCart } from 'lucide-react';
+import { ClipboardPlus, Plus, ShoppingCart, Truck } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useTabParam } from '../../components/charts';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, buttonClass, cn, DataTable, formatDate, Money, PageHeader, SearchInput, Select, TableToolbar, Tabs, type Column } from '../../components/ui';
+import { BackLink, buttonClass, Card, cn, DataTable, formatDate, LoadingState, Money, PageHeader, SearchInput, Select, TableToolbar, Tabs, type Column } from '../../components/ui';
 import { useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { PoForm } from './PoForm';
 import { PoStatusBadge, ProgressBar } from './parts';
-import { PO_LISTS_KEY, poDisplayStatus, PURCHASE_ORDERS_PATH, type PoSummary } from './types';
+import { GRN_LISTS_KEY, grnKey, PO_LISTS_KEY, poDisplayStatus, PURCHASE_ORDERS_PATH, type GrnDetail, type GrnSummary, type PoSummary } from './types';
 
 type Tab = '' | 'draft' | 'awaiting' | 'issued' | 'partial' | 'overdue' | 'received' | 'closed';
 
@@ -114,6 +114,7 @@ export function PurchaseOrdersPage() {
   return (
     <div>
       <PageHeader title="Purchase orders" description="Orders to vendors, from approval to delivery at site." actions={newButton} />
+      {canCreate && <WaitingDeliveries />}
       <Tabs label="Status" tabs={tabs} value={tab} onChange={setTab} className="mb-4" />
       <ErrorBanner error={list.error} />
       <DataTable
@@ -184,6 +185,75 @@ export function NewPoPage({ indentId }: { indentId?: string }) {
         description="Rates come from the vendor's agreed list; GST is worked out from the vendor's and the site's states."
       />
       <PoForm indentId={indentId} onSaved={(p) => void navigate({ to: '/purchase-orders/$id', params: { id: p.id } })} onCancel={() => void navigate({ to: PURCHASE_ORDERS_PATH })} />
+    </div>
+  );
+}
+
+/**
+ * Pass 9, 1.5: deliveries the site recorded without an order. Each waits for the office to
+ * make its order; once that order is approved the delivery can be recorded into stock.
+ */
+function WaitingDeliveries() {
+  const waiting = useQuery({ queryKey: [...GRN_LISTS_KEY, { waitingForOrder: true }], queryFn: () => api<GrnSummary[]>('/api/grns?waitingForOrder=true') });
+  if (waiting.error) return <ErrorBanner error={waiting.error} />;
+  if (!waiting.data?.length) return null;
+  return (
+    <Card title="Deliveries waiting for an order" titleId="waiting-deliveries" aria-labelledby="waiting-deliveries" className="mb-5" flush>
+      <ul className="divide-y divide-slate-100">
+        {waiting.data.map((g) => (
+          <li key={g.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <p className="truncate font-medium text-slate-900">{g.vendorName}</p>
+              <p className="mt-0.5 truncate text-label text-slate-500">
+                <Link to="/deliveries/$id" params={{ id: g.id }} className="hover:text-blue-700 hover:underline">
+                  {formatDate(g.grnDate)} · {g.projectCode}
+                  {g.challanNo ? ` · challan ${g.challanNo}` : ''}
+                </Link>
+                {g.itemsSummary ? ` · ${g.itemsSummary}` : ''}
+              </p>
+            </div>
+            {g.orderId ? (
+              <Link to="/purchase-orders/$id" params={{ id: g.orderId }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                <Truck className="size-4" aria-hidden="true" />
+                Open its order
+              </Link>
+            ) : (
+              <Link to="/purchase-orders/from-delivery/$grnId" params={{ grnId: g.id }} className={buttonClass({ size: 'sm' })}>
+                <ClipboardPlus className="size-4" aria-hidden="true" />
+                Make the order from this delivery
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/** /purchase-orders/from-delivery/$grnId: the order for a delivery that came without one. */
+export function NewPoFromDeliveryPage({ grnId }: { grnId: string }) {
+  const navigate = useNavigate();
+  const grn = useQuery({ queryKey: grnKey(grnId), queryFn: () => api<GrnDetail>(`/api/grns/${grnId}`) });
+  return (
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to={PURCHASE_ORDERS_PATH}>All orders</BackLink>}
+        title="Order for a delivery"
+        description="The supplier, site, items and quantities come from the delivery. Add the rates and send it for approval."
+      />
+      <ErrorBanner error={grn.error} />
+      {grn.data ? (
+        grn.data.waitingForOrder ? (
+          <PoForm fromGrn={grn.data} onSaved={(p) => void navigate({ to: '/purchase-orders/$id', params: { id: p.id } })} onCancel={() => void navigate({ to: PURCHASE_ORDERS_PATH })} />
+        ) : (
+          <p className="text-sm text-slate-600">
+            This delivery no longer waits for an order.{' '}
+            <Link to="/deliveries/$id" params={{ id: grnId }} className="font-medium text-blue-700 underline">Open the delivery</Link>
+          </p>
+        )
+      ) : (
+        !grn.error && <LoadingState />
+      )}
     </div>
   );
 }

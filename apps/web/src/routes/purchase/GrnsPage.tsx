@@ -1,7 +1,7 @@
 import { can } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { PackageCheck, Plus } from 'lucide-react';
+import { PackageCheck, Plus, Truck } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useTabParam } from '../../components/charts';
@@ -56,11 +56,14 @@ export function GrnsPage() {
     {
       header: 'Against',
       hideOnSmall: true,
-      cell: (g) => (
-        <Link to="/purchase-orders/$id" params={{ id: g.purchaseOrderId }} className="whitespace-nowrap text-slate-600 tabular-nums hover:text-blue-700 hover:underline">
-          {g.poNo}
-        </Link>
-      ),
+      cell: (g) =>
+        g.purchaseOrderId ? (
+          <Link to="/purchase-orders/$id" params={{ id: g.purchaseOrderId }} className="whitespace-nowrap text-slate-600 tabular-nums hover:text-blue-700 hover:underline">
+            {g.poNo}
+          </Link>
+        ) : (
+          <Badge tone="amber" size="sm">Waiting for an order</Badge>
+        ),
     },
     { header: 'Vendor', cell: (g) => <span className="line-clamp-1 max-w-[14rem] font-medium text-slate-900">{g.vendorName}</span> },
     { header: 'Site', hideOnSmall: true, cell: (g) => <span className="font-medium whitespace-nowrap text-slate-700">{g.projectCode}</span> },
@@ -79,10 +82,17 @@ export function GrnsPage() {
   ];
 
   const newButton = canCreate && (
-    <Link to="/deliveries/new" className={buttonClass()}>
-      <Plus className="size-4" aria-hidden="true" />
-      Record delivery
-    </Link>
+    <>
+      {/* Pass 9, 1.5: sand or bricks that came on a phone call, before the office made the order. */}
+      <Link to="/deliveries/without-order" className={buttonClass({ variant: 'secondary' })}>
+        <Truck className="size-4" aria-hidden="true" />
+        Delivery without an order
+      </Link>
+      <Link to="/deliveries/new" className={buttonClass()}>
+        <Plus className="size-4" aria-hidden="true" />
+        Record delivery
+      </Link>
+    </>
   );
 
   return (

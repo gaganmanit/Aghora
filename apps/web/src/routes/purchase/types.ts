@@ -300,7 +300,8 @@ export function indentDisplayStatus(i: Pick<IndentSummary, 'status' | 'orderStat
 export interface GrnSummary extends DocCreator {
   id: string;
   docNo: string | null;
-  purchaseOrderId: string;
+  /** Null while a delivery recorded without an order waits for one (Pass 9, 1.5). */
+  purchaseOrderId: string | null;
   poNo: string | null;
   projectId: string;
   projectCode: string;
@@ -314,17 +315,21 @@ export interface GrnSummary extends DocCreator {
   createdAt: string;
   itemsSummary: string | null;
   hasRejection: boolean;
+  /** Pass 9, 1.5: the live order made from a delivery that waits for one, and its status. */
+  orderId?: string | null;
+  orderStatus?: DocStatus | null;
 }
 
 export interface GrnLine {
   lineNo: number;
-  poLineId: string;
+  /** Null (with orderedQty and previouslyAcceptedQty) while the delivery waits for its order. */
+  poLineId: string | null;
   itemId: string;
   itemCode: string;
   description: string;
   unit: string;
-  orderedQty: string;
-  previouslyAcceptedQty: string;
+  orderedQty: string | null;
+  previouslyAcceptedQty: string | null;
   receivedQty: string;
   rejectedQty: string;
   rejectReason: string | null;
@@ -340,6 +345,8 @@ export interface GrnDetail extends Omit<GrnSummary, 'itemsSummary' | 'hasRejecti
   journalEntryId?: string | null;
   postedAt: string | null;
   updatedAt: string;
+  /** Pass 9, 1.5: recorded without an order and still waiting for one. */
+  waitingForOrder?: boolean;
   lines: GrnLine[];
   attachments?: Attachment[];
   history: HistoryStep[];

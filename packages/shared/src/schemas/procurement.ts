@@ -251,7 +251,8 @@ const poFields = {
 };
 
 export const poCreateSchema = z
-  .object(poFields)
+  /** Pass 9, 1.5: `fromGrnId` is the delivery recorded without an order that this order is made from. */
+  .object({ ...poFields, fromGrnId: uuid.optional() })
   .strict()
   .refine((p) => !p.expectedDate || p.expectedDate >= p.poDate, { path: ["expectedDate"], message: "Expected date cannot be before the order date" });
 export type PoCreate = z.infer<typeof poCreateSchema>;
@@ -320,6 +321,28 @@ export const grnPatchSchema = z
   .strict()
   .refine((p) => Object.keys(p).some((key) => key !== "expectedGrnDate"), "Nothing to update");
 export type GrnPatch = z.infer<typeof grnPatchSchema>;
+
+/**
+ * Pass 9, 1.5: a delivery recorded at site with no order (sand, aggregate, bricks ordered on a
+ * call). It saves as a draft waiting for the office's order; no rate is asked.
+ */
+export const grnWithoutOrderSchema = z
+  .object({
+    withoutOrder: z.literal(true),
+    projectId: uuid,
+    vendorId: uuid,
+    grnDate: dateSchema,
+    challanNo: text(50).nullish(),
+    vehicleNo: grnFields.vehicleNo,
+    notes: text(500).nullish(),
+    lines: z
+      .array(z.object({ itemId: uuid, qtyReceived: positiveQtySchema }).strict())
+      .min(1, "Add at least one item")
+      .max(50)
+      .refine((ls) => new Set(ls.map((l) => l.itemId)).size === ls.length, "Each item can appear once"),
+  })
+  .strict();
+export type GrnWithoutOrder = z.infer<typeof grnWithoutOrderSchema>;
 
 export const stockIssueSchema = z
   .object({

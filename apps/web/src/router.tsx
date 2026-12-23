@@ -41,7 +41,8 @@ import { ItemDetailPage } from './routes/purchase/ItemDetailPage';
 import { ItemsPage } from './routes/purchase/ItemsPage';
 import { PoDetailPage } from './routes/purchase/PoDetailPage';
 import { PoPrintPage } from './routes/purchase/PoPrintPage';
-import { NewPoPage, PurchaseOrdersPage } from './routes/purchase/PurchaseOrdersPage';
+import { NewPoFromDeliveryPage, NewPoPage, PurchaseOrdersPage } from './routes/purchase/PurchaseOrdersPage';
+import { GrnWithoutOrderPage } from './routes/purchase/GrnWithoutOrderForm';
 import { StockPage } from './routes/purchase/StockPage';
 import { VendorDetailPage } from './routes/purchase/VendorDetailPage';
 import { VendorsPage } from './routes/purchase/VendorsPage';
@@ -827,6 +828,18 @@ const stagePlanRoute = createRoute({
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
 
+// Pass 9, 1.5: a delivery recorded at site before the office made its order, and the order made from it.
+const grnWithoutOrderRoute = createRoute({ getParentRoute: () => appRoute, path: '/deliveries/without-order', beforeLoad: guardSection('/deliveries'), component: GrnWithoutOrderPage });
+const poFromDeliveryRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/purchase-orders/from-delivery/$grnId',
+  beforeLoad: guardSection('/purchase-orders'),
+  component: function PoFromDeliveryRoute() {
+    const { grnId } = poFromDeliveryRoute.useParams();
+    return <NewPoFromDeliveryPage key={grnId} grnId={grnId} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   ssoRoute,
@@ -926,6 +939,8 @@ const routeTree = rootRoute.addChildren([
     newSiteCashRoute,
     siteCashDetailRoute,
     stagePlanRoute,
+    grnWithoutOrderRoute,
+    poFromDeliveryRoute,
     notFoundRoute,
   ]),
 ]);

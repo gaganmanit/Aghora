@@ -1,7 +1,7 @@
 import { can, formatINR } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarDays, CircleSlash, FileText, FolderKanban, IndianRupee, PackageCheck, ShoppingCart, Trash2, Truck, UserRound } from 'lucide-react';
+import { CalendarDays, CircleSlash, ClipboardPlus, FileText, FolderKanban, IndianRupee, PackageCheck, ReceiptText, ShoppingCart, Trash2, Truck, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -11,7 +11,7 @@ import { CommentDialog } from '../../components/CommentDialog';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, Button, Callout, Card, ConfirmDialog, DataTable, DetailList, DocPageSkeleton, Field, Input, FootCell, formatDate, PageHeader, StatusBadge, toast, type Column } from '../../components/ui';
+import { BackLink, Button, buttonClass, Callout, Card, ConfirmDialog, DataTable, DetailList, DocPageSkeleton, Field, Input, FootCell, formatDate, PageHeader, StatusBadge, toast, type Column } from '../../components/ui';
 import { grnStatus } from './GrnsPage';
 import { refreshProcurement } from './refresh';
 import { DELIVERIES_PATH, grnKey, qtyUnit, type GrnDetail, type GrnLine } from './types';
@@ -38,6 +38,10 @@ function GrnView({ g }: { g: GrnDetail }) {
   const mayCancel = g.status === 'posted' && me.role === 'owner';
   const mayAct = isDraft && (g.createdBy === me.id || can(me.role, 'grn.create'));
   const hasMoney = g.acceptedValuePaise !== undefined;
+  // Pass 9, 1.5: recorded without an order; it waits for the office's order before it can be posted.
+  const waiting = isDraft && g.purchaseOrderId === null;
+  // Pass 9, 1.6: the accountant enters the supplier's bill straight from a posted delivery.
+  const mayBill = g.status === 'posted' && !!g.purchaseOrderId && can(me.role, 'bills.create');
   const fileInputId = `grn-file-${g.id}`;
 
   const refresh = () => refreshProcurement(qc);
@@ -98,7 +102,7 @@ function GrnView({ g }: { g: GrnDetail }) {
         <div className="min-w-40">
           <p className="font-medium text-slate-900">{l.description}</p>
           <p className="mt-0.5 text-label text-slate-500">
-            Ordered {qtyUnit(l.orderedQty, l.unit)} · earlier {qtyUnit(l.previouslyAcceptedQty, l.unit)}
+            {l.orderedQty === null ? 'No order yet' : `Ordered ${qtyUnit(l.orderedQty, l.unit)} · earlier ${qtyUnit(l.previouslyAcceptedQty ?? '0', l.unit)}`}
           </p>
         </div>
       ),
@@ -146,17 +150,47 @@ function GrnView({ g }: { g: GrnDetail }) {
               <Button variant="danger-soft" icon={Trash2} disabled={post.isPending || correct.isPending || needsCheck} onClick={() => setDiscarding(true)}>
                 Discard
               </Button>
-              <Button icon={PackageCheck} disabled={futureDraft || correct.isPending || needsCheck} loading={post.isPending} onClick={() => post.mutate()}>
-                Record delivery
-              </Button>
+              {!waiting && (
+                <Button icon={PackageCheck} disabled={futureDraft || correct.isPending || needsCheck} loading={post.isPending} onClick={() => post.mutate()}>
+                  Record delivery
+                </Button>
+              )}
             </>
-          ) : mayCancel ? (
-            <Button variant="danger-soft" icon={CircleSlash} onClick={() => setCancelling(true)}>
-              Cancel delivery
-            </Button>
+          ) : mayCancel || mayBill ? (
+            <>
+              {mayCancel && (
+                <Button variant="danger-soft" icon={CircleSlash} onClick={() => setCancelling(true)}>
+                  Cancel delivery
+                </Button>
+              )}
+              {mayBill && (
+                <Link to="/bills/new" search={{ poId: g.purchaseOrderId! }} className={buttonClass()}>
+                  <ReceiptText className="size-4" aria-hidden="true" />
+                  Enter supplier's bill
+                </Link>
+              )}
+            </>
           ) : undefined
         }
       />
+      {waiting && (
+        <section role="status" aria-label="Waiting for an order" className="mb-5">
+        <Callout
+          tone="warning"
+          title="Waiting for an order"
+          action={
+            can(me.role, 'purchase.manage') && (
+              <Link to="/purchase-orders/from-delivery/$grnId" params={{ grnId: g.id }} className={buttonClass({ size: 'sm' })}>
+                <ClipboardPlus className="size-4" aria-hidden="true" />
+                Make the order from this delivery
+              </Link>
+            )
+          }
+        >
+          <p>This delivery came without an order. The office makes the order from it; once that order is approved, the delivery can be recorded into stock.</p>
+        </Callout>
+        </section>
+      )}
       {futureDraft && (
         <div className="mb-5 space-y-3">
           <Callout tone="warning" title="Delivery dated in the future">
@@ -191,10 +225,12 @@ function GrnView({ g }: { g: GrnDetail }) {
                 {
                   label: 'Purchase order',
                   icon: ShoppingCart,
-                  value: (
+                  value: g.purchaseOrderId ? (
                     <Link to="/purchase-orders/$id" params={{ id: g.purchaseOrderId }} className="tabular-nums hover:text-blue-700 hover:underline">
                       {g.poNo}
                     </Link>
+                  ) : (
+                    <span className="text-slate-500">None yet</span>
                   ),
                 },
                 { label: 'Vendor', icon: Truck, value: g.vendorName },
@@ -229,7 +265,7 @@ function GrnView({ g }: { g: GrnDetail }) {
                     <span className="shrink-0 font-semibold text-slate-900 tabular-nums">{qtyUnit(l.acceptedQty, l.unit)}</span>
                   </div>
                   <p className="text-label text-slate-500">
-                    Came {qtyUnit(l.receivedQty, l.unit)} · ordered {qtyUnit(l.orderedQty, l.unit)}
+                    Came {qtyUnit(l.receivedQty, l.unit)} · {l.orderedQty === null ? 'no order yet' : `ordered ${qtyUnit(l.orderedQty, l.unit)}`}
                   </p>
                   {Number(l.rejectedQty) > 0 && (
                     <p className="text-label font-medium text-amber-800">

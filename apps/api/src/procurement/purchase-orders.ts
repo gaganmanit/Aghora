@@ -49,7 +49,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { purchaseBillLines, purchaseBills } from '../db/schema/bills.js';
 import { approvalActions } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { grns, indentLines, indents, items, purchaseOrderAmendments, purchaseOrderLines, purchaseOrders, vendorItems, type PendingPoAmendment } from '../db/schema/procurement.js';
+import { grnLines, grns, indentLines, indents, items, purchaseOrderAmendments, purchaseOrderLines, purchaseOrders, vendorItems, type PendingPoAmendment } from '../db/schema/procurement.js';
 import { users } from '../db/schema/identity.js';
 import { getSetting } from '../masters/settings.js';
 import { DomainError, conflict } from '../errors.js';
@@ -205,6 +205,7 @@ const headerColumns = {
   issuedAt: purchaseOrders.issuedAt,
   amendmentNo: purchaseOrders.amendmentNo,
   pendingAmendment: purchaseOrders.pendingAmendment,
+  fromGrnId: purchaseOrders.fromGrnId,
   createdBy: purchaseOrders.createdBy,
   createdAt: purchaseOrders.createdAt,
   updatedAt: purchaseOrders.updatedAt,
@@ -393,13 +394,67 @@ function asInput(po: PurchaseOrderDetail): PoCreate {
 
 const snapshot = (po: PurchaseOrderDetail) => omit(po, ['attachments', 'history', 'receipts', 'bills', 'amendments']);
 
+// --- Pass 9, 1.5: an order made from a delivery recorded without one --------------------------------
+
+const notFromDelivery = () => new DomainError('GRN_ORDER_NOT_FROM_DELIVERY', 422, ERROR_MESSAGES.GRN_ORDER_NOT_FROM_DELIVERY);
+const alreadyOrdered = () => new DomainError('GRN_ALREADY_ORDERED', 409, ERROR_MESSAGES.GRN_ALREADY_ORDERED);
+
+/**
+ * The delivery an order is made from must still wait for an order, with the same supplier and site,
+ * every item it brought on the order, and no other live order made from it. The order is dated on or
+ * before the delivery (a delivery cannot be dated before its order).
+ */
+async function checkFromDelivery(tx: Tx, grnId: string, input: Pick<PoCreate, 'vendorId' | 'projectId' | 'poDate' | 'lines'>, exceptPoId?: string) {
+  const [g] = await tx.select().from(grns).where(eq(grns.id, grnId)).for('update');
+  if (!g) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown delivery');
+  if (g.purchaseOrderId !== null) throw alreadyOrdered();
+  if (g.status !== 'draft') throw notFromDelivery();
+  const [live] = await tx
+    .select({ id: purchaseOrders.id })
+    .from(purchaseOrders)
+    .where(and(eq(purchaseOrders.fromGrnId, grnId), ne(purchaseOrders.status, 'cancelled'), exceptPoId ? ne(purchaseOrders.id, exceptPoId) : undefined))
+    .limit(1);
+  if (live) throw alreadyOrdered();
+  if (g.vendorId !== input.vendorId || g.projectId !== input.projectId) throw notFromDelivery();
+  const delivered = await tx.select({ itemId: grnLines.itemId }).from(grnLines).where(eq(grnLines.grnId, grnId));
+  const ordered = new Set(input.lines.map((l) => l.itemId));
+  if (delivered.some((d) => !ordered.has(d.itemId))) throw notFromDelivery();
+  if (input.poDate > g.grnDate) throw new DomainError('GRN_ORDER_DATE', 422, ERROR_MESSAGES.GRN_ORDER_DATE(g.grnDate));
+}
+
+/**
+ * On approval of an order made from a delivery that still waits, the delivery takes the order and each
+ * of its lines the order line of the same item, in the same transaction. A delivery discarded meanwhile
+ * is left alone.
+ */
+async function linkWaitingDelivery(tx: Tx, poId: string, actor: Actor): Promise<void> {
+  const [po] = await tx.select({ fromGrnId: purchaseOrders.fromGrnId }).from(purchaseOrders).where(eq(purchaseOrders.id, poId));
+  if (!po?.fromGrnId) return;
+  const [g] = await tx.select().from(grns).where(eq(grns.id, po.fromGrnId)).for('update');
+  if (!g || g.status !== 'draft' || g.purchaseOrderId !== null) return;
+  const poLines = await tx.select({ id: purchaseOrderLines.id, itemId: purchaseOrderLines.itemId }).from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, poId));
+  const byItem = new Map(poLines.map((l) => [l.itemId, l.id]));
+  const lines = await tx.select().from(grnLines).where(eq(grnLines.grnId, g.id));
+  if (lines.some((l) => !byItem.has(l.itemId))) throw notFromDelivery();
+  for (const l of lines) await tx.update(grnLines).set({ poLineId: byItem.get(l.itemId)! }).where(eq(grnLines.id, l.id));
+  await tx.update(grns).set({ purchaseOrderId: poId, updatedAt: nextRevision(grns.updatedAt) }).where(eq(grns.id, g.id));
+  await writeAudit(tx, { actor, action: 'link_order', entity: 'grns', entityId: g.id, before: { purchaseOrderId: null }, after: { purchaseOrderId: poId } });
+}
+
+const isUniqueViolation = (e: unknown) => (e as { cause?: { code?: string } })?.cause?.code === '23505' || (e as { code?: string })?.code === '23505';
+
 export async function createPurchaseOrder(tx: Tx, input: PoCreate, actor: Actor, audit: AuditInfo = {}) {
   await lockIndentParents(tx, input.lines.flatMap(line => line.indentLineId ? [line.indentLineId] : []));
+  if (input.fromGrnId) await checkFromDelivery(tx, input.fromGrnId, input);
   const p = await preparePo(tx, input);
   const [row] = await tx
     .insert(purchaseOrders)
-    .values({ ...p.header, createdBy: actor.id })
-    .returning({ id: purchaseOrders.id });
+    .values({ ...p.header, fromGrnId: input.fromGrnId ?? null, createdBy: actor.id })
+    .returning({ id: purchaseOrders.id })
+    .catch((e: unknown) => {
+      if (isUniqueViolation(e)) throw alreadyOrdered();
+      throw e;
+    });
   await tx.insert(purchaseOrderLines).values(p.lines.map((l) => ({ ...l, poId: row!.id })));
   const after = await getPurchaseOrder(tx, row!.id);
   await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'purchase_orders', entityId: row!.id, after: snapshot(after) });
@@ -419,6 +474,7 @@ export async function updatePurchaseOrder(tx: Tx, id: string, patch: PoPatch, ac
   }
   const before = await getPurchaseOrder(tx, id);
   const merged = poCreateSchema.parse({ ...asInput(before), ...changes });
+  if (locked.fromGrnId) await checkFromDelivery(tx, locked.fromGrnId, merged, id);
   await savePo(tx, id, await preparePo(tx, merged, before.lines.map((l) => l.itemId)));
   const after = await getPurchaseOrder(tx, id);
   await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'purchase_orders', entityId: id, before: snapshot(before), after: snapshot(after) });
@@ -745,7 +801,7 @@ registerDocType<PoDoc>(DOC_TYPE, {
    * rate effective on the order date for every item (VENDOR_ITEM_NOT_MAPPED / VENDOR_RATE_NOT_EFFECTIVE). The order takes the next PO
    * number of its date's FY; no journal entry (an order is not a financial event).
    */
-  async post(tx, doc) {
+  async post(tx, doc, actor) {
     const [vendor] = await tx.select().from(parties).where(eq(parties.id, doc.vendorId)).for('share');
     if (vendor && !vendor.active) throw new DomainError('BAD_PARTY', 422, `${vendor.name} is inactive`);
     if (!vendor || vendor.verificationStatus !== 'verified') {
@@ -780,6 +836,7 @@ registerDocType<PoDoc>(DOC_TYPE, {
       `${future.name}: the supplier rate starts on ${mapped.get(future.itemId)}. Review the supplier rate start or correct the purchase order date before issuing.`);
     const entryNo = await nextNumber(tx, PURCHASE_ORDER_PREFIX, fyOf(doc.poDate));
     await tx.update(purchaseOrders).set({ issuedAt: new Date(), receiptStatus: 'open' }).where(eq(purchaseOrders.id, doc.id));
+    await linkWaitingDelivery(tx, doc.id, actor);
     return { entryNo, entryId: null };
   },
   async cancel(tx, doc) {

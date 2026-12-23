@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -198,6 +199,8 @@ export const purchaseOrders = pgTable(
     /** Pass 7, 3.4: changes accepted since issue, and a proposed change waiting for approval. */
     amendmentNo: integer('amendment_no').notNull().default(0),
     pendingAmendment: jsonb('pending_amendment').$type<PendingPoAmendment>(),
+    /** Pass 9, 1.5 (0077): the delivery recorded at site that this order was made from. */
+    fromGrnId: uuid('from_grn_id').references((): AnyPgColumn => grns.id),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -212,6 +215,7 @@ export const purchaseOrders = pgTable(
     index('purchase_orders_status_idx').on(t.status),
     index('purchase_orders_vendor_idx').on(t.vendorId),
     index('purchase_orders_project_idx').on(t.projectId),
+    uniqueIndex('purchase_orders_from_grn_unique').on(t.fromGrnId).where(sql`${t.fromGrnId} is not null and ${t.status} <> 'cancelled'`),
   ],
 );
 export type PurchaseOrder = typeof purchaseOrders.$inferSelect;
@@ -302,9 +306,8 @@ export const grns = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     docNo: text('doc_no').unique(),
-    purchaseOrderId: uuid('purchase_order_id')
-      .notNull()
-      .references(() => purchaseOrders.id),
+    /** Null while a delivery recorded without an order waits for one (Pass 9, 1.5; 0077). */
+    purchaseOrderId: uuid('purchase_order_id').references(() => purchaseOrders.id),
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id),
@@ -336,6 +339,7 @@ export const grns = pgTable(
     check('grns_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[a-f0-9]{64}$')`),
     uniqueIndex('grns_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     index('grns_po_idx').on(t.purchaseOrderId),
+    check('grns_order_needed_check', sql`${t.purchaseOrderId} is not null or ${t.status} in ('draft', 'cancelled')`),
     index('grns_project_idx').on(t.projectId),
   ],
 );
@@ -348,9 +352,8 @@ export const grnLines = pgTable(
       .notNull()
       .references(() => grns.id),
     lineNo: integer('line_no').notNull(),
-    poLineId: uuid('po_line_id')
-      .notNull()
-      .references(() => purchaseOrderLines.id),
+    /** Null while the delivery waits for its order (Pass 9, 1.5; 0077). */
+    poLineId: uuid('po_line_id').references(() => purchaseOrderLines.id),
     itemId: uuid('item_id')
       .notNull()
       .references(() => items.id),

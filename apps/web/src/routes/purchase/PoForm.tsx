@@ -15,7 +15,7 @@ import { stateLabel } from '../../states';
 import { shiftDays, todayIst } from '../../workflow';
 import type { Project } from '../masters/types';
 import { remainingQuantity, useItems, useVendorItems, useVendors, VerificationBadge } from './parts';
-import { fmtQty, indentKey, poKey, type IndentDetail, type Item, type PoDetail, type VendorItem, type VendorRow } from './types';
+import { fmtQty, indentKey, poKey, type GrnDetail, type IndentDetail, type Item, type PoDetail, type VendorItem, type VendorRow } from './types';
 import { LastRate } from './lastRate';
 
 interface LineValues {
@@ -68,7 +68,7 @@ export function PoTotals({ totals, interState, live = false, className }: { tota
  * With `indentId`, starts from what is still to order on that indent and picks the vendor
  * preferred for most of its items. Saves a draft.
  */
-export function PoForm({ po, indentId, onSaved, onCancel }: { po?: PoDetail; indentId?: string; onSaved: (p: PoDetail) => void; onCancel?: () => void }) {
+export function PoForm({ po, indentId, fromGrn, onSaved, onCancel }: { po?: PoDetail; indentId?: string; fromGrn?: GrnDetail; onSaved: (p: PoDetail) => void; onCancel?: () => void }) {
   const vendors = useVendors();
   const items = useItems();
   const rates = useVendorItems();
@@ -113,6 +113,7 @@ export function PoForm({ po, indentId, onSaved, onCancel }: { po?: PoDetail; ind
       <Inner
         po={po}
         indent={initialIndent}
+        fromGrn={po ? undefined : fromGrn}
         currentIndent={indent.data}
         vendors={vendors.data}
         items={items.data}
@@ -153,6 +154,7 @@ export function preferredVendor(itemIds: string[], rates: VendorItem[], orderDat
 function Inner({
   po: currentPo,
   indent,
+  fromGrn,
   currentIndent,
   vendors,
   items,
@@ -164,6 +166,8 @@ function Inner({
 }: {
   po?: PoDetail;
   indent?: IndentDetail;
+  /** Pass 9, 1.5: a delivery that came without an order; the order takes its supplier, site, items and date. */
+  fromGrn?: GrnDetail;
   currentIndent?: IndentDetail;
   vendors: VendorRow[];
   items: Item[];
@@ -194,7 +198,7 @@ function Inner({
     }
   }, [currentPo, po, revision]);
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
-  const openingDate = po?.poDate ?? todayIst();
+  const openingDate = po?.poDate ?? fromGrn?.grnDate ?? todayIst();
   const rateOn = (vendorId: string, itemId: string, date: string) => vendors.some(v => v.id === vendorId && v.active)
     ? rates.find(r => r.vendorId === vendorId && r.itemId === itemId && r.active && r.validFrom <= date)
     : undefined;
@@ -221,6 +225,17 @@ function Inner({
           const r = vendorId ? rateOn(vendorId, l.itemId, openingDate) : undefined;
           const it = itemById.get(l.itemId);
           return { key: nextKey++, itemId: l.itemId, description: l.itemName, qty, ratePaise: r?.ratePaise ?? null, gstBps: String(r?.gstBps ?? it?.gstBps ?? ''), indentLineId: l.id, usesAgreedRate: !!r, usesAgreedGst: !!r };
+        }),
+      };
+    }
+    if (fromGrn) {
+      return {
+        vendorId: fromGrn.vendorId,
+        projectId: fromGrn.projectId,
+        lines: fromGrn.lines.map((l) => {
+          const r = rateOn(fromGrn.vendorId, l.itemId, openingDate);
+          const it = itemById.get(l.itemId);
+          return { key: nextKey++, itemId: l.itemId, description: l.description, qty: fmtQty(l.receivedQty), ratePaise: r?.ratePaise ?? null, gstBps: String(r?.gstBps ?? it?.gstBps ?? ''), indentLineId: null, usesAgreedRate: !!r, usesAgreedGst: !!r };
         }),
       };
     }
@@ -349,6 +364,7 @@ function Inner({
     mutationFn: () => {
       const body = {
         ...(po ? { expectedUpdatedAt: revision } : {}),
+        ...(fromGrn ? { fromGrnId: fromGrn.id } : {}),
         vendorId,
         projectId,
         poDate,
@@ -458,6 +474,11 @@ function Inner({
         </Callout>
       )}
 
+      {fromGrn && (
+        <Callout tone="info" title={`For the delivery of ${formatDate(fromGrn.grnDate)}${fromGrn.challanNo ? `, challan ${fromGrn.challanNo}` : ''}`}>
+          <p>The site received these items without an order. Add the rates; once this order is approved, the delivery takes it and can be recorded into stock.</p>
+        </Callout>
+      )}
       <Card title="Order details" description="Who supplies, where it goes, and when it is due.">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Field
@@ -466,7 +487,7 @@ function Inner({
             error={tried ? headErr.vendorId : undefined}
             hint={vendor ? `${vendor.gstin ? `GSTIN ${vendor.gstin}` : 'Unregistered'} · ${vendor.stateCode ? stateLabel(vendor.stateCode) : 'State not set'}${vendor.creditDays != null ? ` · ${vendor.creditDays} days credit` : ''}` : undefined}
           >
-            <Select value={vendorId} aria-invalid={tried && !!headErr.vendorId} onChange={(e) => pickVendor(e.target.value)}>
+            <Select value={vendorId} aria-invalid={tried && !!headErr.vendorId} disabled={!!fromGrn} onChange={(e) => pickVendor(e.target.value)}>
               <option value="">Choose a vendor</option>
               {activeVendors.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -477,7 +498,7 @@ function Inner({
             </Select>
           </Field>
           <Field label="Deliver to site" className="sm:col-span-2" error={tried ? headErr.projectId : undefined} hint={project ? `${project.siteAddress} · ${stateLabel(project.stateCode)}` : undefined}>
-            <Select value={projectId} aria-invalid={tried && !!headErr.projectId} disabled={!!indent && !po} onChange={(e) => setProjectId(e.target.value)}>
+            <Select value={projectId} aria-invalid={tried && !!headErr.projectId} disabled={(!!indent && !po) || !!fromGrn} onChange={(e) => setProjectId(e.target.value)}>
               <option value="">Choose the site</option>
               {activeProjects.map((p) => (
                 <option key={p.id} value={p.id}>
