@@ -56,6 +56,7 @@ import { MbStatusBadge, pct, qtyUnit, ScopeBar, ScopeLegend, WoStatusBadge } fro
 import { CONTRACT_KEYS, WORK_ORDERS_PATH, woKey, type Milestone, type WoDetail, type WoItem } from './types';
 import { WoForm } from './WoForm';
 import { WoShareButton } from './ContractorShare';
+import { PayAdvanceButton } from './PayAdvanceDialog';
 import { openVariation, VariationsCard, VaryOrderButton } from './WoVariation';
 
 const WO_STEPS = { approve: 'Approved and issued', cancel: 'Cancelled' };
@@ -282,6 +283,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
               </Link>
             )}
             {issued && office && <WoShareButton wo={wo} />}
+            {issued && hasMoney && (wo.advancePaise ?? 0) > 0 && can(me.role, 'vouchers.create') && <PayAdvanceButton wo={wo} />}
             {office && workflow.buttons}
             {mayVary && <VaryOrderButton wo={wo} />}
             {mayBill && openRa && (
@@ -436,7 +438,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
                     label: 'Advance',
                     icon: Landmark,
                     value: formatINR(wo.advancePaise!),
-                    sub: `${bpsLabel(wo.advanceRecoveryBps ?? 0)} of each bill · ${formatINR(wo.advanceRecoveredPaise ?? 0)} recovered`,
+                    sub: `${formatINR(wo.advancePaidPaise ?? 0)} paid · ${bpsLabel(wo.advanceRecoveryBps ?? 0)} of each bill · ${formatINR(wo.advanceRecoveredPaise ?? 0)} recovered`,
                   },
                 wo.createdByName && {
                   label: 'Raised by',

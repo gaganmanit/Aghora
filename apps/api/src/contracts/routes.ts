@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { advancePayRoutes } from './advancePay.js';
 import { contractorRoutes } from './contractors.js';
 import { contractorShareRoutes } from './contractorShare.js';
 import { measurementRoutes } from './measurements.js';
@@ -20,4 +21,5 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
   await app.register(variationRoutes);
   await app.register(retentionDueRoutes);
   await app.register(contractorShareRoutes);
+  await app.register(advancePayRoutes);
 }

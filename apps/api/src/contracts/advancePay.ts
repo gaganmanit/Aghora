@@ -1,0 +1,133 @@
+import type { FastifyInstance } from 'fastify';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { CONTRACTOR_ADVANCES_ACCOUNT, ERROR_MESSAGES, payablePaySchema, voucherCreateSchema, type PayablePay } from '@aghora/shared';
+import { systemAccount } from '../accounting/accounts.js';
+import type { Actor } from '../accounting/posting.js';
+import { rupeesText } from '../alerts/text.js';
+import { docNotFound, withPeople } from '../approvals/workflow.js';
+import { requirePermission, requireRole } from '../auth/guard.js';
+import type { DbOrTx, Tx } from '../db/client.js';
+import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
+import { workOrders } from '../db/schema/contracts.js';
+import { voucherLines, vouchers } from '../db/schema/vouchers.js';
+import { DomainError } from '../errors.js';
+import { cashWarningsFor } from '../vouchers/cashLimits.js';
+import { createVoucher } from '../vouchers/service.js';
+import { actorAndAudit, type AuditInfo } from './common.js';
+
+const idParams = z.object({ id: z.string().uuid() });
+
+/** The agreed advance of a work order: what is paid, what waits for approval, and what Pay advance would pay now. */
+export interface AdvancePayable {
+  agreedPaise: number;
+  paidPaise: number;
+  waitingPaise: number;
+  payNowPaise: number;
+}
+
+interface AdvanceOrder {
+  id: string;
+  docNo: string | null;
+  status: string;
+  contractorId: string;
+  projectId: string;
+  advancePaise: number;
+}
+
+async function loadOrder(db: DbOrTx, id: string, lock = false): Promise<AdvanceOrder> {
+  const q = db
+    .select({ id: workOrders.id, docNo: workOrders.docNo, status: workOrders.status, contractorId: workOrders.contractorId, projectId: workOrders.projectId, advancePaise: workOrders.advancePaise })
+    .from(workOrders)
+    .where(eq(workOrders.id, id));
+  const [wo] = lock ? await q.for('update') : await q;
+  if (!wo) throw docNotFound();
+  return wo;
+}
+
+/**
+ * Pass 9, 3.4: what of the order's agreed advance is paid and what can be paid now.
+ * - Paid: the contractor's advances (1140) on the order's site, before the running bills recover
+ *   them (entries of RA bills, and their reversals, are left out), so a recovery never reopens the
+ *   agreed advance. A cancelled advance payment nets out with its reversal.
+ * - Waiting: Dr 1140 on payment vouchers made with Pay advance on this order, not yet approved.
+ * - Pay now: agreed less paid less waiting, never below 0.
+ */
+export async function advancePayable(db: DbOrTx, wo: AdvanceOrder): Promise<AdvancePayable> {
+  const advances = await systemAccount(db, CONTRACTOR_ADVANCES_ACCOUNT);
+  const [paid] = await db
+    .select({ v: sql<string>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::text` })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+    .where(and(eq(journalLines.accountId, advances.id), eq(journalLines.partyId, wo.contractorId), eq(journalLines.projectId, wo.projectId), ne(journalEntries.sourceType, 'ra_bill')));
+  const [waiting] = await db
+    .select({ v: sql<string>`coalesce(sum(${voucherLines.debitPaise} - ${voucherLines.creditPaise}), 0)::text` })
+    .from(voucherLines)
+    .innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId))
+    .where(
+      and(
+        eq(vouchers.payableKind, 'work_order_advance'),
+        eq(vouchers.payableId, wo.id),
+        inArray(vouchers.status, ['draft', 'submitted', 'verified']),
+        eq(voucherLines.accountId, advances.id),
+      ),
+    );
+  const paidPaise = Math.max(0, Number(paid?.v ?? 0));
+  const waitingPaise = Math.max(0, Number(waiting?.v ?? 0));
+  return { agreedPaise: wo.advancePaise, paidPaise, waitingPaise, payNowPaise: Math.max(0, wo.advancePaise - paidPaise - waitingPaise) };
+}
+
+/**
+ * Pass 9, 3.4: drafts the payment voucher for the order's agreed advance, as Pay does for a bill
+ * (Pass 8, 1.2): Dr 1140 Contractor Advances for the contractor and the order's site, Cr the cash
+ * or bank account, narration "Advance against {WO no}", linked to the order. The order row is
+ * locked first, so a second press waits and then sees the first voucher waiting. No TDS is
+ * deducted on the advance (CA to confirm; TDS is deducted on the running bills). 409
+ * NOTHING_LEFT_TO_PAY when nothing is left; 422 PAY_MORE_THAN_DUE above what is.
+ */
+export async function payAdvance(tx: Tx, id: string, input: PayablePay, actor: Actor, audit: AuditInfo = {}) {
+  const wo = await loadOrder(tx, id, true);
+  if (wo.status !== 'posted') throw new DomainError('ADVANCE_NOT_ISSUED', 409, ERROR_MESSAGES.ADVANCE_NOT_ISSUED);
+  const [cash] = await tx.select({ isCashBank: accounts.isCashBank }).from(accounts).where(eq(accounts.id, input.cashBankAccountId));
+  if (!cash?.isCashBank) throw new DomainError('PAYMENT_ACCOUNT', 422, ERROR_MESSAGES.WAGE_PAYMENT_ACCOUNT);
+  const due = await advancePayable(tx, wo);
+  if (due.payNowPaise === 0) throw new DomainError('NOTHING_LEFT_TO_PAY', 409, ERROR_MESSAGES.ADVANCE_NOTHING_LEFT);
+  const amount = input.amountPaise ?? due.payNowPaise;
+  if (amount > due.payNowPaise) throw new DomainError('PAY_MORE_THAN_DUE', 422, ERROR_MESSAGES.ADVANCE_MORE_THAN_DUE(rupeesText(due.payNowPaise)));
+  const advances = await systemAccount(tx, CONTRACTOR_ADVANCES_ACCOUNT);
+  return createVoucher(
+    tx,
+    voucherCreateSchema.parse({
+      type: 'payment',
+      date: input.date,
+      narration: `Advance against ${wo.docNo ?? 'work order'}`,
+      projectId: wo.projectId,
+      instrumentRef: input.instrumentRef ?? null,
+      lines: [
+        { accountId: advances.id, partyId: wo.contractorId, projectId: wo.projectId, debitPaise: amount },
+        { accountId: input.cashBankAccountId, creditPaise: amount },
+      ],
+    }),
+    actor,
+    audit,
+    { kind: 'work_order_advance', id: wo.id },
+  );
+}
+
+/** The office reads it; owner and accountant (vouchers.create) pay it. Never supervisors. */
+export async function advancePayRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/work-orders/:id/advance-payable', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { id } = idParams.parse(req.params);
+    return advancePayable(app.db, await loadOrder(app.db, id));
+  });
+
+  app.post('/api/work-orders/:id/pay-advance', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const body = payablePaySchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const voucher = await app.db.transaction((tx) => payAdvance(tx, id, body, actor, audit));
+    // Group 1's cash limit (Pass 9, 1.2): a warning only, never a refusal.
+    return reply.status(201).send({ ...(await withPeople(app.db, voucher)), cashWarnings: await cashWarningsFor(app.db, voucher) });
+  });
+}

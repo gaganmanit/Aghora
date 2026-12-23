@@ -238,7 +238,7 @@ export async function createVoucher(
   input: VoucherCreate,
   actor: Actor,
   audit: AuditInfo = {},
-  payable?: { kind: 'purchase_bill' | 'ra_bill'; id: string },
+  payable?: { kind: 'purchase_bill' | 'ra_bill' | 'work_order_advance'; id: string },
 ): Promise<VoucherDetail> {
   assertInstrument(input);
   await assertVoucherShape(tx, input);

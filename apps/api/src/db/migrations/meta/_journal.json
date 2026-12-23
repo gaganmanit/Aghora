@@ -582,6 +582,13 @@
       "when": 1797304200000,
       "tag": "0086_stock_issue_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797304300000,
+      "tag": "0087_voucher_payable_wo_advance",
+      "breakpoints": true
     }
   ]
 }
