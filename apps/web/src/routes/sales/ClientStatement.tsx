@@ -68,7 +68,9 @@ function paidLabel(r: DemandPayments['rows'][number]): string {
  */
 export function ClientStatementPage({ bookingId, clientId, projectId }: { bookingId: string; clientId: string; projectId?: string }) {
   const to = todayIst();
-  const ledger = usePartyStatement(clientId, { from: FROM, to }, projectId);
+  // The client's whole account: demand invoices post to 1130 without a project, so a project filter
+  // would show the receipts and drop the demands.
+  const ledger = usePartyStatement(clientId, { from: FROM, to });
   const stages = useStagePayments(bookingId);
   const s = ledger.data;
   const p = stages.data;

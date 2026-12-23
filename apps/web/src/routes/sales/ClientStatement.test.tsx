@@ -128,3 +128,18 @@ it('on a phone each receivables card offers Remind on WhatsApp', async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("reads the client's whole account, since demands carry no project", async () => {
+  let query = '';
+  server.use(
+    http.get(`/api/parties/${clientId}/statement`, ({ request }) => {
+      query = new URL(request.url).search;
+      return HttpResponse.json(statement(null));
+    }),
+    http.get(`/api/bookings/${bookingId}/reminder-text`, () => HttpResponse.json({ text: reminder, phone: null })),
+  );
+  open();
+  await screen.findByRole('link', { name: 'Remind on WhatsApp' });
+  expect(query).toContain('from=');
+  expect(query).not.toContain('projectId');
+});
