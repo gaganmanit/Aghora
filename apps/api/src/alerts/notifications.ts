@@ -11,7 +11,7 @@ import { openInvoices } from '../analytics/outstanding.js';
 import { userProjects, users } from '../db/schema/identity.js';
 import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
-import { rupeesText, summaryText, type SummaryLine } from './text.js';
+import { rupeesText, summaryLineOf, summaryText, type SummaryLine } from './text.js';
 
 export const NOTIFICATION_SEVERITIES = ['info', 'success', 'warning', 'critical'] as const;
 export type Severity = (typeof NOTIFICATION_SEVERITIES)[number];
@@ -269,10 +269,11 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
       .orderBy(projects.code);
     const lines = new Map<string, SummaryLine>();
     for (const r of rows) {
-      const line = lines.get(r.source) ?? { source: r.source, count: 0 };
+      const key = summaryLineOf(r.source, r.entityId);
+      const line = lines.get(key) ?? { source: key, count: 0 };
       line.count++;
       if (r.source === 'dpr_missing' && r.code) line.codes = [...new Set([...(line.codes ?? []), r.code])];
-      lines.set(r.source, line);
+      lines.set(key, line);
     }
     const demands = lines.get('demand_overdue');
     if (demands) {

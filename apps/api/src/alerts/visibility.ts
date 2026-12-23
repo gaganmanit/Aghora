@@ -13,7 +13,8 @@ import { notificationScope as documentScope, ticketScope } from '../dms/visibili
  * Sources that name money. They carry no project, so supervisors never see them; they are also
  * left out by name, in case one is ever tagged with a site (Pass 8, 4.9).
  */
-const MONEY_SOURCES = ['demand_overdue', 'itc_180_days', 'jv_tranche_due', 'statutory_due'];
+// Pass 9, 4.7: stages ready to demand are client money too.
+const MONEY_SOURCES = ['demand_overdue', 'itc_180_days', 'jv_tranche_due', 'statutory_due', 'demand_not_raised'];
 
 /** A ticket a supervisor may see: a document they can open, or one of their sites, never money. */
 function supervisorTicket(assigned: SQL) {

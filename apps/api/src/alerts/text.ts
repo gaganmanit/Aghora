@@ -37,7 +37,16 @@ const SUMMARY_LABEL: Array<[source: string, label: string]> = [
   ['itc_180_days', 'Bills near 180 days'],
   ['jv_tranche_due', 'Land payments due'],
   ['statutory_due', 'Returns or deposits due'],
+  // Pass 9 sources (4.7). Stages ready to demand are money; client choices reach the site. A 26Q
+  // statement is a statutory_due ticket counted on its own line (see TDS_STATEMENT_LINE).
+  ['tds_statement_due', 'TDS statement due'],
+  ['demand_not_raised', 'Stages ready to demand'],
+  ['choice_due', 'Client choices due'],
 ];
+/** The summary line a statutory_due ticket for a quarterly TDS statement (entity "tds_return:2026-Q3") counts on. */
+export const TDS_STATEMENT_LINE = 'tds_statement_due';
+export const summaryLineOf = (source: string, entityId: string): string =>
+  source === 'statutory_due' && entityId.startsWith('tds_return:') ? TDS_STATEMENT_LINE : source;
 export const SUMMARY_LIMIT = 1000;
 const MORE = '…and more in the app';
 
