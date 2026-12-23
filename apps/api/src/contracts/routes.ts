@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { contractorRoutes } from './contractors.js';
+import { contractorShareRoutes } from './contractorShare.js';
 import { measurementRoutes } from './measurements.js';
 import { raBillRoutes } from './ra-bills.js';
 import { rateCardRoutes } from './rate-cards.js';
@@ -18,4 +19,5 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
   await app.register(measurementRoutes);
   await app.register(variationRoutes);
   await app.register(retentionDueRoutes);
+  await app.register(contractorShareRoutes);
 }

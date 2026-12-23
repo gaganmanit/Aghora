@@ -9,6 +9,7 @@ import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { BackLink, Badge, Button, buttonClass, Callout, Card, DetailList, DocPageSkeleton, formatDate, PageHeader, StatusBadge, TotalsPanel } from '../../components/ui';
 import { WorkOrderHolds } from './WorkOrderHolds';
+import { RaShareButton } from './ContractorShare';
 import { PayBillDialog, PayStatusBadge, usePayable } from '../bills/PayBillDialog';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { bpsLabel } from '../../masterData';
@@ -170,6 +171,7 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
                 Edit draft
               </Button>
             )}
+            {ra.status === 'posted' && <RaShareButton raId={ra.id} />}
             <Link to="/ra-bills/$id/print" params={{ id: ra.id }} className={buttonClass({ variant: 'secondary' })}>
               <Printer className="size-4" aria-hidden="true" />
               Print

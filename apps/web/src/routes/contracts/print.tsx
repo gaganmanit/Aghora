@@ -25,6 +25,7 @@ export function PrintSheet({
   onPrint,
   printing,
   printDisabled,
+  actions,
   children,
 }: {
   label: string;
@@ -39,6 +40,8 @@ export function PrintSheet({
   onPrint?: () => void;
   printing?: boolean;
   printDisabled?: boolean;
+  /** Buttons beside Print (Pass 9, 3.3: send to the contractor). */
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -48,9 +51,12 @@ export function PrintSheet({
           <BackLink to={back}>{backLabel}</BackLink>
           <p className="mt-1 text-sm text-slate-500">{hint}</p>
         </div>
-        <Button icon={Printer} onClick={onPrint ?? (() => window.print())} loading={printing} disabled={printDisabled}>
-          Print
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {actions}
+          <Button icon={Printer} onClick={onPrint ?? (() => window.print())} loading={printing} disabled={printDisabled}>
+            Print
+          </Button>
+        </div>
       </div>
       <article
         aria-label={label}

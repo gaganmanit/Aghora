@@ -55,6 +55,7 @@ import { todayIst } from '../../workflow';
 import { MbStatusBadge, pct, qtyUnit, ScopeBar, ScopeLegend, WoStatusBadge } from './parts';
 import { CONTRACT_KEYS, WORK_ORDERS_PATH, woKey, type Milestone, type WoDetail, type WoItem } from './types';
 import { WoForm } from './WoForm';
+import { WoShareButton } from './ContractorShare';
 import { openVariation, VariationsCard, VaryOrderButton } from './WoVariation';
 
 const WO_STEPS = { approve: 'Approved and issued', cancel: 'Cancelled' };
@@ -280,6 +281,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
                 Print
               </Link>
             )}
+            {issued && office && <WoShareButton wo={wo} />}
             {office && workflow.buttons}
             {mayVary && <VaryOrderButton wo={wo} />}
             {mayBill && openRa && (

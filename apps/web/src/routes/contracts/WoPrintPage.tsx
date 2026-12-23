@@ -8,6 +8,7 @@ import { bpsLabel, docSettings, useSettings } from '../../masterData';
 import { fmtQty } from './parts';
 import { boxTitle, cell, ContractorBlock, FactsBox, head, num, PrintSheet, Signatures } from './print';
 import { woKey, type WoDetail } from './types';
+import { WoShareButton } from './ContractorShare';
 
 function checkWorkOrderId(id: string, value: WoDetail | undefined): WoDetail {
   if (!value || value.id !== id)
@@ -114,12 +115,13 @@ function WorkOrderPreview({ id }: { id: string }) {
         subtitle="Contractor's copy"
         back={`/work-orders/${wo.id}`}
         backLabel="Back to the work order"
-        hint={'A4 preview. Use Print and choose "Save as PDF" to send it to the contractor.'}
+        hint={wo.status === 'posted' ? 'A4 preview. Send it to the contractor on WhatsApp, or Print to sign a copy.' : 'A4 preview. It can be sent once the order is issued.'}
         watermark={watermark}
         settings={s}
         onPrint={() => void verify(true)}
         printing={checking}
         printDisabled={q.isFetching || settingsQ.isFetching}
+        actions={wo.status === 'posted' ? <WoShareButton wo={wo} /> : undefined}
       >
         <section className="mt-4 grid grid-cols-2 border border-slate-300 print:border-slate-500">
           <ContractorBlock heading="To (contractor)" c={wo.contractor} />
