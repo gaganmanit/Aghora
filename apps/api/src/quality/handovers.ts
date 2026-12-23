@@ -1,11 +1,15 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, gte, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   coverEndsOn,
   dateSchema,
   DOC_STATUSES,
+  ERROR_MESSAGES,
+  formatINR,
+  gstOn,
+  handoverIssueSchema,
   fyOf,
   HANDOVER_PREFIX,
   handoverCreateSchema,
@@ -25,12 +29,17 @@ import {
   historyOf,
   registerDocType,
   todayIst,
+  transition,
   withPeople,
   type DocSummary,
   type WorkflowDoc,
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole, type AuthUser } from '../auth/guard.js';
+import type { Actor } from '../accounting/posting.js';
+import { bookings, units } from '../db/schema/sales.js';
+import { users } from '../db/schema/identity.js';
+import { getBooking } from '../sales/bookings.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { parties, projects, settings } from '../db/schema/masters.js';
 import { dlpTickets, handovers, snags, warranties, type CertificateSnapshot } from '../db/schema/quality.js';
@@ -195,6 +204,98 @@ export async function createHandover(tx: Tx, input: HandoverCreate, user: AuthUs
   }
 }
 
+// --- Pass 9, 4.3 (research QA1): the client's balance at handover --------------------------------
+
+export interface HandoverClientBalance {
+  bookingId: string;
+  bookingNo: string;
+  /** Agreed value with GST. */
+  agreedPaise: number;
+  /** Agreed extras with GST. */
+  extrasAgreedPaise: number;
+  /** Posted demands (stages and extras, with GST). */
+  demandedPaise: number;
+  /** Everything received, token included. */
+  receivedPaise: number;
+  /** Stages and agreed extras not yet demanded, less any money received ahead of demands. */
+  notDemandedPaise: number;
+  /** Demanded and not yet received. */
+  duePaise: number;
+}
+
+/**
+ * The live booking a handover is for: the booking of the unit with the handover's unit number, or
+ * else the project's one live booking without a unit (a turnkey house). Null when there is none, or
+ * more than one could be meant.
+ */
+async function bookingOfHandover(db: DbOrTx, h: { projectId: string; unit: string }): Promise<string | null> {
+  const rows = await db
+    .select({ id: bookings.id, unitNo: units.unitNo })
+    .from(bookings)
+    .leftJoin(units, eq(units.id, bookings.unitId))
+    .where(and(eq(bookings.projectId, h.projectId), ne(bookings.stage, 'cancelled')));
+  const key = normalizeKey(h.unit);
+  const byUnit = rows.filter((r) => r.unitNo && normalizeKey(r.unitNo) === key);
+  if (byUnit.length === 1) return byUnit[0]!.id;
+  const noUnit = rows.filter((r) => !r.unitNo);
+  return noUnit.length === 1 ? noUnit[0]!.id : null;
+}
+
+/**
+ * What the client of the handover's booking still owes, read through the booking (Group 2's
+ * `getBooking`): demanded and not received, and the stages and agreed extras not yet demanded.
+ * Money received ahead of the demands first covers what is due, then what is not yet demanded.
+ */
+export async function handoverClientBalance(db: DbOrTx, h: { projectId: string; unit: string }): Promise<HandoverClientBalance | null> {
+  const id = await bookingOfHandover(db, h);
+  if (!id) return null;
+  const b = await getBooking(db, id);
+  const withGst = (paise: number) => paise + gstOn(paise, b.gstBps).gstPaise;
+  const stagesLeft = b.stages.filter((s) => s.state === 'pending').reduce((sum, s) => sum + s.amountPaise + s.gstPaise, 0);
+  const live = (status: string | null, invoiceId: string | null) => !!invoiceId && status !== 'cancelled';
+  const extrasLeft = b.extras.filter((e) => e.status === 'agreed' && !live(e.invoiceStatus, e.invoiceId)).reduce((sum, e) => sum + withGst(e.amountPaise), 0);
+  const received = b.money.collectedPaise;
+  const ahead = Math.max(0, received - b.money.demandedPaise);
+  return {
+    bookingId: b.id,
+    bookingNo: b.bookingNo,
+    agreedPaise: b.money.contractTotalPaise,
+    extrasAgreedPaise: b.extras.filter((e) => e.status === 'agreed').reduce((sum, e) => sum + withGst(e.amountPaise), 0),
+    demandedPaise: b.money.demandedPaise,
+    receivedPaise: received,
+    notDemandedPaise: Math.max(0, stagesLeft + extrasLeft - ahead),
+    duePaise: Math.max(0, b.money.demandedPaise - received),
+  };
+}
+
+const owedOf = (b: HandoverClientBalance | null) => (b ? b.duePaise + b.notDemandedPaise : 0);
+const rupees = (paise: number) => formatINR(paise).replace(/\.00$/, '');
+
+/** The owner's acknowledgement of money due, as stored on an issued handover (office roles). */
+async function duesAckOf(db: DbOrTx, id: string) {
+  const [row] = await db
+    .select({ paise: handovers.duesAckPaise, note: handovers.duesAckNote, by: handovers.duesAckBy, byName: users.name })
+    .from(handovers)
+    .leftJoin(users, eq(users.id, handovers.duesAckBy))
+    .where(eq(handovers.id, id));
+  return row && row.paise !== null ? { paise: row.paise, note: row.note!, byName: row.byName } : null;
+}
+
+/**
+ * Issuing with money due needs the owner (409 HANDOVER_DUES_OWNER) and the owner's tick for the
+ * exact figure, with a note (422 HANDOVER_DUES_ACK). The route stores the tick before the step.
+ */
+async function assertDuesAcknowledged(tx: Tx, id: string, actor: Actor): Promise<void> {
+  const [h] = await tx.select({ projectId: handovers.projectId, unit: handovers.unit, duesAckPaise: handovers.duesAckPaise }).from(handovers).where(eq(handovers.id, id));
+  const owed = owedOf(await handoverClientBalance(tx, h!));
+  if (owed === 0) {
+    if (h!.duesAckPaise !== null) await tx.update(handovers).set({ duesAckPaise: null, duesAckNote: null, duesAckBy: null }).where(eq(handovers.id, id));
+    return;
+  }
+  if (actor.role !== 'owner') throw new DomainError('HANDOVER_DUES_OWNER', 409, ERROR_MESSAGES.HANDOVER_DUES_OWNER);
+  if (h!.duesAckPaise !== owed) throw new DomainError('HANDOVER_DUES_ACK', 422, ERROR_MESSAGES.HANDOVER_DUES_ACK(rupees(owed)));
+}
+
 type HandoverDoc = WorkflowDoc & { docNo: string | null };
 const docColumns = { id: handovers.id, status: handovers.status, date: handovers.handoverDate, projectId: handovers.projectId, createdBy: handovers.createdBy, docNo: handovers.docNo };
 
@@ -218,6 +319,10 @@ registerDocType<HandoverDoc>(DOC_TYPE, {
     }
     const missing = h!.checklist.filter((c) => !c.handed && !c.note);
     if (missing.length > 0) throw new DomainError('CHECKLIST_INCOMPLETE', 422, `Tick or explain: ${missing.map((c) => c.label).join(', ')}`);
+  },
+  /** Pass 9, 4.3: money due from the client needs the owner's recorded decision. */
+  async beforeApprove(tx, doc, _comment, actor) {
+    await assertDuesAcknowledged(tx, doc.id, actor);
   },
   /** Issue: the certificate takes its HC number; the DLP runs from the handover date. Snags are checked again. */
   async post(tx, doc) {
@@ -355,9 +460,11 @@ registerVoucherGuard({
 /** Handovers (handover.manage prepares, an owner or manager issues) and the retention release gate. */
 export async function handoverRoutes(app: FastifyInstance): Promise<void> {
   const writers = [app.authenticate, requirePermission('handover.manage')];
+  // Pass 9, 4.3: office roles see the client's balance and the owner's acknowledgement; a supervisor neither.
   const view = async (db: DbOrTx, id: string, user: AuthUser) => {
     const h = await getHandover(db, id);
-    return user.role === 'supervisor' ? h : withPeople(db, h);
+    if (user.role === 'supervisor') return { ...h, clientBalance: null, duesAck: null };
+    return withPeople(db, { ...h, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id) });
   };
 
   app.get('/api/handovers', { preHandler: app.authenticate }, async (req) => {
@@ -404,6 +511,33 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
       await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'handovers', entityId: id, before: h, after: patch });
     });
     return view(app.db, id, req.user);
+  });
+
+  /**
+   * Pass 9, 4.3: issue (approve). With money due, the owner's tick for the figure and a note are
+   * stored and audited first; the workflow step then checks them (assertDuesAcknowledged).
+   */
+  app.post('/api/handovers/:id/approve', { preHandler: app.authenticate }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = handoverIssueSchema.parse(req.body ?? {});
+    const { actor, audit } = actorAndAudit(req);
+    const def = getDocType(DOC_TYPE);
+    const doc = await def.load(app.db, id);
+    if (!doc) throw docNotFound();
+    assertCanRead(def, req.user, doc);
+    return app.db.transaction(async (tx) => {
+      const h = await lockHandover(tx, id);
+      if (!h) throw docNotFound();
+      if (req.user.role === 'owner' && body.acknowledgeDuesPaise !== undefined && body.note && h.status === 'submitted') {
+        const owed = owedOf(await handoverClientBalance(tx, h));
+        if (owed > 0 && owed === body.acknowledgeDuesPaise) {
+          await tx.update(handovers).set({ duesAckPaise: owed, duesAckNote: body.note, duesAckBy: req.user.id }).where(eq(handovers.id, id));
+          await writeAudit(tx, { actor, ...audit, action: 'acknowledge_dues', entity: 'handovers', entityId: id, after: { duesAckPaise: owed, note: body.note } });
+        }
+      }
+      await transition(tx, DOC_TYPE, id, 'approve', actor as Actor, body.comment, { audit });
+      return view(tx, id, req.user);
+    });
   });
 
   workflowActionRoute(app, '/api/handovers', DOC_TYPE, view);

@@ -1,4 +1,4 @@
-import { can, coverEndsOn, DEFAULT_HANDOVER_CHECKLIST, WARRANTY_CATEGORY_LABEL, RECOVERY } from '@aghora/shared';
+import { ACTIONS, can, coverEndsOn, DEFAULT_HANDOVER_CHECKLIST, WARRANTY_CATEGORY_LABEL, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, CalendarRange, FileBadge, FolderKanban, Handshake, Pencil, Plus, Printer, Save, ShieldCheck, Siren, Trash2, UserRound } from 'lucide-react';
@@ -17,6 +17,7 @@ import { todayIst } from '../../workflow';
 import { SiteSelect } from '../site/parts';
 import { HandoverTabs, QualityFigures } from './parts';
 import { NewTicketDialog } from './TicketPages';
+import { ClientBalanceCard, owedOf } from './HandoverDues';
 import { docKey, HANDOVER_PATH, listKey, type ChecklistLine, type HandoverDetail, type HandoverRow } from './types';
 
 type Tab = '' | 'draft' | 'submitted' | 'posted';
@@ -272,6 +273,8 @@ function HandoverView({ h }: { h: HandoverDetail }) {
     docType: 'handover',
     doc: h,
     labels: { submit: 'Send for issue', approve: 'Issue certificate' },
+    // Pass 9, 4.3: with money due from the client, issuing goes through the Client balance card.
+    only: owedOf(h.clientBalance) > 0 ? ACTIONS.filter((a) => a !== 'approve') : undefined,
     dialogs: {
       approve: { title: `Issue the certificate for ${h.unit}?`, description: `It takes an HC number. The ${h.dlpMonths}-month defect liability period runs from ${formatDate(h.handoverDate)} to ${formatDate(h.dlpEndsOn)}.`, label: 'Comment (optional)', confirm: 'Issue', comment: true, required: false },
       cancel: { title: 'Withdraw this handover?', description: 'Only possible while no defect ticket has been logged against it.', label: 'Reason', confirm: 'Withdraw', comment: true },
@@ -392,6 +395,7 @@ function HandoverView({ h }: { h: HandoverDetail }) {
           )}
         </div>
         <div className="min-w-0 space-y-5">
+          <ClientBalanceCard h={h} />
           <Card title="Warranties" description="Handed to the buyer with this unit." actions={<Link to="/handover/warranties" className="text-sm font-medium text-blue-700 hover:underline">Register</Link>}>
             {h.warranties.length === 0 ? (
               <p className="text-sm text-slate-500">None on the register for this unit or the project.</p>

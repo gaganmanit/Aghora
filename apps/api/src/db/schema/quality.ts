@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   date,
@@ -245,9 +246,14 @@ export const handovers = pgTable(
       .references(() => users.id),
     createdAt: at('created_at').notNull().defaultNow(),
     updatedAt: at('updated_at').notNull().defaultNow(),
+    /** Pass 9, 4.3 (migration 0089): the owner's acknowledgement of money due at handover. */
+    duesAckPaise: bigint('dues_ack_paise', { mode: 'number' }),
+    duesAckNote: text('dues_ack_note'),
+    duesAckBy: uuid('dues_ack_by').references(() => users.id),
   },
   (t) => [
     siteStatusCheck('handovers_status_check', t.status),
+    check('handovers_dues_ack_check', sql`(${t.duesAckPaise} is null and ${t.duesAckNote} is null and ${t.duesAckBy} is null) or (${t.duesAckPaise} > 0 and length(btrim(coalesce(${t.duesAckNote}, ''))) > 0 and ${t.duesAckBy} is not null)`),
     check('handovers_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
     check('handovers_dlp_check', sql`${t.dlpMonths} >= 0 and ${t.dlpEndsOn} >= ${t.handoverDate} - 1`),
     // One live handover per unit.

@@ -26,9 +26,11 @@ it('preserves existing issued certificates without inventing a historical snapsh
     const before = (await db.execute(sql`select to_jsonb(g) as row from handovers g where id=${legacy}`)).rows[0]!.row;
     await runMigrations(db);
     const after = (await db.execute<{ row: Record<string, unknown> }>(sql`select to_jsonb(g) as row from handovers g where id=${legacy}`)).rows[0]!.row;
-    const { certificate_snapshot, ...previous } = after;
+    // Pass 9, 4.3 (0089) adds the dues acknowledgement, empty on every earlier handover.
+    const { certificate_snapshot, dues_ack_paise, dues_ack_note, dues_ack_by, ...previous } = after;
     expect(previous).toEqual(before);
     expect(certificate_snapshot).toBeNull();
+    expect([dues_ack_paise, dues_ack_note, dues_ack_by]).toEqual([null, null, null]);
     await runMigrations(db);
     expect((await db.execute(sql`select count(*)::int as n from handovers`)).rows[0]!.n).toBe(1);
   } finally {

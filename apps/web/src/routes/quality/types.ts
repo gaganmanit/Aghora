@@ -211,6 +211,21 @@ export interface HandoverDetail extends HandoverRow, DocCreator {
   tickets: Array<{ id: string; docNo: string; reportedOn: string; description: string; status: DefectStatus; dueDate: string }>;
   dlpActive: boolean;
   history: HistoryStep[];
+  /** Pass 9, 4.3: what the client of the unit's booking still owes (office roles; null for a supervisor or with no booking). */
+  clientBalance?: HandoverClientBalance | null;
+  /** Pass 9, 4.3: the owner's decision to hand over with money due. */
+  duesAck?: { paise: number; note: string; byName: string | null } | null;
+}
+
+export interface HandoverClientBalance {
+  bookingId: string;
+  bookingNo: string;
+  agreedPaise: number;
+  extrasAgreedPaise: number;
+  demandedPaise: number;
+  receivedPaise: number;
+  notDemandedPaise: number;
+  duePaise: number;
 }
 
 export interface WarrantyRow {

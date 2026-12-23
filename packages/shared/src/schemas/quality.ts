@@ -387,3 +387,16 @@ export const cubeSamplePatchSchema = z
   .strict()
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");
 export type CubeSamplePatch = z.infer<typeof cubeSamplePatchSchema>;
+
+/**
+ * Pass 9, 4.3 (research QA1): body of POST /api/handovers/:id/approve (issue). With money due from
+ * the client, the owner ticks "Hand over with ₹x due" (the figure shown) and writes a note.
+ */
+export const handoverIssueSchema = z
+  .object({
+    comment: z.string().max(500).optional(),
+    acknowledgeDuesPaise: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+    note: z.string().trim().min(3, "Write why the keys are handed over with money due").max(300).optional(),
+  })
+  .strict();
+export type HandoverIssue = z.infer<typeof handoverIssueSchema>;

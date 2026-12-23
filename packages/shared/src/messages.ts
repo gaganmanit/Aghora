@@ -326,4 +326,6 @@ export const ERROR_MESSAGES = {
   // Pass 9, Group 4: direct labour, quality and handover, documents and escalation, analytics.
   LABOUR_RATE_MISSING: (n: number) => `Set the daily rate for ${n} new labourer${n === 1 ? '' : 's'}.`,
   NOT_A_LABOURER: 'Only a labourer has a daily rate. Choose one from the labour list.',
+  HANDOVER_DUES_OWNER: 'The client still owes money on this booking. Only the owner can issue a handover with money due.',
+  HANDOVER_DUES_ACK: (amount: string) => `Tick "Hand over with ${amount} due" and write a note, then issue the handover.`,
 } as const;
