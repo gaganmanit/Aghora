@@ -1,4 +1,4 @@
-import { formatINR, RETENTION_PAYABLE_ACCOUNT, type VoucherType } from '@aghora/shared';
+import { formatINR, RETENTION_PAYABLE_ACCOUNT, SITE_IMPREST_ACCOUNT, type VoucherType } from '@aghora/shared';
 import { useMemo } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { CircleAlert, CircleCheck, Plus, Trash2 } from 'lucide-react';
@@ -31,6 +31,7 @@ export function LinesForm({
   type,
   voucher,
   initialLines,
+  initialNarration,
   allowCashBank,
   refs,
   onSaved,
@@ -38,12 +39,15 @@ export function LinesForm({
   type: VoucherType;
   voucher?: VoucherDetail;
   initialLines?: GridLine[];
+  initialNarration?: string;
   allowCashBank: boolean;
   refs: Refs;
   onSaved: (v: VoucherDetail) => void;
 }) {
   const { accounts, parties, projects } = refs;
-  const ledgers = accounts.filter((a) => !a.isGroup && a.active && (allowCashBank || !a.isCashBank));
+  // A journal has no cash or bank lines, except site cash moved between sites or onto a site (I-1).
+  const ledgers = accounts.filter((a) => !a.isGroup && a.active && (allowCashBank || !a.isCashBank || a.systemKey === SITE_IMPREST_ACCOUNT));
+  const siteCashId = accounts.find((a) => a.systemKey === SITE_IMPREST_ACCOUNT)?.id;
 
   const resolver = useMemo(
     () =>
@@ -51,14 +55,20 @@ export function LinesForm({
         const e: Record<string, unknown> = headerErrors(v);
         const instrument = instrumentError(v.instrumentRef);
         if (instrument) e.instrumentRef = fieldError(instrument);
+        const filled = v.lines.filter((r) => r.accountId);
+        const allSiteCash = filled.length > 0 && filled.every((r) => r.accountId === siteCashId);
         const rowErrors = v.lines.map((r) => {
-          const msg = gridRowError(r, accounts, parties);
+          let msg = gridRowError(r, accounts, parties);
+          // Review I-1: a site cash line names its site; only a move of unassigned cash credits none.
+          if (!msg && siteCashId && r.accountId === siteCashId && !r.projectId && !(allSiteCash && (r.creditPaise ?? 0) > 0)) {
+            msg = 'Choose the site this cash is for';
+          }
           return msg ? { accountId: fieldError(msg) } : undefined;
         });
         if (rowErrors.some(Boolean)) e.lines = rowErrors;
         return e as FieldErrors<LinesValues>;
       }),
-    [accounts, parties],
+    [accounts, parties, siteCashId],
   );
 
   const {
@@ -70,7 +80,7 @@ export function LinesForm({
     resolver,
     defaultValues: {
       date: voucher?.date ?? todayIst(),
-      narration: voucher?.narration ?? '',
+      narration: voucher?.narration ?? initialNarration ?? '',
       instrumentRef: voucher?.instrumentRef ?? '',
       lines: initialLines && initialLines.length > 0 ? initialLines : [blankLine(), blankLine()],
     },

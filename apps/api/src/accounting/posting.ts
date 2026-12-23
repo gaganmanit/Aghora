@@ -1,5 +1,5 @@
-import { eq, inArray } from 'drizzle-orm';
-import { fyOf, RETENTION_PAYABLE_ACCOUNT, REVERSAL_PREFIX, type Role } from '@aghora/shared';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { ERROR_MESSAGES, formatINR, fyOf, RETENTION_PAYABLE_ACCOUNT, REVERSAL_PREFIX, SITE_IMPREST_ACCOUNT, siteCashRule, type Role } from '@aghora/shared';
 import { writeAudit } from '../audit/audit.js';
 import type { Tx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
@@ -142,7 +142,25 @@ async function checkLines(tx: Tx, lines: readonly Line[]) {
       throw invalid('PROJECT_REQUIRED', `Line ${n}: ${name} needs a project`);
     }
   });
+  const siteCash = [...accountById.values()].find((a) => a.systemKey === SITE_IMPREST_ACCOUNT);
+  if (siteCash) {
+    const rule = siteCashRule(lines.map((l) => ({ ...l, onSiteCash: l.accountId === siteCash.id })));
+    if (rule.problem) throw invalid('SITE_CASH_NEEDS_SITE', ERROR_MESSAGES.SITE_CASH_NEEDS_SITE);
+    if (rule.unassignedCreditPaise > 0) {
+      const unassigned = await unassignedSiteCash(tx, siteCash.id);
+      if (rule.unassignedCreditPaise > unassigned) throw invalid('SITE_CASH_ASSIGN_MORE', ERROR_MESSAGES.SITE_CASH_ASSIGN_MORE(formatINR(Math.max(unassigned, 0))));
+    }
+  }
   return [...accountById.values()].find((a) => a.systemKey === RETENTION_PAYABLE_ACCOUNT);
+}
+
+/** Review I-1: what is on Site Imprest (1160) with no site, from postings made before every 1160 line had to name one. */
+export async function unassignedSiteCash(tx: Pick<Tx, 'select'>, siteCashAccountId: string): Promise<number> {
+  const [row] = await tx
+    .select({ paise: sql<string>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::text` })
+    .from(journalLines)
+    .where(and(eq(journalLines.accountId, siteCashAccountId), isNull(journalLines.projectId)));
+  return Number(row?.paise ?? 0);
 }
 
 /** Numbers and writes an already validated entry, its lines and an audit row. */

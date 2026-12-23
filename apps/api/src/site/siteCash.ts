@@ -17,7 +17,7 @@ import {
   type SiteCashPatch,
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
-import { postEntry } from '../accounting/posting.js';
+import { postEntry, unassignedSiteCash } from '../accounting/posting.js';
 import {
   attachmentsOf,
   docNotFound,
@@ -66,7 +66,7 @@ export async function siteCashHeads(db: DbOrTx) {
     .orderBy(accounts.code);
 }
 
-/** Cash held at the site: the balance of Site Imprest (1160) for the project. */
+/** Cash at the site: the balance of the Site Imprest (1160) lines tagged with the project. Every 1160 line names a site (I-1). */
 export async function cashHeld(db: DbOrTx, projectId: string): Promise<number> {
   const imprest = await systemAccount(db, SITE_IMPREST_ACCOUNT);
   const [row] = await db
@@ -306,7 +306,11 @@ export async function siteCashRoutes(app: FastifyInstance): Promise<void> {
     assertSeesSite(req.user, id);
     const [project] = await app.db.select({ id: projects.id, code: projects.code, name: projects.name }).from(projects).where(eq(projects.id, id));
     if (!project) throw docNotFound();
-    return { project, cashHeldPaise: await cashHeld(app.db, id), heads: await siteCashHeads(app.db), entries: await listSiteCash(app.db, { projectId: id }) };
+    const body = { project, cashHeldPaise: await cashHeld(app.db, id), heads: await siteCashHeads(app.db), entries: await listSiteCash(app.db, { projectId: id }) };
+    if (req.user.role === 'supervisor') return body;
+    // Review I-1: the office also sees cash on 1160 that names no site, to assign it with a journal.
+    const imprest = await systemAccount(app.db, SITE_IMPREST_ACCOUNT);
+    return { ...body, siteCashAccountId: imprest.id, unassignedPaise: await unassignedSiteCash(app.db, imprest.id) };
   });
 
   app.get('/api/site-cash/:id', { preHandler: app.authenticate }, async (req, reply) => {

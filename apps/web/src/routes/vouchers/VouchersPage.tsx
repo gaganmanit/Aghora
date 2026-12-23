@@ -24,6 +24,7 @@ import {
 } from '../../components/ui';
 import { byId, useProjects } from '../../masterData';
 import { VOUCHER_LABEL, VOUCHER_LISTS_KEY, type VoucherSummary } from './types';
+import { useSiteCash } from '../site/SiteCashForm';
 import { VoucherForm } from './VoucherForm';
 
 const TYPE_ICON = { payment: ArrowUpRight, receipt: ArrowDownLeft, contra: ArrowLeftRight, journal: BookOpen } as const;
@@ -38,11 +39,14 @@ const TYPE_HINT: Record<VoucherType, string> = {
 export function VouchersPage() {
   const me = useMe().data;
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { new?: unknown };
+  const search = useSearch({ strict: false }) as { new?: unknown; assignSiteCash?: unknown };
   const [status, setStatus] = useState<DocStatus | ''>('');
   const [type, setType] = useState<VoucherType | ''>('');
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState<VoucherType | null>(null);
+  // I-1: Site cash → "Assign it to a site" opens a journal moving the unassigned 1160 cash to this site.
+  const [assignTo, setAssignTo] = useState('');
+  const toAssign = useSiteCash(assignTo).data;
 
   const canCreate = !!me && can(me.role, 'vouchers.create');
 
@@ -51,9 +55,14 @@ export function VouchersPage() {
     const t = search.new;
     if (typeof t === 'string' && (VOUCHER_TYPES as readonly string[]).includes(t)) {
       if (canCreate) setCreating(t as VoucherType);
+      if (t === 'journal' && typeof search.assignSiteCash === 'string') setAssignTo(search.assignSiteCash);
       void navigate({ to: '.', search: {} as never, replace: true });
     }
-  }, [search.new, canCreate, navigate]);
+  }, [search.new, search.assignSiteCash, canCreate, navigate]);
+  const siteCashToAssign =
+    creating === 'journal' && assignTo && toAssign?.siteCashAccountId && toAssign.unassignedPaise && toAssign.unassignedPaise > 0
+      ? { accountId: toAssign.siteCashAccountId, amountPaise: toAssign.unassignedPaise, projectId: assignTo }
+      : undefined;
 
   const list = useQuery({ queryKey: [...VOUCHER_LISTS_KEY, {}], queryFn: () => api<VoucherSummary[]>('/api/vouchers') });
   const projects = byId(useProjects().data);
@@ -189,12 +198,22 @@ export function VouchersPage() {
         )}
       />
       {creating && (
-        <Drawer title={`New ${VOUCHER_LABEL[creating].toLowerCase()} voucher`} description={TYPE_HINT[creating]} width={creating === 'journal' ? '2xl' : 'lg'} onClose={() => setCreating(null)}>
+        <Drawer
+          title={`New ${VOUCHER_LABEL[creating].toLowerCase()} voucher`}
+          description={siteCashToAssign ? 'Moves site cash not assigned to a site onto the site where it is. Change the site or the amount if needed.' : TYPE_HINT[creating]}
+          width={creating === 'journal' ? '2xl' : 'lg'}
+          onClose={() => {
+            setCreating(null);
+            setAssignTo('');
+          }}
+        >
           <VoucherForm
-            key={creating}
+            key={`${creating}-${siteCashToAssign ? 'assign' : ''}`}
             type={creating}
+            siteCashToAssign={siteCashToAssign}
             onSaved={(v) => {
               setCreating(null);
+              setAssignTo('');
               void navigate({ to: '/vouchers/$id', params: { id: v.id } });
             }}
           />

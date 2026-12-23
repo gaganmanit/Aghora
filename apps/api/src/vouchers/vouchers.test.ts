@@ -123,7 +123,7 @@ describe('voucher happy path', () => {
         date: '2026-12-12',
         narration: 'Imprest to site',
         lines: [
-          { accountId: w.A['1160'], debitPaise: 5_000 },
+          { accountId: w.A['1160'], projectId: w.projectId, debitPaise: 5_000 },
           { accountId: w.A['1110'], creditPaise: 5_000 },
         ],
       },

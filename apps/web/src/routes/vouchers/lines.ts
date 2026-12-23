@@ -58,6 +58,9 @@ export interface ContraValues {
   narration: string;
   fromAccountId: string;
   toAccountId: string;
+  /** The site of a site cash (1160) side (I-1); blank for other accounts. */
+  fromProjectId?: string;
+  toProjectId?: string;
   amountPaise: number | null;
   instrumentRef?: string;
 }
@@ -111,11 +114,13 @@ export function buildSimpleLines(kind: SimpleKind, v: SimpleValues, target: Acco
   return kind === 'payment' ? [other, cash] : [cash, other];
 }
 
-export function buildContraLines(v: ContraValues): VoucherLine[] {
+export function buildContraLines(v: ContraValues, siteCashId?: string): VoucherLine[] {
   const amount = v.amountPaise ?? 0;
+  // Only a site cash side carries its site.
+  const site = (accountId: string, projectId?: string) => (siteCashId && accountId === siteCashId && projectId ? { projectId } : {});
   return [
-    { accountId: v.toAccountId, debitPaise: amount },
-    { accountId: v.fromAccountId, creditPaise: amount },
+    { accountId: v.toAccountId, ...site(v.toAccountId, v.toProjectId), debitPaise: amount },
+    { accountId: v.fromAccountId, ...site(v.fromAccountId, v.fromProjectId), creditPaise: amount },
   ];
 }
 
@@ -208,10 +213,19 @@ export function simpleFromVoucher(kind: SimpleKind, v: VoucherDetail, accounts: 
   return counterAccount(kind, values, accounts, parties)?.id === other.accountId ? values : null;
 }
 
-export function contraFromVoucher(v: VoucherDetail): ContraValues | null {
+export function contraFromVoucher(v: VoucherDetail, siteCashId?: string): ContraValues | null {
   const to = v.lines.find((l) => l.debitPaise > 0);
   const from = v.lines.find((l) => l.creditPaise > 0);
   if (v.lines.length !== 2 || !to || !from) return null;
-  if (v.projectId || v.lines.some((l) => l.projectId || l.partyId || l.narration)) return null;
-  return { date: v.date, narration: v.narration, fromAccountId: from.accountId, toAccountId: to.accountId, amountPaise: v.amountPaise, instrumentRef: v.instrumentRef ?? '' };
+  if (v.projectId || v.lines.some((l) => l.partyId || l.narration || (l.projectId && l.accountId !== siteCashId))) return null;
+  return {
+    date: v.date,
+    narration: v.narration,
+    fromAccountId: from.accountId,
+    toAccountId: to.accountId,
+    fromProjectId: from.projectId ?? '',
+    toProjectId: to.projectId ?? '',
+    amountPaise: v.amountPaise,
+    instrumentRef: v.instrumentRef ?? '',
+  };
 }

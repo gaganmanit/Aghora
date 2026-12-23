@@ -31,7 +31,7 @@ beforeAll(async () => {
   await voucher({ type: 'payment', date: '2026-11-20', narration: 'Mason gang', projectId: w.projectId, lines: [{ accountId: w.A['5200'], projectId: w.projectId, debitPaise: 5_000_000 }, { accountId: w.A['1110'], creditPaise: 5_000_000 }] });
   // December: ₹3,00,000 received from the client, ₹10,000 moved to site imprest (contra, not a flow).
   await voucher({ type: 'receipt', date: '2026-12-01', narration: 'Client advance', projectId: w.projectId, lines: [{ accountId: w.A['1110'], debitPaise: 30_000_000 }, { accountId: w.A['1130'], partyId: w.clientId, projectId: w.projectId, creditPaise: 30_000_000 }] });
-  await voucher({ type: 'contra', date: '2026-12-02', narration: 'Imprest top-up', lines: [{ accountId: w.A['1160'], debitPaise: 1_000_000 }, { accountId: w.A['1110'], creditPaise: 1_000_000 }] });
+  await voucher({ type: 'contra', date: '2026-12-02', narration: 'Imprest top-up', lines: [{ accountId: w.A['1160'], projectId: w.projectId, debitPaise: 1_000_000 }, { accountId: w.A['1110'], creditPaise: 1_000_000 }] });
   // An unpaid tax invoice and a payment waiting for approval.
   const inv = await ok(
     await go(w.accountant, 'POST', '/api/sales-invoices', { partyId: w.gstClientId, projectId: w.projectId, invoiceDate: '2026-12-10', placeOfSupply: '23', lines: [{ description: 'RA bill 1', sac: '995411', taxablePaise: 10_000_000, gstBps: 1800 }] }),

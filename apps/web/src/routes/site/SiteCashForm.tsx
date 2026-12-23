@@ -41,6 +41,9 @@ export interface SiteCashDetail extends SiteCashEntry, DocCreator {
 export interface SiteCashSite {
   project: { id: string; code: string; name: string };
   cashHeldPaise: number;
+  /** Office only (I-1): cash on 1160 that names no site, and the 1160 ledger to move it with. */
+  unassignedPaise?: number;
+  siteCashAccountId?: string;
   heads: Array<{ id: string; code: string; name: string }>;
   entries: SiteCashEntry[];
 }
@@ -158,7 +161,7 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
             <SiteSelect value={projectId} onChange={setProjectId} />
           </Field>
           {site.data && (
-            <p className="-mt-2 text-sm font-medium text-slate-700 tabular-nums">{`${rupees(site.data.cashHeldPaise)} cash held at this site`}</p>
+            <p className="-mt-2 text-sm font-medium text-slate-700 tabular-nums">{`Cash at site: ${rupees(site.data.cashHeldPaise)}`}</p>
           )}
           {kind === 'spend' ? (
             <Field label="What for" error={show('accountId') ?? serverSays('SITE_CASH_HEAD')}>

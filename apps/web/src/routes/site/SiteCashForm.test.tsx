@@ -69,7 +69,7 @@ beforeEach(() => {
 
 it('kharchi asks for the labourer, spend for the head and photo', async () => {
   const { container } = renderApp('/site-cash/new');
-  expect(await screen.findByText('₹3,300 cash held at this site')).toBeTruthy();
+  expect(await screen.findByText('Cash at site: ₹3,300')).toBeTruthy();
   // A spend (the default) needs the head, the amount and a photo of the bill.
   await userEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
   expect(screen.getByText('Choose what it was for')).toBeTruthy();
@@ -95,7 +95,7 @@ it('kharchi asks for the labourer, spend for the head and photo', async () => {
 it('a spend uploads its photo, then goes for approval; a refusal is said once and the retry does not save twice', async () => {
   refuseSubmit = true;
   const { container } = renderApp('/site-cash/new');
-  await screen.findByText('₹3,300 cash held at this site');
+  await screen.findByText('Cash at site: ₹3,300');
   await userEvent.selectOptions(screen.getByLabelText(/^What for/), HEADS[2]!.id);
   await userEvent.type(screen.getByLabelText(/^Amount/), '1200');
   await userEvent.type(screen.getByLabelText(/^Note/), 'Diesel for the mixer');

@@ -1,8 +1,11 @@
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import {
   ERROR_MESSAGES,
+  SITE_IMPREST_ACCOUNT,
   VOUCHER_PREFIX,
   can,
+  formatINR,
+  siteCashRule,
   voucherAmountPaise,
   voucherCreateSchema,
   type DocStatus,
@@ -11,7 +14,7 @@ import {
   type VoucherPatch,
   type VoucherType,
 } from '@aghora/shared';
-import { postEntry, type Actor } from '../accounting/posting.js';
+import { postEntry, unassignedSiteCash, type Actor } from '../accounting/posting.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
@@ -55,10 +58,11 @@ export async function assertVoucherShape(
 ): Promise<void> {
   const accountIds = [...new Set(v.lines.map((l) => l.accountId))];
   const found = await db
-    .select({ id: accounts.id, isCashBank: accounts.isCashBank })
+    .select({ id: accounts.id, isCashBank: accounts.isCashBank, systemKey: accounts.systemKey })
     .from(accounts)
     .where(inArray(accounts.id, accountIds));
   const cashBank = new Map(found.map((a) => [a.id, a.isCashBank]));
+  const siteCashId = found.find((a) => a.systemKey === SITE_IMPREST_ACCOUNT)?.id;
   v.lines.forEach((l, i) => {
     if (!cashBank.has(l.accountId)) throw unknownRef(`Line ${i + 1}: unknown account`);
   });
@@ -93,8 +97,22 @@ export async function assertVoucherShape(
       if (cash.length !== v.lines.length) throw shapeError('Every line of a contra voucher is a cash or bank account');
       break;
     case 'journal':
-      if (cash.length > 0) throw shapeError('A journal voucher has no cash or bank lines; use payment, receipt or contra');
+      // The one journal with cash lines moves site cash between sites, or onto a site (I-1).
+      if (cash.length > 0 && !(siteCashId && v.lines.every((l) => l.accountId === siteCashId))) {
+        throw shapeError('A journal voucher has no cash or bank lines; use payment, receipt or contra');
+      }
       break;
+  }
+  if (siteCashId) {
+    // Review I-1: every line on site cash (1160) names a site, so each site's cash adds up.
+    const rule = siteCashRule(v.lines.map((l) => ({ ...l, onSiteCash: l.accountId === siteCashId })), v.projectId);
+    if (rule.problem) throw new DomainError('SITE_CASH_NEEDS_SITE', 422, ERROR_MESSAGES.SITE_CASH_NEEDS_SITE);
+    if (rule.unassignedCreditPaise > 0) {
+      const unassigned = await unassignedSiteCash(db, siteCashId);
+      if (rule.unassignedCreditPaise > unassigned) {
+        throw new DomainError('SITE_CASH_ASSIGN_MORE', 422, ERROR_MESSAGES.SITE_CASH_ASSIGN_MORE(formatINR(Math.max(unassigned, 0))));
+      }
+    }
   }
 }
 

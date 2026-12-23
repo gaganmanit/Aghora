@@ -255,6 +255,9 @@ export const ERROR_MESSAGES = {
   SITE_CASH_HEAD: 'Site cash can be spent only on site expenses, transport, machinery hire or materials. Choose one of those.',
   SITE_CASH_PHOTO: 'Add a photo of the bill or slip before sending this spend.',
   SITE_CASH_KIND: 'A spend needs a head and no labourer; kharchi needs a labourer and no head.',
+  SITE_CASH_NEEDS_SITE: 'Site cash (1160) is kept site by site. Choose the site on every line that uses site cash.',
+  SITE_CASH_ASSIGN_MORE: (unassigned: string) =>
+    `Only ${unassigned} of site cash is not assigned to a site. Assign that much or less.`,
   SITE_CASH_LABOURER: 'Kharchi is given only to a labourer. Choose one from the labour list.',
   // Pass 8, Group 4: direct labour, quality and handover, documents and escalation, analytics.
   NOT_ON_WAGE_SHEET: 'This labourer is not on this wage sheet.',

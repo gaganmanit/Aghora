@@ -256,6 +256,36 @@ export function alignDay(
 export const SITE_CASH_PREFIX = "SC";
 /** The imprest the site pays from (Site Imprest). */
 export const SITE_IMPREST_ACCOUNT = "1160";
+/** A voucher or journal line, as far as the site cash rule needs it. */
+export interface SiteCashRuleLine {
+  /** The line is on Site Imprest (1160). */
+  onSiteCash: boolean;
+  projectId?: string | null;
+  debitPaise?: number | null;
+  creditPaise?: number | null;
+}
+
+/**
+ * Review I-1: site cash (1160) is kept site by site, so every 1160 line names a site (its own,
+ * or the voucher's). One exception moves cash that reached 1160 with no site onto a site: when
+ * every line of the entry is on 1160, a credit may have no site. Its debits still name one.
+ * Returns the problem, or null, and the paise the entry takes off "not assigned to a site".
+ */
+export function siteCashRule(
+  lines: readonly SiteCashRuleLine[],
+  headerProjectId?: string | null,
+): { problem: "needs_site" | null; unassignedCreditPaise: number } {
+  const allSiteCash = lines.length > 0 && lines.every((l) => l.onSiteCash);
+  let unassignedCreditPaise = 0;
+  for (const l of lines) {
+    if (!l.onSiteCash || l.projectId || headerProjectId) continue;
+    const credit = l.creditPaise ?? 0;
+    if (allSiteCash && credit > 0) unassignedCreditPaise += credit;
+    else return { problem: "needs_site", unassignedCreditPaise: 0 };
+  }
+  return { problem: null, unassignedCreditPaise };
+}
+
 /** Kharchi is an advance to the labourer (Labour Advances). */
 export const LABOUR_ADVANCES_ACCOUNT = "1150";
 /** Heads a site spend may go to: materials, machinery and tool hire, site expenses, transport. */

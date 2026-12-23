@@ -17,9 +17,10 @@ import { rupees, SITE_CASH_PATH, siteCashDocKey, useSiteCash, type SiteCashDetai
 const whatFor = (e: SiteCashEntry) => (e.kind === 'spend' ? (e.headName ?? 'Spend') : `Kharchi to ${e.labourName ?? 'a labourer'}`);
 
 /**
- * Pass 8, 3.7 /site-cash: the cash held at a site (Site Imprest, 1160) and what was paid from it.
+ * Pass 8, 3.7 /site-cash: the cash at a site (Site Imprest, 1160) and what was paid from it.
  * A supervisor sees their own sites only; the office sees every site and approves from here or
- * the approvals inbox. The office tops the site up with an ordinary contra voucher.
+ * the approvals inbox. The office tops the site up with a contra voucher that names the site (I-1),
+ * and sees any 1160 cash that names no site, with a link to a correcting journal.
  */
 export function SiteCashPage() {
   const me = useMe().data;
@@ -63,8 +64,19 @@ export function SiteCashPage() {
       {projectId && (
         <>
           <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <StatCard label="Cash held at site" icon={Wallet} tone="green" loading={site.isPending} value={site.data ? rupees(site.data.cashHeldPaise) : '—'} sub="Approved entries only" />
+            <StatCard label="Cash at site" icon={Wallet} tone="green" loading={site.isPending} value={site.data ? rupees(site.data.cashHeldPaise) : '—'} sub="Approved entries only" />
           </div>
+          {!!site.data?.unassignedPaise && site.data.siteCashAccountId && (
+            <p className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">
+              <span className="font-medium tabular-nums">{`Site cash not assigned to a site: ${rupees(site.data.unassignedPaise)}`}</span>
+              <span className="text-amber-800">It was given before each top-up had to name a site, so no site shows it.</span>
+              {me && can(me.role, 'vouchers.create') && (
+                <Link to={'/vouchers' as never} search={{ new: 'journal', assignSiteCash: projectId } as never} className="font-medium text-blue-700 underline underline-offset-2">
+                  Assign it to a site
+                </Link>
+              )}
+            </p>
+          )}
           <ErrorBanner error={site.error} />
           <DataTable
             label="Site cash entries"
@@ -120,7 +132,7 @@ function SiteCashView({ e }: { e: SiteCashDetail }) {
     submitRevision: e.updatedAt,
     labels: { submit: 'Send for approval', verify: 'Checked', approve: 'Approve and post' },
     dialogs: {
-      cancel: { title: 'Cancel this entry?', description: 'The posting is reversed: the cash is back in the site imprest and the head or the advance is undone.', label: 'Reason', confirm: 'Cancel entry', comment: true },
+      cancel: { title: 'Cancel this entry?', description: 'The posting is reversed: the cash is back at the site and the head or the advance is undone.', label: 'Reason', confirm: 'Cancel entry', comment: true },
     },
     onDone: (a) => {
       if (a === 'discard') void navigate({ to: SITE_CASH_PATH });
@@ -148,7 +160,13 @@ function SiteCashView({ e }: { e: SiteCashDetail }) {
         <Card flush>
           <DetailList
             items={[
-              { label: 'Amount', icon: Wallet, value: formatINR(e.amountPaise), sub: e.kind === 'spend' ? `Dr ${e.headCode ?? ''} ${e.headName ?? ''}, Cr 1160 Site Imprest` : 'Dr 1150 Labour Advances, Cr 1160 Site Imprest' },
+              {
+                label: 'Amount',
+                icon: Wallet,
+                value: formatINR(e.amountPaise),
+                // M-8: the posting is for the office; the site reads where the money came from.
+                sub: me.role === 'supervisor' ? 'From the site’s cash' : e.kind === 'spend' ? `Dr ${e.headCode ?? ''} ${e.headName ?? ''}, Cr 1160 Site Imprest` : 'Dr 1150 Labour Advances, Cr 1160 Site Imprest',
+              },
               e.kind === 'spend' ? { label: 'Paid for', icon: Tag, value: e.headName } : { label: 'Labourer', icon: HardHat, value: e.labourName, sub: 'Set off in their next wage payment' },
               { label: 'Site', icon: FolderKanban, value: `${e.projectCode} ${e.projectName}` },
               { label: 'Date', icon: CalendarDays, value: formatDate(e.date) },

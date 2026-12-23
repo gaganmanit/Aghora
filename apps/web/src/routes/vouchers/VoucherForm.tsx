@@ -1,7 +1,7 @@
 import type { PartyType, VoucherType } from '@aghora/shared';
 import { useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
-import { formatINR, RETENTION_PAYABLE_ACCOUNT } from '@aghora/shared';
+import { formatINR, RETENTION_PAYABLE_ACCOUNT, SITE_IMPREST_ACCOUNT } from '@aghora/shared';
 import { ArrowRight, BookOpen, Users } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
@@ -51,10 +51,13 @@ export function VoucherForm({
   onChecked,
   onConceal,
   onSaved,
+  siteCashToAssign,
 }: {
   type: VoucherType;
   voucher?: VoucherDetail;
   currentVoucher?: VoucherDetail;
+  /** I-1: start a journal that moves site cash not assigned to a site onto `projectId`. */
+  siteCashToAssign?: SiteCashToAssign;
   readError?: unknown;
   reading?: boolean;
   onChecked?: () => void;
@@ -85,23 +88,33 @@ export function VoucherForm({
       </VoucherEdit>
     );
   if (error) return <ErrorBanner error={error} />;
-  return refs ? <VoucherFields type={type} refs={refs} onSaved={onSaved} /> : <LoadingState />;
+  return refs ? <VoucherFields type={type} refs={refs} onSaved={onSaved} siteCashToAssign={siteCashToAssign} /> : <LoadingState />;
 }
+
+export interface SiteCashToAssign {
+  accountId: string;
+  amountPaise: number;
+  projectId: string;
+}
+
 function VoucherFields({
   type,
   voucher,
   refs,
   onSaved,
+  siteCashToAssign,
 }: {
   type: VoucherType;
   voucher?: VoucherDetail;
   refs: Refs;
   onSaved: (v: VoucherDetail) => void;
+  siteCashToAssign?: SiteCashToAssign;
 }) {
+  const siteCashId = refs.accounts.find((a) => a.systemKey === SITE_IMPREST_ACCOUNT)?.id;
   const [shape] = useState(() => ({
     simple:
       (type === 'payment' || type === 'receipt') && voucher ? simpleFromVoucher(type, voucher, refs.accounts, refs.parties) : undefined,
-    contra: type === 'contra' && voucher ? contraFromVoucher(voucher) : undefined,
+    contra: type === 'contra' && voucher ? contraFromVoucher(voucher, siteCashId) : undefined,
   }));
   if (type === 'payment' || type === 'receipt') {
     const initial = shape.simple;
@@ -111,11 +124,20 @@ function VoucherFields({
     const initial = shape.contra;
     if (initial !== null) return <ContraForm initial={initial} voucher={voucher} refs={refs} onSaved={onSaved} />;
   }
+  const assign = !voucher && type === 'journal' ? siteCashToAssign : undefined;
   return (
     <LinesForm
       type={type}
       voucher={voucher}
-      initialLines={voucher ? gridFromVoucher(voucher) : undefined}
+      initialLines={
+        voucher
+          ? gridFromVoucher(voucher)
+          : assign && [
+              { accountId: assign.accountId, partyId: '', projectId: assign.projectId, debitPaise: assign.amountPaise, creditPaise: null },
+              { accountId: assign.accountId, partyId: '', projectId: '', debitPaise: null, creditPaise: assign.amountPaise },
+            ]
+      }
+      initialNarration={assign ? 'Site cash not assigned to a site, moved to the site where it is' : undefined}
       allowCashBank={type !== 'journal'}
       refs={refs}
       onSaved={onSaved}
@@ -155,6 +177,9 @@ function SimpleVoucherForm({
           e[v.counter === 'party' ? 'partyId' : 'accountId'] = fieldError('No ledger in the chart of accounts for this choice');
         if (target && (needsProject(target) || (kind === 'payment' && target.systemKey === RETENTION_PAYABLE_ACCOUNT)) && !v.projectId)
           e.projectId = fieldError(`${target.name} needs a project`);
+        // Review I-1: site cash is kept per site.
+        else if (!v.projectId && accounts.find((a) => a.id === v.cashAccountId)?.systemKey === SITE_IMPREST_ACCOUNT)
+          e.projectId = fieldError('Choose the site this cash is for');
         const amount = amountError(v.amountPaise);
         if (amount) e.amountPaise = fieldError(amount);
         const instrument = instrumentError(v.instrumentRef);
@@ -213,13 +238,16 @@ function SimpleVoucherForm({
   const isPayment = kind === 'payment';
   const retention = isPayment && target?.systemKey === RETENTION_PAYABLE_ACCOUNT;
   const closedSite = retention && projects.find((p) => p.id === values.projectId && p.status === 'closed');
+  const siteCash = accounts.find((a) => a.id === values.cashAccountId)?.systemKey === SITE_IMPREST_ACCOUNT;
   const projectHint = closedSite
     ? `Closed project · ${closedSite.name}`
     : retention
       ? 'Required for retention'
       : target && needsProject(target)
         ? 'Required for project costs'
-        : 'Optional';
+        : siteCash
+          ? 'Required for site cash'
+          : 'Optional';
   const resetRelease = () => setValue('releaseRetention', false);
   const amountOk = typeof values.amountPaise === 'number' && values.amountPaise > 0;
   const cash = accounts.find((a) => a.id === values.cashAccountId);
@@ -446,20 +474,26 @@ function ContraForm({
   onSaved: (v: VoucherDetail) => void;
 }) {
   const cashAccounts = cashBankAccounts(refs.accounts);
+  const siteCashId = refs.accounts.find((a) => a.systemKey === SITE_IMPREST_ACCOUNT)?.id;
   const resolver = useMemo(
     () =>
       resolverFrom<ContraValues>((v) => {
         const e: Record<string, { type: string; message: string }> = headerErrors(v);
         if (!v.fromAccountId) e.fromAccountId = fieldError('Choose the account the money leaves');
         if (!v.toAccountId) e.toAccountId = fieldError('Choose the account the money goes to');
-        else if (v.toAccountId === v.fromAccountId) e.toAccountId = fieldError('Choose a different account');
+        else if (v.toAccountId === v.fromAccountId && v.toAccountId !== siteCashId) e.toAccountId = fieldError('Choose a different account');
+        // Review I-1: site cash is kept per site, so each site cash side names its site.
+        if (siteCashId && v.fromAccountId === siteCashId && !v.fromProjectId) e.fromProjectId = fieldError('Choose the site this cash is for');
+        if (siteCashId && v.toAccountId === siteCashId && !v.toProjectId) e.toProjectId = fieldError('Choose the site this cash is for');
+        if (siteCashId && v.toAccountId === siteCashId && v.fromAccountId === siteCashId && v.toProjectId && v.toProjectId === v.fromProjectId)
+          e.toProjectId = fieldError('Choose a different site');
         const amount = amountError(v.amountPaise);
         if (amount) e.amountPaise = fieldError(amount);
         const instrument = instrumentError(v.instrumentRef);
         if (instrument) e.instrumentRef = fieldError(instrument);
         return e as FieldErrors<ContraValues>;
       }),
-    [],
+    [siteCashId],
   );
   const {
     register,
@@ -468,7 +502,16 @@ function ContraForm({
     formState: { errors },
   } = useForm<ContraValues>({
     resolver,
-    defaultValues: initial ?? { date: todayIst(), narration: '', fromAccountId: '', toAccountId: '', amountPaise: null, instrumentRef: '' },
+    defaultValues: initial ?? {
+      date: todayIst(),
+      narration: '',
+      fromAccountId: '',
+      toAccountId: '',
+      fromProjectId: '',
+      toProjectId: '',
+      amountPaise: null,
+      instrumentRef: '',
+    },
   });
   const values = useWatch({ control }) as ContraValues;
   const save = useSaveVoucher(voucher, onSaved, {
@@ -477,7 +520,7 @@ function ContraForm({
     narration: values.narration,
     projectId: null,
     instrumentRef: instrumentOf(values.instrumentRef),
-    lines: buildContraLines(values),
+    lines: buildContraLines(values, siteCashId),
   });
   const onSubmit = handleSubmit((v) =>
     save.mutate({
@@ -486,9 +529,11 @@ function ContraForm({
       narration: v.narration.trim(),
       projectId: null,
       instrumentRef: instrumentOf(v.instrumentRef),
-      lines: buildContraLines(v),
+      lines: buildContraLines(v, siteCashId),
     }),
   );
+  const fromSite = !!siteCashId && values.fromAccountId === siteCashId;
+  const toSite = !!siteCashId && values.toAccountId === siteCashId;
   const options = cashAccounts.map((a) => (
     <option key={a.id} value={a.id}>
       {accountLabel(a)}
@@ -512,6 +557,20 @@ function ContraForm({
               {options}
             </Select>
           </FormField>
+          {fromSite && (
+            <FormField label={toSite ? 'From site' : 'Site'} hint="Site cash is kept per site" error={errors.fromProjectId?.message}>
+              <Select aria-invalid={!!errors.fromProjectId} {...register('fromProjectId')}>
+                <ProjectOptions projects={refs.projects} selected={values.fromProjectId} />
+              </Select>
+            </FormField>
+          )}
+          {toSite && (
+            <FormField label={fromSite ? 'To site' : 'Site'} hint="Site cash is kept per site" error={errors.toProjectId?.message}>
+              <Select aria-invalid={!!errors.toProjectId} {...register('toProjectId')}>
+                <ProjectOptions projects={refs.projects} selected={values.toProjectId} />
+              </Select>
+            </FormField>
+          )}
           <FormField label="Date" error={errors.date?.message}>
             <Input type="date" aria-invalid={!!errors.date} {...register('date')} />
           </FormField>
