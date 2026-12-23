@@ -10,6 +10,7 @@ type MoneyRequest = {
   amountPaise: number;
   tdsPaise?: number;
   tdsSection?: string;
+  instrumentRef?: string | null;
   requestId?: string;
   expectedOperatorId?: string;
 } & ({ kind: 'token' | 'payment'; cashBankAccountId: string; narration?: string | null } | { kind: 'advance_adjustment' });
@@ -39,6 +40,8 @@ export async function moneyRequest(tx: Tx, bookingId: string, actor: string, bod
     narration: body.kind === 'advance_adjustment' ? null : body.narration ?? null,
     // Requests without TDS keep the fingerprint they had before Pass 7.
     ...(body.tdsPaise ? { tdsPaise: body.tdsPaise, tdsSection: body.tdsSection ?? null } : {}),
+    // Pass 8, 2.3: likewise requests without a cheque or UTR number.
+    ...(body.instrumentRef ? { instrumentRef: body.instrumentRef } : {}),
   })).digest('hex');
   const row = await readMoneyRequest(tx, bookingId, actor, body.requestId);
   if (row && row.requestFingerprint !== requestFingerprint) {

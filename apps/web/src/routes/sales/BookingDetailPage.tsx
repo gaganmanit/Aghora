@@ -1,4 +1,4 @@
-import { bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, TIER_LABEL, type BookingReceiptKind, type ReceiptTdsSection, RECOVERY } from '@aghora/shared';
+import { bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, TDS_2025_NOTE, TIER_LABEL, type BookingReceiptKind, type ReceiptTdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -52,6 +52,7 @@ import {
 } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { CashBankSelect } from './CashBankSelect';
+import { InstrumentField, instrumentError, instrumentOf } from '../vouchers/fields';
 import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
 import { BookingExtras } from './BookingExtras';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
@@ -261,12 +262,19 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                         <Link to="/vouchers/$id" params={{ id: r.voucherId }} className="text-blue-700 hover:underline">
                           {r.voucherNo ?? 'Draft voucher'}
                         </Link>
-                        {!!r.tdsPaise && <> · TDS {formatINR(r.tdsPaise)} under {r.tdsSection}</>}
+                        {r.instrumentRef && <> · ref. <span className="font-mono">{r.instrumentRef}</span></>}
+                        {!!r.tdsPaise && <> · TDS {formatINR(r.tdsPaise)} under {r.tdsSection} <span title={TDS_2025_NOTE}>(CA to confirm)</span></>}
                       </p>
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="font-semibold text-slate-900 tabular-nums">{formatINR(r.amountPaise)}</span>
                       <StatusBadge status={r.voucherStatus} size="sm" />
+                      {r.voucherStatus === 'posted' && r.kind !== 'advance_adjustment' && (
+                        <Link to="/bookings/$id/receipts/$receiptId/print" params={{ id: b.id, receiptId: r.id }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                          <Printer className="size-4" aria-hidden="true" />
+                          Receipt
+                        </Link>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -535,17 +543,19 @@ function ReceiptDialog({ b, writable, onClose, onDone }: { b: BookingDetail; wri
   const [narration, setNarration] = useState('');
   const [tds, setTds] = useState<number | null>(null);
   const [section, setSection] = useState<ReceiptTdsSection | ''>('');
+  const [instrument, setInstrument] = useState('');
   const [tried, setTried] = useState(false);
   const flow = useBookingMoneyRequest(b, 'receipt', writable, onDone);
   const tdsProblem = !tds ? null : !(tds > 0) ? 'Enter the TDS amount' : amount && tds >= amount ? ERROR_MESSAGES.TDS_TOO_HIGH : !section ? 'Choose the section' : null;
-  const ok = !!account && !!amount && amount > 0 && !!date && !tdsProblem;
+  const instrumentProblem = instrumentError(instrument);
+  const ok = !!account && !!amount && amount > 0 && !!date && !tdsProblem && !instrumentProblem;
   return (
     <Dialog title="Record money received" description={`From ${b.client.name} for ${b.bookingNo}. Attach the bank slip or cheque on the voucher before it is submitted.`} size="md" onClose={onClose}
       footer={<>
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
         <BookingMoneyCheck flow={flow} />
         {!flow.privateDraft && !flow.found && !flow.blocked && (!flow.key || flow.absent || flow.saving) && <Button icon={IndianRupee} loading={flow.saving} disabled={!flow.canSend || !flow.original && !ok} onClick={() => {
-          setTried(true); if (flow.original || ok) flow.submit({ kind, date, cashBankAccountId: account, amountPaise: amount!, narration: narration.trim() || null, ...(tds && section ? { tdsPaise: tds, tdsSection: section } : {}) });
+          setTried(true); if (flow.original || ok) flow.submit({ kind, date, cashBankAccountId: account, amountPaise: amount!, narration: narration.trim() || null, ...(tds && section ? { tdsPaise: tds, tdsSection: section } : {}), ...(instrumentOf(instrument) ? { instrumentRef: instrumentOf(instrument) } : {}) });
         }}>{flow.key && (!flow.saving || flow.retrying) ? 'Retry receipt request' : 'Create receipt'}</Button>}
       </>}>
       <div className="space-y-4">
@@ -557,12 +567,13 @@ function ReceiptDialog({ b, writable, onClose, onDone }: { b: BookingDetail; wri
             <Field label="Amount" error={tried && !(amount && amount > 0) ? 'Enter the amount' : undefined}><MoneyInput aria-label="Amount" value={amount} onChange={setAmount} invalid={tried && !(amount && amount > 0)} /></Field>
             <Field label="Date"><Input type="date" value={date} max={todayIst()} onChange={e => setDate(e.target.value)} /></Field>
             <Field label="Into" className="sm:col-span-2" error={tried && !account ? 'Choose the cash or bank account' : undefined}><CashBankSelect value={account} onChange={setAccount} invalid={tried && !account} /></Field>
-            <Field label="Narration (optional)" className="sm:col-span-2"><Input value={narration} maxLength={300} placeholder="e.g. NEFT UTR 1234 from HDFC" onChange={e => setNarration(e.target.value)} /></Field>
+            <InstrumentField value={instrument} onChange={e => setInstrument(e.target.value)} error={instrumentProblem ?? undefined} />
+            <Field label="Narration (optional)"><Input value={narration} maxLength={300} placeholder="e.g. NEFT from HDFC" onChange={e => setNarration(e.target.value)} /></Field>
             <Field label="TDS deducted by the client" hint="Optional. Enter it when the bank got less because the client deducted TDS." error={tds ? tdsProblem ?? undefined : undefined}>
               <MoneyInput aria-label="TDS deducted by the client" value={tds} onChange={setTds} invalid={!!tds && !!tdsProblem} />
             </Field>
             {!!tds && (
-              <Field label="TDS section">
+              <Field label="TDS section" hint={TDS_2025_NOTE}>
                 <Select aria-label="TDS section" value={section} onChange={e => setSection(e.target.value as ReceiptTdsSection | '')}>
                   <option value="">Choose…</option>
                   <option value="194-IA">194-IA · buying property</option>

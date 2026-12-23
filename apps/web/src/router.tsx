@@ -108,6 +108,7 @@ import { UnitsPage } from './routes/sales/UnitsPage';
 import { WoVariationPage } from './routes/contracts/WoVariation';
 import { ProgressUpdatePage } from './routes/site/ProgressUpdatePage';
 import { PartyStatementPage } from './routes/reports/PartyStatementPage';
+import { ReceiptPrintPage } from './routes/sales/ReceiptPrintPage';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -747,6 +748,17 @@ const partyStatementRoute = createRoute({
   },
 });
 
+// Pass 8, Group 2: the client's receipt (2.3) and statement (2.4) from a booking.
+const receiptPrintRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/bookings/$id/receipts/$receiptId/print',
+  beforeLoad: guardSection('/bookings'),
+  component: function ReceiptPrintRoute() {
+    const { id, receiptId } = receiptPrintRoute.useParams();
+    return <ReceiptPrintPage key={receiptId} bookingId={id} receiptId={receiptId} />;
+  },
+});
+
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
 
@@ -841,6 +853,7 @@ const routeTree = rootRoute.addChildren([
     woVariationRoute,
     progressUpdateRoute,
     partyStatementRoute,
+    receiptPrintRoute,
     notFoundRoute,
   ]),
 ]);

@@ -18,6 +18,7 @@ import {
   demandCreateSchema,
   ERROR_MESSAGES,
   normalizeMilestone,
+  rupeesInWords,
   can,
   formatINR,
   fyOf,
@@ -256,7 +257,7 @@ export async function getBooking(db: DbOrTx, id: string) {
     .where(eq(bookingStages.bookingId, id))
     .orderBy(asc(bookingStages.lineNo));
   const receipts = await db
-    .select({ id: bookingReceipts.id, kind: bookingReceipts.kind, amountPaise: bookingReceipts.amountPaise, tdsPaise: bookingReceipts.tdsPaise, tdsSection: bookingReceipts.tdsSection, voucherId: vouchers.id, voucherNo: vouchers.docNo, voucherStatus: vouchers.status, voucherType: vouchers.type, date: vouchers.date, narration: vouchers.narration, createdAt: bookingReceipts.createdAt })
+    .select({ id: bookingReceipts.id, kind: bookingReceipts.kind, amountPaise: bookingReceipts.amountPaise, tdsPaise: bookingReceipts.tdsPaise, tdsSection: bookingReceipts.tdsSection, instrumentRef: vouchers.instrumentRef, voucherId: vouchers.id, voucherNo: vouchers.docNo, voucherStatus: vouchers.status, voucherType: vouchers.type, date: vouchers.date, narration: vouchers.narration, createdAt: bookingReceipts.createdAt })
     .from(bookingReceipts)
     .innerJoin(vouchers, eq(vouchers.id, bookingReceipts.voucherId))
     .where(eq(bookingReceipts.bookingId, id))
@@ -320,6 +321,48 @@ export async function getBooking(db: DbOrTx, id: string) {
 export type BookingDetail = Awaited<ReturnType<typeof getBooking>>;
 
 /**
+ * Pass 8, 2.3: a posted receipt as the client's receipt prints it: the RV number, the amount in
+ * figures and words, the cheque or UTR number, cash or bank, the TDS the client deducted, and the
+ * stage it was received against (the latest stage demanded by the receipt date, when the client's
+ * earlier money on this booking has not covered every demand; null otherwise). A receipt whose
+ * voucher is not posted is never printed (RECEIPT_NOT_POSTED); an advance adjustment is no receipt.
+ */
+export async function clientReceipt(db: DbOrTx, bookingId: string, receiptId: string) {
+  const [r] = await db
+    .select({ kind: bookingReceipts.kind, amountPaise: bookingReceipts.amountPaise, tdsPaise: bookingReceipts.tdsPaise, tdsSection: bookingReceipts.tdsSection, createdAt: bookingReceipts.createdAt, voucherId: vouchers.id, rvNo: vouchers.docNo, status: vouchers.status, date: vouchers.date, instrumentRef: vouchers.instrumentRef })
+    .from(bookingReceipts)
+    .innerJoin(vouchers, eq(vouchers.id, bookingReceipts.voucherId))
+    .where(and(eq(bookingReceipts.id, receiptId), eq(bookingReceipts.bookingId, bookingId)));
+  if (!r || r.kind === 'advance_adjustment') throw notFound('Receipt');
+  if (r.status !== 'posted') throw new DomainError('RECEIPT_NOT_POSTED', 409, ERROR_MESSAGES.RECEIPT_NOT_POSTED);
+  const b = await getBooking(db, bookingId);
+  // The cash or bank line is the voucher's debit that is not TDS: a ledger under 1120 is a bank.
+  const [into] = await db.execute<{ parent: string | null }>(sql`
+    select p.system_key as parent from voucher_lines l join accounts a on a.id = l.account_id left join accounts p on p.id = a.parent_id
+    where l.voucher_id = ${r.voucherId} and a.is_cash_bank and l.debit_paise > 0 limit 1`).then((x) => x.rows);
+  const paidBefore = b.receipts
+    .filter((x) => x.voucherStatus === 'posted' && (x.kind === 'payment' || x.kind === 'advance_adjustment') && (x.date < r.date || (x.date === r.date && x.createdAt < r.createdAt)))
+    .reduce((s, x) => s + x.amountPaise, 0);
+  const demanded = b.stages.filter((s) => s.invoiceStatus === 'posted' && s.invoiceDate && s.invoiceDate <= r.date).sort((x, y) => x.invoiceDate!.localeCompare(y.invoiceDate!) || x.lineNo - y.lineNo);
+  const demandedPaise = demanded.reduce((s, x) => s + (x.invoiceTotalPaise ?? 0), 0);
+  return {
+    rvNo: r.rvNo!,
+    date: r.date,
+    client: { name: b.client.name, address: b.client.address, phone: b.client.phone },
+    bookingNo: b.bookingNo,
+    projectName: b.project.name,
+    unitOrSite: b.unit ? `Unit ${b.unit.unitNo}` : b.project.siteAddress,
+    amountPaise: r.amountPaise,
+    amountInWords: rupeesInWords(r.amountPaise),
+    instrumentRef: r.instrumentRef,
+    cashOrBank: into?.parent === '1120' ? ('bank' as const) : ('cash' as const),
+    tdsPaise: r.tdsPaise,
+    tdsSection: r.tdsSection,
+    stageName: r.kind === 'payment' && paidBefore < demandedPaise ? demanded.at(-1)!.name : null,
+  };
+}
+
+/**
  * Who may execute the agreement of a booking at its value (the step that fixes the contract
  * and makes the partner's commission eligible): an owner or manager (bookings.approve,
  * AGREEMENT_NEEDS_APPROVER otherwise). A turnkey contract at a value other than the accepted
@@ -376,6 +419,10 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/bookings', { preHandler: readers }, async (req) => listBookings(app.db, listQuery.parse(req.query)));
   app.get('/api/bookings/:id', { preHandler: readers }, async (req) => getBooking(app.db, idParams.parse(req.params).id));
+  app.get('/api/bookings/:id/receipts/:receiptId', { preHandler: readers }, async (req) => {
+    const { id, receiptId } = z.object({ id: z.string().uuid(), receiptId: z.string().uuid() }).parse(req.params);
+    return clientReceipt(app.db, id, receiptId);
+  });
 
   /** Pre-book a unit: token / EOI, unit held until `holdUntil` (default: setting `sales.hold_days`). */
   app.post('/api/bookings', { preHandler: writers }, async (req, reply) => {
@@ -591,6 +638,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         {
           type: 'receipt',
           date: body.date,
+          instrumentRef: body.instrumentRef ?? null,
           narration: body.narration ?? `${body.kind === 'token' ? 'Token / booking amount' : 'Stage payment'} from ${client!.name} for ${b.bookingNo}`,
           projectId: b.projectId,
           lines: [
