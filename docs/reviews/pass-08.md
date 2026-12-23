@@ -2,7 +2,7 @@
 
 Pass 8 started from `release-1` at 2f93430, which is Pass 7 and live on erp.urjaai.in at migration 0057. The [research](../research/erp-crm/pass-08.md) went through all 13 modules looking for flows that stop halfway: a bill that cannot be paid from its own page, a client extra with no demand, cash at site that no one can see. The [implementation checklist](../superpowers/plans/2026-12-23-pass-08.md) turned each one into a test-first item for four groups, which ran one after another. An [independent review](../../.superpowers/review-pass-08.md) found 0 Critical, 4 Important and 14 Minor findings. All 4 Important findings are fixed. Of the Minor ones, 12 are fixed in full and 2 in part: the rest of those 2 waits for the owner or the CA.
 
-The work is on branch `pass-08`: 47 commits from eadda00 to 658ca0f, then 21 commits from 66feb0b to b794d7d for the review fixes, the browser specs and the pre-check, plus this document. Each fix started from a reproduction and a test that failed on the old code. Nothing has been deployed: Pass 7 (2f93430) is still live. Migrations 0058 to 0076 (0062 is not used) all run on the next deploy. Run the [pre-check](#before-deploying-run-the-pre-check) first.
+The work is on branch `pass-08`: 47 commits from eadda00 to 658ca0f, then 21 commits from 66feb0b to b794d7d for the review fixes, the browser specs and the pre-check, plus this document (ba79a05). Four more commits, f63eb0e to d2bbe96, fix the [re-review](#re-review)'s N-1 to N-3 and add its escalation counts to the pre-check. Each fix started from a reproduction and a test that failed on the old code. Nothing has been deployed: Pass 7 (2f93430) is still live. Migrations 0058 to 0076 (0062 is not used) all run on the next deploy. Run the [pre-check](#before-deploying-run-the-pre-check) first.
 
 ## Research
 
@@ -92,6 +92,33 @@ The [independent review](../../.superpowers/review-pass-08.md) covered 2f93430..
 
 **Found by the new browser checks:** an owner who turned "Send new versions to the site" on and then added the revised drawing was blocked with "Document changes need review". The switch's own save had moved the document's revision. The version form now moves on with the user's own switch when it replaced exactly the revision the form had. Anyone else's change still asks for review (292ad94, with a failing test first in `SiteVersions.test.tsx`).
 
+## Re-review
+
+A [scoped re-review](../../.superpowers/review-pass-08.md#re-review-of-fixes-658ca0fba79a05) of 658ca0f..ba79a05 closed all four Important findings and every Minor one fixed above. It upgraded a real 0057 database built from the 2f93430 tree, ran the pre-check before and after, and re-ran every migration. It found no Critical or Important issues and three new Minor ones, N-1 to N-3. All three are fixed. Each fix started from the reviewer's scenario as a failing test.
+
+| Finding | Fix | Commit |
+| --- | --- | --- |
+| N-1 Two journals assigning the same unassigned site cash, approved at the same moment, both posted | The posting engine takes a transaction-scoped advisory lock before it reads the unassigned 1160 amount, only when an entry has an untagged 1160 credit. The second approval waits for the first to commit, then reads what is left and is refused with "assign more than is unassigned". `site/siteCashSites.test.ts`: two ₹7,000 moves from ₹7,000 unassigned, and one is refused. | f63eb0e |
+| N-2 The send-to-site switch could take in a colleague's change made between its save and the re-read | The switch passes on the revision its own save made. The version form moves on only when the re-read document is at that revision. Otherwise "Document changes need review" stays. `documents/SiteVersions.test.tsx` covers the colleague's change. | 16e749b |
+| N-3 The partners' year-end journal could be moved to 1 April or given a project | The M-5 guard also requires the journal's date to be the year's 31 March and the header project to be empty, at submit and at approval. | 5ca96e6 |
+
+The pre-check also has a new section 12, for deploy note 4 below (d2bbe96).
+
+### Deploy notes from the re-review
+
+1. **Run the pre-check first** ([below](#before-deploying-run-the-pre-check)). If 1c shows rows, the accountant fixes or sends back those vouchers. If 2 shows `need_supplier_note`, tell the accountant. Keep 1a and 1b for the owner.
+2. **Assign site cash right after the deploy.** On live, top-ups were made with contras that name no site, and spends with payment vouchers that name the project. So right after the deploy, each site's "Cash at site" is likely to be negative. It stays negative until the accountant splits the unassigned amount (pre-check 1a) across the sites from Site cash → "Assign it to a site". The journal it opens puts the whole amount on one site, so the accountant changes the amount and makes one journal for each site, using 1b for the figures. Do this before supervisors are pointed at the screen.
+3. **Assignment journals can be approved in any order.** The re-review asked for them to be approved one at a time because of N-1. With N-1 fixed, two approved at the same moment queue, and the second is refused if it would assign more than is left. That rule no longer applies.
+4. **Compliance start month.** Migration 0074 sets it to the month the migration runs, in IST. That is December 2026 if the deploy is this month. November's returns (GSTR-3B due 20 December) are then not tracked. If the owner wants them, set Settings → GST and TDS → "Track return due dates from (month)" to 2026-11 after the deploy. If the deploy slips into January, December's returns are not tracked unless the owner sets the month.
+5. **Escalation counts before the first run.** Migrations 0061 and 0070 add active rules, and each ticket is dated from the document, so old items open tickets that are already old and can go straight to the owner. Pre-check section 12 counts them:
+   - 12a, `itc_180_days`: posted bills with input credit over 150 days old with an amount still to pay. It also shows how many open a ticket on the first run (165 days and older), reach the owner on it, and are past day 180.
+   - 12b, `stage_late`: pending stages of open, issued work orders past their due date.
+   - 12c, `indent_not_ordered`: approved indents with a line not fully ordered by the day before it is needed.
+
+   If the counts are large, raise those rules' level hours or pause them on the Escalations screen for the first day. The other new sources (land payments due, cube tests and return due dates) are not counted; return due dates start from the compliance start month. Run on the re-review's upgraded database `p8rr_live` (0076), section 12 found 0, 0 and 0, with exit 0.
+6. **Migrations** 0058 to 0076 run in one transaction, with the API stopped and the usual backup.
+7. **Still outstanding:** a person walking the supervisor flows on a real phone.
+
 ## Screenshots
 
 All screenshots are of fictional data in the running app, at 1440 px (desktop) and 390 px (phone).
@@ -163,6 +190,19 @@ If 1a shows an unassigned balance, tell the owner. After the deploy, the account
 ## Verification
 
 All runs were local, on throwaway databases with fictional records.
+
+**After the re-review fixes,** at d2bbe96 plus this document:
+
+- `pnpm typecheck`: 3 successful. `pnpm build`: 2 successful.
+- `pnpm -r test` with `TEST_DATABASE_URL=…/test_p8n`:
+  - shared: "Test Files 26 passed (26) / Tests 408 passed (408)"
+  - web: "Test Files 141 passed (141) / Tests 1371 passed (1371)"
+  - API: "Test Files 211 passed (211) / Tests 1821 passed (1821)"
+  - 3,600 tests in all: 1 new web test (N-2) and 4 new API tests (N-1, N-3 and the two pre-check tests).
+- `e2e/pass-08.spec.ts` in Chromium, one worker, `--trace off`, against a production build (`vite preview` on 5860) and the built API on 3860 with a fresh database: **5 of 5 passed** in 14.8 s.
+- The pre-check on `p8rr_live`, the re-review's upgraded database at 0076: exit 0, ending in `ROLLBACK`. Section 12 read 0, 0 and 0 there; `db/precheckEscalations.test.ts` checks it on data that has candidates.
+
+**Before the re-review,** at b794d7d:
 
 - `pnpm typecheck`: 3 successful. `pnpm build`: 2 successful. Both ran in full at b794d7d, after the last code change.
 - `pnpm -r test` with `TEST_DATABASE_URL=…/test_p8fix`:
