@@ -287,6 +287,7 @@ const docColumns = {
 
 registerDocType<WorkflowDoc>(DOC_TYPE, {
   table: salesInvoices,
+  postsToLedger: true,
 
   async load(db, id) {
     const [row] = await db.select(docColumns).from(salesInvoices).where(eq(salesInvoices.id, id));

@@ -276,6 +276,7 @@ const docColumns = {
 
 registerDocType<InspectionDoc>(DOC_TYPE, {
   table: qaInspections as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(qaInspections).where(eq(qaInspections.id, id));
     return r ? { ...r, journalEntryId: null } : null;

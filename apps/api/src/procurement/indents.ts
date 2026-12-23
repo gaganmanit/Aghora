@@ -212,6 +212,7 @@ const docColumns = {
 
 registerDocType<IndentDoc>(DOC_TYPE, {
   table: indents as never,
+  postsToLedger: false,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(indents).where(eq(indents.id, id));

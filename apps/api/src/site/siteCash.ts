@@ -220,6 +220,7 @@ const narrationSql = sql<string>`case when "site_cash_entries"."kind" = 'spend'
 
 registerDocType<SiteCashDoc>(DOC_TYPE, {
   table: siteCashEntries as never,
+  postsToLedger: true,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(siteCashEntries).where(eq(siteCashEntries.id, id));

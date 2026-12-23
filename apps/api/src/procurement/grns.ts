@@ -449,6 +449,7 @@ const docColumns = { id: grns.id, status: grns.status, date: grns.grnDate, proje
 
 registerDocType<GrnDoc>(DOC_TYPE, {
   table: grns as never,
+  postsToLedger: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(grns).where(eq(grns.id, id));
     return r ?? null;

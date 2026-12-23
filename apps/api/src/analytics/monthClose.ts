@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { can, COMPLIANCE_KIND_LABEL, dueDates, fyOf, monthSchema, RETENTION_PAYABLE_ACCOUNT, TDS_SECTION_393_NOTE, type ComplianceKind, type DocStatus, type DocType } from '@aghora/shared';
+import { can, COMPLIANCE_KIND_LABEL, DOC_TYPES, dueDates, fyOf, monthSchema, RETENTION_PAYABLE_ACCOUNT, TDS_SECTION_393_NOTE, type ComplianceKind, type DocStatus, type DocType } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { untaggedRetention } from '../accounting/retention.js';
 import { getDocType, isRegisteredDocType, mayRead, todayIst } from '../approvals/workflow.js';
@@ -26,19 +26,29 @@ import { plusDays } from './outstanding.js';
  * stays the only way to lock; with open documents in the month only the owner may lock.
  */
 
-/** Document types whose approval posts to the ledger: a draft of one dated in a locked month can no longer post. */
-export const POSTING_DOC_TYPES: readonly DocType[] = ['voucher', 'purchase_bill', 'sales_invoice', 'wage_sheet', 'grn', 'ra_bill', 'debit_note', 'wastage', 'stock_audit', 'asset_writeoff', 'site_cash'];
+/**
+ * Document types whose approval posts to the ledger: a draft of one dated in a locked month can no
+ * longer post. Review I-3: read from the registry (each type says whether it posts), so a new
+ * posting type is counted without anyone adding it here.
+ */
+export function postingDocTypes(): DocType[] {
+  return DOC_TYPES.filter((t) => isRegisteredDocType(t) && getDocType(t).postsToLedger);
+}
 const OPEN: DocStatus[] = ['draft', 'submitted', 'verified'];
-const DOC_PATH: Partial<Record<DocType, string>> = {
+/** Where each posting document opens; `monthLockCoverage.test.ts` fails if a posting type has none. */
+export const POSTING_DOC_PATHS: Partial<Record<DocType, string>> = {
   voucher: '/vouchers/',
   purchase_bill: '/bills/',
   sales_invoice: '/invoices/',
   wage_sheet: '/labour/wage-sheets/',
   grn: '/deliveries/',
   ra_bill: '/ra-bills/',
+  debit_note: '/debit-notes/',
   wastage: '/stock-control/wastage/',
   stock_audit: '/stock-control/audits/',
+  stock_transfer: '/stock-control/transfers/',
   asset_writeoff: '/assets/write-offs/',
+  site_cash: '/site-cash/',
 };
 
 export interface OpenDocument {
@@ -55,13 +65,12 @@ export interface OpenDocument {
 /** Draft, submitted and verified posting documents dated from `from` to `to`, oldest first; with `user`, only those they may read. */
 export async function openDocuments(db: DbOrTx, from: string, to: string, user?: AuthUser): Promise<OpenDocument[]> {
   const out: OpenDocument[] = [];
-  for (const docType of POSTING_DOC_TYPES) {
-    if (!isRegisteredDocType(docType)) continue;
+  for (const docType of postingDocTypes()) {
     const def = getDocType(docType);
     for (const d of await def.listByStatus(db, OPEN)) {
       if (d.date < from || d.date > to) continue;
       if (user && !mayRead(def, user, d)) continue;
-      out.push({ docType, label: docLabel(docType), id: d.id, date: d.date, status: d.status, amountPaise: d.amountPaise, narration: d.narration, link: DOC_PATH[docType] ? `${DOC_PATH[docType]}${d.id}` : '/approvals' });
+      out.push({ docType, label: docLabel(docType), id: d.id, date: d.date, status: d.status, amountPaise: d.amountPaise, narration: d.narration, link: POSTING_DOC_PATHS[docType] ? `${POSTING_DOC_PATHS[docType]}${d.id}` : '/approvals' });
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label));

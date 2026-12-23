@@ -366,6 +366,7 @@ const approvalDocColumns = {
 
 registerDocType<ApprovalDoc>(DOC_TYPE, {
   table: jvApprovals as never,
+  postsToLedger: false,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(approvalDocColumns).from(jvApprovals).innerJoin(jvAgreements, eq(jvAgreements.id, jvApprovals.agreementId)).where(eq(jvApprovals.id, id));

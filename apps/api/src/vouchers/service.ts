@@ -329,6 +329,7 @@ const ATTACHMENT_TYPES: readonly VoucherType[] = ['payment', 'receipt'];
 
 registerDocType<VoucherDoc>(DOC_TYPE, {
   table: vouchers,
+  postsToLedger: true,
   versioned: true,
 
   async load(db, id) {

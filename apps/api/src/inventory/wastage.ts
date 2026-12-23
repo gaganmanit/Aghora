@@ -199,6 +199,7 @@ const docColumns = {
 
 registerDocType<WastageDoc>(DOC_TYPE, {
   table: wastageLogs as never,
+  postsToLedger: true,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(wastageLogs).where(eq(wastageLogs.id, id));

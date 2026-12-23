@@ -157,6 +157,7 @@ type DayDoc = WorkflowDoc;
  */
 registerDocType<DayDoc>('attendance_day', {
   table: attendanceDays as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select().from(attendanceDays).where(eq(attendanceDays.id, id));
     return r ? { id: r.id, status: dayOpen(r.date) ? 'draft' : 'posted', date: r.date, projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null } : null;

@@ -265,6 +265,7 @@ const docColumns = {
 
 registerDocType<AuditDoc>(DOC_TYPE, {
   table: stockAudits as never,
+  postsToLedger: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(stockAudits).where(eq(stockAudits.id, id));
     return r ?? null;

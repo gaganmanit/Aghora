@@ -75,6 +75,12 @@ export interface DocSummary {
 export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
   table: WorkflowTable;
   /**
+   * Whether the document posts a journal entry (on approval, or a GRN on submit). Review I-3: the
+   * month lock counts every open document of a type that posts, read from here, so each new type
+   * must say. `analytics/monthLockCoverage.test.ts` checks it against what `post` does.
+   */
+  postsToLedger: boolean;
+  /**
    * Documents whose screens send their saved version (updatedAt) back: every workflow step
    * moves it forward with the shared nextRevision, so an older screen is refused.
    */

@@ -216,6 +216,7 @@ const docColumns = {
 
 registerDocType<TransferDoc>(DOC_TYPE, {
   table: stockTransfers as never,
+  postsToLedger: true,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(stockTransfers).where(eq(stockTransfers.id, id));

@@ -591,6 +591,7 @@ const docColumns = {
 
 registerDocType<BillDoc>(DOC_TYPE, {
   table: purchaseBills,
+  postsToLedger: true,
 
   async load(db, id) {
     const [row] = await db.select(docColumns).from(purchaseBills).where(eq(purchaseBills.id, id));

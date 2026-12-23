@@ -449,6 +449,7 @@ async function loadDoc(db: DbOrTx, id: string, lock: boolean): Promise<QuoteDoc 
 
 registerDocType<QuoteDoc>(DOC_TYPE, {
   table: quotations as never,
+  postsToLedger: false,
   load: (db, id) => loadDoc(db, id, false),
   loadForUpdate: (tx, id) => loadDoc(tx, id, true),
   /** The saved pricing basis must still match before this draft enters approval. */

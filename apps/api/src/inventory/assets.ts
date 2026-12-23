@@ -571,6 +571,7 @@ async function checkWriteoff(tx: Tx, input: { assetId: string; qty: number; cont
 
 registerDocType<WriteoffDoc>('asset_writeoff', {
   table: assetWriteoffs as never,
+  postsToLedger: true,
   async load(db, id) {
     const [r] = await db.select(writeoffDocColumns).from(assetWriteoffs).where(eq(assetWriteoffs.id, id));
     return r ?? null;
@@ -674,6 +675,7 @@ registerDocType<WriteoffDoc>('asset_writeoff', {
 /** Check-ins are drafts while their photo uploads, then recorded; the workflow only discards drafts. */
 registerDocType('asset_verification', {
   table: assetVerifications as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select().from(assetVerifications).where(eq(assetVerifications.id, id));
     return r ? { id: r.id, status: r.status, date: r.createdAt.toISOString().slice(0, 10), projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null } : null;

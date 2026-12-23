@@ -229,6 +229,7 @@ const docColumns = {
 
 registerDocType<VariationDoc>(DOC_TYPE, {
   table: workOrderVariations,
+  postsToLedger: false,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(workOrderVariations).innerJoin(workOrders, eq(workOrders.id, workOrderVariations.workOrderId)).where(eq(workOrderVariations.id, id));

@@ -200,6 +200,7 @@ const docColumns = { id: handovers.id, status: handovers.status, date: handovers
 
 registerDocType<HandoverDoc>(DOC_TYPE, {
   table: handovers as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(handovers).where(eq(handovers.id, id));
     return r ? { ...r, journalEntryId: null } : null;

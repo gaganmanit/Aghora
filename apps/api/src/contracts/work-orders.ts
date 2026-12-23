@@ -546,6 +546,7 @@ const docColumns = {
 
 registerDocType<WoDoc>(DOC_TYPE, {
   table: workOrders as never,
+  postsToLedger: false,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(workOrders).where(eq(workOrders.id, id));

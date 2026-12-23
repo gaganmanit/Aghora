@@ -364,6 +364,7 @@ const docColumns = {
 
 registerDocType<NoteDoc>(DOC_TYPE, {
   table: debitNotes,
+  postsToLedger: true,
   async load(db, id) {
     const [row] = await db.select(docColumns).from(debitNotes).where(eq(debitNotes.id, id));
     return row ?? null;

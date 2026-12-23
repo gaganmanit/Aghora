@@ -127,6 +127,7 @@ export async function createWarranty(tx: Tx, input: WarrantyCreate, user: AuthUs
  */
 registerDocType('warranty', {
   table: warranties as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select().from(warranties).where(eq(warranties.id, id));
     return r ? { id: r.id, status: r.active ? 'draft' : 'posted', date: r.startDate, projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null } : null;

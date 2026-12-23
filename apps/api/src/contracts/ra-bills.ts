@@ -529,6 +529,7 @@ const docColumns = {
 
 registerDocType<RaDoc>(DOC_TYPE, {
   table: raBills,
+  postsToLedger: true,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(raBills).where(eq(raBills.id, id));

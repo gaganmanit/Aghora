@@ -722,6 +722,7 @@ const docColumns = {
 
 registerDocType<PoDoc>(DOC_TYPE, {
   table: purchaseOrders as never,
+  postsToLedger: false,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(purchaseOrders).where(eq(purchaseOrders.id, id));

@@ -232,6 +232,7 @@ export async function getSnag(db: DbOrTx, id: string) {
 /** Snags (and DLP tickets) take photos while open; the register keeps its own statuses, so it has no workflow steps. */
 registerDocType('snag', {
   table: snags as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select().from(snags).where(eq(snags.id, id));
     return r ? { id: r.id, status: r.status === 'closed' ? 'posted' : 'draft', date: r.createdAt.toISOString().slice(0, 10), projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null } : null;
@@ -251,6 +252,7 @@ registerDocType('snag', {
 
 registerDocType('dlp_ticket', {
   table: dlpTickets as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select().from(dlpTickets).where(eq(dlpTickets.id, id));
     return r ? { id: r.id, status: r.status === 'closed' ? 'posted' : 'draft', date: r.reportedOn, projectId: r.projectId, createdBy: r.createdBy, journalEntryId: null } : null;
@@ -278,6 +280,7 @@ function fixDoc(r: typeof rectifications.$inferSelect | undefined): FixDoc | nul
 
 registerDocType<FixDoc>('rectification', {
   table: rectifications as never,
+  postsToLedger: false,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select().from(rectifications).where(eq(rectifications.id, id));

@@ -161,6 +161,7 @@ type VerificationDoc = WorkflowDoc;
 
 registerDocType<VerificationDoc>(DOC_TYPE, {
   table: vendorVerifications as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select().from(vendorVerifications).where(eq(vendorVerifications.id, id));
     return r ? { id: r.id, status: r.status, date: r.createdAt.toISOString().slice(0, 10), projectId: null, createdBy: r.createdBy, journalEntryId: null } : null;

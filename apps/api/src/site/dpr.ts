@@ -620,6 +620,7 @@ const docColumns = {
 
 registerDocType<DprDoc>(DOC_TYPE, {
   table: dailyReports as never,
+  postsToLedger: false,
   versioned: true,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(dailyReports).where(eq(dailyReports.id, id));

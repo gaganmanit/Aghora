@@ -124,6 +124,7 @@ const docColumns = { id: channelPartners.id, status: channelPartners.status, dat
 
 registerDocType<PartnerDoc>(DOC_TYPE, {
   table: channelPartners as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(channelPartners).where(eq(channelPartners.id, id));
     return r ? { ...r, projectId: null, journalEntryId: null } : null;

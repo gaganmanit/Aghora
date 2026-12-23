@@ -338,6 +338,7 @@ const docColumns = {
 
 registerDocType<WageSheetDoc>(DOC_TYPE, {
   table: wageSheets,
+  postsToLedger: true,
 
   async load(db, id) {
     const [row] = await db.select(docColumns).from(wageSheets).where(eq(wageSheets.id, id));

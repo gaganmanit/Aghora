@@ -337,6 +337,7 @@ const docColumns = {
 
 registerDocType<MbDoc>(DOC_TYPE, {
   table: measurementBooks as never,
+  postsToLedger: false,
   async load(db, id) {
     const [r] = await db.select(docColumns).from(measurementBooks).where(eq(measurementBooks.id, id));
     return r ? { ...r, journalEntryId: null } : null;
