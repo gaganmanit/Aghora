@@ -47,3 +47,13 @@ describe('navigation structure', () => {
     }
   });
 });
+
+describe('phone tabs', () => {
+  // Pass 9, 3.6: the supervisor's fourth tab is Site cash; Deliveries moves under More.
+  it('supervisor tabs', () => expect(mobileNav('supervisor').tabs.map((i) => i.path)).toEqual(['/', '/labour', '/dpr', '/site-cash']));
+  it('other roles unchanged', () => {
+    expect(mobileNav('owner').tabs.map((i) => i.path)).toEqual(['/', '/approvals', '/vouchers', '/labour']);
+    expect(mobileNav('manager').tabs.map((i) => i.path)).toEqual(['/', '/approvals', '/vouchers', '/labour']);
+    expect(mobileNav('accountant').tabs.map((i) => i.path)).toEqual(['/', '/vouchers', '/bills', '/invoices']);
+  });
+});

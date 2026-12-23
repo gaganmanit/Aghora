@@ -132,7 +132,8 @@ const MOBILE_PRIORITY: Record<Role, string[]> = {
   owner: ['/', '/approvals', '/vouchers', '/labour'],
   manager: ['/', '/approvals', '/vouchers', '/labour'],
   accountant: ['/', '/vouchers', '/bills', '/invoices'],
-  supervisor: ['/', '/labour', '/dpr', '/deliveries'],
+  // Pass 9, 3.6: Site cash on a tab; Deliveries is under More and New.
+  supervisor: ['/', '/labour', '/dpr', '/site-cash'],
 };
 
 export function mobileNav(role: Role): { tabs: NavItem[]; more: NavItem[] } {

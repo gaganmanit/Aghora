@@ -13,16 +13,19 @@ import {
   FileSignature,
   FileText,
   HardHat,
+  Layers,
   ListChecks,
   LogOut,
   NotebookPen,
   PackageCheck,
+  PackagePlus,
   PackageX,
   Plus,
   ReceiptIndianRupee,
   Ruler,
   ShoppingCart,
   ReceiptText,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -71,6 +74,8 @@ export function createItems(role: Role): MenuItem[] {
   if (can(role, 'indents.create')) purchase.push({ label: 'Indent', description: 'Material needed at site', icon: ClipboardList, to: '/indents/new' });
   if (can(role, 'purchase.manage')) purchase.push({ label: 'Purchase order', description: 'Order from a vendor', icon: ShoppingCart, to: '/purchase-orders/new' });
   if (can(role, 'grn.create')) purchase.push({ label: 'Delivery (GRN)', description: 'Material received at site', icon: PackageCheck, to: '/deliveries/new' });
+  // Pass 9, 3.6: Group 1's delivery that came without a purchase order (1.5).
+  if (can(role, 'grn.create')) purchase.push({ label: 'Delivery without an order', description: 'Material that came with no order', icon: PackagePlus, to: '/deliveries/without-order' });
   if (purchase.length > 0) {
     if (items.length > 0) items.push({ type: 'separator' });
     items.push(...purchase);
@@ -86,6 +91,9 @@ export function createItems(role: Role): MenuItem[] {
   const site: MenuItem[] = [];
   if (can(role, 'attendance.mark')) site.push({ label: 'Mark attendance', description: "Today's labour at site", icon: HardHat, to: '/labour' });
   if (can(role, 'dpr.create')) site.push({ label: 'Daily report', description: "Today's progress at site", icon: NotebookPen, to: '/dpr/new' });
+  // Pass 9, 3.6: the issue slip (3.1) and a site cash spend, from New on the phone.
+  if (can(role, 'stock.issue')) site.push({ label: 'Issue material', description: 'Material given to work, several items on one slip', icon: Layers, to: '/stock/issue' });
+  if (can(role, 'site_cash.record')) site.push({ label: 'Cash spend', description: 'Cash paid at site', icon: Wallet, to: '/site-cash/new' });
   if (can(role, 'wastage.log')) site.push({ label: 'Wastage', description: 'Material lost at site, with a photo', icon: PackageX, to: '/stock-control/wastage/new' });
   if (can(role, 'snags.manage')) site.push({ label: 'Snag', description: 'A defect to fix before handover', icon: ListChecks, to: '/snags/new' });
   if (site.length > 0) {
@@ -279,12 +287,26 @@ function TopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void }) {
 function MobileTopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void }) {
   const crumbs = useCrumbs();
   const title = crumbs[0]?.label ?? 'Aghora Buildcon';
+  const create = createItems(me.role);
   return (
     <div className="flex h-14 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden print:hidden">
       <Link to="/" aria-label="Home">
         <LogoMark />
       </Link>
       <span className="min-w-0 flex-1 truncate text-base font-semibold text-slate-900">{title}</span>
+      {/* Pass 9, 3.6: the New menu on the phone, so a supervisor issues material or records cash in two taps. */}
+      {create.length > 0 && (
+        <DropdownMenu
+          label="Create new"
+          width="w-72"
+          items={create}
+          trigger={(p) => (
+            <button {...p} type="button" aria-label="New record" className="flex size-11 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100">
+              <Plus className="size-5" aria-hidden="true" />
+            </button>
+          )}
+        />
+      )}
       <NotificationBell mobile />
       <DropdownMenu
         label="Account"
