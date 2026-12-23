@@ -403,6 +403,8 @@ export const stockMovements = pgTable(
     contractorId: uuid('contractor_id').references(() => parties.id),
     /** The contractor's work order the material is for (Pass 8, 3.1); the foreign key is in migration 0067. */
     workOrderId: uuid('work_order_id'),
+    /** Pass 9, 3.1: the issue slip the movement was issued on (migration 0085). */
+    slipId: uuid('slip_id'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -418,5 +420,6 @@ export const stockMovements = pgTable(
     uniqueIndex('stock_movements_issue_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     index('stock_movements_project_item_idx').on(t.projectId, t.itemId),
     index('stock_movements_source_idx').on(t.sourceType, t.sourceId),
+    index('stock_movements_slip_idx').on(t.slipId).where(sql`${t.slipId} is not null`),
   ],
 );

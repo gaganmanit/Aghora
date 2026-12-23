@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
@@ -10,8 +10,10 @@ import {
   SITE_STOCK_ACCOUNT,
   STOCK_ENTRY_PREFIX,
   stockIssueSchema,
+  stockIssueSlipSchema,
   trimQty,
   type StockIssue,
+  type StockIssueSlip,
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
@@ -22,9 +24,9 @@ import { workOrders } from '../db/schema/contracts.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
-import { DomainError } from '../errors.js';
+import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from './common.js';
-import { assertStockIssueOperator, findStockIssueRequest, replayStockIssueRequest, stockIssueRequestFields } from './stockIssueRequest.js';
+import { assertStockIssueOperator, findStockIssueRequest, lockStockIssueRequest, replayStockIssueRequest, stockIssueRequestFields } from './stockIssueRequest.js';
 
 const balanceQuery = z.object({ projectId: z.string().uuid().optional() });
 const movementQuery = z.object({ projectId: z.string().uuid().optional(), itemId: z.string().uuid().optional() });
@@ -97,7 +99,7 @@ export async function issueWorkOrderFor(db: DbOrTx, projectId: string, contracto
  * Materials, Cr 1195 Site Stock, both for the project. Issuing more than is on hand is refused
  * (INSUFFICIENT_STOCK).
  */
-export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audit: AuditInfo = {}) {
+export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audit: AuditInfo = {}, slipId: string | null = null) {
   assertStockIssueOperator(user, input.expectedOperatorId);
   assertProjectAccess(user, input.projectId);
   const replay = await replayStockIssueRequest(tx, input, user);
@@ -155,6 +157,7 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
       journalEntryId: entry?.entryId ?? null,
       contractorId: input.contractorId ?? null,
       workOrderId,
+      slipId,
       createdBy: user.id,
       ...stockIssueRequestFields(input, user.id),
     })
@@ -162,6 +165,54 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
   const view = issueView(mv!);
   await writeAudit(tx, { actor, ...audit, action: 'issue', entity: 'stock_movements', entityId: id, after: view });
   return view;
+}
+
+/** A fixed uuid made from `key` (the same key gives the same id). */
+function derivedUuid(key: string): string {
+  const h = createHash('sha256').update(key).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/**
+ * Pass 9, 3.1: an issue slip. Site, date, contractor and work order are given once; each line
+ * is issued as an ordinary issue (one ISSUE movement and one ST entry each) under one slip id,
+ * in one transaction, so a refusal on any line ("Only 12 bag of cement…") saves nothing. Lines
+ * are issued in item id order, so two slips over the same items lock them in the same order.
+ *
+ * With a request id the slip id and each line's request id are made from it, so a retried slip
+ * returns the movements it made; the same request with other lines is refused
+ * (STOCK_ISSUE_CHANGED). The reply lists the movements in the order of the lines.
+ */
+export async function issueSlip(tx: Tx, input: StockIssueSlip, user: AuthUser, audit: AuditInfo = {}) {
+  assertStockIssueOperator(user, input.expectedOperatorId);
+  assertProjectAccess(user, input.projectId);
+  const slipId = input.requestId ? derivedUuid(`stock-slip:${user.id.toLowerCase()}:${input.requestId}`) : randomUUID();
+  const lines: StockIssue[] = input.lines.map((l) => ({
+    projectId: input.projectId,
+    itemId: l.itemId,
+    date: input.date,
+    qty: l.qty,
+    note: input.note ?? null,
+    contractorId: input.contractorId ?? null,
+    workOrderId: input.workOrderId ?? null,
+    ...(input.requestId ? { requestId: derivedUuid(`stock-slip-line:${slipId}:${l.itemId}`) } : {}),
+    ...(input.expectedOperatorId ? { expectedOperatorId: input.expectedOperatorId } : {}),
+  }));
+  if (input.requestId) {
+    await lockStockIssueRequest(tx, user.id, slipId);
+    const existing = await tx.select().from(stockMovements).where(and(eq(stockMovements.createdBy, user.id), eq(stockMovements.slipId, slipId)));
+    if (existing.length > 0) {
+      const wanted = lines.map((l) => stockIssueRequestFields(l, user.id));
+      const same = existing.length === wanted.length && wanted.every((f) => existing.some((e) => e.requestId === f.requestId && e.requestFingerprint === f.requestFingerprint));
+      if (!same) throw conflict('STOCK_ISSUE_CHANGED');
+      return { slipId, movements: lines.map((l) => issueView(existing.find((e) => e.itemId === l.itemId)!)) };
+    }
+  }
+  const made = new Map<string, ReturnType<typeof issueView>>();
+  for (const line of [...lines].sort((a, b) => a.itemId.localeCompare(b.itemId))) {
+    made.set(line.itemId, await issueStock(tx, line, user, audit, slipId));
+  }
+  return { slipId, movements: lines.map((l) => made.get(l.itemId)!) };
 }
 
 /** On-hand quantity and value per project and item (non-zero rows), with the reorder flag. */
@@ -354,6 +405,15 @@ export async function stockRoutes(app: FastifyInstance): Promise<void> {
     const sup = req.user.role === 'supervisor';
     const rows = await stockMovementRows(app.db, { ...q, projectIds: sup ? req.user.projectIds : undefined });
     return sup ? rows.map(noMoney) : rows;
+  });
+
+  /** Pass 9, 3.1: several items on one slip, all or nothing. */
+  app.post('/api/stock/issue-slips', { preHandler: [app.authenticate, requirePermission('stock.issue')] }, async (req, reply) => {
+    const body = stockIssueSlipSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    const slip = await app.db.transaction((tx) => issueSlip(tx, body, req.user, audit));
+    const sup = req.user.role === 'supervisor';
+    return reply.status(201).send({ slipId: slip.slipId, movements: sup ? slip.movements.map(noMoney) : slip.movements });
   });
 
   app.post('/api/stock/issues', { preHandler: [app.authenticate, requirePermission('stock.issue')] }, async (req, reply) => {

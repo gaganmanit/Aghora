@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { dateSchema } from "./accounting";
 import { nonNegativeQtySchema, positiveQtySchema } from "./procurement";
+import { ERROR_MESSAGES } from "../messages";
 
 // --- document series ----------------------------------------------------------------------------
 
@@ -384,3 +385,40 @@ export const hireBillLinkSchema = z
   })
   .strict();
 export type HireBillLink = z.infer<typeof hireBillLinkSchema>;
+
+// --- Pass 9, Group 3: issue slips and returns ---------------------------------------------------
+
+const lowerUuid = uuid.transform((id) => id.toLowerCase());
+
+/**
+ * POST /api/stock/issue-slips (Pass 9, 3.1): several items issued to work on one slip. Site,
+ * date, contractor and work order are chosen once; each line is an item and its quantity, each
+ * item once. All lines are saved or none.
+ */
+export const stockIssueSlipSchema = z
+  .object({
+    projectId: lowerUuid,
+    date: dateSchema,
+    contractorId: lowerUuid.nullish(),
+    workOrderId: lowerUuid.nullish(),
+    note: text(300).nullish(),
+    requestId: lowerUuid.optional(),
+    expectedOperatorId: lowerUuid.optional(),
+    lines: z
+      .array(z.object({ itemId: lowerUuid, qty: positiveQtySchema }).strict())
+      .min(1, "Add at least one item")
+      .max(20, "A slip holds at most 20 items")
+      .refine((ls) => new Set(ls.map((l) => l.itemId)).size === ls.length, ERROR_MESSAGES.SLIP_ITEM_TWICE),
+  })
+  .strict();
+export type StockIssueSlip = z.infer<typeof stockIssueSlipSchema>;
+
+/** POST /api/stock/issues/:movementId/return (Pass 9, 3.2): material given back to the site's stock. */
+export const stockIssueReturnSchema = z
+  .object({
+    qty: positiveQtySchema,
+    reason: z.string().trim().min(3, "Say why it is returned (at least 3 letters)").max(300),
+    date: dateSchema,
+  })
+  .strict();
+export type StockIssueReturn = z.infer<typeof stockIssueReturnSchema>;

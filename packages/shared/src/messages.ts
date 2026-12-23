@@ -311,4 +311,16 @@ export const ERROR_MESSAGES = {
   CHOICE_NOT_CHOSEN: 'Record the client\'s choice first; only a choice over its allowance becomes an extra.',
   CHOICE_EXTRA_LINKED: 'This choice already has an extra. Withdraw that extra first to add another.',
   RERA_FROM_REASON: 'Say why the RERA account date changes, in at least 5 characters.',
+  // Pass 9, Group 3: stock and assets, contracts, site reporting.
+  SLIP_ITEM_TWICE: 'Each item can appear once on a slip.',
+  RETURN_MORE_THAN_ISSUED: (qty: string) => `This is more than was issued and not yet returned. Return ${qty} or less.`,
+  RETURN_NOT_AN_ISSUE: 'Only material issued to work can be returned to stock.',
+  RETURN_BEFORE_ISSUE: 'A return cannot be dated before the issue.',
+  RETURN_SAME_DAY_ONLY: 'A site supervisor can return an issue only on the day it was made. Ask the manager or the owner.',
+  WO_NOT_ISSUED: 'Only an approved (issued) work order can be sent to the contractor.',
+  RA_NOT_POSTED: 'Only an approved RA bill can be sent to the contractor.',
+  ADVANCE_NOT_ISSUED: 'The advance can be paid only on an approved (issued) work order.',
+  ADVANCE_NOTHING_LEFT: 'Nothing is left to pay of the agreed advance. Earlier payments, or a payment voucher still waiting for approval, cover it.',
+  ADVANCE_MORE_THAN_DUE: (amount: string) => `This is more than is left of the agreed advance. Pay ${amount} or less.`,
+  CESS_EXEMPT_REASON: 'Say why the project is exempt from the construction cess.',
 } as const;

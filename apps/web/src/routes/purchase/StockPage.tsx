@@ -1,7 +1,7 @@
 import { can, ERROR_MESSAGES, formatINR, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowDownLeft, ArrowUpRight, Boxes, Hammer, IndianRupee, TriangleAlert, Warehouse } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Boxes, Hammer, IndianRupee, Layers, TriangleAlert, Warehouse } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, fetchMe } from '../../api';
 import { useTabParam } from '../../components/charts';
@@ -11,6 +11,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import {
   Badge,
   Button,
+  buttonClass,
   Callout,
   cn,
   DataTable,
@@ -147,9 +148,16 @@ export function StockPage() {
         description="Accepted deliveries less material issued to work, per site."
         actions={
           canIssue && (
-            <Button icon={Hammer} onClick={() => openIssue('new')} disabled={!!pending || !!recoveryError || !ready || !list.data?.some((b) => Number(b.qty) > 0)}>
-              Issue to work
-            </Button>
+            <>
+              {/* Pass 9, 3.1: several items to one contractor on one slip. */}
+              <Link to="/stock/issue" className={buttonClass({ variant: 'secondary' })}>
+                <Layers className="size-4" aria-hidden="true" />
+                Issue several items
+              </Link>
+              <Button icon={Hammer} onClick={() => openIssue('new')} disabled={!!pending || !!recoveryError || !ready || !list.data?.some((b) => Number(b.qty) > 0)}>
+                Issue to work
+              </Button>
+            </>
           )
         }
       />

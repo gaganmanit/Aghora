@@ -568,6 +568,13 @@
       "when": 1797304000000,
       "tag": "0083_rera_designated_on",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797304100000,
+      "tag": "0085_stock_issue_slip",
+      "breakpoints": true
     }
   ]
 }

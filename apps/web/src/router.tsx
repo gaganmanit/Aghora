@@ -43,6 +43,7 @@ import { PoDetailPage } from './routes/purchase/PoDetailPage';
 import { PoPrintPage } from './routes/purchase/PoPrintPage';
 import { NewPoFromDeliveryPage, NewPoPage, PurchaseOrdersPage } from './routes/purchase/PurchaseOrdersPage';
 import { GrnWithoutOrderPage } from './routes/purchase/GrnWithoutOrderForm';
+import { IssueSlipPage } from './routes/site/IssueSlipForm';
 import { StockPage } from './routes/purchase/StockPage';
 import { VendorDetailPage } from './routes/purchase/VendorDetailPage';
 import { VendorsPage } from './routes/purchase/VendorsPage';
@@ -851,6 +852,9 @@ const poFromDeliveryRoute = createRoute({
   },
 });
 
+// Pass 9, 3.1: several items issued to work on one slip.
+const issueSlipRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock/issue', beforeLoad: guardCreate('/stock', 'stock.issue'), component: IssueSlipPage });
+
 // Pass 9, 2.7: the RERA quarterly list of units booked, to print.
 const reraQuarterPrintRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -966,6 +970,7 @@ const routeTree = rootRoute.addChildren([
     grnWithoutOrderRoute,
     poFromDeliveryRoute,
     reraQuarterPrintRoute,
+    issueSlipRoute,
     notFoundRoute,
   ]),
 ]);
