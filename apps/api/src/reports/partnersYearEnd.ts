@@ -266,13 +266,25 @@ export async function makePartnersJournal(
   return voucher;
 }
 
-/** Review M-5: the year-end journal still has the lines made from its working (narrations aside). */
-async function assertJournalAsMade(tx: Tx, voucherId: string, lines: ReadonlyArray<{ accountId: string; partyId: string | null; projectId: string | null; debitPaise: number; creditPaise: number }>) {
-  const [row] = await tx.select({ computed: partnerYearEnds.computed }).from(partnerYearEnds).where(eq(partnerYearEnds.voucherId, voucherId));
+/**
+ * Review M-5: the year-end journal still has the lines made from its working (narrations aside).
+ * Re-review N-3: and its date (31 March of the year) and no header project, which would move the
+ * entry into the next year or tag every line to a site.
+ */
+async function assertJournalAsMade(
+  tx: Tx,
+  doc: { id: string; date: string; projectId: string | null },
+  lines: ReadonlyArray<{ accountId: string; partyId: string | null; projectId: string | null; debitPaise: number; creditPaise: number }>,
+) {
+  const [row] = await tx.select({ computed: partnerYearEnds.computed }).from(partnerYearEnds).where(eq(partnerYearEnds.voucherId, doc.id));
   if (!row) return false;
+  const computed = row.computed as PartnersYearEnd;
+  if (doc.date !== computed.to || doc.projectId != null) {
+    throw new DomainError('PARTNERS_JOURNAL_CHANGED', 422, ERROR_MESSAGES.PARTNERS_JOURNAL_CHANGED);
+  }
   const key = (l: { accountId: string; partyId?: string | null; projectId?: string | null; debitPaise?: number; creditPaise?: number }) =>
     [l.accountId, l.partyId ?? '', l.projectId ?? '', l.debitPaise ?? 0, l.creditPaise ?? 0].join('|');
-  const made = (await yearEndLines(tx, row.computed as PartnersYearEnd)).map(key).sort();
+  const made = (await yearEndLines(tx, computed)).map(key).sort();
   const now = lines.map(key).sort();
   if (made.length !== now.length || made.some((k, i) => k !== now[i])) throw new DomainError('PARTNERS_JOURNAL_CHANGED', 422, ERROR_MESSAGES.PARTNERS_JOURNAL_CHANGED);
   return true;
@@ -282,11 +294,11 @@ async function assertJournalAsMade(tx: Tx, voucherId: string, lines: ReadonlyArr
 registerVoucherGuard({
   async beforeSubmit(tx, doc, lines) {
     if (doc.type !== 'journal') return;
-    if ((await assertJournalAsMade(tx, doc.id, lines)) && !(await hasAttachment(tx, 'voucher', doc.id))) {
+    if ((await assertJournalAsMade(tx, doc, lines)) && !(await hasAttachment(tx, 'voucher', doc.id))) {
       throw new DomainError('PARTNERS_WORKING_REQUIRED', 422, ERROR_MESSAGES.PARTNERS_WORKING_REQUIRED);
     }
   },
   async beforeApprove(tx, doc, lines) {
-    if (doc.type === 'journal') await assertJournalAsMade(tx, doc.id, lines);
+    if (doc.type === 'journal') await assertJournalAsMade(tx, doc, lines);
   },
 });

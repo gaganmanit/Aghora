@@ -107,6 +107,19 @@ describe('partners year-end', () => {
     expect((await call(w.app, w.owner, 'POST', `/api/vouchers/${v.id}/discard`, {})).statusCode).toBe(200);
   });
 
+  it("a year-end journal moved to another date or given a project is refused too (re-review N-3)", async () => {
+    for (const change of [{ date: '2027-04-01' }, { projectId: w.projectId }]) {
+      const v = (await call(w.app, w.owner, 'POST', '/api/reports/partners-year-end/journal', { fy: '2026-27', remuneration: deed() })).json();
+      await upload(w.app, w.owner, { docType: 'voucher', docId: v.id }, { filename: 'working.pdf', content: SAMPLE.pdf, contentType: 'application/pdf' });
+      const edited = await call(w.app, w.owner, 'PATCH', `/api/vouchers/${v.id}`, change);
+      expect(edited.statusCode, edited.body).toBe(200);
+      const refused = await call(w.app, w.owner, 'POST', `/api/vouchers/${v.id}/submit`, {});
+      expect(refused.statusCode, `${JSON.stringify(change)}: ${refused.body}`).toBe(422);
+      expect(refused.json()).toMatchObject({ code: 'PARTNERS_JOURNAL_CHANGED', message: ERROR_MESSAGES.PARTNERS_JOURNAL_CHANGED });
+      expect((await call(w.app, w.owner, 'POST', `/api/vouchers/${v.id}/discard`, {})).statusCode).toBe(200);
+    }
+  });
+
   it('journal balances and posts once', async () => {
     const res = await call(w.app, w.owner, 'POST', '/api/reports/partners-year-end/journal', { fy: '2026-27', remuneration: deed() });
     expect(res.statusCode, res.body).toBe(201);
