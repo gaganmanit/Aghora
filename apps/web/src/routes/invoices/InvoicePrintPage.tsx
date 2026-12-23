@@ -7,6 +7,7 @@ import { BackLink, Button, Callout, LoadingState, LogoMark } from '../../compone
 import { bpsLabel, byId, docSettings, useParties, useProjects, useSettings } from '../../masterData';
 import { stateLabel } from '../../states';
 import { formatDate } from '../../components/ui';
+import { PayToBlock, type ClientBank } from './DemandShare';
 import { invoiceKey, type InvoiceDetail } from './types';
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
@@ -160,6 +161,7 @@ export function InvoicePrintPage({ id }: { id: string }) {
               <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Amount in words</p>
               <p className="mt-0.5 font-medium">{words}</p>
             </div>
+            <PayToBlock bank={settingsQ.data.get('company.client_bank') as ClientBank | null | undefined} />
             <p>Tax payable on reverse charge: No</p>
             {inv.notes && <p className="whitespace-pre-wrap text-slate-700">{inv.notes}</p>}
           </div>

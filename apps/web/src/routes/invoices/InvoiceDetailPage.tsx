@@ -27,6 +27,7 @@ import { useWorkflowActions } from '../../components/WorkflowActions';
 import { bpsLabel, byId, projectLabel, useParties, useProjects } from '../../masterData';
 import { stateLabel } from '../../states';
 import { QualityGateCallout } from '../quality/MilestoneField';
+import { DemandShareButton } from './DemandShare';
 import { InvoiceForm } from './InvoiceForm';
 import { InvoiceTotals } from './InvoiceTotals';
 import { invoiceKey, type InvoiceDetail, type InvoiceLineRow } from './types';
@@ -111,6 +112,7 @@ function InvoiceView({ inv }: { inv: InvoiceDetail }) {
                   <ButtonContent icon={Printer}>{inv.status === 'posted' ? 'Print tax invoice' : 'Print preview (draft)'}</ButtonContent>
                 </Link>
               )}
+              {printable && <DemandShareButton inv={inv} />}
               {isDraft && isCreator && (
                 <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
                   Edit draft

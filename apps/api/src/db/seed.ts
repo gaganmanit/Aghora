@@ -159,6 +159,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   // Pass 9, 1.2: cash limits (sections 40A(3) and 269ST of the 1961 Act; CA to confirm the 2025 Act sections).
   'cash.payment_day_limit_paise': 1_000_000,
   'cash.receipt_limit_paise': 20_000_000,
+  // Pass 9, 2.4: our bank account for clients' payments, printed on demands (null until the owner enters it).
+  'company.client_bank': null,
 };
 
 export interface SeedOptions {

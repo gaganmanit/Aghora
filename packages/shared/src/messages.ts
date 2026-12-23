@@ -302,4 +302,7 @@ export const ERROR_MESSAGES = {
   QUOTE_NOT_POSTED: 'Only an approved quotation can be sent to the client. Send it for approval first.',
   FILE_NOT_REMOVABLE: 'Only a photo or file of a lead can be removed here.',
   SITE_MILESTONE_UNKNOWN: "Choose milestones from this site's work orders or inspections.",
+  CLIENT_BANK_MISSING: 'Add our bank details in Settings first, so the client knows where to pay.',
+  INVOICE_NOT_POSTED: 'This invoice is not approved yet, so it cannot be sent. Approve it first.',
+  NOT_A_DEMAND: 'Only a demand raised from a booking stage or an agreed extra can be sent this way.',
 } as const;

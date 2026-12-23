@@ -239,4 +239,11 @@ export const SETTING_SCHEMAS = {
   "cash.payment_day_limit_paise": z.number().int().min(0),
   /** Pass 9, 1.2: cash received from one person in a day at or above this needs the owner (section 269ST, 1961 Act; CA to confirm). */
   "cash.receipt_limit_paise": z.number().int().min(0),
+  /** Pass 9, 2.4: our bank account for clients' payments, on every demand; null until the owner enters it. */
+  "company.client_bank": bankSchema
+    .extend({
+      accountName: text(100),
+      upiId: z.string().trim().regex(/^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/, "Enter a UPI ID like name@bank").optional(),
+    })
+    .nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;
