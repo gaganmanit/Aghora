@@ -1,13 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
 import { stockMovements } from '../db/schema/procurement.js';
-import { dailyReports, dprMaterials } from '../db/schema/site.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld } from '../test/fixtures.js';
 
 let w: BillWorld;
 let cement: string;
 let norm: string;
-let dprNo = 0;
 const TODAY = todayIst();
 
 const ok = (res: { statusCode: number; body: string }, status = 200) => {
@@ -45,13 +43,13 @@ async function verifiedMb(woId: string, date: string, lines: unknown[]) {
   return ok(await act(w.manager, 'measurements', mb.id, 'approve'));
 }
 
-/** A posted daily report that allocates `qty` bags of cement to the contractor. */
+/** `qty` bags of cement given to the contractor from site stock (review I-5: the stock record counts). */
 async function cementUsed(date: string, contractorId: string, qty: string) {
-  const [d] = await w.db
-    .insert(dailyReports)
-    .values({ docNo: `DPR/TEST/${++dprNo}`, projectId: w.projectId, reportDate: date, weather: 'clear', status: 'posted', createdBy: w.supervisor.id })
-    .returning();
-  await w.db.insert(dprMaterials).values({ dprId: d!.id, lineNo: 1, itemId: cement, qty, contractorId });
+  const milli = Math.round(Number(qty) * 1000);
+  await w.db.insert(stockMovements).values({
+    projectId: w.projectId, itemId: cement, date, type: 'ISSUE', qty: (-milli / 1000).toFixed(3), unitCostPaise: 38_000, valuePaise: -Math.round((milli * 38_000) / 1000),
+    sourceType: 'issue', contractorId, createdBy: w.supervisor.id,
+  });
 }
 
 const check = async (woId: string) => ok(await call(w.app, w.accountant, 'GET', `/api/work-orders/${woId}/ra-preview?billDate=${TODAY}`)).materialCheck;

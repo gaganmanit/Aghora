@@ -3,7 +3,6 @@ import { milliToQty, qtyToMilli, qtyValuePaise } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
 import { materialNorms, measurementBooks, measurementLines, raBillDeductions, raBills, workOrderItems, workOrders } from '../db/schema/contracts.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
-import { dailyReports, dprMaterials } from '../db/schema/site.js';
 
 export interface MaterialCheckRow {
   itemId: string;
@@ -26,8 +25,8 @@ export interface MaterialCheckRow {
    */
   orderCount: number;
   /**
-   * What posted daily reports gave the contractor of this material without naming an order, on
-   * or after the earliest order date in the count (older reports, Pass 8, 3.4). While it is not
+   * What the stock record gave the contractor of this material without naming an order, on or
+   * after the earliest order date in the count (older issues, Pass 8, 3.4). While it is not
    * 0 and there is more than one order, the row is the contractor's total across the orders and
    * nothing is suggested (Pass 7 review I-8).
    */
@@ -39,19 +38,20 @@ const roundDiv = (n: bigint, d: bigint) => (2n * n + d) / (2n * d);
 /**
  * Material against the norm for a running bill on `wo`, one row per material that a norm on the
  * order's items names. Expected = measured to date (verified sheets up to the bill date) × the
- * norm; allowed adds the norm's tolerance. Issued = what posted daily reports of the site gave
- * for this order up to the bill date. The excess is valued at the site's average issue cost;
+ * norm; allowed adds the norm's tolerance. Issued = what the stock record gave the contractor for
+ * this order up to the bill date: issues less returns to stock (Pass 9 review I-5, the owner's
+ * ruling that the stock record is the true count). The excess is valued at the site's average issue cost;
  * excess-material deductions on earlier posted bills of the order come off the suggestion, so
  * nothing is taken twice.
  *
- * Pass 8, 3.4: issues and report rows name the work order, so each order is checked on its own
- * and its excess suggested. Report rows that name no order (older ones) are shown as
+ * Pass 8, 3.4: issues name the work order, so each order is checked on its own and its excess
+ * suggested. Issues that name no order (older ones) are shown as
  * `unassignedQty` and never split by guesswork: while there are any and the contractor holds
  * more than one counted order with a norm on the material, expected, allowed, issued and
  * deducted-before are the contractor's totals across those orders, and nothing is suggested
  * (the Pass 7 behaviour). Pass 9, 3.2: material returned to stock against an issue to the
- * contractor comes off what was issued, on the order the issue named. A closed order counts only if material was given against it after
- * it closed.
+ * contractor comes off what was issued, on the order the issue named. A closed order counts only
+ * if material was given against it after it closed.
  */
 export async function materialCheck(db: DbOrTx, wo: { id: string; projectId: string; contractorId: string }, billDate: string): Promise<MaterialCheckRow[]> {
   const mine = await db
@@ -93,46 +93,29 @@ export async function materialCheck(db: DbOrTx, wo: { id: string; projectId: str
     .groupBy(measurementLines.woItemId);
   const measuredBy = new Map(measured.map((m) => [m.id, qtyToMilli(m.qty)]));
 
-  // Posted report rows of the contractor's material up to the bill date: per named order, and unnamed.
-  const issued = await db
-    .select({
-      itemId: dprMaterials.itemId,
-      woId: dprMaterials.workOrderId,
-      date: dailyReports.reportDate,
-      qty: sql<string>`sum(${dprMaterials.qty})::numeric(14,3)::text`,
-    })
-    .from(dprMaterials)
-    .innerJoin(dailyReports, eq(dailyReports.id, dprMaterials.dprId))
-    .where(
-      and(
-        inArray(dprMaterials.itemId, itemIds),
-        eq(dprMaterials.contractorId, wo.contractorId),
-        eq(dailyReports.projectId, wo.projectId),
-        eq(dailyReports.status, 'posted'),
-        lte(dailyReports.reportDate, billDate),
-      ),
-    )
-    .groupBy(dprMaterials.itemId, dprMaterials.workOrderId, dailyReports.reportDate);
-  // Pass 9, 3.2: material the contractor gave back to stock comes off, per order (a return keeps the issue's order).
-  const returned = await db
+  // Pass 9 review I-5 (owner's ruling): the stock record is the true count of material given to the
+  // contractor: issues less returns to stock, per named order and unnamed, up to the bill date. The
+  // daily report's material rows no longer feed the check, so a report entered net of a return
+  // never has the return taken off a second time.
+  const given = await db
     .select({
       itemId: stockMovements.itemId,
       woId: stockMovements.workOrderId,
       date: stockMovements.date,
-      qty: sql<string>`sum(${stockMovements.qty})::numeric(14,3)::text`,
+      qty: sql<string>`(-sum(${stockMovements.qty}))::numeric(14,3)::text`,
     })
     .from(stockMovements)
     .where(
       and(
         inArray(stockMovements.itemId, itemIds),
-        eq(stockMovements.type, 'RETURN'),
+        inArray(stockMovements.type, ['ISSUE', 'RETURN']),
         eq(stockMovements.contractorId, wo.contractorId),
         eq(stockMovements.projectId, wo.projectId),
         lte(stockMovements.date, billDate),
       ),
     )
     .groupBy(stockMovements.itemId, stockMovements.workOrderId, stockMovements.date);
-  const issuedRows = [...issued.map((r) => ({ ...r, milli: qtyToMilli(r.qty) })), ...returned.map((r) => ({ ...r, milli: -qtyToMilli(r.qty) }))];
+  const issuedRows = given.map((r) => ({ ...r, milli: qtyToMilli(r.qty) }));
 
   // When each of the orders closed (IST date); open orders are absent.
   const closings = await db
@@ -174,7 +157,7 @@ export async function materialCheck(db: DbOrTx, wo: { id: string; projectId: str
         .filter((id) => {
           const c = closingOf.get(id);
           if (id === wo.id || !c?.closedOn) return true;
-          return forItem.some((r) => r.woId === id && r.date > c.closedOn!);
+          return forItem.some((r) => r.woId === id && r.date > c.closedOn! && r.milli > 0n);
         }),
     );
     const all = normed.filter((n) => n.itemId === itemId && counted.has(n.woId));

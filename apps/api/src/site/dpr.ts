@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, between, desc, eq, inArray, lt, ne, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   ACTIONS,
@@ -122,27 +123,58 @@ export async function receiptsOn(db: DbOrTx, projectId: string, date: string) {
     }));
 }
 
-/** Material issued to work that day (stock ledger ISSUE movements), per item. */
+/**
+ * Review I-5: the movements a day's report reads: the day's issues, and returns to stock dated the
+ * same day of an issue of that day. A return of an earlier day's issue belongs to that day's
+ * report and is not taken off here; the material check reads the stock record itself.
+ */
+const issuedBack = alias(stockMovements, 'issued_back');
+function dayMovements(projectId: string, date: string) {
+  return and(
+    eq(stockMovements.projectId, projectId),
+    eq(stockMovements.date, date),
+    sql`(${stockMovements.type} = 'ISSUE' or (${stockMovements.type} = 'RETURN' and ${issuedBack.date} = ${date}))`,
+  );
+}
+const issuedSum = sql<string>`coalesce(-sum(${stockMovements.qty}) filter (where ${stockMovements.type} = 'ISSUE'), 0)::numeric(14,3)::text`;
+const returnedSum = sql<string>`coalesce(sum(${stockMovements.qty}) filter (where ${stockMovements.type} = 'RETURN'), 0)::numeric(14,3)::text`;
+const netSum = sql<string>`(-sum(${stockMovements.qty}))::numeric(14,3)::text`;
+
+/**
+ * The day's issues from site stock per item, net of the same day's returns (review I-5): `qty` is
+ * what stayed with the work, with `issuedQty` and `returnedQty` beside it ("20 issued, 8 returned").
+ */
 export async function issuesOn(db: DbOrTx, projectId: string, date: string) {
   const rows = await db
     .select({
       itemId: stockMovements.itemId,
       itemName: items.name,
       uom: items.uom,
-      qty: sql<string>`(-sum(${stockMovements.qty}))::numeric(14,3)::text`,
+      qty: netSum,
+      issuedQty: issuedSum,
+      returnedQty: returnedSum,
     })
     .from(stockMovements)
     .innerJoin(items, eq(items.id, stockMovements.itemId))
-    .where(and(eq(stockMovements.projectId, projectId), eq(stockMovements.date, date), eq(stockMovements.type, 'ISSUE')))
+    .leftJoin(issuedBack, eq(issuedBack.id, stockMovements.returnsMovementId))
+    .where(dayMovements(projectId, date))
     .groupBy(stockMovements.itemId, items.name, items.uom)
     .orderBy(asc(items.name));
-  return rows.map((r) => ({ ...r, qty: qtyOut(r.qty)! }));
+  return rows
+    .filter((r) => qtyToMilli(r.qty) > 0n)
+    .map(({ issuedQty, returnedQty, ...r }) => ({
+      ...r,
+      qty: qtyOut(r.qty)!,
+      ...(qtyToMilli(returnedQty) > 0n ? { issuedQty: qtyOut(issuedQty)!, returnedQty: qtyOut(returnedQty)! } : {}),
+    }));
 }
 
 /**
  * The same day's issues split by who was given the material and for which of their work orders
  * (Pass 8, 3.1): one entry per item, contractor and order named at issue (null: direct work, or
- * an older issue that named no order), by item name, the named contractors first.
+ * an older issue that named no order), by item name, the named contractors first. Review I-5: net
+ * of the same day's returns (a return keeps its issue's contractor and order), so the report's
+ * pre-filled rows are what was used; an entry fully returned is left out.
  */
 export async function issuesByContractorOn(db: DbOrTx, projectId: string, date: string) {
   const rows = await db
@@ -151,16 +183,28 @@ export async function issuesByContractorOn(db: DbOrTx, projectId: string, date: 
       contractorId: stockMovements.contractorId,
       workOrderId: stockMovements.workOrderId,
       workOrderNo: workOrders.docNo,
-      qty: sql<string>`(-sum(${stockMovements.qty}))::numeric(14,3)::text`,
+      qty: netSum,
+      issuedQty: issuedSum,
+      returnedQty: returnedSum,
     })
     .from(stockMovements)
     .innerJoin(items, eq(items.id, stockMovements.itemId))
     .leftJoin(parties, eq(parties.id, stockMovements.contractorId))
     .leftJoin(workOrders, eq(workOrders.id, stockMovements.workOrderId))
-    .where(and(eq(stockMovements.projectId, projectId), eq(stockMovements.date, date), eq(stockMovements.type, 'ISSUE')))
+    .leftJoin(issuedBack, eq(issuedBack.id, stockMovements.returnsMovementId))
+    .where(dayMovements(projectId, date))
     .groupBy(stockMovements.itemId, items.name, stockMovements.contractorId, parties.name, stockMovements.workOrderId, workOrders.docNo)
     .orderBy(asc(items.name), sql`${stockMovements.contractorId} is null`, asc(parties.name), sql`${workOrders.docNo} nulls last`);
-  return rows.map((r) => ({ itemId: r.itemId, contractorId: r.contractorId, workOrderId: r.workOrderId, workOrderNo: r.workOrderNo, qty: qtyOut(r.qty)! }));
+  return rows
+    .filter((r) => qtyToMilli(r.qty) > 0n)
+    .map((r) => ({
+      itemId: r.itemId,
+      contractorId: r.contractorId,
+      workOrderId: r.workOrderId,
+      workOrderNo: r.workOrderNo,
+      qty: qtyOut(r.qty)!,
+      ...(qtyToMilli(r.returnedQty) > 0n ? { issuedQty: qtyOut(r.issuedQty)!, returnedQty: qtyOut(r.returnedQty)! } : {}),
+    }));
 }
 
 /**

@@ -30,7 +30,7 @@ export function MaterialCheckPanel({ rows, added, onAdd }: { rows: MaterialCheck
           <h3 id="ra-material-h" className="text-sm font-semibold text-slate-900">
             Material against the norm
           </h3>
-          <p className="text-label text-slate-500">Given to this contractor on daily reports, against the work measured to date.</p>
+          <p className="text-label text-slate-500">Given to this contractor from site stock (issues less returns), against the work measured to date.</p>
         </div>
         {suggested > 0 && !added && (
           <Button size="sm" variant="secondary" icon={Plus} onClick={() => onAdd(suggested, over.map(excessReason).join('; ').slice(0, 300))}>

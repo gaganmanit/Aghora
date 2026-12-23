@@ -3,7 +3,6 @@ import { eq } from 'drizzle-orm';
 import { todayIst } from '../approvals/workflow.js';
 import { workOrders } from '../db/schema/contracts.js';
 import { stockMovements } from '../db/schema/procurement.js';
-import { dailyReports, dprMaterials } from '../db/schema/site.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld } from '../test/fixtures.js';
 import { contractor, issuedWorkOrder } from '../test/workOrders.js';
 
@@ -14,7 +13,6 @@ let norm: string;
 let gupta: string;
 let wo1: Awaited<ReturnType<typeof issuedWorkOrder>>;
 let wo2: Awaited<ReturnType<typeof issuedWorkOrder>>;
-let dprNo = 0;
 const TODAY = todayIst();
 
 const ok = (res: { statusCode: number; body: string }, status = 200) => {
@@ -32,13 +30,16 @@ async function verifiedMb(woId: string, woItemId: string, date: string, length: 
   ok(await act(w.manager, 'measurements', mb.id, 'approve'));
 }
 
-/** A posted daily report row: `qty` bags of cement to Gupta, for `workOrderId` (null: no order named). */
+/**
+ * `qty` bags of cement given to the contractor from site stock, for `workOrderId` (null: no order
+ * named). Pass 9 review I-5: the stock record is what the material check counts.
+ */
 async function cementUsed(date: string, qty: string, workOrderId: string | null, contractorId = gupta) {
-  const [d] = await w.db
-    .insert(dailyReports)
-    .values({ docNo: `DPR/TEST/${++dprNo}`, projectId: w.projectId, reportDate: date, weather: 'clear', status: 'posted', createdBy: w.supervisor.id })
-    .returning();
-  await w.db.insert(dprMaterials).values({ dprId: d!.id, lineNo: 1, itemId: cement, qty, contractorId, workOrderId });
+  const milli = Math.round(Number(qty) * 1000);
+  await w.db.insert(stockMovements).values({
+    projectId: w.projectId, itemId: cement, date, type: 'ISSUE', qty: (-milli / 1000).toFixed(3), unitCostPaise: 38_000, valuePaise: -Math.round((milli * 38_000) / 1000),
+    sourceType: 'issue', contractorId, workOrderId, createdBy: w.supervisor.id,
+  });
 }
 
 const check = async (woId: string) => ok(await call(w.app, w.accountant, 'GET', `/api/work-orders/${woId}/ra-preview?billDate=${TODAY}`)).materialCheck;

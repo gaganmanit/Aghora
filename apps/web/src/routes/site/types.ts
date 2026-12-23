@@ -114,7 +114,10 @@ export interface Issue {
   itemId: string;
   itemName: string;
   uom: string;
+  /** Review I-5: what stayed with the work, net of the same day's returns. */
   qty: string;
+  issuedQty?: string;
+  returnedQty?: string;
 }
 
 export interface DprDetail extends DocCreator {
@@ -163,7 +166,8 @@ export interface DprContext {
   received: Receipt[];
   issued: Issue[];
   /** The day's issues by who was given the material (null: direct work). */
-  issuedByContractor?: Array<{ itemId: string; contractorId: string | null; workOrderId?: string | null; workOrderNo?: string | null; qty: string }>;
+  /** Review I-5: net of the same day's returns; `issuedQty` and `returnedQty` are given when something came back. */
+  issuedByContractor?: Array<{ itemId: string; contractorId: string | null; workOrderId?: string | null; workOrderNo?: string | null; qty: string; issuedQty?: string; returnedQty?: string }>;
   /** The latest submitted report before this day, for "Start from the last report". */
   previous?: {
     date: string;

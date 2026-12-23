@@ -242,6 +242,25 @@ describe('Daily report', () => {
     await waitFor(() => expect((screen.getAllByLabelText('Used by') as HTMLSelectElement[]).map((s) => s.value)).toEqual([ramesh.id, '']));
   });
 
+  // Review I-5: the day's return to stock is already taken off; the report shows both figures.
+  it('new report starts with the net of the day\'s returns', async () => {
+    asUser('supervisor');
+    server.use(
+      http.get(`/api/projects/${PROJECT.id}/dpr-context/:date`, () =>
+        HttpResponse.json({
+          ...context,
+          issued: [{ itemId: cement.id, itemName: cement.name, uom: 'bag', qty: '12.000', issuedQty: '20.000', returnedQty: '8.000' }],
+          issuedByContractor: [{ itemId: cement.id, contractorId: ramesh.id, qty: '12.000', issuedQty: '20.000', returnedQty: '8.000' }],
+        }),
+      ),
+      http.get('/api/contractors', () => HttpResponse.json([ramesh])),
+      http.get('/api/norms', () => HttpResponse.json([norm])),
+    );
+    renderApp(`/dpr/new?projectId=${PROJECT.id}`);
+    expect(await screen.findByText('20 issued, 8 returned')).toBeTruthy();
+    expect((screen.getAllByLabelText('Qty (bag)') as HTMLInputElement[]).map((i) => i.value)).toEqual(['12']);
+  });
+
   it('draft with rows is not overwritten', async () => {
     const me = asUser('supervisor');
     const draft = detail({

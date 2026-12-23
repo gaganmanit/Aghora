@@ -739,7 +739,11 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
             {ctx.issued.map((r) => (
               <li key={r.itemId} className="flex justify-between gap-3">
                 <span className="min-w-0 truncate">{r.itemName}</span>
-                <span className="shrink-0 font-medium tabular-nums">{qtyUnit(r.qty, r.uom)}</span>
+                <span className="shrink-0 text-right font-medium tabular-nums">
+                  {qtyUnit(r.qty, r.uom)}
+                  {/* Review I-5: the net of the day's returns, with both figures. */}
+                  {r.returnedQty && <span className="block text-xs font-normal text-slate-500">{`${trimQty(r.issuedQty!)} issued, ${trimQty(r.returnedQty)} returned`}</span>}
+                </span>
               </li>
             ))}
           </Facts>
