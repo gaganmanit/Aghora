@@ -48,6 +48,8 @@ import { activeProject, idParams, workflowActionRoute } from '../inventory/commo
 import { actorAndAudit, type AuditInfo } from '../procurement/common.js';
 import type { VoucherLineRow } from '../db/schema/vouchers.js';
 import { registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
+import { dateText } from '../alerts/text.js';
+import { getSetting } from '../masters/settings.js';
 
 import { lockHandover, lockHandoverUnits } from './handoverLock.js';
 
@@ -296,6 +298,56 @@ async function assertDuesAcknowledged(tx: Tx, id: string, actor: Actor): Promise
   if (h!.duesAckPaise !== owed) throw new DomainError('HANDOVER_DUES_ACK', 422, ERROR_MESSAGES.HANDOVER_DUES_ACK(rupees(owed)));
 }
 
+// --- Pass 9, 4.4 (research QA2): the client's handover pack -------------------------------------
+
+const PACK_LIMIT = 1000;
+
+/** Keeps a text within the limit, cut at a line end and ending with "…and N more" (as share.ts does). */
+function clipLines(text: string, max = PACK_LIMIT): string {
+  if (text.length <= max) return text;
+  const lines = text.split('\n');
+  for (let keep = lines.length - 1; keep >= 0; keep--) {
+    const tail = `…and ${lines.length - keep} more`;
+    const out = keep === 0 ? tail : `${lines.slice(0, keep).join('\n')}\n${tail}`;
+    if (out.length <= max) return out;
+  }
+  return text.slice(0, max);
+}
+
+/**
+ * The handover pack as plain text for WhatsApp and print: the certificate number, unit, handover
+ * date, DLP end, each warranty (item, supplier, until) from the issued certificate, and how to report
+ * a defect when the office WhatsApp number is set. No amount. 409 HANDOVER_NOT_ISSUED before issue.
+ */
+export async function handoverPack(db: DbOrTx, id: string) {
+  const h = await getHandover(db, id);
+  if (h.status !== 'posted' || !h.docNo) throw new DomainError('HANDOVER_NOT_ISSUED', 409, ERROR_MESSAGES.HANDOVER_NOT_ISSUED);
+  const office = await getSetting<string | null>(db, 'company.office_whatsapp').catch(() => null);
+  const list = h.certificateSnapshot?.warranties ?? h.warranties;
+  const projectName = h.certificateSnapshot?.projectName ?? h.projectName;
+  const lines = [
+    `Handover pack: ${h.docNo}`,
+    `${h.unit}, ${projectName}`,
+    `Handed over on ${dateText(h.handoverDate)} to ${h.receivedBy}`,
+    `DLP till ${dateText(h.dlpEndsOn)}`,
+    ...(list.length ? ['Warranties:', ...list.map((x) => `- ${x.item}${x.vendorName ? `, ${x.vendorName}` : ''}, until ${dateText(x.endsOn)}`)] : ['Warranties: none on the register']),
+  ];
+  const last = office ? `To report a defect, WhatsApp ${office} with a photo.` : null;
+  const body = clipLines(lines.join('\n'), PACK_LIMIT - (last ? last.length + 1 : 0));
+  return {
+    text: last ? `${body}\n${last}` : body,
+    docNo: h.docNo,
+    unit: h.unit,
+    projectName,
+    handoverDate: h.handoverDate,
+    dlpEndsOn: h.dlpEndsOn,
+    receivedBy: h.receivedBy,
+    warranties: list.map((x) => ({ item: x.item, vendorName: x.vendorName, endsOn: x.endsOn })),
+    company: h.certificateSnapshot?.company ?? h.company,
+    officeWhatsapp: office,
+  };
+}
+
 type HandoverDoc = WorkflowDoc & { docNo: string | null };
 const docColumns = { id: handovers.id, status: handovers.status, date: handovers.handoverDate, projectId: handovers.projectId, createdBy: handovers.createdBy, docNo: handovers.docNo };
 
@@ -538,6 +590,17 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
       await transition(tx, DOC_TYPE, id, 'approve', actor as Actor, body.comment, { audit });
       return view(tx, id, req.user);
     });
+  });
+
+  /** Pass 9, 4.4: the handover pack text (anyone who can read the handover; it carries no money). */
+  app.get('/api/handovers/:id/pack-text', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { id } = idParams.parse(req.params);
+    const def = getDocType(DOC_TYPE);
+    const doc = await def.load(app.db, id);
+    if (!doc) throw docNotFound();
+    assertCanRead(def, req.user, doc);
+    return handoverPack(app.db, id);
   });
 
   workflowActionRoute(app, '/api/handovers', DOC_TYPE, view);

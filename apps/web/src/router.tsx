@@ -50,6 +50,7 @@ import { VendorsPage } from './routes/purchase/VendorsPage';
 import { ChecklistDetailPage, ChecklistsPage, NewChecklistPage } from './routes/quality/ChecklistPages';
 import { FixRedirectPage } from './routes/quality/FixesCard';
 import { HandoverCertificatePage, HandoverDetailPage, HandoversPage, NewHandoverPage } from './routes/quality/HandoverPages';
+import { HandoverPackPage } from './routes/quality/HandoverPack';
 import { InspectionDetailPage } from './routes/quality/InspectionDetailPage';
 import { CubeSamplesPage } from './routes/quality/CubeSamples';
 import { InspectionsPage } from './routes/quality/InspectionsPage';
@@ -699,6 +700,16 @@ const certificateRoute = createRoute({
     return <HandoverCertificatePage key={id} id={id} />;
   },
 });
+// Pass 9, 4.4: the client's handover pack.
+const handoverPackRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/handover/$id/pack',
+  beforeLoad: handover,
+  component: function HandoverPackRoute() {
+    const { id } = handoverPackRoute.useParams();
+    return <HandoverPackPage key={id} id={id} />;
+  },
+});
 const ticketsRoute = createRoute({ getParentRoute: () => appRoute, path: '/handover/tickets', beforeLoad: handover, component: TicketsPage });
 const ticketDetailRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -939,6 +950,7 @@ const routeTree = rootRoute.addChildren([
     newHandoverRoute,
     handoverDetailRoute,
     certificateRoute,
+    handoverPackRoute,
     ticketsRoute,
     ticketDetailRoute,
     warrantiesRoute,

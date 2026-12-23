@@ -246,4 +246,6 @@ export const SETTING_SCHEMAS = {
       upiId: z.string().trim().regex(/^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/, "Enter a UPI ID like name@bank").optional(),
     })
     .nullable(),
+  /** Pass 9, 4.4: the office WhatsApp number a client sends defects to, printed on the handover pack. */
+  "company.office_whatsapp": z.string().trim().regex(/^\+?\d{10,15}$/, "Phone must be 10 to 15 digits").nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;

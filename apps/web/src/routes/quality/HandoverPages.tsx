@@ -1,7 +1,7 @@
 import { ACTIONS, can, coverEndsOn, DEFAULT_HANDOVER_CHECKLIST, WARRANTY_CATEGORY_LABEL, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarDays, CalendarRange, FileBadge, FolderKanban, Handshake, Pencil, Plus, Printer, Save, ShieldCheck, Siren, Trash2, UserRound } from 'lucide-react';
+import { CalendarDays, CalendarRange, FileBadge, PackageOpen, FolderKanban, Handshake, Pencil, Plus, Printer, Save, ShieldCheck, Siren, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { api, ApiError } from '../../api';
@@ -317,6 +317,12 @@ function HandoverView({ h }: { h: HandoverDetail }) {
               <Printer className="size-4" aria-hidden="true" />
               Certificate
             </Link>
+            {h.status === 'posted' && (
+              <Link to="/handover/$id/pack" params={{ id: h.id }} className={buttonClass({ variant: 'secondary' })}>
+                <PackageOpen className="size-4" aria-hidden="true" />
+                Handover pack
+              </Link>
+            )}
             {buttons}
           </>
         }

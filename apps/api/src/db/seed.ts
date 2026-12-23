@@ -161,6 +161,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'cash.receipt_limit_paise': 20_000_000,
   // Pass 9, 2.4: our bank account for clients' payments, printed on demands (null until the owner enters it).
   'company.client_bank': null,
+  // Pass 9, 4.4: the office WhatsApp number on the client's handover pack (null until the owner enters it).
+  'company.office_whatsapp': null,
 };
 
 export interface SeedOptions {
