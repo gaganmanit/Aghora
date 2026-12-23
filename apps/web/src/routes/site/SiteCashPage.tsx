@@ -75,6 +75,21 @@ export function SiteCashPage() {
             onRowClick={(e) => void navigate({ to: '/site-cash/$id', params: { id: e.id } })}
             pageSize={25}
             empty="Nothing paid from site cash yet."
+            mobileCard={(e) => (
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-[15px] font-medium text-slate-900">{whatFor(e)}</p>
+                  <p className="mt-0.5 truncate text-label text-slate-500">
+                    {formatDate(e.date)}
+                    {e.note ? ` · ${e.note}` : ''}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <Money paise={e.amountPaise} className="font-medium" />
+                  <StatusBadge status={e.status} size="sm" />
+                </div>
+              </div>
+            )}
           />
         </>
       )}

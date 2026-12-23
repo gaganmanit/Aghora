@@ -46,8 +46,10 @@ export interface SiteCashSite {
 }
 
 export const SITE_CASH_PATH: string = '/site-cash';
-export const siteCashKey = (projectId: string) => ['site-cash', 'site', projectId] as const;
-export const siteCashDocKey = (id: string) => ['site-cash', 'doc', id] as const;
+/** Under ['docs', 'site_cash'], so every workflow step refreshes the site's list and cash held. */
+export const siteCashKey = (projectId: string) => ['docs', 'site_cash', 'site', projectId] as const;
+/** The key the workflow actions refresh after a step (['doc', type, id]). */
+export const siteCashDocKey = (id: string) => ['doc', 'site_cash', id] as const;
 
 /** ₹3,300 (whole rupees without paise). */
 export const rupees = (paise: number) => formatINR(paise).replace(/\.00$/, '');

@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -111,4 +111,25 @@ it('a spend uploads its photo, then goes for approval; a refusal is said once an
   await waitFor(() => expect(submitted).toBe(1));
   expect(created).toHaveLength(1);
   expect(uploads).toBe(1);
+});
+
+it('the accountant approves a checked entry and the page shows its number', async () => {
+  let approved = false;
+  const body = { date: '2026-12-20', kind: 'kharchi', labourPartyId: PARTIES.labour.id, amountPaise: 50_000 };
+  const shown = () => ({ ...entry(body), status: approved ? 'posted' : 'verified', docNo: approved ? 'SC/26-27/00001' : null, createdBy: newId(), createdByName: 'Suresh', createdByRole: 'supervisor' });
+  server.use(
+    http.get('/api/me', () => HttpResponse.json(user('accountant'))),
+    http.get('/api/settings/:key', ({ params }) => HttpResponse.json({ key: params.key, value: null })),
+    http.get(`/api/site-cash/${ENTRY_ID}`, () => HttpResponse.json(shown())),
+    http.post(`/api/site-cash/${ENTRY_ID}/approve`, () => {
+      approved = true;
+      return HttpResponse.json(shown());
+    }),
+  );
+  const { container } = renderApp(`/site-cash/${ENTRY_ID}`);
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve and post' }));
+  const confirm = screen.queryByRole('dialog');
+  if (confirm) await userEvent.click(within(confirm).getByRole('button', { name: 'Approve and post' }));
+  expect(await screen.findByText('SC/26-27/00001')).toBeTruthy();
+  expectEachMessageOnce(container);
 });
