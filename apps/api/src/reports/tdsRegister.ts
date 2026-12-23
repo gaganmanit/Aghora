@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { fyOf, fyRange, TDS_PAYABLE_ACCOUNT, TDS_SECTIONS } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
@@ -152,6 +152,15 @@ export async function tdsRegister(db: DbOrTx, fy: string, today = todayIst()): P
 
 // --- Pass 9, 1.4: quarterly statement working -------------------------------------------------
 
+/** The note on a correction row: the quarter whose filed statement needs correcting. */
+export function tdsCorrectionNote(date: string, cancelledOn: string): string {
+  const m = Number(date.slice(5, 7));
+  const y = Number(date.slice(0, 4));
+  const fyStart = m >= 4 ? y : y - 1;
+  const quarter = m >= 4 ? Math.floor((m - 4) / 3) + 1 : 4;
+  return `Cancelled on ${cancelledOn}: correction statement needed for ${String(fyStart).slice(2)}-${String(fyStart + 1).slice(2)} Q${quarter}`;
+}
+
 export const TDS_QUARTER_NOTE = 'Form 26Q under the 1961 Act. CA to confirm the form under the 2025 Act.';
 
 export interface TdsDeduction {
@@ -168,6 +177,11 @@ export interface TdsDeduction {
   tdsPaise: number;
   rateBps: number | null;
   document: string;
+  /**
+   * Set on a correction row: a deduction of an earlier quarter cancelled in this one. Its TDS is
+   * negative and the statement already filed for that quarter needs a correction statement.
+   */
+  correction: string | null;
 }
 
 export interface TdsQuarterMonth {
@@ -221,39 +235,44 @@ export async function tdsQuarter(db: DbOrTx, fy: string, quarter: 1 | 2 | 3 | 4)
   const to = monthEnd(months[2]!);
   const tds = await systemAccount(db, TDS_PAYABLE_ACCOUNT);
   const reversal = alias(journalEntries, 'reversal');
-  const rows = await db
-    .select({
-      date: sql<string>`${journalEntries.date}::text`,
-      entryNo: journalEntries.entryNo,
-      sourceType: journalEntries.sourceType,
-      partyId: journalLines.partyId,
-      credit: journalLines.creditPaise,
-      billSection: purchaseBills.tdsSection,
-      billTaxable: purchaseBills.taxablePaise,
-      billBps: purchaseBills.tdsBps,
-      raSection: raBills.tdsSection,
-      raGross: raBills.grossPaise,
-      raBps: raBills.tdsBps,
-      commissionBase: commissions.amountPaise,
-      commissionBps: commissions.tdsBps,
-    })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
-    .leftJoin(reversal, eq(reversal.reversalOf, journalEntries.id))
-    .leftJoin(purchaseBills, sql`${journalEntries.sourceType} = 'purchase_bill' and ${purchaseBills.id} = ${journalEntries.sourceId}`)
-    .leftJoin(raBills, sql`${journalEntries.sourceType} = 'ra_bill' and ${raBills.id} = ${journalEntries.sourceId}`)
-    .leftJoin(commissions, sql`${journalEntries.sourceType} = 'commission' and ${commissions.id} = ${journalEntries.sourceId}`)
-    .where(
-      and(
-        eq(journalLines.accountId, tds.id),
-        sql`${journalLines.creditPaise} > 0`,
-        sql`${journalEntries.reversalOf} is null`,
-        sql`${reversal.id} is null`,
-        gte(journalEntries.date, from),
-        lte(journalEntries.date, to),
-      ),
-    )
-    .orderBy(asc(journalEntries.date), asc(journalEntries.entryNo));
+  /**
+   * The deductions of a quarter stay as filed: one cancelled in the same quarter is left out, one
+   * cancelled later stays in its own quarter and comes back as a negative "correction" row in the
+   * quarter of the cancellation (review M-3).
+   */
+  const select = (where: SQL) =>
+    db
+      .select({
+        date: sql<string>`${journalEntries.date}::text`,
+        entryNo: journalEntries.entryNo,
+        sourceType: journalEntries.sourceType,
+        partyId: journalLines.partyId,
+        credit: journalLines.creditPaise,
+        reversalDate: sql<string | null>`${reversal.date}::text`,
+        billSection: purchaseBills.tdsSection,
+        billTaxable: purchaseBills.taxablePaise,
+        billBps: purchaseBills.tdsBps,
+        raSection: raBills.tdsSection,
+        raGross: raBills.grossPaise,
+        raBps: raBills.tdsBps,
+        commissionBase: commissions.amountPaise,
+        commissionBps: commissions.tdsBps,
+      })
+      .from(journalLines)
+      .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+      .leftJoin(reversal, eq(reversal.reversalOf, journalEntries.id))
+      .leftJoin(purchaseBills, sql`${journalEntries.sourceType} = 'purchase_bill' and ${purchaseBills.id} = ${journalEntries.sourceId}`)
+      .leftJoin(raBills, sql`${journalEntries.sourceType} = 'ra_bill' and ${raBills.id} = ${journalEntries.sourceId}`)
+      .leftJoin(commissions, sql`${journalEntries.sourceType} = 'commission' and ${commissions.id} = ${journalEntries.sourceId}`)
+      .where(and(eq(journalLines.accountId, tds.id), sql`${journalLines.creditPaise} > 0`, sql`${journalEntries.reversalOf} is null`, where))
+      .orderBy(asc(journalEntries.date), asc(journalEntries.entryNo));
+  const kept = await select(
+    and(gte(journalEntries.date, from), lte(journalEntries.date, to), sql`(${reversal.id} is null or ${reversal.date} > ${to})`)!,
+  );
+  const cancelledLater = await select(
+    and(sql`${journalEntries.date} < ${from}`, sql`${reversal.date} >= ${from}`, sql`${reversal.date} <= ${to}`)!,
+  );
+  const rows = [...kept.map((r) => ({ ...r, correction: false })), ...cancelledLater.map((r) => ({ ...r, correction: true }))];
 
   const ids = [...new Set(rows.map((r) => r.partyId).filter((p): p is string => !!p))];
   const info = new Map(
@@ -275,9 +294,10 @@ export async function tdsQuarter(db: DbOrTx, fy: string, quarter: 1 | 2 | 3 | 4)
       note: pan ? null : PAN_MISSING,
       date: r.date,
       amountCreditedPaise,
-      tdsPaise: r.credit,
+      tdsPaise: r.correction ? -r.credit : r.credit,
       rateBps: rateBps ?? null,
       document: r.entryNo,
+      correction: r.correction ? tdsCorrectionNote(r.date, r.reversalDate!) : null,
     };
   });
 

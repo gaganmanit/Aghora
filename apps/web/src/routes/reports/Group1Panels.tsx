@@ -21,6 +21,8 @@ export interface TdsQuarterReport {
     tdsPaise: number;
     rateBps: number | null;
     document: string;
+    /** A deduction of an earlier quarter cancelled in this one (negative TDS). */
+    correction?: string | null;
   }>;
   challans: Array<{ month: string; depositedPaise: number; challan: { date: string; reference: string } | null }>;
 }
@@ -87,7 +89,14 @@ export function TdsQuarterPanel({ fy, quarter }: { fy: string; quarter: string }
                 x.amountCreditedPaise === null ? '' : money(x.amountCreditedPaise),
                 money(x.tdsPaise),
                 pct(x.rateBps),
-                <span className="whitespace-nowrap tabular-nums">{x.document}</span>,
+                x.correction ? (
+                  <span>
+                    <span className="whitespace-nowrap tabular-nums">{x.document}</span>
+                    <span className="block text-xs text-amber-800">{x.correction}</span>
+                  </span>
+                ) : (
+                  <span className="whitespace-nowrap tabular-nums">{x.document}</span>
+                ),
               ],
             }))}
           />

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { and, eq, isNull } from 'drizzle-orm';
+import { journalEntries } from '../db/schema/accounting.js';
 import { complianceFilings } from '../db/schema/compliance.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld } from '../test/fixtures.js';
 import { contractor, verifiedMeasurement } from '../test/workOrders.js';
@@ -92,5 +94,47 @@ describe('quarterly TDS statement working', () => {
 
   it('a supervisor cannot see it', async () => {
     expect((await call(w.app, w.supervisor, 'GET', '/api/reports/tds-quarter?fy=2026-27&quarter=3')).statusCode).toBe(403);
+  });
+});
+
+/** Review M-3: a quarter's working stays as filed when a deduction is cancelled in a later quarter. */
+describe('a deduction cancelled after its quarter', () => {
+  let septDoc: string;
+  let decDoc: string;
+  async function tdsBill(billNo: string, billDate: string) {
+    const bill = ok(await call(w.app, w.accountant, 'POST', '/api/purchase-bills', {
+      placeOfSupply: '23', partyId: w.contractorId, billNo, billDate, projectId: w.projectId, tdsSection: '194C-OTH',
+      lines: [{ description: 'Shuttering', accountId: w.A['5100'], qty: '1', unit: 'job', ratePaise: 2_000_000, gstBps: 0 }],
+    }), 201);
+    ok(await upload(w.app, w.accountant, { docType: 'purchase_bill', docId: bill.id }, { filename: 'b.jpg', content: SAMPLE.jpeg }), 201);
+    let last: { docNo: string } = bill;
+    for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) last = ok(await call(w.app, user, 'POST', `/api/purchase-bills/${bill.id}/${action}`));
+    return { id: bill.id as string, docNo: last.docNo };
+  }
+  const entryOf = async (billId: string) =>
+    (await w.db.select({ entryNo: journalEntries.entryNo }).from(journalEntries).where(and(eq(journalEntries.sourceType, 'purchase_bill'), eq(journalEntries.sourceId, billId), isNull(journalEntries.reversalOf))))[0]!.entryNo;
+
+  beforeAll(async () => {
+    const sept = await tdsBill('S-9', '2026-09-20');
+    const dec = await tdsBill('D-9', '2026-12-12');
+    septDoc = await entryOf(sept.id);
+    decDoc = await entryOf(dec.id);
+    for (const id of [sept.id, dec.id]) ok(await call(w.app, w.owner, 'POST', `/api/purchase-bills/${id}/cancel`, { comment: 'Fictional bill withdrawn', date: '2026-12-15' }));
+  });
+
+  it('Q2 still lists the September deduction as filed', async () => {
+    const q2 = ok(await call(w.app, w.accountant, 'GET', '/api/reports/tds-quarter?fy=2026-27&quarter=2'));
+    const row = q2.deductions.find((d: { document: string }) => d.document === septDoc);
+    expect(row).toMatchObject({ date: '2026-09-20', tdsPaise: 40_000, correction: null });
+  });
+
+  it('Q3 shows it as a negative correction row, and leaves out the bill cancelled in the same quarter', async () => {
+    const q3 = ok(await call(w.app, w.accountant, 'GET', '/api/reports/tds-quarter?fy=2026-27&quarter=3'));
+    const docs = q3.deductions.map((d: { document: string }) => d.document);
+    expect(docs).not.toContain(decDoc);
+    const corr = q3.deductions.find((d: { document: string }) => d.document === septDoc);
+    expect(corr).toMatchObject({ date: '2026-09-20', tdsPaise: -40_000, correction: 'Cancelled on 2026-12-15: correction statement needed for 26-27 Q2' });
+    const csv = (await call(w.app, w.accountant, 'GET', '/api/reports/tds-quarter?fy=2026-27&quarter=3&format=csv')).body;
+    expect(csv).toContain(`-400.00,2.00,${septDoc} (Cancelled on 2026-12-15: correction statement needed for 26-27 Q2)`);
   });
 });

@@ -335,7 +335,7 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
         d.amountCreditedPaise === null ? '' : rupees(d.amountCreditedPaise),
         rupees(d.tdsPaise),
         d.rateBps === null ? '' : rupees(d.rateBps),
-        d.document,
+        d.correction ? `${d.document} (${d.correction})` : d.document,
       ]);
       const challans = report.challans.map((c) => [c.month, rupees(c.depositedPaise), c.challan?.date ?? '', c.challan?.reference ?? 'Challan not recorded']);
       const body = toCsv(CSV_HEADERS.tdsQuarter, deductions) + '\r\n' + toCsv(CSV_HEADERS.tdsQuarterChallans, challans);
