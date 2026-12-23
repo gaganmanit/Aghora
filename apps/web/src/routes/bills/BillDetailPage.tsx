@@ -287,6 +287,7 @@ function BillView({ b }: { b: BillDetail }) {
                   interState={b.interState}
                   tdsSection={b.tdsSection}
                   tdsBps={b.tdsBps}
+                  noteShown
                 />
               </div>
             )}

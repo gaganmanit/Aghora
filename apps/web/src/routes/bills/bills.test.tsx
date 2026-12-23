@@ -1,3 +1,4 @@
+import { tdsSectionLabel } from '@aghora/shared';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -73,7 +74,7 @@ describe('Bill entry', () => {
     expect(within(screen.getByRole('region', { name: 'Bill totals' })).queryByText('IGST')).toBeNull();
     expect(total('Bill totals', 'Round off')).toBe('₹0.00');
     expect(total('Bill totals', 'Bill total')).toBe('₹4,130.00');
-    expect(total('Bill totals', 'TDS 194C-OTH @ 2%')).toBe('-₹70.00');
+    expect(total('Bill totals', `TDS ${tdsSectionLabel('194C-OTH')} @ 2%`)).toBe('-₹70.00');
     expect(total('Bill totals', 'Payable to supplier')).toBe('₹4,060.00');
 
     await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));

@@ -1,4 +1,4 @@
-import { amountInWords, formatINR, type DocTotals } from '@aghora/shared';
+import { amountInWords, formatINR, TDS_SECTION_LABEL, tdsSectionLabel, type DocTotals } from '@aghora/shared';
 import { TotalsPanel, type TotalsRow } from '../../components/ui';
 import { bpsLabel } from '../../masterData';
 
@@ -8,6 +8,7 @@ export function BillTotals({
   interState,
   tdsSection,
   tdsBps,
+  noteShown = false,
   live = false,
   className,
 }: {
@@ -15,6 +16,8 @@ export function BillTotals({
   interState: boolean;
   tdsSection: string | null;
   tdsBps?: number;
+  /** The page already shows the section 393 note (review M-6): the section's name alone. */
+  noteShown?: boolean;
   /** Updates as the form changes: announced politely to screen readers. */
   live?: boolean;
   className?: string;
@@ -30,7 +33,9 @@ export function BillTotals({
     { label: 'Round off', value: formatINR(totals.roundOffPaise), muted: true },
     { label: 'Bill total', value: formatINR(totals.totalPaise), strong: true, rule: true },
   ];
-  if (tdsSection) rows.push({ label: `TDS ${tdsSection}${tdsBps !== undefined ? ` @ ${bpsLabel(tdsBps)}` : ''}`, value: formatINR(-totals.tdsPaise), negative: true });
+  // Review M-6: the section with the section 393 note, unless the page shows the note already.
+  const section = (s: string) => (noteShown ? ((TDS_SECTION_LABEL as Record<string, string>)[s] ?? s) : tdsSectionLabel(s));
+  if (tdsSection) rows.push({ label: `TDS ${section(tdsSection)}${tdsBps !== undefined ? ` @ ${bpsLabel(tdsBps)}` : ''}`, value: formatINR(-totals.tdsPaise), negative: true });
   rows.push({ label: 'Payable to supplier', value: formatINR(totals.payablePaise), emphasis: true });
   return (
     <TotalsPanel
