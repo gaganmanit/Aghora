@@ -146,6 +146,36 @@ it('after turning sending on, the manager adds the revision straight away, with 
   expect(posted).toEqual([JSON.stringify('2026-12-20T04:00:01.000Z')]);
 });
 
+it("a colleague's change made between the switch's save and the re-read still asks for review (re-review N-2)", async () => {
+  me = user('manager');
+  detail = { ...detail, canEdit: true, sendToSite: false, allowedRoles: [] };
+  const posted: string[] = [];
+  server.use(
+    http.patch('/api/dms/documents/' + id, async ({ request }) => {
+      const body = (await request.json()) as Partial<Detail>;
+      patched.push(body);
+      const saved = { ...detail, ...body, updatedAt: '2026-12-20T04:00:01.000Z' };
+      // Before this user's re-read arrives, a colleague changes the expiry (R1 to R2).
+      detail = { ...saved, expiryDate: '2027-03-31', updatedAt: '2026-12-20T04:00:05.000Z' };
+      return HttpResponse.json(saved);
+    }),
+    http.post('/api/dms/documents/' + id + '/versions', ({ request }) => {
+      posted.push(request.headers.get('if-match') ?? '');
+      return HttpResponse.json(version(newId(), 3), { status: 201 });
+    }),
+  );
+  open();
+  const d = within(await screen.findByRole('dialog'));
+  const site = within(await d.findByRole('region', { name: 'On site' }));
+  await userEvent.click(site.getByRole('checkbox', { name: 'Send new versions to the site' }));
+  expect(await site.findByText(/New versions of this document go to the site/)).toBeTruthy();
+  await userEvent.upload(d.getByLabelText('New version file'), new File(['%PDF-1.4'], 'ground-floor-r3.pdf', { type: 'application/pdf' }));
+  const review = within(await d.findByRole('region', { name: 'Document review' }));
+  expect(review.getByText('Document changes need review')).toBeTruthy();
+  expect((d.getByRole('button', { name: 'Add version 3' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(posted).toEqual([]);
+});
+
 it('an accountant sees no switch and no Seen button', async () => {
   me = user('accountant');
   detail = { ...detail, canEdit: true };

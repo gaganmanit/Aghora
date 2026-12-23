@@ -438,8 +438,11 @@ export function SitePanel({
   onSaved,
 }: {
   doc: DmsDoc & Partial<DmsSiteStatus> & { versions: DmsVersion[] };
-  /** Called with the revision this switch replaced, once the fresh document is read, so open forms move on with it. */
-  onSaved?: (replaced: string) => void;
+  /**
+   * Called with the revision this switch replaced and the revision its save made, once the fresh
+   * document is read, so open forms move on with it only if no one else changed it in between.
+   */
+  onSaved?: (replaced: string, saved: string) => void;
 }) {
   const qc = useQueryClient();
   const me = useMe().data;
@@ -448,9 +451,9 @@ export function SitePanel({
   const toggle = useMutation({
     mutationFn: (sendToSite: boolean) =>
       api<DmsDoc>(`/api/dms/documents/${doc.id}`, { method: 'PATCH', headers: { 'if-match': JSON.stringify(doc.updatedAt) }, body: { sendToSite } }),
-    onSuccess: async (_saved, _on, ctx) => {
+    onSuccess: async (saved, _on, ctx) => {
       await refresh();
-      onSaved?.(ctx.replaced);
+      onSaved?.(ctx.replaced, saved.updatedAt);
     },
     onMutate: () => ({ replaced: doc.updatedAt }),
   });

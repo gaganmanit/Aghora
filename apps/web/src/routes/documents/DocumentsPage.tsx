@@ -627,9 +627,11 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           {!editing && (
             <SitePanel
               doc={d}
-              onSaved={(replaced) => {
+              onSaved={(replaced, saved) => {
                 const fresh = qc.getQueryData<Detail>(docKey(d.id));
-                if (fresh) setOwnChange({ replaced, fresh });
+                // Re-review N-2: if someone else changed the document after the switch's save, the
+                // re-read is theirs too, so the open form keeps its review.
+                if (fresh && fresh.updatedAt === saved) setOwnChange({ replaced, fresh });
               }}
             />
           )}
