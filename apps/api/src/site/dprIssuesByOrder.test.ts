@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
+import { eq } from 'drizzle-orm';
+import { workOrders } from '../db/schema/contracts.js';
 import { stockMovements } from '../db/schema/procurement.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
 import { contractor, issuedWorkOrder } from '../test/workOrders.js';
@@ -66,5 +68,17 @@ describe('report prefill by work order', () => {
     expect(dpr.materials).toEqual([expect.objectContaining({ itemId: cement, contractorId: a, workOrderId: wo1, workOrderNo: expect.any(String) })]);
     const again = ok(await call(w.app, w.supervisor, 'GET', `/api/dpr/${dpr.id}`));
     expect(again.materials[0].workOrderId).toBe(wo1);
+  });
+
+  it('a draft that names an order closed since can still be saved (M-10)', async () => {
+    const day = '2026-12-20';
+    const body = { projectId: w.projectId, reportDate: day, weather: 'clear', work: [{ activity: 'Plaster ground floor' }], materials: [{ itemId: cement, qty: '5', contractorId: a, workOrderId: wo2 }] };
+    const dpr = ok(await call(w.app, w.manager, 'POST', '/api/dpr', body), 201);
+    await w.db.update(workOrders).set({ workStatus: 'closed', closeReason: 'Work finished', closedAt: new Date() }).where(eq(workOrders.id, wo2));
+    const saved = ok(await call(w.app, w.manager, 'PATCH', `/api/dpr/${dpr.id}`, { expectedUpdatedAt: dpr.updatedAt, notes: 'Plaster done' }));
+    expect(saved.materials[0].workOrderId).toBe(wo2);
+    // A new report cannot name the closed order.
+    const fresh = await call(w.app, w.manager, 'POST', '/api/dpr', { ...body, reportDate: '2026-12-21' });
+    expect(fresh.json().code).toBe('WORK_ORDER_NOT_CONTRACTORS');
   });
 });

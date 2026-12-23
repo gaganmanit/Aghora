@@ -206,7 +206,7 @@ interface PreparedDpr {
  * contractor follows the order, CONTRACTOR_MISMATCH if another is named), norms in the unit of
  * the work (NORM_UOM_MISMATCH; a scope line's norm is the default), known items.
  */
-async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser): Promise<PreparedDpr> {
+async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser, storedOrders: ReadonlySet<string> = new Set()): Promise<PreparedDpr> {
   assertProjectAccess(user, input.projectId);
   const [project] = await db.select().from(projects).where(eq(projects.id, input.projectId));
   if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
@@ -271,17 +271,19 @@ async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser): Promise
     };
   });
 
-  // Pass 8, 3.1: a material row may name one of its contractor's open orders on the site.
+  // Pass 8, 3.1: a material row may name one of its contractor's open orders on the site. Review
+  // M-10: an order this draft already names stays allowed after it is closed, so the draft saves.
   const named = input.materials.filter((m) => m.workOrderId);
-  const openOrders = named.length || input.materials.some((m) => m.contractorId)
+  const siteOrders = named.length || input.materials.some((m) => m.contractorId)
     ? await db
-        .select({ id: workOrders.id, contractorId: workOrders.contractorId })
+        .select({ id: workOrders.id, contractorId: workOrders.contractorId, open: sql<boolean>`${workOrders.workStatus} = 'open'` })
         .from(workOrders)
-        .where(and(eq(workOrders.projectId, input.projectId), eq(workOrders.status, 'posted'), eq(workOrders.workStatus, 'open')))
+        .where(and(eq(workOrders.projectId, input.projectId), eq(workOrders.status, 'posted')))
     : [];
+  const openOrders = siteOrders.filter((o) => o.open);
   const materialOrder = (m: DprCreate['materials'][number]): string | null => {
     if (m.workOrderId) {
-      const wo = openOrders.find((o) => o.id === m.workOrderId!.toLowerCase());
+      const wo = siteOrders.find((o) => o.id === m.workOrderId!.toLowerCase() && (o.open || storedOrders.has(o.id)));
       if (!m.contractorId || !wo || wo.contractorId !== m.contractorId.toLowerCase()) {
         throw new DomainError('WORK_ORDER_NOT_CONTRACTORS', 422, ERROR_MESSAGES.WORK_ORDER_NOT_CONTRACTORS);
       }
@@ -563,7 +565,8 @@ export async function updateDpr(tx: Tx, id: string, patch: DprPatch, user: AuthU
   if (revisionChanged(expectedUpdatedAt, locked.updatedAt)) throw conflict('DPR_CHANGED');
   const before = await getDpr(tx, id);
   const merged = dprCreateSchema.parse({ ...asInput(before), ...changes });
-  const p = await prepareDpr(tx, merged, user);
+  const stored = new Set(before.materials.map((m) => m.workOrderId).filter((x): x is string => !!x));
+  const p = await prepareDpr(tx, merged, user, stored);
   await tx.update(dailyReports).set({ ...p.header, updatedAt: nextRevision(dailyReports.updatedAt) }).where(eq(dailyReports.id, id));
   await writeChildren(tx, id, p);
   const after = await getDpr(tx, id);
