@@ -284,4 +284,16 @@ export const ERROR_MESSAGES = {
   BUDGET_EXISTS: 'This project already has a budget. Choose Replace to fill it again from the quotation.',
   OPEN_DOCUMENTS_OWNER_LOCKS: 'Some documents dated in this month are not posted yet. Post or discard them first, or ask the owner to lock the month.',
   NO_QUOTED_BOOKING: 'This project has no live turnkey booking made from a quotation.',
+  // Pass 9, Group 1: accounts and tax, procurement, vendors and items.
+  CASH_RECEIPT_LIMIT:
+    'Cash of ₹2 lakh or more from one person in one day can be approved only by the owner, with a reason (section 269ST, 1961 Act; CA to confirm the 2025 Act section).',
+  GRN_NEEDS_ORDER: 'This delivery is waiting for an order. The office makes the order from it, and once that order is approved the delivery can be posted.',
+  GRN_ALREADY_ORDERED: 'An order has already been made from this delivery. Open that order, or cancel it first.',
+  GRN_ORDER_NOT_FROM_DELIVERY: 'The order does not match this delivery. Its supplier, site and items must be the same as the delivery.',
+  PO_NOT_APPROVED: 'Only an approved order can be sent to the supplier.',
+  GSTIN_PAN_MISMATCH: (pan: string) => `The PAN in this GSTIN is ${pan}. Correct the PAN or the GSTIN.`,
+  GSTIN_CHECK_CHARACTER: 'The last character of this GSTIN does not fit the rest. Check this GSTIN on the GST portal.',
+  NO_PAYMENT_ADVICE: 'A payment advice is made only for a posted payment to a supplier or contractor.',
+  IMPORT_HAS_ERRORS: 'Some rows of the list have mistakes. Correct them, then add the items again.',
+  IMPORT_GST_RATE: (pct: string) => `GST ${pct}% is not one of the rates in Settings`,
 } as const;

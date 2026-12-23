@@ -227,4 +227,8 @@ export const SETTING_SCHEMAS = {
   "budget.split_bps": budgetSplitSchema.nullable(),
   /** Pass 8, 4.6: the first month whose returns are tracked (blank: the month of the first journal). */
   "compliance.start_period": z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/, "Enter a month as YYYY-MM").nullable(),
+  /** Pass 9, 1.2: cash paid to one person in a day above this warns (section 40A(3), 1961 Act; CA to confirm). */
+  "cash.payment_day_limit_paise": z.number().int().min(0),
+  /** Pass 9, 1.2: cash received from one person in a day at or above this needs the owner (section 269ST, 1961 Act; CA to confirm). */
+  "cash.receipt_limit_paise": z.number().int().min(0),
 } as const satisfies Record<string, z.ZodTypeAny>;

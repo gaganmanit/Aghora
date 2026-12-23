@@ -26,6 +26,8 @@ export function validateSearch(raw: Record<string, unknown>): ReportSearch {
     projectId: str('projectId'),
     asOf: date('asOf'),
     fy: fy && FY.test(fy) && (Number(fy.slice(0, 2)) + 1) % 100 === Number(fy.slice(3)) ? fy : undefined,
+    // The router reads ?quarter=3 as the number 3.
+    quarter: ['1', '2', '3', '4'].includes(String(raw.quarter ?? '')) ? String(raw.quarter) : undefined,
   };
 }
 

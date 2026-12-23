@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { DesignPicker } from '../dashboards/DesignPicker';
+import { CASH_LIMIT_DEFS, CASH_LIMIT_SECTION } from './vouchers/cashLimitSettings';
 import { Button, Checkbox, Field, Input, LoadingState, PageHeader, StickyBar, Textarea } from '../components/ui';
 
 type Key = keyof typeof SETTING_SCHEMAS;
@@ -238,7 +239,7 @@ const DEFS: Record<Key, Def> = {
     label: 'TDS rates (%)',
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number>).map(([k, b]) => [k, pct(b)])),
     toValue: (d) => Object.fromEntries(Object.entries(d as Record<string, string>).map(([k, s]) => [k, toBps(s)])),
-  },
+  },  ...CASH_LIMIT_DEFS,
 };
 
 interface Section {
@@ -330,7 +331,7 @@ const SECTIONS: Section[] = [
     description: 'The escalation rules themselves are on the Escalations screen.',
     icon: Siren,
     keys: ['escalation.interval_minutes'],
-  },
+  },  CASH_LIMIT_SECTION,
 ];
 /** Fields that share a row on wide screens. */
 const HALF = new Set<Key>([

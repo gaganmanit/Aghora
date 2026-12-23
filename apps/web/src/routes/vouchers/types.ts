@@ -1,4 +1,4 @@
-import type { DocStatus, VoucherType } from '@aghora/shared';
+import type { CashWarning, DocStatus, VoucherType } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 export interface VoucherLineRow {
@@ -33,6 +33,8 @@ export interface VoucherDetail extends VoucherSummary, DocCreator {
   lines: VoucherLineRow[];
   attachments: Attachment[];
   history: HistoryStep[];
+  /** Pass 9, 1.2: cash over the limits for a party on this voucher's date. */
+  cashWarnings?: CashWarning[];
 }
 
 export const VOUCHER_LABEL: Record<VoucherType, string> = {

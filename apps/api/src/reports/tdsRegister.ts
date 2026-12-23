@@ -1,4 +1,4 @@
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { fyOf, fyRange, TDS_PAYABLE_ACCOUNT, TDS_SECTIONS } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
@@ -8,6 +8,8 @@ import { journalEntries, journalLines } from '../db/schema/accounting.js';
 import { purchaseBills } from '../db/schema/bills.js';
 import { raBills } from '../db/schema/contracts.js';
 import { parties } from '../db/schema/masters.js';
+import { complianceFilings } from '../db/schema/compliance.js';
+import { commissions } from '../db/schema/sales.js';
 
 export const PAN_MISSING = 'PAN missing (higher TDS may apply)';
 /** TDS on channel partner commission. */
@@ -146,4 +148,153 @@ export async function tdsRegister(db: DbOrTx, fy: string, today = todayIst()): P
     .sort((a, b) => a.name.localeCompare(b.name) || sectionOrder(a.section) - sectionOrder(b.section));
 
   return { fy, today, months, parties: partyRows };
+}
+
+// --- Pass 9, 1.4: quarterly statement working -------------------------------------------------
+
+export const TDS_QUARTER_NOTE = 'Form 26Q under the 1961 Act. CA to confirm the form under the 2025 Act.';
+
+export interface TdsDeduction {
+  section: string;
+  partyId: string | null;
+  deductee: string;
+  pan: string | null;
+  /** "PAN missing (higher TDS may apply)" when the deductee has no PAN. */
+  note: string | null;
+  /** The date credited: the document's date. */
+  date: string;
+  /** The amount credited: the document's taxable value (null for a deduction posted by hand). */
+  amountCreditedPaise: number | null;
+  tdsPaise: number;
+  rateBps: number | null;
+  document: string;
+}
+
+export interface TdsQuarterMonth {
+  month: string;
+  /** TDS deposited against the month, the oldest month first, as the register applies it. */
+  depositedPaise: number;
+  /** The `tds_deposit` filing record of the month, or null ("Challan not recorded"). */
+  challan: { date: string; reference: string } | null;
+}
+
+export interface TdsQuarter {
+  fy: string;
+  quarter: 1 | 2 | 3 | 4;
+  from: string;
+  to: string;
+  dueOn: string;
+  note: string;
+  deductions: TdsDeduction[];
+  challans: TdsQuarterMonth[];
+}
+
+/** The three months (YYYY-MM) of a quarter of FY "26-27": Q1 April to June ... Q4 January to March. */
+export function quarterMonths(fy: string, quarter: 1 | 2 | 3 | 4): string[] {
+  const start = 2000 + Number(fy.slice(0, 2));
+  return [0, 1, 2].map((i) => {
+    const m = 4 + (quarter - 1) * 3 + i; // 4..15
+    const y = m > 12 ? start + 1 : start;
+    return `${y}-${String(((m - 1) % 12) + 1).padStart(2, '0')}`;
+  });
+}
+
+/** Form 26Q due dates: 31 July, 31 October, 31 January, 31 May. */
+export function tdsQuarterDueOn(fy: string, quarter: 1 | 2 | 3 | 4): string {
+  const start = 2000 + Number(fy.slice(0, 2));
+  return ({ 1: `${start}-07-31`, 2: `${start}-10-31`, 3: `${start + 1}-01-31`, 4: `${start + 1}-05-31` } as const)[quarter];
+}
+
+function monthEnd(month: string): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+/**
+ * The working for a quarter's TDS statement: one row per posted deduction in the quarter (purchase
+ * bill, RA bill, commission, or a hand-posted journal crediting 2140; a cancelled one is left out),
+ * and for each month the challan from the filing record with the deposit the register applies.
+ */
+export async function tdsQuarter(db: DbOrTx, fy: string, quarter: 1 | 2 | 3 | 4): Promise<TdsQuarter> {
+  const months = quarterMonths(fy, quarter);
+  const from = `${months[0]}-01`;
+  const to = monthEnd(months[2]!);
+  const tds = await systemAccount(db, TDS_PAYABLE_ACCOUNT);
+  const reversal = alias(journalEntries, 'reversal');
+  const rows = await db
+    .select({
+      date: sql<string>`${journalEntries.date}::text`,
+      entryNo: journalEntries.entryNo,
+      sourceType: journalEntries.sourceType,
+      partyId: journalLines.partyId,
+      credit: journalLines.creditPaise,
+      billSection: purchaseBills.tdsSection,
+      billTaxable: purchaseBills.taxablePaise,
+      billBps: purchaseBills.tdsBps,
+      raSection: raBills.tdsSection,
+      raGross: raBills.grossPaise,
+      raBps: raBills.tdsBps,
+      commissionBase: commissions.amountPaise,
+      commissionBps: commissions.tdsBps,
+    })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+    .leftJoin(reversal, eq(reversal.reversalOf, journalEntries.id))
+    .leftJoin(purchaseBills, sql`${journalEntries.sourceType} = 'purchase_bill' and ${purchaseBills.id} = ${journalEntries.sourceId}`)
+    .leftJoin(raBills, sql`${journalEntries.sourceType} = 'ra_bill' and ${raBills.id} = ${journalEntries.sourceId}`)
+    .leftJoin(commissions, sql`${journalEntries.sourceType} = 'commission' and ${commissions.id} = ${journalEntries.sourceId}`)
+    .where(
+      and(
+        eq(journalLines.accountId, tds.id),
+        sql`${journalLines.creditPaise} > 0`,
+        sql`${journalEntries.reversalOf} is null`,
+        sql`${reversal.id} is null`,
+        gte(journalEntries.date, from),
+        lte(journalEntries.date, to),
+      ),
+    )
+    .orderBy(asc(journalEntries.date), asc(journalEntries.entryNo));
+
+  const ids = [...new Set(rows.map((r) => r.partyId).filter((p): p is string => !!p))];
+  const info = new Map(
+    ids.length === 0
+      ? []
+      : (await db.select({ id: parties.id, name: parties.name, pan: parties.pan }).from(parties).where(inArray(parties.id, ids))).map((p) => [p.id, p]),
+  );
+  const deductions: TdsDeduction[] = rows.map((r) => {
+    const section = r.sourceType === 'commission' ? COMMISSION_SECTION : (r.billSection ?? r.raSection ?? OTHER_SECTION);
+    const amountCreditedPaise = r.billTaxable ?? r.raGross ?? r.commissionBase ?? null;
+    const rateBps = r.sourceType === 'purchase_bill' ? r.billBps : r.sourceType === 'ra_bill' ? r.raBps : r.sourceType === 'commission' ? r.commissionBps : null;
+    const p = r.partyId ? info.get(r.partyId) : undefined;
+    const pan = p?.pan ?? null;
+    return {
+      section,
+      partyId: r.partyId,
+      deductee: p?.name ?? '',
+      pan,
+      note: pan ? null : PAN_MISSING,
+      date: r.date,
+      amountCreditedPaise,
+      tdsPaise: r.credit,
+      rateBps: rateBps ?? null,
+      document: r.entryNo,
+    };
+  });
+
+  const register = await tdsRegister(db, fy);
+  const filings = await db
+    .select({ period: complianceFilings.period, filedOn: complianceFilings.filedOn, reference: complianceFilings.reference })
+    .from(complianceFilings)
+    .where(and(eq(complianceFilings.kind, 'tds_deposit'), inArray(complianceFilings.period, months)));
+  const filed = new Map(filings.map((f) => [f.period, f]));
+  const challans = months.map((month) => {
+    const f = filed.get(month);
+    return {
+      month,
+      depositedPaise: register.months.filter((m) => m.month === month).reduce((s, m) => s + m.depositedPaise, 0),
+      challan: f ? { date: String(f.filedOn), reference: f.reference } : null,
+    };
+  });
+
+  return { fy, quarter, from, to, dueOn: tdsQuarterDueOn(fy, quarter), note: TDS_QUARTER_NOTE, deductions, challans };
 }

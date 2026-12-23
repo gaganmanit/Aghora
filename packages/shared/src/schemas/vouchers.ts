@@ -67,3 +67,9 @@ export const voucherPatchSchema = z
   .strict()
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");
 export type VoucherPatch = z.infer<typeof voucherPatchSchema>;
+
+/**
+ * Pass 9, 1.2: the owner's reason for approving cash of ₹2 lakh or more from one person in a day
+ * (section 269ST, 1961 Act; CA to confirm the 2025 Act section). Sent with the approval.
+ */
+export const cashLimitReasonSchema = z.string().trim().min(3, "Give a reason of at least 3 characters").max(300);

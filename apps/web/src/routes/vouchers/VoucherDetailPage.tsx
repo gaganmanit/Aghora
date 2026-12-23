@@ -23,7 +23,10 @@ import {
   StatusBadge,
   type Column,
 } from '../../components/ui';
-import { useWorkflowActions } from '../../components/WorkflowActions';
+import { useWorkflowActions, useWorkflowContext } from '../../components/WorkflowActions';
+import { ACTIONS } from '@aghora/shared';
+import { allowedActions } from '../../workflow';
+import { ApproveWithReason, CashWarnings } from './CashWarning';
 import { accountLabel, byId, projectLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { VOUCHER_LABEL, voucherKey, type VoucherDetail, type VoucherLineRow } from './types';
 import { VoucherForm } from './VoucherForm';
@@ -64,7 +67,18 @@ function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: u
   const isCreator = v.createdBy === me.id;
   const mayAttach = isDraft && (isCreator || can(me.role, 'vouchers.create'));
   const fileInputId = `voucher-file-${v.id}`;
-  const workflow = useWorkflowActions({ docType: 'voucher', doc: v, attachmentInputId: mayAttach ? fileInputId : undefined });
+  // Pass 9, 1.2: a cash receipt over the limit is approved only with the owner's reason.
+  const wctx = useWorkflowContext();
+  const receiptOverLimit = v.type === 'receipt' && !!v.cashWarnings?.some((w) => w.kind === 'receipt');
+  const mayApprove =
+    receiptOverLimit &&
+    allowedActions({ role: me.role, userId: me.id, status: v.status, createdBy: v.createdBy, creatorRole: v.createdByRole ?? undefined, ownerSelfApprove: wctx.ownerSelfApprove, awaitingMe: false }).includes('approve');
+  const workflow = useWorkflowActions({
+    docType: 'voucher',
+    doc: v,
+    attachmentInputId: mayAttach ? fileInputId : undefined,
+    ...(receiptOverLimit ? { only: ACTIONS.filter((a) => a !== 'approve') } : {}),
+  });
   const projectName = (pid: string | null) => (pid && projects.get(pid) ? projectLabel(projects.get(pid)!) : '');
   const partyIds = [...new Set(v.lines.map((l) => l.partyId).filter((p): p is string => !!p))];
   const lineProjects = [...new Set(v.lines.map((l) => l.projectId).filter((p): p is string => !!p))];
@@ -118,7 +132,7 @@ function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: u
               </>
             }
             actions={
-              (isDraft && isCreator) || workflow.buttons ? (
+              (isDraft && isCreator) || workflow.buttons || mayApprove ? (
                 <>
                   {isDraft && isCreator && (
                     <Button variant="secondary" icon={Pencil} onClick={() => setEditing(v)}>
@@ -126,11 +140,13 @@ function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: u
                     </Button>
                   )}
                   {workflow.buttons}
+                  {mayApprove && <ApproveWithReason voucherId={v.id} />}
                 </>
               ) : undefined
             }
           />
           {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+          <CashWarnings warnings={v.cashWarnings} />
 
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
             <div className="min-w-0 space-y-5">

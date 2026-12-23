@@ -4,6 +4,7 @@ import {
   ACTIONS,
   DOC_STATUSES,
   VOUCHER_TYPES,
+  cashLimitReasonSchema,
   dateSchema,
   voucherCreateSchema,
   voucherPatchSchema,
@@ -13,6 +14,13 @@ import { requirePermission, requireRole } from '../auth/guard.js';
 import { transition, withPeople } from '../approvals/workflow.js';
 import { createVoucher, getVoucher, listVouchers, updateVoucher, type VoucherEditExpectation } from './service.js';
 import { ifMatchRevision } from '../db/revision.js';
+import type { DbOrTx } from '../db/client.js';
+import { cashWarningsFor, withCashLimitReason } from './cashLimits.js';
+
+/** A voucher detail with its cash-limit warnings (Pass 9, 1.2). Warnings never refuse a step. */
+async function withCashWarnings<T extends { id: string; type: string; date: string; status: string }>(db: DbOrTx, v: T) {
+  return { ...v, cashWarnings: await cashWarningsFor(db, v) };
+}
 
 function editExpectation(req: FastifyRequest): VoucherEditExpectation {
   const revision = req.headers['if-match'], operator = req.headers['x-expected-operator-id'];
@@ -27,6 +35,8 @@ const actionBody = z
     comment: z.string().max(500).optional(),
     /** cancel only: date of the reversal (default today, IST). */
     date: dateSchema.optional(),
+    /** approve only (Pass 9, 1.2): the owner's reason for cash of ₹2 lakh or more from one person in a day. */
+    cashLimitReason: cashLimitReasonSchema.optional(),
   })
   .strict();
 const listQuery = z.object({
@@ -53,14 +63,14 @@ export async function voucherRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/vouchers/:id', { preHandler: readers }, async (req) => {
     const { id } = idParams.parse(req.params);
-    return withPeople(app.db, await getVoucher(app.db, id));
+    return withCashWarnings(app.db, await withPeople(app.db, await getVoucher(app.db, id)));
   });
 
   app.post('/api/vouchers', { preHandler: writers }, async (req, reply) => {
     const body = voucherCreateSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => createVoucher(tx, body, actor, audit));
-    return reply.status(201).send(await withPeople(app.db, created));
+    return reply.status(201).send(await withCashWarnings(app.db, await withPeople(app.db, created)));
   });
 
   app.patch('/api/vouchers/:id', { preHandler: writers }, async (req) => {
@@ -68,7 +78,7 @@ export async function voucherRoutes(app: FastifyInstance): Promise<void> {
     const patch = voucherPatchSchema.parse(req.body);
     const expected = editExpectation(req);
     const { actor, audit } = actorAndAudit(req);
-    return app.db.transaction(async (tx) => withPeople(tx, await updateVoucher(tx, id, patch, actor, audit, expected)));
+    return app.db.transaction(async (tx) => withCashWarnings(tx, await withPeople(tx, await updateVoucher(tx, id, patch, actor, audit, expected))));
   });
 
   app.post('/api/vouchers/:id/:action', { preHandler: readers }, async (req) => {
@@ -76,8 +86,9 @@ export async function voucherRoutes(app: FastifyInstance): Promise<void> {
     const body = actionBody.parse(req.body ?? {});
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
+      if (action === 'approve') withCashLimitReason(tx, actor, body.cashLimitReason);
       await transition(tx, 'voucher', id, action, actor, body.comment, { date: body.date, audit });
-      return withPeople(tx, await getVoucher(tx, id));
+      return withCashWarnings(tx, await withPeople(tx, await getVoucher(tx, id)));
     });
   });
 }

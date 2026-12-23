@@ -139,6 +139,7 @@ export const REPORT_TABS = [
   { id: 'tds', label: 'TDS register' },
   { id: 'msme', label: 'Small supplier dues' },
   { id: 'partners', label: "Partners' year-end" },
+  { id: 'cashlimits', label: 'Cash above the limits' },
 ] as const;
 export type ReportTab = (typeof REPORT_TABS)[number]['id'];
 
@@ -155,6 +156,8 @@ export interface ReportSearch {
   asOf?: string;
   /** Financial year as "26-27" (TDS register). */
   fy?: string;
+  /** Pass 9, 1.4: a quarter of the TDS register ("1" to "4"); blank shows the whole year. */
+  quarter?: string;
 }
 
 /** One line of a statement: an account group with its accounts, or a single line. */

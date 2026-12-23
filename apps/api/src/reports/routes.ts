@@ -26,7 +26,8 @@ import { makePartnersJournal, partnersYearEnd } from './partnersYearEnd.js';
 import { partyStatement } from './partyStatement.js';
 import { daybook, type DaybookEntry } from './daybook.js';
 import { balanceSheet, profitAndLoss, statementRows } from './financialStatements.js';
-import { tdsRegister } from './tdsRegister.js';
+import { tdsQuarter, tdsRegister } from './tdsRegister.js';
+import { cashLimitsReport } from './cashLimits.js';
 import { msmeDues } from './msmeDues.js';
 import { gstSummary, type GstSummary } from './gst-summary.js';
 import { invoiceReversals } from './invoiceReversals.js';
@@ -74,7 +75,16 @@ const fySchema = z
   .regex(/^\d{2}-\d{2}$/, 'Give the financial year as 26-27')
   .refine((fy) => (Number(fy.slice(0, 2)) + 1) % 100 === Number(fy.slice(3)), 'Give the financial year as 26-27');
 const tdsRegisterQuery = z.object({ fy: fySchema, format }).strict();
+/** Pass 9, 1.4: "2026-27" is read as "26-27". */
+const tdsQuarterQuery = z
+  .object({
+    fy: z.preprocess((v) => (typeof v === 'string' && /^\d{4}-\d{2}$/.test(v) ? v.slice(2) : v), fySchema),
+    quarter: z.coerce.number().int().min(1).max(4).transform((q) => q as 1 | 2 | 3 | 4),
+    format,
+  })
+  .strict();
 const msmeQuery = z.object({ format }).strict();
+const cashLimitsQuery = z.object({ month: monthSchema, format }).strict();
 
 /** First day of the Indian financial year (1 April) containing `date`. */
 function fyStart(date: string): string {
@@ -108,6 +118,9 @@ export const CSV_HEADERS = {
   inputReversals: ['Month', 'Source', 'Bill', 'Bill ID', 'Project', 'Project ID', 'Posting date', 'Reversal date', 'Posting entry ID', 'Reversal entry ID', 'CGST', 'SGST', 'IGST'],
   statement: ['Section', 'Group', 'Code', 'Name', 'Amount'],
   tdsRegister: ['Month', 'Section', 'Deducted', 'Deposited', 'Short', 'Due on', 'Status'],
+  cashLimits: ['Date', 'Party', 'Kind', 'Total', 'Vouchers'],
+  tdsQuarter: ['section', 'deductee', 'pan', 'date', 'amount_credited', 'tds', 'rate_pct', 'document'],
+  tdsQuarterChallans: ['month', 'deposited', 'challan_date', 'challan'],
   msmeDues: ['Supplier', 'MSME', 'Udyam number', 'Bill', 'Bill date', 'Unpaid', 'Pay by', 'Days left', 'Status'],
 };
 
@@ -304,6 +317,41 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
     if (q.format === 'csv') {
       const rows = report.months.map((m) => [m.month, m.section, rupees(m.deductedPaise), rupees(m.depositedPaise), rupees(m.shortPaise), m.dueOn, m.status]);
       return sendCsv(reply, `tds-register-${q.fy}.csv`, toCsv(CSV_HEADERS.tdsRegister, rows));
+    }
+    return report;
+  });
+
+  /** Pass 9, 1.4: the quarter's TDS statement working: deductions, then the challans of its months. */
+  app.get('/api/reports/tds-quarter', guard, async (req, reply) => {
+    const q = tdsQuarterQuery.parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const report = await tdsQuarter(app.db, q.fy, q.quarter);
+    if (q.format === 'csv') {
+      const deductions = report.deductions.map((d) => [
+        d.section,
+        d.deductee,
+        d.pan ?? '',
+        d.date,
+        d.amountCreditedPaise === null ? '' : rupees(d.amountCreditedPaise),
+        rupees(d.tdsPaise),
+        d.rateBps === null ? '' : rupees(d.rateBps),
+        d.document,
+      ]);
+      const challans = report.challans.map((c) => [c.month, rupees(c.depositedPaise), c.challan?.date ?? '', c.challan?.reference ?? 'Challan not recorded']);
+      const body = toCsv(CSV_HEADERS.tdsQuarter, deductions) + '\r\n' + toCsv(CSV_HEADERS.tdsQuarterChallans, challans);
+      return sendCsv(reply, `tds-quarter-${q.fy}-Q${q.quarter}.csv`, body);
+    }
+    return report;
+  });
+
+  /** Pass 9, 1.2: cash payments over ₹10,000 a day to one person and cash receipts of ₹2 lakh, for a month. */
+  app.get('/api/reports/cash-limits', guard, async (req, reply) => {
+    const q = cashLimitsQuery.parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const report = await cashLimitsReport(app.db, q.month);
+    if (q.format === 'csv') {
+      const rows = report.rows.map((r) => [r.date, r.partyName, r.label, rupees(r.totalPaise), r.docNos.join(' ')]);
+      return sendCsv(reply, `cash-limits-${q.month}.csv`, toCsv(CSV_HEADERS.cashLimits, rows));
     }
     return report;
   });
