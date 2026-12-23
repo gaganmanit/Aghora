@@ -59,6 +59,7 @@ import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from '..
 import { createVoucher, registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
 import { assertPaymentOperator, findPaymentRequest, paymentRequestFields, registerPaymentRequestLookup } from './paymentRequest.js';
 import { reraRoutes } from './rera.js';
+import './trancheEscalation.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const DOC_TYPE = 'jv_approval';
