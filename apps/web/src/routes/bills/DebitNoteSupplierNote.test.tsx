@@ -94,4 +94,12 @@ describe("Supplier's credit note", () => {
     await waitFor(() => expect(patched).toEqual({ supplierNoteNo: 'CN-45', supplierNoteDate: '2026-12-12' }));
     expectEachMessageOnce(container);
   });
+
+  it('a note that needs no supplier credit note (unregistered supplier or no GST) does not ask for one (I-2)', async () => {
+    server.use(http.get('/api/debit-notes/dn-1', () => HttpResponse.json(note({ supplierNoteNeeded: false, cgstPaise: 0, sgstPaise: 0 }))));
+    renderApp('/debit-notes/dn-1');
+    expect(await screen.findByText('Damaged bags returned')).toBeTruthy();
+    expect(screen.queryByText(ERROR_MESSAGES.SUPPLIER_NOTE_REQUIRED)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save credit note' })).toBeNull();
+  });
 });

@@ -114,6 +114,7 @@ const headerColumns = {
   billDocNo: purchaseBills.docNo,
   partyId: debitNotes.partyId,
   partyName: parties.name,
+  partyGstin: parties.gstin,
   projectId: debitNotes.projectId,
   date: debitNotes.date,
   reason: debitNotes.reason,
@@ -132,6 +133,15 @@ const headerColumns = {
   createdAt: debitNotes.createdAt,
   updatedAt: debitNotes.updatedAt,
 };
+
+/**
+ * Review I-2: the supplier's credit note (number and date) is needed only when the note carries
+ * GST and the supplier has a GSTIN. An unregistered supplier issues no GST credit note, and a
+ * nil-tax note has nothing to match in GSTR-2B, so asking for one would invent a tax reference.
+ */
+export function supplierNoteNeeded(n: { partyGstin: string | null; cgstPaise: number; sgstPaise: number; igstPaise: number }): boolean {
+  return !!n.partyGstin && n.cgstPaise + n.sgstPaise + n.igstPaise > 0;
+}
 
 /** A note with its lines (and the bill line each takes from) and its workflow history. */
 export async function getDebitNote(db: DbOrTx, id: string) {
@@ -163,6 +173,7 @@ export async function getDebitNote(db: DbOrTx, id: string) {
     .orderBy(asc(purchaseBillLines.lineNo));
   return {
     ...note,
+    supplierNoteNeeded: supplierNoteNeeded(note),
     lines: lines.map((l) => ({ ...l, qty: l.qty === null ? null : milliToQty(qtyToMilli(l.qty)) })),
     tdsNote: ERROR_MESSAGES.DEBIT_NOTE_TDS,
     history: await historyOf(db, DOC_TYPE, id),
@@ -370,11 +381,13 @@ registerDocType<NoteDoc>(DOC_TYPE, {
   },
   async beforeApprove(tx, doc) {
     const note = await getDebitNote(tx, doc.id);
-    // Pass 8, 1.3: GSTR-2B is matched by the supplier's credit note, so it is needed to post.
-    if (!note.supplierNoteNo || !note.supplierNoteDate) {
+    // Pass 8, 1.3: GSTR-2B is matched by the supplier's credit note, so a taxed note of a
+    // registered supplier needs it to post (I-2: only then).
+    const prepared = await prepareNote(tx, asInput(note), doc.id);
+    const taxed = { partyGstin: note.partyGstin, cgstPaise: prepared.header.cgstPaise ?? 0, sgstPaise: prepared.header.sgstPaise ?? 0, igstPaise: prepared.header.igstPaise ?? 0 };
+    if (supplierNoteNeeded(taxed) && (!note.supplierNoteNo || !note.supplierNoteDate)) {
       throw new DomainError('SUPPLIER_NOTE_REQUIRED', 422, ERROR_MESSAGES.SUPPLIER_NOTE_REQUIRED);
     }
-    await prepareNote(tx, asInput(note), doc.id);
   },
   /** DN series, gapless: the entry number is the note's number. Returned goods leave site stock. */
   async post(tx, doc, actor) {

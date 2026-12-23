@@ -66,6 +66,8 @@ export interface DebitNoteSummary {
   /** Pass 8, 1.3: the supplier's credit note (needed before approval). */
   supplierNoteNo?: string | null;
   supplierNoteDate?: string | null;
+  /** Review I-2: only a taxed note of a supplier with a GSTIN needs the supplier's credit note. */
+  supplierNoteNeeded?: boolean;
   interState?: boolean;
   taxablePaise?: number;
   cgstPaise?: number;
@@ -319,7 +321,7 @@ function DebitNoteView({ n }: { n: DebitNoteDetail }) {
               ]}
             />
           </Card>
-          {office && n.status === 'draft' && !(n.supplierNoteNo && n.supplierNoteDate) && <AddSupplierNote n={n} mayEdit={n.createdBy === me.id} />}
+          {office && n.status === 'draft' && n.supplierNoteNeeded !== false && !(n.supplierNoteNo && n.supplierNoteDate) && <AddSupplierNote n={n} mayEdit={n.createdBy === me.id} />}
           <Card flush title="Lines">
             <DataTable bare label="Debit note lines" columns={columns} rows={n.lines} rowKey={(l) => l.id} />
             {hasMoney && (
