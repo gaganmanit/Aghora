@@ -17,7 +17,7 @@ import { todayIst } from '../../workflow';
 import { SiteSelect } from '../site/parts';
 import { HandoverTabs, QualityFigures } from './parts';
 import { NewTicketDialog } from './TicketPages';
-import { ClientBalanceCard, owedOf } from './HandoverDues';
+import { bookingUnclear, ClientBalanceCard, owedOf } from './HandoverDues';
 import { docKey, HANDOVER_PATH, listKey, type ChecklistLine, type HandoverDetail, type HandoverRow } from './types';
 
 type Tab = '' | 'draft' | 'submitted' | 'posted';
@@ -274,7 +274,8 @@ function HandoverView({ h }: { h: HandoverDetail }) {
     doc: h,
     labels: { submit: 'Send for issue', approve: 'Issue certificate' },
     // Pass 9, 4.3: with money due from the client, issuing goes through the Client balance card.
-    only: owedOf(h.clientBalance) > 0 ? ACTIONS.filter((a) => a !== 'approve') : undefined,
+    // Review I-2: so does choosing the booking when the unit matches none.
+    only: owedOf(h.clientBalance) > 0 || bookingUnclear(h) ? ACTIONS.filter((a) => a !== 'approve') : undefined,
     dialogs: {
       approve: { title: `Issue the certificate for ${h.unit}?`, description: `It takes an HC number. The ${h.dlpMonths}-month defect liability period runs from ${formatDate(h.handoverDate)} to ${formatDate(h.dlpEndsOn)}.`, label: 'Comment (optional)', confirm: 'Issue', comment: true, required: false },
       cancel: { title: 'Withdraw this handover?', description: 'Only possible while no defect ticket has been logged against it.', label: 'Reason', confirm: 'Withdraw', comment: true },

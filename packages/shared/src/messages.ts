@@ -332,4 +332,7 @@ export const ERROR_MESSAGES = {
   NOT_A_CONTRACTOR: 'Choose a contractor from the site list.',
   SHARE_SITE_DOCUMENTS_ONLY: 'On site you can share documents sent to your site. Ask the office to send this one.',
   HANDOVER_DUES_ACK: (amount: string) => `Tick "Hand over with ${amount} due" and write a note, then issue the handover.`,
+  // Pass 9 review fixes.
+  HANDOVER_BOOKING_UNCLEAR: 'This handover does not match one booking of the project, so we cannot tell what the client owes. Choose the booking on the handover first.',
+  HANDOVER_BOOKING_NOT_LIVE: 'Choose a live booking of this project.',
 } as const;

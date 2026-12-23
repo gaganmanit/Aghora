@@ -6,13 +6,16 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Callout, Card, Checkbox, Field, Textarea, toast } from '../../components/ui';
+import { Button, Callout, Card, Checkbox, Field, Select, Textarea, toast } from '../../components/ui';
 import { docKey, type HandoverClientBalance, type HandoverDetail } from './types';
 
 const rupees = (paise: number) => formatINR(paise).replace(/\.00$/, '');
 
 /** What the client still owes: due now plus what is not yet demanded (Pass 9, 4.3). */
 export const owedOf = (b: HandoverClientBalance | null | undefined) => (b ? b.duePaise + b.notDemandedPaise : 0);
+
+/** Review I-2: the handover matches no single live booking, so nobody can issue it yet. */
+export const bookingUnclear = (h: HandoverDetail) => (h.bookingChoices?.length ?? 0) > 0;
 
 /**
  * Pass 9, 4.3 (research QA1): the client's balance on the unit's booking, for the office. With
@@ -22,6 +25,7 @@ export const owedOf = (b: HandoverClientBalance | null | undefined) => (b ? b.du
 export function ClientBalanceCard({ h }: { h: HandoverDetail }) {
   const me = useMe().data;
   const b = h.clientBalance;
+  if (bookingUnclear(h) && h.status !== 'posted' && h.status !== 'cancelled') return <ChooseBooking h={h} />;
   if (!b && !h.duesAck) return null;
   const owed = owedOf(b);
   return (
@@ -44,6 +48,12 @@ export function ClientBalanceCard({ h }: { h: HandoverDetail }) {
           <dd className="text-right font-medium tabular-nums">{rupees(b.duePaise)}</dd>
           <dt className="text-slate-500">Not yet demanded</dt>
           <dd className="text-right font-medium tabular-nums">{rupees(b.notDemandedPaise)}</dd>
+          {(b.inApprovalPaise ?? 0) > 0 && (
+            <>
+              <dt className="pl-3 text-slate-500">Of which demand raised, waiting for approval</dt>
+              <dd className="text-right tabular-nums">{rupees(b.inApprovalPaise!)}</dd>
+            </>
+          )}
         </dl>
       )}
       {b && owed === 0 && <p className="mt-3 text-sm text-emerald-700">Nothing due from the client.</p>}
@@ -83,5 +93,74 @@ function IssueWithDues({ h, owed }: { h: HandoverDetail; owed: number }) {
         Issue with money due
       </Button>
     </div>
+  );
+}
+
+/**
+ * Review I-2: the handover's unit matches no single live booking. The owner or a manager chooses
+ * the booking, so the client's balance can be read; the owner may instead say it is for no booking.
+ */
+function ChooseBooking({ h }: { h: HandoverDetail }) {
+  const me = useMe().data;
+  const qc = useQueryClient();
+  const choices = h.bookingChoices ?? [];
+  const [bookingId, setBookingId] = useState('');
+  const [none, setNone] = useState(false);
+  const [reason, setReason] = useState('');
+  const save = useMutation({
+    mutationFn: (body: { bookingId: string } | { noBookingReason: string }) => api<HandoverDetail>(`/api/handovers/${h.id}/booking`, { method: 'PUT', body }),
+    onSuccess: (next) => {
+      qc.setQueryData(docKey('handover', h.id), next);
+      toast.success('Booking saved');
+    },
+  });
+  const canChoose = me && (me.role === 'owner' || me.role === 'manager');
+  return (
+    <Card title="Client balance" description="Which booking is this handover for?">
+      <p className="text-sm text-slate-600">
+        {h.unit} does not match one booking of this project, so the client's balance cannot be read. The certificate is issued once the booking is chosen.
+      </p>
+      <ErrorBanner error={save.error} />
+      {canChoose && !none && (
+        <div className="mt-3 space-y-3">
+          <Field label="Booking">
+            <Select value={bookingId} onChange={(e) => setBookingId(e.target.value)}>
+              <option value="">Choose…</option>
+              {choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.bookingNo}
+                  {c.unitNo ? `, unit ${c.unitNo}` : ''}, {c.clientName}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button className="w-full sm:w-auto" disabled={!bookingId} loading={save.isPending} onClick={() => save.mutate({ bookingId })}>
+              Use this booking
+            </Button>
+            {me.role === 'owner' && (
+              <Button variant="secondary" className="w-full sm:w-auto" onClick={() => setNone(true)}>
+                Not for a booking
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {canChoose && none && (
+        <div className="mt-3 space-y-3">
+          <Field label="Why is this handover for no booking?" required hint="For example, the clubhouse handed to the society.">
+            <Textarea rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button className="w-full sm:w-auto" disabled={reason.trim().length < 5} loading={save.isPending} onClick={() => save.mutate({ noBookingReason: reason.trim() })}>
+              Save
+            </Button>
+            <Button variant="secondary" className="w-full sm:w-auto" onClick={() => setNone(false)}>
+              Back
+            </Button>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }

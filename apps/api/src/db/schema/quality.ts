@@ -18,6 +18,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { users } from './identity.js';
+import { bookings } from './sales.js';
 import { workOrders } from './contracts.js';
 import { parties, projects } from './masters.js';
 import { DOC_STATUSES } from './vouchers.js';
@@ -250,6 +251,10 @@ export const handovers = pgTable(
     duesAckPaise: bigint('dues_ack_paise', { mode: 'number' }),
     duesAckNote: text('dues_ack_note'),
     duesAckBy: uuid('dues_ack_by').references(() => users.id),
+    /** Pass 9 review I-2 (migration 0091): the booking chosen when the unit matches no single booking. */
+    bookingId: uuid('booking_id').references((): AnyPgColumn => bookings.id),
+    /** Pass 9 review I-2 (migration 0091): the owner's reason when the handover is for no booking. */
+    noBookingReason: text('no_booking_reason'),
   },
   (t) => [
     siteStatusCheck('handovers_status_check', t.status),

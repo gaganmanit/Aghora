@@ -43,6 +43,11 @@ function serve(role: 'owner' | 'manager', h: HandoverDetail) {
     http.get('/api/approvals/inbox', () => HttpResponse.json([])),
     http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
     http.get('/api/handovers/:id', () => HttpResponse.json(h)),
+    http.put('/api/handovers/:id/booking', async ({ request }) => {
+      const body = (await request.json()) as { bookingId?: string };
+      posts.push({ booking: body });
+      return HttpResponse.json({ ...h, bookingId: body.bookingId ?? null, bookingChoices: [], clientBalance: { bookingId: body.bookingId, bookingNo: 'BK/26-27/0007', agreedPaise: 60_000_000, extrasAgreedPaise: 0, demandedPaise: 0, receivedPaise: 0, notDemandedPaise: 60_000_000, inApprovalPaise: 0, duePaise: 0 } });
+    }),
     http.post('/api/handovers/:id/approve', async ({ request }) => {
       posts.push(await request.json());
       return HttpResponse.json({ ...h, status: 'posted', docNo: 'HC/26-27/0001' });
@@ -90,5 +95,28 @@ describe('handover with money due', () => {
     renderApp(`/handover/${newId()}`);
     expect(await screen.findByText(/Handed over with ₹4,00,000 due/)).toBeTruthy();
     expect(screen.getByText(/Client pays on the day/)).toBeTruthy();
+  });
+
+  // Review C-1: a demand raised and still in approval is shown as owed, and named.
+  it('a demand waiting for approval is shown as owed', async () => {
+    serve('manager', handover({ clientBalance: { bookingId: newId(), bookingNo: 'BK/26-27/0001', agreedPaise: 400_000_000, extrasAgreedPaise: 0, demandedPaise: 360_000_000, receivedPaise: 360_000_000, notDemandedPaise: 40_000_000, inApprovalPaise: 40_000_000, duePaise: 0 } }));
+    renderApp(`/handover/${newId()}`);
+    expect(await screen.findByText('Of which demand raised, waiting for approval')).toBeTruthy();
+    expect(screen.getByText('The owner issues a handover with money due.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Issue certificate' })).toBeNull();
+  });
+
+  // Review I-2: no single booking matched; the office chooses it before anyone can issue.
+  it('a handover with no matched booking asks for the booking', async () => {
+    const choice = { id: newId(), bookingNo: 'BK/26-27/0007', unitNo: 'B-203', clientName: 'Mr R. Gupta (fictional)' };
+    const posts = serve('manager', handover({ unit: 'B 203 (2BHK)', clientBalance: null, bookingChoices: [choice] }));
+    const { container } = renderApp(`/handover/${newId()}`);
+    expect(await screen.findByText('Which booking is this handover for?')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Issue certificate' })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Booking'), choice.id);
+    await userEvent.click(screen.getByRole('button', { name: 'Use this booking' }));
+    await waitFor(() => expect(posts).toEqual([{ booking: { bookingId: choice.id } }]));
+    expect(screen.queryByRole('button', { name: 'Not for a booking' })).toBeNull();
+    expectEachMessageOnce(container);
   });
 });

@@ -9,6 +9,7 @@ import {
   ERROR_MESSAGES,
   formatINR,
   gstOn,
+  handoverBookingSchema,
   handoverIssueSchema,
   fyOf,
   HANDOVER_PREFIX,
@@ -67,6 +68,8 @@ const headerColumns = {
   clientName: parties.name,
   clientAddress: parties.address,
   unit: handovers.unit,
+  bookingId: handovers.bookingId,
+  noBookingReason: handovers.noBookingReason,
   handoverDate: handovers.handoverDate,
   receivedBy: handovers.receivedBy,
   dlpMonths: handovers.dlpMonths,
@@ -219,53 +222,88 @@ export interface HandoverClientBalance {
   demandedPaise: number;
   /** Everything received, token included. */
   receivedPaise: number;
-  /** Stages and agreed extras not yet demanded, less any money received ahead of demands. */
+  /**
+   * Stages and agreed extras whose demand is not yet approved (not raised, or raised and still in
+   * approval), less any money received ahead of the posted demands (review C-1).
+   */
   notDemandedPaise: number;
+  /** Of those, the stages and extras whose demand is raised and waiting for approval. */
+  inApprovalPaise: number;
   /** Demanded and not yet received. */
   duePaise: number;
 }
 
+/** A live booking of the handover's project, offered when the handover matches no single booking. */
+export interface HandoverBookingChoice {
+  id: string;
+  bookingNo: string;
+  unitNo: string | null;
+  clientName: string;
+}
+
+type HandoverRef = { projectId: string; unit: string; bookingId?: string | null; noBookingReason?: string | null };
+
 /**
- * The live booking a handover is for: the booking of the unit with the handover's unit number, or
- * else the project's one live booking without a unit (a turnkey house). Null when there is none, or
- * more than one could be meant.
+ * The booking a handover is for: the one the office chose (review I-2), else the live booking of
+ * the unit with the handover's unit number, else the project's one live booking without a unit (a
+ * turnkey house). With no match, `choices` lists the project's live bookings: when there are any,
+ * the gate refuses to issue until the office chooses one (or the owner records that there is none).
  */
-async function bookingOfHandover(db: DbOrTx, h: { projectId: string; unit: string }): Promise<string | null> {
+async function bookingOfHandover(db: DbOrTx, h: HandoverRef): Promise<{ id: string | null; choices: HandoverBookingChoice[] }> {
+  if (h.bookingId) return { id: h.bookingId, choices: [] };
+  if (h.noBookingReason) return { id: null, choices: [] };
   const rows = await db
-    .select({ id: bookings.id, unitNo: units.unitNo })
+    .select({ id: bookings.id, bookingNo: bookings.bookingNo, unitNo: units.unitNo, clientName: parties.name })
     .from(bookings)
     .leftJoin(units, eq(units.id, bookings.unitId))
-    .where(and(eq(bookings.projectId, h.projectId), ne(bookings.stage, 'cancelled')));
+    .innerJoin(parties, eq(parties.id, bookings.clientPartyId))
+    .where(and(eq(bookings.projectId, h.projectId), ne(bookings.stage, 'cancelled')))
+    .orderBy(asc(bookings.bookingNo));
   const key = normalizeKey(h.unit);
   const byUnit = rows.filter((r) => r.unitNo && normalizeKey(r.unitNo) === key);
-  if (byUnit.length === 1) return byUnit[0]!.id;
+  if (byUnit.length === 1) return { id: byUnit[0]!.id, choices: [] };
   const noUnit = rows.filter((r) => !r.unitNo);
-  return noUnit.length === 1 ? noUnit[0]!.id : null;
+  if (byUnit.length === 0 && noUnit.length === 1) return { id: noUnit[0]!.id, choices: [] };
+  return { id: null, choices: rows };
+}
+
+/** The live bookings to choose from when the handover matches none (empty when it does, or none exist). */
+export async function handoverBookingChoices(db: DbOrTx, h: HandoverRef): Promise<HandoverBookingChoice[]> {
+  return (await bookingOfHandover(db, h)).choices;
 }
 
 /**
  * What the client of the handover's booking still owes, read through the booking (Group 2's
- * `getBooking`): demanded and not received, and the stages and agreed extras not yet demanded.
- * Money received ahead of the demands first covers what is due, then what is not yet demanded.
+ * `getBooking`). Everything agreed (stages and agreed extras, with GST) that is not yet received is
+ * owed (review C-1): a stage or extra counts as demanded only once its demand invoice is posted, so
+ * a demand raised on handover day and still in approval is owed, not forgotten. Money received
+ * ahead of the posted demands first covers what is due, then what is not yet demanded.
  */
-export async function handoverClientBalance(db: DbOrTx, h: { projectId: string; unit: string }): Promise<HandoverClientBalance | null> {
-  const id = await bookingOfHandover(db, h);
+export async function handoverClientBalance(db: DbOrTx, h: HandoverRef): Promise<HandoverClientBalance | null> {
+  const { id } = await bookingOfHandover(db, h);
   if (!id) return null;
   const b = await getBooking(db, id);
   const withGst = (paise: number) => paise + gstOn(paise, b.gstBps).gstPaise;
-  const stagesLeft = b.stages.filter((s) => s.state === 'pending').reduce((sum, s) => sum + s.amountPaise + s.gstPaise, 0);
+  const openStages = b.stages.filter((s) => s.state !== 'invoiced');
+  const agreedExtras = b.extras.filter((e) => e.status === 'agreed');
+  const openExtras = agreedExtras.filter((e) => e.invoiceStatus !== 'posted');
+  const left = openStages.reduce((sum, s) => sum + s.amountPaise + s.gstPaise, 0) + openExtras.reduce((sum, e) => sum + withGst(e.amountPaise), 0);
   const live = (status: string | null, invoiceId: string | null) => !!invoiceId && status !== 'cancelled';
-  const extrasLeft = b.extras.filter((e) => e.status === 'agreed' && !live(e.invoiceStatus, e.invoiceId)).reduce((sum, e) => sum + withGst(e.amountPaise), 0);
+  const inApproval =
+    openStages.filter((s) => s.state === 'demanded').reduce((sum, s) => sum + s.amountPaise + s.gstPaise, 0) +
+    openExtras.filter((e) => live(e.invoiceStatus, e.invoiceId)).reduce((sum, e) => sum + withGst(e.amountPaise), 0);
   const received = b.money.collectedPaise;
   const ahead = Math.max(0, received - b.money.demandedPaise);
+  const notDemanded = Math.max(0, left - ahead);
   return {
     bookingId: b.id,
     bookingNo: b.bookingNo,
     agreedPaise: b.money.contractTotalPaise,
-    extrasAgreedPaise: b.extras.filter((e) => e.status === 'agreed').reduce((sum, e) => sum + withGst(e.amountPaise), 0),
+    extrasAgreedPaise: agreedExtras.reduce((sum, e) => sum + withGst(e.amountPaise), 0),
     demandedPaise: b.money.demandedPaise,
     receivedPaise: received,
-    notDemandedPaise: Math.max(0, stagesLeft + extrasLeft - ahead),
+    notDemandedPaise: notDemanded,
+    inApprovalPaise: Math.min(inApproval, notDemanded),
     duePaise: Math.max(0, b.money.demandedPaise - received),
   };
 }
@@ -288,7 +326,12 @@ async function duesAckOf(db: DbOrTx, id: string) {
  * exact figure, with a note (422 HANDOVER_DUES_ACK). The route stores the tick before the step.
  */
 async function assertDuesAcknowledged(tx: Tx, id: string, actor: Actor): Promise<void> {
-  const [h] = await tx.select({ projectId: handovers.projectId, unit: handovers.unit, duesAckPaise: handovers.duesAckPaise }).from(handovers).where(eq(handovers.id, id));
+  const [h] = await tx
+    .select({ projectId: handovers.projectId, unit: handovers.unit, bookingId: handovers.bookingId, noBookingReason: handovers.noBookingReason, duesAckPaise: handovers.duesAckPaise })
+    .from(handovers)
+    .where(eq(handovers.id, id));
+  // Review I-2: fail closed. With live bookings on the project and none matched, nobody issues.
+  if ((await handoverBookingChoices(tx, h!)).length > 0) throw new DomainError('HANDOVER_BOOKING_UNCLEAR', 409, ERROR_MESSAGES.HANDOVER_BOOKING_UNCLEAR);
   const owed = owedOf(await handoverClientBalance(tx, h!));
   if (owed === 0) {
     if (h!.duesAckPaise !== null) await tx.update(handovers).set({ duesAckPaise: null, duesAckNote: null, duesAckBy: null }).where(eq(handovers.id, id));
@@ -515,8 +558,8 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
   // Pass 9, 4.3: office roles see the client's balance and the owner's acknowledgement; a supervisor neither.
   const view = async (db: DbOrTx, id: string, user: AuthUser) => {
     const h = await getHandover(db, id);
-    if (user.role === 'supervisor') return { ...h, clientBalance: null, duesAck: null };
-    return withPeople(db, { ...h, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id) });
+    if (user.role === 'supervisor') return { ...h, bookingId: null, noBookingReason: null, clientBalance: null, duesAck: null, bookingChoices: [] };
+    return withPeople(db, { ...h, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id), bookingChoices: await handoverBookingChoices(db, h) });
   };
 
   app.get('/api/handovers', { preHandler: app.authenticate }, async (req) => {
@@ -561,6 +604,30 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
         throw err;
       }
       await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'handovers', entityId: id, before: h, after: patch });
+    });
+    return view(app.db, id, req.user);
+  });
+
+  /**
+   * Review I-2: the office (owner or manager) chooses the live booking the handover is for, while it
+   * is not yet issued; or the owner records that it is for no booking, with a reason.
+   */
+  app.put('/api/handovers/:id/booking', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = handoverBookingSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction(async (tx) => {
+      const h = await lockHandover(tx, id);
+      if (!h) throw docNotFound();
+      if (h.status === 'posted' || h.status === 'cancelled') throw new DomainError('NOT_EDITABLE', 409, `A ${h.status === 'posted' ? 'issued' : 'cancelled'} handover cannot be changed`);
+      if (body.noBookingReason && req.user.role !== 'owner') throw new DomainError('FORBIDDEN', 403, 'Only the owner can record that a handover is for no booking');
+      if (body.bookingId) {
+        const [b] = await tx.select({ id: bookings.id }).from(bookings).where(and(eq(bookings.id, body.bookingId), eq(bookings.projectId, h.projectId), ne(bookings.stage, 'cancelled')));
+        if (!b) throw new DomainError('HANDOVER_BOOKING_NOT_LIVE', 422, ERROR_MESSAGES.HANDOVER_BOOKING_NOT_LIVE);
+      }
+      const set = { bookingId: body.bookingId ?? null, noBookingReason: body.noBookingReason ?? null, duesAckPaise: null, duesAckNote: null, duesAckBy: null, updatedAt: new Date() };
+      await tx.update(handovers).set(set).where(eq(handovers.id, id));
+      await writeAudit(tx, { actor, ...audit, action: 'link_booking', entity: 'handovers', entityId: id, after: { bookingId: set.bookingId, noBookingReason: set.noBookingReason } });
     });
     return view(app.db, id, req.user);
   });

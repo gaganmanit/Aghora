@@ -215,6 +215,11 @@ export interface HandoverDetail extends HandoverRow, DocCreator {
   clientBalance?: HandoverClientBalance | null;
   /** Pass 9, 4.3: the owner's decision to hand over with money due. */
   duesAck?: { paise: number; note: string; byName: string | null } | null;
+  /** Review I-2: the booking chosen for the handover, or the owner's reason that there is none. */
+  bookingId?: string | null;
+  noBookingReason?: string | null;
+  /** Review I-2: the project's live bookings, when the handover matches none of them (office roles). */
+  bookingChoices?: Array<{ id: string; bookingNo: string; unitNo: string | null; clientName: string }>;
 }
 
 export interface HandoverClientBalance {
@@ -225,6 +230,8 @@ export interface HandoverClientBalance {
   demandedPaise: number;
   receivedPaise: number;
   notDemandedPaise: number;
+  /** Review C-1: of the not-yet-demanded, what has a demand raised and waiting for approval. */
+  inApprovalPaise?: number;
   duePaise: number;
 }
 

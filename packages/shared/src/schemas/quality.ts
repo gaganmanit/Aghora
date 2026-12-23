@@ -400,3 +400,13 @@ export const handoverIssueSchema = z
   })
   .strict();
 export type HandoverIssue = z.infer<typeof handoverIssueSchema>;
+
+/** Pass 9 review I-2: the booking a handover is for, when its unit matches no single booking. */
+export const handoverBookingSchema = z
+  .object({
+    bookingId: z.string().uuid().optional(),
+    /** The owner only: the handover is for no booking (a clubhouse, a common area), with why. */
+    noBookingReason: z.string().trim().min(5, "Say in a few words why this handover is for no booking").max(300).optional(),
+  })
+  .strict()
+  .refine((b) => (b.bookingId ? 1 : 0) + (b.noBookingReason ? 1 : 0) === 1, "Choose the booking, or say why there is none");
