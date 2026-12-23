@@ -512,6 +512,13 @@
       "when": 1797303200000,
       "tag": "0074_compliance_start_period",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797303300000,
+      "tag": "0075_rera_account_unique",
+      "breakpoints": true
     }
   ]
 }

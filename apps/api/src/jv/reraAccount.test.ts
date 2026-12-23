@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ERROR_MESSAGES } from '@aghora/shared';
 import { auditLog } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { bookings } from '../db/schema/sales.js';
@@ -100,5 +101,15 @@ describe('RERA account', () => {
     const [p] = await w.db.insert(projects).values({ code: 'GV-4', name: 'Green Valley Phase 4', type: 'development', siteAddress: 'Bhopal', stateCode: '23' }).returning();
     const r = ok(await call(w.app, w.accountant, 'GET', `/api/projects/${p!.id}/rera-account`));
     expect(r).toMatchObject({ reraNo: null, accountName: null, collectionsPaise: 0, requiredPaise: 0, paidInPaise: 0, shortPaise: 0 });
+  });
+
+  it('one bank account is the RERA account of one project only (M-3)', async () => {
+    const [p] = await w.db.insert(projects).values({ code: 'GV-5', name: 'Green Valley Phase 5', type: 'development', siteAddress: 'Kolar Road, Bhopal', stateCode: '23' }).returning();
+    const refused = await setRera(w.owner, p!.id, { reraNo: 'P-BPL-26-5678', reraAccountId: reraBank });
+    fails(refused, 409, 'RERA_ACCOUNT_IN_USE');
+    expect(JSON.parse(refused.body).message).toBe(ERROR_MESSAGES.RERA_ACCOUNT_IN_USE('GV-3'));
+    ok(await setRera(w.owner, p!.id, { reraNo: 'P-BPL-26-5678', reraAccountId: otherBank }));
+    // The database refuses it too.
+    await expect(w.db.update(projects).set({ reraAccountId: reraBank }).where(eq(projects.id, p!.id))).rejects.toThrow();
   });
 });

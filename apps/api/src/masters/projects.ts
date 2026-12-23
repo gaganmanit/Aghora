@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { ERROR_MESSAGES, geofenceRule, projectCreateSchema, projectPatchSchema, projectReraSchema } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
@@ -103,6 +103,9 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         if (!a || a.isGroup || !a.isCashBank || !a.active || parent?.systemKey !== '1120') {
           throw new DomainError('NOT_A_BANK_ACCOUNT', 422, ERROR_MESSAGES.NOT_A_BANK_ACCOUNT);
         }
+        // Review M-3: a shared account would count each project's deposits for the other.
+        const [taken] = await tx.select({ code: projects.code }).from(projects).where(and(eq(projects.reraAccountId, body.reraAccountId), ne(projects.id, id)));
+        if (taken) throw new DomainError('RERA_ACCOUNT_IN_USE', 409, ERROR_MESSAGES.RERA_ACCOUNT_IN_USE(taken.code));
       }
       const [after] = await tx.update(projects).set({ reraNo: body.reraNo, reraAccountId: body.reraAccountId }).where(eq(projects.id, id)).returning();
       await writeAudit(tx, { ...auditContext(req), action: 'rera', entity: 'projects', entityId: id, before: { reraNo: before.reraNo, reraAccountId: before.reraAccountId }, after: body });

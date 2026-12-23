@@ -243,6 +243,7 @@ export const ERROR_MESSAGES = {
   RECEIPT_NOT_POSTED: 'This receipt is not approved yet, so it cannot be printed or sent. Approve its voucher first.',
   NOTHING_OVERDUE: 'No stage of this booking is overdue, so there is nothing to remind the client about.',
   NOT_A_DEVELOPMENT_PROJECT: 'Only a development project has a RERA account.',
+  RERA_ACCOUNT_IN_USE: (project: string) => `That bank account is already the RERA account of ${project}. Each project needs its own RERA account.`,
   NOT_A_BANK_ACCOUNT: 'Choose a bank account under Bank Accounts (1120) as the RERA account.',
   // Pass 8, Group 3: stock and assets, contracts, site reporting.
   WORK_ORDER_REQUIRED: 'Choose the work order this material is for.',

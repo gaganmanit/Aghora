@@ -10,6 +10,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -104,5 +105,7 @@ export const projects = pgTable(
   (t) => [
     check('projects_type_check', sql`${t.type} in ('turnkey', 'development')`),
     check('projects_status_check', sql`${t.status} in ('active', 'closed')`),
+    /** Review M-3 (0075): one RERA account per project. */
+    uniqueIndex('projects_rera_account_unique').on(t.reraAccountId).where(sql`${t.reraAccountId} is not null`),
   ],
 );
