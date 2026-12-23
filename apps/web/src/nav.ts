@@ -39,6 +39,7 @@ import {
   Tags,
   Target,
   Users,
+  Wallet,
   WalletCards,
   Warehouse,
 } from 'lucide-react';
@@ -96,6 +97,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // Site: the day on site.
   { label: 'Daily reports', path: '/dpr', group: 'Site', icon: NotebookPen, allowed: (r) => office(r) || can(r, 'dpr.create') },
   { label: 'Labour', path: '/labour', group: 'Site', icon: HardHat, allowed: (r) => can(r, 'attendance.mark') || can(r, 'wages.create') },
+  // Pass 8, 3.7: spends and kharchi from the site imprest.
+  { label: 'Site cash', path: '/site-cash', group: 'Site', icon: Wallet, allowed: (r) => office(r) || can(r, 'site_cash.record') },
   // Quality: inspections through handover.
   { label: 'Inspections', path: '/quality', group: 'Quality', icon: ClipboardPen, allowed: () => true },
   { label: 'Snags', path: '/snags', group: 'Quality', icon: ListChecks, allowed: () => true },

@@ -470,6 +470,13 @@
       "when": 1797302600000,
       "tag": "0068_equipment_hire_bills",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797302700000,
+      "tag": "0069_site_cash_entries",
+      "breakpoints": true
     }
   ]
 }

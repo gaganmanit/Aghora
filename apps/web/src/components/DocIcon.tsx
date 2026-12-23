@@ -1,6 +1,6 @@
 import type { DocType } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
-import { ArchiveX, ArrowLeftRight, BadgeCheck, Calculator, CalendarCheck, ClipboardCheck, ClipboardList, FileSignature, FileSpreadsheet, FileText, Handshake, HardHat, KeyRound, LandPlot, ListChecks, NotebookPen, PackageCheck, PackageX, ReceiptIndianRupee, ReceiptText, Ruler, ShieldCheck, ShoppingCart, Siren, Wrench } from 'lucide-react';
+import { ArchiveX, ArrowLeftRight, BadgeCheck, Calculator, CalendarCheck, ClipboardCheck, ClipboardList, FileSignature, FileSpreadsheet, FileText, Handshake, HardHat, KeyRound, LandPlot, ListChecks, NotebookPen, PackageCheck, PackageX, ReceiptIndianRupee, ReceiptText, Ruler, ShieldCheck, ShoppingCart, Siren, Wallet, Wrench } from 'lucide-react';
 import { cn } from './ui/cn';
 
 export const DOC_ICON: Record<DocType, LucideIcon> = {
@@ -33,6 +33,7 @@ export const DOC_ICON: Record<DocType, LucideIcon> = {
   channel_partner: Handshake,
   debit_note: ReceiptText,
   wo_variation: FileSignature,
+  site_cash: Wallet,
 };
 
 /** Soft tint per document type, so lists of mixed documents scan quickly. */
@@ -66,6 +67,7 @@ export const DOC_TONE: Record<DocType, string> = {
   channel_partner: 'bg-fuchsia-50 text-fuchsia-600',
   debit_note: 'bg-amber-50 text-amber-700',
   wo_variation: 'bg-orange-50 text-orange-600',
+  site_cash: 'bg-emerald-50 text-emerald-600',
 };
 
 /** The document type's icon in a tinted square. */

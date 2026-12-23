@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   date,
@@ -18,7 +19,8 @@ import { materialNorms, workOrderItems } from './contracts.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { items } from './procurement.js';
-import { DOC_STATUSES } from './vouchers.js';
+import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
+import { accounts, journalEntries } from './accounting.js';
 
 /**
  * Site execution (M10, M9 depth): project tasks for attendance, the attendance day record
@@ -229,5 +231,45 @@ export const dprAlignments = pgTable(
   (t) => [
     check('dpr_alignments_flag_check', sql`${t.flag} in ('ok', 'over', 'under', 'no_issue')`),
     index('dpr_alignments_dpr_idx').on(t.dprId),
+  ],
+);
+
+/**
+ * Pass 8, 3.7: cash paid out at a site from its imprest (1160): a spend to a head, or kharchi
+ * (an advance) to a labourer. Recorded on the phone, checked and approved like a voucher; the
+ * approval posts it and its number is the journal entry's.
+ */
+export const siteCashEntries = pgTable(
+  'site_cash_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    date: date('date').notNull(),
+    kind: text('kind', { enum: ['spend', 'kharchi'] }).notNull(),
+    accountId: uuid('account_id').references(() => accounts.id),
+    labourPartyId: uuid('labour_party_id').references(() => parties.id),
+    amountPaise: bigint('amount_paise', { mode: 'number' }).notNull(),
+    note: text('note'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    docNo: text('doc_no').unique(),
+    journalEntryId: uuid('journal_entry_id')
+      .unique()
+      .references(() => journalEntries.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('site_cash_entries_kind_check', sql`${t.kind} in ('spend', 'kharchi')`),
+    check('site_cash_entries_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
+    check('site_cash_entries_amount_check', sql`${t.amountPaise} > 0`),
+    check('site_cash_entries_spend_check', sql`(${t.kind} = 'spend') = (${t.accountId} is not null)`),
+    check('site_cash_entries_kharchi_check', sql`(${t.kind} = 'kharchi') = (${t.labourPartyId} is not null)`),
+    check('site_cash_entries_posted_check', postedCheckSql(t)),
+    index('site_cash_entries_project_idx').on(t.projectId, t.date),
   ],
 );

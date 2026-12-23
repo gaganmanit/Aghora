@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, can, canTransition, checkTransition, DOC_STATUSES, PERMISSIONS, ROLES, type Action, type Permission, type Role } from "./permissions";
+import { ACTIONS, can, canTransition, checkDocTransition, checkTransition, DOC_STATUSES, PERMISSIONS, ROLES, type Action, type Permission, type Role } from "./permissions";
 
 const EXPECTED: Record<Permission, Role[]> = {
   "masters.write": ["owner", "manager", "accountant"],
@@ -47,6 +47,7 @@ const EXPECTED: Record<Permission, Role[]> = {
   "dms.manage": ["owner", "manager", "accountant"],
   "escalations.manage": ["owner"],
   "budgets.manage": ["owner"],
+  "site_cash.record": ["owner", "manager", "supervisor"],
 };
 
 describe("can", () => {
@@ -158,5 +159,24 @@ describe("checkTransition / canTransition", () => {
     expect(canTransition("owner", "delete" as Action, { ...base, status: "draft" })).toBe(false);
     expect(ACTIONS).toEqual(["submit", "verify", "approve", "reject", "cancel", "discard"]);
     expect(DOC_STATUSES).toEqual(["draft", "submitted", "verified", "posted", "cancelled"]);
+  });
+});
+
+describe("site cash (Pass 8, 3.7): a manager checks, the owner or accountant approves", () => {
+  const base = { isCreator: false, creatorRole: "supervisor" as Role, ownerSelfApprove: false };
+  it("the supervisor sends; a manager checks; the accountant approves", () => {
+    expect(checkDocTransition("site_cash", "supervisor", "submit", { ...base, status: "draft", isCreator: true })).toEqual({ ok: true, to: "submitted" });
+    expect(checkDocTransition("site_cash", "supervisor", "verify", { ...base, status: "submitted" })).toMatchObject({ ok: false, code: "FORBIDDEN" });
+    expect(checkDocTransition("site_cash", "accountant", "verify", { ...base, status: "submitted" })).toMatchObject({ ok: false, code: "FORBIDDEN" });
+    expect(checkDocTransition("site_cash", "manager", "verify", { ...base, status: "submitted" })).toEqual({ ok: true, to: "verified" });
+    expect(checkDocTransition("site_cash", "manager", "approve", { ...base, status: "verified" })).toMatchObject({ ok: false, code: "FORBIDDEN" });
+    expect(checkDocTransition("site_cash", "accountant", "approve", { ...base, status: "verified" })).toEqual({ ok: true, to: "posted" });
+    expect(checkDocTransition("site_cash", "owner", "approve", { ...base, status: "verified" })).toEqual({ ok: true, to: "posted" });
+    expect(checkDocTransition("site_cash", "accountant", "reject", { ...base, status: "verified" })).toEqual({ ok: true, to: "draft" });
+  });
+  it("nobody checks or approves their own entry", () => {
+    expect(checkDocTransition("site_cash", "manager", "verify", { ...base, creatorRole: "manager", status: "submitted", isCreator: true })).toMatchObject({ ok: false, code: "SELF_VERIFY" });
+    expect(checkDocTransition("site_cash", "owner", "approve", { ...base, creatorRole: "owner", status: "verified", isCreator: true })).toMatchObject({ ok: false, code: "SELF_APPROVE" });
+    expect(checkDocTransition("site_cash", "accountant", "approve", { ...base, status: "submitted" })).toMatchObject({ ok: false, code: "INVALID_TRANSITION" });
   });
 });

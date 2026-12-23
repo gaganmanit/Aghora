@@ -83,6 +83,8 @@ export const PERMISSIONS = {
   "escalations.manage": ["owner"],
   /** Set project budgets by cost head. */
   "budgets.manage": ["owner"],
+  /** Pass 8, 3.7: record site cash spends and kharchi (a manager checks, the owner or accountant approves). */
+  "site_cash.record": ["owner", "manager", "supervisor"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -124,6 +126,7 @@ export const DOC_TYPES = [
   "channel_partner",
   "debit_note",
   "wo_variation",
+  "site_cash",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -158,6 +161,7 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   channel_partner: "partners.manage",
   debit_note: "bills.create",
   wo_variation: "contracts.manage",
+  site_cash: "site_cash.record",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
@@ -449,6 +453,8 @@ export function checkDocTransition(docType: DocType, role: Role, action: Action,
     case "asset_verification":
     case "channel_partner":
       return checkDraftOnly(role, action, c);
+    case "site_cash":
+      return checkSiteCash(role, action, c);
     default:
       if ((SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return checkSiteApproval(docType, role, action, c);
       if (NO_WORKFLOW_DOCS.includes(docType)) return deny("INVALID_TRANSITION");
@@ -465,4 +471,19 @@ export function pendingAction(docType: DocType, status: DocStatus): Action | und
   if (docType === "grn" || docType === "vendor_verification" || docType === "attendance_day" || docType === "asset_verification" || docType === "channel_partner" || NO_WORKFLOW_DOCS.includes(docType)) return undefined;
   if (docType === "indent" || docType === "measurement" || docType === "dpr" || docType === "quotation" || (SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return status === "submitted" ? "approve" : undefined;
   return status === "submitted" ? "verify" : status === "verified" ? "approve" : undefined;
+}
+
+/**
+ * Pass 8, 3.7: site cash (spends and kharchi). Maker-checker as vouchers, except that the
+ * accountant may approve as well as the owner: the maker submits; a manager (or the owner)
+ * verifies, never their own entry, and a manager's entry is verified by the owner; the owner
+ * or the accountant approves, never their own entry (the owner with owner self-approval).
+ * Cancel (reversing the posting) is the owner's; discard the maker's or the owner's.
+ */
+function checkSiteCash(role: Role, action: Action, c: TransitionContext): TransitionCheck {
+  if (action !== "approve" && !(action === "reject" && c.status === "verified")) return checkTransition(role, action, c);
+  if (!FROM[action].includes(c.status)) return deny("INVALID_TRANSITION");
+  if (role !== "owner" && role !== "accountant") return deny("FORBIDDEN");
+  if (c.isCreator && !(role === "owner" && c.ownerSelfApprove)) return deny("SELF_APPROVE");
+  return { ok: true, to: TO[action] };
 }

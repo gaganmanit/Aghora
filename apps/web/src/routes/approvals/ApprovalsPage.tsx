@@ -114,6 +114,7 @@ const TYPE_TAB: Record<DocType, string> = {
   channel_partner: 'Channel partners',
   debit_note: 'Debit notes',
   wo_variation: 'Work order variations',
+  site_cash: 'Site cash',
 };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */

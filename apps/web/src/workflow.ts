@@ -31,6 +31,7 @@ export const DOC_API_PATH: Record<DocType, string> = {
   channel_partner: '/api/channel-partners',
   debit_note: '/api/debit-notes',
   wo_variation: '/api/wo-variations',
+  site_cash: '/api/site-cash',
 };
 
 export const DOC_LABEL: Record<DocType, string> = {
@@ -63,6 +64,7 @@ export const DOC_LABEL: Record<DocType, string> = {
   channel_partner: 'Channel partner',
   debit_note: 'Debit note',
   wo_variation: 'Work order variation',
+  site_cash: 'Site cash',
 };
 
 /** Screen that shows one document of each type (a route with an `$id` param). */
@@ -96,6 +98,7 @@ export const DOC_DETAIL_ROUTE: Record<DocType, string> = {
   channel_partner: '/channel-partners/$id',
   debit_note: '/debit-notes/$id',
   wo_variation: '/wo-variations/$id',
+  site_cash: '/site-cash/$id',
 };
 
 export const ACTION_LABEL: Record<Action, string> = {

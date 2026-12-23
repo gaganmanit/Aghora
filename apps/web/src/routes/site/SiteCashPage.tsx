@@ -1,0 +1,160 @@
+import { can, formatINR, SITE_CASH_KIND_LABEL } from '@aghora/shared';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { CalendarDays, FolderKanban, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useMe } from '../../auth';
+import { DocHistory } from '../../components/DocHistory';
+import { DocLoadError } from '../../components/DocLoadError';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { BackLink, buttonClass, Card, DataTable, DetailList, DocPageSkeleton, Field, formatDate, Money, PageHeader, StatCard, StatusBadge, type Column } from '../../components/ui';
+import { useWorkflowActions } from '../../components/WorkflowActions';
+import { PhotosCard, SiteSelect } from './parts';
+import { rupees, SITE_CASH_PATH, siteCashDocKey, useSiteCash, type SiteCashDetail, type SiteCashEntry } from './SiteCashForm';
+
+/** What an entry was for: the head of a spend, or the labourer given kharchi. */
+const whatFor = (e: SiteCashEntry) => (e.kind === 'spend' ? (e.headName ?? 'Spend') : `Kharchi to ${e.labourName ?? 'a labourer'}`);
+
+/**
+ * Pass 8, 3.7 /site-cash: the cash held at a site (Site Imprest, 1160) and what was paid from it.
+ * A supervisor sees their own sites only; the office sees every site and approves from here or
+ * the approvals inbox. The office tops the site up with an ordinary contra voucher.
+ */
+export function SiteCashPage() {
+  const me = useMe().data;
+  const navigate = useNavigate();
+  const [projectId, setProjectId] = useState('');
+  const site = useSiteCash(projectId);
+  const mayRecord = !!me && can(me.role, 'site_cash.record');
+  const columns: Column<SiteCashEntry>[] = [
+    { header: 'Date', width: '104px', cell: (e) => <span className="whitespace-nowrap tabular-nums">{formatDate(e.date)}</span> },
+    {
+      header: 'Paid for',
+      cell: (e) => (
+        <div className="min-w-0">
+          <p className="font-medium text-slate-900">{whatFor(e)}</p>
+          {e.note && <p className="mt-0.5 truncate text-label text-slate-500">{e.note}</p>}
+        </div>
+      ),
+    },
+    { header: 'Amount', numeric: true, cell: (e) => <Money paise={e.amountPaise} className="font-medium" /> },
+    { header: 'Status', cell: (e) => <StatusBadge status={e.status} size="sm" /> },
+  ];
+  return (
+    <div>
+      <PageHeader
+        title="Site cash"
+        description="Cash paid out at site: spends with a photo of the bill, and kharchi to labourers. A manager checks each one and the accountant approves it."
+        actions={
+          mayRecord && (
+            <Link to="/site-cash/new" search={projectId ? { projectId } : {}} className={buttonClass()}>
+              <Plus className="size-4" aria-hidden="true" />
+              Pay from site cash
+            </Link>
+          )
+        }
+      />
+      <div className="mb-4 max-w-sm">
+        <Field label="Site">
+          <SiteSelect value={projectId} onChange={setProjectId} />
+        </Field>
+      </div>
+      {projectId && (
+        <>
+          <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <StatCard label="Cash held at site" icon={Wallet} tone="green" loading={site.isPending} value={site.data ? rupees(site.data.cashHeldPaise) : '—'} sub="Approved entries only" />
+          </div>
+          <ErrorBanner error={site.error} />
+          <DataTable
+            label="Site cash entries"
+            columns={columns}
+            rows={site.data?.entries ?? []}
+            rowKey={(e) => e.id}
+            loading={site.isPending}
+            onRowClick={(e) => void navigate({ to: '/site-cash/$id', params: { id: e.id } })}
+            pageSize={25}
+            empty="Nothing paid from site cash yet."
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+const STEPS = { submit: 'Sent for checking', verify: 'Checked', approve: 'Approved and posted', reject: 'Sent back', cancel: 'Cancelled and reversed', discard: 'Discarded' };
+
+/** /site-cash/$id: one entry with its photo, history and the next approval step. */
+export function SiteCashDetailPage({ id }: { id: string }) {
+  const q = useQuery({ queryKey: siteCashDocKey(id), queryFn: () => api<SiteCashDetail>(`/api/site-cash/${id}`) });
+  const me = useMe().data;
+  if (q.error) return <DocLoadError error={q.error} backTo={SITE_CASH_PATH} backLabel="Site cash" />;
+  if (!q.data || !me) return <DocPageSkeleton />;
+  return <SiteCashView e={q.data} />;
+}
+
+function SiteCashView({ e }: { e: SiteCashDetail }) {
+  const me = useMe().data!;
+  const navigate = useNavigate();
+  const inputId = `sc-file-${e.id}`;
+  const draft = e.status === 'draft';
+  const mine = e.createdBy === me.id;
+  const { buttons, feedback } = useWorkflowActions({
+    docType: 'site_cash',
+    doc: e,
+    submitRevision: e.updatedAt,
+    labels: { submit: 'Send for approval', verify: 'Checked', approve: 'Approve and post' },
+    dialogs: {
+      cancel: { title: 'Cancel this entry?', description: 'The posting is reversed: the cash is back in the site imprest and the head or the advance is undone.', label: 'Reason', confirm: 'Cancel entry', comment: true },
+    },
+    onDone: (a) => {
+      if (a === 'discard') void navigate({ to: SITE_CASH_PATH });
+    },
+  });
+  return (
+    <div>
+      <PageHeader
+        eyebrow={<BackLink to={SITE_CASH_PATH}>Site cash</BackLink>}
+        title={`${rupees(e.amountPaise)} · ${whatFor(e)}`}
+        badge={<StatusBadge status={e.status} />}
+        meta={
+          <>
+            <span className="font-medium text-slate-700">{e.docNo ?? 'Numbered on approval'}</span>
+            <span aria-hidden="true">·</span>
+            <span>{SITE_CASH_KIND_LABEL[e.kind]}</span>
+            <span aria-hidden="true">·</span>
+            <span>{e.projectCode}</span>
+          </>
+        }
+        actions={buttons}
+      />
+      {feedback && <div className="-mt-2 mb-5">{feedback}</div>}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+        <Card flush>
+          <DetailList
+            items={[
+              { label: 'Amount', icon: Wallet, value: formatINR(e.amountPaise), sub: e.kind === 'spend' ? `Dr ${e.headCode ?? ''} ${e.headName ?? ''}, Cr 1160 Site Imprest` : 'Dr 1150 Labour Advances, Cr 1160 Site Imprest' },
+              e.kind === 'spend' ? { label: 'Paid for', icon: Tag, value: e.headName } : { label: 'Labourer', icon: HardHat, value: e.labourName, sub: 'Set off in their next wage payment' },
+              { label: 'Site', icon: FolderKanban, value: `${e.projectCode} ${e.projectName}` },
+              { label: 'Date', icon: CalendarDays, value: formatDate(e.date) },
+              e.createdByName && { label: 'Recorded by', icon: UserRound, value: `${e.createdByName}${e.createdByRole ? ` (${e.createdByRole})` : ''}` },
+              e.note && { label: 'Note', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{e.note}</span>, wide: true },
+            ]}
+          />
+        </Card>
+        <div className="min-w-0 space-y-5">
+          <PhotosCard
+            docType="site_cash"
+            docId={e.id}
+            files={e.attachments}
+            canAdd={draft && mine}
+            inputId={inputId}
+            queryKey={siteCashDocKey(e.id)}
+            empty={e.kind === 'spend' ? 'No photo yet. One is needed before it goes for approval.' : 'No photo (not needed for kharchi).'}
+          />
+          <DocHistory title="History" history={e.history} created={{ at: e.createdAt, by: e.createdByName }} stepLabels={STEPS} />
+        </div>
+      </div>
+    </div>
+  );
+}

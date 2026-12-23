@@ -83,6 +83,8 @@ import { NewRaBillPage, RaBillsPage } from './routes/contracts/RaBillsPage';
 import { WoDetailPage } from './routes/contracts/WoDetailPage';
 import { NewWorkOrderPage, WorkOrdersPage } from './routes/contracts/WorkOrdersPage';
 import { RetentionHeldPage } from './routes/contracts/RetentionHeldPage';
+import { SiteCashDetailPage, SiteCashPage } from './routes/site/SiteCashPage';
+import { NewSiteCashPage } from './routes/site/SiteCashForm';
 import { WoPrintPage } from './routes/contracts/WoPrintPage';
 import { DprDetailPage } from './routes/site/DprDetailPage';
 import { DprListPage, NewDprPage } from './routes/site/DprListPage';
@@ -162,6 +164,7 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/work-orders': WorkOrdersPage,
   '/measurements': MeasurementsPage,
   '/ra-bills': RaBillsPage,
+  '/site-cash': SiteCashPage,
   '/dpr': DprListPage,
   '/items': ItemsPage,
   '/masters': MastersPage,
@@ -775,6 +778,18 @@ const clientStatementRoute = createRoute({
 
 // Pass 8, Group 3: retention held from contractors (3.6).
 const retentionHeldRoute = createRoute({ getParentRoute: () => appRoute, path: '/retention-held', beforeLoad: guardSection('/ra-bills'), component: RetentionHeldPage });
+// Pass 8, 3.7: site cash, recorded on the phone (the list is a section screen).
+const newSiteCashRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/site-cash/new',
+  beforeLoad: guardCreate('/site-cash', 'site_cash.record'),
+  validateSearch: (s: Record<string, unknown>): { projectId?: string } => uuidSearch('projectId')(s),
+  component: function NewSiteCashRoute() {
+    const { projectId } = newSiteCashRoute.useSearch();
+    return <NewSiteCashPage key={projectId ?? ''} projectId={projectId} />;
+  },
+});
+const siteCashDetailRoute = detailRoute('/site-cash/$id', '/site-cash', SiteCashDetailPage);
 
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
@@ -873,6 +888,8 @@ const routeTree = rootRoute.addChildren([
     receiptPrintRoute,
     clientStatementRoute,
     retentionHeldRoute,
+    newSiteCashRoute,
+    siteCashDetailRoute,
     notFoundRoute,
   ]),
 ]);

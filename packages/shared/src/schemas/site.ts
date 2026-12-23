@@ -249,3 +249,37 @@ export function alignDay(
   });
 }
 
+
+// --- Pass 8, 3.7: site cash (spends and kharchi from the site imprest) ----------------------------
+
+/** Journal and document number series of an approved site cash entry. */
+export const SITE_CASH_PREFIX = "SC";
+/** The imprest the site pays from (Site Imprest). */
+export const SITE_IMPREST_ACCOUNT = "1160";
+/** Kharchi is an advance to the labourer (Labour Advances). */
+export const LABOUR_ADVANCES_ACCOUNT = "1150";
+/** Heads a site spend may go to: materials, machinery and tool hire, site expenses, transport. */
+export const SITE_CASH_HEADS = ["5100", "5400", "5500", "5600"] as const;
+
+export const SITE_CASH_KINDS = ["spend", "kharchi"] as const;
+export type SiteCashKind = (typeof SITE_CASH_KINDS)[number];
+export const SITE_CASH_KIND_LABEL: Record<SiteCashKind, string> = {
+  spend: "Spend",
+  kharchi: "Kharchi",
+};
+
+const siteCashFields = {
+  projectId: z.string().uuid(),
+  date: dateSchema,
+  kind: z.enum(SITE_CASH_KINDS),
+  /** The head of a spend; none for kharchi. */
+  accountId: z.string().uuid().nullish(),
+  /** The labourer given kharchi; none for a spend. */
+  labourPartyId: z.string().uuid().nullish(),
+  amountPaise: z.number().int().positive().max(10_000_000_00),
+  note: z.string().trim().max(300).nullish(),
+};
+export const siteCashCreateSchema = z.object(siteCashFields).strict();
+export type SiteCashCreate = z.infer<typeof siteCashCreateSchema>;
+export const siteCashPatchSchema = z.object(siteCashFields).partial().strict();
+export type SiteCashPatch = z.infer<typeof siteCashPatchSchema>;

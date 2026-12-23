@@ -135,6 +135,8 @@ export const CONFLICT_MESSAGES = {
   WASTAGE_CHANGED: RECOVERY.changed('wastage log'),
   WO_CHANGED: RECOVERY.changed('work order') + ' Check the scope, rates and terms first.',
   WO_OPERATOR_CHANGED: RECOVERY.otherLogin('work order'),
+  // Pass 8, Group 3.
+  SITE_CASH_CHANGED: RECOVERY.changed('site cash entry'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -250,4 +252,8 @@ export const ERROR_MESSAGES = {
   HIRE_BILL_LINKED: 'This bill is already linked to this hire. Remove the link to change the amount.',
   OPEN_SNAGS_REASON: 'This contractor has open snags here. Say why you are releasing now.',
   RETENTION_RELEASE_MORE: (held: string) => `Only ${held} of this contractor's retention is held on this site. Release that or less.`,
+  SITE_CASH_HEAD: 'Site cash can be spent only on site expenses, transport, machinery hire or materials. Choose one of those.',
+  SITE_CASH_PHOTO: 'Add a photo of the bill or slip before sending this spend.',
+  SITE_CASH_KIND: 'A spend needs a head and no labourer; kharchi needs a labourer and no head.',
+  SITE_CASH_LABOURER: 'Kharchi is given only to a labourer. Choose one from the labour list.',
 } as const;
