@@ -421,6 +421,13 @@
       "when": 1797301900000,
       "tag": "0060_partners_year_end",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797302000000,
+      "tag": "0061_pass08_money_escalation_rules",
+      "breakpoints": true
     }
   ]
 }

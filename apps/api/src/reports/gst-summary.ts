@@ -2,6 +2,7 @@ import { and, asc, between, eq, sql, type SQLWrapper } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
 import { debitNoteLines, debitNotes, purchaseBillLines, purchaseBills, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
 import { raBillLines, raBills } from '../db/schema/contracts.js';
+import { itc180, type Itc180 } from './itc180.js';
 
 export const GST_HEADS = ['cgst', 'sgst', 'igst'] as const;
 export type GstHead = (typeof GST_HEADS)[number];
@@ -38,6 +39,22 @@ export interface GstSummary {
   utilisation: GstUtilisation[];
   netPayable: HeadAmounts;
   carryForward: HeadAmounts;
+  /**
+   * Pass 8, 1.5: credit lines shown on their own, each "CA to confirm the month". They do not
+   * change `netPayable` (the debit-note shortfall is already in it, as Pass 7 worked it out).
+   */
+  itcLines: GstItcLine[];
+  /** The bills behind the Rule 37 lines. */
+  rule37: Itc180;
+}
+
+export const ITC_LINE_NOTE = 'CA to confirm the month';
+export interface GstItcLine {
+  key: 'rule37_reverse' | 'rule37_take_back' | 'debit_note_reversal';
+  label: string;
+  paise: number;
+  note: typeof ITC_LINE_NOTE;
+  heads?: HeadAmounts;
 }
 
 const zero = (): HeadAmounts => ({ cgst: 0, sgst: 0, igst: 0 });
@@ -212,5 +229,19 @@ export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary>
 
   const output = side(out);
   const input = side([...inn, ...ra, ...dn.map(negate)]);
-  return { month, output, input, debitNotes: side(dn), ...utilise(output.totals, input.totals) };
+  const rule37 = await itc180(db, month);
+  return { month, output, input, debitNotes: side(dn), ...utilise(output.totals, input.totals), itcLines: itcLines(input.totals, rule37), rule37 };
+}
+
+/**
+ * The credit lines of a month: Rule 37 reversals and take-backs, and the debit-note shortfall
+ * (re-review N-3: debit notes giving back more credit than the month's bills took at a head).
+ */
+export function itcLines(input: HeadAmounts, rule37: Itc180): GstItcLine[] {
+  const shortfall = { cgst: Math.max(0, -input.cgst), sgst: Math.max(0, -input.sgst), igst: Math.max(0, -input.igst) };
+  return [
+    { key: 'rule37_reverse', label: 'ITC to reverse: bills unpaid after 180 days (Rule 37)', paise: rule37.reverse.reduce((s, r) => s + r.reversePaise, 0), note: ITC_LINE_NOTE },
+    { key: 'rule37_take_back', label: 'ITC you may take back', paise: rule37.takeBack.reduce((s, r) => s + r.takeBackPaise, 0), note: ITC_LINE_NOTE },
+    { key: 'debit_note_reversal', label: 'ITC reversed by debit notes', paise: shortfall.cgst + shortfall.sgst + shortfall.igst, note: ITC_LINE_NOTE, heads: shortfall },
+  ];
 }

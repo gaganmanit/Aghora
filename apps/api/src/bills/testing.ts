@@ -4,11 +4,14 @@ import { attachReceipt, call, SAMPLE, upload, type BillWorld } from '../test/fix
 /** Test helpers for bills (Pass 8). Imported by tests only. */
 const steps = [['submit', 'accountant'], ['verify', 'manager'], ['approve', 'owner']] as const;
 
-/** A posted purchase bill of `paise` with no GST and no TDS, on the world's project unless another is given. */
-export async function postedBill(world: BillWorld, partyId: string, billNo: string, billDate: string, paise: number, projectId = world.projectId) {
+/**
+ * A posted purchase bill of `paise` (taxable) with no TDS, on the world's project unless another
+ * is given; no GST unless `gstBps` is (Pass 8, 1.5).
+ */
+export async function postedBill(world: BillWorld, partyId: string, billNo: string, billDate: string, paise: number, projectId = world.projectId, gstBps = 0) {
   const b = await call(world.app, world.accountant, 'POST', '/api/purchase-bills', {
     partyId, billNo, billDate, projectId, placeOfSupply: '23',
-    lines: [{ description: 'Cement', accountId: world.A['5100'], qty: '1', unit: 'lot', ratePaise: paise, gstBps: 0 }],
+    lines: [{ description: 'Cement', accountId: world.A['5100'], qty: '1', unit: 'lot', ratePaise: paise, gstBps }],
   });
   expect(b.statusCode, b.body).toBe(201);
   const id = b.json().id as string;

@@ -525,6 +525,74 @@ function ReversalDifferences({ month, monthLabel, rows, kind, refreshing }: Reve
   </section>;
 }
 
+/**
+ * Pass 8, 1.5: credit to reverse on bills unpaid after 180 days (Rule 37), credit that may be
+ * taken back once they are paid, and credit given back by debit notes above the month's input
+ * (re-review N-3). Shown only when one of them has an amount; each is "CA to confirm the month".
+ */
+function ItcLines({ summary: g }: { summary: GstSummary }) {
+  const lines = g.itcLines ?? [];
+  if (!lines.some((l) => l.paise !== 0)) return null;
+  const reverse = g.rule37?.reverse ?? [];
+  const takeBack = g.rule37?.takeBack ?? [];
+  return (
+    <section aria-label="Credit to reverse or take back">
+      <h3 className="px-5 pt-5 pb-2 text-sm font-semibold text-slate-900">Credit to reverse or take back</h3>
+      <FinTable
+        label="Credit to reverse or take back"
+        cols={[{ label: 'Line' }, { label: 'Month' }, { label: 'Amount', numeric: true }]}
+        rows={lines.map((l) => ({
+          key: l.key,
+          cells: [
+            <span className="text-slate-900">{l.label}</span>,
+            <Badge tone="amber" size="sm">
+              {l.note}
+            </Badge>,
+            money(l.paise),
+          ],
+        }))}
+      />
+      {(reverse.length > 0 || takeBack.length > 0) && (
+        <FinTable
+          label="Bills unpaid after 180 days"
+          minWidth="min-w-[720px]"
+          cols={[{ label: 'Bill' }, { label: 'Supplier' }, { label: 'Day 180' }, { label: 'Unpaid', numeric: true }, { label: 'Input credit', numeric: true }, { label: 'To reverse', numeric: true }, { label: 'Take back', numeric: true }]}
+          rows={[
+            ...reverse.map((r) => ({
+              key: `r-${r.billId}`,
+              cells: [
+                <Link to="/bills/$id" params={{ id: r.billId }} className="font-medium text-blue-700 hover:underline">
+                  {r.billNo}
+                </Link>,
+                r.partyName,
+                <span className="whitespace-nowrap tabular-nums">{formatDate(r.day180)}</span>,
+                money(r.openPaise),
+                money(r.itcPaise),
+                money(r.reversePaise),
+                '',
+              ],
+            })),
+            ...takeBack.map((r) => ({
+              key: `t-${r.billId}`,
+              cells: [
+                <Link to="/bills/$id" params={{ id: r.billId }} className="font-medium text-blue-700 hover:underline">
+                  {r.billNo}
+                </Link>,
+                '',
+                '',
+                '',
+                '',
+                '',
+                money(r.takeBackPaise),
+              ],
+            })),
+          ]}
+        />
+      )}
+    </section>
+  );
+}
+
 export function GstPanel({ month }: { month: string }) {
   const { result, csvPath } = useReport<GstSummary>('gst-summary', { month });
   const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -548,6 +616,7 @@ export function GstPanel({ month }: { month: string }) {
             <HeadCard title="Net payable" region="Net payable" amounts={g.netPayable} tone="blue" />
             <HeadCard title="Credit carried forward" region="Carry forward" amounts={g.carryForward} tone="slate" />
           </div>
+          <ItcLines summary={g} />
           <ReversalDifferences kind="invoice" month={g.month} monthLabel={monthName(g.month)} rows={g.invoiceReversals} refreshing={result.isFetching} />
           <ReversalDifferences kind="input" month={g.month} monthLabel={monthName(g.month)} rows={g.inputReversals} refreshing={result.isFetching} />
         </div>

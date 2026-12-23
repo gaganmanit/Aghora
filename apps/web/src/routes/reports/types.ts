@@ -117,6 +117,13 @@ export interface GstSummary {
   carryForward: HeadAmounts;
   invoiceReversals?: InvoiceReversal[];
   inputReversals?: InputReversal[];
+  /** Pass 8, 1.5: Rule 37 and debit-note credit lines, each "CA to confirm the month". */
+  itcLines?: Array<{ key: 'rule37_reverse' | 'rule37_take_back' | 'debit_note_reversal'; label: string; paise: number; note: string; heads?: HeadAmounts }>;
+  rule37?: {
+    month: string;
+    reverse: Array<{ billId: string; billNo: string; partyName: string; billDate: string; day180: string; totalPaise: number; openPaise: number; itcPaise: number; reversePaise: number }>;
+    takeBack: Array<{ billId: string; billNo: string; paidSinceLastMonthPaise: number; takeBackPaise: number }>;
+  };
 }
 
 export const REPORT_TABS = [

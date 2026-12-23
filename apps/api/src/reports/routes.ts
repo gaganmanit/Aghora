@@ -162,6 +162,8 @@ const gstRows = (r: GstSummary) => [
   ...(['netPayable', 'carryForward'] as const).flatMap((s) =>
     (['cgst', 'sgst', 'igst'] as const).map((h) => [s === 'netPayable' ? 'net_payable' : 'carry_forward', '', h, '', rupees(r[s][h])]),
   ),
+  // Pass 8, 1.5: Rule 37 and debit-note credit lines, only when there is an amount.
+  ...r.itcLines.filter((l) => l.paise !== 0).map((l) => [l.key, '', '', '', rupees(l.paise)]),
 ];
 
 function sendCsv(reply: FastifyReply, filename: string, body: string) {
