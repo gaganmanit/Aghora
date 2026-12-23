@@ -229,4 +229,5 @@ export const ERROR_MESSAGES = {
   NO_PARTNERS: 'Add the partners with their profit shares before making the year-end entries.',
   PARTNERS_WORKING_REQUIRED: "Attach the CA's working before sending the partners' year-end journal for approval.",
   NOT_A_PARTNER: 'Remuneration can be given only to partners.',
+  STATEMENT_PARTY_TYPE: 'A statement is kept for suppliers, contractors and clients only.',
 } as const;

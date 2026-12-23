@@ -52,6 +52,7 @@ import { bpsLabel } from '../../masterData';
 import { stateLabel } from '../../states';
 import { todayIst } from '../../workflow';
 import { PartyForm } from '../masters/PartyForm';
+import { PartyBalance } from '../reports/PartyStatementPage';
 import type { Party } from '../masters/types';
 import { VerificationBadge } from './parts';
 import { VendorRateDrawer } from './VendorRateDrawer';
@@ -165,6 +166,7 @@ function VendorView({ v, hidden, onRateChecked }: { v: VendorProfile; hidden: bo
         }
         actions={
           <>
+            {(can(me.role, 'reports.view') || can(me.role, 'vouchers.create')) && <PartyBalance partyId={v.id} />}
             {mayEdit && (
               <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
                 Edit details

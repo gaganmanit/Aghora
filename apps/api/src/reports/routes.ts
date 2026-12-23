@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { eq } from 'drizzle-orm';
 import {
+  can,
   csvCell,
   dateSchema,
   ERROR_MESSAGES,
@@ -21,6 +22,7 @@ import { DomainError } from '../errors.js';
 import { getSetting, setSetting } from '../masters/settings.js';
 import { actorAndAudit } from '../procurement/common.js';
 import { makePartnersJournal, partnersYearEnd } from './partnersYearEnd.js';
+import { partyStatement } from './partyStatement.js';
 import { daybook, type DaybookEntry } from './daybook.js';
 import { balanceSheet, profitAndLoss, statementRows } from './financialStatements.js';
 import { tdsRegister } from './tdsRegister.js';
@@ -340,6 +342,21 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'settings', entityId: 'partners.interest_bps', before: { value: before }, after: { value: interestBps } });
     });
     return { interestBps };
+  });
+
+  /**
+   * Pass 8, 1.8: a supplier's, contractor's or client's statement with the running balance and
+   * what is still open. Office roles that see reports or make vouchers; never a supervisor.
+   */
+  app.get('/api/parties/:id/statement', {
+    preHandler: [app.authenticate, async (req) => {
+      if (!can(req.user.role, 'reports.view') && !can(req.user.role, 'vouchers.create')) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+    }],
+  }, async (req, reply) => {
+    const { id } = z.object({ id: uuid }).parse(req.params);
+    const q = z.object({ from: dateSchema, to: dateSchema, projectId: uuid.optional() }).strict().superRefine(ordered).parse(req.query);
+    reply.header('cache-control', 'no-store');
+    return partyStatement(app.db, id, q);
   });
 
   /** Unpaid bills of micro and small suppliers against the 45-day limit (Pass 7, 3.6). */

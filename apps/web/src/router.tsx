@@ -107,6 +107,7 @@ import { ReceivablesPage } from './routes/sales/ReceivablesPage';
 import { UnitsPage } from './routes/sales/UnitsPage';
 import { WoVariationPage } from './routes/contracts/WoVariation';
 import { ProgressUpdatePage } from './routes/site/ProgressUpdatePage';
+import { PartyStatementPage } from './routes/reports/PartyStatementPage';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -730,6 +731,22 @@ const debitNoteDetailRoute = detailRoute('/debit-notes/$id', '/bills', DebitNote
 const woVariationRoute = detailRoute('/wo-variations/$id', '/work-orders', WoVariationPage);
 const progressUpdateRoute = createRoute({ getParentRoute: () => appRoute, path: '/progress-update', beforeLoad: guardSection('/dpr'), component: ProgressUpdatePage });
 
+// Pass 8, 1.8: a party's statement of account (suppliers and contractors; Group 2 links clients).
+const partyStatementRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/parties/$id/statement',
+  beforeLoad: guardSection('/reports'),
+  validateSearch: (s: Record<string, unknown>): { from?: string; to?: string; projectId?: string } => ({
+    ...(typeof s.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.from) ? { from: s.from } : {}),
+    ...(typeof s.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.to) ? { to: s.to } : {}),
+    ...uuidSearch('projectId')(s),
+  }),
+  component: function PartyStatementRoute() {
+    const { id } = partyStatementRoute.useParams();
+    return <PartyStatementPage key={id} id={id} />;
+  },
+});
+
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
 
@@ -823,6 +840,7 @@ const routeTree = rootRoute.addChildren([
     hiredRoute,
     woVariationRoute,
     progressUpdateRoute,
+    partyStatementRoute,
     notFoundRoute,
   ]),
 ]);
