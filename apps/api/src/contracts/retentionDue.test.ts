@@ -84,6 +84,16 @@ describe('retention held and due for release', () => {
     ]);
   });
 
+  it('a release already waiting is taken off what can be released (M-6)', async () => {
+    // The 45,000 drafted above is waiting for approval.
+    expect(await rowOf(gupta)).toMatchObject({ heldPaise: 4_500_000, waitingPaise: 4_500_000 });
+    const again = ok(await go(w.accountant, 'POST', '/api/contracts/retention-held/release', {
+      partyId: gupta, projectId: w.projectId, date: '2026-12-31', cashBankAccountId: w.A['1110'], amountPaise: 4_500_000, reason: 'Pressed twice',
+    }), 422);
+    expect(again).toMatchObject({ code: 'RETENTION_RELEASE_WAITING', message: ERROR_MESSAGES.RETENTION_RELEASE_WAITING('₹0', '₹45,000') });
+    expect(await rowOf(verma)).toMatchObject({ heldPaise: 2_000_000, waitingPaise: 0 });
+  });
+
   it('supervisor 403', async () => {
     expect((await go(w.supervisor, 'GET', '/api/contracts/retention-held')).statusCode).toBe(403);
     expect((await go(w.supervisor, 'POST', '/api/contracts/retention-held/release', { partyId: gupta, projectId: w.projectId, date: '2026-12-31', cashBankAccountId: w.A['1110'], amountPaise: 100 })).statusCode).toBe(403);

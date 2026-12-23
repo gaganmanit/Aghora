@@ -16,8 +16,8 @@ afterAll(() => server.close());
 
 const GUPTA = newId(), VERMA = newId();
 const rows = [
-  { partyId: GUPTA, partyName: 'Gupta Masonry', projectId: PROJECT.id, projectCode: PROJECT.code, heldPaise: 4_500_000, allOrdersClosed: true, lastClosedOn: '2026-10-01', dlpEndsOn: '2026-12-31', dueOn: '2026-12-31', openSnags: 1, openDlpTickets: 0 },
-  { partyId: VERMA, partyName: 'Verma Plaster', projectId: PROJECT.id, projectCode: PROJECT.code, heldPaise: 2_000_000, allOrdersClosed: false, lastClosedOn: null, dlpEndsOn: '2026-12-31', dueOn: null, openSnags: 0, openDlpTickets: 0 },
+  { partyId: GUPTA, partyName: 'Gupta Masonry', projectId: PROJECT.id, projectCode: PROJECT.code, heldPaise: 4_500_000, waitingPaise: 0, allOrdersClosed: true, lastClosedOn: '2026-10-01', dlpEndsOn: '2026-12-31', dueOn: '2026-12-31', openSnags: 1, openDlpTickets: 0 },
+  { partyId: VERMA, partyName: 'Verma Plaster', projectId: PROJECT.id, projectCode: PROJECT.code, heldPaise: 2_000_000, waitingPaise: 0, allOrdersClosed: false, lastClosedOn: null, dlpEndsOn: '2026-12-31', dueOn: null, openSnags: 0, openDlpTickets: 0 },
 ];
 let released: Record<string, unknown>[] = [];
 
@@ -72,4 +72,15 @@ it('release with an open snag asks why, then drafts the voucher', async () => {
   await waitFor(() => expect(released).toHaveLength(1));
   expect(released[0]).toMatchObject({ partyId: GUPTA, projectId: PROJECT.id, cashBankAccountId: ACCOUNTS.bank.id, amountPaise: 4_500_000, reason: 'Sill crack is cosmetic' });
   expectEachMessageOnce(container);
+});
+
+it('a release already waiting is shown and not offered again (M-6)', async () => {
+  server.use(http.get('/api/contracts/retention-held', () => HttpResponse.json({ rows: [{ ...rows[0]!, waitingPaise: 3_000_000 }] })));
+  renderApp('/retention-held');
+  const table = within(await screen.findByRole('table', { name: 'Retention held' }));
+  const gupta = within(table.getByText('Gupta Masonry').closest('tr')!);
+  expect(gupta.getByText('₹30,000 release waiting')).toBeTruthy();
+  await userEvent.click(gupta.getByRole('button', { name: 'Release' }));
+  const d = within(await screen.findByRole('dialog', { name: 'Release retention to Gupta Masonry' }));
+  expect((d.getByLabelText(/^Amount/) as HTMLInputElement).value).toBe('15000.00');
 });

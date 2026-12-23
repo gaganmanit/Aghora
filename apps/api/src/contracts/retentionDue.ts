@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   ERROR_MESSAGES,
   RELEASE_REASON_MIN,
@@ -18,6 +18,7 @@ import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
 import { parties, projects } from '../db/schema/masters.js';
+import { voucherLines, vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { createVoucher, type VoucherDetail } from '../vouchers/service.js';
 import { actorAndAudit, type AuditInfo } from './common.js';
@@ -64,6 +65,7 @@ export async function retentionHeld(db: DbOrTx, today = todayIst()): Promise<Ret
       projectId: r.project_id,
       projectCode: r.project_code,
       heldPaise: Number(available),
+      waitingPaise: await waitingReleases(db, retention.id, r.party_id, r.project_id),
       allOrdersClosed,
       lastClosedOn: allOrdersClosed ? r.last_closed_on : null,
       dlpEndsOn: r.dlp_ends_on,
@@ -74,6 +76,27 @@ export async function retentionHeld(db: DbOrTx, today = todayIst()): Promise<Ret
   }
   // Due first (earliest first), then those not yet due.
   return rows.sort((a, b) => (a.dueOn ?? '9999').localeCompare(b.dueOn ?? '9999') || a.partyName.localeCompare(b.partyName));
+}
+
+/**
+ * Review M-6: Dr 2150 for the contractor and site on payment vouchers not yet approved (draft,
+ * submitted or verified), so a second release is refused when drafted, not only at approval.
+ */
+async function waitingReleases(db: DbOrTx, retentionId: string, partyId: string, projectId: string): Promise<number> {
+  const [row] = await db
+    .select({ paise: sql<number>`coalesce(sum(${voucherLines.debitPaise} - ${voucherLines.creditPaise}), 0)::bigint`.mapWith(Number) })
+    .from(voucherLines)
+    .innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId))
+    .where(
+      and(
+        eq(vouchers.type, 'payment'),
+        inArray(vouchers.status, ['draft', 'submitted', 'verified']),
+        eq(voucherLines.accountId, retentionId),
+        eq(voucherLines.partyId, partyId),
+        sql`coalesce(${voucherLines.projectId}, ${vouchers.projectId}) = ${projectId}`,
+      ),
+    );
+  return Math.max(0, row?.paise ?? 0);
 }
 
 /**
@@ -90,6 +113,11 @@ export async function draftRetentionRelease(tx: Tx, input: RetentionRelease, act
   const retention = await systemAccount(tx, RETENTION_PAYABLE_ACCOUNT);
   const { available } = await retentionBalance(tx, retention.id, { projectId: input.projectId, partyId: input.partyId }, input.date);
   if (BigInt(input.amountPaise) > available) throw new DomainError('RETENTION_RELEASE_MORE', 422, ERROR_MESSAGES.RETENTION_RELEASE_MORE(rupeesText(Number(available))));
+  // The contractor row is locked above, so two releases drafted at once queue here.
+  const waiting = await waitingReleases(tx, retention.id, input.partyId, input.projectId);
+  if (input.amountPaise > Number(available) - waiting) {
+    throw new DomainError('RETENTION_RELEASE_WAITING', 422, ERROR_MESSAGES.RETENTION_RELEASE_WAITING(rupeesText(Math.max(0, Number(available) - waiting)), rupeesText(waiting)));
+  }
   const open = await tx.execute<{ n: number }>(sql`
     select (select count(*) from snags where project_id = ${input.projectId} and assignee_contractor_id = ${input.partyId} and status in ('open', 'fixed'))
          + (select count(*) from dlp_tickets where project_id = ${input.projectId} and contractor_id = ${input.partyId} and status in ('open', 'fixed')) as n

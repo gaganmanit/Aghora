@@ -481,6 +481,8 @@ export interface RetentionHeldRow {
   projectId: string;
   projectCode: string;
   heldPaise: number;
+  /** Review M-6: already in a release (payment voucher) waiting for approval. */
+  waitingPaise: number;
   /** Every one of the contractor's issued orders on the site is closed. */
   allOrdersClosed: boolean;
   /** The day (IST) the last of those orders closed. */

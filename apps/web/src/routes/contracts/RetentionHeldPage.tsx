@@ -41,7 +41,16 @@ export function RetentionHeldPage() {
         </div>
       ),
     },
-    { header: 'Held', numeric: true, cell: (r) => <Money paise={r.heldPaise} className="font-medium" /> },
+    {
+      header: 'Held',
+      numeric: true,
+      cell: (r) => (
+        <div>
+          <Money paise={r.heldPaise} className="font-medium" />
+          {(r.waitingPaise ?? 0) > 0 && <p className="mt-0.5 text-label whitespace-nowrap text-amber-700">{`${formatRupees(r.waitingPaise)} release waiting`}</p>}
+        </div>
+      ),
+    },
     {
       header: 'Due',
       cell: (r) =>
@@ -110,7 +119,9 @@ function ReleaseDialog({ row, onClose }: { row: RetentionHeldRow; onClose: () =>
   const accounts = cashBankAccounts(useAccounts().data ?? []);
   const [account, setAccount] = useState('');
   const [date, setDate] = useState(todayIst());
-  const [amount, setAmount] = useState<number | null>(row.heldPaise);
+  // Review M-6: a release already waiting for approval is not offered again.
+  const left = Math.max(0, row.heldPaise - (row.waitingPaise ?? 0));
+  const [amount, setAmount] = useState<number | null>(left);
   const [instrument, setInstrument] = useState('');
   const [reason, setReason] = useState('');
   const open = openWork(row);
@@ -138,13 +149,13 @@ function ReleaseDialog({ row, onClose }: { row: RetentionHeldRow; onClose: () =>
     },
   });
   const reasonError = release.error instanceof ApiError && release.error.code === 'OPEN_SNAGS_REASON' ? release.error.message : undefined;
-  const tooMuch = amount !== null && amount > row.heldPaise;
+  const tooMuch = amount !== null && amount > left;
   const blocked = !account || amount === null || Number.isNaN(amount) || amount <= 0 || tooMuch || (needsReason && reason.trim().length < RELEASE_REASON_MIN);
   return (
     <Dialog
       title={`Release retention to ${row.partyName}`}
       size="md"
-      description={`${formatINR(row.heldPaise)} held on ${row.projectCode}.`}
+      description={`${formatINR(row.heldPaise)} held on ${row.projectCode}.${(row.waitingPaise ?? 0) > 0 ? ` ${formatINR(row.waitingPaise)} of it is in a release waiting for approval.` : ''}`}
       onClose={onClose}
       footer={
         <>
@@ -184,7 +195,7 @@ function ReleaseDialog({ row, onClose }: { row: RetentionHeldRow; onClose: () =>
           <Field label="Date">
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
-          <Field label="Amount" error={tooMuch ? `Release ${formatRupees(row.heldPaise)} or less.` : undefined}>
+          <Field label="Amount" error={tooMuch ? `Release ${formatRupees(left)} or less.` : undefined}>
             <MoneyInput value={amount} onChange={setAmount} invalid={tooMuch} />
           </Field>
         </div>

@@ -252,6 +252,8 @@ export const ERROR_MESSAGES = {
   HIRE_BILL_LINKED: 'This bill is already linked to this hire. Remove the link to change the amount.',
   OPEN_SNAGS_REASON: 'This contractor has open snags here. Say why you are releasing now.',
   RETENTION_RELEASE_MORE: (held: string) => `Only ${held} of this contractor's retention is held on this site. Release that or less.`,
+  RETENTION_RELEASE_WAITING: (left: string, waiting: string) =>
+    `Only ${left} of this contractor's retention on this site is left to release: ${waiting} is already in a release waiting for approval.`,
   SITE_CASH_HEAD: 'Site cash can be spent only on site expenses, transport, machinery hire or materials. Choose one of those.',
   SITE_CASH_PHOTO: 'Add a photo of the bill or slip before sending this spend.',
   SITE_CASH_KIND: 'A spend needs a head and no labourer; kharchi needs a labourer and no head.',
