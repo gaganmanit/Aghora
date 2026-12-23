@@ -7,7 +7,8 @@ import { api } from '../api';
 import { useMe } from '../auth';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { Badge, Button, buttonClass, cn, Skeleton, toast } from '../components/ui';
-import { DESIGNS, designById, type DashboardDesign } from './registry';
+import { designById, designsFor, type DashboardDesign } from './registry';
+import { RoleDefaults } from './RoleDefaults';
 import { DESIGN_KEY, type DesignState } from './types';
 
 export const designQuery = { queryKey: DESIGN_KEY, queryFn: () => api<DesignState>('/api/dashboard/design'), staleTime: 60_000 };
@@ -72,6 +73,10 @@ export function DesignPicker({ company = false }: { company?: boolean }) {
                 Follow the company default
               </button>
             </>
+          ) : designById(s.effective).id !== designById(s.companyDefault).id ? (
+            <>
+              You see <span className="font-medium text-slate-900">{designById(s.effective).name}</span>, the design for your role.
+            </>
           ) : (
             <>
               You see the company default, <span className="font-medium text-slate-900">{designById(s.companyDefault).name}</span>.
@@ -79,8 +84,10 @@ export function DesignPicker({ company = false }: { company?: boolean }) {
           )}
         </p>
       )}
+      {canDefault && <RoleDefaults />}
       <ul className="grid gap-4 sm:grid-cols-2">
-        {DESIGNS.map((d) => {
+        {/* Pass 9, 4.8: a person picks from the designs for their role (the owner: all). */}
+        {designsFor(me?.role).map((d) => {
           const mine = !!s && designById(s.effective).id === d.id;
           const isDefault = !!s && designById(s.companyDefault).id === d.id;
           return (

@@ -6,7 +6,7 @@ import { useMe } from '../auth';
 import { useSearchParam } from '../components/charts';
 import { Button, buttonClass, Skeleton } from '../components/ui';
 import { designQuery, useChooseDesign } from './DesignPicker';
-import { designById } from './registry';
+import { designById, designForRole } from './registry';
 
 /** A neutral placeholder while the user's design choice loads (one quick request). */
 function DashboardSkeleton() {
@@ -36,8 +36,10 @@ export function DashboardPage() {
   // The owner picks designs in Settings; everyone else in My account.
   const pickerPath: string = me && can(me.role, 'settings.write') ? '/settings' : '/account';
   // A failed lookup falls back to Classic rather than leaving the home page blank.
-  if (!preview && state.isPending) return <DashboardSkeleton />;
-  const design = designById(preview ?? state.data?.effective);
+  if ((!preview && state.isPending) || !me) return <DashboardSkeleton />;
+  // Pass 9, 4.8: the API's choice already suits the role; a preview link to a design the role
+  // cannot use shows Classic.
+  const design = preview ? designForRole(preview, me.role) : designById(state.data?.effective);
   const previewing = !!preview && state.data?.effective !== design.id;
   const Design = design.component;
   return (

@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { dashboardDesignSchema, dateSchema } from '@aghora/shared';
+import { dashboardDesignSchema, dashboardRoleDefaultSchema, dateSchema, designServesRole, ERROR_MESSAGES, type DashboardRoleDefaults, type Role } from '@aghora/shared';
+import { DomainError } from '../errors.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { userPreferences } from '../db/schema/analytics.js';
@@ -16,14 +17,25 @@ const summaryQuery = z.object({ date: dateSchema.optional() }).strict();
 
 const DESIGN_KEY = 'dashboard.design';
 
-async function designState(app: FastifyInstance, userId: string) {
+const ROLE_DEFAULTS_KEY = 'dashboard.role_defaults';
+
+const notForRole = (designId: string, role: Role) => new DomainError('DESIGN_NOT_FOR_ROLE', 422, ERROR_MESSAGES.DESIGN_NOT_FOR_ROLE(designId, role));
+
+/**
+ * The user's design: their own choice, else their role's default (Pass 9, 4.8), else the company
+ * default when their role may use it, else Classic. A choice the role cannot use is passed over,
+ * so a supervisor never lands on an office design.
+ */
+async function designState(app: FastifyInstance, user: { id: string; role: Role }) {
   const [pref] = await app.db
     .select({ value: userPreferences.value })
     .from(userPreferences)
-    .where(and(eq(userPreferences.userId, userId), eq(userPreferences.key, DESIGN_KEY)));
+    .where(and(eq(userPreferences.userId, user.id), eq(userPreferences.key, DESIGN_KEY)));
   const companyDefault = (await getSetting<string>(app.db, 'dashboard.default_design').catch(() => 'classic')) ?? 'classic';
+  const roleDefaults = (await getSetting<DashboardRoleDefaults>(app.db, ROLE_DEFAULTS_KEY).catch(() => null)) ?? {};
   const userDesign = typeof pref?.value === 'string' ? pref.value : null;
-  return { userDesign, companyDefault, effective: userDesign ?? companyDefault };
+  const effective = [userDesign, roleDefaults[user.role], companyDefault].find((d): d is string => !!d && designServesRole(d, user.role)) ?? 'classic';
+  return { userDesign, companyDefault, effective };
 }
 
 /**
@@ -46,11 +58,12 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
     return app.db.transaction(tx => supplierReview(tx, asOf), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
-  app.get('/api/dashboard/design', { preHandler: app.authenticate }, async (req) => designState(app, req.user.id));
+  app.get('/api/dashboard/design', { preHandler: app.authenticate }, async (req) => designState(app, req.user));
 
   /** The signed-in user's own design; `designId: null` goes back to the company default. */
   app.put('/api/dashboard/design', { preHandler: app.authenticate }, async (req) => {
     const body = z.union([dashboardDesignSchema, z.object({ designId: z.null() }).strict()]).parse(req.body);
+    if (body.designId !== null && !designServesRole(body.designId, req.user.role)) throw notForRole(body.designId, req.user.role);
     await app.db.transaction(async (tx) => {
       if (body.designId === null) {
         await tx.delete(userPreferences).where(and(eq(userPreferences.userId, req.user.id), eq(userPreferences.key, DESIGN_KEY)));
@@ -62,7 +75,7 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
       }
       await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'user_preferences', entityId: `${req.user.id}:${DESIGN_KEY}`, after: { designId: body.designId } });
     });
-    return designState(app, req.user.id);
+    return designState(app, req.user);
   });
 
   /** The design everyone sees unless they chose their own (owner). */
@@ -73,6 +86,21 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
       await setSetting(tx, 'dashboard.default_design', designId);
       await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'settings', entityId: 'dashboard.default_design', before: { value: before }, after: { value: designId } });
     });
-    return designState(app, req.user.id);
+    return designState(app, req.user);
+  });
+
+  /** Pass 9, 4.8: the design a role starts on, for people of that role who have not chosen (owner). */
+  app.put('/api/dashboard/design/role-default', { preHandler: [app.authenticate, requirePermission('settings.write')] }, async (req) => {
+    const { role, designId } = dashboardRoleDefaultSchema.parse(req.body);
+    if (designId !== null && !designServesRole(designId, role)) throw notForRole(designId, role);
+    await app.db.transaction(async (tx) => {
+      const before = (await getSetting<DashboardRoleDefaults>(tx, ROLE_DEFAULTS_KEY).catch(() => null)) ?? {};
+      const after: DashboardRoleDefaults = { ...before };
+      if (designId === null) delete after[role];
+      else after[role] = designId;
+      await setSetting(tx, ROLE_DEFAULTS_KEY, after);
+      await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'settings', entityId: ROLE_DEFAULTS_KEY, before: { value: before }, after: { value: after } });
+    });
+    return designState(app, req.user);
   });
 }

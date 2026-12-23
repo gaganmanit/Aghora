@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ROLES } from "../permissions";
+import { ROLES, type Role } from "../permissions";
 import { dateSchema } from "./accounting";
 
 const uuid = z.string().uuid();
@@ -156,3 +156,35 @@ export const budgetFromQuotationSchema = z.object({ replace: z.boolean().optiona
 // --- dashboard design ---------------------------------------------------------------------------
 
 export const dashboardDesignSchema = z.object({ designId: z.string().trim().min(1).max(60).regex(/^[a-z0-9-]+$/) }).strict();
+
+// --- Pass 9, 4.8: a default dashboard per role --------------------------------------------------
+
+const ALL_ROLES: readonly Role[] = ROLES;
+const OFFICE_ROLES: readonly Role[] = ["owner", "manager", "accountant"];
+
+/**
+ * The roles each dashboard design serves, mirrored from the web registry so the API can check a
+ * choice. A design id not listed here (one from a newer build) is open to everyone and shows as
+ * Classic where the build does not know it.
+ */
+export const DESIGN_ROLES: Readonly<Record<string, readonly Role[]>> = {
+  classic: ALL_ROLES,
+  "procurement-control": ALL_ROLES,
+  "project-performance": OFFICE_ROLES,
+  "sales-follow-up": OFFICE_ROLES,
+  "site-quality-handover": ALL_ROLES,
+  "supplier-review": OFFICE_ROLES,
+  "site-day": ALL_ROLES,
+  "month-close": OFFICE_ROLES,
+  collections: OFFICE_ROLES,
+};
+
+/** Whether `role` may use the design (an unknown id: yes). */
+export const designServesRole = (designId: string, role: Role): boolean => DESIGN_ROLES[designId]?.includes(role) ?? true;
+
+const designIdSchema = dashboardDesignSchema.shape.designId;
+/** `dashboard.role_defaults`: the design each role starts on, when the user has not chosen one. */
+export const dashboardRoleDefaultsSchema = z.object(Object.fromEntries(ROLES.map((r) => [r, designIdSchema.optional()])) as Record<Role, z.ZodOptional<typeof designIdSchema>>).strict();
+export type DashboardRoleDefaults = z.infer<typeof dashboardRoleDefaultsSchema>;
+/** `PUT /api/dashboard/design/role-default`; `designId: null` clears the role's default. */
+export const dashboardRoleDefaultSchema = z.object({ role: z.enum(ROLES), designId: designIdSchema.nullable() }).strict();

@@ -328,6 +328,7 @@ export const ERROR_MESSAGES = {
   NOT_A_LABOURER: 'Only a labourer has a daily rate. Choose one from the labour list.',
   HANDOVER_DUES_OWNER: 'The client still owes money on this booking. Only the owner can issue a handover with money due.',
   HANDOVER_NOT_ISSUED: 'The handover pack is ready once the certificate is issued.',
+  DESIGN_NOT_FOR_ROLE: (design: string, role: string) => `The ${design} dashboard is not for the ${role} role. Choose one the role can use.`,
   NOT_A_CONTRACTOR: 'Choose a contractor from the site list.',
   SHARE_SITE_DOCUMENTS_ONLY: 'On site you can share documents sent to your site. Ask the office to send this one.',
   HANDOVER_DUES_ACK: (amount: string) => `Tick "Hand over with ${amount} due" and write a note, then issue the handover.`,

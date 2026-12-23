@@ -1,3 +1,4 @@
+import { DESIGN_ROLES, type Role } from '@aghora/shared';
 import type { ComponentType } from 'react';
 import { ClassicDashboard } from '../routes/dashboard';
 import { Pass01Dashboard } from './Pass01Dashboard';
@@ -25,6 +26,8 @@ export interface DashboardDesign {
   sources: string | null;
   /** A visual preview of the design (served from /public). */
   thumbnail: string;
+  /** Pass 9, 4.8: the roles the design serves; the API checks the same list (DESIGN_ROLES). */
+  roles: readonly Role[];
   component: ComponentType;
 }
 
@@ -37,6 +40,7 @@ export const DESIGNS: readonly DashboardDesign[] = [
     highlights: ['Cash, receivables, payables', 'Approvals and recent activity', 'Project cost against billing'],
     sources: null,
     thumbnail: '/dashboard-designs/classic.jpg',
+    roles: DESIGN_ROLES['classic']!,
     component: ClassicDashboard,
   },
   {
@@ -48,6 +52,7 @@ export const DESIGNS: readonly DashboardDesign[] = [
     highlights: ['Attention required, linked to filtered lists', 'Pipeline from indent to goods received', 'Vendor on-time and in-full, top 5 of N', 'Deliveries due and overdue, site stock, payables ageing'],
     sources: 'docs/research/dashboards/pass-01.md',
     thumbnail: '/dashboard-designs/procurement-control.jpg',
+    roles: DESIGN_ROLES['procurement-control']!,
     component: Pass01Dashboard,
   },
   {
@@ -56,6 +61,7 @@ export const DESIGNS: readonly DashboardDesign[] = [
     highlights: ['Budget overruns and missing budgets', 'Project costs, billing and cost-head detail', 'Signed agreement follow-up and linked source records'],
     sources: 'docs/research/dashboards/pass-02.md',
     thumbnail: '/dashboard-designs/project-performance.svg',
+    roles: DESIGN_ROLES['project-performance']!,
     component: ProjectPerformance,
   },
   {
@@ -64,6 +70,7 @@ export const DESIGNS: readonly DashboardDesign[] = [
     highlights: ['Personal and team follow-ups', 'Lead counts and win rate', 'Open quotes, accepted prices, bookings and receivables'],
     sources: 'docs/research/dashboards/pass-03.md',
     thumbnail: '/dashboard-designs/sales-follow-up.svg',
+    roles: DESIGN_ROLES['sales-follow-up']!,
     component: SalesFollowUp,
   },
   {
@@ -72,6 +79,7 @@ export const DESIGNS: readonly DashboardDesign[] = [
     highlights: ['Overdue and upcoming work', 'Critical issues and undated items', 'Source records and repair reviews'],
     sources: 'docs/research/dashboards/pass-04.md',
     thumbnail: '/dashboard-designs/site-quality-handover.svg',
+    roles: DESIGN_ROLES['site-quality-handover']!,
     component: SiteQuality,
   },
   {
@@ -80,6 +88,7 @@ export const DESIGNS: readonly DashboardDesign[] = [
     highlights: ['Overdue, due today and upcoming bills', 'Supplier and project filters', 'Open amounts linked to original purchase bills'],
     sources: 'docs/research/dashboards/pass-05.md',
     thumbnail: '/dashboard-designs/supplier-review.svg',
+    roles: DESIGN_ROLES['supplier-review']!,
     component: SupplierReview,
   },
   {
@@ -88,6 +97,7 @@ export const DESIGNS: readonly DashboardDesign[] = [
     highlights: ['Sites reported, people recorded, open blockers', 'Each site: report, direct labour, contractors, last 7 days', 'Blockers, material checks and reports to review'],
     sources: 'docs/research/dashboards/pass-07.md',
     thumbnail: '/dashboard-designs/site-day.svg',
+    roles: DESIGN_ROLES['site-day']!,
     component: SiteDay,
   },
   {
@@ -96,13 +106,26 @@ export const DESIGNS: readonly DashboardDesign[] = [
     highlights: ['Checks from the books: documents, attendance, bank, GSTR-2B, retention', 'TDS, GSTR-1 and GSTR-3B dates; filed only from a filing record', 'Lock the month, with the open documents listed first'],
     sources: 'docs/research/dashboards/pass-08.md',
     thumbnail: '/dashboard-designs/month-close.svg',
+    roles: DESIGN_ROLES['month-close']!,
     component: MonthClose,
   },
 ];
 
 export const DEFAULT_DESIGN = 'classic';
 
+/** Whether the design serves this role. */
+export const designServes = (d: DashboardDesign, role: Role | undefined) => !role || d.roles.includes(role);
+
+/** The designs a role may pick (the owner: all of them). */
+export const designsFor = (role: Role | undefined) => DESIGNS.filter((d) => designServes(d, role));
+
 /** The design with this id, or Classic when the id is unknown (e.g. a design from a newer build). */
 export function designById(id: string | null | undefined): DashboardDesign {
   return DESIGNS.find((d) => d.id === id) ?? DESIGNS.find((d) => d.id === DEFAULT_DESIGN)!;
+}
+
+/** Pass 9, 4.8: the design to show this role: the one asked for if the role may use it, else Classic. */
+export function designForRole(id: string | null | undefined, role: Role | undefined): DashboardDesign {
+  const d = designById(id);
+  return designServes(d, role) ? d : designById(DEFAULT_DESIGN);
 }

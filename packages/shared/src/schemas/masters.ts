@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { tdsSectionsSchema } from "./bills";
 import { paymentStagesSchema } from "./stages";
-import { budgetSplitSchema } from "./workspace";
+import { budgetSplitSchema, dashboardRoleDefaultsSchema } from "./workspace";
 import { ERROR_MESSAGES } from "../messages";
 import { panOfGstin } from "../gstin";
 import { GST_FILING_FREQUENCIES, qrmpDaysSchema } from "../compliance";
@@ -253,4 +253,6 @@ export const SETTING_SCHEMAS = {
   "gst.filing_frequency": z.enum(GST_FILING_FREQUENCIES),
   /** Pass 9, 4.5: the days of the month after a quarter on which quarterly GSTR-1 and GSTR-3B fall due, from the CA. */
   "gst.qrmp_days": qrmpDaysSchema,
+  /** Pass 9, 4.8: the dashboard design each role starts on (owner). */
+  "dashboard.role_defaults": dashboardRoleDefaultsSchema,
 } as const satisfies Record<string, z.ZodTypeAny>;
