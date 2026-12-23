@@ -224,4 +224,9 @@ export const ERROR_MESSAGES = {
   NOTHING_LEFT_TO_PAY: 'Nothing is left to pay on this bill now. Earlier payments, or a payment voucher still waiting for approval, cover it.',
   PAY_MORE_THAN_DUE: (amount: string) => `This is more than can be paid on this bill now. Pay ${amount} or less.`,
   SUPPLIER_NOTE_REQUIRED: "Enter the supplier's credit note number and date before approving.",
+  INTEREST_ABOVE_12: "Interest on partners' capital above 12% a year is not allowed as a deduction. Set 12% or less.",
+  YEAR_END_EXISTS: "This year's partners' entries are already made. Cancel that journal first to make them again.",
+  NO_PARTNERS: 'Add the partners with their profit shares before making the year-end entries.',
+  PARTNERS_WORKING_REQUIRED: "Attach the CA's working before sending the partners' year-end journal for approval.",
+  NOT_A_PARTNER: 'Remuneration can be given only to partners.',
 } as const;

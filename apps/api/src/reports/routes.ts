@@ -1,9 +1,26 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { csvCell, dateSchema, monthSchema, RETENTION_PAYABLE_ACCOUNT } from '@aghora/shared';
+import { eq } from 'drizzle-orm';
+import {
+  csvCell,
+  dateSchema,
+  ERROR_MESSAGES,
+  monthSchema,
+  PARTNERS_MAX_INTEREST_BPS,
+  partnersFySchema,
+  partnersInterestSchema,
+  partnersYearEndSchema,
+  RETENTION_PAYABLE_ACCOUNT,
+} from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { untaggedRetention } from '../accounting/retention.js';
-import { requirePermission } from '../auth/guard.js';
+import { auditContext, writeAudit } from '../audit/audit.js';
+import { requirePermission, requireRole } from '../auth/guard.js';
+import { partnerYearEnds, vouchers } from '../db/schema/vouchers.js';
+import { DomainError } from '../errors.js';
+import { getSetting, setSetting } from '../masters/settings.js';
+import { actorAndAudit } from '../procurement/common.js';
+import { makePartnersJournal, partnersYearEnd } from './partnersYearEnd.js';
 import { daybook, type DaybookEntry } from './daybook.js';
 import { balanceSheet, profitAndLoss, statementRows } from './financialStatements.js';
 import { tdsRegister } from './tdsRegister.js';
@@ -284,6 +301,43 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       return sendCsv(reply, `tds-register-${q.fy}.csv`, toCsv(CSV_HEADERS.tdsRegister, rows));
     }
     return report;
+  });
+
+  /** Pass 8, 1.4: the year's partners' entries: the rate, and the journal already made if any. */
+  app.get('/api/reports/partners-year-end', guard, async (req, reply) => {
+    const { fy } = z.object({ fy: partnersFySchema }).strict().parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const interestBps = await getSetting<number | null>(app.db, 'partners.interest_bps').catch(() => null);
+    const [made] = await app.db
+      .select({ voucherId: vouchers.id, status: vouchers.status, docNo: vouchers.docNo, computed: partnerYearEnds.computed, createdAt: partnerYearEnds.createdAt })
+      .from(partnerYearEnds)
+      .innerJoin(vouchers, eq(vouchers.id, partnerYearEnds.voucherId))
+      .where(eq(partnerYearEnds.fy, fy));
+    return { fy, interestBps, journal: made && made.status !== 'cancelled' ? made : null };
+  });
+
+  app.post('/api/reports/partners-year-end/preview', guard, async (req) => {
+    const body = partnersYearEndSchema.parse(req.body);
+    return partnersYearEnd(app.db, body.fy, body.remuneration);
+  });
+
+  app.post('/api/reports/partners-year-end/journal', { preHandler: [app.authenticate, requireRole('owner')] }, async (req, reply) => {
+    const body = partnersYearEndSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const voucher = await app.db.transaction((tx) => makePartnersJournal(tx, body.fy, body.remuneration, actor, audit));
+    return reply.code(201).send(voucher);
+  });
+
+  /** The deed's interest rate on capital (bps a year; null: none). Owner only; above 12% is refused. */
+  app.put('/api/reports/partners-year-end/interest', { preHandler: [app.authenticate, requireRole('owner')] }, async (req) => {
+    const { interestBps } = partnersInterestSchema.parse(req.body);
+    if (interestBps !== null && interestBps > PARTNERS_MAX_INTEREST_BPS) throw new DomainError('INTEREST_ABOVE_12', 422, ERROR_MESSAGES.INTEREST_ABOVE_12);
+    await app.db.transaction(async (tx) => {
+      const before = await getSetting<number | null>(tx, 'partners.interest_bps').catch(() => null);
+      await setSetting(tx, 'partners.interest_bps', interestBps);
+      await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'settings', entityId: 'partners.interest_bps', before: { value: before }, after: { value: interestBps } });
+    });
+    return { interestBps };
   });
 
   /** Unpaid bills of micro and small suppliers against the 45-day limit (Pass 7, 3.6). */

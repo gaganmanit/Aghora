@@ -414,6 +414,13 @@
       "when": 1797301800000,
       "tag": "0059_gstr2b_credit_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797301900000,
+      "tag": "0060_partners_year_end",
+      "breakpoints": true
     }
   ]
 }

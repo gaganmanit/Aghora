@@ -1,5 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
-import { bigint, check, date, index, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, date, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { accounts, journalEntries } from './accounting.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
@@ -79,3 +79,20 @@ export const voucherLines = pgTable(
 );
 
 export type VoucherLineRow = typeof voucherLines.$inferSelect;
+
+/**
+ * Pass 8, 1.4: the partners' year-end journal of a financial year ("26-27"), one per year,
+ * with the working it was made from (interest, remuneration as deed and as booked, shares).
+ */
+export const partnerYearEnds = pgTable('partner_year_ends', {
+  fy: text('fy').primaryKey(),
+  voucherId: uuid('voucher_id')
+    .notNull()
+    .unique()
+    .references(() => vouchers.id),
+  computed: jsonb('computed').notNull(),
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => users.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

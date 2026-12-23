@@ -68,6 +68,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '3000', name: "Partners' Funds", parent: null, group: true },
   { code: '3100', name: "Partners' Capital", parent: '3000', group: true },
   { code: '3200', name: "Partners' Current", parent: '3000', group: true },
+  /** Pass 8, 1.4: the year's profit after interest and remuneration, as the year-end journal shares it out. */
+  { code: '3300', name: 'Profit transferred to partners', parent: '3000' },
 
   { code: '4000', name: 'Income', parent: null, group: true },
   { code: '4100', name: 'Construction Contract Revenue', parent: '4000', requiresProject: true },
@@ -147,6 +149,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'jv.expiry_alert_days': 60,
   'dashboard.default_design': 'classic',
   'escalation.interval_minutes': 15,
+  /** Pass 8, 1.4: interest on partners' capital (bps a year) as the deed allows; null: the deed allows none. CA to confirm. */
+  'partners.interest_bps': null,
 };
 
 export interface SeedOptions {

@@ -131,6 +131,7 @@ export const REPORT_TABS = [
   { id: 'bs', label: 'Balance sheet' },
   { id: 'tds', label: 'TDS register' },
   { id: 'msme', label: 'Small supplier dues' },
+  { id: 'partners', label: "Partners' year-end" },
 ] as const;
 export type ReportTab = (typeof REPORT_TABS)[number]['id'];
 

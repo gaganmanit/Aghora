@@ -129,16 +129,21 @@ export async function profitAndLoss(db: DbOrTx, from: string, to: string): Promi
  * Balance sheet as at `asOf`: assets (debit balances), liabilities and partners' funds (credit
  * balances). The current financial year's profit to `asOf` shows in funds as "Profit this year
  * (not yet shared)"; income and expenses of earlier years as "Profit of earlier years", until
- * partner year-end entries move them to the partners. Both sides agree because every entry
- * balances.
+ * partner year-end entries move them to the partners. Profit transferred to partners (3300) is
+ * netted into the profit line of the year it is dated in, so it shows as nil once shared. Both
+ * sides agree because every entry balances.
  */
 export async function balanceSheet(db: DbOrTx, asOf: string): Promise<BalanceSheet> {
   const fyStart = fyRange(fyOf(asOf)).from;
-  const rows = await balances(db, lte(journalEntries.date, asOf));
+  const all = await balances(db, lte(journalEntries.date, asOf));
   const heads = await groupAccounts(db);
   const earlier = await balances(db, lt(journalEntries.date, fyStart));
-  const profitEarlierYearsPaise = profitOf(earlier);
-  const profitThisYearPaise = profitOf(rows) - profitEarlierYearsPaise;
+  // Pass 8, 1.4: profit moved to the partners (3300) is netted into the profit line of its year.
+  const [shared] = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.systemKey, '3300'));
+  const sharedNet = (list: readonly Balance[]) => list.find((r) => r.id === shared?.id)?.net ?? 0;
+  const rows = all.filter((r) => r.id !== shared?.id);
+  const profitEarlierYearsPaise = profitOf(earlier) - sharedNet(earlier);
+  const profitThisYearPaise = profitOf(all) - sharedNet(all) - profitEarlierYearsPaise;
 
   const assets = grouped(rows, ['asset'], 1, heads);
   const liabilities = grouped(rows, ['liability'], -1, heads);

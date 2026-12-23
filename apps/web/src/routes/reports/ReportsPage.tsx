@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { fyOf } from '@aghora/shared';
-import { ArrowRightLeft, BookOpen, BookText, Building2, FileCheck2, Landmark, Percent, Receipt, Scale, Store, TrendingUp } from 'lucide-react';
+import { ArrowRightLeft, BookOpen, BookText, Building2, FileCheck2, Handshake, Landmark, Percent, Receipt, Scale, Store, TrendingUp } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Card, PageHeader, Tabs } from '../../components/ui';
 import { todayIst } from '../../workflow';
@@ -8,6 +8,7 @@ import { projectLabel, useAccounts, useParties, useProjects } from '../../master
 import { AccountPicker, AsOfPicker, FyPicker, MonthPicker, OptionSelect, RangePicker } from './controls';
 import { monthOf, rangeOf } from './params';
 import { DaybookPanel, GstPanel, LedgerPanel, ProjectCostPanel, TrialBalancePanel } from './panels';
+import { PartnersYearEndPanel } from './PartnersYearEnd';
 import { RetentionTagPanel } from './RetentionTagPanel';
 import { BalanceSheetPanel, MsmeDuesPanel, ProfitLossPanel, TdsRegisterPanel } from './statements';
 import { REPORT_TABS, type ReportSearch, type ReportTab } from './types';
@@ -24,6 +25,7 @@ const ICONS: Record<ReportTab, LucideIcon> = {
   bs: FileCheck2,
   tds: Percent,
   msme: Store,
+  partners: Handshake,
 };
 const TABS = REPORT_TABS.map((t) => ({ ...t, icon: ICONS[t.id] }));
 
@@ -63,7 +65,7 @@ export function ReportsPage() {
         {dated && <RangePicker value={range} onChange={(r) => set(r)} />}
         {tab === 'gst' && <MonthPicker value={monthOf(search)} onChange={(month) => set({ month })} />}
         {tab === 'bs' && <AsOfPicker value={asOf} onChange={(d) => set({ asOf: d })} />}
-        {tab === 'tds' && <FyPicker value={fy} onChange={(v) => set({ fy: v })} />}
+        {(tab === 'tds' || tab === 'partners') && <FyPicker value={fy} onChange={(v) => set({ fy: v })} />}
         {(tab === 'ledger' || tab === 'cashbank') && (
           <>
             <div className="hidden basis-full md:block" aria-hidden="true" />
@@ -101,6 +103,7 @@ export function ReportsPage() {
       {tab === 'bs' && <BalanceSheetPanel asOf={asOf} />}
       {tab === 'tds' && <TdsRegisterPanel fy={fy} />}
       {tab === 'msme' && <MsmeDuesPanel />}
+      {tab === 'partners' && <PartnersYearEndPanel fy={fy} />}
     </div>
   );
 }

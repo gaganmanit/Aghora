@@ -151,3 +151,34 @@ export const BANK_LINE_STATUSES = ["unmatched", "matched", "voucher_pending", "i
 export type BankLineStatus = (typeof BANK_LINE_STATUSES)[number];
 
 export const bankIgnoreSchema = z.object({ reason: z.string().trim().min(1).max(300) }).strict();
+
+// --- Partners' year-end (Pass 8, 1.4) -----------------------------------------------------------
+
+/** Interest on partners' capital is deductible up to 12% a year (section 40(b); CA to confirm under the 2025 Act). */
+export const PARTNERS_MAX_INTEREST_BPS = 1200;
+
+/** A financial year as "26-27" or "2026-27", read as "26-27". */
+export const partnersFySchema = z
+  .string()
+  .trim()
+  .regex(/^(\d{2}|\d{4})-\d{2}$/, "Give the financial year as 2026-27")
+  .transform((fy) => (fy.length === 7 ? fy.slice(2) : fy))
+  .refine((fy) => (Number(fy.slice(0, 2)) + 1) % 100 === Number(fy.slice(3)), "Give the financial year as 2026-27");
+
+/** The working asked for: the year, and the remuneration each partner's deed allows. */
+export const partnersYearEndSchema = z
+  .object({
+    fy: partnersFySchema,
+    remuneration: z
+      .array(z.object({ partyId: uuid, deedPaise: paise }).strict())
+      .max(50)
+      .refine((rows) => new Set(rows.map((r) => r.partyId)).size === rows.length, "Give each partner once"),
+  })
+  .strict();
+export type PartnersYearEndInput = z.infer<typeof partnersYearEndSchema>;
+
+export const partnersInterestSchema = z.object({ interestBps: z.number().int().min(0).nullable() }).strict();
+
+/** Shown beside every figure of the partners' year-end. */
+export const PARTNERS_CA_NOTE = "40(b) limits, 12% interest and TDS under 194T on partner payments: CA to confirm under the Income-tax Act 2025.";
+export const PARTNERS_NO_INTEREST_NOTE = "The deed allows no interest";
