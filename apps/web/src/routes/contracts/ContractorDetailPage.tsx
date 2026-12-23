@@ -1,4 +1,4 @@
-import { can, CONTRACT_MODEL_LABEL, formatINR, MEASURE_TYPE_LABEL, MEASURE_TYPES, type MeasureType } from '@aghora/shared';
+import { can, CONTRACT_MODEL_LABEL, formatINR, MEASURE_TYPE_LABEL, MEASURE_TYPES, tdsSectionLabel, type MeasureType } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { BadgePercent, Calculator, FileSignature, IdCard, Landmark, MapPin, Pencil, Phone, Plus, ShieldCheck, Tags, Trash2, Wallet } from 'lucide-react';
@@ -217,7 +217,7 @@ function ContractorView({ c }: { c: ContractorDetail }) {
               {
                 label: 'TDS',
                 icon: BadgePercent,
-                value: p?.tdsSection ?? c.suggestedTdsSection ?? 'No TDS',
+                value: (p?.tdsSection ?? c.suggestedTdsSection) ? tdsSectionLabel((p?.tdsSection ?? c.suggestedTdsSection)!) : 'No TDS',
                 sub: p?.tdsSection ? 'Section 194C, on the gross of each bill' : undefined,
               },
               {

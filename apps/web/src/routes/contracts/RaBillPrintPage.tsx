@@ -1,4 +1,4 @@
-import { amountInWords, formatINR, RA_DEDUCTION_LABEL } from '@aghora/shared';
+import { amountInWords, formatINR, RA_DEDUCTION_LABEL, tdsSectionLabel } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -161,7 +161,7 @@ export function RaBillPrintPage({ id }: { id: string }) {
             {ra.roundOffPaise !== 0 && line('Round off', formatINR(ra.roundOffPaise), { muted: true })}
             <div className="border-t border-slate-300">{line('Bill value', formatINR(ra.totalPaise), { strong: true })}</div>
             {line(`Retention @ ${bpsLabel(ra.retentionBps)}`, formatINR(ra.retentionPaise), { minus: true })}
-            {ra.tdsSection && line(`TDS u/s ${ra.tdsSection} @ ${bpsLabel(ra.tdsBps)}`, formatINR(ra.tdsPaise), { minus: true })}
+            {ra.tdsSection && line(`TDS ${bpsLabel(ra.tdsBps)} under ${tdsSectionLabel(ra.tdsSection)}`, formatINR(ra.tdsPaise), { minus: true })}
             {ra.advanceRecoveryPaise > 0 &&
               line('Advance recovered', formatINR(ra.advanceRecoveryPaise), {
                 minus: true,

@@ -1,4 +1,4 @@
-import { can, CONTRACT_MODEL_LABEL, formatINR, CONFLICT_MESSAGES } from '@aghora/shared';
+import { can, CONTRACT_MODEL_LABEL, formatINR, CONFLICT_MESSAGES, tdsSectionLabel } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -431,7 +431,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
                 hasMoney && {
                   label: 'TDS',
                   icon: BadgePercent,
-                  value: wo.tdsSection ?? 'None',
+                  value: wo.tdsSection ? tdsSectionLabel(wo.tdsSection) : 'None',
                 },
                 hasMoney &&
                   (wo.advancePaise ?? 0) > 0 && {

@@ -1,4 +1,4 @@
-import { can, CONTRACT_MODEL_LABEL, CONTRACTOR_MODELS, formatINR, TDS_SECTIONS, tdsSectionForPan, type ContractorModel, type TdsSection } from '@aghora/shared';
+import { can, CONTRACT_MODEL_LABEL, CONTRACTOR_MODELS, formatINR, TDS_SECTION_LABEL, TDS_SECTIONS, tdsSectionForPan, tdsSectionLabel, type ContractorModel, type TdsSection } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Handshake, Landmark, Plus, Scale, ShieldCheck, Wallet } from 'lucide-react';
@@ -322,12 +322,12 @@ export function ContractorDrawer({ contractor, onClose, onSaved }: { contractor?
             <Field label="Default retention (%)" hint="Held from each RA bill" error={tried ? err.retention : undefined}>
               <PercentInput value={retention} invalid={tried && !!err.retention} onChange={setRetention} />
             </Field>
-            <Field label="TDS section" hint={suggested && !tds ? `From the PAN: ${suggested}` : undefined}>
+            <Field label="TDS section" hint={tds ? tdsSectionLabel(tds) : suggested ? `From the PAN: ${tdsSectionLabel(suggested)}` : undefined}>
               <Select value={tds} onChange={(e) => setTds(e.target.value as TdsSection | '')}>
                 <option value="">{suggested ? `From the PAN (${suggested})` : 'No TDS'}</option>
                 {TDS_SECTIONS.filter((t) => t.startsWith('194C')).map((t) => (
                   <option key={t} value={t}>
-                    {t}
+                    {TDS_SECTION_LABEL[t]}
                     {tdsRates[t] != null ? ` · ${bpsLabel(tdsRates[t]!)}` : ''}
                   </option>
                 ))}

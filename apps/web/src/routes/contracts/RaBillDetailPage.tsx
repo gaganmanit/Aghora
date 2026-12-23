@@ -1,4 +1,4 @@
-import { amountInWords, can, formatINR, RA_DEDUCTION_LABEL, RECOVERY } from '@aghora/shared';
+import { amountInWords, can, formatINR, RA_DEDUCTION_LABEL, RECOVERY, tdsSectionLabel } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { BadgePercent, CalendarDays, FileSignature, FolderKanban, Handshake, IndianRupee, Pencil, Printer, ReceiptText, Ruler, UserRound } from 'lucide-react';
@@ -238,7 +238,7 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
                 {
                   label: 'TDS',
                   icon: BadgePercent,
-                  value: ra.tdsSection ? `${ra.tdsSection} @ ${bpsLabel(ra.tdsBps)}` : 'None',
+                  value: ra.tdsSection ? `${bpsLabel(ra.tdsBps)} under ${tdsSectionLabel(ra.tdsSection)}` : 'None',
                   sub: ra.contractor.pan ? `PAN ${ra.contractor.pan}` : 'No PAN on file',
                 },
                 {
@@ -332,7 +332,7 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
         </div>
 
         <div className="min-w-0 space-y-5">
-          <TotalsPanel label="Bill totals" className="md:max-w-none" rows={raTotalsRows(ra, ra)} footer={<p className="text-label text-slate-500">{amountInWords(ra.netPayablePaise)}</p>} />
+          <TotalsPanel label="Bill totals" className="md:max-w-none" rows={raTotalsRows(ra, ra, { tdsNote: false })} footer={<p className="text-label text-slate-500">{amountInWords(ra.netPayablePaise)}</p>} />
           <Card title="Measurement sheets" bodyClassName="p-0">
             <ul className="divide-y divide-slate-100">
               {ra.measurements.map((m) => (

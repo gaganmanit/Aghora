@@ -6,7 +6,9 @@ import {
   MEASURE_TYPE_LABEL,
   qtyToMilli,
   qtyValuePaise,
+  TDS_SECTION_LABEL,
   TDS_SECTIONS,
+  tdsSectionLabel,
   type ContractModel,
   type TdsSection, RECOVERY, CONFLICT_MESSAGES } from '@aghora/shared';
 import { focusManager, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -1071,7 +1073,7 @@ function Inner({
                 >
                   <PercentInput value={retention} invalid={tried && !!headErr.retention} onChange={setRetention} />
                 </Field>
-                <Field label="TDS" hint={tds === '' && profileTds ? `As the contractor's profile: ${profileTds}` : undefined}>
+                <Field label="TDS" hint={tds === 'none' ? undefined : tds ? tdsSectionLabel(tds) : profileTds ? `As the contractor's profile: ${tdsSectionLabel(profileTds)}` : undefined}>
                   <Select value={tds} onChange={(e) => setTds(e.target.value as TdsSection | '' | 'none')}>
                     <option value="">
                       As profile
@@ -1079,7 +1081,7 @@ function Inner({
                     </option>
                     {TDS_SECTIONS.filter((t) => t.startsWith('194C')).map((t) => (
                       <option key={t} value={t}>
-                        {t}
+                        {TDS_SECTION_LABEL[t]}
                         {tdsRates[t] != null ? ` · ${bpsLabel(tdsRates[t]!)}` : ''}
                       </option>
                     ))}

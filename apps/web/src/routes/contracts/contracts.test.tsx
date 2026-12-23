@@ -1,3 +1,4 @@
+import { tdsSectionLabel } from '@aghora/shared';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { ME_KEY } from '../../auth';
@@ -246,7 +247,8 @@ describe('RA bill', () => {
     expect(screen.getByText(/MB\/26-27\/00004/)).toBeTruthy();
     expect(total('Gross value of work')).toBe('₹66,301.20');
     expect(total('Retention 5%')).toBe('− ₹3,315.06');
-    expect(total('TDS 194C-OTH @ 2%')).toBe('− ₹1,326.02');
+    // Pass 9, 3.8: the section is named with tdsSectionLabel (the section 393 note).
+    expect(total(`TDS 2% under ${tdsSectionLabel('194C-OTH')}`)).toBe('− ₹1,326.02');
     expect(total('Advance recovered')).toBe('− ₹6,630.12');
     expect(total('Net payable')).toBe('₹66,963.80');
 

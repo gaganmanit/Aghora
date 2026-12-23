@@ -1,4 +1,4 @@
-import { formatINR, RA_DEDUCTION_KINDS, RA_DEDUCTION_LABEL, raBillAmounts, type RaDeductionKind } from '@aghora/shared';
+import { formatINR, RA_DEDUCTION_KINDS, RA_DEDUCTION_LABEL, raBillAmounts, TDS_SECTION_LABEL, tdsSectionLabel, type RaDeductionKind, type TdsSection } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Calculator, PackageX, Plus, Ruler, Send, Trash2 } from 'lucide-react';
@@ -74,7 +74,10 @@ interface Basis {
   advanceDefaultPaise: number;
 }
 
-/** The totals block of an RA bill, from gross down to the net payable. */
+/**
+ * The totals block of an RA bill, from gross down to the net payable. The TDS line carries the
+ * section 393 note (Pass 9, 3.8) unless the page already says it (`tdsNote: false`).
+ */
 export function raTotalsRows(
   a: RaAmounts,
   b: {
@@ -84,6 +87,7 @@ export function raTotalsRows(
     tdsSection: string | null;
     tdsBps: number;
   },
+  { tdsNote = true }: { tdsNote?: boolean } = {},
 ): TotalsRow[] {
   const gst: TotalsRow[] = !b.gstRegistered
     ? []
@@ -115,7 +119,7 @@ export function raTotalsRows(
     ...(b.tdsSection
       ? [
           {
-            label: `TDS ${b.tdsSection} @ ${bpsLabel(b.tdsBps)}`,
+            label: `TDS ${bpsLabel(b.tdsBps)} under ${tdsNote ? tdsSectionLabel(b.tdsSection) : (TDS_SECTION_LABEL[b.tdsSection as TdsSection] ?? b.tdsSection)}`,
             value: `− ${formatINR(a.tdsPaise)}`,
             negative: true,
           },

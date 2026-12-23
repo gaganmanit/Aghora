@@ -1,4 +1,4 @@
-import { amountInWords, CONTRACT_MODEL_LABEL, formatINR, RECOVERY } from '@aghora/shared';
+import { amountInWords, CONTRACT_MODEL_LABEL, formatINR, RECOVERY, tdsSectionLabel } from '@aghora/shared';
 import { hashKey, useQuery } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
@@ -216,7 +216,7 @@ function WorkOrderPreview({ id }: { id: string }) {
                   Mobilisation advance: {formatINR(wo.advancePaise!)}, recovered at {bpsLabel(wo.advanceRecoveryBps ?? 0)} of each bill.
                 </li>
               )}
-              <li>Income tax: {wo.tdsSection ? `TDS under section ${wo.tdsSection} is deducted from each bill.` : 'no TDS.'}</li>
+              <li>Income tax: {wo.tdsSection ? `TDS under ${tdsSectionLabel(wo.tdsSection)} is deducted from each bill.` : 'no TDS.'}</li>
             </ul>
             <p className="mt-2 text-[11px] text-slate-500">Contract value in words: {amountInWords(wo.valuePaise)}</p>
           </div>
