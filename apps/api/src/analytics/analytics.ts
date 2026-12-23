@@ -139,7 +139,8 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
  * - received: posted booking receipts (token and payment, gross of the client's TDS);
  * - refunded: posted payment vouchers' debits to a client account (1130, 2160) on the project;
  * - paid out: cash and bank movement on every entry that carries a line for the project, net of
- *   its reversal. Contra transfers and client-money entries (receipts, refunds) are left out.
+ *   its reversal, shared by the project's part of the entry's other lines (M-12). Contra
+ *   transfers and client-money entries (receipts, refunds) are left out.
  *   Overheads without a project are not counted.
  */
 async function clientMoney(db: DbOrTx, ids: string[], to: string) {
@@ -158,16 +159,30 @@ async function clientMoney(db: DbOrTx, ids: string[], to: string) {
     .innerJoin(accounts, eq(accounts.id, voucherLines.accountId))
     .where(and(eq(vouchers.type, 'payment'), eq(vouchers.status, 'posted'), lte(vouchers.date, to), sql`${accounts.controlPartyType} ~ '(^|,)client(,|$)'`, sql`${refundProject} in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`))
     .groupBy(refundProject);
+  // Review M-12: an entry's cash is shared among the projects by their part of its other lines,
+  // so one payment for two sites (or for a site and the office) is not counted in full for each.
+  const idList = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
   const paid = await db.execute<{ project_id: string; paise: string }>(sql`
-    select tagged.project_id, coalesce(sum(l.credit_paise - l.debit_paise), 0)::text as paise
-    from (select distinct entry_id, project_id from journal_lines where project_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})) tagged
-    join journal_entries e on e.id = tagged.entry_id
-    join journal_lines l on l.entry_id = e.id
-    join accounts a on a.id = l.account_id and a.is_cash_bank and not a.is_group
-    where e.date <= ${to}::date
-      and e.source_type <> 'contra_voucher'
-      and not exists (select 1 from journal_lines c join accounts ca on ca.id = c.account_id where c.entry_id = e.id and ca.control_party_type ~ '(^|,)client(,|$)')
-    group by tagged.project_id`);
+    with entries as (
+      select distinct e.id from journal_entries e join journal_lines t on t.entry_id = e.id
+      where t.project_id in (${idList}) and e.date <= ${to}::date and e.source_type <> 'contra_voucher'
+        and not exists (select 1 from journal_lines c join accounts ca on ca.id = c.account_id where c.entry_id = e.id and ca.control_party_type ~ '(^|,)client(,|$)')
+    ),
+    cash as (
+      select l.entry_id, sum(l.credit_paise - l.debit_paise)::numeric as paise from journal_lines l
+      join accounts a on a.id = l.account_id and a.is_cash_bank and not a.is_group
+      where l.entry_id in (select id from entries) group by l.entry_id
+    ),
+    weights as (
+      select l.entry_id, l.project_id, sum(l.debit_paise + l.credit_paise)::numeric as w from journal_lines l
+      join accounts a on a.id = l.account_id and not a.is_cash_bank
+      where l.entry_id in (select id from entries) group by l.entry_id, l.project_id
+    ),
+    totals as (select entry_id, sum(w) as total from weights group by entry_id)
+    select w.project_id, coalesce(sum(round(c.paise * w.w / t.total)), 0)::bigint::text as paise
+    from weights w join totals t on t.entry_id = w.entry_id join cash c on c.entry_id = w.entry_id
+    where w.project_id in (${idList}) and t.total > 0
+    group by w.project_id`);
   const map = (rows: Array<{ projectId: string; paise: string }>) => new Map(rows.map((r) => [r.projectId, Number(r.paise)]));
   return { received: map(received), refunded: map(refunded), paidOut: map(paid.rows.map((r) => ({ projectId: r.project_id, paise: r.paise }))) };
 }

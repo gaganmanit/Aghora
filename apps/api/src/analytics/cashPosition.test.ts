@@ -94,4 +94,19 @@ describe('cash position per project', () => {
     await w.db.transaction((tx) => reverseEntry(tx, e.entryId, { date: '2026-12-04', reason: 'Fictional reversal' }, { id: w.owner.id, role: 'owner' }));
     expect((await row(p)).paidOutPaise).toBe(0);
   });
+
+  it('a payment for two projects is shared between them (M-12)', async () => {
+    const [p1, p2] = [await project(), await project()];
+    const creditors = (await systemAccount(w.db, '2110')).id;
+    const office = (await systemAccount(w.db, '5800')).id;
+    // One payment settles ₹30,000 of P-1's bills, ₹20,000 of P-2's and ₹10,000 of office costs.
+    await journal([
+      { accountId: creditors, partyId: w.contractorId, projectId: p1, debitPaise: 3_000_000 },
+      { accountId: creditors, partyId: w.contractorId, projectId: p2, debitPaise: 2_000_000 },
+      { accountId: office, debitPaise: 1_000_000 },
+      { accountId: w.A['1110']!, creditPaise: 6_000_000 },
+    ]);
+    expect((await row(p1)).paidOutPaise).toBe(3_000_000);
+    expect((await row(p2)).paidOutPaise).toBe(2_000_000);
+  });
 });
