@@ -42,7 +42,7 @@ it('shows UTR and words', async () => {
   expect(screen.getByText('SBIN526351234567')).toBeTruthy();
   expect(screen.getByText('RV/26-27/00042')).toBeTruthy();
   expect(screen.getByText('Plinth')).toBeTruthy();
-  expect(screen.getByText('TDS deducted by you: ₹5,000 under 194-IA (CA to confirm the section label)')).toBeTruthy();
+  expect(screen.getByText('TDS deducted by you: ₹5,000 under 194-IA (CA to confirm: Income-tax Act 2025 section 393 mapping)')).toBeTruthy();
   expect(screen.getByText(TDS_2025_NOTE)).toBeTruthy();
   const href = screen.getByRole('link', { name: 'Send on WhatsApp' }).getAttribute('href')!;
   expect(href).toBe(

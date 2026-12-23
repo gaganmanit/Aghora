@@ -10,7 +10,7 @@ import { MoneyInput } from '../../components/MoneyInput';
 import { shrinkPhoto } from '../../components/shrinkPhoto';
 import { Badge, Button, buttonClass, Card, Dialog, Field, formatDate, Input, Select, StatusBadge, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
-import { waNumber } from '../reports/PartyStatementPage';
+import { whatsappHref } from '../../components/share';
 import { SALES_ROOT, type BookingDetail, type BookingExtra } from './types';
 
 const TONE: Record<ExtraStatus, 'amber' | 'green' | 'slate'> = { proposed: 'amber', agreed: 'green', withdrawn: 'slate' };
@@ -18,7 +18,7 @@ const TONE: Record<ExtraStatus, 'amber' | 'green' | 'slate'> = { proposed: 'ambe
 /** The client's WhatsApp chat with the request for a yes; without a number WhatsApp asks who to send it to. */
 export function extraWhatsAppHref(b: Pick<BookingDetail, 'client'>, e: Pick<BookingExtra, 'description' | 'amountPaise'>): string {
   const text = extraShareText({ clientName: b.client.name, description: e.description, amountPaise: e.amountPaise });
-  return `https://wa.me/${waNumber(b.client.phone) ?? ''}?text=${encodeURIComponent(text)}`;
+  return whatsappHref(b.client.phone, text);
 }
 
 const liveDemand = (e: BookingExtra) => !!e.invoiceId && e.invoiceStatus !== 'cancelled';

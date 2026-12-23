@@ -7,7 +7,8 @@ import { BackLink, Button, buttonClass, formatDate, LoadingState, LogoMark, toas
 import { useState } from 'react';
 import { docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
-import { statementWhatsAppHref, usePartyStatement, waNumber } from '../reports/PartyStatementPage';
+import { whatsappHref } from '../../components/share';
+import { statementWhatsAppHref, usePartyStatement } from '../reports/PartyStatementPage';
 
 /** GET /api/bookings/:id/stage-payments (Pass 8, 2.4). */
 export interface DemandPayments {
@@ -35,7 +36,7 @@ export interface ReminderText {
 }
 
 /** The reminder on WhatsApp: the client's chat, or WhatsApp asks who to send it to. */
-export const reminderHref = (r: ReminderText) => `https://wa.me/${waNumber(r.phone) ?? ''}?text=${encodeURIComponent(r.text)}`;
+export const reminderHref = (r: ReminderText) => whatsappHref(r.phone, r.text);
 
 export const reminderKey = (bookingId: string) => ['sales', 'reminder', bookingId] as const;
 

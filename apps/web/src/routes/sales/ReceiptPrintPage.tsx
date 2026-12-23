@@ -1,11 +1,11 @@
-import { formatINR, receiptShareText, rupeesText, TDS_2025_NOTE } from '@aghora/shared';
+import { formatINR, receiptShareText, rupeesText, TDS_2025_NOTE, tdsSectionLabel } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { MessageCircle, Printer } from 'lucide-react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, buttonClass, formatDate, LoadingState, LogoMark } from '../../components/ui';
 import { docSettings, useSettings } from '../../masterData';
-import { waNumber } from '../reports/PartyStatementPage';
+import { whatsappHref } from '../../components/share';
 
 /** GET /api/bookings/:id/receipts/:receiptId (Pass 8, 2.3). */
 export interface ClientReceipt {
@@ -26,7 +26,7 @@ export interface ClientReceipt {
 
 /** The receipt on WhatsApp: the client's chat, or WhatsApp asks who to send it to. */
 export function receiptWhatsAppHref(r: ClientReceipt): string {
-  return `https://wa.me/${waNumber(r.client.phone) ?? ''}?text=${encodeURIComponent(receiptShareText(r))}`;
+  return whatsappHref(r.client.phone, receiptShareText(r));
 }
 
 const label = 'text-[11px] font-semibold tracking-wide text-slate-500 uppercase';
@@ -102,7 +102,7 @@ export function ReceiptPrintPage({ bookingId, receiptId }: { bookingId: string; 
           </dl>
           {r.tdsPaise > 0 && (
             <section className="mt-4 rounded-md bg-slate-50 p-3 print:bg-transparent print:p-0">
-              <p className="font-medium">TDS deducted by you: {rupeesText(r.tdsPaise)} under {r.tdsSection} (CA to confirm the section label)</p>
+              <p className="font-medium">TDS deducted by you: {rupeesText(r.tdsPaise)} under {r.tdsSection ? tdsSectionLabel(r.tdsSection) : 'a section not recorded'}</p>
               <p className="mt-0.5 text-[11px] text-slate-600">{TDS_2025_NOTE}</p>
               <p className="mt-0.5 text-[11px] text-slate-600">The bank received {formatINR(r.amountPaise - r.tdsPaise)}; your account is credited with the full {formatINR(r.amountPaise)}.</p>
             </section>

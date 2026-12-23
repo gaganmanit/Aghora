@@ -1,4 +1,4 @@
-import { bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, RERA_RECEIPT_NOTICE, TDS_2025_NOTE, TIER_LABEL, type BookingReceiptKind, type ReceiptTdsSection, RECOVERY } from '@aghora/shared';
+import { bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, RERA_RECEIPT_NOTICE, TDS_2025_NOTE, tdsSectionLabel, TIER_LABEL, type BookingReceiptKind, type ReceiptTdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -59,6 +59,7 @@ import { SiteVisitPhotos } from './LeadPhotos';
 import { DoneWhen, StageSiteLinkDialog } from './StageSiteLink';
 import { BookingExtras } from './BookingExtras';
 import { BookingChoices } from './BookingChoices';
+import { ReceiptCashWarning } from './ReceiptCashWarning';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
@@ -278,7 +279,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           <BookingExtras b={b} writable={writable} />
           <BookingChoices b={b} writable={writable} />
 
-          <Card flush title="Receipts" description="Each becomes a voucher for the accountant to check and post.">
+          <Card flush aria-label="Receipts" title="Receipts" description="Each becomes a voucher for the accountant to check and post.">
             {b.receipts.length === 0 ? (
               <p className="px-4 py-6 text-center text-sm text-slate-500 md:px-5">No money recorded yet.</p>
             ) : (
@@ -293,7 +294,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                           {r.voucherNo ?? 'Draft voucher'}
                         </Link>
                         {r.instrumentRef && <> · ref. <span className="font-mono">{r.instrumentRef}</span></>}
-                        {!!r.tdsPaise && <> · TDS {formatINR(r.tdsPaise)} under {r.tdsSection} <span title={TDS_2025_NOTE}>(CA to confirm)</span></>}
+                        {!!r.tdsPaise && <> · TDS {formatINR(r.tdsPaise)} under {r.tdsSection ? tdsSectionLabel(r.tdsSection) : 'a section not recorded'}</>}
                       </p>
                     </div>
                     <div className="flex items-center gap-3">
@@ -306,6 +307,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                         </Link>
                       )}
                     </div>
+                    {['draft', 'submitted', 'verified'].includes(r.voucherStatus) && r.kind !== 'advance_adjustment' && <ReceiptCashWarning bookingId={b.id} voucherId={r.voucherId} />}
                   </li>
                 ))}
               </ul>
