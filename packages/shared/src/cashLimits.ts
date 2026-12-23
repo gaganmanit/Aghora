@@ -27,6 +27,8 @@ export interface CashWarning {
   kind: CashLimitKind;
   partyId: string | null;
   partyName: string | null;
+  /** A cash receipt whose credit names no party (review M-5): a warning, never a refusal. */
+  noParty?: true;
   date: string;
   totalPaise: number;
   limitPaise: number;
@@ -54,8 +56,29 @@ export function cashLimitForEntry(amountPaise: number, limitPaise = CASH_PAYMENT
     : null;
 }
 
+/**
+ * Review M-5: site cash added up for the day. Kharchi to one labourer in a day above the limit
+ * warns as a payment to one person. Several spends to one head at one site in a day above the
+ * limit warn too: the shop is not recorded, so the office judges whether it was one person.
+ */
+export function siteCashDayWarning(
+  e: { kind: "spend" | "kharchi"; headName?: string | null; labourName?: string | null; date: string },
+  day: { totalPaise: number; entries: number },
+  limitPaise = CASH_PAYMENT_DAY_LIMIT_PAISE,
+  formatDate: (iso: string) => string = (d) => d,
+): string | null {
+  if (day.entries < 2 || !cashPaymentOverLimit(day.totalPaise, limitPaise)) return null;
+  const act = "This expense may be disallowed (section 40A(3), 1961 Act; CA to confirm the 2025 Act section).";
+  return e.kind === "kharchi"
+    ? `Kharchi to ${e.labourName ?? "this labourer"} on ${formatDate(e.date)}: ${rupees(day.totalPaise)} in ${day.entries} entries, above ${rupees(limitPaise)}. ${act}`
+    : `Site cash spends on ${e.headName ?? "this head"} at this site on ${formatDate(e.date)}: ${rupees(day.totalPaise)} in ${day.entries} entries, above ${rupees(limitPaise)}. If they were paid to one shop, ${act.charAt(0).toLowerCase()}${act.slice(1)}`;
+}
+
 /** The sentence a screen shows for one warning. */
-export function cashWarningText(w: Pick<CashWarning, "kind" | "partyName" | "date" | "totalPaise" | "limitPaise">, formatDate: (iso: string) => string = (d) => d): string {
+export function cashWarningText(w: Pick<CashWarning, "kind" | "partyName" | "date" | "totalPaise" | "limitPaise"> & { noParty?: true }, formatDate: (iso: string) => string = (d) => d): string {
+  if (w.noParty) {
+    return `Cash received on ${formatDate(w.date)} with no party named: ${rupees(w.totalPaise)}, at or above ${rupees(w.limitPaise)}. Name who paid: ₹2 lakh or more in cash from one person in a day needs the owner's reason (section 269ST, 1961 Act; CA to confirm the 2025 Act section).`;
+  }
   const who = w.partyName ?? "one person";
   return w.kind === "payment"
     ? `Cash paid to ${who} on ${formatDate(w.date)}: ${rupees(w.totalPaise)}, above ${rupees(w.limitPaise)}. This expense may be disallowed (section 40A(3), 1961 Act; CA to confirm the 2025 Act section).`

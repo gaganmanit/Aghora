@@ -22,7 +22,7 @@ const entry = (amountPaise: number, kind: 'spend' | 'kharchi' = 'spend') => ({
   createdAt: '2026-12-20T05:00:00Z', updatedAt: '2026-12-20T05:00:00Z', photoCount: 1, attachments: [], history: [],
 });
 
-function serve(role: 'accountant' | 'supervisor', body: ReturnType<typeof entry>) {
+function serve(role: 'accountant' | 'supervisor', body: ReturnType<typeof entry> & { cashDay?: { totalPaise: number; entries: number } }) {
   server.use(
     http.get('/api/me', () => HttpResponse.json({ ...user(role), projectIds: [PROJECT.id] })),
     http.get('/api/approvals/inbox', () => HttpResponse.json([])),
@@ -63,5 +63,18 @@ describe('cash limit on site cash', () => {
     renderApp(`/site-cash/${ENTRY_ID}`);
     await screen.findByText('Fictional shuttering hire');
     expect(screen.queryByText(/may be disallowed/)).toBeNull();
+  });
+
+  it('review M-5: two kharchi entries to one labourer in a day warn the office with the day total', async () => {
+    serve('accountant', { ...entry(500_000, 'kharchi'), cashDay: { totalPaise: 1_100_000, entries: 2 } });
+    const { container } = renderApp(`/site-cash/${ENTRY_ID}`);
+    expect(await screen.findByText('Kharchi to Fictional Bhola on 20 Dec 2026: ₹11,000 in 2 entries, above ₹10,000. This expense may be disallowed (section 40A(3), 1961 Act; CA to confirm the 2025 Act section).')).toBeTruthy();
+    expectEachMessageOnce(container);
+  });
+
+  it('review M-5: two ₹9,000 spends to one head in a day warn', async () => {
+    serve('accountant', { ...entry(900_000), cashDay: { totalPaise: 1_800_000, entries: 2 } });
+    renderApp(`/site-cash/${ENTRY_ID}`);
+    expect(await screen.findByText(/Site cash spends on Site Expenses at this site on 20 Dec 2026: ₹18,000 in 2 entries, above ₹10,000. If they were paid to one shop/)).toBeTruthy();
   });
 });

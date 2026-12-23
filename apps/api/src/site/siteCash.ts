@@ -132,6 +132,24 @@ export async function getSiteCash(db: DbOrTx, id: string) {
 }
 export type SiteCashDetail = Awaited<ReturnType<typeof getSiteCash>>;
 
+/**
+ * Review M-5: the day's site cash like this entry, for the office's 40A(3) warning. Kharchi: to the
+ * same labourer on the date at any site. A spend: to the same head at the same site on the date
+ * (the shop is not recorded, so the office judges whether it was one person). Cancelled entries
+ * are left out.
+ */
+export async function siteCashDay(db: DbOrTx, e: { kind: string; date: string; projectId: string; accountId: string | null; labourPartyId: string | null }) {
+  const same =
+    e.kind === 'kharchi'
+      ? and(eq(siteCashEntries.kind, 'kharchi'), eq(siteCashEntries.labourPartyId, e.labourPartyId!))
+      : and(eq(siteCashEntries.kind, 'spend'), eq(siteCashEntries.projectId, e.projectId), eq(siteCashEntries.accountId, e.accountId!));
+  const [row] = await db
+    .select({ totalPaise: sql<number>`coalesce(sum(${siteCashEntries.amountPaise}), 0)::bigint`.mapWith(Number), entries: sql<number>`count(*)::int` })
+    .from(siteCashEntries)
+    .where(and(same, eq(siteCashEntries.date, e.date), sql`${siteCashEntries.status} <> 'cancelled'`));
+  return { totalPaise: row?.totalPaise ?? 0, entries: row?.entries ?? 0 };
+}
+
 export async function listSiteCash(db: DbOrTx, f: { status?: DocStatus; projectId?: string; projectIds?: string[] }) {
   if (f.projectIds?.length === 0) return [];
   const conds: Array<SQL | undefined> = [
@@ -319,7 +337,9 @@ export async function siteCashRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const doc = await getDocType(DOC_TYPE).load(app.db, id);
     if (!doc || !mayRead(getDocType(DOC_TYPE), req.user, doc)) throw docNotFound();
-    return view(app.db, id);
+    const body = await view(app.db, id);
+    if (req.user.role === 'supervisor') return body;
+    return { ...body, cashDay: await siteCashDay(app.db, body) };
   });
 
   app.post('/api/site-cash', { preHandler: writers }, async (req, reply) => {

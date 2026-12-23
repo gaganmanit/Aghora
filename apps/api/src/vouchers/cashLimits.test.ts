@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
+import { systemAccount } from '../accounting/accounts.js';
 import { auditLog } from '../db/schema/documents.js';
 import { parties } from '../db/schema/masters.js';
 import { attachReceipt, call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
@@ -133,5 +134,76 @@ describe('cash received from one person in a day (refused without the owner)', (
     const res = await go(w.owner, 'POST', `/api/vouchers/${id}/approve`, {});
     expect(res.statusCode, res.body).toBe(422);
     expect(res.json().code).toBe('CASH_RECEIPT_LIMIT');
+  });
+});
+
+/** Review M-5: a receipt counts the cash itself, and a cash receipt with no party is not missed. */
+describe('cash receipts counted by the cash received', () => {
+  it('a client who deducted TDS paid ₹1,98,000 in cash: not refused', async () => {
+    const tds = (await systemAccount(w.db, '1180')).id;
+    const id = await toVerified({
+      type: 'receipt',
+      date: '2027-01-20',
+      narration: 'Stage payment in cash, TDS deducted by the client',
+      lines: [
+        { accountId: w.A['1110'], debitPaise: 19_800_000 },
+        { accountId: tds, debitPaise: 200_000 },
+        { accountId: w.A['1130'], partyId: w.clientId, creditPaise: 20_000_000 },
+      ],
+    });
+    expect((await go(w.accountant, 'GET', `/api/vouchers/${id}`)).json().cashWarnings).toEqual([]);
+    const res = await go(w.owner, 'POST', `/api/vouchers/${id}/approve`, {});
+    expect(res.statusCode, res.body).toBe(200);
+    // And a later receipt that day adds the cash, not the gross: ₹1,98,000 + ₹2,000 reaches the limit.
+    const next = await toVerified(receipt(200_000, '2027-01-20'));
+    const refused = await go(w.owner, 'POST', `/api/vouchers/${next}/approve`, {});
+    expect(refused.statusCode, refused.body).toBe(422);
+  });
+
+  it('a cash receipt with no party warns: name who paid', async () => {
+    const id = await create({
+      type: 'receipt',
+      date: '2027-01-21',
+      narration: 'Scrap sold for cash',
+      lines: [
+        { accountId: w.A['1110'], debitPaise: 25_000_000 },
+        { accountId: w.A['4200'], creditPaise: 25_000_000 },
+      ],
+    });
+    const v = (await go(w.accountant, 'GET', `/api/vouchers/${id}`)).json();
+    expect(v.cashWarnings).toEqual([{ kind: 'receipt', partyId: null, partyName: null, noParty: true, date: '2027-01-21', totalPaise: 25_000_000, limitPaise: 20_000_000 }]);
+  });
+
+  it('cash split between a client and income with no party is shared pro rata', async () => {
+    const id = await create({
+      type: 'receipt',
+      date: '2027-01-22',
+      narration: 'Client part payment and scrap, one cash deposit',
+      lines: [
+        { accountId: w.A['1110'], debitPaise: 25_000_000 },
+        { accountId: w.A['1130'], partyId: w.clientId, creditPaise: 10_000_000 },
+        { accountId: w.A['4200'], creditPaise: 15_000_000 },
+      ],
+    });
+    expect((await go(w.accountant, 'GET', `/api/vouchers/${id}`)).json().cashWarnings).toEqual([]);
+  });
+});
+
+describe('cash payments counted by the cash paid (review M-5)', () => {
+  it('wages with an advance set off: only the cash paid counts', async () => {
+    const [l] = await w.db.insert(parties).values({ type: 'labour', name: 'Fictional Ganpat' }).returning({ id: parties.id });
+    const wages = (await systemAccount(w.db, '2120')).id;
+    const advances = (await systemAccount(w.db, '1150')).id;
+    const id = await create({
+      type: 'payment',
+      date: '2027-01-25',
+      narration: 'Wages less kharchi',
+      lines: [
+        { accountId: wages, partyId: l!.id, debitPaise: 1_200_000 },
+        { accountId: advances, partyId: l!.id, creditPaise: 300_000 },
+        { accountId: w.A['1110'], creditPaise: 900_000 },
+      ],
+    });
+    expect((await go(w.accountant, 'GET', `/api/vouchers/${id}`)).json().cashWarnings).toEqual([]);
   });
 });

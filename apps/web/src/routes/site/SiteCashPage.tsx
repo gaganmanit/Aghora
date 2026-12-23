@@ -1,4 +1,4 @@
-import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL } from '@aghora/shared';
+import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL, siteCashDayWarning } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, FolderKanban, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
@@ -131,7 +131,11 @@ function SiteCashView({ e }: { e: SiteCashDetail }) {
   const office = me.role !== 'supervisor';
   const limit = useSettings(office).data?.get('cash.payment_day_limit_paise');
   const limitPaise = typeof limit === 'number' ? limit : CASH_PAYMENT_DAY_LIMIT_PAISE;
-  const cashWarning = office && e.kind === 'spend' && e.status !== 'cancelled' ? cashLimitForEntry(e.amountPaise, limitPaise) : null;
+  const live = office && e.status !== 'cancelled';
+  // Review M-5: and the day's total, for kharchi to one labourer or spends to one head at the site.
+  const cashWarning =
+    (live && e.kind === 'spend' ? cashLimitForEntry(e.amountPaise, limitPaise) : null) ??
+    (live && e.cashDay ? siteCashDayWarning(e, e.cashDay, limitPaise, formatDate) : null);
   const { buttons, feedback } = useWorkflowActions({
     docType: 'site_cash',
     doc: e,

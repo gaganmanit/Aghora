@@ -63,8 +63,8 @@ export interface CashDayRow {
 
 /**
  * Cash by party and day on vouchers of `kind`: a payment counts the party's debit lines on a payment
- * whose credit is a cash ledger; a receipt counts the party's credit lines on a receipt whose debit
- * is a cash ledger.
+ * whose credit is a cash ledger; a receipt counts the cash actually received, shared over its credit
+ * lines pro rata (review M-5: a client's receipt net of TDS is counted net, not gross).
  */
 export async function cashByPartyDay(
   db: DbOrTx,
@@ -73,12 +73,24 @@ export async function cashByPartyDay(
   const cash = await cashAccountIds(db);
   if (cash.length === 0) return [];
   const cashSide = q.kind === 'payment' ? sql`cl.credit_paise > 0` : sql`cl.debit_paise > 0`;
+  const cashIn = sql.join(
+    cash.map((id) => sql`${id}::uuid`),
+    sql`, `,
+  );
   const amount = q.kind === 'payment' ? voucherLines.debitPaise : voucherLines.creditPaise;
+  // The cash itself, shared over the party side pro rata (review M-5): a receipt net of TDS counts
+  // the cash received; a wage payment with an advance set off counts the cash paid.
+  const counted =
+    q.kind === 'payment'
+      ? sql`round(${amount}::numeric * (select coalesce(sum(cc.credit_paise), 0) from voucher_lines cc where cc.voucher_id = ${vouchers.id} and cc.account_id in (${cashIn}))
+          / nullif((select sum(ad.debit_paise) from voucher_lines ad where ad.voucher_id = ${vouchers.id}), 0))`
+      : sql`round(${amount}::numeric * (select coalesce(sum(cd.debit_paise), 0) from voucher_lines cd where cd.voucher_id = ${vouchers.id} and cd.account_id in (${cashIn}))
+          / nullif((select sum(ac.credit_paise) from voucher_lines ac where ac.voucher_id = ${vouchers.id}), 0))`;
   const rows = await db
     .select({
       partyId: voucherLines.partyId,
       date: vouchers.date,
-      totalPaise: sql<number>`coalesce(sum(${amount}), 0)::bigint`.mapWith(Number),
+      totalPaise: sql<number>`coalesce(sum(${counted}), 0)::bigint`.mapWith(Number),
       voucherIds: sql<string[]>`array_agg(distinct ${vouchers.id}::text)`,
       docNos: sql<string[]>`array_remove(array_agg(distinct ${vouchers.docNo}), null)`,
     })
@@ -95,10 +107,7 @@ export async function cashByPartyDay(
         q.from ? gte(vouchers.date, q.from) : undefined,
         q.to ? lte(vouchers.date, q.to) : undefined,
         q.excludeVoucherId ? sql`${vouchers.id} <> ${q.excludeVoucherId}` : undefined,
-        sql`exists (select 1 from voucher_lines cl where cl.voucher_id = ${vouchers.id} and ${cashSide} and cl.account_id in (${sql.join(
-          cash.map((id) => sql`${id}::uuid`),
-          sql`, `,
-        )}))`,
+        sql`exists (select 1 from voucher_lines cl where cl.voucher_id = ${vouchers.id} and ${cashSide} and cl.account_id in (${cashIn}))`,
       ),
     )
     .groupBy(voucherLines.partyId, vouchers.date);
@@ -124,19 +133,36 @@ interface VoucherForLimits {
   status: string;
 }
 
-/** This voucher's own cash per party, when it is a cash payment or a cash receipt. */
-async function ownCashByParty(db: DbOrTx, v: VoucherForLimits): Promise<Map<string, number> | null> {
+/** Pro rata share of `cash` for a line of `part` out of `whole`, in paise (rounded half up). */
+function share(cash: number, part: number, whole: number): number {
+  if (whole <= 0) return 0;
+  return Number((2n * BigInt(cash) * BigInt(part) + BigInt(whole)) / (2n * BigInt(whole)));
+}
+
+/**
+ * This voucher's own cash per party, when it is a cash payment or a cash receipt. The cash is shared
+ * over the other side's lines pro rata; on a receipt, the share of credit lines with no party is
+ * `noPartyPaise` (review M-5).
+ */
+async function ownCashByParty(db: DbOrTx, v: VoucherForLimits): Promise<{ own: Map<string, number>; noPartyPaise: number } | null> {
   if (v.type !== 'payment' && v.type !== 'receipt') return null;
   const cash = new Set(await cashAccountIds(db));
   const lines = await db.select().from(voucherLines).where(eq(voucherLines.voucherId, v.id));
   const isCash = lines.some((l) => cash.has(l.accountId) && (v.type === 'payment' ? l.creditPaise > 0 : l.debitPaise > 0));
   if (!isCash) return null;
   const own = new Map<string, number>();
+  let noPartyPaise = 0;
+  const pay = v.type === 'payment';
+  const cashMoved = lines.filter((l) => cash.has(l.accountId)).reduce((s, l) => s + (pay ? l.creditPaise : l.debitPaise), 0);
+  const side = (l: (typeof lines)[number]) => (pay ? l.debitPaise : l.creditPaise);
+  const whole = lines.reduce((s, l) => s + side(l), 0);
   for (const l of lines) {
-    const amount = v.type === 'payment' ? l.debitPaise : l.creditPaise;
-    if (l.partyId && amount > 0) own.set(l.partyId, (own.get(l.partyId) ?? 0) + amount);
+    if (side(l) <= 0) continue;
+    const part = share(cashMoved, side(l), whole);
+    if (l.partyId) own.set(l.partyId, (own.get(l.partyId) ?? 0) + part);
+    else noPartyPaise += part;
   }
-  return own;
+  return { own, noPartyPaise };
 }
 
 /**
@@ -146,10 +172,15 @@ async function ownCashByParty(db: DbOrTx, v: VoucherForLimits): Promise<Map<stri
  */
 export async function cashWarningsFor(db: DbOrTx, v: VoucherForLimits): Promise<CashWarning[]> {
   if (v.status === 'cancelled') return [];
-  const own = await ownCashByParty(db, v);
-  if (!own || own.size === 0) return [];
+  const mineByParty = await ownCashByParty(db, v);
+  if (!mineByParty) return [];
+  const { own, noPartyPaise } = mineByParty;
   const limits = await cashLimits(db);
   const out: CashWarning[] = [];
+  // Review M-5: cash received with no party named is never refused (there is no one to add up), but it warns.
+  if (v.type === 'receipt' && cashReceiptOverLimit(noPartyPaise, limits.receiptPaise)) {
+    out.push({ kind: 'receipt', partyId: null, partyName: null, noParty: true, date: v.date, totalPaise: noPartyPaise, limitPaise: limits.receiptPaise });
+  }
   for (const [partyId, mine] of own) {
     const q = { partyId, date: v.date, excludeVoucherId: v.id };
     if (v.type === 'payment') {
@@ -160,13 +191,14 @@ export async function cashWarningsFor(db: DbOrTx, v: VoucherForLimits): Promise<
       if (cashReceiptOverLimit(total, limits.receiptPaise)) out.push({ kind: 'receipt', partyId, partyName: null, date: v.date, totalPaise: total, limitPaise: limits.receiptPaise });
     }
   }
-  if (out.length === 0) return out;
+  const named = out.filter((w) => w.partyId);
+  if (named.length === 0) return out;
   const names = await db
     .select({ id: parties.id, name: parties.name })
     .from(parties)
-    .where(inArray(parties.id, out.map((w) => w.partyId!)));
+    .where(inArray(parties.id, named.map((w) => w.partyId!)));
   const byId = new Map(names.map((n) => [n.id, n.name]));
-  return out.map((w) => ({ ...w, partyName: byId.get(w.partyId!) ?? null }));
+  return out.map((w) => (w.partyId ? { ...w, partyName: byId.get(w.partyId) ?? null } : w));
 }
 
 /**
@@ -181,7 +213,10 @@ export function withCashLimitReason(tx: Tx, actor: Actor, reason: string | undef
 registerVoucherGuard({
   async beforeApprove(tx, doc) {
     if (doc.type !== 'receipt') return;
-    const over = (await cashWarningsFor(tx, { id: doc.id, type: doc.type, date: doc.date, status: doc.status })).filter((w) => w.kind === 'receipt');
+    // Review M-5: two receipts from one party approved at once each wait for the other's lock.
+    const partyIds = [...new Set((await tx.select({ partyId: voucherLines.partyId }).from(voucherLines).where(eq(voucherLines.voucherId, doc.id))).map((l) => l.partyId).filter((p): p is string => !!p))].sort();
+    if (partyIds.length > 0) await tx.select({ id: parties.id }).from(parties).where(inArray(parties.id, partyIds)).orderBy(parties.id).for('no key update');
+    const over = (await cashWarningsFor(tx, { id: doc.id, type: doc.type, date: doc.date, status: doc.status })).filter((w) => w.kind === 'receipt' && !w.noParty);
     if (over.length === 0) return;
     const { actor, reason } = approvals.get(tx) ?? {};
     if (!actor || !reason || actor.role !== 'owner') {

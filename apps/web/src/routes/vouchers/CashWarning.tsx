@@ -14,10 +14,12 @@ import { Button, Callout, formatDate, toast } from '../../components/ui';
  */
 export function CashWarnings({ warnings }: { warnings: readonly CashWarning[] | undefined }) {
   if (!warnings?.length) return null;
-  const receipt = warnings.some((w) => w.kind === 'receipt');
+  // Review M-5: cash with no party named only warns; a party's ₹2 lakh needs the owner's reason.
+  const receipt = warnings.some((w) => w.kind === 'receipt' && !w.noParty);
+  const noParty = warnings.some((w) => w.noParty);
   return (
     <section role="status" aria-label="Cash limit" className="mb-5">
-      <Callout tone={receipt ? 'danger' : 'warning'} title={receipt ? 'Cash of ₹2 lakh or more' : 'Cash above ₹10,000 in a day'}>
+      <Callout tone={receipt ? 'danger' : 'warning'} title={receipt || noParty ? 'Cash of ₹2 lakh or more' : 'Cash above ₹10,000 in a day'}>
         {warnings.map((w) => (
           <p key={`${w.kind}-${w.partyId}`}>{cashWarningText(w, formatDate)}</p>
         ))}

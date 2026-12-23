@@ -70,7 +70,7 @@ function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: u
   const fileInputId = `voucher-file-${v.id}`;
   // Pass 9, 1.2: a cash receipt over the limit is approved only with the owner's reason.
   const wctx = useWorkflowContext();
-  const receiptOverLimit = v.type === 'receipt' && !!v.cashWarnings?.some((w) => w.kind === 'receipt');
+  const receiptOverLimit = v.type === 'receipt' && !!v.cashWarnings?.some((w) => w.kind === 'receipt' && !w.noParty);
   const mayApprove =
     receiptOverLimit &&
     allowedActions({ role: me.role, userId: me.id, status: v.status, createdBy: v.createdBy, creatorRole: v.createdByRole ?? undefined, ownerSelfApprove: wctx.ownerSelfApprove, awaitingMe: false }).includes('approve');

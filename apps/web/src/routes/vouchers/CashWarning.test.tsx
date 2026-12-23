@@ -87,4 +87,24 @@ describe('cash limits on a voucher', () => {
     await waitFor(() => expect(body).toEqual({ cashLimitReason: 'Client paid at site; CA informed' }));
     expectEachMessageOnce(container);
   });
+
+  it('a cash receipt with no party warns and is approved as usual (review M-5)', async () => {
+    const v = voucher({
+      type: 'receipt', status: 'verified', amountPaise: 25_000_000,
+      lines: [
+        { accountId: ACCOUNTS.cash.id, partyId: null, projectId: null, debitPaise: 25_000_000, creditPaise: 0, narration: null },
+        { accountId: ACCOUNTS.debtors.id, partyId: null, projectId: null, debitPaise: 0, creditPaise: 25_000_000, narration: null },
+      ],
+      cashWarnings: [{ kind: 'receipt', partyId: null, partyName: null, noParty: true, date: '2027-01-21', totalPaise: 25_000_000, limitPaise: 20_000_000 }],
+    });
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(owner)),
+      http.get(`/api/vouchers/${v.id}`, () => HttpResponse.json(v)),
+    );
+    const { container } = renderApp(`/vouchers/${v.id}`);
+    await screen.findByText(/Cash received on 21 Jan 2027 with no party named: ₹2,50,000.*Name who paid/);
+    expect(screen.queryByRole('button', { name: 'Approve with a reason' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeTruthy();
+    expectEachMessageOnce(container);
+  });
 });

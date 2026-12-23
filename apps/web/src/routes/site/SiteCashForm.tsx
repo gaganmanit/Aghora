@@ -37,6 +37,8 @@ export interface SiteCashEntry extends DocCreator {
 export interface SiteCashDetail extends SiteCashEntry, DocCreator {
   attachments: Attachment[];
   history: HistoryStep[];
+  /** Office only (review M-5): the day's site cash like this entry. */
+  cashDay?: { totalPaise: number; entries: number };
 }
 export interface SiteCashSite {
   project: { id: string; code: string; name: string };
