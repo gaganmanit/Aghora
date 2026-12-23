@@ -27,7 +27,10 @@ export type OpenPayable = OpenDocument & { kind: PayableKind };
  * bills. `asOf` reads the ledger and documents up to that date; a document cancelled with its
  * reversal dated after `asOf` still counts then.
  */
-export async function openPayables(db: DbOrTx, f: { partyId?: string; asOf?: string } = {}): Promise<OpenPayable[]> {
+export async function openPayables(
+  db: DbOrTx,
+  f: { partyId?: string; asOf?: string; /** Filled with the documents allocated over (Pass 9, 1.9). */ docs?: PayableDocRow[] } = {},
+): Promise<OpenPayable[]> {
   const pbEligible = f.asOf
     ? or(eq(purchaseBills.status, 'posted'), and(eq(purchaseBills.status, 'cancelled'), gt(journalEntries.date, f.asOf)))
     : eq(purchaseBills.status, 'posted');
@@ -47,8 +50,75 @@ export async function openPayables(db: DbOrTx, f: { partyId?: string; asOf?: str
     .leftJoin(projects, eq(projects.id, raBills.projectId))
     .where(and(raEligible, f.partyId ? eq(raBills.contractorId, f.partyId) : undefined, f.asOf ? lte(raBills.billDate, f.asOf) : undefined));
   const kind = new Map<string, PayableKind>([...pbs.map((d) => [d.id, 'purchase_bill'] as const), ...ras.map((d) => [d.id, 'ra_bill'] as const)]);
-  const open = await allocateOpen(db, 'payable', [...pbs, ...ras.filter((r) => r.amountPaise > 0)], f.asOf);
+  const docs = [...pbs, ...ras.filter((r) => r.amountPaise > 0)];
+  if (f.docs) f.docs.push(...docs.map((d) => ({ ...d, kind: kind.get(d.id)! })));
+  const open = await allocateOpen(db, 'payable', docs, f.asOf);
   return open.map((o) => ({ ...o, kind: kind.get(o.id)! }));
+}
+
+/** A posted bill the allocation runs over. */
+export interface PayableDocRow { id: string; kind: PayableKind; docNo: string | null; date: string; createdAt: Date; amountPaise: number }
+
+/** One bill a payment settled, in full or in part. */
+export interface SettledBill {
+  id: string;
+  kind: PayableKind;
+  docNo: string | null;
+  date: string;
+  docPaise: number;
+  settledPaise: number;
+}
+
+/**
+ * Pass 9, 1.9: the bills a posted payment to a supplier or contractor settled, by the same
+ * first-in-first-out allocation as Pay, run as of the voucher's date: what was open on each
+ * bill with this payment added back, less what is open after it. Oldest bills first. Null when
+ * the voucher is not a posted payment on Sundry Creditors (2110) to a vendor or contractor.
+ */
+export async function allocationOf(db: DbOrTx, paymentVoucherId: string): Promise<{
+  partyId: string;
+  date: string;
+  paidPaise: number;
+  instrumentRef: string | null;
+  creditAccountIds: string[];
+  settled: SettledBill[];
+  openAfterPaise: number;
+} | null> {
+  const [v] = await db.select().from(vouchers).where(eq(vouchers.id, paymentVoucherId));
+  if (!v || v.type !== 'payment' || v.status !== 'posted') return null;
+  const creditors = await systemAccount(db, '2110');
+  const lines = await db.select().from(voucherLines).where(eq(voucherLines.voucherId, v.id));
+  const toParty = lines.filter((l) => l.accountId === creditors.id && l.partyId && l.debitPaise > 0);
+  const partyIds = [...new Set(toParty.map((l) => l.partyId!))];
+  if (partyIds.length !== 1) return null;
+  const partyId = partyIds[0]!;
+  const [party] = await db.select({ type: parties.type }).from(parties).where(eq(parties.id, partyId));
+  if (!party || (party.type !== 'vendor' && party.type !== 'contractor')) return null;
+  const paidPaise = toParty.reduce((s, l) => s + l.debitPaise - l.creditPaise, 0);
+  const docs: PayableDocRow[] = [];
+  const after = await openPayables(db, { partyId, asOf: v.date, docs });
+  const openAfter = new Map(after.map((o) => [o.id, o.outstandingPaise]));
+  const openAfterPaise = after.reduce((s, o) => s + o.outstandingPaise, 0);
+  // Before this payment: the same allocation, newest first, over the balance with it added back.
+  let left = openAfterPaise + paidPaise;
+  const settled: SettledBill[] = [];
+  for (const d of [...docs].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))) {
+    if (left <= 0) break;
+    const before = Math.min(left, d.amountPaise);
+    left -= before;
+    const paid = before - (openAfter.get(d.id) ?? 0);
+    if (paid > 0) settled.push({ id: d.id, kind: d.kind, docNo: d.docNo, date: d.date, docPaise: d.amountPaise, settledPaise: paid });
+  }
+  settled.sort((a, b) => a.date.localeCompare(b.date) || (a.docNo ?? '').localeCompare(b.docNo ?? ''));
+  return {
+    partyId,
+    date: v.date,
+    paidPaise,
+    instrumentRef: v.instrumentRef,
+    creditAccountIds: lines.filter((l) => l.creditPaise > 0).map((l) => l.accountId),
+    settled,
+    openAfterPaise,
+  };
 }
 
 interface PayableDoc {

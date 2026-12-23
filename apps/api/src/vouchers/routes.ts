@@ -16,6 +16,7 @@ import { createVoucher, getVoucher, listVouchers, updateVoucher, type VoucherEdi
 import { ifMatchRevision } from '../db/revision.js';
 import type { DbOrTx } from '../db/client.js';
 import { cashWarningsFor, withCashLimitReason } from './cashLimits.js';
+import { paymentAdvice } from './paymentAdvice.js';
 
 /** A voucher detail with its cash-limit warnings (Pass 9, 1.2). Warnings never refuse a step. */
 async function withCashWarnings<T extends { id: string; type: string; date: string; status: string }>(db: DbOrTx, v: T) {
@@ -64,6 +65,12 @@ export async function voucherRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/vouchers/:id', { preHandler: readers }, async (req) => {
     const { id } = idParams.parse(req.params);
     return withCashWarnings(app.db, await withPeople(app.db, await getVoucher(app.db, id)));
+  });
+
+  // Pass 9, 1.9: which bills a posted payment settled, as WhatsApp text for the supplier or contractor.
+  app.get('/api/vouchers/:id/payment-advice', { preHandler: readers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    return paymentAdvice(app.db, id);
   });
 
   app.post('/api/vouchers', { preHandler: writers }, async (req, reply) => {

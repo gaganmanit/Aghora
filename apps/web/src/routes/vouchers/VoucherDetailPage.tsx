@@ -27,6 +27,7 @@ import { useWorkflowActions, useWorkflowContext } from '../../components/Workflo
 import { ACTIONS } from '@aghora/shared';
 import { allowedActions } from '../../workflow';
 import { ApproveWithReason, CashWarnings } from './CashWarning';
+import { PaymentAdviceLink } from './PaymentAdvice';
 import { accountLabel, byId, projectLabel, useAccounts, useParties, useProjects } from '../../masterData';
 import { VOUCHER_LABEL, voucherKey, type VoucherDetail, type VoucherLineRow } from './types';
 import { VoucherForm } from './VoucherForm';
@@ -79,6 +80,9 @@ function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: u
     attachmentInputId: mayAttach ? fileInputId : undefined,
     ...(receiptOverLimit ? { only: ACTIONS.filter((a) => a !== 'approve') } : {}),
   });
+  // Pass 9, 1.9: a posted payment to a supplier or contractor can tell them what it settled.
+  const toSupplier =
+    v.type === 'payment' && v.status === 'posted' && v.lines.some((l) => l.debitPaise > 0 && !!l.partyId && ['vendor', 'contractor'].includes(parties.get(l.partyId)?.type ?? ''));
   const projectName = (pid: string | null) => (pid && projects.get(pid) ? projectLabel(projects.get(pid)!) : '');
   const partyIds = [...new Set(v.lines.map((l) => l.partyId).filter((p): p is string => !!p))];
   const lineProjects = [...new Set(v.lines.map((l) => l.projectId).filter((p): p is string => !!p))];
@@ -132,7 +136,7 @@ function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: u
               </>
             }
             actions={
-              (isDraft && isCreator) || workflow.buttons || mayApprove ? (
+              (isDraft && isCreator) || workflow.buttons || mayApprove || toSupplier ? (
                 <>
                   {isDraft && isCreator && (
                     <Button variant="secondary" icon={Pencil} onClick={() => setEditing(v)}>
@@ -141,6 +145,7 @@ function VoucherView({ v, readError, reading }: { v: VoucherDetail; readError: u
                   )}
                   {workflow.buttons}
                   {mayApprove && <ApproveWithReason voucherId={v.id} />}
+                  {toSupplier && <PaymentAdviceLink voucherId={v.id} />}
                 </>
               ) : undefined
             }
