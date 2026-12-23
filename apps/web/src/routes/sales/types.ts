@@ -9,6 +9,7 @@ import type {
   FollowUpStatus,
   LeadSource,
   LeadStage,
+  LostReason,
   PaymentStage,
   QuoteOutcome,
   QuoteTier,
@@ -80,6 +81,8 @@ export interface LeadRow {
   stage: LeadStage;
   stageChangedAt: string;
   lostReason: string | null;
+  /** Pass 8, 2.2: the reason from the list; null on older leads. */
+  lostReasonCode?: LostReason | null;
   notes: string | null;
   createdBy: string;
   createdAt: string;
@@ -235,6 +238,8 @@ export interface QuoteDetail extends DocCreator {
   acceptedTier: QuoteTier | null;
   outcomeAt: string | null;
   outcomeNote: string | null;
+  /** Pass 8, 2.2: why the client declined, from the list; null on older quotations. */
+  declineReasonCode?: LostReason | null;
   createdAt: string;
   lead: { id: string; leadNo: string; name: string; phone: string; email: string | null; location: string | null; stage: LeadStage; channelPartnerId: string | null };
   floors: { name: string; areaSqft: string }[];
@@ -512,6 +517,8 @@ export interface SalesSummary {
   followUps: { overdue: number; dueToday: number };
   quotes: { awaitingApproval: number; sentOpen: number; sentOpenValuePaise: number; won: number; wonValuePaise: number; quotesExpiringIn7Days?: number };
   conversionBps: number | null;
+  /** Pass 8, 2.2: lost leads and declined quotations, last 90 days, by reason; left out by older servers. */
+  lostByReason?: Partial<Record<LostReason | 'not_given', number>>;
   bookings: { thisMonth: number; thisMonthValuePaise: number; preBookings: number; expiredHolds: number };
   units: Record<UnitStatus, number>;
   receivables: Receivables['totals'];

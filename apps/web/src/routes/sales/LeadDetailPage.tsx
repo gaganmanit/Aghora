@@ -1,4 +1,4 @@
-import { can, LEAD_SOURCE_LABEL, LEAD_STAGE_LABEL, OPEN_LEAD_STAGES, TIER_LABEL, QUOTE_TIERS, type ActivityKind, type LeadStage, RECOVERY } from '@aghora/shared';
+import { can, LEAD_SOURCE_LABEL, LEAD_STAGE_LABEL, OPEN_LEAD_STAGES, TIER_LABEL, QUOTE_TIERS, type ActivityKind, type LeadStage, type LostReason, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
@@ -63,6 +63,7 @@ import { formatIstDateTime, todayIst } from '../../workflow';
 import { ConvertDrawer } from './ConvertDrawer';
 import { DoneDialog } from './FollowUpsPage';
 import { LeadForm } from './LeadForm';
+import { lostChoice, LostReasonPicker, type LostChoice } from './LostReasons';
 import { BookingStageBadge, LeadStageBadge, QuoteStatusBadge, StageStepper, TierChip, usePeople } from './parts';
 import { bookingBlockReason, compactINR, LEADS_KEY, LEADS_PATH, leadKey, quoteKey, SALES_ROOT, sqft, type FollowUp, type LeadDetail, type QuoteDetail } from './types';
 
@@ -144,7 +145,7 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
   const canConvert = !liveBooking && lead.stage !== 'lost' && canBook && !!current && !bookingBlockReason(current);
 
   const stage = useMutation({
-    mutationFn: ({ revision, ...body }: { stage: LeadStage; reason?: string; revision: string }) =>
+    mutationFn: ({ revision, ...body }: { stage: LeadStage; reason?: string; reasonCode?: LostReason; revision: string }) =>
       api<LeadDetail>(`/api/leads/${lead.id}/stage`, {
         method: 'POST', body, headers: { 'if-match': JSON.stringify(revision), 'x-expected-operator-id': me.id },
       }),
@@ -362,14 +363,16 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
       {editing && <LeadForm lead={lead} readFailed={!!readError} checkSaved={checkSaved} onDenied={onDenied} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
       {converting && <ConvertDrawer lead={lead} quote={converting} onClose={() => setConverting(null)} />}
       {losing && <LostDialog pending={stage.isPending} error={stage.error} blocked={!!readError || stage.isError || lead.updatedAt !== losing}
-        onClose={() => setLosing(null)} onConfirm={reason => stage.mutate({ stage: 'lost', reason, revision: losing })} />}
+        onClose={() => setLosing(null)} onConfirm={choice => stage.mutate({ stage: 'lost', ...choice, revision: losing })} />}
     </div>
   );
 }
 
-function LostDialog({ onClose, onConfirm, pending, error, blocked }: { blocked: boolean; onClose: () => void; onConfirm: (reason: string) => void; pending: boolean; error: unknown }) {
-  const [reason, setReason] = useState('');
-  const reasons = ['Budget too low', 'Went with another builder', 'Plan postponed', 'Not reachable', 'Loan not sanctioned'];
+/** Pass 8, 2.2: marking a lead lost names the reason from the list; the note is needed only for "Other". */
+export function LostDialog({ onClose, onConfirm, pending, error, blocked }: { blocked: boolean; onClose: () => void; onConfirm: (choice: LostChoice) => void; pending: boolean; error: unknown }) {
+  const [code, setCode] = useState<LostReason | ''>('');
+  const [note, setNote] = useState('');
+  const choice = lostChoice(code, note);
   return (
     <Dialog
       tone="danger"
@@ -381,7 +384,7 @@ function LostDialog({ onClose, onConfirm, pending, error, blocked }: { blocked: 
           <Button variant="secondary" onClick={onClose}>
             Keep open
           </Button>
-          <Button variant="danger" loading={pending} disabled={blocked || !reason.trim()} onClick={() => onConfirm(reason.trim())}>
+          <Button variant="danger" loading={pending} disabled={blocked || !choice} onClick={() => choice && onConfirm(choice)}>
             Mark lost
           </Button>
         </>
@@ -391,16 +394,7 @@ function LostDialog({ onClose, onConfirm, pending, error, blocked }: { blocked: 
         {/* The page behind already shows a stage error; the dialog adds only what to do next. */}
         <ErrorBanner error={error} shownBelow={blocked ? ['LEAD_CHANGED'] : undefined} />
         {blocked && <Callout tone="warning" title="Review the lead again">Close this dialog and check the latest details before marking the lead lost.</Callout>}
-        <div className="flex flex-wrap gap-1.5">
-          {reasons.map((r) => (
-            <button key={r} type="button" onClick={() => setReason(r)} className={cn('rounded-full border px-2.5 py-1 text-label transition-colors', reason === r ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}>
-              {r}
-            </button>
-          ))}
-        </div>
-        <Field label="Reason">
-          <Textarea rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
-        </Field>
+        <LostReasonPicker legend="Why was the lead lost?" code={code} onCode={setCode} note={note} onNote={setNote} />
       </div>
     </Dialog>
   );

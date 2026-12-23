@@ -153,8 +153,8 @@ describe('leads and follow-ups', () => {
     const lead = await ok(await go(w.accountant, 'POST', '/api/leads', newLead({ name: 'Lost Lead', phone: '9893033333' })), 201);
     await ok(await go(w.accountant, 'POST', `/api/leads/${lead.id}/follow-ups`, { dueDate: today, purpose: 'Call back' }), 201);
     await fails(await go(w.accountant, 'POST', `/api/leads/${lead.id}/stage`, { stage: 'won' }), 422, 'WON_NEEDS_BOOKING');
-    expect((await go(w.accountant, 'POST', `/api/leads/${lead.id}/stage`, { stage: 'lost' })).statusCode).toBe(400);
-    const lost = await ok(await go(w.accountant, 'POST', `/api/leads/${lead.id}/stage`, { stage: 'lost', reason: 'Went with a local contractor' }));
+    await fails(await go(w.accountant, 'POST', `/api/leads/${lead.id}/stage`, { stage: 'lost' }), 422, 'LOST_REASON_REQUIRED');
+    const lost = await ok(await go(w.accountant, 'POST', `/api/leads/${lead.id}/stage`, { stage: 'lost', reasonCode: 'other', reason: 'Went with a local contractor' }));
     expect(lost).toMatchObject({ stage: 'lost', lostReason: 'Went with a local contractor' });
     expect(lost.followUps.every((f: { status: string }) => f.status !== 'open')).toBe(true);
     await fails(await go(w.accountant, 'POST', `/api/leads/${lead.id}/follow-ups`, { dueDate: today, purpose: 'x' }), 409, 'LEAD_CLOSED');

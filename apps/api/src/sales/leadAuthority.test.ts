@@ -62,7 +62,7 @@ async function command(kind: Command, f: Awaited<ReturnType<typeof fixture>>, gu
     kind === 'edit'
       ? { name: 'Fictional unauthorized replacement', notes: 'Must not be saved' }
       : kind === 'stage'
-        ? { stage: 'lost', reason: 'Fictional unauthorized close' }
+        ? { stage: 'lost', reasonCode: 'other', reason: 'Fictional unauthorized close' }
         : kind === 'add'
           ? { dueDate: today, purpose: 'Fictional additional call' }
           : kind === 'activity'

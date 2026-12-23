@@ -168,6 +168,7 @@ describe('follow-up lifecycle', () => {
       if (paused) {
         losing = call(w.app, w.manager, 'POST', '/api/leads/' + f.leadId + '/stage', {
           stage: 'lost',
+          reasonCode: 'other',
           reason: 'Fictional client declined',
         });
         // Closing the lead then queues behind the paused completion: two waiters.

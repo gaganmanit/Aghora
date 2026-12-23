@@ -10,6 +10,8 @@ import {
   LEAD_PREFIX,
   LEAD_SOURCE_LABEL,
   LEAD_STAGE_LABEL,
+  LOST_REASON_LABEL,
+  ERROR_MESSAGES,
   LEAD_STAGES,
   leadCreateSchema,
   leadPatchSchema,
@@ -134,6 +136,7 @@ const leadColumns = {
   stage: leads.stage,
   stageChangedAt: leads.stageChangedAt,
   lostReason: leads.lostReason,
+  lostReasonCode: leads.lostReasonCode,
   notes: leads.notes,
   createdBy: leads.createdBy,
   createdAt: leads.createdAt,
@@ -367,7 +370,11 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/leads/:id/stage', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const { stage, reason } = leadStageSchema.parse(req.body);
+    const { stage, reason: note, reasonCode } = leadStageSchema.parse(req.body);
+    // Pass 8, 2.2: a lost lead names its reason from the list; the note stays optional except for "Other".
+    if (stage === 'lost' && !reasonCode) throw new DomainError('LOST_REASON_REQUIRED', 422, ERROR_MESSAGES.LOST_REASON_REQUIRED);
+    const lostCode = stage === 'lost' ? reasonCode! : null;
+    const reason = lostCode ? (note ? (lostCode === 'other' ? note : `${LOST_REASON_LABEL[lostCode]}: ${note}`) : LOST_REASON_LABEL[lostCode]) : note;
     const { actor: opening, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
       const [lead] = await tx.select().from(leads).where(eq(leads.id, id)).for('update');
@@ -379,14 +386,14 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
       if (stage === lead.stage) throw new DomainError('SAME_STAGE', 409, `The lead is already ${LEAD_STAGE_LABEL[stage]}`);
       await tx
         .update(leads)
-        .set({ stage, lostReason: stage === 'lost' ? reason! : null, stageChangedAt: new Date(), updatedAt: nextRevision(leads.updatedAt) })
+        .set({ stage, lostReason: stage === 'lost' ? reason! : null, lostReasonCode: lostCode, stageChangedAt: new Date(), updatedAt: nextRevision(leads.updatedAt) })
         .where(eq(leads.id, id));
       if (stage === 'lost') {
         await tx.update(leadFollowUps).set({ status: 'cancelled', doneAt: new Date(), doneBy: actor.id, outcome: 'Lead lost' }).where(and(eq(leadFollowUps.leadId, id), eq(leadFollowUps.status, 'open')));
       }
       const why = stage === 'lost' ? `: ${reason}` : reason ? `: ${reason}` : '';
       await logActivity(tx, id, 'stage', `${LEAD_STAGE_LABEL[lead.stage]} → ${LEAD_STAGE_LABEL[stage]}${why}`, actor.id);
-      await writeAudit(tx, { actor, ...audit, action: 'stage', entity: 'leads', entityId: id, before: { stage: lead.stage }, after: { stage, reason: reason ?? null } });
+      await writeAudit(tx, { actor, ...audit, action: 'stage', entity: 'leads', entityId: id, before: { stage: lead.stage }, after: { stage, reason: reason ?? null, reasonCode: lostCode } });
       return getLead(tx, id);
     });
   });

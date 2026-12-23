@@ -5,6 +5,8 @@ import {
   ACTIONS,
   bpsPct,
   DOC_STATUSES,
+  ERROR_MESSAGES,
+  LOST_REASON_LABEL,
   formatINR,
   formatSqft,
   discountBps,
@@ -607,16 +609,19 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/quotations/:id/decline', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const { reason } = quoteDeclineSchema.parse(req.body);
+    const { reason: note, reasonCode } = quoteDeclineSchema.parse(req.body);
+    // Pass 8, 2.2: the client's reason from the list; the note stays optional except for "Other".
+    if (!reasonCode) throw new DomainError('LOST_REASON_REQUIRED', 422, ERROR_MESSAGES.LOST_REASON_REQUIRED);
+    const reason = note ?? LOST_REASON_LABEL[reasonCode];
     const { actor, audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
       await lockQuotationLead(tx, id);
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
       const q = await getQuotation(tx, id);
       assertOpen(q, 'declined');
-      await tx.update(quotations).set({ outcome: 'declined', outcomeAt: new Date(), outcomeBy: actor.id, outcomeNote: reason, updatedAt: new Date() }).where(eq(quotations.id, id));
-      await logActivity(tx, q.leadId, 'quote', `Client declined ${q.docNo}: ${reason}`, actor.id, { type: 'quotation', id });
-      await writeAudit(tx, { actor, ...audit, action: 'decline', entity: 'quotations', entityId: id, after: { reason } });
+      await tx.update(quotations).set({ outcome: 'declined', outcomeAt: new Date(), outcomeBy: actor.id, outcomeNote: reason, declineReasonCode: reasonCode, updatedAt: new Date() }).where(eq(quotations.id, id));
+      await logActivity(tx, q.leadId, 'quote', `Client declined ${q.docNo}: ${note && reasonCode !== 'other' ? `${LOST_REASON_LABEL[reasonCode]}: ${note}` : reason}`, actor.id, { type: 'quotation', id });
+      await writeAudit(tx, { actor, ...audit, action: 'decline', entity: 'quotations', entityId: id, after: { reason, reasonCode } });
       return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
     });
   });

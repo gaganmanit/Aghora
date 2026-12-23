@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
-import { LEAD_STAGES, OPEN_LEAD_STAGES, type LeadStage } from '@aghora/shared';
+import { LEAD_STAGES, OPEN_LEAD_STAGES, type LeadStage, type LostReason } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { bookings, leadFollowUps, leads, quotations, quotationTiers, units } from '../db/schema/sales.js';
@@ -13,6 +13,23 @@ import { receivablesAging } from './receivables.js';
  * the Smart tier for sent quotes as the middle reference, the accepted tier for won ones),
  * conversion (won ÷ closed leads), bookings this month, receivables aging, commission.
  */
+/**
+ * Pass 8, 2.2: why we lost, last 90 days (IST): leads lost in the window by their reason, and
+ * quotations declined in the window whose lead is not lost (a lost lead counts once, as a lead).
+ * Rows from before the list count as "not_given". Only reasons with a count appear.
+ */
+export async function lostByReason(db: DbOrTx, today = todayIst()): Promise<Partial<Record<LostReason | 'not_given', number>>> {
+  const since = sql`(${addDays(today, -90)}::date::timestamp at time zone 'Asia/Kolkata')`;
+  const rows = await db.execute<{ code: string | null; n: number }>(sql`
+    select code, count(*)::int as n from (
+      select l.lost_reason_code as code from leads l where l.stage = 'lost' and l.stage_changed_at >= ${since}
+      union all
+      select q.decline_reason_code from quotations q join leads l on l.id = q.lead_id
+      where q.outcome = 'declined' and q.outcome_at >= ${since} and l.stage <> 'lost'
+    ) x group by code`);
+  return Object.fromEntries(rows.rows.map((r) => [r.code ?? 'not_given', Number(r.n)]));
+}
+
 export async function salesSummary(db: DbOrTx, today = todayIst()) {
   const stageRows = await db.select({ stage: leads.stage, n: sql<number>`count(*)::int` }).from(leads).groupBy(leads.stage);
   const leadsByStage = Object.fromEntries(LEAD_STAGES.map((s) => [s, stageRows.find((r) => r.stage === s)?.n ?? 0])) as Record<LeadStage, number>;
@@ -85,6 +102,7 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
     },
     /** Won leads as a share of leads closed (won + lost), in basis points; null before any closes. */
     conversionBps: closed === 0 ? null : Math.round((leadsByStage.won * 10000) / closed),
+    lostByReason: await lostByReason(db, today),
     bookings: { thisMonth: bk?.n ?? 0, thisMonthValuePaise: bk?.value ?? 0, preBookings: pre?.n ?? 0, expiredHolds: holds?.n ?? 0 },
     units: Object.fromEntries(['available', 'held', 'booked', 'sold'].map((s) => [s, unitRows.find((r) => r.status === s)?.n ?? 0])),
     receivables: aging.totals,

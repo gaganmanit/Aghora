@@ -50,7 +50,7 @@ it('serialises simultaneous edits and rejects the loser at the row lock', async 
 
 it('blocks a stale reopen and permits deliberate review of a lost lead', async () => {
   const lead = await create();
-  const lost = await write(lead, { stage: 'lost', reason: 'Fictional project deferred' });
+  const lost = await write(lead, { stage: 'lost', reasonCode: 'other', reason: 'Fictional project deferred' });
   expect(lost.statusCode).toBe(200);
   const n = await audits(lead);
   const reopen = await write(lead, { stage: 'contacted' });
@@ -70,7 +70,7 @@ it('advances the lead revision even when the previous value was ahead of the app
   expect(Date.parse(stage.json().updatedAt)).toBeGreaterThan(Date.parse(patch.json().updatedAt));
 });
 
-it.each([{ notes: 'A new note' }, { stage: 'lost', reason: 'Client called' }])(
+it.each([{ notes: 'A new note' }, { stage: 'lost', reasonCode: 'other', reason: 'Client called' }])(
   'rejects an account change before writing %o',
   async (body) => {
     const lead = await create();

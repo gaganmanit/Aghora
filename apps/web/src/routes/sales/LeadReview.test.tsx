@@ -208,7 +208,7 @@ async function openLoss() {
   open();
   await userEvent.click(await screen.findByRole('button', { name: /Move/ }));
   await userEvent.click(await screen.findByText('Mark lost…'));
-  await userEvent.click(button('Plan postponed'));
+  await userEvent.click(screen.getByRole('radio', { name: 'Postponed' }));
 }
 it('pins the opening account and version when closing follow-ups on loss', async () => {
   await openLoss();
@@ -231,7 +231,7 @@ it('does not accept an old loss reason after another tab changes the lead', asyn
   current = { ...initial, stage: 'negotiation', updatedAt: later };
   await refresh();
   await waitFor(() => expect(button('Mark lost')).toHaveProperty('disabled', true));
-  expect(screen.getByDisplayValue('Plan postponed')).toBeTruthy();
+  expect(screen.getByRole('radio', { name: 'Postponed' })).toHaveProperty('checked', true);
   expect(writes).toHaveLength(0);
 });
 

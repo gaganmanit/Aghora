@@ -1,5 +1,5 @@
 import { specification } from './proposal';
-import { bpsPct, can, formatINR, marginLabel, QUOTE_TIERS, splitByStages, TIER_LABEL, type QuoteTier } from '@aghora/shared';
+import { bpsPct, can, formatINR, LOST_REASON_LABEL, marginLabel, QUOTE_TIERS, splitByStages, TIER_LABEL, type LostReason, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarClock, CalendarDays, Check, CircleX, Compass, CopyPlus, Handshake, MapPin, Pencil, Printer, Ruler, ScrollText, Send, ThumbsUp, UserRound } from 'lucide-react';
@@ -31,6 +31,7 @@ import { todayIst } from '../../workflow';
 import { ConvertDrawer } from './ConvertDrawer';
 import { QuoteStatusBadge, TierChip, tierStyle } from './parts';
 import { QuotationForm } from './QuotationForm';
+import { lostChoice, LostReasonPicker } from './LostReasons';
 import { readPreview, rememberPreview, TierChoice } from './TierChoice';
 import { QuotationChangesSection } from './QuotationChanges';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
@@ -227,7 +228,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
           </Callout>
         )}
         {quote.outcome === 'declined' && quote.outcomeNote && (
-          <Callout tone="danger" title="Declined by the client">
+          <Callout tone="danger" title={quote.declineReasonCode ? `Declined by the client: ${LOST_REASON_LABEL[quote.declineReasonCode]}` : 'Declined by the client'}>
             <p>{quote.outcomeNote}</p>
           </Callout>
         )}
@@ -475,9 +476,11 @@ function AcceptDialog({ quote, initialTier, onClose, onDone }: { quote: QuoteDet
 }
 
 function DeclineDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose: () => void; onDone: (q: QuoteDetail) => Promise<void> }) {
-  const [reason, setReason] = useState('');
+  const [code, setCode] = useState<LostReason | ''>('');
+  const [note, setNote] = useState('');
+  const choice = lostChoice(code, note);
   const decline = useMutation({
-    mutationFn: () => api<QuoteDetail>(`/api/quotations/${quote.id}/decline`, { method: 'POST', body: { reason: reason.trim() } }),
+    mutationFn: () => api<QuoteDetail>(`/api/quotations/${quote.id}/decline`, { method: 'POST', body: { reasonCode: choice!.reasonCode, reason: choice!.reason ?? null } }),
     onSuccess: async (s) => {
       await onDone(s);
       toast.success('Recorded as declined');
@@ -495,7 +498,7 @@ function DeclineDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="danger" loading={decline.isPending} disabled={!reason.trim()} onClick={() => decline.mutate()}>
+          <Button variant="danger" loading={decline.isPending} disabled={!choice} onClick={() => decline.mutate()}>
             Record decline
           </Button>
         </>
@@ -503,9 +506,7 @@ function DeclineDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose
     >
       <div className="space-y-3">
         <ErrorBanner error={decline.error} />
-        <Field label="What did the client say?">
-          <Textarea rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
-        </Field>
+        <LostReasonPicker legend="Why did the client decline?" code={code} onCode={setCode} note={note} onNote={setNote} maxLength={500} />
       </div>
     </Dialog>
   );

@@ -10,6 +10,7 @@ import { Button, buttonClass, Checkbox, cn, DataTable, Dialog, Field, formatDate
 import { shiftDays, todayIst } from '../../workflow';
 import { CrmTabs } from './LeadsPage';
 import { LeadStageBadge, useSalesSummary } from './parts';
+import { WhyWeLost } from './LostReasons';
 import { FOLLOW_UPS_KEY, SALES_ROOT, type FollowUp } from './types';
 
 type View = 'overdue' | 'today' | 'upcoming' | 'done';
@@ -109,6 +110,7 @@ export function FollowUpsPage() {
       <CrmTabs />
       <Tabs label="Follow-ups" tabs={tabs} value={view} onChange={setView} />
       <QuotesEndingThisWeek count={summary.data?.quotes.quotesExpiringIn7Days ?? 0} />
+      {summary.data?.lostByReason && <div className="mb-4"><WhyWeLost counts={summary.data.lostByReason} /></div>}
       <ErrorBanner error={q.error} />
       <DataTable
         label="Follow-ups"
