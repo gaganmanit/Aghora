@@ -58,6 +58,7 @@ import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
 import { SiteVisitPhotos } from './LeadPhotos';
 import { DoneWhen, StageSiteLinkDialog } from './StageSiteLink';
 import { BookingExtras } from './BookingExtras';
+import { BookingChoices } from './BookingChoices';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
@@ -275,6 +276,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           </Card>
 
           <BookingExtras b={b} writable={writable} />
+          <BookingChoices b={b} writable={writable} />
 
           <Card flush title="Receipts" description="Each becomes a voucher for the accountant to check and post.">
             {b.receipts.length === 0 ? (

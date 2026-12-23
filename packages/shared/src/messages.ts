@@ -305,4 +305,9 @@ export const ERROR_MESSAGES = {
   CLIENT_BANK_MISSING: 'Add our bank details in Settings first, so the client knows where to pay.',
   INVOICE_NOT_POSTED: 'This invoice is not approved yet, so it cannot be sent. Approve it first.',
   NOT_A_DEMAND: 'Only a demand raised from a booking stage or an agreed extra can be sent this way.',
+  CHOICES_STARTED: "This booking's client choices are already started. Edit the lines below.",
+  CHOICE_NEEDS_REPLY: "File the client's WhatsApp reply in Documents first, then choose it here.",
+  CHOICE_NOT_OPEN: 'This choice is already made or withdrawn, so it cannot be changed.',
+  CHOICE_NOT_CHOSEN: 'Record the client\'s choice first; only a choice over its allowance becomes an extra.',
+  CHOICE_EXTRA_LINKED: 'This choice already has an extra. Withdraw that extra first to add another.',
 } as const;

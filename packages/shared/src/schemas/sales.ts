@@ -470,6 +470,8 @@ export const bookingExtraCreateSchema = z
   .object({
     description: z.string().trim().min(3, "Describe the extra work in a few words").max(300),
     amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+    /** Pass 9, 2.5: the client choice whose upgrade this extra bills. */
+    choiceId: uuid.optional(),
   })
   .strict();
 export type BookingExtraCreate = z.infer<typeof bookingExtraCreateSchema>;
@@ -495,3 +497,27 @@ export const stageSiteLinkSchema = z
   .object({ siteMilestones: z.array(text(200)).min(1, "Choose at least one milestone").max(5, "Choose at most five milestones").nullable() })
   .strict();
 export type StageSiteLink = z.infer<typeof stageSiteLinkSchema>;
+
+/** 2.5: an open client choice as the office edits it. */
+export const bookingChoiceUpdateSchema = z
+  .object({
+    name: text(80),
+    neededBy: dateSchema.nullable(),
+    /** Allowance per unit, before GST; null: none in the tier. */
+    allowanceRatePaise: paise.refine((p) => p > 0, "Enter the allowance, or leave it blank").nullish(),
+    allowanceUnit: text(20).nullish(),
+    qty: areaSchema.nullish(),
+  })
+  .strict();
+export type BookingChoiceUpdate = z.infer<typeof bookingChoiceUpdateSchema>;
+/** 2.5: the client's choice, with the reply filed in Documents (owner ruling 5). */
+export const bookingChoiceChooseSchema = z
+  .object({
+    choice: z.string().trim().min(2, "Say what the client chose").max(300),
+    /** Per allowance unit, before GST. */
+    chosenRatePaise: paise.nullish(),
+    replyDocumentId: uuid,
+  })
+  .strict();
+export type BookingChoiceChoose = z.infer<typeof bookingChoiceChooseSchema>;
+export const bookingChoiceWithdrawSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();

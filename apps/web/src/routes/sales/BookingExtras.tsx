@@ -111,11 +111,18 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
   );
 }
 
-function AddExtraDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () => void; onDone: () => Promise<void> }) {
-  const [description, setDescription] = useState('');
-  const [amount, setAmount] = useState<number | null>(null);
+/**
+ * The extra form. Pass 9, 2.5: a client choice over its allowance opens it filled in (`from`), and
+ * the saved extra is linked to that choice.
+ */
+export function AddExtraDialog({ b, from, onClose, onDone }: { b: BookingDetail; from?: { description: string; amountPaise: number; choiceId: string }; onClose: () => void; onDone: () => Promise<void> }) {
+  const [description, setDescription] = useState(from?.description ?? '');
+  const [amount, setAmount] = useState<number | null>(from?.amountPaise ?? null);
   const ok = description.trim().length >= 3 && !!amount && amount > 0;
-  const save = useMutation({ mutationFn: () => api(`/api/bookings/${b.id}/extras`, { method: 'POST', body: { description: description.trim(), amountPaise: amount } }), onSuccess: onDone });
+  const save = useMutation({
+    mutationFn: () => api(`/api/bookings/${b.id}/extras`, { method: 'POST', body: { description: description.trim(), amountPaise: amount, ...(from ? { choiceId: from.choiceId } : {}) } }),
+    onSuccess: onDone,
+  });
   return (
     <Dialog
       title="Add an extra"

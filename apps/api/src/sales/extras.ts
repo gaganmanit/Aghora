@@ -19,6 +19,7 @@ import { dmsDocuments } from '../db/schema/dms.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { bookingExtras, bookings, units } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
+import { linkChoiceExtra } from './choices.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 import { logActivity } from './leads.js';
 
@@ -110,6 +111,7 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
         .values({ bookingId: id, extraNo: (last?.n ?? 0) + 1, description: body.description, amountPaise: body.amountPaise, createdBy: actor.id })
         .returning({ id: bookingExtras.id, extraNo: bookingExtras.extraNo });
       await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'booking_extras', entityId: row!.id, after: { bookingId: id, extraNo: row!.extraNo, ...body } });
+      if (body.choiceId) await linkChoiceExtra(tx, id, body.choiceId, row!.id, actor, audit);
       return row!.id;
     });
     return reply.status(201).send(await extraRow(app.db, extraId));

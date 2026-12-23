@@ -83,6 +83,34 @@ export const DEFAULT_TIER_SPECS: Record<QuoteTier, Record<SpecKey, string>> = {
   },
 };
 
+// --- client choices (Pass 9, 2.5) ----------------------------------------------------------------
+
+/** The specification rows a client chooses after booking, in order. */
+export const CHOICE_SPEC_KEYS = ["flooring", "sanitary", "electrical", "paint", "doors_windows"] as const satisfies readonly SpecKey[];
+export const CHOICE_STATUSES = ["open", "chosen", "withdrawn"] as const;
+export type ChoiceStatus = (typeof CHOICE_STATUSES)[number];
+export const CHOICE_STATUS_LABEL: Record<ChoiceStatus, string> = { open: "Waiting for the client", chosen: "Chosen", withdrawn: "Withdrawn" };
+/** Days before Needed by that an open choice escalates. */
+export const CHOICE_DUE_DAYS = 5;
+
+/** "Vitrified tiles, allowance ₹45 per sq ft" → { ratePaise: 4500, unit: "sq ft" }; null when the line names none. */
+export function specAllowance(spec: string | null | undefined): { ratePaise: number; unit: string } | null {
+  const m = /allowance\s*(?:of\s*)?(?:₹|rs\.?\s*)\s*([\d,]+(?:\.\d{1,2})?)\s*(?:per|\/)\s*([a-z][a-z .]*[a-z])/i.exec(spec ?? "");
+  if (!m) return null;
+  const [rupees, paise = ""] = m[1]!.replace(/,/g, "").split(".");
+  return { ratePaise: Number(rupees) * 100 + Number(paise.padEnd(2, "0")), unit: m[2]!.trim().toLowerCase() };
+}
+
+/**
+ * What a choice costs over its allowance, before GST: (chosen rate − allowance rate) × quantity,
+ * rounded to the paisa; 0 within the allowance; null while any of the three is missing.
+ */
+export function choiceUpgradePaise(allowanceRatePaise: number | null | undefined, chosenRatePaise: number | null | undefined, qty: string | null | undefined): number | null {
+  if (allowanceRatePaise == null || chosenRatePaise == null || qty == null) return null;
+  if (chosenRatePaise <= allowanceRatePaise) return 0;
+  return areaValuePaise(qty, chosenRatePaise - allowanceRatePaise);
+}
+
 // --- CRM ---------------------------------------------------------------------------------------
 
 export const LEAD_STAGES = ["new", "contacted", "site_visit", "quoted", "negotiation", "won", "lost"] as const;

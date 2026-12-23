@@ -554,6 +554,13 @@
       "when": 1797303800000,
       "tag": "0081_booking_stage_site_link",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1797303900000,
+      "tag": "0082_booking_choices",
+      "breakpoints": true
     }
   ]
 }

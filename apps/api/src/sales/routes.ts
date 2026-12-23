@@ -7,6 +7,7 @@ import { followUpQueueRoutes } from './followUpQueue.js';
 import { leadRoutes } from './leads.js';
 import { partnerRoutes } from './partners.js';
 import { quotationRoutes } from './quotations.js';
+import { bookingChoiceRoutes } from './choices.js';
 import { demandShareRoutes } from './demandShare.js';
 import { readyToDemandRoutes } from './readyToDemand.js';
 import { receivableRoutes } from './receivables.js';
@@ -29,5 +30,6 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
   await app.register(receivableRoutes);
   await app.register(readyToDemandRoutes);
   await app.register(demandShareRoutes);
+  await app.register(bookingChoiceRoutes);
   await app.register(salesSummaryRoutes);
 }

@@ -587,3 +587,43 @@ export const bookingExtras = pgTable(
     index('booking_extras_booking_idx').on(t.bookingId),
   ],
 );
+
+export const CHOICE_STATUSES = ['open', 'chosen', 'withdrawn'] as const;
+
+/**
+ * Pass 9, 2.5: the client's choice of tiles, fittings or paint for a booking, started from the
+ * tier's specification lines. A choice counts only with the client's reply filed in Documents; an
+ * upgrade over the allowance becomes a client extra (`extra_id`).
+ */
+export const bookingChoices = pgTable(
+  'booking_choices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    lineNo: integer('line_no').notNull(),
+    name: text('name').notNull(),
+    /** The tier's specification line, copied when the choices were started. */
+    spec: text('spec'),
+    neededBy: date('needed_by'),
+    /** Allowance per unit, before GST. */
+    allowanceRatePaise: bigint('allowance_rate_paise', { mode: 'number' }),
+    allowanceUnit: text('allowance_unit'),
+    qty: area('qty'),
+    status: text('status', { enum: CHOICE_STATUSES }).notNull().default('open'),
+    choice: text('choice'),
+    chosenRatePaise: bigint('chosen_rate_paise', { mode: 'number' }),
+    /** The client's WhatsApp reply, filed in Documents (dms_documents). */
+    replyDocumentId: uuid('reply_document_id'),
+    extraId: uuid('extra_id').references(() => bookingExtras.id),
+    chosenAt: timestamp('chosen_at', { withTimezone: true }),
+    chosenBy: uuid('chosen_by').references(() => users.id),
+    createdBy: uuid('created_by').notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('booking_choices_status_check', sql`${t.status} in ('open','chosen','withdrawn')`),
+    check('booking_choices_chosen_check', sql`${t.status} <> 'chosen' or (${t.choice} is not null and ${t.replyDocumentId} is not null)`),
+    unique('booking_choices_line_unique').on(t.bookingId, t.lineNo),
+    index('booking_choices_booking_idx').on(t.bookingId),
+  ],
+);

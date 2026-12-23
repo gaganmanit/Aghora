@@ -586,3 +586,29 @@ export function compactINR(paise: number): string {
   if (Math.abs(rupees) >= 1e5) return `₹${(rupees / 1e5).toLocaleString('en-IN', { maximumFractionDigits: 2 })} L`;
   return `₹${rupees.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 }
+
+/** Pass 9, 2.5: GET /api/bookings/:id/choices, one row per client choice. */
+export interface BookingChoice {
+  id: string;
+  bookingId: string;
+  lineNo: number;
+  name: string;
+  spec: string | null;
+  neededBy: string | null;
+  allowanceRatePaise: number | null;
+  allowanceUnit: string | null;
+  qty: string | null;
+  status: 'open' | 'chosen' | 'withdrawn';
+  choice: string | null;
+  chosenRatePaise: number | null;
+  replyDocumentId: string | null;
+  replyDocumentTitle: string | null;
+  extraId: string | null;
+  extraNo: number | null;
+  extraStatus: ExtraStatus | null;
+  chosenAt: string | null;
+  /** (chosen − allowance) × quantity before GST once chosen; 0 within the allowance; null when not known. */
+  upgradePaise: number | null;
+}
+
+export const bookingChoicesKey = (bookingId: string) => [...bookingKey(bookingId), 'choices'] as const;
