@@ -335,4 +335,5 @@ export const ERROR_MESSAGES = {
   // Pass 9 review fixes.
   HANDOVER_BOOKING_UNCLEAR: 'This handover does not match one booking of the project, so we cannot tell what the client owes. Choose the booking on the handover first.',
   HANDOVER_BOOKING_NOT_LIVE: 'Choose a live booking of this project.',
+  GSTIN_PAN_MISMATCH_SAVED: (pan: string) => `The PAN saved for this party is not the one in its GSTIN (${pan}). Correct the PAN or the GSTIN when you can; other changes still save.`,
 } as const;

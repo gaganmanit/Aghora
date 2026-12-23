@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { todayIst } from '../approvals/workflow.js';
 import { auditLog } from '../db/schema/documents.js';
+import { parties } from '../db/schema/masters.js';
 import { call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 
 /** Pass 9, 1.8: the PAN agrees with the GSTIN, and the GSTIN's check character is checked. */
@@ -56,3 +57,42 @@ describe('GSTIN and PAN', () => {
     expect(moved).toMatchObject({ gstin: '27PQRST5678K1ZX', gstinCheckedOn: null, gstinCheckedBy: null });
   });
 });
+
+// Review I-3: a party saved before the rule, with a PAN that is not the one in its GSTIN, can still
+// be edited and deactivated; the rule applies only when the PAN or the GSTIN is being changed.
+describe('a party saved before the PAN rule', () => {
+  let id: string;
+  beforeAll(async () => {
+    const [row] = await w.db.insert(parties).values({ type: 'vendor', name: 'Fictional Legacy Traders', gstin: BAD_CHECK, pan: 'ABCDE1234G', stateCode: '23' }).returning({ id: parties.id });
+    id = row!.id;
+  });
+
+  it('other fields can be edited, and the reply warns', async () => {
+    const r = ok(await go(w.owner, 'PATCH', `/api/parties/${id}`, { phone: '9826000333' }));
+    expect(r).toMatchObject({ phone: '9826000333', pan: 'ABCDE1234G' });
+    expect(r.warnings).toContain('GSTIN_PAN_MISMATCH');
+  });
+
+  it('the form sending the same PAN and GSTIN back is an unrelated edit', async () => {
+    ok(await go(w.accountant, 'PATCH', `/api/parties/${id}`, { gstin: BAD_CHECK.toLowerCase(), pan: 'abcde1234g', address: 'Fictional Road, Bhopal' }));
+  });
+
+  it('it can be deactivated', async () => {
+    expect(ok(await go(w.owner, 'PATCH', `/api/parties/${id}`, { active: false }))).toMatchObject({ active: false });
+  });
+
+  it('changing the PAN or the GSTIN must make them agree', async () => {
+    expect(ok(await go(w.owner, 'PATCH', `/api/parties/${id}`, { pan: 'ABCDE1234H' }), 422).code).toBe('GSTIN_PAN_MISMATCH');
+    expect(ok(await go(w.owner, 'PATCH', `/api/parties/${id}`, { gstin: GOOD }), 422).code).toBe('GSTIN_PAN_MISMATCH');
+    const fixed = ok(await go(w.owner, 'PATCH', `/api/parties/${id}`, { pan: 'ABCDE1234F' }));
+    expect(fixed.pan).toBe('ABCDE1234F');
+    expect(fixed.warnings).not.toContain('GSTIN_PAN_MISMATCH');
+  });
+
+  it('the list marks a mismatched party for the office', async () => {
+    const [row] = await w.db.insert(parties).values({ type: 'vendor', name: 'Fictional Other Legacy', gstin: GOOD, pan: 'ZZZZZ9999Z', stateCode: '23' }).returning({ id: parties.id });
+    const list = ok(await go(w.accountant, 'GET', '/api/parties?type=vendor'));
+    expect(list.find((p: { id: string }) => p.id === row!.id).warnings).toContain('GSTIN_PAN_MISMATCH');
+  });
+});
+

@@ -73,4 +73,35 @@ describe('GSTIN on the party form', () => {
     await waitFor(() => expect(checks).toBe(1));
     expect(await screen.findByText('Checked active on 22 Dec 2026')).toBeTruthy();
   });
+
+  // Review I-3: a party saved before the PAN rule still saves other changes, and the office is told.
+  it('a saved party whose PAN is not in its GSTIN warns and still saves other changes', async () => {
+    let body: Record<string, unknown> | null = null;
+    const legacy = vendor({ gstin: '23ABCDE1234F1Z8', pan: 'ABCDE1234G' });
+    server.use(
+      http.patch('/api/parties/p1', async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...legacy, phone: '9826000333', warnings: ['GSTIN_PAN_MISMATCH'] });
+      }),
+    );
+    const { container } = wrap(<PartyForm type="vendor" party={legacy} onDone={() => {}} />);
+    expect(screen.getByText(/The PAN saved for this party is not the one in its GSTIN \(ABCDE1234F\)/)).toBeTruthy();
+    await userEvent.type(screen.getByLabelText('Phone'), '9826000333');
+    await userEvent.click(screen.getByRole('button', { name: /Save/ }));
+    await waitFor(() => expect(body).toMatchObject({ phone: '9826000333', pan: 'ABCDE1234G' }));
+    expectEachMessageOnce(container);
+  });
+
+  it('changing the PAN of such a party must make it agree', async () => {
+    let patched = false;
+    server.use(http.patch('/api/parties/p1', () => ((patched = true), HttpResponse.json({}))));
+    wrap(<PartyForm type="vendor" party={vendor({ pan: 'ABCDE1234G' })} onDone={() => {}} />);
+    const pan = screen.getByLabelText('PAN');
+    await userEvent.clear(pan);
+    await userEvent.type(pan, 'ABCDE1234H');
+    await userEvent.click(screen.getByRole('button', { name: /Save/ }));
+    expect(await screen.findByText('The PAN in this GSTIN is ABCDE1234F. Correct the PAN or the GSTIN.')).toBeTruthy();
+    expect(patched).toBe(false);
+  });
 });
+

@@ -1,4 +1,4 @@
-import { formatINR, PARTY_TYPES, type PartyType } from '@aghora/shared';
+import { formatINR, gstinPanMismatch, PARTY_TYPES, type PartyType } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Contact, Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -47,7 +47,17 @@ export function PartiesTab() {
     {
       header: type === 'labour' ? 'Trade' : 'GSTIN',
       cell: (p) =>
-        type === 'labour' ? (p.trade ?? <span className="text-slate-300">—</span>) : p.gstin ? <span className="tabular-nums tracking-wide">{p.gstin}</span> : <span className="text-slate-300">—</span>,
+        type === 'labour' ? (
+          (p.trade ?? <span className="text-slate-300">—</span>)
+        ) : p.gstin ? (
+          <span className="tabular-nums tracking-wide">
+            {p.gstin}
+            {/* Review I-3: saved before the PAN rule. */}
+            {gstinPanMismatch(p) && <span className="block text-xs font-medium tracking-normal text-amber-800">PAN does not match the GSTIN</span>}
+          </span>
+        ) : (
+          <span className="text-slate-300">—</span>
+        ),
     },
     { header: 'Phone', cell: (p) => (p.phone ? <span className="tabular-nums">{p.phone}</span> : <span className="text-slate-300">—</span>) },
     ...(type === 'labour' ? [{ header: 'Daily rate', numeric: true, cell: (p: Party) => (p.dailyRatePaise == null ? '' : formatINR(p.dailyRatePaise)) }] : []),

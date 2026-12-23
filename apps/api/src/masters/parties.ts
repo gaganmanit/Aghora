@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, eq, or, sql } from 'drizzle-orm';
 import { z, ZodError } from 'zod';
-import { ERROR_MESSAGES, gstinCheckCharacterOk, PARTY_TYPES, partyCreateSchema, partyPatchSchema } from '@aghora/shared';
+import { ERROR_MESSAGES, gstinCheckCharacterOk, gstinPanMismatch, PARTY_TYPES, partyCreateSchema, partyEditSchema, partyPatchSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
@@ -72,7 +72,16 @@ function parseParty<T>(parse: () => T): T {
 }
 
 /** Pass 9, 1.8: warnings that never block a save. */
-const withWarnings = <T extends { gstin: string | null }>(row: T) => ({ ...row, warnings: row.gstin && !gstinCheckCharacterOk(row.gstin) ? ['GSTIN_CHECK_CHARACTER'] : [] });
+const withWarnings = <T extends { gstin: string | null; pan: string | null }>(row: T) => ({
+  ...row,
+  warnings: [
+    ...(row.gstin && !gstinCheckCharacterOk(row.gstin) ? ['GSTIN_CHECK_CHARACTER' as const] : []),
+    // Review I-3: saved before the PAN rule; edits still save, and the office is told.
+    ...(gstinPanMismatch(row) ? ['GSTIN_PAN_MISMATCH' as const] : []),
+  ],
+});
+
+const same = (a: string | null | undefined, b: string | null | undefined) => (a?.trim().toUpperCase() || null) === (b?.trim().toUpperCase() || null);
 
 const withoutConfirm = <T extends { confirmDuplicate?: boolean }>({ confirmDuplicate: _c, ...rest }: T) => rest;
 
@@ -110,11 +119,12 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
       q.type ? eq(parties.type, q.type) : undefined,
       q.active ? eq(parties.active, q.active === 'true') : undefined,
     ];
-    return app.db
+    const rows = await app.db
       .select()
       .from(parties)
       .where(and(...conds))
       .orderBy(parties.name);
+    return rows.map(withWarnings);
   });
 
   app.get('/api/parties/:id', { preHandler: app.authenticate }, async (req) => {
@@ -153,7 +163,9 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
       const [before] = await tx.select().from(parties).where(eq(parties.id, id)).for('update');
       if (!before) throw notFound();
       // Re-validate the whole party so cross-field rules (GSTIN state, labour rate, ...) hold.
-      const merged = parseParty(() => partyCreateSchema.parse({
+      // Review I-3: PAN-against-GSTIN only when the edit changes the PAN or the GSTIN.
+      const panOrGstinChanged = ('pan' in patch && !same(patch.pan, before.pan)) || ('gstin' in patch && !same(patch.gstin, before.gstin));
+      const merged = parseParty(() => (panOrGstinChanged ? partyCreateSchema : partyEditSchema).parse({
         type: before.type as PartyType,
         name: before.name,
         gstin: before.gstin,

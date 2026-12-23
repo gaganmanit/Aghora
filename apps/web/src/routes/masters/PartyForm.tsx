@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { formatINR, GST_PORTAL_SEARCH_URL, GSTIN_RE, gstinCheckCharacterOk, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, type LabourSkill, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
+import { formatINR, GST_PORTAL_SEARCH_URL, GSTIN_RE, gstinCheckCharacterOk, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, partyEditSchema, gstinPanMismatch, ERROR_MESSAGES, type LabourSkill, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Controller, useForm, useWatch, type Control, type Resolver } from 'react-hook-form';
@@ -71,10 +71,16 @@ export function toPartyPayload(v: PartyValues) {
 }
 
 const schemaResolver = zodResolver(partyCreateSchema) as unknown as Resolver<Record<string, unknown>>;
+const editResolver = zodResolver(partyEditSchema) as unknown as Resolver<Record<string, unknown>>;
+const same = (a: string | null | undefined, b: string | null | undefined) => (a?.trim().toUpperCase() || null) === (b?.trim().toUpperCase() || null);
 
-/** MoneyInput/PercentInput emit NaN for unparseable text; report it instead of letting the schema see a stale number. */
-const resolver: Resolver<PartyValues> = async (values, ctx, opts) => {
-  const result = await schemaResolver(toPartyPayload(values) as Record<string, unknown>, ctx, opts as never);
+/**
+ * MoneyInput/PercentInput emit NaN for unparseable text; report it instead of letting the schema see a stale number.
+ * Review I-3: editing a saved party without changing its PAN or GSTIN skips the PAN-against-GSTIN rule, as the API does.
+ */
+const resolverFor = (party?: Party): Resolver<PartyValues> => async (values, ctx, opts) => {
+  const keepsIdentity = !!party && same(values.pan, party.pan) && same(values.gstin, party.gstin);
+  const result = await (keepsIdentity ? editResolver : schemaResolver)(toPartyPayload(values) as Record<string, unknown>, ctx, opts as never);
   const bad: Record<string, { type: string; message: string }> = {};
   if (values.type === 'labour' && Number.isNaN(values.dailyRatePaise)) bad.dailyRatePaise = { type: 'validate', message: 'Enter a valid amount' };
   if (values.type === 'partner' && Number.isNaN(values.profitShareBps)) bad.profitShareBps = { type: 'validate', message: 'Enter a valid percentage' };
@@ -93,7 +99,7 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
     setError,
     formState: { errors },
   } = useForm<PartyValues>({
-    resolver,
+    resolver: resolverFor(party),
     defaultValues: {
       type,
       name: party?.name ?? '',
@@ -161,6 +167,11 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
               <Input className="uppercase" aria-invalid={!!errors.gstin} {...register('gstin')} />
             </FormField>
             <GstinNote control={control} party={party} />
+            {party && gstinPanMismatch(party) && (
+              <div className="sm:col-span-2">
+                <Callout tone="warning">{ERROR_MESSAGES.GSTIN_PAN_MISMATCH_SAVED(gstinPanMismatch(party)!)}</Callout>
+              </div>
+            )}
             <FormField label="PAN" error={errors.pan?.message}>
               <Input className="uppercase" aria-invalid={!!errors.pan} {...register('pan')} />
             </FormField>

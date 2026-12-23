@@ -99,12 +99,13 @@ const partyFields = {
 function partyRules<T extends { type: PartyType; gstin?: string | null; pan?: string | null; stateCode?: string | null; dailyRatePaise?: number | null; profitShareBps?: number | null }>(
   p: T,
   ctx: z.RefinementCtx,
+  opts: { panAgainstGstin?: boolean } = {},
 ): void {
   if (p.gstin && p.stateCode && p.gstin.slice(0, 2) !== p.stateCode) {
     ctx.addIssue({ code: "custom", path: ["gstin"], message: "GSTIN state does not match state code" });
   }
   // Pass 9, 1.8: the PAN is part of the GSTIN, so the two must agree.
-  if (p.gstin && p.pan && GSTIN_RE.test(p.gstin) && p.pan !== panOfGstin(p.gstin)) {
+  if (opts.panAgainstGstin !== false && p.gstin && p.pan && GSTIN_RE.test(p.gstin) && p.pan !== panOfGstin(p.gstin)) {
     ctx.addIssue({ code: "custom", path: ["pan"], message: ERROR_MESSAGES.GSTIN_PAN_MISMATCH(panOfGstin(p.gstin)), params: { code: "GSTIN_PAN_MISMATCH" } });
   }
   if (p.type === "labour" && !(p.dailyRatePaise != null && p.dailyRatePaise > 0)) {
@@ -132,6 +133,29 @@ export const partyCreateSchema = z
   .superRefine(partyRules)
   .transform(deriveState);
 export type PartyCreate = z.infer<typeof partyCreateSchema>;
+
+/**
+ * Review I-3: the merged party of an edit that leaves the PAN and the GSTIN as they are. Every rule
+ * of `partyCreateSchema` holds except PAN-against-GSTIN, so a party saved before that rule can still
+ * be edited or deactivated. An edit that changes the PAN or the GSTIN uses `partyCreateSchema`.
+ */
+export const partyEditSchema = z
+  .object({
+    type: z.enum(PARTY_TYPES),
+    ...partyFields,
+    confirmDuplicate: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((p, ctx) => partyRules(p, ctx, { panAgainstGstin: false }))
+  .transform(deriveState);
+
+/** Review I-3: the GSTIN's own PAN when a saved party's PAN is a different one, else null. */
+export function gstinPanMismatch(p: { gstin?: string | null; pan?: string | null }): string | null {
+  const gstin = p.gstin?.trim().toUpperCase();
+  const pan = p.pan?.trim().toUpperCase();
+  if (!gstin || !pan || !GSTIN_RE.test(gstin)) return null;
+  return pan === panOfGstin(gstin) ? null : panOfGstin(gstin);
+}
 
 /** Patch fields only; the server merges them onto the stored party and re-validates with partyCreateSchema. Type cannot change. */
 export const partyPatchSchema = z
