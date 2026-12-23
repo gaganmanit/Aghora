@@ -42,7 +42,7 @@ export function HandoverPackPage({ id }: { id: string }) {
         <PageHeader
           eyebrow={<BackLink to={`/handover/${id}`}>{`Handover of ${p.unit}`}</BackLink>}
           title="Handover pack"
-          description="For the client to keep: the certificate, the defect liability period, warranties and how to report a defect."
+          description="For the client to keep: the certificate, the defect repair period, warranties and how to report a defect."
           actions={
             <>
               <Button variant="secondary" icon={Printer} onClick={() => window.print()}>
@@ -86,7 +86,7 @@ export function HandoverPackPage({ id }: { id: string }) {
             {formatDate(p.handoverDate)} to {p.receivedBy}
           </dd>
           <dt className="text-slate-500">Defects</dt>
-          <dd className="font-medium">DLP till {formatDate(p.dlpEndsOn)}</dd>
+          <dd className="font-medium">Defect repair period till {formatDate(p.dlpEndsOn)} (defects repaired free)</dd>
         </dl>
         <h2 className="mt-5 text-sm font-semibold text-slate-900">Warranties</h2>
         {p.warranties.length === 0 ? (

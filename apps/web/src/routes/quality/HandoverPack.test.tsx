@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 
 const id = newId();
-const TEXT = 'Handover pack: HC/26-27/00001\nMain house, Shivaji Nagar Villa\nHanded over on 15 Feb 2027 to Mrs A. Sharma (fictional)\nDLP till 14 Feb 2028\nWarranties:\n- Waterproofing of the terrace, Fictional applicator, until 9 Jan 2032';
+const TEXT = 'Handover pack: HC/26-27/00001\nMain house, Shivaji Nagar Villa\nHanded over on 15 Feb 2027 to Mrs A. Sharma (fictional)\nDefect repair period till 14 Feb 2028 (defects repaired free)\nWarranties:\n- Waterproofing of the terrace, Fictional applicator, until 9 Jan 2032';
 function pack(office: string | null) {
   return {
     text: office ? `${TEXT}\nTo report a defect, WhatsApp ${office} with a photo.` : TEXT,
@@ -48,13 +48,13 @@ describe('handover pack', () => {
     vi.spyOn(window, 'open').mockImplementation((url) => { opened.push(String(url)); return null; });
     const { container } = renderApp(`/handover/${id}/pack`);
     const doc = await screen.findByRole('article', { name: 'Handover pack' });
-    expect(doc.textContent).toContain('DLP till 14 Feb 2028');
+    expect(doc.textContent).toContain('Defect repair period till 14 Feb 2028 (defects repaired free)');
     expect(doc.textContent).toContain('Waterproofing of the terrace');
     expect(doc.textContent).toContain('To report a defect, WhatsApp 9876500099 with a photo.');
     expect(doc.textContent).not.toContain('₹');
     await userEvent.click(screen.getByRole('button', { name: 'Share on WhatsApp' }));
     expect(opened[0]).toMatch(/^https:\/\/wa\.me\/\?text=/);
-    expect(decodeURIComponent(opened[0]!)).toContain('DLP till 14 Feb 2028');
+    expect(decodeURIComponent(opened[0]!)).toContain('Defect repair period till 14 Feb 2028 (defects repaired free)');
     expect(screen.getByRole('button', { name: 'Print' })).toBeTruthy();
     expectEachMessageOnce(container);
   });

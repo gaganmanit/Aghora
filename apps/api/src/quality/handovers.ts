@@ -359,7 +359,7 @@ function clipLines(text: string, max = PACK_LIMIT): string {
 
 /**
  * The handover pack as plain text for WhatsApp and print: the certificate number, unit, handover
- * date, DLP end, each warranty (item, supplier, until) from the issued certificate, and how to report
+ * date, the end of the defect repair period (review M-10: not "DLP" for the client), each warranty (item, supplier, until) from the issued certificate, and how to report
  * a defect when the office WhatsApp number is set. No amount. 409 HANDOVER_NOT_ISSUED before issue.
  */
 export async function handoverPack(db: DbOrTx, id: string) {
@@ -372,7 +372,7 @@ export async function handoverPack(db: DbOrTx, id: string) {
     `Handover pack: ${h.docNo}`,
     `${h.unit}, ${projectName}`,
     `Handed over on ${dateText(h.handoverDate)} to ${h.receivedBy}`,
-    `DLP till ${dateText(h.dlpEndsOn)}`,
+    `Defect repair period till ${dateText(h.dlpEndsOn)} (defects repaired free)`,
     ...(list.length ? ['Warranties:', ...list.map((x) => `- ${x.item}${x.vendorName ? `, ${x.vendorName}` : ''}, until ${dateText(x.endsOn)}`)] : ['Warranties: none on the register']),
   ];
   const last = office ? `To report a defect, WhatsApp ${office} with a photo.` : null;

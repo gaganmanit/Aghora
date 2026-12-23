@@ -38,7 +38,8 @@ describe('handover pack', () => {
     expect(pack.text).toMatch(/^Handover pack: HC\//);
     expect(pack.text).toContain('Main house');
     expect(pack.text).toContain('Handed over on 15 Feb 2027');
-    expect(pack.text).toContain('DLP till 14 Feb 2028');
+    expect(pack.text).toContain('Defect repair period till 14 Feb 2028 (defects repaired free)');
+    expect(pack.text).not.toMatch(/\bDLP\b/);
     expect(pack.text).toContain('Waterproofing of the terrace, Fictional Dr Fixit applicator, until 9 Jan 2032');
     expect(pack.text).toContain('Borewell pump, Fictional Kirloskar dealer, until 9 Jan 2028');
     expect(pack.text).toContain('To report a defect, WhatsApp 9876500099 with a photo.');
