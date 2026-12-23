@@ -66,14 +66,15 @@ export function StagePlanPage() {
                   <li key={`${r.workOrderId}-${i}`} className="flex items-start gap-3 px-4 py-3 md:px-5">
                     <Icon className={cn('mt-0.5 size-5 shrink-0', st.done ? 'text-emerald-600' : st.tone === 'red' ? 'text-red-600' : 'text-slate-400')} aria-hidden="true" />
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium text-slate-900">{r.name}</p>
-                      <p className="mt-0.5 truncate text-label text-slate-500">{`${r.contractorName} · ${r.workOrderNo ?? 'Work order'}`}</p>
-                      {r.achievedOn && r.dueDate && <p className="text-label text-slate-500">{`Was due ${formatDateShort(r.dueDate)}`}</p>}
-                      {!r.achievedOn && r.daysLate && r.dueDate && <p className="text-label text-slate-500">{`Was due ${formatDateShort(r.dueDate)}`}</p>}
+                      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                        <p className="font-medium text-slate-900">{r.name}</p>
+                        <Badge tone={st.tone} size="sm" className="shrink-0">
+                          {st.text}
+                        </Badge>
+                      </div>
+                      <p className="mt-0.5 text-label break-words text-slate-500">{`${r.contractorName} · ${r.workOrderNo ?? 'Work order'}`}</p>
+                      {(r.achievedOn || r.daysLate) && r.dueDate ? <p className="text-label text-slate-500">{`Was due ${formatDateShort(r.dueDate)}`}</p> : null}
                     </div>
-                    <Badge tone={st.tone} size="sm" className="shrink-0">
-                      {st.text}
-                    </Badge>
                   </li>
                 );
               })}
