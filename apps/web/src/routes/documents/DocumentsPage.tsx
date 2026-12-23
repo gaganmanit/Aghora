@@ -31,6 +31,7 @@ import { AccessPicker, CATEGORY_ICON, ExpiryBadge, FileIcon, placeLabel, Preview
 import { DMS_KEY, fileSize, type DmsDoc, type DmsSiteStatus, type DmsTree, type DmsVersion, type Place } from './types';
 
 import { readDocumentUpload } from './documentUploadRecovery';
+import { canShareVersion, ShareVersionButton } from './ShareVersion';
 
 type Detail = DmsDoc & Partial<DmsSiteStatus> & { versions: DmsVersion[] };
 
@@ -466,6 +467,7 @@ function NewVersion({
 
 function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient();
+  const me = useMe().data;
   const [editing, setEditing] = useState(false);
   const [versionId, setVersionId] = useState<string | null>(null);
   const [previewWait, setPreviewWait] = useState<string | null>(null);
@@ -641,11 +643,11 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
             </h3>
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
               {d.versions.map((v) => (
-                <li key={v.id}>
+                <li key={v.id} className="flex items-center gap-1 pr-1">
                   <button
                     type="button"
                     onClick={() => setVersionId(v.id)}
-                    className={cn('flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-slate-50', shown?.id === v.id && 'bg-blue-50/50')}
+                    className={cn('flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left hover:bg-slate-50', shown?.id === v.id && 'bg-blue-50/50')}
                   >
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-micro font-semibold text-slate-600">
                       v{v.version}
@@ -659,6 +661,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                     </span>
                     {shown?.id === v.id && <span className="text-micro font-semibold text-blue-700">Showing</span>}
                   </button>
+                  {canShareVersion(me?.role, d) && <ShareVersionButton documentId={d.id} title={d.title} version={v} />}
                 </li>
               ))}
             </ul>

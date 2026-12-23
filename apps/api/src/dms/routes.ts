@@ -106,6 +106,8 @@ const listQuery = z.object({
   archived: z.enum(['0', '1']).default('0'),
 });
 const idParams = z.object({ id: z.string().uuid() });
+const versionParams = z.object({ id: z.string().uuid(), n: z.coerce.number().int().min(1) });
+const sharedBody = z.object({ contractorId: z.string().uuid().nullish() }).strict();
 const requestUuid = z.string().uuid().transform(value => value.toLowerCase());
 const requestParams = z.object({ requestId: requestUuid }).strict();
 const requestQuery = z.object({ expectedOperatorId: requestUuid.optional() }).strict();
@@ -442,6 +444,29 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
   app.get('/api/dms/not-seen', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async (req, reply) => {
     reply.header('cache-control', 'no-store');
     return notSeenOnSite(app.db, new Date(), (d) => canView(req.user, d));
+  });
+
+  /**
+   * Pass 9, 4.6 (research D2): a version shared on WhatsApp, optionally with a contractor from the
+   * site list. The file leaves through the phone's share sheet; this records who shared which
+   * version with whom. Supervisors share only documents sent to their site.
+   */
+  app.post('/api/dms/documents/:id/versions/:n/shared', signedIn, async (req, reply) => {
+    const { id, n } = versionParams.parse(req.params);
+    const body = sharedBody.parse(req.body ?? {});
+    const doc = await loadDoc(app.db, id);
+    if (!canView(req.user, doc)) throw notFound();
+    if (req.user.role === 'supervisor' && !(doc.sendToSite && doc.projectId)) throw new DomainError('FORBIDDEN', 403, ERROR_MESSAGES.SHARE_SITE_DOCUMENTS_ONLY);
+    const [v] = await app.db.select({ id: dmsVersions.id }).from(dmsVersions).where(and(eq(dmsVersions.documentId, id), eq(dmsVersions.version, n)));
+    if (!v) throw notFound();
+    let contractorName: string | null = null;
+    if (body.contractorId) {
+      const [p] = await app.db.select({ name: parties.name, type: parties.type, active: parties.active }).from(parties).where(eq(parties.id, body.contractorId));
+      if (!p || p.type !== 'contractor' || !p.active) throw new DomainError('NOT_A_CONTRACTOR', 422, ERROR_MESSAGES.NOT_A_CONTRACTOR);
+      contractorName = p.name;
+    }
+    await writeAudit(app.db, { ...auditContext(req), action: 'share', entity: 'dms_documents', entityId: id, after: { version: n, contractorId: body.contractorId ?? null, contractorName } });
+    return reply.code(201).send({ ok: true });
   });
 
   app.get('/api/dms/versions/:id/file', signedIn, async (req, reply) => {
