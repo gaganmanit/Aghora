@@ -47,6 +47,20 @@ describe('cheque or UTR number on vouchers', () => {
     expect(line.journalLineId).toBe(aLine.journalLineId);
   });
 
+  it('a cheque number matches with leading zeros on the statement (M-13)', async () => {
+    const a = await payment('2026-12-20', 7_000_000, '123456');
+    await payment('2026-12-21', 7_000_000);
+    const csv = `Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance
+21/12/26,CHQ PAID-SHREE CEMENT,CHQ 0123456,21/12/26,"70,000.00",,"0.00"
+`;
+    await ok(await go(w.accountant, 'POST', '/api/bank/statements', { accountId: bank, content: csv, mapping: HDFC }), 201);
+    const books = await ok(await go(w.accountant, 'GET', `/api/bank/book-lines?accountId=${bank}`));
+    const aLine = books.find((b: { sourceId: string }) => b.sourceId === a.id);
+    expect(await ok(await go(w.accountant, 'POST', '/api/bank/auto-match', { accountId: bank, dateWindowDays: 7 }))).toMatchObject({ matched: 1, ambiguous: 0 });
+    const lines = await ok(await go(w.accountant, 'GET', `/api/bank/lines?accountId=${bank}`));
+    expect(lines.find((l: { ref: string | null }) => l.ref === 'CHQ 0123456').journalLineId).toBe(aLine.journalLineId);
+  });
+
   it('journal refuses an instrument', async () => {
     const res = await go(w.accountant, 'POST', '/api/vouchers', {
       type: 'journal',

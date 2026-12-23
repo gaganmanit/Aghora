@@ -236,10 +236,12 @@ const dayDiff = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) 
  * the voucher's cheque or UTR number (Pass 8, 1.1), or appears in the entry number or narration.
  */
 function refHit(ref: string | null, description: string, book: { entryNo: string; narration: string; instrumentRef: string | null }): boolean {
-  const instrument = norm(book.instrumentRef ?? '');
+  // Review M-13: a bank prints cheque 123456 as 0123456, so leading zeros are dropped on both sides.
+  const noZeros = (s: string) => norm(s).replace(/^0+/, '');
+  const instrument = noZeros(book.instrumentRef ?? '');
   if (instrument) {
-    const words = [ref ?? '', ...description.split(/[\s/:-]+/)].map(norm);
-    if (norm(ref ?? '') === instrument || words.some((t) => t.length >= 5 && t === instrument)) return true;
+    const words = [ref ?? '', ...(ref ?? '').split(/[\s/:-]+/), ...description.split(/[\s/:-]+/)].map(noZeros);
+    if (noZeros(ref ?? '') === instrument || words.some((t) => t.length >= 5 && t === instrument)) return true;
   }
   const hay = norm(`${book.entryNo} ${book.narration}`);
   const tokens = [ref ?? '', ...description.split(/[\s/:-]+/)].map(norm).filter((t) => t.length >= 5 && /\d/.test(t));

@@ -29,12 +29,14 @@ const inactiveBill = sql<boolean>`(
 )`;
 
 // The exact same bill can be filed in another period while the earlier review is
-// still open. Never match this subquery by a reusable supplier invoice number.
+// still open (and a debit note's credit note, review M-11). Never match this subquery by a
+// reusable supplier invoice number.
 const reportedElsewhere = sql<boolean>`(
   ${gstReconItems.status} = 'missing_in_2b' and exists (
     select 1 from ${gstReconItems} as linked
     where linked.record_id is not null and linked.period <> ${gstReconItems}.period
-      and (linked.bill_id = ${gstReconItems}.bill_id or linked.ra_bill_id = ${gstReconItems}.ra_bill_id)
+      and (linked.bill_id = ${gstReconItems}.bill_id or linked.ra_bill_id = ${gstReconItems}.ra_bill_id
+        or linked.debit_note_id = ${gstReconItems}.debit_note_id)
       and linked.ctin = ${gstReconItems}.ctin
   )
 )`;
