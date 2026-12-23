@@ -1,7 +1,7 @@
 import { can, SNAG_CATEGORIES, SNAG_CATEGORY_LABEL, type AssigneeType, type Severity, type SnagCategory } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarClock, CalendarDays, FolderKanban, Home, ListChecks, MapPin, Pencil, Plus, Tag, UserRound } from 'lucide-react';
+import { CalendarClock, CalendarDays, FolderKanban, Home, ListChecks, MapPin, MessageCircle, Pencil, Plus, Tag, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -9,12 +9,13 @@ import { uploadAttachment } from '../../components/Attachments';
 import { DocLoadError } from '../../components/DocLoadError';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, Badge, buttonClass, Button, Card, DataTable, DetailList, Dialog, DocPageSkeleton, Field, formatDate, Input, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
+import { BackLink, Badge, buttonClass, Button, Card, DataTable, DetailList, Dialog, DocPageSkeleton, Field, formatDate, formatIstDate, Input, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { ContractorSelect, PersonSelect, PhotoPicker, PhotosCard, SiteSelect, useSites } from '../site/parts';
 import { FixesCard } from './FixesCard';
 import { QualityFigures, SeverityBadge, severityOptions } from './parts';
 import { docKey, listKey, SNAGS_PATH, type SnagDetail, type SnagRow } from './types';
+import { waNumber } from '../reports/PartyStatementPage';
 
 type Tab = 'open' | 'fixed' | 'closed' | '';
 
@@ -25,11 +26,17 @@ export function SnagsPage() {
   const [tab, setTab] = useState<Tab>('open');
   const [projectId, setProjectId] = useState('');
   const [severity, setSeverity] = useState<Severity | ''>('');
+  const [contractorId, setContractorId] = useState('');
   const [q, setQ] = useState('');
   const list = useQuery({ queryKey: listKey('snag'), queryFn: () => api<SnagRow[]>('/api/snags') });
   const sites = useSites().data ?? [];
   const canLog = !!me && can(me.role, 'snags.manage');
-  const filtered = (list.data ?? []).filter((s) => (!projectId || s.projectId === projectId) && (!severity || s.severity === severity) && matches(q, s.docNo, s.unit, s.location, s.description, s.assigneeName));
+  // Contractors who have snags in the list, for "Send to contractor on WhatsApp" (Pass 8, 4.4).
+  const contractors = [...new Map((list.data ?? []).filter((s) => s.assigneeContractorId).map((s) => [s.assigneeContractorId!, s.assigneeName])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const filtered = (list.data ?? []).filter(
+    (s) => (!projectId || s.projectId === projectId) && (!severity || s.severity === severity) && (!contractorId || s.assigneeContractorId === contractorId) && matches(q, s.docNo, s.unit, s.location, s.description, s.assigneeName),
+  );
+  const shareSite = projectId || (sites.length === 1 ? sites[0]!.id : '');
   const rows = filtered.filter((s) => !tab || s.status === tab).sort((a, b) => (tab === 'open' ? Number(b.overdue) - Number(a.overdue) || rank(b.severity) - rank(a.severity) : 0));
   const count = (t: Tab) => (list.data ? filtered.filter((s) => s.status === t).length : undefined);
   const tabs = [
@@ -87,6 +94,15 @@ export function SnagsPage() {
       <QualityFigures focus="snags" />
       <Tabs label="Status" tabs={tabs} value={tab} onChange={setTab} className="mb-4" />
       <ErrorBanner error={list.error} />
+      {contractorId && (
+        <SendToContractor
+          projectId={shareSite}
+          contractorId={contractorId}
+          name={contractors.find(([id]) => id === contractorId)?.[1] ?? 'the contractor'}
+          open={filtered.filter((s) => s.status === 'open' && (!shareSite || s.projectId === shareSite))}
+          canSend={canLog}
+        />
+      )}
       <DataTable
         label="Snags"
         columns={columns}
@@ -104,6 +120,16 @@ export function SnagsPage() {
                 {sites.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} · {p.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+            {contractors.length > 0 && (
+              <Select aria-label="Contractor" value={contractorId} onChange={(e) => setContractorId(e.target.value)} wrapperClassName="sm:w-52">
+                <option value="">Any contractor</option>
+                {contractors.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
                   </option>
                 ))}
               </Select>
@@ -139,6 +165,46 @@ export function SnagsPage() {
           </div>
         )}
       />
+    </div>
+  );
+}
+
+/**
+ * Pass 8, 4.4 (research QA2): a contractor's open snags on one site, sent as one WhatsApp text to
+ * their number. Pressing the button records "Sent on WhatsApp {date} by {name}" on those snags;
+ * that is when it was sent, not when it was read.
+ */
+function SendToContractor({ projectId, contractorId, name, open, canSend }: { projectId: string; contractorId: string; name: string; open: SnagRow[]; canSend: boolean }) {
+  const qc = useQueryClient();
+  const send = useMutation({
+    mutationFn: async () => {
+      const share = await api<{ text: string; phone: string | null; count: number }>(`/api/snags/share-text?projectId=${projectId}&contractorId=${contractorId}`);
+      window.open(`https://wa.me/${waNumber(share.phone) ?? ''}?text=${encodeURIComponent(share.text)}`, '_blank', 'noopener');
+      await api('/api/snags/notified', { method: 'POST', body: { projectId, contractorId } });
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: listKey('snag') }),
+  });
+  const last = open.reduce<SnagRow | null>((m, s) => (s.notifiedAt && (!m || s.notifiedAt > m.notifiedAt!) ? s : m), null);
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 shadow-card">
+      <div className="min-w-0 flex-1 text-sm">
+        {!projectId ? (
+          <p className="text-slate-600">Choose a site to send {name} their snags there.</p>
+        ) : open.length === 0 ? (
+          <p className="text-slate-600">{name} has no open snags here.</p>
+        ) : (
+          <p className="text-slate-700">
+            <span className="font-medium text-slate-900">{open.length}</span> open {open.length === 1 ? 'snag' : 'snags'} for {name}.
+            {last?.notifiedAt && <span className="ml-1 text-slate-500">Sent on WhatsApp {formatIstDate(last.notifiedAt)} by {last.notifiedByName ?? 'someone'}.</span>}
+          </p>
+        )}
+        <ErrorBanner error={send.error} />
+      </div>
+      {canSend && projectId && open.length > 0 && (
+        <Button icon={MessageCircle} loading={send.isPending} aria-label={`Send ${name} their ${open.length} ${open.length === 1 ? 'snag' : 'snags'} on WhatsApp`} onClick={() => send.mutate()}>
+          Send on WhatsApp
+        </Button>
+      )}
     </div>
   );
 }

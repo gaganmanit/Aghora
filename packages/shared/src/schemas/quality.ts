@@ -320,3 +320,70 @@ export type DlpTicketPatch = z.infer<typeof dlpTicketPatchSchema>;
 /** The whole list of a project's stages that need a passed inspection; it replaces the saved list. */
 export const qaBillingStagesSchema = z.object({ names: z.array(text(100)).max(50) }).strict();
 export type QaBillingStages = z.infer<typeof qaBillingStagesSchema>;
+
+// --- Pass 8, 4.3: concrete cube register (research QA1) ----------------------------------------
+
+export const CUBE_GRADES = ["M15", "M20", "M25", "M30"] as const;
+export type CubeGrade = (typeof CUBE_GRADES)[number];
+/** Characteristic strength fck (N/mm²) of each grade. */
+export const CUBE_FCK: Record<CubeGrade, number> = { M15: 15, M20: 20, M25: 25, M30: 30 };
+export const CUBE_STATUSES = ["awaiting_7", "awaiting_28", "pass", "below_grade"] as const;
+export type CubeStatus = (typeof CUBE_STATUSES)[number];
+export const CUBE_STATUS_LABEL: Record<CubeStatus, string> = {
+  awaiting_7: "Awaiting 7-day result",
+  awaiting_28: "Awaiting 28-day result",
+  pass: "Meets grade",
+  below_grade: "Below grade",
+};
+/** Shown beside the register: Aghora checks the 28-day average against fck only. */
+export const CUBE_TABLE11_NOTE = "Table 11 check: engineer to confirm";
+
+/**
+ * Samples IS 456:2000 clause 15.2.2 expects for a pour of `volumeCum` m³: 1 up to 5, 2 up to 15,
+ * 3 up to 30, 4 up to 50, then one more for each further 50 m³ or part.
+ */
+export function cubeSamplesExpected(volumeCum: number): number {
+  if (volumeCum <= 5) return 1;
+  if (volumeCum <= 15) return 2;
+  if (volumeCum <= 30) return 3;
+  if (volumeCum <= 50) return 4;
+  return 4 + Math.ceil((volumeCum - 50) / 50);
+}
+
+/** The 28-day result alone decides (clause 16): at or above fck meets the grade. */
+export function cubeStatus(s: { grade: CubeGrade; result7Mpa: string | number | null; result28Mpa: string | number | null }): CubeStatus {
+  if (s.result28Mpa == null) return s.result7Mpa == null ? "awaiting_7" : "awaiting_28";
+  return Number(s.result28Mpa) >= CUBE_FCK[s.grade] ? "pass" : "below_grade";
+}
+
+const plusDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+/** Test dates: 7 and 28 days after casting. */
+export function cubeDueDates(castOn: string): { due7: string; due28: string } {
+  return { due7: plusDays(castOn, 7), due28: plusDays(castOn, 28) };
+}
+
+const mpa = z.string().trim().regex(/^\d{1,3}(\.\d)?$/, "Enter N/mm² with at most one decimal, e.g. 21.5");
+export const cubeSampleCreateSchema = z
+  .object({
+    projectId: z.string().uuid(),
+    inspectionId: z.string().uuid().nullish(),
+    castOn: dateSchema,
+    element: z.string().trim().min(1, "Say which element was cast").max(120),
+    grade: z.enum(CUBE_GRADES),
+    volumeCum: z.string().trim().regex(/^\d{1,6}(\.\d{1,2})?$/, "Enter the volume in m³").refine((v) => Number(v) > 0, "Enter a volume above zero"),
+    samples: z.number().int().min(1).max(500),
+  })
+  .strict();
+export type CubeSampleCreate = z.infer<typeof cubeSampleCreateSchema>;
+/** Each result is the average of the three cubes of a sample. */
+export const cubeSamplePatchSchema = z
+  .object({
+    result7Mpa: mpa.nullish(),
+    result28Mpa: mpa.nullish(),
+    tested28On: dateSchema.nullish(),
+    /** The engineer's action on a below-grade result (owner or manager). */
+    actionNote: z.string().trim().min(3, "Say what was done").max(500).optional(),
+  })
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type CubeSamplePatch = z.infer<typeof cubeSamplePatchSchema>;

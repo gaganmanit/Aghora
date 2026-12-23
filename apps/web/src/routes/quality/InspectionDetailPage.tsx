@@ -6,6 +6,10 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
+import { CubeRegister } from './CubeSamples';
+
+/** Stages that pour concrete: their inspection keeps the cube samples (Pass 8, 4.3). */
+const CONCRETE_STAGES = new Set<string>(['pcc', 'rcc_footing', 'rcc_column', 'rcc_slab']);
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Badge, Button, Callout, Card, cn, DetailList, DocPageSkeleton, formatDate, PageHeader, StatusBadge, StickyBar, Textarea, toast } from '../../components/ui';
@@ -425,6 +429,7 @@ function InspectionView({ r }: { r: InspectionDetail }) {
               ))}
             </ol>
           </Card>
+          {CONCRETE_STAGES.has(r.stage) && <CubeRegister projectId={r.projectId} inspectionId={r.id} />}
         </div>
         <div className="min-w-0 space-y-5">
           <PhotosCard docType="qa_inspection" docId={r.id} files={r.attachments} canAdd={false} inputId={`qi-${r.id}`} queryKey={docKey('qa_inspection', r.id)} title="Photos of the work" />

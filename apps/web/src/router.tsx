@@ -49,6 +49,7 @@ import { ChecklistDetailPage, ChecklistsPage, NewChecklistPage } from './routes/
 import { FixRedirectPage } from './routes/quality/FixesCard';
 import { HandoverCertificatePage, HandoverDetailPage, HandoversPage, NewHandoverPage } from './routes/quality/HandoverPages';
 import { InspectionDetailPage } from './routes/quality/InspectionDetailPage';
+import { CubeSamplesPage } from './routes/quality/CubeSamples';
 import { InspectionsPage } from './routes/quality/InspectionsPage';
 import { NewSnagPage, SnagDetailPage, SnagsPage } from './routes/quality/SnagPages';
 import { TicketDetailPage, TicketsPage } from './routes/quality/TicketPages';
@@ -625,6 +626,17 @@ const inspectionDetailRoute = createRoute({
     return <InspectionDetailPage key={id} id={id} />;
   },
 });
+// Pass 8, 4.3: the concrete cube register by site.
+const cubesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/quality/cubes',
+  beforeLoad: quality,
+  validateSearch: (s: Record<string, unknown>): { projectId?: string } => uuidSearch('projectId')(s),
+  component: function CubesRoute() {
+    const { projectId } = cubesRoute.useSearch();
+    return <CubeSamplesPage key={projectId ?? ''} projectId={projectId} />;
+  },
+});
 const checklistsRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists', beforeLoad: quality, component: ChecklistsPage });
 const newChecklistRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists/new', beforeLoad: guardCreate('/quality', 'quality.manage', '/quality/checklists'), component: NewChecklistPage });
 const checklistDetailRoute = createRoute({
@@ -838,6 +850,7 @@ const routeTree = rootRoute.addChildren([
     wageSheetsRoute,
     wageSheetDetailRoute,
     wageRegisterRoute,
+    cubesRoute,
     balancesRoute,
     newIndentRoute,
     indentDetailRoute,

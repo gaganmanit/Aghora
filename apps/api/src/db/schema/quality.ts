@@ -6,6 +6,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -177,6 +178,9 @@ export const snags = pgTable(
     dueDate: date('due_date'),
     status: text('status', { enum: DEFECT_STATUSES }).notNull().default('open'),
     closedAt: at('closed_at'),
+    /** Pass 8, 4.4: last sent to the contractor on WhatsApp (the button was pressed), and by whom. */
+    notifiedAt: at('notified_at'),
+    notifiedBy: uuid('notified_by').references(() => users.id),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -371,4 +375,39 @@ export const qaBillingStages = pgTable(
     createdAt: at('created_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ name: 'qa_billing_stages_pkey', columns: [t.projectId, t.milestoneKey] })],
+);
+
+/** Pass 8, 4.3: concrete cube samples (IS 456 clauses 15 and 16); each result is the average of three cubes. */
+export const concreteCubeSamples = pgTable(
+  'concrete_cube_samples',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    inspectionId: uuid('inspection_id').references(() => qaInspections.id),
+    castOn: date('cast_on').notNull(),
+    element: text('element').notNull(),
+    grade: text('grade', { enum: ['M15', 'M20', 'M25', 'M30'] }).notNull(),
+    volumeCum: numeric('volume_cum', { precision: 10, scale: 2 }).notNull(),
+    samples: integer('samples').notNull(),
+    result7Mpa: numeric('result7_mpa', { precision: 5, scale: 1 }),
+    result28Mpa: numeric('result28_mpa', { precision: 5, scale: 1 }),
+    tested28On: date('tested28_on'),
+    actionNote: text('action_note'),
+    actionBy: uuid('action_by').references(() => users.id),
+    actionAt: at('action_at'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('concrete_cube_samples_grade_check', sql`${t.grade} in ('M15', 'M20', 'M25', 'M30')`),
+    check('concrete_cube_samples_volume_check', sql`${t.volumeCum} > 0`),
+    check('concrete_cube_samples_samples_check', sql`${t.samples} >= 1`),
+    check('concrete_cube_samples_action_check', sql`(${t.actionNote} is null) = (${t.actionAt} is null)`),
+    index('concrete_cube_samples_project_idx').on(t.projectId, t.castOn),
+  ],
 );

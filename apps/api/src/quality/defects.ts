@@ -34,6 +34,7 @@ import {
   type DocSummary,
 } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
+import { dateText } from '../alerts/text.js';
 import { assertProjectAccess, projectIdsOf, requirePermission, type AuthUser } from '../auth/guard.js';
 import { loadParty } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -50,6 +51,7 @@ import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.j
 
 const assigneeUser = alias(users, 'assignee_user');
 const assigneeParty = alias(parties, 'assignee_party');
+const notifier = alias(users, 'notifier');
 const snagQuery = z.object({
   projectId: z.string().uuid().optional(),
   unit: z.string().trim().min(1).max(60).optional(),
@@ -145,6 +147,9 @@ const snagColumns = {
   createdAt: snags.createdAt,
   updatedAt: snags.updatedAt,
   photoCount: sql<number>`(select count(*)::int from attachments a where a.doc_type = 'snag' and a.doc_id = "snags"."id")`,
+  /** Pass 8, 4.4: last sent to the contractor on WhatsApp, and by whom. */
+  notifiedAt: snags.notifiedAt,
+  notifiedByName: notifier.name,
 };
 
 function snagBase(db: DbOrTx) {
@@ -153,7 +158,52 @@ function snagBase(db: DbOrTx) {
     .from(snags)
     .innerJoin(projects, eq(projects.id, snags.projectId))
     .leftJoin(assigneeUser, eq(assigneeUser.id, snags.assigneeUserId))
-    .leftJoin(assigneeParty, eq(assigneeParty.id, snags.assigneeContractorId));
+    .leftJoin(assigneeParty, eq(assigneeParty.id, snags.assigneeContractorId))
+    .leftJoin(notifier, eq(notifier.id, snags.notifiedBy));
+}
+
+/** The longest WhatsApp text Aghora fills in (Pass 7 rule). */
+const SHARE_LIMIT = 1000;
+
+/**
+ * Pass 8, 4.4 (research QA2): a contractor's open snags on one site as a numbered WhatsApp text, in
+ * due-date order (no date last), at most 1,000 characters, ending "…and N more in the list" when
+ * cut. No money. With the contractor's phone, for a wa.me link.
+ */
+export async function snagShareText(db: DbOrTx, projectId: string, contractorId: string): Promise<{ text: string; phone: string | null; count: number }> {
+  const [party] = await db.select({ name: parties.name, phone: parties.phone, type: parties.type }).from(parties).where(eq(parties.id, contractorId));
+  if (!party || party.type !== 'contractor') throw notFound('Contractor');
+  const [project] = await db.select({ code: projects.code, name: projects.name }).from(projects).where(eq(projects.id, projectId));
+  if (!project) throw notFound('Project');
+  const rows = await db
+    .select({ docNo: snags.docNo, unit: snags.unit, location: snags.location, description: snags.description, dueDate: snags.dueDate })
+    .from(snags)
+    .where(and(eq(snags.projectId, projectId), eq(snags.assigneeContractorId, contractorId), eq(snags.status, 'open')))
+    .orderBy(sql`${snags.dueDate} asc nulls last`, snags.docNo);
+  const head = rows.length
+    ? `Snag list for ${party.name} at ${project.name} (${project.code}), ${rows.length} open:`
+    : `No open snags for ${party.name} at ${project.name} (${project.code}).`;
+  const lines = rows.map((r, i) => `${i + 1}. ${r.docNo} · ${r.unit} · ${r.location}: ${r.description}${r.dueDate ? ` (by ${dateText(r.dueDate)})` : ''}`);
+  let text = [head, ...lines].join('\n');
+  if (text.length > SHARE_LIMIT) {
+    let shown = lines.length;
+    const tail = (left: number) => `\n…and ${left} more in the list`;
+    while (shown > 0 && [head, ...lines.slice(0, shown)].join('\n').length + tail(lines.length - shown).length > SHARE_LIMIT) shown--;
+    text = [head, ...lines.slice(0, shown)].join('\n') + tail(lines.length - shown);
+  }
+  return { text, phone: party.phone, count: rows.length };
+}
+
+/** Records that the contractor's open snags on the site were sent (the button was pressed). */
+export async function markSnagsNotified(tx: Tx, projectId: string, contractorId: string, userId: string): Promise<{ count: number; notifiedAt: Date | null }> {
+  const now = new Date();
+  // Not a content change: updatedAt (the edit revision) is left alone, so open forms are not refused.
+  const rows = await tx
+    .update(snags)
+    .set({ notifiedAt: now, notifiedBy: userId })
+    .where(and(eq(snags.projectId, projectId), eq(snags.assigneeContractorId, contractorId), eq(snags.status, 'open')))
+    .returning({ id: snags.id });
+  return { count: rows.length, notifiedAt: rows.length ? now : null };
 }
 
 const overdue = (r: { status: string; dueDate: string | null }, today: string) => r.status !== 'closed' && r.dueDate !== null && r.dueDate < today;
@@ -374,6 +424,28 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/snags', { preHandler: app.authenticate }, async (req) => {
     const q = snagQuery.parse(req.query);
     return listSnags(app.db, { ...q, projectIds: req.user.role === 'supervisor' ? req.user.projectIds : undefined });
+  });
+
+  const shareQuery = z.object({ projectId: z.string().uuid(), contractorId: z.string().uuid() }).strict();
+
+  /** Pass 8, 4.4: a contractor's open snags on a site, as WhatsApp text (anyone on the site). */
+  app.get('/api/snags/share-text', { preHandler: app.authenticate }, async (req, reply) => {
+    const q = shareQuery.parse(req.query);
+    assertProjectAccess(req.user, q.projectId);
+    reply.header('cache-control', 'no-store');
+    return snagShareText(app.db, q.projectId, q.contractorId);
+  });
+
+  /** Pass 8, 4.4: the list was sent on WhatsApp: records when and by whom on each open snag. */
+  app.post('/api/snags/notified', { preHandler: snagWriters }, async (req) => {
+    const body = shareQuery.parse(req.body);
+    assertProjectAccess(req.user, body.projectId);
+    const { audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      const out = await markSnagsNotified(tx, body.projectId, body.contractorId, req.user.id);
+      await writeAudit(tx, { actor: req.user, ...audit, action: 'notify_contractor', entity: 'snags', entityId: body.contractorId, after: { projectId: body.projectId, count: out.count, notifiedAt: out.notifiedAt } });
+      return out;
+    });
   });
 
   app.get('/api/snags/:id', { preHandler: app.authenticate }, async (req) => {

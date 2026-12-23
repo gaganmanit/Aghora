@@ -1,6 +1,6 @@
 import { SEVERITIES, type Severity } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
-import { ClipboardList, ClipboardPen, FileBadge, Handshake, ShieldCheck, Siren } from 'lucide-react';
+import { ClipboardList, ClipboardPen, FileBadge, Handshake, ShieldCheck, Siren, FlaskConical } from 'lucide-react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { Badge, StatCard, TabLinks, type BadgeTone } from '../../components/ui';
@@ -13,6 +13,7 @@ export function QualityTabs() {
       links={[
         { to: QUALITY_PATH, label: 'Inspections', icon: ClipboardPen, exact: true },
         { to: `${QUALITY_PATH}/checklists`, label: 'Checklists', icon: ClipboardList },
+        { to: `${QUALITY_PATH}/cubes`, label: 'Concrete cubes', icon: FlaskConical },
       ]}
     />
   );

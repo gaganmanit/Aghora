@@ -258,4 +258,11 @@ export const ERROR_MESSAGES = {
   SITE_CASH_LABOURER: 'Kharchi is given only to a labourer. Choose one from the labour list.',
   // Pass 8, Group 4: direct labour, quality and handover, documents and escalation, analytics.
   NOT_ON_WAGE_SHEET: 'This labourer is not on this wage sheet.',
+  CUBE_NOT_FOUND: 'This cube sample was not found, or it is on a site you are not assigned to.',
+  CUBE_CAST_FUTURE: 'The casting date cannot be after today.',
+  CUBE_INSPECTION_PROJECT: 'That inspection is on another site. Choose an inspection of this site, or none.',
+  CUBE_TEST_BEFORE_CAST: 'The 28-day test date cannot be before the casting date.',
+  CUBE_ACTION_RECORDED: "The engineer's action is already recorded, so the results stay as they are.",
+  CUBE_ACTION_BY_ENGINEER: "The engineer's action on a weak result is recorded by an owner or a manager.",
+  CUBE_ACTION_NOT_NEEDED: "Only a 28-day result below the grade needs the engineer's action.",
 } as const;

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { billingStageRoutes } from './billingStages.js';
+import { cubeRoutes } from './cubes.js';
 import { defectRoutes } from './defects.js';
 import './escalationSources.js';
 import { qualityGateRoutes } from './gate.js';
@@ -19,4 +20,5 @@ export async function qualityRoutes(app: FastifyInstance): Promise<void> {
   await app.register(warrantyRoutes);
   await app.register(qualitySummaryRoutes);
   await app.register(billingStageRoutes);
+  await app.register(cubeRoutes);
 }

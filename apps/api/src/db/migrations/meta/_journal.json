@@ -491,6 +491,13 @@
       "when": 1797302900000,
       "tag": "0071_labour_skill",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1797303000000,
+      "tag": "0072_concrete_cubes",
+      "breakpoints": true
     }
   ]
 }

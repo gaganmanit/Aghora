@@ -135,6 +135,9 @@ export interface SnagRow extends DefectBase {
   assigneeUserId: string | null;
   assigneeContractorId: string | null;
   assigneeName: string;
+  /** Pass 8, 4.4: last sent to the contractor on WhatsApp, and by whom. */
+  notifiedAt?: string | null;
+  notifiedByName?: string | null;
 }
 
 export interface DefectExtras {
