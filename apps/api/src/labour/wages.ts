@@ -46,7 +46,7 @@ interface LabourerTotals {
  * it cannot be edited or put on another sheet. The rows are locked first: of two sheets
  * built at once over the same days, the second finds them taken.
  * 422 UNKNOWN_REFERENCE (project), FUTURE_DATE (range ends after today), NO_ATTENDANCE
- * (nothing to pay), DAILY_RATE_MISSING.
+ * (nothing to pay), LABOUR_RATE_MISSING (a labourer with no daily rate).
  */
 export async function createWageSheet(tx: Tx, input: WageSheetCreate, actor: Actor, audit: AuditInfo = {}) {
   const [project] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, input.projectId));
@@ -84,8 +84,11 @@ export async function createWageSheet(tx: Tx, input: WageSheetCreate, actor: Act
     .from(parties)
     .where(inArray(parties.id, working.map((t) => t.partyId)))
     .orderBy(asc(parties.name), asc(parties.id));
-  const missing = labourers.find((l) => !(l.dailyRatePaise !== null && l.dailyRatePaise > 0));
-  if (missing) throw new DomainError('DAILY_RATE_MISSING', 422, `Set the daily rate of ${missing.name} first`);
+  // Pass 9, 4.1: a labourer added on site has no rate until the office sets it; the sheet waits.
+  const missing = labourers.filter((l) => !(l.dailyRatePaise !== null && l.dailyRatePaise > 0));
+  if (missing.length > 0) {
+    throw new DomainError('LABOUR_RATE_MISSING', 422, ERROR_MESSAGES.LABOUR_RATE_MISSING(missing.length));
+  }
 
   const hoursPerDay = String(await getSetting<number>(tx, 'labour.hours_per_day'));
   const otMultiplier = String(await getSetting<number>(tx, 'labour.ot_multiplier'));

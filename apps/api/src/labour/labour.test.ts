@@ -334,7 +334,7 @@ describe('wage sheets', () => {
 
     const [naresh] = await w.db.insert(parties).values({ type: 'labour', name: 'Naresh' }).returning({ id: parties.id });
     await marked(w.manager, day(9), [{ partyId: naresh!.id, status: 'P' }]);
-    expectCode(await createSheet(w.accountant, day(9), day(9)), 422, 'DAILY_RATE_MISSING');
+    expectCode(await createSheet(w.accountant, day(9), day(9)), 422, 'LABOUR_RATE_MISSING');
     // Nothing was held by the refused sheet.
     const [row] = await w.db.select().from(attendance).where(eq(attendance.partyId, naresh!.id));
     expect(row!.wageSheetId).toBeNull();

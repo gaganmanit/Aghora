@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LABOUR_SKILLS } from "./masters";
 import { dateSchema } from "./accounting";
 
 export const ATTENDANCE_STATUSES = ["P", "H", "A"] as const;
@@ -103,3 +104,21 @@ export const wageSheetPaySchema = z
   })
   .strict();
 export type WageSheetPay = z.infer<typeof wageSheetPaySchema>;
+
+// --- Pass 9, 4.1 (research L1): a new labourer added on site ------------------------------------
+
+/**
+ * Body of POST /api/projects/:id/labourers: the supervisor adds a labourer who has just arrived.
+ * No daily rate: the office sets it (PUT /api/labourers/:id/rate) before his wages are worked out.
+ */
+export const newLabourerSchema = z
+  .object({
+    name: z.string().trim().min(2, "Enter the labourer's name").max(150),
+    phone: z.string().trim().regex(/^\+?\d{10,15}$/, "Phone must be 10 to 15 digits").nullish(),
+    skill: z.enum(LABOUR_SKILLS),
+  })
+  .strict();
+export type NewLabourer = z.infer<typeof newLabourerSchema>;
+
+/** Body of PUT /api/labourers/:id/rate (the office). */
+export const labourerRateSchema = z.object({ dailyRatePaise: z.number().int().min(1, "Enter a daily rate above zero").max(10_000_000) }).strict();

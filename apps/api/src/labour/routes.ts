@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
@@ -7,14 +7,18 @@ import {
   attendanceMarkSchema,
   attendanceRangeSchema,
   can,
+  ERROR_MESSAGES,
+  labourerRateSchema,
+  newLabourerSchema,
   dateSchema,
   wageSheetCreateSchema,
   wageSheetPaySchema,
 } from '@aghora/shared';
 import { assertCanRead, docNotFound, getDocType, transition, withPeople } from '../approvals/workflow.js';
-import { auditContext } from '../audit/audit.js';
+import { auditContext, writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
 import { users } from '../db/schema/identity.js';
+import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
 import { confirmEarlierPayments, createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable, wageSlip } from './wages.js';
@@ -63,6 +67,54 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
     assertProjectAccess(req.user, id);
     const { from, to } = attendanceRangeSchema.parse(req.query);
     return attendanceGrid(app.db, id, from, to, req.user.role !== 'supervisor');
+  });
+
+  /**
+   * Pass 9, 4.1 (research L1): a new labourer added on site by whoever marks attendance there. He
+   * is an active labour party with no daily rate (written here, not through the party form, which
+   * needs a rate); the office sets the rate before his wages are worked out. No rate in the reply.
+   */
+  app.post('/api/projects/:id/labourers', { preHandler: [app.authenticate, requirePermission('attendance.mark')] }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    assertProjectAccess(req.user, id);
+    const body = newLabourerSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const created = await app.db.transaction(async (tx) => {
+      const [project] = await tx.select({ id: projects.id, code: projects.code }).from(projects).where(eq(projects.id, id));
+      if (!project) throw new DomainError('PROJECT_NOT_FOUND', 404, 'Project not found');
+      const [row] = await tx
+        .insert(parties)
+        .values({ type: 'labour', name: body.name, phone: body.phone ?? null, skill: body.skill, dailyRatePaise: null, active: true })
+        .returning({ id: parties.id, type: parties.type, name: parties.name, phone: parties.phone, skill: parties.skill, active: parties.active });
+      await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'parties', entityId: row!.id, after: { ...body, type: 'labour', dailyRatePaise: null, note: `added on site at ${project.code}`, projectId: id } });
+      return row!;
+    });
+    return reply.status(201).send(created);
+  });
+
+  /** Pass 9, 4.1: active labourers with no daily rate yet ("New on site, rate to set"), for the office. */
+  app.get('/api/labourers/rate-to-set', { preHandler: [app.authenticate, requirePermission('wages.create')] }, async () =>
+    app.db
+      .select({ id: parties.id, name: parties.name, phone: parties.phone, skill: parties.skill, createdAt: parties.createdAt })
+      .from(parties)
+      .where(and(eq(parties.type, 'labour'), eq(parties.active, true), isNull(parties.dailyRatePaise)))
+      .orderBy(asc(parties.name)),
+  );
+
+  /** Pass 9, 4.1: the office sets a labourer's daily rate (wages.create); audited with the old rate. */
+  app.put('/api/labourers/:id/rate', { preHandler: [app.authenticate, requirePermission('wages.create')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { dailyRatePaise } = labourerRateSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      const [before] = await tx.select({ id: parties.id, type: parties.type, dailyRatePaise: parties.dailyRatePaise }).from(parties).where(eq(parties.id, id)).for('update');
+      if (!before) throw new DomainError('PARTY_NOT_FOUND', 404, 'Party not found');
+      if (before.type !== 'labour') throw new DomainError('NOT_A_LABOURER', 422, ERROR_MESSAGES.NOT_A_LABOURER);
+      const [after] = await tx.update(parties).set({ dailyRatePaise }).where(eq(parties.id, id))
+        .returning({ id: parties.id, name: parties.name, skill: parties.skill, dailyRatePaise: parties.dailyRatePaise });
+      await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'parties', entityId: id, before: { dailyRatePaise: before.dailyRatePaise }, after: { dailyRatePaise } });
+      return after!;
+    });
   });
 
   app.get('/api/wage-sheets', { preHandler: office }, async (req) => {

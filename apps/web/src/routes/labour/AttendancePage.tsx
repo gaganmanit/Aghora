@@ -8,7 +8,9 @@ import { AttendanceReview } from './AttendanceReview';
 import { asEntry, fromCell, matchesMark, useAttendanceDraft, type RowState } from './attendanceDraft';
 import { api, ApiError, fetchMe, getTokens } from '../../api';
 import { useMe } from '../../auth';
-import { CalendarDays, CheckCheck, ChevronLeft, ChevronRight, HardHat, ListChecks, Lock, MapPinOff, Minus, Plus, Users } from 'lucide-react';
+import { CalendarDays, CheckCheck, ChevronLeft, ChevronRight, HardHat, ListChecks, Lock, MapPinOff, Minus, Plus, UserPlus, Users } from 'lucide-react';
+import { NewLabourerDialog } from './NewLabourer';
+import { RateToSetPanel } from './SetRateDialog';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Avatar, Button, Callout, Card, cn, EmptyState, IconButton, Input, Select, Skeleton, StickyBar, formatDate } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
@@ -87,6 +89,7 @@ function AttendanceDay({
   const projectRows = projects.data ?? [];
   const { edits, setEdits, dirty, leaveIfSure, restored, canRecover } = useAttendanceDraft(draftKey);
   const [result, setResult] = useState<{ date: string; res: MarkResult } | null>(null);
+  const [adding, setAdding] = useState(false);
   const [denial, setDenial] = useState<ApiError | null>(() => qc.getQueryData<ApiError>(['attendance-access', projectId, date]) ?? null);
 
   const labourers = useQuery({
@@ -338,6 +341,7 @@ function AttendanceDay({
         </p>
       </Card>
 
+      <RateToSetPanel />
       <ErrorBanner error={projects.error ?? labourers.error ?? grid.error ?? denial} />
       {(denial || grid.isError || labourers.isError || projects.isError) && (
         <Button variant="secondary" onClick={retry} disabled={checkingAttendance}>
@@ -388,6 +392,15 @@ function AttendanceDay({
                     <option value="-">No task</option>
                   </Select>
                 )}
+                <Button
+                  variant="secondary"
+                  icon={UserPlus}
+                  className="w-full sm:w-auto"
+                  disabled={sessionChanged || save.isPending || groupPhotos.working}
+                  onClick={() => setAdding(true)}
+                >
+                  New labourer
+                </Button>
                 <Button
                   variant="secondary"
                   icon={CheckCheck}
@@ -465,8 +478,15 @@ function AttendanceDay({
               ))}
           </div>
           {labourers.data && rows.length === 0 && (
-            <EmptyState bordered icon={Users} title="No active labourers." description="Add them under Masters → Parties → Labour." />
+            <EmptyState
+              bordered
+              icon={Users}
+              title="No labourers on the list yet."
+              description={canMark ? 'Add each labourer with New labourer. The office sets the daily rate.' : 'The site adds labourers from this screen, or the office under Masters → Parties → Labour.'}
+              action={canMark ? <Button icon={UserPlus} className="min-h-12 md:min-h-10" onClick={() => setAdding(true)}>New labourer</Button> : undefined}
+            />
           )}
+          {adding && <NewLabourerDialog projectId={projectId} onClose={() => setAdding(false)} />}
           {(loadingRows || rows.length > 0) && (
             <Card flush>
               {loadingRows && rows.length === 0 ? (

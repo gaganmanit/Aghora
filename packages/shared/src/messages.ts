@@ -323,4 +323,7 @@ export const ERROR_MESSAGES = {
   ADVANCE_NOTHING_LEFT: 'Nothing is left to pay of the agreed advance. Earlier payments, or a payment voucher still waiting for approval, cover it.',
   ADVANCE_MORE_THAN_DUE: (amount: string) => `This is more than is left of the agreed advance. Pay ${amount} or less.`,
   CESS_EXEMPT_REASON: 'Say why the project is exempt from the construction cess.',
+  // Pass 9, Group 4: direct labour, quality and handover, documents and escalation, analytics.
+  LABOUR_RATE_MISSING: (n: number) => `Set the daily rate for ${n} new labourer${n === 1 ? '' : 's'}.`,
+  NOT_A_LABOURER: 'Only a labourer has a daily rate. Choose one from the labour list.',
 } as const;
