@@ -67,7 +67,7 @@ describe('New labourer', () => {
 
   it('the office sees new labourers and sets the rate', async () => {
     asUser('accountant');
-    const ramesh = { id: newId(), name: 'Ramesh (fictional)', phone: null, skill: 'skilled', createdAt: '2027-01-04T05:00:00Z' };
+    const ramesh = { id: newId(), name: 'Ramesh (fictional)', phone: null, skill: 'skilled', createdAt: '2027-01-04T20:00:00Z' };
     const puts: unknown[] = [];
     server.use(
       http.get('/api/labourers/rate-to-set', () => HttpResponse.json([ramesh])),
@@ -79,6 +79,8 @@ describe('New labourer', () => {
     );
     const { container } = renderApp('/labour');
     expect(await screen.findByText('New on site, rate to set')).toBeTruthy();
+    // Added at 01:30 on 5 Jan in India: the day shown is India's.
+    expect(screen.getByText(/added 5 Jan 2027/)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Set rate for Ramesh (fictional)' }));
     await userEvent.type(screen.getByLabelText(/Daily rate/), '800');
     await userEvent.click(screen.getByRole('button', { name: 'Save rate' }));

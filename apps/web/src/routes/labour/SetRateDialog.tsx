@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Callout, Dialog, Field, formatDate, Input, toast } from '../../components/ui';
+import { Button, Callout, Dialog, Field, formatIstDate, Input, toast } from '../../components/ui';
 
 interface RateToSet {
   id: string;
@@ -82,7 +82,7 @@ export function RateToSetPanel() {
               <span className="font-medium">{l.name}</span>
               <span className="text-label text-amber-900/80">
                 {' '}
-                · {l.skill ? LABOUR_SKILL_LABEL[l.skill] : 'Skill not given'} · added {formatDate(l.createdAt.slice(0, 10))}
+                · {l.skill ? LABOUR_SKILL_LABEL[l.skill] : 'Skill not given'} · added {formatIstDate(l.createdAt)}
               </span>
             </span>
             <Button size="sm" variant="secondary" icon={IndianRupee} aria-label={`Set rate for ${l.name}`} onClick={() => setSetting(l)}>
