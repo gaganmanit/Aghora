@@ -11,7 +11,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FlaskConical, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, Callout, Card, DataTable, Dialog, Field, formatDate, Input, PageHeader, Select, Textarea, toast, type Column } from '../../components/ui';
@@ -249,7 +249,12 @@ function CubeResultDialog({ c, onClose }: { c: CubeSample; onClose: () => void }
       toast.success(action ? "Engineer's action recorded" : 'Results saved');
       onClose();
     },
+    // Someone else recorded the action meanwhile: read the register again; the dialog explains it.
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'CUBE_ACTION_RECORDED') void qc.invalidateQueries({ queryKey: ['quality', 'cubes'] });
+    },
   });
+  const recorded = save.error instanceof ApiError && save.error.code === 'CUBE_ACTION_RECORDED';
   return (
     <Dialog
       title={action ? `Engineer's action: ${c.element}` : `Results: ${c.element}`}
@@ -293,7 +298,12 @@ function CubeResultDialog({ c, onClose }: { c: CubeSample; onClose: () => void }
           )}
         </div>
       )}
-      <ErrorBanner error={save.error} />
+      {recorded && (
+        <p className="recovery mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
+          Someone recorded the engineer's action while you were writing, so the results stay as they are. Close this and see the action in the register.
+        </p>
+      )}
+      <ErrorBanner error={save.error} shownBelow={['CUBE_ACTION_RECORDED']} />
     </Dialog>
   );
 }

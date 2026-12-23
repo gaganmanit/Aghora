@@ -73,3 +73,24 @@ it('the supervisor enters a 28-day result; the engineer\'s action is not theirs'
   await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(patched).toEqual({ result7Mpa: '15.5', result28Mpa: null }));
 });
+
+it('an action recorded by someone else meanwhile is explained once, and the register is read again', async () => {
+  server.use(
+    http.get('/api/me', () => HttpResponse.json(user('manager'))),
+    http.patch('/api/cube-samples/:id', () =>
+      HttpResponse.json({ code: 'CUBE_ACTION_RECORDED', message: "The engineer's action is already recorded, so the results stay as they are." }, { status: 409 }),
+    ),
+  );
+  let reads = 0;
+  server.use(http.get('/api/cube-samples', () => (++reads, HttpResponse.json(rows))));
+  renderApp(`/quality/cubes?projectId=${PROJECT.id}`);
+  const table = await screen.findByRole('table', { name: 'Cube samples' });
+  await userEvent.click(within(table).getByRole('button', { name: /Record action for Column C4|Enter results for Column C4/ }));
+  const dialog = await screen.findByRole('dialog');
+  await userEvent.type(within(dialog).getByLabelText(/Engineer's action/), 'Core test ordered');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await within(dialog).findByText(/Someone recorded the engineer's action while you were writing/)).toBeTruthy();
+  expect(within(dialog).queryByText("The engineer's action is already recorded, so the results stay as they are.")).toBeNull();
+  await waitFor(() => expect(reads).toBeGreaterThan(1));
+  expectEachMessageOnce(document.body);
+});

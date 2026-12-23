@@ -123,6 +123,26 @@ describe('Month close', () => {
     await waitFor(() => expect(locks).toEqual(['2026-11']));
   });
 
+  it('a document that appears while the accountant locks is explained once, and the month is read again', async () => {
+    me = user('accountant');
+    body = read({ openDocuments: { count: 0, rows: [] }, checks: read().checks.map((c) => (c.id === 'open_documents' ? { ...c, state: 'clear', count: 0, detail: 'Every document dated in the month is posted' } : c)) });
+    server.use(
+      http.post('/api/periods/:month/lock', () => {
+        body = read();
+        return HttpResponse.json({ code: 'OPEN_DOCUMENTS_OWNER_LOCKS', message: 'Some documents dated in this month are not posted yet. Post or discard them first, or ask the owner to lock the month.' }, { status: 409 });
+      }),
+    );
+    renderApp('/');
+    await userEvent.click(await screen.findByRole('button', { name: 'Lock Nov 2026' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Lock Nov 2026' }));
+    expect(await dialog.findByText(/2 documents dated in Nov 2026 are not posted/)).toBeTruthy();
+    expect(dialog.getByText('The owner locks a month with open documents.')).toBeTruthy();
+    expect(dialog.queryByText(/Post or discard them first, or ask the owner/)).toBeNull();
+    expect((dialog.getByRole('button', { name: 'Lock Nov 2026' }) as HTMLButtonElement).disabled).toBe(true);
+    expectEachMessageOnce(document.body);
+  });
+
   it('a manager reads the month but cannot lock it', async () => {
     me = user('manager');
     body = read({ canLock: false });

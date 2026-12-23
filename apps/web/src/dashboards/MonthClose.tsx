@@ -330,6 +330,10 @@ function LockDialog({ data, me, name, onClose, onLocked }: { data: MonthCloseRea
       onLocked();
       onClose();
     },
+    // A document dated in the month appeared meanwhile: read the month again; the dialog lists it.
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'OPEN_DOCUMENTS_OWNER_LOCKS') onLocked();
+    },
   });
   const stillOpen = data.checks.filter((c) => c.id !== 'open_documents' && (c.state === 'open' || c.state === 'error'));
   const needsOwner = openDocs > 0;
@@ -351,7 +355,7 @@ function LockDialog({ data, me, name, onClose, onLocked }: { data: MonthCloseRea
       }
     >
       <div className="space-y-3 text-sm">
-        <ErrorBanner error={lock.error} />
+        <ErrorBanner error={lock.error} shownBelow={['OPEN_DOCUMENTS_OWNER_LOCKS']} />
         {needsOwner && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-amber-900">
             <p className="font-medium">
@@ -377,6 +381,7 @@ function LockDialog({ data, me, name, onClose, onLocked }: { data: MonthCloseRea
             </ul>
           </div>
         )}
+        {needsOwner && me.role !== 'owner' && <p className="recovery font-medium text-slate-800">The owner locks a month with open documents.</p>}
         {needsOwner && me.role === 'owner' && (
           <Checkbox label="As the owner, I lock the month with these documents open" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
         )}
