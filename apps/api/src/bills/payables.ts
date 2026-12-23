@@ -29,7 +29,17 @@ export type OpenPayable = OpenDocument & { kind: PayableKind };
  */
 export async function openPayables(
   db: DbOrTx,
-  f: { partyId?: string; asOf?: string; /** Filled with the documents allocated over (Pass 9, 1.9). */ docs?: PayableDocRow[] } = {},
+  f: {
+    partyId?: string;
+    asOf?: string;
+    /** Filled with the documents allocated over (Pass 9, 1.9). */
+    docs?: PayableDocRow[];
+    /**
+     * Review M-4: as it stood right after this journal entry. Entries and bills of `asOf` made
+     * after it are left out, so two payments on one day each settle what was open when made.
+     */
+    upTo?: { entryId: string; createdAt: Date; entryNo: string };
+  } = {},
 ): Promise<OpenPayable[]> {
   const pbEligible = f.asOf
     ? or(eq(purchaseBills.status, 'posted'), and(eq(purchaseBills.status, 'cancelled'), gt(journalEntries.date, f.asOf)))
@@ -50,9 +60,14 @@ export async function openPayables(
     .leftJoin(projects, eq(projects.id, raBills.projectId))
     .where(and(raEligible, f.partyId ? eq(raBills.contractorId, f.partyId) : undefined, f.asOf ? lte(raBills.billDate, f.asOf) : undefined));
   const kind = new Map<string, PayableKind>([...pbs.map((d) => [d.id, 'purchase_bill'] as const), ...ras.map((d) => [d.id, 'ra_bill'] as const)]);
-  const docs = [...pbs, ...ras.filter((r) => r.amountPaise > 0)];
+  const upTo = f.upTo;
+  const docs = [...pbs, ...ras.filter((r) => r.amountPaise > 0)].filter((d) => !upTo || !f.asOf || d.date !== f.asOf || d.createdAt <= upTo.createdAt);
   if (f.docs) f.docs.push(...docs.map((d) => ({ ...d, kind: kind.get(d.id)! })));
-  const open = await allocateOpen(db, 'payable', docs, f.asOf);
+  const ledgerFilter =
+    upTo && f.asOf
+      ? sql`not (${journalEntries.date} = ${f.asOf} and ${journalEntries.id} <> ${upTo.entryId} and (${journalEntries.createdAt}, ${journalEntries.entryNo}) > (${upTo.createdAt.toISOString()}::timestamptz, ${upTo.entryNo}))`
+      : undefined;
+  const open = await allocateOpen(db, 'payable', docs, f.asOf, ledgerFilter);
   return open.map((o) => ({ ...o, kind: kind.get(o.id)! }));
 }
 
@@ -71,7 +86,8 @@ export interface SettledBill {
 
 /**
  * Pass 9, 1.9: the bills a posted payment to a supplier or contractor settled, by the same
- * first-in-first-out allocation as Pay, run as of the voucher's date: what was open on each
+ * first-in-first-out allocation as Pay, run as of the voucher's date and its place in that day
+ * (later payments of the same date are left out, review M-4): what was open on each
  * bill with this payment added back, less what is open after it. Oldest bills first. Null when
  * the voucher is not a posted payment on Sundry Creditors (2110) to a vendor or contractor.
  */
@@ -96,7 +112,10 @@ export async function allocationOf(db: DbOrTx, paymentVoucherId: string): Promis
   if (!party || (party.type !== 'vendor' && party.type !== 'contractor')) return null;
   const paidPaise = toParty.reduce((s, l) => s + l.debitPaise - l.creditPaise, 0);
   const docs: PayableDocRow[] = [];
-  const after = await openPayables(db, { partyId, asOf: v.date, docs });
+  const [entry] = v.journalEntryId
+    ? await db.select({ entryId: journalEntries.id, createdAt: journalEntries.createdAt, entryNo: journalEntries.entryNo }).from(journalEntries).where(eq(journalEntries.id, v.journalEntryId))
+    : [];
+  const after = await openPayables(db, { partyId, asOf: v.date, docs, ...(entry ? { upTo: entry } : {}) });
   const openAfter = new Map(after.map((o) => [o.id, o.outstandingPaise]));
   const openAfterPaise = after.reduce((s, o) => s + o.outstandingPaise, 0);
   // Before this payment: the same allocation, newest first, over the balance with it added back.

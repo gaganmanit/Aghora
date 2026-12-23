@@ -66,3 +66,24 @@ describe('payment advice', () => {
     expect(ok(await go(w.accountant, 'GET', `/api/vouchers/${id}/payment-advice`), 404).code).toBe('NO_PAYMENT_ADVICE');
   });
 });
+
+/** Review M-4: two payments to one party on one day each name the bills they settled. */
+describe('two payments on the same day', () => {
+  let other: string;
+  beforeAll(async () => {
+    [{ id: other }] = (await w.db.insert(parties).values({ type: 'vendor', name: 'Fictional Sand Co', phone: '9826033355' }).returning({ id: parties.id })) as [{ id: string }];
+    await postedBill(w, other, 'SB-12', '2026-11-10', 3_000_000);
+    await postedBill(w, other, 'SB-15', '2026-11-20', 4_000_000);
+  });
+
+  it('the first clears the older bill, the second goes to the newer one', async () => {
+    const pay = (paise: number) =>
+      postedVoucher([{ accountId: w.A['2110'], partyId: other, debitPaise: paise }, { accountId: bank, creditPaise: paise }], '2026-12-05', `UTR${paise}`);
+    const p1 = await pay(3_000_000);
+    const p2 = await pay(2_000_000);
+    const a1 = ok(await go(w.accountant, 'GET', `/api/vouchers/${p1}/payment-advice`));
+    expect(a1.text).toContain('Against: SB-12 ₹30,000. Balance with us after this: ₹40,000.');
+    const a2 = ok(await go(w.accountant, 'GET', `/api/vouchers/${p2}/payment-advice`));
+    expect(a2.text).toContain('Against: SB-15 ₹20,000 of ₹40,000. Balance with us after this: ₹20,000.');
+  });
+});

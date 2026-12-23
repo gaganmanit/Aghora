@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { purchaseBills, salesInvoices } from '../db/schema/bills.js';
@@ -40,6 +40,8 @@ async function allocate(
   side: 'payable' | 'receivable',
   docs: Array<{ id: string; docNo: string | null; partyId: string; projectId: string | null; projectName: string | null; date: string; createdAt: Date; reversalDate?: string | null; amountPaise: number }>,
   asOf?: string,
+  /** Only ledger lines of entries that pass this filter count (review M-4: one payment's place in a day). */
+  ledgerFilter?: SQL,
 ): Promise<OpenDocument[]> {
   if (docs.length === 0) return [];
   const partyIds = [...new Set(docs.map((d) => d.partyId))];
@@ -52,7 +54,7 @@ async function allocate(
     .from(journalLines)
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
-    .where(and(control, inArray(journalLines.partyId, partyIds), asOf ? lte(journalEntries.date, asOf) : undefined))
+    .where(and(control, inArray(journalLines.partyId, partyIds), asOf ? lte(journalEntries.date, asOf) : undefined, ledgerFilter))
     .groupBy(journalLines.partyId);
   const owed = new Map(balances.map((b) => [b.partyId!, side === 'payable' ? -b.net : b.net]));
   const info = new Map(
