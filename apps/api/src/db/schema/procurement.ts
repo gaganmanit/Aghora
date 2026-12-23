@@ -201,6 +201,9 @@ export const purchaseOrders = pgTable(
     pendingAmendment: jsonb('pending_amendment').$type<PendingPoAmendment>(),
     /** Pass 9, 1.5 (0077): the delivery recorded at site that this order was made from. */
     fromGrnId: uuid('from_grn_id').references((): AnyPgColumn => grns.id),
+    /** Pass 9, 1.7 (0078): last sent to the supplier on WhatsApp, and by whom. */
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    sentBy: uuid('sent_by').references(() => users.id),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),

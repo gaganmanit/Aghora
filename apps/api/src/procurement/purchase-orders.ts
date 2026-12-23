@@ -50,7 +50,7 @@ import { purchaseBillLines, purchaseBills } from '../db/schema/bills.js';
 import { approvalActions } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { grnLines, grns, indentLines, indents, items, purchaseOrderAmendments, purchaseOrderLines, purchaseOrders, vendorItems, type PendingPoAmendment } from '../db/schema/procurement.js';
-import { users } from '../db/schema/identity.js';
+import { userProjects, users } from '../db/schema/identity.js';
 import { getSetting } from '../masters/settings.js';
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, forbidden, loadItems, qtyOut, type AuditInfo } from './common.js';
@@ -206,6 +206,9 @@ const headerColumns = {
   amendmentNo: purchaseOrders.amendmentNo,
   pendingAmendment: purchaseOrders.pendingAmendment,
   fromGrnId: purchaseOrders.fromGrnId,
+  sentAt: purchaseOrders.sentAt,
+  sentBy: purchaseOrders.sentBy,
+  sentByName: sql<string | null>`(select ${users.name} from ${users} where ${users.id} = ${purchaseOrders.sentBy})`,
   createdBy: purchaseOrders.createdBy,
   createdAt: purchaseOrders.createdAt,
   updatedAt: purchaseOrders.updatedAt,
@@ -953,6 +956,25 @@ export async function purchaseOrderRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
+  // Pass 9, 1.7: the approved order goes to the supplier on WhatsApp, as a wa.me link the
+  // office opens; the message carries no rate. Pressing send records when and by whom.
+  app.get('/api/purchase-orders/:id/share-text', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    return poShareText(app.db, await issuedOrder(app.db, id));
+  });
+
+  app.post('/api/purchase-orders/:id/sent', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      await issuedOrder(tx, id, true);
+      const [row] = await tx.update(purchaseOrders).set({ sentAt: sql`now()`, sentBy: actor.id }).where(eq(purchaseOrders.id, id)).returning({ sentAt: purchaseOrders.sentAt });
+      await writeAudit(tx, { actor, action: 'sent', entity: 'purchase_orders', entityId: id, after: { sentAt: row!.sentAt, by: 'whatsapp' }, ...audit });
+      const po = await getPurchaseOrder(tx, id);
+      return { sentAt: po.sentAt, sentBy: po.sentBy, sentByName: po.sentByName };
+    });
+  });
+
   app.post('/api/purchase-orders/:id/:action', { preHandler: office }, async (req) => {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
@@ -964,3 +986,36 @@ export async function purchaseOrderRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 }
+
+/** Pass 9, 1.7: an order can be sent once it is approved (issued) and not cancelled. */
+async function issuedOrder(db: DbOrTx, id: string, lock = false) {
+  const q = db.select({ id: purchaseOrders.id, status: purchaseOrders.status }).from(purchaseOrders).where(eq(purchaseOrders.id, id));
+  const [po] = lock ? await q.for('update') : await q;
+  if (!po) throw docNotFound();
+  if (po.status !== 'posted') throw new DomainError('PO_NOT_APPROVED', 409, ERROR_MESSAGES.PO_NOT_APPROVED);
+  return po.id;
+}
+
+/**
+ * "PO {no} from {company} for {site}: {n} items, deliver by {date}. Site contact {name} {phone}."
+ * No rate or amount: the PDF carries those.
+ */
+export async function poShareText(db: DbOrTx, id: string): Promise<{ phone: string | null; text: string }> {
+  const po = await getPurchaseOrder(db, id);
+  const company = (await getSetting<string | null>(db, 'company.name').catch(() => null)) || 'Aghora Buildcon';
+  const [contact] = await db
+    .select({ name: users.name, phone: users.phone })
+    .from(userProjects)
+    .innerJoin(users, eq(users.id, userProjects.userId))
+    .where(and(eq(userProjects.projectId, po.projectId), eq(users.role, 'supervisor'), eq(users.active, true)))
+    .orderBy(asc(users.name))
+    .limit(1);
+  const n = po.lines.length;
+  const by = po.expectedDate ? `, deliver by ${indianDate(po.expectedDate)}` : '';
+  const site = contact ? ` Site contact ${contact.name}${contact.phone ? ` ${contact.phone}` : ''}.` : '';
+  return { phone: po.vendor?.phone ?? null, text: `PO ${po.docNo} from ${company} for ${po.site?.code ?? po.projectCode}: ${n} ${n === 1 ? 'item' : 'items'}${by}.${site}` };
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** 2026-12-24 → 24 Dec 2026 */
+const indianDate = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;

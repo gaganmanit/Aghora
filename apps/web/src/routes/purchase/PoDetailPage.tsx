@@ -30,6 +30,7 @@ import { bpsLabel } from '../../masterData';
 import { stateLabel } from '../../states';
 import { amendmentLines, PendingAmendment, PoAmendDialog } from './PoAmendment';
 import { PoForm, PoTotals } from './PoForm';
+import { PoShareButton, PoSentNote } from './PoShare';
 import { pctOf, PoStatusBadge, ProgressBar, QtyOf, VerificationBadge } from './parts';
 import { isOverdue } from './PurchaseOrdersPage';
 import { refreshProcurement } from './refresh';
@@ -197,6 +198,7 @@ function PoView({ po }: { po: PoDetail }) {
                 Short-close
               </Button>
             )}
+            {issued && hasMoney && can(me.role, 'purchase.manage') && <PoShareButton po={po} />}
             {issued && office && (
               <Link to="/purchase-orders/$id/print" params={{ id: po.id }} className={buttonClass({ variant: 'secondary' })}>
                 <Printer className="size-4" aria-hidden="true" />
@@ -223,6 +225,7 @@ function PoView({ po }: { po: PoDetail }) {
 
       <div className="-mt-1 mb-5 space-y-3 empty:hidden">
         {po.pendingAmendment && office && <PendingAmendment po={po} />}
+        {issued && office && <PoSentNote po={po} />}
         {!issued && po.status !== 'cancelled' && po.vendor.verificationStatus && po.vendor.verificationStatus !== 'verified' && (
           <Callout tone="warning" title={`${po.vendorName} is not verified`}>
             <p>

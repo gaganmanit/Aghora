@@ -216,6 +216,10 @@ export interface PoLine {
 
 /** GET /api/purchase-orders/:id */
 export interface PoDetail extends PoSummary {
+  /** Pass 9, 1.7: last sent to the supplier on WhatsApp. */
+  sentAt?: string | null;
+  sentBy?: string | null;
+  sentByName?: string | null;
   vendor: {
     name: string;
     tradeName: string | null;
