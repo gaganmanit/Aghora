@@ -17,6 +17,7 @@ import { systemAccount } from '../accounting/accounts.js';
 import { untaggedRetention } from '../accounting/retention.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
+import { waitingPayments } from '../vouchers/service.js';
 import { partnerYearEnds, vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { getSetting, setSetting } from '../masters/settings.js';
@@ -357,6 +358,17 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
     const q = z.object({ from: dateSchema, to: dateSchema, projectId: uuid.optional() }).strict().superRefine(ordered).parse(req.query);
     reply.header('cache-control', 'no-store');
     return partyStatement(app.db, id, q);
+  });
+
+  /**
+   * Review M-1: what payment vouchers not yet approved already pay a supplier or contractor
+   * (Dr 2110), for the voucher form; `exclude` leaves out the voucher being edited.
+   */
+  app.get('/api/parties/:id/payments-waiting', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {
+    const { id } = z.object({ id: uuid }).parse(req.params);
+    const q = z.object({ exclude: uuid.optional() }).strict().parse(req.query);
+    reply.header('cache-control', 'no-store');
+    return { waitingPaise: await waitingPayments(app.db, id, q.exclude) };
   });
 
   /** Unpaid bills of micro and small suppliers against the 45-day limit (Pass 7, 3.6). */

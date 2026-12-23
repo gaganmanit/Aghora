@@ -13,7 +13,7 @@ import { raBills } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { voucherLines, vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
-import { createVoucher, type VoucherDetail } from '../vouchers/service.js';
+import { createVoucher, waitingPayments, type VoucherDetail } from '../vouchers/service.js';
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 
@@ -49,17 +49,6 @@ export async function openPayables(db: DbOrTx, f: { partyId?: string; asOf?: str
   const kind = new Map<string, PayableKind>([...pbs.map((d) => [d.id, 'purchase_bill'] as const), ...ras.map((d) => [d.id, 'ra_bill'] as const)]);
   const open = await allocateOpen(db, 'payable', [...pbs, ...ras.filter((r) => r.amountPaise > 0)], f.asOf);
   return open.map((o) => ({ ...o, kind: kind.get(o.id)! }));
-}
-
-/** Dr on 2110 for the party on payment vouchers not yet approved (draft, submitted or verified). */
-async function waitingPayments(db: DbOrTx, partyId: string): Promise<number> {
-  const creditors = (await systemAccount(db, '2110')).id;
-  const [row] = await db
-    .select({ paise: sql<number>`coalesce(sum(${voucherLines.debitPaise} - ${voucherLines.creditPaise}), 0)::bigint`.mapWith(Number) })
-    .from(voucherLines)
-    .innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId))
-    .where(and(eq(vouchers.type, 'payment'), inArray(vouchers.status, ['draft', 'submitted', 'verified']), eq(voucherLines.accountId, creditors), eq(voucherLines.partyId, partyId)));
-  return Math.max(0, row?.paise ?? 0);
 }
 
 interface PayableDoc {
@@ -137,7 +126,21 @@ export async function draftPayablePayment(tx: Tx, kind: PayableKind, id: string,
     }),
     actor,
     audit,
+    { kind, id: doc.id },
   );
+}
+
+/**
+ * Review M-2: a bill is not cancelled while a payment made with its Pay button waits for approval
+ * (draft, submitted or verified): approving it after the cancel would pay an advance.
+ */
+export async function assertNoPaymentWaiting(tx: Tx, kind: PayableKind, id: string): Promise<void> {
+  const [v] = await tx
+    .select({ id: vouchers.id })
+    .from(vouchers)
+    .where(and(eq(vouchers.payableKind, kind), eq(vouchers.payableId, id), inArray(vouchers.status, ['draft', 'submitted', 'verified'])))
+    .limit(1);
+  if (v) throw new DomainError('BILL_PAYMENT_WAITING', 409, ERROR_MESSAGES.BILL_PAYMENT_WAITING);
 }
 
 /** Pay status of each posted purchase bill in `rows` (bills list badges); others are left out. */

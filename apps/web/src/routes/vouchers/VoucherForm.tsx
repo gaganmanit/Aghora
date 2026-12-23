@@ -1,5 +1,7 @@
 import type { PartyType, VoucherType } from '@aghora/shared';
+import { useQuery } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
+import { api } from '../../api';
 import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { formatINR, RETENTION_PAYABLE_ACCOUNT, SITE_IMPREST_ACCOUNT } from '@aghora/shared';
 import { ArrowRight, BookOpen, Users } from 'lucide-react';
@@ -325,6 +327,7 @@ function SimpleVoucherForm({
                   })}
                 </Select>
               </FormField>
+              {isPayment && (party?.type === 'vendor' || party?.type === 'contractor') && <WaitingForParty partyId={party.id} excludeId={voucher?.id} />}
               {isPayment &&
                 party?.type === 'contractor' &&
                 accounts.some((a) => a.systemKey === RETENTION_PAYABLE_ACCOUNT && (a.active || values.releaseRetention)) && (
@@ -401,6 +404,23 @@ function SimpleVoucherForm({
         </FormActions>
       </fieldset>
     </form>
+  );
+}
+
+/**
+ * Review M-1: what payment vouchers not yet approved already pay this supplier or contractor
+ * (a Pay draft from a bill, say), so the same bill is not paid twice.
+ */
+function WaitingForParty({ partyId, excludeId }: { partyId: string; excludeId?: string }) {
+  const q = useQuery({
+    queryKey: ['payments-waiting', partyId, excludeId ?? null],
+    queryFn: () => api<{ waitingPaise: number }>(`/api/parties/${partyId}/payments-waiting${excludeId ? `?exclude=${excludeId}` : ''}`),
+  });
+  if (!q.data?.waitingPaise) return null;
+  return (
+    <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      {`${formatINR(q.data.waitingPaise)} is already waiting for approval for this party. Check it is not the same bill before you pay again.`}
+    </p>
   );
 }
 

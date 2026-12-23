@@ -199,9 +199,50 @@ function assertInstrument(v: { type: VoucherType; instrumentRef?: string | null 
 }
 
 /** Creates a draft voucher (already parsed with voucherCreateSchema) after checking its shape. */
-export async function createVoucher(tx: Tx, input: VoucherCreate, actor: Actor, audit: AuditInfo = {}): Promise<VoucherDetail> {
+/**
+ * Review M-1: a payment to suppliers or contractors (Dr Sundry Creditors, 2110) takes each party's
+ * row lock first, as Pay on a bill does, so the two queue and the second sees the first waiting.
+ * NO KEY UPDATE, so foreign-key checks of other journal lines for the party still pass.
+ */
+async function lockCreditorParties(tx: Tx, input: Pick<VoucherCreate, 'type' | 'lines'>): Promise<void> {
+  if (input.type !== 'payment') return;
+  const partyIds = [...new Set(input.lines.filter((l) => l.partyId && (l.debitPaise ?? 0) > 0).map((l) => l.partyId!.toLowerCase()))].sort();
+  if (partyIds.length === 0) return;
+  const [creditors] = await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.systemKey, '2110'));
+  if (!creditors || !input.lines.some((l) => l.accountId === creditors.id && l.partyId)) return;
+  await tx.select({ id: parties.id }).from(parties).where(inArray(parties.id, partyIds)).orderBy(asc(parties.id)).for('no key update');
+}
+
+/** Dr on 2110 for the party on payment vouchers not yet approved (draft, submitted or verified), less `excludeId`'s. */
+export async function waitingPayments(db: DbOrTx, partyId: string, excludeId?: string): Promise<number> {
+  const [creditors] = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.systemKey, '2110'));
+  if (!creditors) return 0;
+  const [row] = await db
+    .select({ paise: sql<number>`coalesce(sum(${voucherLines.debitPaise} - ${voucherLines.creditPaise}), 0)::bigint`.mapWith(Number) })
+    .from(voucherLines)
+    .innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId))
+    .where(
+      and(
+        eq(vouchers.type, 'payment'),
+        inArray(vouchers.status, ['draft', 'submitted', 'verified']),
+        eq(voucherLines.accountId, creditors.id),
+        eq(voucherLines.partyId, partyId),
+        excludeId ? sql`${vouchers.id} <> ${excludeId}` : undefined,
+      ),
+    );
+  return Math.max(0, row?.paise ?? 0);
+}
+
+export async function createVoucher(
+  tx: Tx,
+  input: VoucherCreate,
+  actor: Actor,
+  audit: AuditInfo = {},
+  payable?: { kind: 'purchase_bill' | 'ra_bill'; id: string },
+): Promise<VoucherDetail> {
   assertInstrument(input);
   await assertVoucherShape(tx, input);
+  await lockCreditorParties(tx, input);
   const [row] = await tx
     .insert(vouchers)
     .values({
@@ -210,6 +251,8 @@ export async function createVoucher(tx: Tx, input: VoucherCreate, actor: Actor, 
       narration: input.narration,
       projectId: input.projectId ?? null,
       instrumentRef: input.instrumentRef ?? null,
+      payableKind: payable?.kind ?? null,
+      payableId: payable?.id ?? null,
       createdBy: actor.id,
     })
     .returning();

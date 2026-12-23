@@ -385,3 +385,12 @@ describe('Contractor retention release', () => {
     expect(posted.body).toBeUndefined();
   });
 });
+
+describe('Payment waiting for the party (M-1)', () => {
+  it('says what is already waiting for the supplier', async () => {
+    server.use(http.get(`/api/parties/${PARTIES.vendor.id}/payments-waiting`, () => HttpResponse.json({ waitingPaise: 3_400_000 })));
+    renderWithQuery(<VoucherForm type="payment" onSaved={() => {}} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Party'), PARTIES.vendor.id);
+    expect(await screen.findByText('₹34,000.00 is already waiting for approval for this party. Check it is not the same bill before you pay again.')).toBeTruthy();
+  });
+});

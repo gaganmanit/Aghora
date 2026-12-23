@@ -39,6 +39,7 @@ import { assertGstRates, assertProjectsExist, companyStateCode, loadParty, pick,
 import { purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
 import { billMatch } from '../procurement/match.js';
 import { billedByLine } from '../procurement/purchase-orders.js';
+import { assertNoPaymentWaiting } from './payables.js';
 
 const DOC_TYPE = 'purchase_bill';
 const UNIQUE_BILL_NO = 'purchase_bills_party_fy_bill_no_unique';
@@ -643,6 +644,7 @@ registerDocType<BillDoc>(DOC_TYPE, {
   async beforeCancel(tx, doc) {
     const [note] = await tx.select({ id: debitNotes.id }).from(debitNotes).where(and(eq(debitNotes.billId, doc.id), ne(debitNotes.status, 'cancelled'))).limit(1);
     if (note) throw new DomainError('BILL_HAS_DEBIT_NOTES', 409, ERROR_MESSAGES.BILL_HAS_DEBIT_NOTES);
+    await assertNoPaymentWaiting(tx, 'purchase_bill', doc.id);
   },
 
   async post(tx, doc, actor) {

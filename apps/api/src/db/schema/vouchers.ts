@@ -30,6 +30,9 @@ export const vouchers = pgTable(
     projectId: uuid('project_id').references(() => projects.id),
     /** Pass 8, 1.1: cheque or UTR number (payment, receipt and contra only), as typed. */
     instrumentRef: text('instrument_ref'),
+    /** Review M-2 (0076): the bill a Pay voucher pays, so the bill is not cancelled while it waits. */
+    payableKind: text('payable_kind', { enum: ['purchase_bill', 'ra_bill'] }),
+    payableId: uuid('payable_id'),
     status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
     docNo: text('doc_no').unique(),
     journalEntryId: uuid('journal_entry_id')
@@ -46,6 +49,11 @@ export const vouchers = pgTable(
     check('vouchers_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
     check('vouchers_posted_check', postedCheckSql(t)),
     check('vouchers_instrument_ref_check', sql`${t.instrumentRef} is null or length(${t.instrumentRef}) between 1 and 40`),
+    check(
+      'vouchers_payable_check',
+      sql`(${t.payableKind} is null and ${t.payableId} is null) or (${t.payableKind} in ('purchase_bill', 'ra_bill') and ${t.payableId} is not null and ${t.type} = 'payment')`,
+    ),
+    index('vouchers_payable_idx').on(t.payableKind, t.payableId).where(sql`${t.payableId} is not null`),
     index('vouchers_status_idx').on(t.status),
     index('vouchers_date_idx').on(t.date),
   ],

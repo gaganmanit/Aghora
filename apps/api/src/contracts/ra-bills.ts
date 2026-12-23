@@ -51,7 +51,7 @@ import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { advanceRecovered } from './work-orders.js';
 import { materialCheck } from './materialCheck.js';
-import { draftPayablePayment, payableFor, payStatuses } from '../bills/payables.js';
+import { assertNoPaymentWaiting, draftPayablePayment, payableFor, payStatuses } from '../bills/payables.js';
 import { recoveriesByIds, recoveriesOnLiveBills, reopenRaBillRecoveries, settleRaBillRecoveries } from '../inventory/recoveries.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
@@ -592,6 +592,7 @@ registerDocType<RaDoc>(DOC_TYPE, {
       .where(and(eq(raBills.workOrderId, doc.workOrderId), gt(raBills.raSeq, doc.raSeq), ne(raBills.status, 'cancelled')))
       .limit(1);
     if (later) throw new DomainError('LATER_RA_BILL_EXISTS', 409, 'A later RA bill exists on this work order; cancel that one first');
+    await assertNoPaymentWaiting(tx, 'ra_bill', doc.id);
     if (!doc.journalEntryId) throw new Error(`Posted RA bill ${doc.id} has no journal entry`);
     await reverseEntry(tx, doc.journalEntryId, { date: todayIst() < doc.date ? doc.date : todayIst(), reason }, actor);
     // The deduction is reversed with the entry, so the site recoveries it settled are open again.

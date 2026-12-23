@@ -519,6 +519,13 @@
       "when": 1797303300000,
       "tag": "0075_rera_account_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797303400000,
+      "tag": "0076_voucher_payable",
+      "breakpoints": true
     }
   ]
 }
