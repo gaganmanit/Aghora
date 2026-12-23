@@ -1,6 +1,6 @@
 import { BUDGET_HEAD_LABEL, BUDGET_HEADS, type BudgetHead } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Calculator } from 'lucide-react';
+import { Calculator, FileSpreadsheet } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { monthLabel } from '../../components/charts';
@@ -85,6 +85,15 @@ export function BudgetDialog({ row, onClose }: { row: BudgetRow; onClose: () => 
   const [values, setValues] = useState<Record<BudgetHead, number | null>>(Object.fromEntries(row.heads.map((h) => [h.head, h.budgetPaise || null])) as Record<BudgetHead, number | null>);
   const [note, setNote] = useState('');
   const total = BUDGET_HEADS.reduce((t, h) => t + (values[h] ?? 0), 0);
+  // Pass 8, 4.7: the accepted quotation's cost × built-up area, split by the Settings split.
+  const fill = useMutation({
+    mutationFn: () => api<BudgetRow>(`/api/projects/${row.projectId}/budget/from-quotation`, { method: 'POST', body: { replace: row.hasBudget } }),
+    onSuccess: async (fresh) => {
+      setValues(Object.fromEntries(fresh.heads.map((h) => [h.head, h.budgetPaise || null])) as Record<BudgetHead, number | null>);
+      await qc.invalidateQueries({ queryKey: ['analytics'] });
+      toast.success(`Budget filled from the quotation for ${row.projectCode}`);
+    },
+  });
   const run = useMutation({
     mutationFn: () => api(`/api/projects/${row.projectId}/budget`, { method: 'PUT', body: { lines: BUDGET_HEADS.map((head) => ({ head, amountPaise: values[head] ?? 0 })), note: note.trim() || null } }),
     onSuccess: async () => {
@@ -112,6 +121,13 @@ export function BudgetDialog({ row, onClose }: { row: BudgetRow; onClose: () => 
       }
     >
       <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2.5">
+          <p className="min-w-0 flex-1 text-label text-slate-600">The quotation's cost rate × built-up area, split by the Budget split in Settings.</p>
+          <Button size="sm" variant="secondary" icon={FileSpreadsheet} loading={fill.isPending} disabled={run.isPending} onClick={() => fill.mutate()}>
+            {row.hasBudget ? "Replace with the quotation's cost" : 'Fill budget from the quotation'}
+          </Button>
+        </div>
+        <ErrorBanner error={fill.error} />
         {row.heads.map((h) => (
           <div key={h.head} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-3">
             <div>
@@ -154,7 +170,7 @@ export function CostOutlook({ row, className }: { row: BudgetRow; className?: st
     ['Actual', formatRupees(row.actualPaise), 'Posted so far'],
     ['Committed', formatRupees(committed), 'Ordered or given out, not yet billed'],
     ['Expected cost', formatRupees(row.projectedCostPaise), 'Actual plus committed'],
-    ['Contract value', row.contractValuePaise == null ? 'No booking yet' : formatRupees(row.contractValuePaise), 'Agreed with the client'],
+    ['Contract value', row.contractValuePaise == null ? 'No booking yet' : formatRupees(row.contractValuePaise), row.extrasAgreedPaise ? `Agreed with the client, including ${formatRupees(row.extrasAgreedPaise)} of agreed extras` : 'Agreed with the client'],
     ['Expected margin', margin === null ? 'Not known' : formatRupees(margin), 'Contract value less expected cost', margin !== null && margin < 0 ? 'text-red-700' : undefined],
   ];
   return (
@@ -166,5 +182,32 @@ export function CostOutlook({ row, className }: { row: BudgetRow; className?: st
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * Pass 8, 4.7 (research AN2): money received from the client against money paid out for the
+ * site. A negative position means the company is funding the site.
+ */
+export function CashPosition({ row, className }: { row: BudgetRow; className?: string }) {
+  if (row.cashPositionPaise === undefined) return null;
+  const position = row.cashPositionPaise;
+  const items: Array<[label: string, value: string, tone?: string]> = [
+    ['Received from client', formatRupees(row.clientReceivedPaise ?? 0)],
+    ['Paid out', formatRupees(row.paidOutPaise ?? 0)],
+    ['Cash position', position < 0 ? `We are funding ${formatRupees(-position)}` : `${formatRupees(position)} ahead`, position < 0 ? 'text-red-700' : 'text-emerald-700'],
+  ];
+  return (
+    <div className={className}>
+      <dl role="group" aria-label="Client money against spend" className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm min-[420px]:grid-cols-3">
+        {items.map(([label, value, tone]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-label text-slate-500">{label}</dt>
+            <dd className={cn('mt-0.5 font-semibold tabular-nums text-slate-900', tone)}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-1.5 text-label text-slate-500">Overheads without a project are not counted.</p>
+    </div>
   );
 }

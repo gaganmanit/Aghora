@@ -1,7 +1,7 @@
-import { LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS } from '@aghora/shared';
+import { BUDGET_HEAD_LABEL, BUDGET_HEADS, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
-import { Boxes, Building2, CircleCheck, ClipboardCheck, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren } from 'lucide-react';
+import { Boxes, Building2, Calculator, CircleCheck, ClipboardCheck, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -218,6 +218,16 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number | string | null>).map(([k, x]) => [k, x == null ? '' : k === 'asFrom' ? String(x) : String(Number(x) / 100)])),
     toValue: (d) => Object.fromEntries(Object.entries(d as Record<string, string>).map(([k, x]) => [k, k === 'asFrom' ? x.trim() || null : paiseOrNull(x)])),
   },
+  'budget.split_bps': {
+    label: 'Budget split',
+    hint: "How a quotation's cost fills the budget heads. The parts must add up to 100%. Blank everywhere: not set.",
+    parts: Object.fromEntries(BUDGET_HEADS.map((h) => [h, { label: BUDGET_HEAD_LABEL[h], unit: '%' as const }])),
+    toDraft: (v) => Object.fromEntries(BUDGET_HEADS.map((h) => [h, v && (v as Record<string, number>)[h] != null ? pct((v as Record<string, number>)[h]!) : ''])),
+    toValue: (d) => {
+      const parts = Object.entries(d as Record<string, string>).filter(([, x]) => x.trim() !== '');
+      return parts.length === 0 ? null : Object.fromEntries(parts.map(([h, x]) => [h, toBps(x)]));
+    },
+  },
   'compliance.start_period': {
     label: 'Track return due dates from (month)',
     hint: 'YYYY-MM. Blank: from the month of the first journal entry. Monthly filing assumed. CA to confirm.',
@@ -299,6 +309,13 @@ const SECTIONS: Section[] = [
     description: 'Physical counts, tools and machinery at site.',
     icon: Boxes,
     keys: ['stock_audit.tolerance_pct', 'assets.capitalisation_threshold_paise', 'assets.verification_interval_days'],
+  },
+  {
+    id: 'budget',
+    title: 'Project budgets',
+    description: "Filling a project's budget from its quotation.",
+    icon: Calculator,
+    keys: ['budget.split_bps'],
   },
   {
     id: 'quality',

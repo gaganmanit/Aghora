@@ -142,6 +142,17 @@ export const projectBudgetSchema = z
   })
   .strict();
 
+/**
+ * Pass 8, 4.7: how a quotation's cost splits across the budget heads, in basis points adding up
+ * to 10,000 (100%). Heads left out get nothing.
+ */
+export const budgetSplitSchema = z
+  .object(Object.fromEntries(BUDGET_HEADS.map((h) => [h, z.number().int().min(0).max(10000).optional()])) as Record<BudgetHead, z.ZodOptional<z.ZodNumber>>)
+  .strict()
+  .refine((s) => Object.values(s).reduce<number>((t, n) => t + (n ?? 0), 0) === 10000, "The split must add up to 100%");
+export type BudgetSplit = z.infer<typeof budgetSplitSchema>;
+export const budgetFromQuotationSchema = z.object({ replace: z.boolean().optional() }).strict();
+
 // --- dashboard design ---------------------------------------------------------------------------
 
 export const dashboardDesignSchema = z.object({ designId: z.string().trim().min(1).max(60).regex(/^[a-z0-9-]+$/) }).strict();

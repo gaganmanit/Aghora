@@ -19,6 +19,14 @@ export interface BudgetRow {
   /** Agreement value of the live bookings; null when there is none. */
   contractValuePaise?: number | null;
   expectedMarginPaise?: number | null;
+  /** Pass 8, 4.7: agreed client extras, already inside the contract value. */
+  extrasAgreedPaise?: number;
+  /** Posted booking receipts less refunds to the client. */
+  clientReceivedPaise?: number;
+  /** Cash and bank paid out on entries tagged to the project (transfers left out). */
+  paidOutPaise?: number;
+  /** Received less paid out: negative means the company is funding the site. */
+  cashPositionPaise?: number;
   hasBudget: boolean;
   budgetUpdatedAt: string | null;
 }

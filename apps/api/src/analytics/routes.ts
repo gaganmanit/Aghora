@@ -1,12 +1,14 @@
 import type { FastifyInstance } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, ne } from 'drizzle-orm';
 import { z } from 'zod';
-import { dateSchema, periodSchema, projectBudgetSchema } from '@aghora/shared';
+import { BUDGET_HEADS, budgetFromQuotationSchema, dateSchema, ERROR_MESSAGES, periodSchema, projectBudgetSchema, type BudgetHead, type BudgetSplit } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { todayIst } from '../approvals/workflow.js';
 import { projectBudgets } from '../db/schema/analytics.js';
 import { projects } from '../db/schema/masters.js';
+import { bookings, quotations, quotationTiers } from '../db/schema/sales.js';
+import { getSetting } from '../masters/settings.js';
 import { DomainError } from '../errors.js';
 import { analytics, budgetVsActual } from './analytics.js';
 import { siteDayRoutes } from './siteDay.js';
@@ -58,6 +60,53 @@ export async function analyticsRoutes(app: FastifyInstance): Promise<void> {
         entityId: id,
         before: before.map((b) => ({ head: b.head, amountPaise: b.amountPaise })),
         after: { lines, note: body.note ?? null },
+      });
+    });
+    const [row] = await budgetVsActual(app.db, { projectId: id, to: todayIst() });
+    return row;
+  });
+
+  /**
+   * Pass 8, 4.7 (research AN1): budget = the quotation's cost rate × built-up area, split across
+   * the heads by the setting `budget.split_bps`. Uses the project's live turnkey booking made from
+   * a quotation (the latest), and its tier. Rounding leaves the remainder on material. Audited as
+   * the PUT is.
+   */
+  app.post('/api/projects/:id/budget/from-quotation', { preHandler: [app.authenticate, requirePermission('budgets.manage')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { replace } = budgetFromQuotationSchema.parse(req.body ?? {});
+    const [project] = await app.db.select({ id: projects.id }).from(projects).where(eq(projects.id, id));
+    if (!project) throw new DomainError('PROJECT_NOT_FOUND', 404, 'Project not found');
+    const split = await getSetting<BudgetSplit | null>(app.db, 'budget.split_bps').catch(() => null);
+    if (!split) throw new DomainError('BUDGET_SPLIT_NOT_SET', 409, ERROR_MESSAGES.BUDGET_SPLIT_NOT_SET);
+    const [quoted] = await app.db
+      .select({ bookingNo: bookings.bookingNo, quotationId: quotations.id, tier: bookings.tier, sqft: quotations.builtUpSqft, costRatePaise: quotationTiers.costRatePaise })
+      .from(bookings)
+      .innerJoin(quotations, eq(quotations.id, bookings.quotationId))
+      .innerJoin(quotationTiers, and(eq(quotationTiers.quotationId, quotations.id), eq(quotationTiers.tier, bookings.tier)))
+      .where(and(eq(bookings.projectId, id), eq(bookings.kind, 'turnkey'), ne(bookings.stage, 'cancelled'), isNotNull(bookings.quotationId)))
+      .orderBy(desc(bookings.bookingDate), desc(bookings.createdAt))
+      .limit(1);
+    if (!quoted) throw new DomainError('NO_QUOTED_BOOKING', 409, ERROR_MESSAGES.NO_QUOTED_BOOKING);
+    if (quoted.costRatePaise === null || quoted.costRatePaise === undefined) throw new DomainError('NO_QUOTE_COST', 409, ERROR_MESSAGES.NO_QUOTE_COST);
+    // Whole paise: cost rate per sq ft × area (3 decimals), rounded once.
+    const totalPaise = Math.round(quoted.costRatePaise * Number(quoted.sqft));
+    const lines = BUDGET_HEADS.map((head) => ({ head, amountPaise: Math.floor((totalPaise * (split[head] ?? 0)) / 10000) }));
+    const material = lines.find((l) => l.head === 'material')!;
+    material.amountPaise += totalPaise - lines.reduce((s, l) => s + l.amountPaise, 0);
+    await app.db.transaction(async (tx) => {
+      const before = await tx.select().from(projectBudgets).where(eq(projectBudgets.projectId, id)).for('update');
+      if (before.length > 0 && !replace) throw new DomainError('BUDGET_EXISTS', 409, ERROR_MESSAGES.BUDGET_EXISTS);
+      await tx.delete(projectBudgets).where(eq(projectBudgets.projectId, id));
+      const kept = lines.filter((l) => l.amountPaise > 0);
+      if (kept.length > 0) await tx.insert(projectBudgets).values(kept.map((l) => ({ projectId: id, head: l.head as BudgetHead, amountPaise: l.amountPaise, updatedBy: req.user.id })));
+      await writeAudit(tx, {
+        ...auditContext(req),
+        action: 'update',
+        entity: 'project_budgets',
+        entityId: id,
+        before: before.map((b) => ({ head: b.head, amountPaise: b.amountPaise })),
+        after: { lines: kept, source: 'quotation', bookingNo: quoted.bookingNo, quotationId: quoted.quotationId, tier: quoted.tier, builtUpSqft: quoted.sqft, costRatePaise: quoted.costRatePaise, splitBps: split },
       });
     });
     const [row] = await budgetVsActual(app.db, { projectId: id, to: todayIst() });

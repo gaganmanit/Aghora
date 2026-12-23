@@ -11,7 +11,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, Card, cn, EmptyState, formatDate, formatRupees, Input, PageHeader, Select, Skeleton, StatCard } from '../../components/ui';
 import { useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
-import { BudgetDialog, CostOutlook, ForecastChart, ModuleTiles, monthRows } from './parts';
+import { BudgetDialog, CashPosition, CostOutlook, ForecastChart, ModuleTiles, monthRows } from './parts';
 import type { Analytics, BudgetRow } from './types';
 
 type Preset = 'fy' | 'last-fy' | 'quarter' | '6m' | 'custom';
@@ -73,7 +73,8 @@ function BudgetTable({ rows, canEdit, onEdit }: { rows: BudgetRow[]; canEdit: bo
                 </Button>
               )}
             </div>
-            <CostOutlook row={p} className="mb-4 rounded-lg bg-slate-50 px-3 py-2.5" />
+            <CostOutlook row={p} className="mb-2 rounded-lg bg-slate-50 px-3 py-2.5" />
+            <CashPosition row={p} className="mb-4 rounded-lg border border-slate-100 px-3 py-2.5" />
             <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
               {p.heads.map((h) => {
                 const over = h.budgetPaise > 0 && h.actualPaise > h.budgetPaise;

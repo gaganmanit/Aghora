@@ -13,7 +13,8 @@ import { projects } from '../db/schema/masters.js';
 import { deliveryValuePaise } from '../procurement/deliveryValue.js';
 import { purchaseOrderLines, purchaseOrders } from '../db/schema/procurement.js';
 import { raBills, workOrders } from '../db/schema/contracts.js';
-import { bookings } from '../db/schema/sales.js';
+import { bookingExtras, bookingReceipts, bookings } from '../db/schema/sales.js';
+import { voucherLines, vouchers } from '../db/schema/vouchers.js';
 import { parties } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { docLabel } from '../alerts/notifications.js';
@@ -76,8 +77,16 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
     .from(bookings)
     .where(and(inArray(bookings.projectId, ids), sql`${bookings.stage} <> 'cancelled'`))
     .groupBy(bookings.projectId);
+  // Pass 8, 4.7: extras the client agreed after the agreement (2.1) add to the contract value.
+  const extras = await db
+    .select({ projectId: bookings.projectId, paise: sql<string>`sum(${bookingExtras.amountPaise})::text` })
+    .from(bookingExtras)
+    .innerJoin(bookings, eq(bookings.id, bookingExtras.bookingId))
+    .where(and(inArray(bookings.projectId, ids), sql`${bookings.stage} <> 'cancelled'`, eq(bookingExtras.status, 'agreed')))
+    .groupBy(bookings.projectId);
+  const cash = await clientMoney(db, ids, f.to);
   const byProject = (rows: Array<{ projectId: string; paise: string }>) => new Map(rows.map((r) => [r.projectId, Number(r.paise)]));
-  const [materialBy, subcontractBy, contractBy] = [byProject(material), byProject(subcontract), byProject(contracts)];
+  const [materialBy, subcontractBy, contractBy, extrasBy] = [byProject(material), byProject(subcontract), byProject(contracts), byProject(extras)];
   return list.map((p) => {
     const actual: Record<BudgetHead, number> = { material: 0, labour: 0, subcontract: 0, assets: 0, wastage: 0, other: 0 };
     let revenue = 0;
@@ -95,7 +104,10 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
     const updated = budgets.filter((b) => b.projectId === p.id).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
     const actualPaise = heads.reduce((s, h) => s + h.actualPaise, 0);
     const projectedCostPaise = actualPaise + committedMaterialPaise + committedSubcontractPaise;
-    const contractValuePaise = contractBy.get(p.id) ?? null;
+    const extrasAgreedPaise = extrasBy.get(p.id) ?? 0;
+    const contractValuePaise = contractBy.has(p.id) ? contractBy.get(p.id)! + extrasAgreedPaise : null;
+    const clientReceivedPaise = (cash.received.get(p.id) ?? 0) - (cash.refunded.get(p.id) ?? 0);
+    const paidOutPaise = cash.paidOut.get(p.id) ?? 0;
     return {
       projectId: p.id,
       projectCode: p.code,
@@ -107,14 +119,57 @@ export async function budgetVsActual(db: DbOrTx, f: { projectId?: string; to: st
       committedMaterialPaise,
       committedSubcontractPaise,
       projectedCostPaise,
-      /** Agreement value of the project's live bookings; null when there is none. */
+      /** Agreement value of the project's live bookings plus agreed extras; null when there is none. */
       contractValuePaise,
+      extrasAgreedPaise,
+      /** Pass 8, 4.7: client money in (posted booking receipts, less refunds) against money paid out for the site. */
+      clientReceivedPaise,
+      paidOutPaise,
+      cashPositionPaise: clientReceivedPaise - paidOutPaise,
       expectedMarginPaise: contractValuePaise === null ? null : contractValuePaise - projectedCostPaise,
       revenuePaise: revenue,
       hasBudget: budget.size > 0,
       budgetUpdatedAt: updated?.updatedAt ?? null,
     };
   });
+}
+
+/**
+ * Pass 8, 4.7 (research AN2), per project up to `to`:
+ * - received: posted booking receipts (token and payment, gross of the client's TDS);
+ * - refunded: posted payment vouchers' debits to a client account (1130, 2160) on the project;
+ * - paid out: cash and bank movement on every entry that carries a line for the project, net of
+ *   its reversal. Contra transfers and client-money entries (receipts, refunds) are left out.
+ *   Overheads without a project are not counted.
+ */
+async function clientMoney(db: DbOrTx, ids: string[], to: string) {
+  const received = await db
+    .select({ projectId: bookings.projectId, paise: sql<string>`coalesce(sum(${bookingReceipts.amountPaise}), 0)::text` })
+    .from(bookingReceipts)
+    .innerJoin(bookings, eq(bookings.id, bookingReceipts.bookingId))
+    .innerJoin(vouchers, eq(vouchers.id, bookingReceipts.voucherId))
+    .where(and(inArray(bookings.projectId, ids), inArray(bookingReceipts.kind, ['token', 'payment']), eq(vouchers.status, 'posted'), lte(vouchers.date, to)))
+    .groupBy(bookings.projectId);
+  const refundProject = sql<string>`coalesce(${voucherLines.projectId}, ${vouchers.projectId})`;
+  const refunded = await db
+    .select({ projectId: refundProject, paise: sql<string>`coalesce(sum(${voucherLines.debitPaise}), 0)::text` })
+    .from(voucherLines)
+    .innerJoin(vouchers, eq(vouchers.id, voucherLines.voucherId))
+    .innerJoin(accounts, eq(accounts.id, voucherLines.accountId))
+    .where(and(eq(vouchers.type, 'payment'), eq(vouchers.status, 'posted'), lte(vouchers.date, to), sql`${accounts.controlPartyType} ~ '(^|,)client(,|$)'`, sql`${refundProject} in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`))
+    .groupBy(refundProject);
+  const paid = await db.execute<{ project_id: string; paise: string }>(sql`
+    select tagged.project_id, coalesce(sum(l.credit_paise - l.debit_paise), 0)::text as paise
+    from (select distinct entry_id, project_id from journal_lines where project_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})) tagged
+    join journal_entries e on e.id = tagged.entry_id
+    join journal_lines l on l.entry_id = e.id
+    join accounts a on a.id = l.account_id and a.is_cash_bank and not a.is_group
+    where e.date <= ${to}::date
+      and e.source_type <> 'contra_voucher'
+      and not exists (select 1 from journal_lines c join accounts ca on ca.id = c.account_id where c.entry_id = e.id and ca.control_party_type ~ '(^|,)client(,|$)')
+    group by tagged.project_id`);
+  const map = (rows: Array<{ projectId: string; paise: string }>) => new Map(rows.map((r) => [r.projectId, Number(r.paise)]));
+  return { received: map(received), refunded: map(refunded), paidOut: map(paid.rows.map((r) => ({ projectId: r.project_id, paise: r.paise }))) };
 }
 
 /** Money into and out of cash and bank ledgers per month (contra transfers left out). */

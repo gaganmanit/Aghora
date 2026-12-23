@@ -155,6 +155,7 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'labour.min_daily_wage': { asFrom: null, unskilled: null, semi_skilled: null, skilled: null, highly_skilled: null },
   // Pass 8, 4.6: the first month whose returns are tracked (null: the month of the first posted entry).
   'compliance.start_period': null,
+  'budget.split_bps': null,
 };
 
 export interface SeedOptions {

@@ -269,4 +269,8 @@ export const ERROR_MESSAGES = {
   SEND_TO_SITE_BY_MANAGER: 'An owner or a manager decides which documents go to the site.',
   ALREADY_FILED: 'This return or deposit is already marked filed for that month.',
   FILED_IN_FUTURE: 'The filing date cannot be after today.',
+  BUDGET_SPLIT_NOT_SET: 'Set how the cost splits across the heads in Settings (Budget split) first.',
+  NO_QUOTE_COST: 'The quotation has no cost rate for the chosen tier. Enter the budget by hand, or add the cost on the rate card for new quotations.',
+  BUDGET_EXISTS: 'This project already has a budget. Choose Replace to fill it again from the quotation.',
+  NO_QUOTED_BOOKING: 'This project has no live turnkey booking made from a quotation.',
 } as const;
