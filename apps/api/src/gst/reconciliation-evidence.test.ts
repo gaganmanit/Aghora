@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { evaluateEscalations } from '../alerts/escalations.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
@@ -167,6 +168,8 @@ it('excludes an unresolved cancelled bill from the escalation queue and reopens 
   const report = await imported(bill.gstin, '2026-11', { igst: 160 });
   const source = report.items[0];
   const due = new Date(Date.now() + 73 * 3_600_000);
+  // Only the GST source is under test: Pass 8's return due dates (statutory_due) would also open tickets for these postings.
+  await w!.db.execute(sql`update escalation_rules set active = false where source = 'statutory_due'`);
   expect((await evaluateEscalations(w!.db, due)).opened).toBe(1);
   ok(await action(w!.owner, bill.path, bill.id, 'cancel', { date: '2026-12-05', comment: 'Fictional source replaced' }));
   expect((await evaluateEscalations(w!.db, due)).resolved).toBe(1);
