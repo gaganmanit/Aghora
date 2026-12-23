@@ -482,3 +482,24 @@ export const workOrderVariationLines = pgTable(
     check('work_order_variation_lines_kind_check', sql`(${t.woItemId} is null) <> (${t.rateItemId} is null)`),
   ],
 );
+
+/** Pass 9, 3.5 (0088): whether the 1% construction cess applies to a project. A status only; nothing is posted. */
+export const PROJECT_CESS_STATUSES = ['applies', 'exempt', 'ca_to_confirm'] as const;
+export const projectCess = pgTable(
+  'project_cess',
+  {
+    projectId: uuid('project_id')
+      .primaryKey()
+      .references(() => projects.id),
+    status: text('status', { enum: PROJECT_CESS_STATUSES }).notNull().default('ca_to_confirm'),
+    reason: text('reason'),
+    rateBps: integer('rate_bps').notNull().default(100),
+    updatedBy: uuid('updated_by').references(() => users.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('project_cess_status_check', sql`${t.status} in ('applies', 'exempt', 'ca_to_confirm')`),
+    check('project_cess_exempt_reason_check', sql`${t.status} <> 'exempt' or length(btrim(coalesce(${t.reason}, ''))) > 0`),
+    check('project_cess_rate_check', sql`${t.rateBps} between 0 and 10000`),
+  ],
+);

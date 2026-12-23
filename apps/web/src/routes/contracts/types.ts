@@ -1,4 +1,4 @@
-import type { ContractModel, ContractorModel, DocStatus, MeasureType, RaDeductionKind, TdsSection, PayStatus } from '@aghora/shared';
+import type { ContractModel, ContractorModel, DocStatus, MeasureType, RaDeductionKind, TdsSection, PayStatus, ProjectCess } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 export const CONTRACTORS_PATH: string = '/contractors';
@@ -511,6 +511,8 @@ export interface ContractsSummary {
     verifiedUnbilled: number;
     oldestAwaitingDate: string | null;
   };
+  /** Pass 9, 3.5: the 1% construction cess of each active site. */
+  cess?: Array<ProjectCess & { projectCode: string; projectName: string }>;
 }
 
 /** Status a work order shows: once issued, open or closed. */

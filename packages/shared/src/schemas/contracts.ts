@@ -511,3 +511,37 @@ export type RetentionRelease = z.infer<typeof retentionReleaseSchema>;
 
 /** Shortest reason accepted for releasing while the contractor has open snags or defect tickets here. */
 export const RELEASE_REASON_MIN = 5;
+
+/** Pass 9, 3.5: the 1% construction cess per project. A status only; nothing is posted. */
+export const CESS_STATUSES = ["applies", "exempt", "ca_to_confirm"] as const;
+export type CessStatus = (typeof CESS_STATUSES)[number];
+export const CESS_STATUS_LABEL: Record<CessStatus, string> = {
+  applies: "Applies",
+  exempt: "Exempt",
+  ca_to_confirm: "CA to confirm",
+};
+export const CESS_NOTE =
+  "Code on Social Security 2020, section 100. Own house up to ₹50 lakh and works with under ten workers are outside it. CA to confirm.";
+
+/** PUT /api/projects/:id/cess (owner). An exempt project needs a reason (422 CESS_EXEMPT_REASON). */
+export const projectCessSchema = z
+  .object({
+    status: z.enum(CESS_STATUSES),
+    reason: z.string().trim().max(300).nullish(),
+  })
+  .strict();
+export type ProjectCessInput = z.infer<typeof projectCessSchema>;
+
+/** GET /api/projects/:id/cess (office). */
+export interface ProjectCess {
+  projectId: string;
+  status: CessStatus;
+  reason: string | null;
+  rateBps: number;
+  /** Posted expense (5xxx) debits less credits tagged to the project. */
+  costToDatePaise: number;
+  /** round(cost × rate / 10,000); null when exempt. */
+  estimatePaise: number | null;
+  updatedAt: string | null;
+  updatedByName: string | null;
+}

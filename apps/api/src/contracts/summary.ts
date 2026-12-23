@@ -7,6 +7,7 @@ import type { DbOrTx } from '../db/client.js';
 import { accounts, journalLines } from '../db/schema/accounting.js';
 import { measurementBooks, raBills, workOrders } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
+import { cessByProject } from './cess.js';
 
 /** Credit balance (credit − debit) of an account over contractor parties. */
 async function contractorLedger(db: DbOrTx, code: string): Promise<number> {
@@ -128,6 +129,8 @@ export async function contractsSummary(db: DbOrTx, today = todayIst()) {
       }))
       .filter((p) => p.contractValuePaise > 0 || p.billedGrossPaise > 0 || p.measurementsAwaiting > 0),
     postedBillsFy: fyBills[0]!.n,
+    /** Pass 9, 3.5: the 1% construction cess of each active site (a status; nothing is posted). */
+    cess: await cessByProject(db),
   };
 }
 

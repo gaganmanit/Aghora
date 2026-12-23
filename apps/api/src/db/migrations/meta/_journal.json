@@ -589,6 +589,13 @@
       "when": 1797304300000,
       "tag": "0087_voucher_payable_wo_advance",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797304400000,
+      "tag": "0088_project_cess",
+      "breakpoints": true
     }
   ]
 }

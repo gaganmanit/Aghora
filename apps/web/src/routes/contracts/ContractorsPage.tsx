@@ -10,6 +10,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { PercentInput } from '../../components/PercentInput';
 import { Button, DataTable, Drawer, Field, Input, Money, PageHeader, SearchInput, SegmentedTabs, Select, StatCard, TableToolbar, TabLinks, Textarea, toast, type Column } from '../../components/ui';
 import { bpsLabel, docSettings, useSettings } from '../../masterData';
+import { CessCard } from './CessCard';
 import { ModelBadge, useContractors, useContractsSummary } from './parts';
 import { CONTRACTORS_KEY, CONTRACTORS_PATH, contractorKey, NORMS_PATH, type ContractorDetail, type ContractorProfile, type ContractorRow } from './types';
 
@@ -112,6 +113,7 @@ export function ContractorsPage() {
           to="/work-orders"
         />
       </div>
+      <CessCard rows={s?.cess} canChange={me?.role === 'owner'} />
       <ErrorBanner error={list.error} />
       <DataTable
         label="Contractors"
