@@ -1,4 +1,4 @@
-import { can, formatINR } from '@aghora/shared';
+import { can, formatINR, TDS_2025_NOTE } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarDays, FileMinus, FolderKanban, Hash, IndianRupee, MapPin, Pencil, Percent, ShoppingCart, Truck, UserRound } from 'lucide-react';
@@ -229,6 +229,7 @@ function BillView({ b }: { b: BillDetail }) {
                   label: 'TDS',
                   icon: Percent,
                   value: b.tdsSection ? `${b.tdsSection}${b.tdsBps !== undefined ? ` @ ${bpsLabel(b.tdsBps)}` : ''}` : <span className="text-slate-400">None</span>,
+                  ...(b.tdsSection ? { sub: TDS_2025_NOTE } : {}),
                 },
                 b.createdByName && {
                   label: 'Created by',

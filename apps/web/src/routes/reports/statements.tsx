@@ -1,4 +1,4 @@
-import { TDS_SECTION_LABEL, type TdsSection } from '@aghora/shared';
+import { TDS_2025_NOTE, TDS_SECTION_LABEL, type TdsSection } from '@aghora/shared';
 import { Link } from '@tanstack/react-router';
 import { CircleAlert, CircleCheck, FileSearch } from 'lucide-react';
 import { Badge, Callout, EmptyState, formatDate } from '../../components/ui';
@@ -124,6 +124,7 @@ export function TdsRegisterPanel({ fy }: { fy: string }) {
         return (
           <div className="space-y-4 pb-4">
             <p className="px-4 pt-3 text-sm text-slate-600 sm:px-5">Deposits are applied to the oldest month first.</p>
+            <p className="px-4 text-xs text-amber-800 sm:px-5">{TDS_2025_NOTE}</p>
             <FinTable
               label="TDS by month"
               minWidth="min-w-[720px]"

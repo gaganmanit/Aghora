@@ -182,3 +182,6 @@ export const partnersInterestSchema = z.object({ interestBps: z.number().int().m
 /** Shown beside every figure of the partners' year-end. */
 export const PARTNERS_CA_NOTE = "40(b) limits, 12% interest and TDS under 194T on partner payments: CA to confirm under the Income-tax Act 2025.";
 export const PARTNERS_NO_INTEREST_NOTE = "The deed allows no interest";
+
+/** Pass 8 ruling: shown wherever a TDS section ("194C" and so on) is shown, until the CA maps it. */
+export const TDS_2025_NOTE = "CA to confirm: Income-tax Act 2025 section 393 mapping";

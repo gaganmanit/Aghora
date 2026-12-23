@@ -1,4 +1,4 @@
-import { formatINR, normalizeBillNo, TDS_SECTION_LABEL, TDS_SECTIONS, TDS_SECTIONS_CA_TO_CONFIRM, type TdsSection, RECOVERY } from '@aghora/shared';
+import { formatINR, normalizeBillNo, TDS_SECTION_LABEL, TDS_SECTIONS, TDS_SECTIONS_CA_TO_CONFIRM, TDS_2025_NOTE, type TdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
@@ -416,6 +416,7 @@ function BillFormInner({
                 </option>
               ))}
             </Select>
+            {values.tdsSection && <p className="mt-1 text-xs text-amber-800">{TDS_2025_NOTE}</p>}
           </FormField>
         </div>
       </Card>

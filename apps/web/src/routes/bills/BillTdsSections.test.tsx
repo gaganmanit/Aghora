@@ -1,3 +1,4 @@
+import { TDS_2025_NOTE } from '@aghora/shared';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -37,11 +38,14 @@ describe('TDS sections on a bill', () => {
     expect(screen.getByRole('option', { name: /194I machinery or equipment hire 2%/ })).toBeTruthy();
     expect(screen.getByRole('option', { name: /194I land or building rent 10%/ })).toBeTruthy();
     expect(screen.queryByText('CA to confirm rate')).toBeNull();
+    expect(screen.queryByText(TDS_2025_NOTE)).toBeNull();
 
     await userEvent.selectOptions(select, '194J-PROF');
     expect(screen.getByText('CA to confirm rate')).toBeTruthy();
 
     await userEvent.selectOptions(select, '194C-OTH');
     expect(screen.queryByText('CA to confirm rate')).toBeNull();
+    // Pass 8 ruling: every TDS section shown carries the 2025 Act note.
+    expect(screen.getByText(TDS_2025_NOTE)).toBeTruthy();
   });
 });
