@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, RERA_HOLD_BPS, RERA_NOTE, roundDiv } from '@aghora/shared';
+import { ERROR_MESSAGES, RERA_HOLD_BPS, RERA_NOTE, RERA_QUARTER_NOTE, RERA_QUARTER_RE, reraQuarterDates, roundDiv } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { projects } from '../db/schema/masters.js';
@@ -79,6 +79,55 @@ export async function reraAccount(db: DbOrTx, projectId: string) {
 }
 export type ReraAccount = Awaited<ReturnType<typeof reraAccount>>;
 
+export interface ReraQuarterRow {
+  unitType: string;
+  total: number;
+  /** Units with a live booking at the quarter's end (a booking cancelled by then does not count). */
+  booked: number;
+  /** Of those, booked during the quarter. */
+  bookedInQuarter: number;
+  available: number;
+}
+
+/**
+ * Pass 9, 2.7 (research J2): the quarterly list of units booked, by type, for the RERA web page
+ * (section 11(1)). Quarters are those of the financial year: "2026-Q3" is October to December 2026.
+ * Saleable units only (landowners' units are left out). Counts as at the quarter's end, from the
+ * booking date and the India date of any cancellation, so a past quarter reads the same later.
+ */
+export async function reraQuarter(db: DbOrTx, projectId: string, quarter: string) {
+  const p = await developmentProject(db, projectId);
+  const { from, to } = reraQuarterDates(quarter)!;
+  const live = sql`b.unit_id = u.id and b.booking_date <= ${to} and (b.cancelled_at is null or (b.cancelled_at at time zone 'Asia/Kolkata')::date > ${to})`;
+  const res = await db.execute<{ unit_type: string; total: number; booked: number; booked_in_quarter: number }>(sql`
+    select u.unit_type,
+      count(*)::int as total,
+      count(*) filter (where exists (select 1 from bookings b where ${live}))::int as booked,
+      count(*) filter (where exists (select 1 from bookings b where ${live} and b.booking_date >= ${from}))::int as booked_in_quarter
+    from units u
+    where u.project_id = ${projectId} and u.share = 'sale'
+    group by u.unit_type
+    order by u.unit_type`);
+  const rows: ReraQuarterRow[] = res.rows.map((r) => ({ unitType: r.unit_type, total: r.total, booked: r.booked, bookedInQuarter: r.booked_in_quarter, available: r.total - r.booked }));
+  const sum = (k: keyof Omit<ReraQuarterRow, 'unitType'>) => rows.reduce((s, r) => s + r[k], 0);
+  return {
+    projectCode: p.code,
+    projectName: p.name,
+    reraNo: p.reraNo,
+    quarter,
+    from,
+    to,
+    rows,
+    totals: { total: sum('total'), booked: sum('booked'), bookedInQuarter: sum('bookedInQuarter'), available: sum('available') },
+    note: RERA_QUARTER_NOTE,
+  };
+}
+export type ReraQuarter = Awaited<ReturnType<typeof reraQuarter>>;
+
+const quarterQuery = z.object({ quarter: z.string().regex(RERA_QUARTER_RE, 'Choose a quarter like 2026-Q3') }).strict();
+
 export async function reraRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/projects/:id/rera-account', { preHandler: officeOnly(app) }, async (req) => reraAccount(app.db, z.object({ id: z.string().uuid() }).parse(req.params).id));
+  app.get('/api/projects/:id/rera-quarter', { preHandler: officeOnly(app) }, async (req) =>
+    reraQuarter(app.db, z.object({ id: z.string().uuid() }).parse(req.params).id, quarterQuery.parse(req.query).quarter));
 }

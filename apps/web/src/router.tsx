@@ -117,6 +117,7 @@ import { ProgressUpdatePage } from './routes/site/ProgressUpdatePage';
 import { PartyStatementPage } from './routes/reports/PartyStatementPage';
 import { ReceiptPrintPage } from './routes/sales/ReceiptPrintPage';
 import { ClientStatementPage } from './routes/sales/ClientStatement';
+import { ReraQuarterPrintPage, validateQuarterSearch } from './routes/jv/ReraQuarter';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -850,6 +851,19 @@ const poFromDeliveryRoute = createRoute({
   },
 });
 
+// Pass 9, 2.7: the RERA quarterly list of units booked, to print.
+const reraQuarterPrintRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/projects/$id/rera-quarter',
+  beforeLoad: guardSection('/jv'),
+  validateSearch: validateQuarterSearch,
+  component: function ReraQuarterPrintRoute() {
+    const { id } = reraQuarterPrintRoute.useParams();
+    const { quarter } = reraQuarterPrintRoute.useSearch();
+    return <ReraQuarterPrintPage key={`${id}-${quarter}`} id={id} quarter={quarter} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   ssoRoute,
@@ -951,6 +965,7 @@ const routeTree = rootRoute.addChildren([
     stagePlanRoute,
     grnWithoutOrderRoute,
     poFromDeliveryRoute,
+    reraQuarterPrintRoute,
     notFoundRoute,
   ]),
 ]);

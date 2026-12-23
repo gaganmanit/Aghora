@@ -575,4 +575,28 @@ export function clientReminderText(r: { clientName: string; items: ReadonlyArray
 /** Pass 8, 2.5: the share of allottees' money a development project keeps in its RERA account. */
 export const RERA_HOLD_BPS = 7000;
 export const RERA_NOTE = "Withdrawals need the engineer's, architect's and CA's certificate. CA to confirm whether GST and TDS count in collections.";
+
+/** Pass 9, 2.7: the quarterly list of units booked (RERA Act 2016, section 11(1)). */
+export const RERA_QUARTER_NOTE =
+  "Units by type for the project's page on the RERA website. Landowners' units are left out; a booking cancelled by the quarter's end is not booked. MP RERA to confirm the form and due date.";
+/** "2026-Q3": the third quarter of FY 2026-27, October to December 2026 (Q4 is January to March 2027). */
+export const RERA_QUARTER_RE = /^(\d{4})-Q([1-4])$/;
+export function reraQuarterDates(quarter: string): { from: string; to: string } | null {
+  const m = RERA_QUARTER_RE.exec(quarter);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const q = Number(m[2]);
+  return ({
+    1: { from: `${y}-04-01`, to: `${y}-06-30` },
+    2: { from: `${y}-07-01`, to: `${y}-09-30` },
+    3: { from: `${y}-10-01`, to: `${y}-12-31` },
+    4: { from: `${y + 1}-01-01`, to: `${y + 1}-03-31` },
+  } as const)[q as 1 | 2 | 3 | 4];
+}
+/** The quarter a date falls in, as "2026-Q3". */
+export function reraQuarterOf(date: string): string {
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  return m <= 3 ? `${y - 1}-Q4` : `${y}-Q${Math.ceil((m - 3) / 3)}`;
+}
 export const RERA_RECEIPT_NOTICE = "70% of this belongs in the RERA account.";

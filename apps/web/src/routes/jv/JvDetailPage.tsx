@@ -16,6 +16,7 @@ import { fieldErrors } from '../sales/form';
 import { Meter } from '../sales/parts';
 import { JvForm } from './JvForm';
 import { ReraAccountCard } from './ReraAccountCard';
+import { ReraQuarterCard } from './ReraQuarter';
 import { AuthorityBadge, JvStatusBadge, SignOffBadge, TrancheBadge } from './parts';
 import { trancheBody, trancheDraft, TrancheFields, type TrancheDraft } from './TrancheFields';
 import { paymentRequestKey, readPaymentRequest } from './paymentRequest';
@@ -292,6 +293,7 @@ function JvView({ jv }: { jv: JvDetail }) {
           {jv.shareModel === 'area' && jv.totalSaleableSqft != null && <LandownerUnits jv={jv} />}
           {jv.shareModel === 'revenue' && <LandownerStatementCard jvId={jv.id} />}
           {jv.projectId && <ReraAccountCard projectId={jv.projectId} />}
+          {jv.projectId && <ReraQuarterCard projectId={jv.projectId} />}
           <Card title="Landowners" bodyClassName="p-0">
             <ul className="divide-y divide-slate-100">
               {jv.landowners.map((o) => (
