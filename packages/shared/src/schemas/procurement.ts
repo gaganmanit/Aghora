@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_LINE_PAISE, purchaseBillAmounts, type DocAmounts } from "./bills";
 import { dateSchema } from "./accounting";
+import { parseCsv } from "../bankcsv";
 
 /** Document prefixes of the procurement series (gapless per FY, like the ledger's). */
 export const INDENT_PREFIX = "IND";
@@ -397,4 +398,68 @@ export function matchLine(l: {
 export function withinOrder(orderedMilli: bigint, alreadyMilli: bigint, acceptedMilli: bigint, tolerancePct: number): boolean {
   const tolBps = BigInt(Math.round(tolerancePct * 100));
   return (alreadyMilli + acceptedMilli) * 10000n <= orderedMilli * (10000n + tolBps);
+}
+
+// --- Pass 9, 1.10: add items from a list ----------------------------------------------------------
+
+/** The list's header, in this order. */
+export const ITEM_IMPORT_HEADER = ["code", "name", "category", "uom", "hsn", "gst_pct"] as const;
+export const ITEM_IMPORT_MAX_ROWS = 500;
+
+export const itemImportSchema = z
+  .object({
+    /** CSV text with the header `code,name,category,uom,hsn,gst_pct`. */
+    csv: z.string().min(1, "Paste the list or choose the file").max(500_000),
+    /** Row numbers (1 = first item) to add even though a similar name exists. */
+    createAnyway: z.array(z.number().int().min(1).max(ITEM_IMPORT_MAX_ROWS)).max(ITEM_IMPORT_MAX_ROWS).optional(),
+  })
+  .strict();
+export type ItemImport = z.infer<typeof itemImportSchema>;
+
+/** One row of the list as read: the item to create, or what is wrong with it. */
+export interface ItemImportRow {
+  row: number;
+  code: string;
+  name: string;
+  item?: z.infer<typeof itemCreateSchema>;
+  error?: string;
+}
+
+/** Text a spreadsheet would run as a formula (the same guard as csvCell, on the way in). */
+const FORMULA_RE = /^[\t\r\n]|^\s*[=+\-@]/;
+
+/**
+ * Reads the item list. Header problems refuse the whole list; each row is checked on its own
+ * (code, name, category, unit, HSN, GST %), and a cell that starts like a spreadsheet formula
+ * is an error. Codes repeated in the list are errors on the later rows. GST rates and what is
+ * already in the item master are checked by the API.
+ */
+export function readItemList(csv: string): { error?: string; rows: ItemImportRow[] } {
+  const all = parseCsv(csv);
+  const head = (all[0] ?? []).map((h) => h.trim().toLowerCase());
+  if (ITEM_IMPORT_HEADER.some((h, i) => head[i] !== h)) return { error: `The first line must be ${ITEM_IMPORT_HEADER.join(",")}`, rows: [] };
+  const body = all.slice(1);
+  if (body.length === 0) return { error: "The list has no items", rows: [] };
+  if (body.length > ITEM_IMPORT_MAX_ROWS) return { error: `Up to ${ITEM_IMPORT_MAX_ROWS} items at a time`, rows: [] };
+  const seen = new Set<string>();
+  return {
+    rows: body.map((cells, i) => {
+      const [code = "", name = "", category = "", uom = "", hsn = "", gst = ""] = cells.map((c) => c.trim());
+      const row = { row: i + 1, code: code.toUpperCase(), name };
+      if (cells.some((c) => FORMULA_RE.test(c) && !/^-?\d+(\.\d+)?$/.test(c.trim()))) return { ...row, error: "A cell starts like a spreadsheet formula (=, +, - or @). Remove that character." };
+      if (!/^\d+(\.\d{1,2})?$/.test(gst)) return { ...row, error: "Enter GST as a percentage, like 18" };
+      const parsed = itemCreateSchema.safeParse({ code, name, category: category.toLowerCase(), uom, hsnSac: hsn || null, gstBps: Math.round(Number(gst) * 100) });
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0]!;
+        const field = String(issue.path[0] ?? "");
+        const label: Record<string, string> = { code: "Code", name: "Name", category: "Category", uom: "Unit", hsnSac: "HSN", gstBps: "GST" };
+        const message = field === "category" ? `Category must be one of ${ITEM_CATEGORIES.join(", ")}` : `${label[field] ?? field}: ${issue.message}`;
+        return { ...row, error: message };
+      }
+      if (seen.has(parsed.data.code)) return { ...row, error: "This code is already in this list" };
+      seen.add(parsed.data.code);
+      const { confirmDuplicate: _c, ...item } = parsed.data;
+      return { ...row, item };
+    }),
+  };
 }

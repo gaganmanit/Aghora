@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, ITEM_CATEGORIES, can, itemCreateSchema, itemPatchSchema, normaliseItemName, type ItemCreate } from '@aghora/shared';
+import { ERROR_MESSAGES, ITEM_CATEGORIES, can, itemCreateSchema, itemImportSchema, itemPatchSchema, normaliseItemName, readItemList, type ItemCreate } from '@aghora/shared';
+import { getSetting } from '../masters/settings.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import { assertGstRates } from '../bills/common.js';
@@ -206,6 +207,37 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  // Pass 9, 1.10: add items from a list (CSV): a preview marks each row, then one transaction adds them.
+  const importers = [app.authenticate, requirePermission('masters.write'), requirePermission('purchase.manage')];
+  app.post('/api/items/import/preview', { preHandler: importers }, async (req) => {
+    const { csv } = itemImportSchema.parse(req.body);
+    return { rows: (await checkItemList(app.db, csv)).map(({ item: _i, ...r }) => r) };
+  });
+
+  app.post('/api/items/import', { preHandler: importers }, async (req, reply) => {
+    const { csv, createAnyway = [] } = itemImportSchema.parse(req.body);
+    const anyway = new Set(createAnyway);
+    const result = await app.db.transaction(async (tx) => {
+      const actor = await currentItemEditor(tx, req.user.id);
+      // Two imports at once must not both add the same code or name.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('item-import'))`);
+      const rows = await checkItemList(tx, csv);
+      if (rows.some((r) => r.status === 'error')) return { rows };
+      let added = 0;
+      for (const r of rows) {
+        if (r.status === 'possible_duplicate' && !anyway.has(r.row)) continue;
+        const [created] = await tx.insert(items).values({ ...r.item!, hsnSac: r.item!.hsnSac ?? null, reorderLevel: r.item!.reorderLevel ?? null }).returning();
+        await writeAudit(tx, { ...auditContext(req), actor, action: 'create', entity: 'items', entityId: created!.id, after: { ...created, importedFromList: true, row: r.row } });
+        added += 1;
+      }
+      return { rows, added };
+    });
+    if (result.added === undefined) {
+      return reply.status(422).send({ code: 'IMPORT_HAS_ERRORS', message: ERROR_MESSAGES.IMPORT_HAS_ERRORS, details: { rows: result.rows.map(({ item: _i, ...r }) => r) } });
+    }
+    return reply.status(201).send({ added: result.added });
+  });
+
   app.patch('/api/items/:id', { preHandler: write }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = itemPatchSchema.parse(req.body);
@@ -295,4 +327,34 @@ export async function purchaseHistory(db: DbOrTx, itemId: string, limit = 10) {
     .where(and(eq(purchaseOrderLines.itemId, itemId), eq(purchaseOrders.status, 'posted')))
     .orderBy(desc(purchaseOrders.poDate), desc(purchaseOrders.issuedAt), desc(purchaseOrderLines.lineNo))
     .limit(limit);
+}
+
+type ImportStatus = 'new' | 'possible_duplicate' | 'error';
+/**
+ * Pass 9, 1.10: each row of an item list as new, a possible duplicate (the same check as a
+ * single create: a similar name, here or earlier in the list) or an error (bad cell, a code
+ * already taken, or a GST rate not in Settings).
+ */
+async function checkItemList(db: DbOrTx, csv: string) {
+  const read = readItemList(csv);
+  if (read.error) throw new DomainError('IMPORT_BAD_LIST', 422, read.error);
+  const existing = await db.select({ code: items.code, name: items.name }).from(items).orderBy(asc(items.name));
+  const codes = new Set(existing.map((i) => i.code));
+  const byName = new Map<string, string[]>();
+  for (const i of existing) byName.set(normaliseItemName(i.name), [...(byName.get(normaliseItemName(i.name)) ?? []), `${i.name} (${i.code})`]);
+  const rates = await getSetting<number[]>(db, 'gst.rates');
+  const listed = new Map<string, number>();
+  return read.rows.map((r) => {
+    const out = { row: r.row, code: r.code, name: r.name, item: r.item };
+    if (r.error || !r.item) return { ...out, status: 'error' as ImportStatus, message: r.error };
+    if (codes.has(r.item.code)) return { ...out, status: 'error' as ImportStatus, message: 'An item with this code already exists' };
+    if (!rates.includes(r.item.gstBps)) return { ...out, status: 'error' as ImportStatus, message: ERROR_MESSAGES.IMPORT_GST_RATE(String(r.item.gstBps / 100)) };
+    const key = normaliseItemName(r.item.name);
+    const matches = byName.get(key);
+    const earlier = listed.get(key);
+    listed.set(key, earlier ?? r.row);
+    if (matches?.length) return { ...out, status: 'possible_duplicate' as ImportStatus, message: ERROR_MESSAGES.ITEM_POSSIBLE_DUPLICATE(matches.join(', ')) };
+    if (earlier !== undefined) return { ...out, status: 'possible_duplicate' as ImportStatus, message: `Row ${earlier} of this list has nearly the same name` };
+    return { ...out, status: 'new' as ImportStatus };
+  });
 }

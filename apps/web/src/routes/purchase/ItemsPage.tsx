@@ -27,6 +27,7 @@ import {
 } from '../../components/ui';
 import { bpsLabel, docSettings, useSettings } from '../../masterData';
 import { useItems } from './parts';
+import { ItemImportButton } from './ItemImport';
 import { CATEGORY_LABEL, fmtQty, itemKey, ITEMS_KEY, type Item, type ItemDetail } from './types';
 
 type Tab = ItemCategory | '';
@@ -96,9 +97,12 @@ export function ItemsPage() {
         description="Materials, tools and machinery the sites buy, with unit and GST."
         actions={
           canAdd && (
-            <Button icon={Plus} onClick={() => setAdding(true)}>
-              New item
-            </Button>
+            <>
+              <ItemImportButton />
+              <Button icon={Plus} onClick={() => setAdding(true)}>
+                New item
+              </Button>
+            </>
           )
         }
       />
