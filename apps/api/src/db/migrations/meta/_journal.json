@@ -456,6 +456,13 @@
       "when": 1797302400000,
       "tag": "0066_jv_tranche_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797302500000,
+      "tag": "0067_issue_work_order",
+      "breakpoints": true
     }
   ]
 }

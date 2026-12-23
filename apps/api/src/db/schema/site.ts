@@ -172,6 +172,8 @@ export const dprMaterials = pgTable(
       .references(() => items.id),
     qty: qty('qty').notNull(),
     contractorId: uuid('contractor_id').references(() => parties.id),
+    /** The contractor's work order the material was for (Pass 8, 3.1); null on older rows. */
+    workOrderId: uuid('work_order_id'),
     note: text('note'),
   },
   (t) => [unique('dpr_materials_line_unique').on(t.dprId, t.lineNo), check('dpr_materials_qty_check', sql`${t.qty} > 0`)],

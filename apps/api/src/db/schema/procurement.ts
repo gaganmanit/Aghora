@@ -395,6 +395,8 @@ export const stockMovements = pgTable(
     journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
     /** An issue to work: the labour contractor who took it; null is direct work (Pass 7, 4.1). */
     contractorId: uuid('contractor_id').references(() => parties.id),
+    /** The contractor's work order the material is for (Pass 8, 3.1); the foreign key is in migration 0067. */
+    workOrderId: uuid('work_order_id'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -402,6 +404,7 @@ export const stockMovements = pgTable(
   },
   (t) => [
     check('stock_movements_contractor_check', sql`${t.contractorId} is null or ${t.type} = 'ISSUE'`),
+    check('stock_movements_work_order_check', sql`${t.workOrderId} is null or ${t.contractorId} is not null`),
     check('stock_movements_type_check', sql`${t.type} in ('GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT')`),
     check('stock_movements_qty_check', sql`${t.qty} <> 0`),
     check('stock_movements_unit_cost_check', sql`${t.unitCostPaise} >= 0`),

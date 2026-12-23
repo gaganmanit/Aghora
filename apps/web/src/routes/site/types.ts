@@ -66,6 +66,9 @@ export interface DprMaterialRow {
   qty: string;
   contractorId: string | null;
   contractorName: string | null;
+  /** Pass 8, 3.1: the contractor's work order the material was for. */
+  workOrderId?: string | null;
+  workOrderNo?: string | null;
   note: string | null;
 }
 
@@ -160,7 +163,7 @@ export interface DprContext {
   received: Receipt[];
   issued: Issue[];
   /** The day's issues by who was given the material (null: direct work). */
-  issuedByContractor?: Array<{ itemId: string; contractorId: string | null; qty: string }>;
+  issuedByContractor?: Array<{ itemId: string; contractorId: string | null; workOrderId?: string | null; workOrderNo?: string | null; qty: string }>;
   /** The latest submitted report before this day, for "Start from the last report". */
   previous?: {
     date: string;

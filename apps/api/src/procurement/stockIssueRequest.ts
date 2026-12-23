@@ -20,6 +20,8 @@ export function stockIssueRequestFields(input: StockIssue, actorId: string) {
     date: input.date, qty: milliToQty(qtyToMilli(input.qty)), note: input.note?.trim() ?? null,
     // Named only when given, so an issue to direct work keeps the fingerprint it always had.
     ...(input.contractorId ? { contractorId: input.contractorId.toLowerCase() } : {}),
+    // Pass 8, 3.1: the work order, likewise only when named.
+    ...(input.workOrderId ? { workOrderId: input.workOrderId.toLowerCase() } : {}),
   })).digest('hex');
   return { requestId: input.requestId.toLowerCase(), requestFingerprint };
 }

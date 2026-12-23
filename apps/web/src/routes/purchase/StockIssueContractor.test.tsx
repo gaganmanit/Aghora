@@ -10,7 +10,7 @@ import { todayIst } from '../../workflow';
 import type { StockBalance } from './types';
 
 const server = setupServer(), supervisor = { ...user('supervisor'), projectIds: [PROJECT.id] }, itemId = newId(), date = todayIst();
-const gupta = { id: newId(), name: 'Gupta Masonry' };
+const gupta = { id: newId(), name: 'Gupta Masonry' }, brickwork = newId();
 const balance: StockBalance = { projectId: PROJECT.id, projectCode: PROJECT.code, projectName: PROJECT.name, itemId, itemCode: 'CEM', itemName: 'Cement OPC 53', category: 'material', uom: 'bag', reorderLevel: null, qty: '100', receivedQty: '100', issuedQty: '0', lastMovement: date, low: false };
 let posted: Array<Record<string, unknown>>;
 let woQueries: string[];
@@ -31,14 +31,14 @@ beforeEach(() => {
       woQueries.push(new URL(request.url).search);
       // Two open orders of the same contractor: named once in the list.
       return HttpResponse.json([
-        { id: newId(), contractorId: gupta.id, contractorName: gupta.name, projectId: PROJECT.id, status: 'posted', workStatus: 'open' },
-        { id: newId(), contractorId: gupta.id, contractorName: gupta.name, projectId: PROJECT.id, status: 'posted', workStatus: 'open' },
+        { id: brickwork, docNo: 'WO/26-27/0001', title: 'Brickwork', contractorId: gupta.id, contractorName: gupta.name, projectId: PROJECT.id, status: 'posted', workStatus: 'open' },
+        { id: newId(), docNo: 'WO/26-27/0002', title: 'Plaster', contractorId: gupta.id, contractorName: gupta.name, projectId: PROJECT.id, status: 'posted', workStatus: 'open' },
       ]);
     }),
     http.post('/api/stock/issues', async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       posted.push(body);
-      return HttpResponse.json({ id: newId(), createdBy: supervisor.id, requestId: body.requestId, projectId: body.projectId, itemId: body.itemId, date: body.date, qty: '-' + body.qty, note: body.note, contractorId: body.contractorId ?? null }, { status: 201 });
+      return HttpResponse.json({ id: newId(), createdBy: supervisor.id, requestId: body.requestId, projectId: body.projectId, itemId: body.itemId, date: body.date, qty: '-' + body.qty, note: body.note, contractorId: body.contractorId ?? null, workOrderId: body.workOrderId ?? null }, { status: 201 });
     }),
   );
 });
@@ -51,10 +51,12 @@ it('names the contractor given the material, from those with an open work order 
   await waitFor(() => expect([...picker.options].map((o) => o.textContent)).toEqual(['Direct work (no contractor)', gupta.name]));
   expect(woQueries).toEqual([`?projectId=${PROJECT.id}&open=true`]);
   await userEvent.selectOptions(picker, gupta.id);
+  // Pass 8, 3.1: two open orders, so the issue says which one.
+  await userEvent.selectOptions(within(dialog).getByLabelText('For which work order?'), brickwork);
   await userEvent.type(within(dialog).getByLabelText(/^Quantity used/), '40');
   await userEvent.click(within(dialog).getByRole('button', { name: 'Issue' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Issue to work' })).toBeNull());
-  expect(posted).toEqual([expect.objectContaining({ projectId: PROJECT.id, itemId, qty: '40', contractorId: gupta.id })]);
+  expect(posted).toEqual([expect.objectContaining({ projectId: PROJECT.id, itemId, qty: '40', contractorId: gupta.id, workOrderId: brickwork })]);
   expectEachMessageOnce(container);
 });
 

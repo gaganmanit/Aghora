@@ -57,10 +57,12 @@ describe('material issued to a named contractor', () => {
     expect(row!.contractorId).toBe(contractorA);
 
     const ctx = ok(await call(w.app, w.supervisor, 'GET', `/api/projects/${w.projectId}/dpr-context/${TODAY}`));
+    // Pass 8, 3.1: the contractor's only open order is filled in on the issue.
     expect(ctx.issuedByContractor).toEqual([
-      { itemId: cement, contractorId: contractorA, qty: '40.000' },
-      { itemId: cement, contractorId: null, qty: '10.000' },
+      { itemId: cement, contractorId: contractorA, workOrderId: toA.workOrderId, workOrderNo: expect.any(String), qty: '40.000' },
+      { itemId: cement, contractorId: null, workOrderId: null, workOrderNo: null, qty: '10.000' },
     ]);
+    expect(toA.workOrderId).toEqual(expect.any(String));
     // The day's total is unchanged: the report still checks its split against it.
     expect(ctx.issued).toEqual([expect.objectContaining({ itemId: cement, qty: '50.000' })]);
   });

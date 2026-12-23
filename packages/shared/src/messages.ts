@@ -242,4 +242,7 @@ export const ERROR_MESSAGES = {
   NOTHING_OVERDUE: 'No stage of this booking is overdue, so there is nothing to remind the client about.',
   NOT_A_DEVELOPMENT_PROJECT: 'Only a development project has a RERA account.',
   NOT_A_BANK_ACCOUNT: 'Choose a bank account under Bank Accounts (1120) as the RERA account.',
+  // Pass 8, Group 3: stock and assets, contracts, site reporting.
+  WORK_ORDER_REQUIRED: 'Choose the work order this material is for.',
+  WORK_ORDER_NOT_CONTRACTORS: "That work order is not this contractor's open order on this site. Choose one of theirs.",
 } as const;

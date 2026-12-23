@@ -1,4 +1,4 @@
-import { can, formatINR, RECOVERY } from '@aghora/shared';
+import { can, ERROR_MESSAGES, formatINR, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ArrowDownLeft, ArrowUpRight, Boxes, Hammer, IndianRupee, TriangleAlert, Warehouse } from 'lucide-react';
@@ -278,6 +278,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
   const [qty, setQty] = useState(initialIntent?.qty ?? '');
   const [note, setNote] = useState(initialIntent?.note ?? '');
   const [contractorId, setContractorId] = useState(initialIntent?.contractorId ?? '');
+  const [workOrderId, setWorkOrderId] = useState(initialIntent?.workOrderId ?? '');
   const [tried, setTried] = useState(false);
   const [verifiedAccess, setVerifiedAccess] = useState(!initialIntent);
   const [privateRequest, setPrivateRequest] = useState(false);
@@ -295,13 +296,17 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
   // Only contractors with an issued, open work order on the site can be given material.
   const siteOrders = useQuery({
     queryKey: [...STOCK_KEY, 'open-orders', actorId, projectId],
-    queryFn: () => api<Array<{ contractorId: string; contractorName: string }>>(`/api/work-orders?projectId=${projectId}&open=true`),
+    queryFn: () => api<Array<{ id: string; docNo: string | null; title: string; contractorId: string; contractorName: string }>>(`/api/work-orders?projectId=${projectId}&open=true`),
     enabled: !!projectId && !intent,
   });
+  // Pass 8, 3.1: with more than one open order the issue says which one the material is for.
+  const theirOrders = (siteOrders.data ?? []).filter((wo) => wo.contractorId === contractorId);
+  const chooseOrder = !intent && theirOrders.length > 1;
+  const orderError = chooseOrder && !theirOrders.some((wo) => wo.id === workOrderId) ? ERROR_MESSAGES.WORK_ORDER_REQUIRED : undefined;
   const contractors = [...new Map((siteOrders.data ?? []).map((wo) => [wo.contractorId, wo.contractorName])).entries()];
   if (intent?.contractorId && !contractors.some(([id]) => id === intent.contractorId)) contractors.push([intent.contractorId, intent.contractorName ?? 'Contractor']);
   const adopt = (record: StockIssueIntent) => {
-    setIntent(record); setProjectId(record.projectId); setItemId(record.itemId); setDate(record.date); setQty(record.qty); setNote(record.note ?? ''); setContractorId(record.contractorId ?? '');
+    setIntent(record); setProjectId(record.projectId); setItemId(record.itemId); setDate(record.date); setQty(record.qty); setNote(record.note ?? ''); setContractorId(record.contractorId ?? ''); setWorkOrderId(record.workOrderId ?? '');
     onPending(record);
   };
   const checkAccess = async (target: string) => {
@@ -346,6 +351,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
       const receipt = await api<StockIssueReceipt>('/api/stock/issues', { method: 'POST', body: {
         projectId: record.projectId, itemId: record.itemId, date: record.date, qty: record.qty, note: record.note,
         ...(record.contractorId ? { contractorId: record.contractorId } : {}),
+        ...(record.workOrderId ? { workOrderId: record.workOrderId } : {}),
         requestId: record.requestId, expectedOperatorId: actorId,
       } });
       await confirmed(receipt, record);
@@ -392,12 +398,14 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
   const frozen = !!intent || busy;
   const submit = (event: React.FormEvent) => {
     event.preventDefault(); setTried(true);
-    if (actionStarted.current || intent || busy || contextError || Object.values(errs).some(Boolean) || !bal) return;
+    if (actionStarted.current || intent || busy || contextError || Object.values(errs).some(Boolean) || orderError || !bal) return;
     actionStarted.current = true; check.reset();
     const given = contractors.find(([id]) => id === contractorId);
+    const order = chooseOrder ? theirOrders.find((wo) => wo.id === workOrderId) : undefined;
     save.mutate({ version: 1, actorId, requestId: crypto.randomUUID(), projectId, itemId, date, qty: qty.trim(), note: note.trim() || null,
       projectCode: bal.projectCode, projectName: bal.projectName, itemName: bal.itemName, uom: bal.uom,
-      ...(given ? { contractorId: given[0], contractorName: given[1] } : {}) });
+      ...(given ? { contractorId: given[0], contractorName: given[1] } : {}),
+      ...(given && order ? { workOrderId: order.id, workOrderNo: order.docNo } : {}) });
   };
   const err = (key: keyof typeof errs) => tried && !intent ? errs[key] : undefined;
   const selectedSite = intent ? { id: intent.projectId, code: intent.projectCode, name: intent.projectName } : null;
@@ -423,7 +431,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
       <ErrorBanner error={check.error ?? save.error ?? contextError} />
       {!reveal && <p className="text-sm text-slate-600">{RECOVERY.checkingAccess('stock issue')}</p>}
       {reveal && <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
-        <Field label="Site" error={err('projectId')}><Select value={projectId} disabled={frozen} aria-invalid={!!err('projectId')} onChange={event => { setProjectId(event.target.value); setItemId(''); setContractorId(''); }}>
+        <Field label="Site" error={err('projectId')}><Select value={projectId} disabled={frozen} aria-invalid={!!err('projectId')} onChange={event => { setProjectId(event.target.value); setItemId(''); setContractorId(''); setWorkOrderId(''); }}>
           <option value="">Choose the site</option>{availableSites.map(p => <option key={p.id} value={p.id}>{p.code} {p.name}</option>)}
         </Select></Field>
         <Field label="Date"><Input type="date" value={date} disabled={frozen} max={todayIst()} onChange={event => setDate(event.target.value)} /></Field>
@@ -439,11 +447,18 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
         <Field label="Used for (optional)"><Input inputSize="lg" maxLength={300} value={note} disabled={frozen} placeholder="e.g. Slab, 3rd floor" onChange={event => setNote(event.target.value)} /></Field>
         <Field label="Given to (contractor)" className="sm:col-span-2"
           hint={siteOrders.isError ? 'Contractors could not be loaded. The issue can still be recorded as direct work.' : 'The daily report starts with this split.'}>
-          <Select value={contractorId} disabled={frozen || !projectId} onChange={event => setContractorId(event.target.value)}>
+          <Select value={contractorId} disabled={frozen || !projectId} onChange={event => { setContractorId(event.target.value); setWorkOrderId(''); }}>
             <option value="">Direct work (no contractor)</option>
             {contractors.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </Select>
         </Field>
+        {chooseOrder && <Field label="For which work order?" className="sm:col-span-2" error={tried ? orderError : undefined}>
+          <Select value={workOrderId} disabled={frozen} aria-invalid={!!(tried && orderError)} onChange={event => setWorkOrderId(event.target.value)}>
+            <option value="">Choose the work order</option>
+            {theirOrders.map((wo) => <option key={wo.id} value={wo.id}>{wo.docNo} {wo.title}</option>)}
+          </Select>
+        </Field>}
+        {intent?.workOrderNo && <p className="text-sm text-slate-600 sm:col-span-2">For work order {intent.workOrderNo}</p>}
       </form>}
     </div>
   </Dialog>;

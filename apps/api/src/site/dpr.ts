@@ -8,6 +8,7 @@ import {
   dateSchema,
   DOC_STATUSES,
   DPR_PREFIX,
+  ERROR_MESSAGES,
   dprCreateSchema,
   dprPatchSchema,
   fyOf,
@@ -139,23 +140,27 @@ export async function issuesOn(db: DbOrTx, projectId: string, date: string) {
 }
 
 /**
- * The same day's issues split by who was given the material: one entry per item and contractor
- * named at issue (null: direct work), by item name, the named contractors first.
+ * The same day's issues split by who was given the material and for which of their work orders
+ * (Pass 8, 3.1): one entry per item, contractor and order named at issue (null: direct work, or
+ * an older issue that named no order), by item name, the named contractors first.
  */
 export async function issuesByContractorOn(db: DbOrTx, projectId: string, date: string) {
   const rows = await db
     .select({
       itemId: stockMovements.itemId,
       contractorId: stockMovements.contractorId,
+      workOrderId: stockMovements.workOrderId,
+      workOrderNo: workOrders.docNo,
       qty: sql<string>`(-sum(${stockMovements.qty}))::numeric(14,3)::text`,
     })
     .from(stockMovements)
     .innerJoin(items, eq(items.id, stockMovements.itemId))
     .leftJoin(parties, eq(parties.id, stockMovements.contractorId))
+    .leftJoin(workOrders, eq(workOrders.id, stockMovements.workOrderId))
     .where(and(eq(stockMovements.projectId, projectId), eq(stockMovements.date, date), eq(stockMovements.type, 'ISSUE')))
-    .groupBy(stockMovements.itemId, items.name, stockMovements.contractorId, parties.name)
-    .orderBy(asc(items.name), sql`${stockMovements.contractorId} is null`, asc(parties.name));
-  return rows.map((r) => ({ itemId: r.itemId, contractorId: r.contractorId, qty: qtyOut(r.qty)! }));
+    .groupBy(stockMovements.itemId, items.name, stockMovements.contractorId, parties.name, stockMovements.workOrderId, workOrders.docNo)
+    .orderBy(asc(items.name), sql`${stockMovements.contractorId} is null`, asc(parties.name), sql`${workOrders.docNo} nulls last`);
+  return rows.map((r) => ({ itemId: r.itemId, contractorId: r.contractorId, workOrderId: r.workOrderId, workOrderNo: r.workOrderNo, qty: qtyOut(r.qty)! }));
 }
 
 /**
@@ -266,6 +271,28 @@ async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser): Promise
     };
   });
 
+  // Pass 8, 3.1: a material row may name one of its contractor's open orders on the site.
+  const named = input.materials.filter((m) => m.workOrderId);
+  const openOrders = named.length || input.materials.some((m) => m.contractorId)
+    ? await db
+        .select({ id: workOrders.id, contractorId: workOrders.contractorId })
+        .from(workOrders)
+        .where(and(eq(workOrders.projectId, input.projectId), eq(workOrders.status, 'posted'), eq(workOrders.workStatus, 'open')))
+    : [];
+  const materialOrder = (m: DprCreate['materials'][number]): string | null => {
+    if (m.workOrderId) {
+      const wo = openOrders.find((o) => o.id === m.workOrderId!.toLowerCase());
+      if (!m.contractorId || !wo || wo.contractorId !== m.contractorId.toLowerCase()) {
+        throw new DomainError('WORK_ORDER_NOT_CONTRACTORS', 422, ERROR_MESSAGES.WORK_ORDER_NOT_CONTRACTORS);
+      }
+      return wo.id;
+    }
+    // Filled in when the contractor has only one open order here; otherwise "given without an order".
+    const theirs = m.contractorId ? openOrders.filter((o) => o.contractorId === m.contractorId!.toLowerCase()) : [];
+    return theirs.length === 1 ? theirs[0]!.id : null;
+  };
+  const materials = input.materials.map((m, n) => ({ lineNo: n + 1, itemId: m.itemId, qty: m.qty, contractorId: m.contractorId ?? null, workOrderId: materialOrder(m), note: m.note ?? null }));
+
   const itemIds = [...new Set(input.materials.map((m) => m.itemId))];
   if (itemIds.length) {
     const found = await db.select({ id: items.id }).from(items).where(inArray(items.id, itemIds));
@@ -283,7 +310,7 @@ async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser): Promise
     },
     manpower: input.manpower.map((m, n) => ({ lineNo: n + 1, source: 'contractor' as const, contractorId: m.contractorId, trade: m.trade, headcount: m.headcount, note: m.note ?? null })),
     work,
-    materials: input.materials.map((m, n) => ({ lineNo: n + 1, itemId: m.itemId, qty: m.qty, contractorId: m.contractorId ?? null, note: m.note ?? null })),
+    materials,
     hindrances: input.hindrances.map((h, n) => ({
       sourceId: h.id?.toLowerCase(),
       lineNo: n + 1,
@@ -409,9 +436,10 @@ export async function getDpr(db: DbOrTx, id: string) {
     .where(eq(dprWork.dprId, id))
     .orderBy(asc(dprWork.lineNo));
   const materials = await db
-    .select({ lineNo: dprMaterials.lineNo, itemId: dprMaterials.itemId, itemName: items.name, uom: items.uom, qty: dprMaterials.qty, contractorId: dprMaterials.contractorId, note: dprMaterials.note })
+    .select({ lineNo: dprMaterials.lineNo, itemId: dprMaterials.itemId, itemName: items.name, uom: items.uom, qty: dprMaterials.qty, contractorId: dprMaterials.contractorId, workOrderId: dprMaterials.workOrderId, workOrderNo: workOrders.docNo, note: dprMaterials.note })
     .from(dprMaterials)
     .innerJoin(items, eq(items.id, dprMaterials.itemId))
+    .leftJoin(workOrders, eq(workOrders.id, dprMaterials.workOrderId))
     .where(eq(dprMaterials.dprId, id))
     .orderBy(asc(dprMaterials.lineNo));
   const hindrances = await db.select().from(dprHindrances).where(eq(dprHindrances.dprId, id)).orderBy(asc(dprHindrances.lineNo));
@@ -499,7 +527,7 @@ function asInput(d: DprDetail): DprCreate {
     notes: d.notes,
     manpower: d.manpower.filter((m) => m.source === 'contractor').map((m) => ({ contractorId: m.contractorId!, trade: m.trade, headcount: m.headcount, note: m.note })),
     work: d.work.map((w) => ({ activity: w.activity, location: w.location, qty: w.qty ? trimQty(w.qty) : null, uom: w.uom, pctComplete: w.pctComplete, woItemId: w.woItemId, contractorId: w.contractorId, normId: w.normId })),
-    materials: d.materials.map((m) => ({ itemId: m.itemId, qty: trimQty(m.qty), contractorId: m.contractorId, note: m.note })),
+    materials: d.materials.map((m) => ({ itemId: m.itemId, qty: trimQty(m.qty), contractorId: m.contractorId, workOrderId: m.workOrderId, note: m.note })),
     hindrances: d.hindrances.map((x) => ({ id: x.id, category: x.category as DprCreate['hindrances'][number]['category'], description: x.description, hoursLost: x.hoursLost == null ? null : Number(x.hoursLost) })),
   };
 }

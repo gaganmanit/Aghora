@@ -1,0 +1,39 @@
+import { expect } from 'vitest';
+import { call, type BillWorld } from './fixtures.js';
+
+const ok = (res: { statusCode: number; body: string }, status = 200) => {
+  expect(res.statusCode, res.body).toBe(status);
+  return JSON.parse(res.body);
+};
+
+/**
+ * An issued (approved) work order for `contractor` on `projectId` (the world's project by
+ * default): one scope line of 100 cum, optionally with a material norm and milestones.
+ */
+export async function issuedWorkOrder(
+  w: BillWorld,
+  contractor: string,
+  title: string,
+  opts: { projectId?: string; normId?: string; woDate?: string; milestones?: Array<{ name: string; dueDate?: string | null }> } = {},
+): Promise<{ id: string; itemId: string; docNo: string }> {
+  const card = ok(await call(w.app, w.accountant, 'POST', '/api/rate-cards', {
+    contractorId: contractor,
+    title: `${title} rates`,
+    validFrom: '2026-11-01',
+    items: [{ description: `${title} labour`, uom: 'cum', measureType: 'volume', ratePaise: 120_000, gstBps: 0, ...(opts.normId ? { normId: opts.normId } : {}) }],
+  }), 201);
+  const wo = ok(await call(w.app, w.accountant, 'POST', '/api/work-orders', {
+    contractorId: contractor, projectId: opts.projectId ?? w.projectId, rateCardId: card.id, contractModel: 'labour_only',
+    title, woDate: opts.woDate ?? '2026-11-15', retentionBps: 500, items: [{ rateItemId: card.items[0].id, qty: '100' }],
+    ...(opts.milestones ? { milestones: opts.milestones } : {}),
+  }), 201);
+  ok(await call(w.app, w.accountant, 'POST', `/api/work-orders/${wo.id}/submit`, {}));
+  ok(await call(w.app, w.manager, 'POST', `/api/work-orders/${wo.id}/verify`, {}));
+  const issued = ok(await call(w.app, w.owner, 'POST', `/api/work-orders/${wo.id}/approve`, {}));
+  return { id: wo.id, itemId: issued.items[0].id, docNo: issued.docNo };
+}
+
+/** A new labour contractor (labour only), by name and PAN. */
+export async function contractor(w: BillWorld, name: string, pan: string): Promise<string> {
+  return ok(await call(w.app, w.accountant, 'POST', '/api/contractors', { name, pan, profile: { model: 'labour_only' } }), 201).id;
+}

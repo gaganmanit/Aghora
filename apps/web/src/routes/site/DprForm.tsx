@@ -45,6 +45,8 @@ interface Mat {
   itemId: string;
   qty: string;
   contractorId: string;
+  /** The contractor's work order the material was for (Pass 8, 3.1); '' when not named. */
+  workOrderId: string;
   note: string | null;
 }
 interface Block {
@@ -114,6 +116,13 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
   const qc = useQueryClient();
   const contractors = (useContractors().data ?? []).filter((c) => c.active && c.model);
   const norms = (useNorms().data ?? []).filter((n) => n.active);
+  // Each contractor's open orders on the site (Pass 8, 3.1): a material row names one when there are several.
+  const ordersOf = new Map<string, Array<{ id: string; no: string; title: string }>>();
+  for (const i of ctx.woItems) {
+    const list = ordersOf.get(i.contractorId) ?? [];
+    if (!list.some((o) => o.id === i.workOrderId)) list.push({ id: i.workOrderId, no: i.woNo ?? '', title: i.woTitle });
+    ordersOf.set(i.contractorId, list);
+  }
   const [weather, setWeather] = useState<Weather>(dpr?.weather ?? 'clear');
   const [weatherNote, setWeatherNote] = useState(dpr?.weatherNote ?? '');
   const [crews, setCrews] = useState<Crew[]>(() =>
@@ -150,9 +159,10 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
           itemId: m.itemId,
           qty: m.qty,
           contractorId: m.contractorId ?? '',
+          workOrderId: m.workOrderId ?? '',
           note: m.note ?? null,
         }))
-      : (ctx.issuedByContractor ?? []).map((i) => ({ key: k(), itemId: i.itemId, qty: trimQty(i.qty), contractorId: i.contractorId ?? '', note: null })),
+      : (ctx.issuedByContractor ?? []).map((i) => ({ key: k(), itemId: i.itemId, qty: trimQty(i.qty), contractorId: i.contractorId ?? '', workOrderId: i.workOrderId ?? '', note: null })),
   );
   const [blocks, setBlocks] = useState<Block[]>(() =>
     (dpr?.hindrances ?? []).map((h) => ({
@@ -266,6 +276,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
       itemId: m.itemId,
       qty: m.qty.trim(),
       contractorId: m.contractorId || null,
+      workOrderId: (m.contractorId && m.workOrderId) || null,
       note: m.note,
     })),
     hindrances: blocks.map((b) => ({
@@ -760,7 +771,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                 />
               </Field>
               <Field compact className="col-span-2 sm:col-span-1" label="Used by">
-                <Select className="min-h-11" value={m.contractorId} onChange={(ev) => setMats((ms) => ms.map((x) => (x.key === m.key ? { ...x, contractorId: ev.target.value } : x)))}>
+                <Select className="min-h-11" value={m.contractorId} onChange={(ev) => setMats((ms) => ms.map((x) => (x.key === m.key ? { ...x, contractorId: ev.target.value, workOrderId: '' } : x)))}>
                   <option value="">Direct work</option>
                   {contractors.map((x) => (
                     <option key={x.id} value={x.id}>
@@ -769,6 +780,18 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                   ))}
                 </Select>
               </Field>
+              {(ordersOf.get(m.contractorId)?.length ?? 0) > 1 && (
+                <Field compact className="col-span-2 sm:col-span-3" label={`Work order for material ${n + 1}`}>
+                  <Select className="min-h-11" value={m.workOrderId} onChange={(ev) => setMats((ms) => ms.map((x) => (x.key === m.key ? { ...x, workOrderId: ev.target.value } : x)))}>
+                    <option value="">Not named</option>
+                    {ordersOf.get(m.contractorId)!.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.no} {o.title}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
             </div>
           );
         })}
@@ -784,6 +807,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                   itemId: left?.itemId ?? '',
                   qty: left ? String(Number(rest.toFixed(3))) : '',
                   contractorId: '',
+                  workOrderId: '',
                   note: null,
                 },
               ]);

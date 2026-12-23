@@ -9,11 +9,14 @@ const intentSchema = z.object({
   projectCode: z.string().max(100), projectName: z.string().max(300), itemName: z.string().max(300), uom: z.string().max(20),
   /** The labour contractor given the material (Pass 7); absent on requests kept before it. */
   contractorId: z.string().uuid().nullable().optional(), contractorName: z.string().max(300).nullable().optional(),
+  /** The contractor's work order the material is for (Pass 8, 3.1): chosen only when they have more than one. */
+  workOrderId: z.string().uuid().nullable().optional(), workOrderNo: z.string().max(100).nullable().optional(),
 }).strict();
 export type StockIssueIntent = z.infer<typeof intentSchema>;
 export interface StockIssueReceipt {
   id: string; createdBy: string; requestId: string; projectId: string; itemId: string; date: string; qty: string; note: string | null;
   contractorId?: string | null;
+  workOrderId?: string | null;
 }
 export const stockIssueStorageKey = (actorId: string) => 'aghora.stock-issue.v1.' + actorId;
 
@@ -59,6 +62,8 @@ export function assertStockIssueReceipt(row: StockIssueReceipt, intent: StockIss
       row.createdBy === intent.actorId && row.requestId === intent.requestId && row.projectId === intent.projectId &&
       row.itemId === intent.itemId && row.date === intent.date && row.note === intent.note &&
       (row.contractorId ?? null) === (intent.contractorId ?? null) &&
+      // The server fills in a contractor's only order, so only a chosen order must come back as chosen.
+      (!intent.workOrderId || row.workOrderId === intent.workOrderId) &&
       /^-\d{1,11}(\.\d{1,3})?$/.test(row.qty) && qtyToMilli(row.qty) === -qtyToMilli(intent.qty);
   } catch { /* A malformed receipt leaves the request unconfirmed. */ }
   if (!matches) throw new ApiError(502, 'STOCK_ISSUE_RESPONSE_MISMATCH', RECOVERY.unexpectedReply('stock issue'));

@@ -110,6 +110,8 @@ export const dprMaterialSchema = z
     itemId: uuid,
     qty: positiveQtySchema,
     contractorId: uuid.nullish(),
+    /** One of the contractor's open work orders on the site (Pass 8, 3.1). */
+    workOrderId: uuid.nullish(),
     note: text(200).nullish(),
   })
   .strict();

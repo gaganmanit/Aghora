@@ -66,17 +66,28 @@ export function unitCost(valuePaise: number, qtyMilli: bigint): number {
 
 /**
  * The contractor named on an issue must be an active contractor with an issued, open work order
- * on the site (CONTRACTOR_NOT_ON_SITE).
+ * on the site (CONTRACTOR_NOT_ON_SITE). The issue names the order the material is for (Pass 8,
+ * 3.1): one of those open orders (WORK_ORDER_NOT_CONTRACTORS otherwise), filled in when there is
+ * only one, and required when there are more (WORK_ORDER_REQUIRED). Returns the order.
  */
-async function assertContractorOnSite(tx: Tx, projectId: string, contractorId: string) {
-  const [c] = await tx.select({ name: parties.name, type: parties.type, active: parties.active }).from(parties).where(eq(parties.id, contractorId));
+export async function issueWorkOrderFor(db: DbOrTx, projectId: string, contractorId: string | null | undefined, workOrderId: string | null | undefined): Promise<string | null> {
+  if (!contractorId) {
+    if (workOrderId) throw new DomainError('WORK_ORDER_NOT_CONTRACTORS', 422, ERROR_MESSAGES.WORK_ORDER_NOT_CONTRACTORS);
+    return null;
+  }
+  const [c] = await db.select({ name: parties.name, type: parties.type, active: parties.active }).from(parties).where(eq(parties.id, contractorId));
   if (!c || c.type !== 'contractor') throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown contractor');
-  const [wo] = await tx
+  const open = await db
     .select({ id: workOrders.id })
     .from(workOrders)
-    .where(and(eq(workOrders.projectId, projectId), eq(workOrders.contractorId, contractorId), eq(workOrders.status, 'posted'), eq(workOrders.workStatus, 'open')))
-    .limit(1);
-  if (!c.active || !wo) throw new DomainError('CONTRACTOR_NOT_ON_SITE', 422, ERROR_MESSAGES.CONTRACTOR_NOT_ON_SITE(c.name));
+    .where(and(eq(workOrders.projectId, projectId), eq(workOrders.contractorId, contractorId), eq(workOrders.status, 'posted'), eq(workOrders.workStatus, 'open')));
+  if (!c.active || open.length === 0) throw new DomainError('CONTRACTOR_NOT_ON_SITE', 422, ERROR_MESSAGES.CONTRACTOR_NOT_ON_SITE(c.name));
+  if (workOrderId) {
+    if (!open.some((o) => o.id === workOrderId.toLowerCase())) throw new DomainError('WORK_ORDER_NOT_CONTRACTORS', 422, ERROR_MESSAGES.WORK_ORDER_NOT_CONTRACTORS);
+    return workOrderId.toLowerCase();
+  }
+  if (open.length > 1) throw new DomainError('WORK_ORDER_REQUIRED', 422, ERROR_MESSAGES.WORK_ORDER_REQUIRED);
+  return open[0]!.id;
 }
 
 /**
@@ -94,7 +105,7 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
   const [project] = await tx.select({ code: projects.code, status: projects.status }).from(projects).where(eq(projects.id, input.projectId));
   if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
   const item = (await loadItems(tx, [input.itemId], { allowInactive: [input.itemId] })).get(input.itemId)!;
-  if (input.contractorId) await assertContractorOnSite(tx, input.projectId, input.contractorId);
+  const workOrderId = await issueWorkOrderFor(tx, input.projectId, input.contractorId, input.workOrderId);
   await lockStock(tx, input.projectId, input.itemId);
   const bal = await stockBalance(tx, input.projectId, input.itemId);
   const want = qtyToMilli(input.qty);
@@ -143,6 +154,7 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
       note: input.note ?? null,
       journalEntryId: entry?.entryId ?? null,
       contractorId: input.contractorId ?? null,
+      workOrderId,
       createdBy: user.id,
       ...stockIssueRequestFields(input, user.id),
     })
@@ -221,6 +233,8 @@ export async function stockMovementRows(db: DbOrTx, f: { projectId?: string; ite
       note: stockMovements.note,
       contractorId: stockMovements.contractorId,
       contractorName: sql<string | null>`(select p.name from parties p where p.id = ${stockMovements.contractorId})`,
+      workOrderId: stockMovements.workOrderId,
+      workOrderNo: sql<string | null>`(select wo.doc_no from work_orders wo where wo.id = ${stockMovements.workOrderId})`,
       createdByName: users.name,
       createdAt: stockMovements.createdAt,
     })
