@@ -1,4 +1,5 @@
--- Pass 8 production pre-check (review of 23 Dec 2026: I-1, I-2, I-4; migrations 0058-0076).
+-- Pass 8 production pre-check (review of 23 Dec 2026: I-1, I-2, I-4; migrations 0058-0076;
+-- re-review deploy note 4: the first escalation run).
 -- READ ONLY. Run before deploying, against the database as it is (production is at 0057), e.g.
 --   docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f - < precheck.sql
 -- It can be run again after the deploy: the parts that need a later table or column check first
@@ -164,5 +165,91 @@ order by t;
 
 \echo '== 11. Migrations applied (production: 57 before the deploy, 75 after; there is no 0062)'
 select count(*) as applied from drizzle.__drizzle_migrations;
+
+-- 12. First escalation run (re-review deploy note 4). Migrations 0061 and 0070 add active rules
+--     for these sources, and each ticket's "since" is taken from the document's own dates, so old
+--     items open tickets that are already old and can reach the owner on the first run. If the
+--     counts are large, raise the rules' level hours or pause them on the Escalations screen for
+--     the first day. "Today" is the date in India. The owner's level uses the rule's level-3 hours
+--     once the rule exists, and the default otherwise (168, 168 and 72 hours).
+\echo '== 12a. itc_180_days: posted bills with input credit and an amount still to pay'
+with today as (select (now() at time zone 'Asia/Kolkata')::date as d),
+owed as (
+  -- What each supplier or contractor is owed on the creditors ledgers (2110, 2120, ...).
+  select jl.party_id, -sum(jl.debit_paise - jl.credit_paise) as owed_paise
+  from journal_lines jl
+  join accounts a on a.id = jl.account_id
+  join journal_entries je on je.id = jl.entry_id
+  cross join today
+  where a.kind = 'liability' and a.control_party_type ~ '(^|,)(vendor|contractor)(,|$)'
+    and jl.party_id is not null and je.date <= today.d
+  group by jl.party_id
+),
+docs as (
+  select 'purchase_bill' as kind, b.id, b.party_id, b.bill_date as date, b.created_at, b.payable_paise as amount_paise
+  from purchase_bills b cross join today where b.status = 'posted' and b.bill_date <= today.d
+  union all
+  select 'ra_bill', r.id, r.contractor_id, r.bill_date, r.created_at, r.net_payable_paise
+  from ra_bills r cross join today where r.status = 'posted' and r.bill_date <= today.d and r.net_payable_paise > 0
+),
+open_docs as (
+  -- As the app does it: what a party is owed sits on its newest bills, so payments settle the oldest.
+  select d.kind, d.id,
+         greatest(0, least(d.amount_paise, greatest(coalesce(o.owed_paise, 0), 0)
+           - coalesce(sum(d.amount_paise) over (partition by d.party_id order by d.date desc, d.created_at desc, d.id desc
+                                                rows between unbounded preceding and 1 preceding), 0))) as open_paise
+  from docs d left join owed o on o.party_id = d.party_id
+),
+itc as (
+  select b.id, b.bill_date, sum(l.cgst_paise + l.sgst_paise + l.igst_paise) as itc_paise
+  from purchase_bills b
+  join purchase_bill_lines l on l.bill_id = b.id and l.itc_eligible
+  where b.status = 'posted'
+  group by b.id, b.bill_date
+  having sum(l.cgst_paise + l.sgst_paise + l.igst_paise) > 0
+),
+rule as (select coalesce((select min(level3_hours) from escalation_rules where source = 'itc_180_days'), 168) as owner_hours)
+select count(*) filter (where today.d - itc.bill_date > 150) as over_150_days,
+       count(*) filter (where today.d - itc.bill_date >= 165) as tickets_first_run,
+       count(*) filter (where (today.d - itc.bill_date - 165) * 24 >= rule.owner_hours) as reach_owner_first_run,
+       count(*) filter (where today.d - itc.bill_date > 180) as past_day_180,
+       coalesce(sum(od.open_paise) filter (where today.d - itc.bill_date > 150), 0) as over_150_days_open_paise
+from itc
+join open_docs od on od.kind = 'purchase_bill' and od.id = itc.id and od.open_paise > 0
+cross join today cross join rule;
+
+\echo '== 12b. stage_late: pending stages of open, issued work orders past their due date'
+with today as (select (now() at time zone 'Asia/Kolkata')::date as d),
+rule as (select coalesce((select min(level3_hours) from escalation_rules where source = 'stage_late'), 168) as owner_hours)
+select count(*) as stage_late_candidates,
+       count(distinct w.project_id) as sites,
+       count(*) filter (where (today.d - m.due_date - 1) * 24 >= rule.owner_hours) as reach_owner_first_run
+from work_order_milestones m
+join work_orders w on w.id = m.work_order_id
+cross join today cross join rule
+where w.status = 'posted' and w.work_status = 'open' and m.status = 'pending' and m.due_date < today.d;
+
+\echo '== 12c. indent_not_ordered: approved indents with a line not fully ordered by the day before it is needed'
+with today as (select (now() at time zone 'Asia/Kolkata')::date as d),
+rule as (select coalesce((select min(level3_hours) from escalation_rules where source = 'indent_not_ordered'), 72) as owner_hours),
+ordered as (
+  -- As the indent page counts orders: every order not cancelled; a short-closed one for what it received.
+  select pol.indent_line_id,
+         sum(case when po.receipt_status = 'short_closed' then coalesce(pol.received_qty, 0) else pol.qty end) as qty
+  from purchase_order_lines pol
+  join purchase_orders po on po.id = pol.po_id
+  where po.status <> 'cancelled' and pol.indent_line_id is not null
+  group by pol.indent_line_id
+)
+select count(distinct i.id) as indent_not_ordered_candidates,
+       count(*) as lines_short,
+       count(distinct i.project_id) as sites,
+       count(distinct i.id) filter (where (today.d - i.required_by + 1) * 24 >= rule.owner_hours) as reach_owner_first_run
+from indents i
+join indent_lines il on il.indent_id = i.id
+join projects p on p.id = i.project_id
+left join ordered o on o.indent_line_id = il.id
+cross join today cross join rule
+where i.status = 'posted' and i.required_by <= today.d + 1 and coalesce(o.qty, 0) < il.qty;
 
 rollback;

@@ -156,6 +156,7 @@ It lists:
 9. Payment vouchers linked to a bill, and links to a missing bill (after the deploy).
 10. Row counts of the tables the migrations alter (10b: the new tables).
 11. Migrations applied (57 before, 75 after).
+12. The first escalation run (re-review deploy note 4): posted bills with input credit over 150 days old with an amount still to pay, and how many open a ticket on the first run, reach the owner on it, or are past day 180 (12a, `itc_180_days`); late stages (12b, `stage_late`); and indents not fully ordered by the day before they are needed (12c, `indent_not_ordered`). `db/precheckEscalations.test.ts` runs these three queries from the file and checks them against the tickets the evaluator opens.
 
 If 1a shows an unassigned balance, tell the owner. After the deploy, the accountant moves it to the right site from Site cash → "Assign it to a site". If 1c or 2 show rows, tell the accountant before the deploy.
 
