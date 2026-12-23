@@ -6,6 +6,7 @@ import { openPayables, type OpenPayable } from '../bills/payables.js';
 import type { DbOrTx } from '../db/client.js';
 import { journalEntries, journalLines } from '../db/schema/accounting.js';
 import { parties } from '../db/schema/masters.js';
+import { salesInvoices } from '../db/schema/bills.js';
 import { DomainError } from '../errors.js';
 
 /** Pass 8, 1.8: a party's account as our books show it. Group 2 uses it for clients. */
@@ -28,6 +29,16 @@ export const STATEMENT_LEDGERS = {
   client: ['1130', '2160'],
 } as const;
 
+/**
+ * A line on the project: tagged with it, or (Group 4 fix b) an untagged line of an entry posted
+ * from a sales invoice of that project. A demand invoice posts Dr 1130 without a project, and
+ * journal lines are append-only, so the project is found through the invoice the entry came
+ * from. A reversal keeps its original's source, so a cancelled demand stays with its project.
+ */
+const onProject = (projectId: string) => sql`(${journalLines.projectId} = ${projectId} or (${journalLines.projectId} is null
+  and ${journalEntries.sourceType} = 'sales_invoice'
+  and exists (select 1 from ${salesInvoices} where ${salesInvoices.id} = ${journalEntries.sourceId} and ${salesInvoices.projectId} = ${projectId})))`;
+
 const partyNotFound = () => new DomainError('PARTY_NOT_FOUND', 404, 'Party not found');
 
 /**
@@ -45,7 +56,7 @@ export async function partyStatement(db: DbOrTx, partyId: string, q: { from: str
   const client = party.type === 'client';
   const ledgerIds = (await Promise.all(STATEMENT_LEDGERS[party.type].map((k) => systemAccount(db, k)))).map((a) => a.id);
   const sign = client ? 1 : -1; // balance = sign × (debit − credit)
-  const scope = and(eq(journalLines.partyId, partyId), inArray(journalLines.accountId, ledgerIds), q.projectId ? eq(journalLines.projectId, q.projectId) : undefined);
+  const scope = and(eq(journalLines.partyId, partyId), inArray(journalLines.accountId, ledgerIds), q.projectId ? onProject(q.projectId) : undefined);
 
   const [opening] = await db
     .select({ net: sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::bigint`.mapWith(Number) })

@@ -29,6 +29,14 @@ const SUMMARY_LABEL: Array<[source: string, label: string]> = [
   ['document_expiry', 'Documents expiring or expired'],
   ['bank_unreconciled', 'Bank entries not matched'],
   ['gst_mismatch', 'GST differences to check'],
+  // Pass 8 sources (4.9). Site ones reach supervisors; the money ones carry no project.
+  ['indent_not_ordered', 'Indents not ordered'],
+  ['stage_late', 'Stages late'],
+  ['cube_test_due', 'Cube results due'],
+  ['cube_below_grade', 'Cubes below grade'],
+  ['itc_180_days', 'Bills near 180 days'],
+  ['jv_tranche_due', 'Land payments due'],
+  ['statutory_due', 'Returns or deposits due'],
 ];
 export const SUMMARY_LIMIT = 1000;
 const MORE = '…and more in the app';
