@@ -1,4 +1,4 @@
-import { can, formatINR, SITE_CASH_KIND_LABEL } from '@aghora/shared';
+import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, FolderKanban, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
@@ -8,8 +8,9 @@ import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, buttonClass, Card, DataTable, DetailList, DocPageSkeleton, Field, formatDate, Money, PageHeader, StatCard, StatusBadge, type Column } from '../../components/ui';
+import { BackLink, buttonClass, Callout, Card, DataTable, DetailList, DocPageSkeleton, Field, formatDate, Money, PageHeader, StatCard, StatusBadge, type Column } from '../../components/ui';
 import { useWorkflowActions } from '../../components/WorkflowActions';
+import { useSettings } from '../../masterData';
 import { PhotosCard, SiteSelect } from './parts';
 import { rupees, SITE_CASH_PATH, siteCashDocKey, useSiteCash, type SiteCashDetail, type SiteCashEntry } from './SiteCashForm';
 
@@ -126,6 +127,11 @@ function SiteCashView({ e }: { e: SiteCashDetail }) {
   const inputId = `sc-file-${e.id}`;
   const draft = e.status === 'draft';
   const mine = e.createdBy === me.id;
+  // Pass 9, 3.8: Group 1's cash limit on a single spend, for the office that approves it.
+  const office = me.role !== 'supervisor';
+  const limit = useSettings(office).data?.get('cash.payment_day_limit_paise');
+  const limitPaise = typeof limit === 'number' ? limit : CASH_PAYMENT_DAY_LIMIT_PAISE;
+  const cashWarning = office && e.kind === 'spend' && e.status !== 'cancelled' ? cashLimitForEntry(e.amountPaise, limitPaise) : null;
   const { buttons, feedback } = useWorkflowActions({
     docType: 'site_cash',
     doc: e,
@@ -156,6 +162,13 @@ function SiteCashView({ e }: { e: SiteCashDetail }) {
         actions={buttons}
       />
       {feedback && <div className="-mt-2 mb-5">{feedback}</div>}
+      {cashWarning && (
+        <section role="status" aria-label="Cash limit" className="mb-5">
+          <Callout tone="warning" title={`Cash above ${rupees(limitPaise)}`}>
+            <p>{cashWarning}</p>
+          </Callout>
+        </section>
+      )}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <Card flush>
           <DetailList
