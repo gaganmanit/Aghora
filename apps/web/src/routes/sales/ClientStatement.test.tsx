@@ -93,3 +93,20 @@ it('nothing overdue offers no reminder and says why once', async () => {
   expect(screen.queryByRole('link', { name: 'Remind on WhatsApp' })).toBeNull();
   expectEachMessageOnce(document.body);
 });
+
+it('with no overdue stage it does not ask for a reminder', async () => {
+  let asked = 0;
+  const notOverdue = { ...payments, rows: payments.rows.map((r) => ({ ...r, overdue: false })) };
+  server.use(
+    http.get(`/api/parties/${clientId}/statement`, () => HttpResponse.json(statement(null))),
+    http.get(`/api/bookings/${bookingId}/stage-payments`, () => HttpResponse.json(notOverdue)),
+    http.get(`/api/bookings/${bookingId}/reminder-text`, () => {
+      asked++;
+      return HttpResponse.json({ code: 'NOTHING_OVERDUE', message: ERROR_MESSAGES.NOTHING_OVERDUE }, { status: 409 });
+    }),
+  );
+  open();
+  expect(await screen.findByText(ERROR_MESSAGES.NOTHING_OVERDUE)).toBeTruthy();
+  expect(asked).toBe(0);
+  expectEachMessageOnce(document.body);
+});

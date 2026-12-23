@@ -56,7 +56,7 @@ import { CashBankSelect } from './CashBankSelect';
 import { InstrumentField, instrumentError, instrumentOf } from '../vouchers/fields';
 import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
 import { BookingExtras } from './BookingExtras';
-import { reminderHref, useReminder } from './ClientStatement';
+import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
 
@@ -100,7 +100,8 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
   const m = b.money;
   const nextStage = b.stages.find((s) => s.state === 'pending');
   // Pass 8, 2.4: offered only when a demand is overdue (the server answers NOTHING_OVERDUE otherwise).
-  const remind = useReminder(b.id, live && m.demandedPaise > 0);
+  const stagePay = useStagePayments(b.id, live && m.demandedPaise > 0);
+  const remind = useReminder(b.id, !!stagePay.data?.rows.some((r) => r.overdue));
   const done = async (msg: string) => {
     await qc.invalidateQueries({ queryKey: SALES_ROOT });
     toast.success(msg);

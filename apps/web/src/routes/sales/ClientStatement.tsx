@@ -1,4 +1,4 @@
-import { formatINR, rupeesText } from '@aghora/shared';
+import { ERROR_MESSAGES, formatINR, rupeesText } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { MessageCircle, Printer, Send } from 'lucide-react';
 import { api, ApiError } from '../../api';
@@ -43,6 +43,10 @@ export const reminderKey = (bookingId: string) => ['sales', 'reminder', bookingI
 export function useReminder(bookingId: string, enabled = true) {
   return useQuery({ queryKey: reminderKey(bookingId), queryFn: () => api<ReminderText>(`/api/bookings/${bookingId}/reminder-text`), retry: false, enabled });
 }
+/** The booking's demands and whether each is paid or overdue (Pass 8, 2.4). */
+export function useStagePayments(bookingId: string, enabled = true) {
+  return useQuery({ queryKey: ['sales', 'stage-payments', bookingId], queryFn: () => api<DemandPayments>(`/api/bookings/${bookingId}/stage-payments`), enabled });
+}
 export const nothingOverdue = (error: unknown) => error instanceof ApiError && error.code === 'NOTHING_OVERDUE';
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
@@ -65,13 +69,15 @@ function paidLabel(r: DemandPayments['rows'][number]): string {
 export function ClientStatementPage({ bookingId, clientId, projectId }: { bookingId: string; clientId: string; projectId?: string }) {
   const to = todayIst();
   const ledger = usePartyStatement(clientId, { from: FROM, to }, projectId);
-  const stages = useQuery({ queryKey: ['sales', 'stage-payments', bookingId], queryFn: () => api<DemandPayments>(`/api/bookings/${bookingId}/stage-payments`) });
-  const remind = useReminder(bookingId);
-  const settings = useSettings();
-  const company = settings.data ? docSettings(settings.data) : null;
+  const stages = useStagePayments(bookingId);
   const s = ledger.data;
   const p = stages.data;
-  const quiet = nothingOverdue(remind.error);
+  // Only an overdue stage has a reminder; with none the page says so without asking.
+  const overdue = !!p?.rows.some((r) => r.overdue);
+  const remind = useReminder(bookingId, overdue);
+  const settings = useSettings();
+  const company = settings.data ? docSettings(settings.data) : null;
+  const quiet = (!!p && !overdue) || nothingOverdue(remind.error);
   return (
     <div className="space-y-5 print:space-y-0">
       <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
@@ -97,7 +103,7 @@ export function ClientStatementPage({ bookingId, clientId, projectId }: { bookin
           </Button>
         </div>
       </div>
-      {quiet && <p role="status" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700 print:hidden">{(remind.error as ApiError).message}</p>}
+      {quiet && <p role="status" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700 print:hidden">{ERROR_MESSAGES.NOTHING_OVERDUE}</p>}
       <ErrorBanner error={ledger.error ?? stages.error ?? settings.error ?? remind.error} shownBelow={['NOTHING_OVERDUE']} />
       {!s || !p ? (
         !ledger.error && !stages.error && <LoadingState />
