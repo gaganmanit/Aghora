@@ -63,6 +63,9 @@ export interface DebitNoteSummary {
   projectId: string | null;
   date: string;
   reason: string;
+  /** Pass 8, 1.3: the supplier's credit note (needed before approval). */
+  supplierNoteNo?: string | null;
+  supplierNoteDate?: string | null;
   interState?: boolean;
   taxablePaise?: number;
   cgstPaise?: number;
@@ -106,6 +109,8 @@ function NewDebitNoteForm({ bill }: { bill: BillDetail }) {
   const navigate = useNavigate();
   const [date, setDate] = useState(() => (todayIst() < bill.billDate ? bill.billDate : todayIst()));
   const [reason, setReason] = useState('');
+  const [noteNo, setNoteNo] = useState('');
+  const [noteDate, setNoteDate] = useState('');
   const [drafts, setDrafts] = useState<LineDraft[]>(() => bill.lines.map(() => ({ claim: 'qty', qty: '', amountPaise: null })));
   const [tried, setTried] = useState(false);
 
@@ -131,7 +136,15 @@ function NewDebitNoteForm({ bill }: { bill: BillDetail }) {
   const reasonError = reason.trim().length < 3 ? 'Say why (for example, damaged bags returned)' : undefined;
 
   const save = useMutation({
-    mutationFn: () => api<DebitNoteDetail>('/api/debit-notes', { method: 'POST', body: { billId: bill.id, date, reason: reason.trim(), lines: picked.map((p) => p.body) } }),
+    mutationFn: () => api<DebitNoteDetail>('/api/debit-notes', { method: 'POST', body: {
+          billId: bill.id,
+          date,
+          reason: reason.trim(),
+          supplierNoteNo: noteNo.trim() || null,
+          supplierNoteDate: noteDate || null,
+          lines: picked.map((p) => p.body),
+        },
+      }),
     onSuccess: async (saved) => {
       qc.setQueryData(debitNoteKey(saved.id), saved);
       await Promise.all([qc.invalidateQueries({ queryKey: LISTS_KEY }), qc.invalidateQueries({ queryKey: billKey(bill.id) })]);
@@ -162,6 +175,7 @@ function NewDebitNoteForm({ bill }: { bill: BillDetail }) {
             <Field label="Reason" error={tried ? reasonError : undefined}>
               <Textarea rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
             </Field>
+            <SupplierNoteFields no={noteNo} date={noteDate} onNo={setNoteNo} onDate={setNoteDate} />
           </div>
         </Card>
         <Card flush title="Lines" description="For each line, the quantity sent back (valued at the bill rate) or the amount claimed before GST.">
@@ -295,10 +309,17 @@ function DebitNoteView({ n }: { n: DebitNoteDetail }) {
                 },
                 { label: 'Date', icon: CalendarDays, value: formatDate(n.date) },
                 n.docNo && { label: 'Number', icon: Hash, value: n.docNo },
+                n.supplierNoteNo && {
+                  label: "Supplier's credit note",
+                  icon: FileMinus,
+                  value: n.supplierNoteNo,
+                  sub: n.supplierNoteDate ? formatDate(n.supplierNoteDate) : undefined,
+                },
                 { label: 'Reason', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{n.reason}</span>, wide: true },
               ]}
             />
           </Card>
+          {office && n.status === 'draft' && !(n.supplierNoteNo && n.supplierNoteDate) && <AddSupplierNote n={n} mayEdit={n.createdBy === me.id} />}
           <Card flush title="Lines">
             <DataTable bare label="Debit note lines" columns={columns} rows={n.lines} rowKey={(l) => l.id} />
             {hasMoney && (
@@ -325,6 +346,54 @@ function DebitNoteView({ n }: { n: DebitNoteDetail }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Pass 8, 1.3: the supplier's credit note number and date (GSTR-2B is matched by them). */
+function SupplierNoteFields({ no, date, onNo, onDate }: { no: string; date: string; onNo: (v: string) => void; onDate: (v: string) => void }) {
+  return (
+    <>
+      <Field label="Supplier's credit note no." hint="Needed before approval">
+        <Input autoComplete="off" maxLength={40} value={no} onChange={(e) => onNo(e.target.value)} />
+      </Field>
+      <Field label="Supplier's credit note date">
+        <Input type="date" value={date} max={todayIst()} onChange={(e) => onDate(e.target.value)} />
+      </Field>
+    </>
+  );
+}
+
+/** A draft without the supplier's credit note: says it is needed, and its maker can add it. */
+function AddSupplierNote({ n, mayEdit }: { n: DebitNoteDetail; mayEdit: boolean }) {
+  const qc = useQueryClient();
+  const [no, setNo] = useState(n.supplierNoteNo ?? '');
+  const [date, setDate] = useState(n.supplierNoteDate ?? '');
+  const save = useMutation({
+    mutationFn: () => api<DebitNoteDetail>(`/api/debit-notes/${n.id}`, { method: 'PATCH', body: { supplierNoteNo: no.trim(), supplierNoteDate: date } }),
+    onSuccess: (saved) => {
+      qc.setQueryData(debitNoteKey(n.id), saved);
+      void qc.invalidateQueries({ queryKey: LISTS_KEY });
+    },
+  });
+  return (
+    <Card title="Supplier's credit note" bodyClassName="space-y-4 p-4 md:p-5">
+      <Callout tone="warning">
+        <p className="recovery">{ERROR_MESSAGES.SUPPLIER_NOTE_REQUIRED}</p>
+      </Callout>
+      {mayEdit && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <SupplierNoteFields no={no} date={date} onNo={setNo} onDate={setDate} />
+          </div>
+          <ErrorBanner error={save.error} />
+          <div className="flex justify-end">
+            <Button variant="secondary" loading={save.isPending} disabled={!no.trim() || !date} onClick={() => save.mutate()}>
+              Save credit note
+            </Button>
+          </div>
+        </>
+      )}
+    </Card>
   );
 }
 

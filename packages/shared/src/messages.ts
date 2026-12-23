@@ -223,4 +223,5 @@ export const ERROR_MESSAGES = {
   INSTRUMENT_NOT_FOR_JOURNAL: 'A journal moves no money, so it has no cheque or UTR number. Remove the number, or make a payment, receipt or contra.',
   NOTHING_LEFT_TO_PAY: 'Nothing is left to pay on this bill now. Earlier payments, or a payment voucher still waiting for approval, cover it.',
   PAY_MORE_THAN_DUE: (amount: string) => `This is more than can be paid on this bill now. Pay ${amount} or less.`,
+  SUPPLIER_NOTE_REQUIRED: "Enter the supplier's credit note number and date before approving.",
 } as const;

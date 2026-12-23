@@ -27,7 +27,7 @@ async function approve(id: string) {
   return read(await go(w.accountant, 'GET', `/api/debit-notes/${id}`));
 }
 const note = (lines: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) =>
-  go(w.accountant, 'POST', '/api/debit-notes', { billId: bill.id, date: '2026-12-10', reason: 'Damaged bags returned', lines, ...extra });
+  go(w.accountant, 'POST', '/api/debit-notes', { billId: bill.id, date: '2026-12-10', reason: 'Damaged bags returned', lines, supplierNoteNo: 'SC-CN-1', supplierNoteDate: '2026-12-10', ...extra });
 const stockOf = async (sourceId: string) =>
   (await w.db.select({ qty: stockMovements.qty, value: stockMovements.valuePaise, type: stockMovements.type }).from(stockMovements).where(and(eq(stockMovements.sourceType, 'debit_note'), eq(stockMovements.sourceId, sourceId))));
 
@@ -162,7 +162,7 @@ describe('supplier debit note', () => {
     read(await go(w.manager, 'POST', `/api/purchase-bills/${draft.id}/verify`, {}));
     read(await go(w.owner, 'POST', `/api/purchase-bills/${draft.id}/approve`, { comment: 'Supplier price went up' }));
     const dear = read(await go(w.accountant, 'GET', `/api/purchase-bills/${draft.id}`));
-    const back = read(await go(w.accountant, 'POST', '/api/debit-notes', { billId: dear.id, date: '2026-12-10', reason: 'All bags returned', lines: [{ billLineId: dear.lines[0].id, qty: '10' }] }), 201);
+    const back = read(await go(w.accountant, 'POST', '/api/debit-notes', { billId: dear.id, date: '2026-12-10', reason: 'All bags returned', supplierNoteNo: 'SC-CN-9', supplierNoteDate: '2026-12-10', lines: [{ billLineId: dear.lines[0].id, qty: '10' }] }), 201);
     const posted = await approve(back.id);
     const lines = await entryLines(w.db, posted.journalEntryId);
     expect(lines.filter((l) => l.code === '1195').map((l) => [l.debit, l.credit])).toEqual([[0, 380_000]]);

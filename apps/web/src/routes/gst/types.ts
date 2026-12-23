@@ -2,7 +2,7 @@ import type { GstReconStatus } from '@aghora/shared';
 
 export interface ReconSummary {
   period: string;
-  import: { id: string; fileName: string | null; importedAt: string; invoiceCount: number; skipped: Array<{ section: string; count: number }>; gstin: string | null } | null;
+  import: { id: string; fileName: string | null; importedAt: string; invoiceCount: number; creditNoteCount?: number; skipped: Array<{ section: string; count: number }>; gstin: string | null } | null;
   counts: Record<GstReconStatus, number>;
   total: number;
   matchRateBps: number | null;
@@ -23,6 +23,9 @@ export interface ReconItem {
   billId: string | null;
   /** The contractor's RA bill when the books side is one. */
   raBillId?: string | null;
+  /** Pass 8, 1.3: our debit note when the row is a supplier credit note. */
+  debitNoteId?: string | null;
+  docType?: 'invoice' | 'credit_note';
   partyId: string | null;
   partyName: string | null;
   supplierName: string | null;

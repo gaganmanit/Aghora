@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.js';
-import { purchaseBills } from '../db/schema/bills.js';
+import { debitNotes, purchaseBills } from '../db/schema/bills.js';
 import { raBills } from '../db/schema/contracts.js';
 import { gstr2bImports, gstr2bRecords, gstReconItems } from '../db/schema/gst.js';
 import { conflict } from '../errors.js';
@@ -22,6 +22,9 @@ const inactiveBill = sql<boolean>`(
   )) or
   (${gstReconItems.raBillId} is not null and not exists (
     select 1 from ${raBills} where ${raBills.id} = ${gstReconItems.raBillId} and ${raBills.status} = 'posted'
+  )) or
+  (${gstReconItems.debitNoteId} is not null and not exists (
+    select 1 from ${debitNotes} where ${debitNotes.id} = ${gstReconItems.debitNoteId} and ${debitNotes.status} = 'posted'
   ))
 )`;
 
@@ -47,9 +50,9 @@ export function decisionRevision(item: { id: string; resolution: string; resolve
 
 /** Lock the original during a decision so cancellation and review have a definite order. */
 export async function requirePostedSource(tx: Tx, row: Item) {
-  const id = row.billId ?? row.raBillId;
+  const id = row.billId ?? row.raBillId ?? row.debitNoteId;
   if (!id) return;
-  const source = row.billId ? purchaseBills : raBills;
+  const source = row.billId ? purchaseBills : row.raBillId ? raBills : debitNotes;
   const [bill] = await tx.select({ status: source.status }).from(source).where(eq(source.id, id)).for('share');
   if (bill?.status !== 'posted') throw staleReview();
   if (row.status === 'missing_in_2b') {
@@ -62,7 +65,7 @@ export async function requirePostedSource(tx: Tx, row: Item) {
 // alone doesn't change the evidence. A change to an individual tax head does.
 function evidence(item: Item, portal: Record2b | null, recipient: string | null) {
   return JSON.stringify([
-    item.period, item.billId, item.raBillId, item.status, item.partyId, item.ctin,
+    item.period, item.billId, item.raBillId, item.debitNoteId ?? null, item.status, item.partyId, item.ctin,
     item.invoiceNo, item.booksDate, item.booksTaxablePaise, item.booksTaxPaise, item.itcAtRiskPaise,
     portal && [recipient, portal.invoiceDate, portal.invoiceValuePaise, portal.taxablePaise,
       portal.cgstPaise, portal.sgstPaise, portal.igstPaise, portal.cessPaise, portal.placeOfSupply,

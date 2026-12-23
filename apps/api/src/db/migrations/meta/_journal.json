@@ -407,6 +407,13 @@
       "when": 1797301700000,
       "tag": "0058_voucher_instrument",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797301800000,
+      "tag": "0059_gstr2b_credit_notes",
+      "breakpoints": true
     }
   ]
 }

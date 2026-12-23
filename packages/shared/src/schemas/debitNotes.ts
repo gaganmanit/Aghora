@@ -36,6 +36,9 @@ export type DebitNoteLine = z.infer<typeof debitNoteLineSchema>;
 const fields = {
   date: dateSchema,
   reason: z.string().trim().min(3, "Say why (for example, damaged bags returned)").max(500),
+  /** Pass 8, 1.3: the supplier's credit note number and date; needed before approval, optional on a draft. */
+  supplierNoteNo: z.string().trim().min(1).max(40).nullish(),
+  supplierNoteDate: dateSchema.nullish(),
   lines: z
     .array(debitNoteLineSchema)
     .min(1, "A debit note needs at least one line")

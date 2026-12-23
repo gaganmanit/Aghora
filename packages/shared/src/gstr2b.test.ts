@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ddmmyyyyToIso, Gstr2bFormatError, gstr2bTax, mmyyyyToPeriod, parseGstr2b } from "./gstr2b";
+import { ddmmyyyyToIso, Gstr2bFormatError, GSTR2B_CDNR_KEYS, gstr2bTax, mmyyyyToPeriod, parseGstr2b } from "./gstr2b";
 
 /** Shaped like a portal download (Returns > GSTR-2B > Download JSON). */
 const portal = {
@@ -91,5 +91,87 @@ describe("parseGstr2b", () => {
     expect(ddmmyyyyToIso("1/2/2026")).toBe("2026-02-01");
     expect(mmyyyyToPeriod("132026")).toBeNull();
     expect(mmyyyyToPeriod("012027")).toBe("2027-01");
+  });
+});
+
+/**
+ * Pass 8, 1.3: the `cdnr` section (B2B credit and debit notes). Keys as the GSTR-2B API
+ * documents them (GSP documentation of GSTN's GSTR-2B "get details" response, read 22 Dec
+ * 2026): supplier `ctin`, `trdnm`, `supfildt`, `supprd`, `nt: [...]`; note `ntnum`, `typ`
+ * ("C" credit, "D" debit), `suptyp`, `dt`, `val`, `pos`, `rev`, `itcavl`, `rsn`,
+ * `diffprcnt`, `srctyp`, `irn`, `irngendate`, `items: [{ num, rt, txval, igst, cgst, sgst, cess }]`.
+ * Not yet checked against a file downloaded from the portal: GSTR2B_CDNR_KEYS keeps each name
+ * in one place, with the aliases other layouts use.
+ */
+const cdnrFixture = {
+  data: {
+    gstin: "23AAAFA1234B1Z9",
+    rtnprd: "122026",
+    gendt: "14-01-2027",
+    docdata: {
+      cdnr: [
+        {
+          ctin: "23ABCDE1234F1Z5",
+          trdnm: "Ram Civil Works",
+          supfildt: "11-01-2027",
+          supprd: "122026",
+          nt: [
+            {
+              ntnum: "CN/45",
+              typ: "C",
+              suptyp: "R",
+              dt: "15-12-2026",
+              val: 8968,
+              pos: "23",
+              rev: "N",
+              itcavl: "Y",
+              rsn: "",
+              diffprcnt: 1,
+              srctyp: "",
+              irn: "",
+              irngendate: "",
+              items: [{ num: 1, rt: 18, txval: 7600, igst: 0, cgst: 684, sgst: 684, cess: 0 }],
+            },
+            { ntnum: "DN/9", typ: "D", suptyp: "R", dt: "16-12-2026", val: 118, pos: "23", rev: "N", itcavl: "Y", items: [{ num: 1, rt: 18, txval: 100, cgst: 9, sgst: 9 }] },
+          ],
+        },
+      ],
+    },
+  },
+};
+
+describe("GSTR-2B credit notes (cdnr)", () => {
+  it("reads cdnr credit notes", () => {
+    const p = parseGstr2b(cdnrFixture);
+    expect(p.creditNotes).toHaveLength(1);
+    expect(p.creditNotes[0]).toMatchObject({
+      ctin: "23ABCDE1234F1Z5",
+      supplierName: "Ram Civil Works",
+      invoiceNo: "CN/45",
+      invoiceDate: "2026-12-15",
+      invoiceValuePaise: 896_800,
+      taxablePaise: 760_000,
+      cgstPaise: 68_400,
+      sgstPaise: 68_400,
+      igstPaise: 0,
+      invoiceType: "C",
+    });
+    expect(p.invoices).toEqual([]);
+  });
+
+  it("debit-type notes stay skipped", () => {
+    const p = parseGstr2b(cdnrFixture);
+    expect(p.skipped).toEqual([{ section: "cdnr", count: 1 }]);
+  });
+
+  it("reads the other spellings of the note keys", () => {
+    const p = parseGstr2b({ data: { docdata: { cdnr: [{ ctin: "27ABCDE1234F1Z5", nt: [{ nt_num: "77", ntty: "c", nt_dt: "01-12-2026", val: 118, txval: 100, igst: 18 }] }] } } });
+    expect(p.creditNotes[0]).toMatchObject({ invoiceNo: "77", invoiceDate: "2026-12-01", taxablePaise: 10_000, igstPaise: 1_800 });
+    expect(GSTR2B_CDNR_KEYS.noteNo).toEqual(["ntnum", "nt_num"]);
+  });
+
+  it("a credit note needs a number and a date", () => {
+    expect(() => parseGstr2b({ data: { docdata: { cdnr: [{ ctin: "X", nt: [{ typ: "C", dt: "01-12-2026" }] }] } } })).toThrow(/number/);
+    expect(() => parseGstr2b({ data: { docdata: { cdnr: [{ ctin: "X", nt: [{ ntnum: "1", typ: "C" }] }] } } })).toThrow(Gstr2bFormatError);
   });
 });

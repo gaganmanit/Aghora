@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
-import { purchaseBills, salesInvoices } from './bills.js';
+import { debitNotes, purchaseBills, salesInvoices } from './bills.js';
 import { raBills } from './contracts.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
@@ -19,6 +19,8 @@ export const gstr2bImports = pgTable(
     gstin: text('gstin'),
     generatedOn: date('generated_on'),
     invoiceCount: integer('invoice_count').notNull(),
+    /** Pass 8, 1.3: credit notes (cdnr, type C) in the file. */
+    creditNoteCount: integer('credit_note_count').notNull().default(0),
     /** Sections in the file that are not reconciled (credit notes, amendments, imports) with counts. */
     skipped: jsonb('skipped').notNull().default([]),
     /** Superseded by a later import of the same period. */
@@ -34,7 +36,7 @@ export const gstr2bImports = pgTable(
   ],
 );
 
-/** A B2B invoice as GSTR-2B shows it. */
+/** A B2B invoice, or (Pass 8, 1.3) a B2B credit note, as GSTR-2B shows it. For a note, `invoice_no` is its number. */
 export const gstr2bRecords = pgTable(
   'gstr2b_records',
   {
@@ -43,6 +45,7 @@ export const gstr2bRecords = pgTable(
       .notNull()
       .references(() => gstr2bImports.id),
     period: text('period').notNull(),
+    docType: text('doc_type', { enum: ['invoice', 'credit_note'] }).notNull().default('invoice'),
     ctin: text('ctin').notNull(),
     supplierName: text('supplier_name'),
     invoiceNo: text('invoice_no').notNull(),
@@ -60,7 +63,11 @@ export const gstr2bRecords = pgTable(
     /** The party with this GSTIN, when one exists. */
     partyId: uuid('party_id').references(() => parties.id),
   },
-  (t) => [index('gstr2b_records_import_idx').on(t.importId), index('gstr2b_records_key_idx').on(t.ctin, t.invoiceNoNorm)],
+  (t) => [
+    index('gstr2b_records_import_idx').on(t.importId),
+    index('gstr2b_records_key_idx').on(t.ctin, t.invoiceNoNorm),
+    check('gstr2b_records_doc_type_check', sql`${t.docType} in ('invoice', 'credit_note')`),
+  ],
 );
 
 /**
@@ -80,6 +87,8 @@ export const gstReconItems = pgTable(
     billId: uuid('bill_id').references(() => purchaseBills.id),
     /** The contractor's RA bill on the books side (its contractor bill number is the invoice). */
     raBillId: uuid('ra_bill_id').references(() => raBills.id),
+    /** Pass 8, 1.3: our debit note on the books side of a credit-note row. */
+    debitNoteId: uuid('debit_note_id').references(() => debitNotes.id),
     partyId: uuid('party_id').references(() => parties.id),
     ctin: text('ctin'),
     invoiceNo: text('invoice_no').notNull(),
@@ -105,10 +114,11 @@ export const gstReconItems = pgTable(
       sql`${t.status} in ('matched', 'amount_mismatch', 'date_mismatch', 'gstin_mismatch', 'missing_in_books', 'missing_in_2b')`,
     ),
     check('gst_recon_items_resolution_check', sql`${t.resolution} in ('open', 'accepted', 'flagged')`),
-    check('gst_recon_items_side_check', sql`${t.recordId} is not null or ${t.billId} is not null or ${t.raBillId} is not null`),
+    check('gst_recon_items_side_check', sql`${t.recordId} is not null or ${t.billId} is not null or ${t.raBillId} is not null or ${t.debitNoteId} is not null`),
     index('gst_recon_items_period_idx').on(t.period, t.status),
     index('gst_recon_items_bill_idx').on(t.billId),
     index('gst_recon_items_ra_bill_idx').on(t.raBillId),
+    index('gst_recon_items_debit_note_idx').on(t.debitNoteId),
   ],
 );
 

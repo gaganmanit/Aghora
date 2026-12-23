@@ -209,6 +209,11 @@ export const debitNotes = pgTable(
     projectId: uuid('project_id').references(() => projects.id),
     date: date('date').notNull(),
     reason: text('reason').notNull(),
+    /** Pass 8, 1.3: the supplier's credit note for this debit note (required before approval). */
+    supplierNoteNo: text('supplier_note_no'),
+    /** The number upper-cased with only letters and digits (matching GSTR-2B). */
+    supplierNoteNoNorm: text('supplier_note_no_norm'),
+    supplierNoteDate: date('supplier_note_date'),
     interState: boolean('inter_state').notNull(),
     taxablePaise: money('taxable_paise'),
     cgstPaise: money('cgst_paise'),
@@ -218,6 +223,7 @@ export const debitNotes = pgTable(
     ...workflowColumns(),
   },
   (t) => [
+    check('debit_notes_supplier_note_check', sql`${t.supplierNoteNo} is null or length(${t.supplierNoteNo}) between 1 and 40`),
     check('debit_notes_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
     check('debit_notes_posted_check', postedCheckSql(t)),
     check('debit_notes_reason_check', sql`length(trim(${t.reason})) >= 3`),

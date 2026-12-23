@@ -1,4 +1,4 @@
-import { formatINR, GST_RECON_LABEL, type GstReconStatus } from '@aghora/shared';
+import { formatINR, GST_RECON_LABEL, GSTR2B_CDNR_UNVERIFIED, type GstReconStatus } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Check, FileJson, Flag, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
@@ -45,10 +45,10 @@ export function ImportDialog({ period, onClose }: { period: string; onClose: () 
   const qc = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const run = useMutation({
-    mutationFn: async () => api<{ import: { period: string; invoiceCount: number }; warnings: string[]; recon: ReconSummary }>('/api/gst/gstr2b/import', { method: 'POST', body: { content: await readText(file!), fileName: file!.name } }),
+    mutationFn: async () => api<{ import: { period: string; invoiceCount: number; creditNoteCount?: number }; warnings: string[]; recon: ReconSummary }>('/api/gst/gstr2b/import', { method: 'POST', body: { content: await readText(file!), fileName: file!.name } }),
     onSuccess: async (r) => {
       await qc.invalidateQueries({ queryKey: GST_KEY });
-      toast.success(`GSTR-2B imported: ${r.import.invoiceCount} invoices`, r.warnings[0] ?? `Matched ${bpsPct(r.recon.matchRateBps)} of bills for ${r.import.period}`);
+      toast.success(`GSTR-2B imported: ${r.import.invoiceCount} invoices${r.import.creditNoteCount ? `, ${r.import.creditNoteCount} credit notes` : ''}`, r.warnings.length ? r.warnings.join(' ') : `Matched ${bpsPct(r.recon.matchRateBps)} of bills for ${r.import.period}`);
       onClose();
     },
   });
@@ -168,7 +168,9 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
   });
   const s = data.data?.summary;
   const allItems = data.data?.items ?? [];
-  const items = allItems.filter(i => !i.stale);
+  // Pass 8, 1.3: supplier credit notes against our debit notes are listed in their own section.
+  const credits = allItems.filter(i => !i.stale && i.docType === 'credit_note');
+  const items = allItems.filter(i => !i.stale && i.docType !== 'credit_note');
   const staleItems = allItems.filter(i => i.stale);
   const dialogItem = acting && allItems.find(i => i.id === acting.item.id);
   const changed = !!acting && !data.isFetching && !data.isPending && !data.error && (!dialogItem || !!dialogItem.stale || (acting.item.revision !== undefined && acting.item.revision !== dialogItem.revision));
@@ -192,6 +194,10 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
         <div className="leading-5">
           {i.billId ? (
             <Link to="/bills/$id" params={{ id: i.billId }} className="font-medium text-slate-900 tabular-nums hover:text-blue-700 hover:underline">
+              {i.invoiceNo}
+            </Link>
+          ) : i.debitNoteId ? (
+            <Link to="/debit-notes/$id" params={{ id: i.debitNoteId }} className="font-medium text-slate-900 tabular-nums hover:text-blue-700 hover:underline">
               {i.invoiceNo}
             </Link>
           ) : i.raBillId ? (
@@ -273,6 +279,14 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
             <span className="font-medium text-slate-900 wrap-anywhere">{s.import.fileName ?? 'GSTR-2B'}</span>
             <span aria-hidden="true">·</span>
             <span>{s.import.invoiceCount} {s.import.invoiceCount === 1 ? 'invoice' : 'invoices'}</span>
+            {!!s.import.creditNoteCount && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {s.import.creditNoteCount} {s.import.creditNoteCount === 1 ? 'credit note' : 'credit notes'}
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>imported {new Date(s.import.importedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</span>
             {s.import.skipped.length > 0 && (
@@ -349,6 +363,24 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
           </div>
         )}
       />}
+
+      {(credits.length > 0 || !!s?.import?.creditNoteCount) && (
+        <section aria-labelledby="credit-notes-h" className="space-y-3">
+          <div>
+            <h3 id="credit-notes-h" className="text-sm font-semibold text-slate-900">Credit notes</h3>
+            <p className="text-label text-slate-500">Suppliers' credit notes in GSTR-2B against our debit notes, by the supplier's credit note number.</p>
+          </div>
+          {!!s?.import?.creditNoteCount && <Callout tone="warning">{GSTR2B_CDNR_UNVERIFIED}</Callout>}
+          <DataTable
+            label="Credit notes in GSTR-2B"
+            columns={columns.map((c) => (c.header === 'Invoice' ? { ...c, header: 'Credit note' } : c))}
+            rows={credits}
+            rowKey={(i) => i.id}
+            pageSize={25}
+            empty="No credit notes this month."
+          />
+        </section>
+      )}
 
       <ErrorBanner error={holds.error} />
       {holds.error && <Button size="sm" variant="secondary" onClick={() => void holds.refetch()}>Retry supplier holds</Button>}

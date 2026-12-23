@@ -11,9 +11,28 @@
  * Amounts are rupees (numbers with up to 2 decimals). The older GSTR-2A layout
  * (`idt`, `itms: [{ num, itm_det: {...} }]`) is read too.
  *
- * Only B2B invoices are reconciled against purchase bills; other sections are counted
- * and reported as skipped.
+ * B2B invoices are reconciled against purchase bills, and (Pass 8, 1.3) B2B credit notes
+ * (`cdnr`, type "C") against our debit notes; other sections, and `cdnr` notes of another
+ * type, are counted and reported as skipped.
  */
+
+/**
+ * Pass 8, 1.3: the keys of a `cdnr` note, each with the spellings seen in the layouts read.
+ * The first name of each is from GSTN's GSTR-2B API as a GSP's documentation shows it (read
+ * 22 Dec 2026); the second is the GSTR-2A / GSTR-1 spelling. CHECK AGAINST A REAL DOWNLOADED
+ * FILE: the names have not been compared with a GSTR-2B JSON downloaded from the portal. If one
+ * differs, change it here only.
+ */
+export const GSTR2B_CDNR_KEYS = {
+  notes: ["nt"],
+  noteNo: ["ntnum", "nt_num"],
+  noteDate: ["dt", "nt_dt"],
+  noteType: ["typ", "ntty"],
+} as const;
+
+/** Shown with an import result that read credit notes, until GSTR2B_CDNR_KEYS is checked against a real file. */
+export const GSTR2B_CDNR_UNVERIFIED =
+  "Credit notes were read with field names not yet checked against a real downloaded GSTR-2B file. Compare the credit notes listed here with the portal before relying on them.";
 
 export interface Gstr2bInvoice {
   /** Supplier GSTIN (ctin), upper case. */
@@ -44,6 +63,8 @@ export interface Gstr2bParsed {
   period: string | null;
   generatedOn: string | null;
   invoices: Gstr2bInvoice[];
+  /** Pass 8, 1.3: B2B credit notes (cdnr, type C); `invoiceNo` is the note number. */
+  creditNotes: Gstr2bInvoice[];
   /** Sections present but not reconciled (credit notes, amendments, imports...) with their record counts. */
   skipped: Array<{ section: string; count: number }>;
 }
@@ -161,9 +182,15 @@ export function parseGstr2b(json: unknown): Gstr2bParsed {
     });
   });
 
+  const { creditNotes, otherNotes } = parseCdnr(docdata.cdnr);
+
   const skipped: Gstr2bParsed["skipped"] = [];
   for (const [section, value] of Object.entries(docdata)) {
     if (section === "b2b" || !Array.isArray(value)) continue;
+    if (section === "cdnr") {
+      if (otherNotes > 0) skipped.push({ section, count: otherNotes });
+      continue;
+    }
     let count = 0;
     for (const entry of value) {
       const inner = isObj(entry) ? (entry.inv ?? entry.nt ?? entry.doclist ?? entry.boe) : undefined;
@@ -177,8 +204,59 @@ export function parseGstr2b(json: unknown): Gstr2bParsed {
     period: mmyyyyToPeriod(root.rtnprd),
     generatedOn: root.gendt ? ddmmyyyyToIsoOrNull(root.gendt) : null,
     invoices,
+    creditNotes,
     skipped,
   };
+}
+
+/** The first of `keys` present on `o`. */
+function pickKey(o: Obj, keys: readonly string[]): unknown {
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null && o[k] !== "") return o[k];
+  return undefined;
+}
+
+/** Credit notes (type C) of the `cdnr` section, and how many notes of other types it has. */
+function parseCdnr(section: unknown): { creditNotes: Gstr2bInvoice[]; otherNotes: number } {
+  const creditNotes: Gstr2bInvoice[] = [];
+  let otherNotes = 0;
+  if (section === undefined) return { creditNotes, otherNotes };
+  if (!Array.isArray(section)) throw new Gstr2bFormatError("docdata.cdnr must be a list of suppliers");
+  section.forEach((supplier, si) => {
+    if (!isObj(supplier)) throw new Gstr2bFormatError(`cdnr[${si}] is not a supplier record`);
+    const notes = pickKey(supplier, GSTR2B_CDNR_KEYS.notes);
+    const list = Array.isArray(notes) ? notes : [];
+    const ctin = String(supplier.ctin ?? "").trim().toUpperCase();
+    list.forEach((raw, ni) => {
+      if (!isObj(raw)) throw new Gstr2bFormatError(`cdnr[${si}].nt[${ni}] is not a note`);
+      const type = String(pickKey(raw, GSTR2B_CDNR_KEYS.noteType) ?? "").trim().toUpperCase();
+      if (type !== "C") {
+        otherNotes += 1;
+        return;
+      }
+      if (!ctin) throw new Gstr2bFormatError(`cdnr[${si}] has no supplier GSTIN (ctin)`);
+      const noteNo = String(pickKey(raw, GSTR2B_CDNR_KEYS.noteNo) ?? "").trim();
+      if (!noteNo) throw new Gstr2bFormatError(`A credit note of ${ctin} has no number (${GSTR2B_CDNR_KEYS.noteNo.join(" or ")})`);
+      const t = itemTotals(raw);
+      creditNotes.push({
+        ctin,
+        supplierName: typeof supplier.trdnm === "string" && supplier.trdnm.trim() ? supplier.trdnm.trim() : null,
+        invoiceNo: noteNo,
+        invoiceDate: ddmmyyyyToIso(pickKey(raw, GSTR2B_CDNR_KEYS.noteDate)),
+        invoiceValuePaise: rupeesToPaiseLoose(raw.val),
+        taxablePaise: t.taxable,
+        igstPaise: t.igst,
+        cgstPaise: t.cgst,
+        sgstPaise: t.sgst,
+        cessPaise: t.cess,
+        placeOfSupply: raw.pos === undefined || raw.pos === null ? null : String(raw.pos).padStart(2, "0"),
+        reverseCharge: flag(raw.rev ?? raw.rchrg),
+        itcAvailable: !flag(raw.itcavl, "N"),
+        invoiceType: type,
+        supplierPeriod: mmyyyyToPeriod(supplier.supprd),
+      });
+    });
+  });
+  return { creditNotes, otherNotes };
 }
 
 function ddmmyyyyToIsoOrNull(v: unknown): string | null {

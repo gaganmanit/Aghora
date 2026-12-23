@@ -6,6 +6,7 @@ import {
   ERROR_MESSAGES,
   MATERIALS_ACCOUNT,
   milliToQty,
+  normalizeBillNo,
   qtyToMilli,
   qtyValuePaise,
   SITE_STOCK_ACCOUNT,
@@ -76,6 +77,9 @@ async function prepareNote(db: DbOrTx, input: DebitNoteCreate, selfId?: string):
     projectId: bill.projectId,
     date: input.date,
     reason: input.reason,
+    supplierNoteNo: input.supplierNoteNo ?? null,
+    supplierNoteNoNorm: input.supplierNoteNo ? normalizeBillNo(input.supplierNoteNo) : null,
+    supplierNoteDate: input.supplierNoteDate ?? null,
     interState: bill.interState,
     taxablePaise: sum('taxablePaise'),
     cgstPaise: sum('cgstPaise'),
@@ -113,6 +117,8 @@ const headerColumns = {
   projectId: debitNotes.projectId,
   date: debitNotes.date,
   reason: debitNotes.reason,
+  supplierNoteNo: debitNotes.supplierNoteNo,
+  supplierNoteDate: debitNotes.supplierNoteDate,
   interState: debitNotes.interState,
   taxablePaise: debitNotes.taxablePaise,
   cgstPaise: debitNotes.cgstPaise,
@@ -212,6 +218,8 @@ const asInput = (n: DebitNoteDetail): DebitNoteCreate => ({
   billId: n.billId,
   date: n.date,
   reason: n.reason,
+  supplierNoteNo: n.supplierNoteNo,
+  supplierNoteDate: n.supplierNoteDate,
   lines: n.lines.map((l) => (l.qty !== null ? { billLineId: l.billLineId, qty: l.qty } : { billLineId: l.billLineId, taxablePaise: l.taxablePaise })),
 });
 
@@ -362,6 +370,10 @@ registerDocType<NoteDoc>(DOC_TYPE, {
   },
   async beforeApprove(tx, doc) {
     const note = await getDebitNote(tx, doc.id);
+    // Pass 8, 1.3: GSTR-2B is matched by the supplier's credit note, so it is needed to post.
+    if (!note.supplierNoteNo || !note.supplierNoteDate) {
+      throw new DomainError('SUPPLIER_NOTE_REQUIRED', 422, ERROR_MESSAGES.SUPPLIER_NOTE_REQUIRED);
+    }
     await prepareNote(tx, asInput(note), doc.id);
   },
   /** DN series, gapless: the entry number is the note's number. Returned goods leave site stock. */
