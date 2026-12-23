@@ -63,7 +63,10 @@ export function notificationScope(userId: string) {
   const current = sql`${documents.archivedAt} is null and ${documents.expiryDate} is not null
     and split_part(${notes.dedupeKey}, ':', 3) = to_char(${documents.expiryDate}, 'YYYY-MM-DD')`;
   return sql`(case ${notes.entityType}
-    when 'dms_document' then ${visibleRecord(userId, sql`${notes.entityId}`, current)}
+    when 'dms_document' then case when ${notes.kind} = 'document'
+      -- Pass 8, 4.5: a new version sent to site, shown while the document is open to the reader and not archived.
+      then ${visibleRecord(userId, sql`${notes.entityId}`, sql`${documents.archivedAt} is null`)}
+      else ${visibleRecord(userId, sql`${notes.entityId}`, current)} end
     when 'escalation_ticket' then exists (select 1 from ${tickets}
       where ${tickets.id}::text = ${notes.entityId}
       and (${tickets.entityType} <> 'dms_document' or (${tickets.status} = 'open' and ${ticketScope(userId)})))

@@ -63,6 +63,15 @@ describe('new drawing versions reach the site', () => {
     expect(await notesFor(w.accountant, drawing)).toHaveLength(0);
   });
 
+  it('the site reads the notice in its notifications; another site does not', async () => {
+    const list = await ok(await go(w.supervisor, 'GET', '/api/notifications?limit=50'));
+    expect(list.items.filter((n: { kind: string; entityId: string }) => n.kind === 'document' && n.entityId === drawing)).toEqual([
+      expect.objectContaining({ title: 'New version 2 of Ground floor plan', link: `/documents?doc=${drawing}` }),
+    ]);
+    const other = await ok(await go(otherSupervisor, 'GET', '/api/notifications?limit=50'));
+    expect(other.items.filter((n: { entityId: string }) => n.entityId === drawing)).toEqual([]);
+  });
+
   it('unmarked document notifies nobody', async () => {
     await ok(await send(w.manager, `/api/dms/documents/${plain}/versions`, {}), 201);
     for (const s of [w.supervisor, secondSupervisor, w.manager, w.owner]) expect(await notesFor(s, plain)).toHaveLength(0);
