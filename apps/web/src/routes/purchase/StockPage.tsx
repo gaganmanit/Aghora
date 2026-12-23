@@ -164,6 +164,8 @@ export function StockPage() {
         <StatCard label="Low stock" value={list.error ? '—' : lowCount} sub={list.error ? 'Stock totals unavailable' : lowCount ? 'At or below reorder level' : 'Nothing below reorder level'} icon={TriangleAlert} tone={lowCount ? 'amber' : 'green'} loading={list.isPending} />
       </div>
 
+      <RunningLow actorId={me?.id} projectId={projectId} canIndent={!!me && can(me.role, 'indents.create')} />
+
       <Tabs
         label="Stock"
         tabs={[
@@ -258,6 +260,50 @@ export function StockPage() {
         />
       )}
     </div>
+  );
+}
+
+interface LowRow { projectId: string; projectCode: string; itemId: string; itemName: string; uom: string; reorderLevel: string; balance: string; onOrder: string; short: string }
+
+/**
+ * Pass 8, 3.2: items whose site balance plus what is on order (approved indents not yet ordered,
+ * open orders not yet delivered) is below their reorder level, each with Raise indent for that
+ * site and item. Quantities only. Hidden when nothing is running low.
+ */
+function RunningLow({ actorId, projectId, canIndent }: { actorId?: string; projectId: string; canIndent: boolean }) {
+  const low = useQuery({
+    queryKey: [...STOCK_KEY, 'low', actorId],
+    queryFn: () => api<{ rows: LowRow[] }>('/api/stock/low'),
+    enabled: !!actorId,
+    refetchOnWindowFocus: 'always',
+  });
+  const rows = (low.data?.rows ?? []).filter((r) => !projectId || r.projectId === projectId);
+  if (rows.length === 0) return null;
+  return (
+    <section aria-labelledby="running-low-h" className="mb-5 rounded-xl bg-amber-50 p-3 ring-1 ring-amber-200 sm:p-4">
+      <h2 id="running-low-h" className="flex items-center gap-2 text-sm font-semibold text-amber-900">
+        <TriangleAlert className="size-4" aria-hidden="true" />
+        Running low
+      </h2>
+      <p className="text-label text-amber-800">Below the reorder level, counting what is already on order.</p>
+      <ul className="mt-2 divide-y divide-amber-200">
+        {rows.map((r) => (
+          <li key={`${r.projectId}:${r.itemId}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <div className="min-w-0">
+              <p className="font-medium text-slate-900">{r.itemName}</p>
+              <p className="text-label text-slate-700 tabular-nums">
+                {`${r.projectCode} · ${qtyUnit(r.balance, r.uom)} at site · ${qtyUnit(r.onOrder, r.uom)} on order · ${qtyUnit(r.short, r.uom)} short of ${cleanQty(Number(r.reorderLevel))}`}
+              </p>
+            </div>
+            {canIndent && (
+              <Link to="/indents/new" search={{ projectId: r.projectId, itemId: r.itemId }} className="inline-flex min-h-11 items-center rounded-lg bg-white px-3 text-sm font-medium text-slate-900 ring-1 ring-slate-300 hover:bg-slate-50">
+                Raise indent
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

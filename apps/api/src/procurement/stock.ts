@@ -254,6 +254,67 @@ export async function stockMovementRows(db: DbOrTx, f: { projectId?: string; ite
   return rows.map((r) => ({ ...r, qty: qtyOut(r.qty)! }));
 }
 
+/**
+ * Pass 8, 3.2: items running low on a site. For each item with a reorder level that the site has
+ * stocked or asked for, the balance plus what is on order (the unordered quantity of approved
+ * indents, and what posted, open purchase orders have still to deliver) is compared with the
+ * level; below it, the row says how much is short. Quantities only, no money.
+ */
+export async function lowStock(db: DbOrTx, f: { projectIds?: string[] }) {
+  if (f.projectIds?.length === 0) return [];
+  const scope = (col: SQL) => (f.projectIds ? sql`${col} in (${sql.join(f.projectIds.map((id) => sql`${id}::uuid`), sql`, `)})` : sql`true`);
+  const result = await db.execute<{
+    project_id: string; project_code: string; item_id: string; item_name: string; uom: string; reorder_level: string; balance: string; on_order: string;
+  }>(sql`
+    with bal as (
+      select m.project_id, m.item_id, sum(m.qty) as qty from stock_movements m where ${scope(sql`m.project_id`)} group by 1, 2
+    ), indented as (
+      select i.project_id, l.item_id,
+             sum(greatest(0, l.qty - coalesce((
+               select sum(case when po.receipt_status = 'short_closed' then pl.received_qty else pl.qty end)
+               from purchase_order_lines pl join purchase_orders po on po.id = pl.po_id
+               where pl.indent_line_id = l.id and po.status <> 'cancelled'), 0))) as qty
+      from indents i join indent_lines l on l.indent_id = i.id
+      where i.status = 'posted' and ${scope(sql`i.project_id`)}
+      group by 1, 2
+    ), ordered as (
+      select po.project_id, pl.item_id, sum(greatest(0, pl.qty - (pl.received_qty - pl.rejected_qty))) as qty
+      from purchase_orders po join purchase_order_lines pl on pl.po_id = po.id
+      where po.status = 'posted' and po.receipt_status in ('open', 'partial') and pl.item_id is not null and ${scope(sql`po.project_id`)}
+      group by 1, 2
+    ), keys as (
+      select project_id, item_id from bal union select project_id, item_id from indented union select project_id, item_id from ordered
+    )
+    select k.project_id, p.code as project_code, k.item_id, it.name as item_name, it.uom,
+           it.reorder_level::numeric(14,3)::text as reorder_level,
+           coalesce(b.qty, 0)::numeric(14,3)::text as balance,
+           (coalesce(ix.qty, 0) + coalesce(o.qty, 0))::numeric(14,3)::text as on_order
+    from keys k
+    join items it on it.id = k.item_id
+    join projects p on p.id = k.project_id
+    left join bal b on b.project_id = k.project_id and b.item_id = k.item_id
+    left join indented ix on ix.project_id = k.project_id and ix.item_id = k.item_id
+    left join ordered o on o.project_id = k.project_id and o.item_id = k.item_id
+    where it.reorder_level is not null and it.active
+      and coalesce(b.qty, 0) + coalesce(ix.qty, 0) + coalesce(o.qty, 0) < it.reorder_level
+    order by p.code, it.name
+  `);
+  return result.rows.map((r) => {
+    const short = qtyToMilli(r.reorder_level) - qtyToMilli(r.balance) - qtyToMilli(r.on_order);
+    return {
+      projectId: r.project_id,
+      projectCode: r.project_code,
+      itemId: r.item_id,
+      itemName: r.item_name,
+      uom: r.uom,
+      reorderLevel: r.reorder_level,
+      balance: r.balance,
+      onOrder: r.on_order,
+      short: milliToQty(short),
+    };
+  });
+}
+
 const MONEY = ['valuePaise', 'avgCostPaise', 'unitCostPaise'];
 const noMoney = <T extends object>(r: T) => Object.fromEntries(Object.entries(r).filter(([k]) => !MONEY.includes(k)));
 
@@ -277,6 +338,15 @@ export async function stockRoutes(app: FastifyInstance): Promise<void> {
     const sup = req.user.role === 'supervisor';
     const rows = await stockBalances(app.db, { ...q, projectIds: sup ? req.user.projectIds : undefined });
     return sup ? rows.map(noMoney) : rows;
+  });
+
+  /** Pass 8, 3.2: items running low (supervisors: their sites only). */
+  app.get('/api/stock/low', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { projectId } = balanceQuery.parse(req.query);
+    if (projectId) assertProjectAccess(req.user, projectId);
+    const rows = await lowStock(app.db, { projectIds: projectId ? [projectId] : req.user.role === 'supervisor' ? req.user.projectIds : undefined });
+    return { rows };
   });
 
   app.get('/api/stock/movements', { preHandler: app.authenticate }, async (req) => {
