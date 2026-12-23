@@ -82,6 +82,7 @@ import { RaBillPrintPage } from './routes/contracts/RaBillPrintPage';
 import { NewRaBillPage, RaBillsPage } from './routes/contracts/RaBillsPage';
 import { WoDetailPage } from './routes/contracts/WoDetailPage';
 import { NewWorkOrderPage, WorkOrdersPage } from './routes/contracts/WorkOrdersPage';
+import { RetentionHeldPage } from './routes/contracts/RetentionHeldPage';
 import { WoPrintPage } from './routes/contracts/WoPrintPage';
 import { DprDetailPage } from './routes/site/DprDetailPage';
 import { DprListPage, NewDprPage } from './routes/site/DprListPage';
@@ -772,6 +773,9 @@ const clientStatementRoute = createRoute({
   },
 });
 
+// Pass 8, Group 3: retention held from contractors (3.6).
+const retentionHeldRoute = createRoute({ getParentRoute: () => appRoute, path: '/retention-held', beforeLoad: guardSection('/ra-bills'), component: RetentionHeldPage });
+
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
 
@@ -868,6 +872,7 @@ const routeTree = rootRoute.addChildren([
     partyStatementRoute,
     receiptPrintRoute,
     clientStatementRoute,
+    retentionHeldRoute,
     notFoundRoute,
   ]),
 ]);

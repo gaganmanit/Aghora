@@ -1,7 +1,7 @@
 import { can, CONTRACT_MODEL_LABEL } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { FileSignature, Plus } from 'lucide-react';
+import { FileSignature, Plus, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -121,11 +121,21 @@ export function WorkOrdersPage() {
     { header: 'Status', cell: (w) => <WoStatusBadge wo={w} /> },
   ];
 
-  const newButton = canCreate && (
-    <Link to="/work-orders/new" className={buttonClass()}>
-      <Plus className="size-4" aria-hidden="true" />
-      New work order
-    </Link>
+  const newButton = (office || canCreate) && (
+    <>
+      {office && (
+        <Link to="/retention-held" className={buttonClass({ variant: 'secondary' })}>
+          <ShieldCheck className="size-4" aria-hidden="true" />
+          Retention held
+        </Link>
+      )}
+      {canCreate && (
+        <Link to="/work-orders/new" className={buttonClass()}>
+          <Plus className="size-4" aria-hidden="true" />
+          New work order
+        </Link>
+      )}
+    </>
   );
 
   return (

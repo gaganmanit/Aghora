@@ -471,3 +471,41 @@ export const woVariationCreateSchema = z
   .strict()
   .refine((v) => new Set(v.lines.map((l) => l.woItemId ?? l.rateItemId)).size === v.lines.length, { path: ["lines"], message: "Each item can be on one line" });
 export type WoVariationCreate = z.infer<typeof woVariationCreateSchema>;
+
+// --- Pass 8, 3.6: retention held and due for release ----------------------------------------------
+
+/** One contractor's retention on one site: what is held and when it falls due (GET /api/contracts/retention-held). */
+export interface RetentionHeldRow {
+  partyId: string;
+  partyName: string;
+  projectId: string;
+  projectCode: string;
+  heldPaise: number;
+  /** Every one of the contractor's issued orders on the site is closed. */
+  allOrdersClosed: boolean;
+  /** The day (IST) the last of those orders closed. */
+  lastClosedOn: string | null;
+  /** The latest defect liability end of the site's issued handovers. */
+  dlpEndsOn: string | null;
+  /** Null while an order is open; then the later of the last closing and the DLP end. */
+  dueOn: string | null;
+  openSnags: number;
+  openDlpTickets: number;
+}
+
+/** POST /api/contracts/retention-held/release: drafts the payment voucher (Dr 2150 party and site, Cr cash or bank). */
+export const retentionReleaseSchema = z
+  .object({
+    partyId: z.string().uuid(),
+    projectId: z.string().uuid(),
+    date: dateSchema,
+    cashBankAccountId: z.string().uuid(),
+    amountPaise: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    instrumentRef: z.string().trim().min(1).max(40).nullish(),
+    reason: z.string().trim().max(300).nullish(),
+  })
+  .strict();
+export type RetentionRelease = z.infer<typeof retentionReleaseSchema>;
+
+/** Shortest reason accepted for releasing while the contractor has open snags or defect tickets here. */
+export const RELEASE_REASON_MIN = 5;

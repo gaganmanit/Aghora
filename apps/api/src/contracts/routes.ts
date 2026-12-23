@@ -3,6 +3,7 @@ import { contractorRoutes } from './contractors.js';
 import { measurementRoutes } from './measurements.js';
 import { raBillRoutes } from './ra-bills.js';
 import { rateCardRoutes } from './rate-cards.js';
+import { retentionDueRoutes } from './retentionDue.js';
 import { contractSummaryRoutes } from './summary.js';
 import { variationRoutes } from './variations.js';
 import { workOrderRoutes } from './work-orders.js';
@@ -16,4 +17,5 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
   await app.register(workOrderRoutes);
   await app.register(measurementRoutes);
   await app.register(variationRoutes);
+  await app.register(retentionDueRoutes);
 }

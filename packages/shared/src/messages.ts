@@ -248,4 +248,6 @@ export const ERROR_MESSAGES = {
   HIRE_BILL_PARTY: "Choose an approved bill of this hire's supplier for this site.",
   HIRE_BILL_OVER: (left: string) => `This is more of the bill than is left to link. ${left} of it is not linked to a hire yet.`,
   HIRE_BILL_LINKED: 'This bill is already linked to this hire. Remove the link to change the amount.',
+  OPEN_SNAGS_REASON: 'This contractor has open snags here. Say why you are releasing now.',
+  RETENTION_RELEASE_MORE: (held: string) => `Only ${held} of this contractor's retention is held on this site. Release that or less.`,
 } as const;
