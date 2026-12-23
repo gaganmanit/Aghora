@@ -57,6 +57,8 @@ describe('the work order on a stock issue', () => {
   it('one open order is filled in', async () => {
     const mv = ok(await issue({ contractorId: oneOrder }), 201);
     expect(mv.workOrderId).toBe(single);
+    // 3.9: the supervisor's reply carries no rate, value or billed figure.
+    expect(JSON.stringify(mv)).not.toMatch(/ratePaise|billedPaise|heldPaise|valuePaise|cashHeldPaise/);
     const [row] = await w.db.select().from(stockMovements).where(eq(stockMovements.id, mv.id));
     expect(row!.workOrderId).toBe(single);
   });

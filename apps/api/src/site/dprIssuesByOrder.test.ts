@@ -49,6 +49,8 @@ describe('report prefill by work order', () => {
       expect.objectContaining({ itemId: cement, contractorId: a, workOrderId: wo2, qty: '10.000' }),
     ]));
     expect(ctx.issuedByContractor).toHaveLength(2);
+    // 3.9: the supervisor's report context names no rate, billed or held money.
+    expect(JSON.stringify(ctx)).not.toMatch(/ratePaise|billedPaise|heldPaise|cashHeldPaise/);
   });
 
   it("the report's material row keeps the order and checks it", async () => {
