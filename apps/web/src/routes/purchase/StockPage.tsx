@@ -1,7 +1,7 @@
-import { can, ERROR_MESSAGES, formatINR, RECOVERY } from '@aghora/shared';
+import { can, ERROR_MESSAGES, formatINR, RECOVERY, type Role } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowDownLeft, ArrowUpRight, Boxes, Hammer, IndianRupee, Layers, TriangleAlert, Warehouse } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Boxes, Hammer, IndianRupee, Layers, TriangleAlert, Undo2, Warehouse } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, fetchMe } from '../../api';
 import { useTabParam } from '../../components/charts';
@@ -35,15 +35,17 @@ import type { Project } from '../masters/types';
 import { assertStockIssueReceipt, forgetStockIssue, readStockIssue, storeStockIssue, type StockIssueIntent, type StockIssueReceipt } from './stockIssueRecovery';
 import { todayIst } from '../../workflow';
 import { cleanQty } from './parts';
-import { CATEGORY_LABEL, qtyUnit, STOCK_KEY, type StockBalance, type StockMovement } from './types';
+import { CATEGORY_LABEL, qtyUnit, STOCK_KEY, type StockBalance } from './types';
+import { IssueReturnDialog, mayReturn, type MovementRow } from '../site/IssueReturnDialog';
 
-const MOVE_LABEL: Record<StockMovement['type'], string> = {
+const MOVE_LABEL: Record<MovementRow['type'], string> = {
   GRN_IN: 'Delivery',
   ISSUE: 'Issued to work',
   WASTAGE: 'Wastage',
   TRANSFER_IN: 'Transfer in',
   TRANSFER_OUT: 'Transfer out',
   ADJUSTMENT: 'Adjustment',
+  RETURN: 'Returned to stock',
 };
 
 type Tab = '' | 'low';
@@ -255,6 +257,7 @@ export function StockPage() {
         <MovementsDrawer
           balance={currentViewing}
           actorId={me!.id}
+          role={me!.role}
           office={office}
           onClose={() => setViewing(null)}
           onIssue={
@@ -519,70 +522,82 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
 }
 
 /** One item at one site: its movements, newest first. */
-function MovementsDrawer({ balance, actorId, office, onClose, onIssue }: { balance: StockBalance; actorId: string; office: boolean; onClose: () => void; onIssue?: () => void }) {
+function MovementsDrawer({ balance, actorId, role, office, onClose, onIssue }: { balance: StockBalance; actorId: string; role: Role; office: boolean; onClose: () => void; onIssue?: () => void }) {
   const q = useQuery({
     queryKey: [...STOCK_KEY, 'movements', actorId, balance.projectId, balance.itemId],
     refetchOnWindowFocus: 'always',
-    queryFn: () => api<StockMovement[]>(`/api/stock/movements?projectId=${balance.projectId}&itemId=${balance.itemId}`),
+    queryFn: () => api<MovementRow[]>(`/api/stock/movements?projectId=${balance.projectId}&itemId=${balance.itemId}`),
   });
+  // Pass 9, 3.2: the issue being given back to stock.
+  const [returning, setReturning] = useState<MovementRow | null>(null);
+  const today = todayIst();
   return (
-    <Drawer
-      title={balance.itemName}
-      description={`${balance.projectCode} ${balance.projectName} · ${qtyUnit(balance.qty, balance.uom)} on hand${office ? ` · ${formatINR(balance.valuePaise ?? 0)}` : ''}`}
-      onClose={onClose}
-      footer={
-        onIssue && (
-          <Button icon={Hammer} onClick={onIssue}>
-            Issue to work
-          </Button>
-        )
-      }
-    >
-      <ErrorBanner error={q.error} />
-      {q.error && <Button variant="secondary" onClick={() => void q.refetch()} loading={q.isFetching}>Retry history</Button>}
-      {q.isFetching && <p role="status" className="text-sm text-slate-500">Refreshing history…</p>}
-      {!q.error && q.data && q.data.length === 0 && <p className="text-sm text-slate-500">No movements yet.</p>}
-      <ol className="divide-y divide-slate-100">
-        {(q.error ? [] : q.data ?? []).map((m) => {
-          const inward = Number(m.qty) > 0;
-          return (
-            <li key={m.id} className="flex items-start gap-3 py-3">
-              <span className={cn('mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset', inward ? 'bg-emerald-50 text-emerald-600 ring-emerald-100' : 'bg-slate-100 text-slate-600 ring-slate-200')}>
-                {inward ? <ArrowDownLeft className="size-4" aria-hidden="true" /> : <ArrowUpRight className="size-4" aria-hidden="true" />}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-3">
-                  <p className="text-sm font-medium text-slate-900">{MOVE_LABEL[m.type]}</p>
-                  <p className={cn('shrink-0 text-sm font-semibold tabular-nums', inward ? 'text-emerald-700' : 'text-slate-900')}>
-                    {inward ? '+' : '−'}
-                    {qtyUnit(String(Math.abs(Number(m.qty))), m.uom)}
+    <>
+      {returning && <IssueReturnDialog issue={returning} onClose={() => setReturning(null)} />}
+      <Drawer
+        title={balance.itemName}
+        description={`${balance.projectCode} ${balance.projectName} · ${qtyUnit(balance.qty, balance.uom)} on hand${office ? ` · ${formatINR(balance.valuePaise ?? 0)}` : ''}`}
+        onClose={onClose}
+        footer={
+          onIssue && (
+            <Button icon={Hammer} onClick={onIssue}>
+              Issue to work
+            </Button>
+          )
+        }
+      >
+        <ErrorBanner error={q.error} />
+        {q.error && <Button variant="secondary" onClick={() => void q.refetch()} loading={q.isFetching}>Retry history</Button>}
+        {q.isFetching && <p role="status" className="text-sm text-slate-500">Refreshing history…</p>}
+        {!q.error && q.data && q.data.length === 0 && <p className="text-sm text-slate-500">No movements yet.</p>}
+        <ol className="divide-y divide-slate-100">
+          {(q.error ? [] : q.data ?? []).map((m) => {
+            const inward = Number(m.qty) > 0;
+            return (
+              <li key={m.id} className="flex items-start gap-3 py-3">
+                <span className={cn('mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset', inward ? 'bg-emerald-50 text-emerald-600 ring-emerald-100' : 'bg-slate-100 text-slate-600 ring-slate-200')}>
+                  {inward ? <ArrowDownLeft className="size-4" aria-hidden="true" /> : <ArrowUpRight className="size-4" aria-hidden="true" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <p className="text-sm font-medium text-slate-900">{MOVE_LABEL[m.type]}</p>
+                    <p className={cn('shrink-0 text-sm font-semibold tabular-nums', inward ? 'text-emerald-700' : 'text-slate-900')}>
+                      {inward ? '+' : '−'}
+                      {qtyUnit(String(Math.abs(Number(m.qty))), m.uom)}
+                    </p>
+                  </div>
+                  <p className="mt-0.5 text-label text-slate-500 tabular-nums">
+                    {formatDate(m.date)}
+                    {m.sourceNo && (
+                      <>
+                        {' · '}
+                        {m.type === 'GRN_IN' && m.sourceId ? (
+                          <Link to="/deliveries/$id" params={{ id: m.sourceId }} className="hover:text-blue-700 hover:underline">
+                            {m.sourceNo}
+                          </Link>
+                        ) : (
+                          m.sourceNo
+                        )}
+                      </>
+                    )}
+                    {' · '}
+                    {m.createdByName}
+                    {office && m.valuePaise !== undefined ? ` · ${formatINR(Math.abs(m.valuePaise))}` : ''}
                   </p>
-                </div>
-                <p className="mt-0.5 text-label text-slate-500 tabular-nums">
-                  {formatDate(m.date)}
-                  {m.sourceNo && (
-                    <>
-                      {' · '}
-                      {m.type === 'GRN_IN' && m.sourceId ? (
-                        <Link to="/deliveries/$id" params={{ id: m.sourceId }} className="hover:text-blue-700 hover:underline">
-                          {m.sourceNo}
-                        </Link>
-                      ) : (
-                        m.sourceNo
-                      )}
-                    </>
+                  {m.contractorName && <p className="mt-1 text-sm text-slate-600">{m.type === 'RETURN' ? 'Given back by' : 'Given to'} {m.contractorName}</p>}
+                  {m.note && <p className="mt-1 text-sm text-slate-600">{m.note}</p>}
+                  {m.type === 'ISSUE' && Number(m.returnedQty ?? 0) > 0 && <p className="mt-1 text-sm text-slate-600">{qtyUnit(m.returnedQty!, m.uom)} returned to stock</p>}
+                  {mayReturn(role, m, today) && (
+                    <Button size="sm" variant="secondary" icon={Undo2} className="mt-2" onClick={() => setReturning(m)}>
+                      Return to stock
+                    </Button>
                   )}
-                  {' · '}
-                  {m.createdByName}
-                  {office && m.valuePaise !== undefined ? ` · ${formatINR(Math.abs(m.valuePaise))}` : ''}
-                </p>
-                {m.contractorName && <p className="mt-1 text-sm text-slate-600">Given to {m.contractorName}</p>}
-                {m.note && <p className="mt-1 text-sm text-slate-600">{m.note}</p>}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-    </Drawer>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </Drawer>
+    </>
   );
 }

@@ -24,13 +24,16 @@ it('adds nullable request identity to legacy append-only stock without rewriting
     const before = (await db.execute(sql`select to_jsonb(s) as row from stock_movements s where id=${legacy}`)).rows[0]!.row;
     await runMigrations(db);
     const after = (await db.execute<{ row: Record<string, unknown> }>(sql`select to_jsonb(s) as row from stock_movements s where id=${legacy}`)).rows[0]!.row;
-    const { request_id, request_fingerprint, contractor_id, work_order_id, ...previous } = after;
+    const { request_id, request_fingerprint, contractor_id, work_order_id, slip_id, returns_movement_id, ...previous } = after;
     expect(previous).toEqual(before);
     expect(request_id).toBeNull(); expect(request_fingerprint).toBeNull();
     // 0051 (Pass 7, 4.1): an existing issue names no contractor.
     expect(contractor_id).toBeNull();
     // 0067 (Pass 8, 3.1): nor a work order.
     expect(work_order_id).toBeNull();
+    // 0085 and 0086 (Pass 9, 3.1 and 3.2): nor a slip, and it returns nothing.
+    expect(slip_id).toBeNull();
+    expect(returns_movement_id).toBeNull();
     await runMigrations(db);
     expect((await db.execute(sql`select count(*)::int as n from stock_movements`)).rows[0]!.n).toBe(1);
     const triggers = await db.execute<{ tgname: string }>(sql`select tgname from pg_trigger where tgrelid='stock_movements'::regclass and not tgisinternal`);

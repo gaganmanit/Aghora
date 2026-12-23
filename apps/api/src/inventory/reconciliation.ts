@@ -14,10 +14,14 @@ const query = z.object({ projectId: z.string().uuid().optional(), from: dateSche
 const BUCKETS = ['receipts', 'issues', 'toAssets', 'wastage', 'transfersIn', 'transfersOut', 'adjustments'] as const;
 type Bucket = (typeof BUCKETS)[number];
 
-/** Which bucket a movement falls in; issues into the asset register are shown apart from issues to work. */
+/**
+ * Which bucket a movement falls in; issues into the asset register are shown apart from issues to
+ * work. Returns to stock (Pass 9, 3.2) net off the issues they give back.
+ */
 const bucketSql = sql<Bucket>`case ${stockMovements.type}
   when 'GRN_IN' then 'receipts'
   when 'ISSUE' then case when ${stockMovements.sourceType} = 'site_asset' then 'toAssets' else 'issues' end
+  when 'RETURN' then 'issues'
   when 'WASTAGE' then 'wastage'
   when 'TRANSFER_IN' then 'transfersIn'
   when 'TRANSFER_OUT' then 'transfersOut'

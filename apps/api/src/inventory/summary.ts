@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, between, eq, sql } from 'drizzle-orm';
+import { and, between, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { dateSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
@@ -55,7 +55,8 @@ export async function inventorySummary(db: DbOrTx, asOf = todayIst()) {
   const [issued] = await db
     .select({ value: sql<string>`coalesce(-sum(${stockMovements.valuePaise}), 0)::text` })
     .from(stockMovements)
-    .where(and(eq(stockMovements.type, 'ISSUE'), sql`${stockMovements.sourceType} <> 'site_asset'`, between(stockMovements.date, monthStart, asOf)));
+    // Issues to work, less what came back to stock against them (Pass 9, 3.2).
+    .where(and(inArray(stockMovements.type, ['ISSUE', 'RETURN']), sql`${stockMovements.sourceType} <> 'site_asset'`, between(stockMovements.date, monthStart, asOf)));
   const wastageValue = Number(wastage?.value ?? 0);
   const issuedValue = Number(issued?.value ?? 0);
 

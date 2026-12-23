@@ -7,14 +7,18 @@ import {
   MATERIALS_ACCOUNT,
   milliToQty,
   qtyToMilli,
+  qtyValuePaise,
   SITE_STOCK_ACCOUNT,
   STOCK_ENTRY_PREFIX,
   stockIssueSchema,
+  stockIssueReturnSchema,
   stockIssueSlipSchema,
   trimQty,
   type StockIssue,
+  type StockIssueReturn,
   type StockIssueSlip,
 } from '@aghora/shared';
+import { docNotFound, todayIst } from '../approvals/workflow.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
 import { writeAudit } from '../audit/audit.js';
@@ -30,6 +34,7 @@ import { assertStockIssueOperator, findStockIssueRequest, lockStockIssueRequest,
 
 const balanceQuery = z.object({ projectId: z.string().uuid().optional() });
 const movementQuery = z.object({ projectId: z.string().uuid().optional(), itemId: z.string().uuid().optional() });
+const returnParams = z.object({ movementId: z.string().uuid().transform((id) => id.toLowerCase()) }).strict();
 const issueRequestParams = z.object({ requestId: z.string().uuid().transform((id) => id.toLowerCase()) }).strict();
 const issueRequestQuery = z.object({
   projectId: z.string().uuid().transform((id) => id.toLowerCase()),
@@ -215,6 +220,89 @@ export async function issueSlip(tx: Tx, input: StockIssueSlip, user: AuthUser, a
   return { slipId, movements: lines.map((l) => made.get(l.itemId)!) };
 }
 
+/**
+ * Pass 9, 3.2: material given back to stock against an issue (a contractor's unused bags, or a
+ * wrong quantity typed). The issue stays as it is; a RETURN movement names it, with its project,
+ * item, contractor and work order, at the issue's unit cost (the whole value left when the last
+ * of it comes back), and an ST entry reverses that value: Dr 1195 Site Stock, Cr 5100 Materials,
+ * both for the project. At most what was issued less earlier returns comes back
+ * (RETURN_MORE_THAN_ISSUED). Anyone who issues stock may return an issue on the day it was made
+ * (India date); after that, only a manager or the owner (RETURN_SAME_DAY_ONLY, 403).
+ */
+export async function returnIssue(tx: Tx, movementId: string, input: StockIssueReturn, user: AuthUser, audit: AuditInfo = {}) {
+  const [issue] = await tx.select().from(stockMovements).where(eq(stockMovements.id, movementId)).for('update');
+  if (!issue) throw docNotFound();
+  assertProjectAccess(user, issue.projectId);
+  if (issue.type !== 'ISSUE' || issue.sourceType !== 'issue') throw new DomainError('RETURN_NOT_AN_ISSUE', 422, ERROR_MESSAGES.RETURN_NOT_AN_ISSUE);
+  if (user.role !== 'owner' && user.role !== 'manager' && issue.date !== todayIst()) {
+    throw new DomainError('RETURN_SAME_DAY_ONLY', 403, ERROR_MESSAGES.RETURN_SAME_DAY_ONLY);
+  }
+  if (input.date < issue.date) throw new DomainError('RETURN_BEFORE_ISSUE', 422, ERROR_MESSAGES.RETURN_BEFORE_ISSUE);
+  await lockStock(tx, issue.projectId, issue.itemId);
+  const [back] = await tx
+    .select({
+      qty: sql<string>`coalesce(sum(${stockMovements.qty}), 0)::numeric(14,3)::text`,
+      value: sql<string>`coalesce(sum(${stockMovements.valuePaise}), 0)::text`,
+    })
+    .from(stockMovements)
+    .where(and(eq(stockMovements.returnsMovementId, issue.id), eq(stockMovements.type, 'RETURN')));
+  const [item] = await tx.select({ name: items.name, uom: items.uom }).from(items).where(eq(items.id, issue.itemId));
+  const [project] = await tx.select({ code: projects.code }).from(projects).where(eq(projects.id, issue.projectId));
+  const leftMilli = -qtyToMilli(issue.qty) - qtyToMilli(back?.qty ?? '0');
+  const want = qtyToMilli(input.qty);
+  if (want > leftMilli) {
+    throw new DomainError('RETURN_MORE_THAN_ISSUED', 422, ERROR_MESSAGES.RETURN_MORE_THAN_ISSUED(`${trimQty(milliToQty(leftMilli > 0n ? leftMilli : 0n))} ${item!.uom}`));
+  }
+  const unit = issue.unitCostPaise ?? 0;
+  const leftValue = -(issue.valuePaise ?? 0) - Number(back?.value ?? 0);
+  const value = want === leftMilli ? Math.max(0, leftValue) : Math.min(qtyValuePaise(want, unit), Math.max(0, leftValue));
+  const actor: Actor = { id: user.id, role: user.role };
+  const id = randomUUID();
+  let entry: { entryId: string; entryNo: string } | null = null;
+  if (value > 0) {
+    entry = await postEntry(
+      tx,
+      {
+        date: input.date,
+        narration: `${trimQty(milliToQty(want))} ${item!.uom} ${item!.name} returned to stock at ${project!.code}: ${input.reason}`.slice(0, 500),
+        sourceType: 'stock_return',
+        sourceId: id,
+        prefix: STOCK_ENTRY_PREFIX,
+        lines: [
+          { accountId: (await systemAccount(tx, SITE_STOCK_ACCOUNT)).id, projectId: issue.projectId, debitPaise: value },
+          { accountId: (await systemAccount(tx, MATERIALS_ACCOUNT)).id, projectId: issue.projectId, creditPaise: value },
+        ],
+      },
+      actor,
+    );
+  }
+  const [mv] = await tx
+    .insert(stockMovements)
+    .values({
+      id,
+      projectId: issue.projectId,
+      itemId: issue.itemId,
+      date: input.date,
+      type: 'RETURN',
+      qty: milliToQty(want),
+      unitCostPaise: unit,
+      valuePaise: value,
+      sourceType: 'return',
+      sourceId: issue.id,
+      sourceNo: entry?.entryNo ?? null,
+      note: input.reason,
+      journalEntryId: entry?.entryId ?? null,
+      contractorId: issue.contractorId,
+      workOrderId: issue.workOrderId,
+      returnsMovementId: issue.id,
+      createdBy: user.id,
+    })
+    .returning();
+  const view = issueView(mv!);
+  await writeAudit(tx, { actor, ...audit, action: 'return', entity: 'stock_movements', entityId: id, after: view });
+  return view;
+}
+
 /** On-hand quantity and value per project and item (non-zero rows), with the reorder flag. */
 export async function stockBalances(db: DbOrTx, f: { projectId?: string; projectIds?: string[] }) {
   if (f.projectIds?.length === 0) return [];
@@ -235,8 +323,9 @@ export async function stockBalances(db: DbOrTx, f: { projectId?: string; project
       reorderLevel: items.reorderLevel,
       qty: sql<string>`sum(${stockMovements.qty})::numeric(14,3)::text`,
       valuePaise: sql<string>`sum(${stockMovements.valuePaise})::text`,
-      receivedQty: sql<string>`coalesce(sum(${stockMovements.qty}) filter (where ${stockMovements.qty} > 0), 0)::numeric(14,3)::text`,
-      issuedQty: sql<string>`coalesce(-sum(${stockMovements.qty}) filter (where ${stockMovements.qty} < 0), 0)::numeric(14,3)::text`,
+      // Pass 9, 3.2: a return to stock is not a receipt; it takes off what was issued.
+      receivedQty: sql<string>`coalesce(sum(${stockMovements.qty}) filter (where ${stockMovements.qty} > 0 and ${stockMovements.type} <> 'RETURN'), 0)::numeric(14,3)::text`,
+      issuedQty: sql<string>`coalesce(-sum(${stockMovements.qty}) filter (where ${stockMovements.qty} < 0 or ${stockMovements.type} = 'RETURN'), 0)::numeric(14,3)::text`,
       lastMovement: sql<string>`max(${stockMovements.date})::text`,
     })
     .from(stockMovements)
@@ -286,6 +375,9 @@ export async function stockMovementRows(db: DbOrTx, f: { projectId?: string; ite
       contractorName: sql<string | null>`(select p.name from parties p where p.id = ${stockMovements.contractorId})`,
       workOrderId: stockMovements.workOrderId,
       workOrderNo: sql<string | null>`(select wo.doc_no from work_orders wo where wo.id = ${stockMovements.workOrderId})`,
+      /** Pass 9, 3.1 and 3.2: the slip an issue was on, and on an issue, what has come back to stock. */
+      slipId: stockMovements.slipId,
+      returnedQty: sql<string | null>`case when ${stockMovements.type} = 'ISSUE' then (select coalesce(sum(r.qty), 0)::numeric(14,3)::text from stock_movements r where r.returns_movement_id = ${stockMovements.id}) end`,
       createdByName: users.name,
       createdAt: stockMovements.createdAt,
     })
@@ -414,6 +506,15 @@ export async function stockRoutes(app: FastifyInstance): Promise<void> {
     const slip = await app.db.transaction((tx) => issueSlip(tx, body, req.user, audit));
     const sup = req.user.role === 'supervisor';
     return reply.status(201).send({ slipId: slip.slipId, movements: sup ? slip.movements.map(noMoney) : slip.movements });
+  });
+
+  /** Pass 9, 3.2: give an issue back to stock (the same day on site; later, a manager or the owner). */
+  app.post('/api/stock/issues/:movementId/return', { preHandler: [app.authenticate, requirePermission('stock.issue')] }, async (req, reply) => {
+    const { movementId } = returnParams.parse(req.params);
+    const body = stockIssueReturnSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    const mv = await app.db.transaction((tx) => returnIssue(tx, movementId, body, req.user, audit));
+    return reply.status(201).send(req.user.role === 'supervisor' ? noMoney(mv) : mv);
   });
 
   app.post('/api/stock/issues', { preHandler: [app.authenticate, requirePermission('stock.issue')] }, async (req, reply) => {

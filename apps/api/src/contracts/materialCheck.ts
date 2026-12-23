@@ -49,7 +49,8 @@ const roundDiv = (n: bigint, d: bigint) => (2n * n + d) / (2n * d);
  * `unassignedQty` and never split by guesswork: while there are any and the contractor holds
  * more than one counted order with a norm on the material, expected, allowed, issued and
  * deducted-before are the contractor's totals across those orders, and nothing is suggested
- * (the Pass 7 behaviour). A closed order counts only if material was given against it after
+ * (the Pass 7 behaviour). Pass 9, 3.2: material returned to stock against an issue to the
+ * contractor comes off what was issued, on the order the issue named. A closed order counts only if material was given against it after
  * it closed.
  */
 export async function materialCheck(db: DbOrTx, wo: { id: string; projectId: string; contractorId: string }, billDate: string): Promise<MaterialCheckRow[]> {
@@ -112,7 +113,26 @@ export async function materialCheck(db: DbOrTx, wo: { id: string; projectId: str
       ),
     )
     .groupBy(dprMaterials.itemId, dprMaterials.workOrderId, dailyReports.reportDate);
-  const issuedRows = issued.map((r) => ({ ...r, milli: qtyToMilli(r.qty) }));
+  // Pass 9, 3.2: material the contractor gave back to stock comes off, per order (a return keeps the issue's order).
+  const returned = await db
+    .select({
+      itemId: stockMovements.itemId,
+      woId: stockMovements.workOrderId,
+      date: stockMovements.date,
+      qty: sql<string>`sum(${stockMovements.qty})::numeric(14,3)::text`,
+    })
+    .from(stockMovements)
+    .where(
+      and(
+        inArray(stockMovements.itemId, itemIds),
+        eq(stockMovements.type, 'RETURN'),
+        eq(stockMovements.contractorId, wo.contractorId),
+        eq(stockMovements.projectId, wo.projectId),
+        lte(stockMovements.date, billDate),
+      ),
+    )
+    .groupBy(stockMovements.itemId, stockMovements.workOrderId, stockMovements.date);
+  const issuedRows = [...issued.map((r) => ({ ...r, milli: qtyToMilli(r.qty) })), ...returned.map((r) => ({ ...r, milli: -qtyToMilli(r.qty) }))];
 
   // When each of the orders closed (IST date); open orders are absent.
   const closings = await db
@@ -160,7 +180,8 @@ export async function materialCheck(db: DbOrTx, wo: { id: string; projectId: str
     const all = normed.filter((n) => n.itemId === itemId && counted.has(n.woId));
     const orderCount = counted.size;
     const since = [...counted].map((id) => closingOf.get(id)?.woDate ?? '').sort()[0] ?? '';
-    const unassigned = forItem.filter((r) => r.woId === null && r.date >= since).reduce((a, r) => a + r.milli, 0n);
+    const unassignedSum = forItem.filter((r) => r.woId === null && r.date >= since).reduce((a, r) => a + r.milli, 0n);
+    const unassigned = unassignedSum > 0n ? unassignedSum : 0n;
     // The Pass 7 contractor total while unnamed rows remain and the order is not the only one.
     const total = unassigned > 0n && orderCount > 1;
     const lines = total ? all : all.filter((n) => n.woId === wo.id);
@@ -176,9 +197,10 @@ export async function materialCheck(db: DbOrTx, wo: { id: string; projectId: str
       allowed += roundDiv(exp * BigInt(10_000 + Math.round(Number(l.tolerancePct) * 100)), 10_000n);
     }
     // The contractor's total; or this order's rows, with the unnamed ones when it is the only order (as in Pass 7).
-    const got = forItem
+    const gotSum = forItem
       .filter((r) => (total && (r.woId === null || counted.has(r.woId))) || r.woId === wo.id || (orderCount === 1 && r.woId === null))
       .reduce((a, r) => a + r.milli, 0n);
+    const got = gotSum > 0n ? gotSum : 0n;
     const excess = got > allowed ? got - allowed : 0n;
     const avgRatePaise = rateBy.get(itemId) ?? 0;
     const excessValuePaise = qtyValuePaise(excess, avgRatePaise);
