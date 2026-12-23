@@ -277,6 +277,7 @@ export const ERROR_MESSAGES = {
   SEND_TO_SITE_PROJECT_ONLY: 'Only a project document can be sent to the site. File it under the project first.',
   SEND_TO_SITE_BY_MANAGER: 'An owner or a manager decides which documents go to the site.',
   ALREADY_FILED: 'This return or deposit is already marked filed for that month.',
+  FILING_NOT_FOUND: 'This return or deposit is not marked filed for that month.',
   FILED_IN_FUTURE: 'The filing date cannot be after today.',
   BUDGET_SPLIT_NOT_SET: 'Set how the cost splits across the heads in Settings (Budget split) first.',
   NO_QUOTE_COST: 'The quotation has no cost rate for the chosen tier. Enter the budget by hand, or add the cost on the rate card for new quotations.',

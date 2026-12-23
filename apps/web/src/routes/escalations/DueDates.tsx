@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, Button, Dialog, Field, formatDate, Input, type BadgeTone } from '../../components/ui';
+import { Badge, Button, Dialog, Field, formatDate, Input, Textarea, type BadgeTone } from '../../components/ui';
 import { todayIst } from '../../workflow';
 
 /** Pass 8, 4.6: one return or deposit, with the filing record that alone may call it filed. */
@@ -59,7 +59,7 @@ function MarkFiled({ item, onClose }: { item: DueWithFiling; onClose: () => void
   return (
     <Dialog
       title={`Mark ${itemName(item)} ${item.kind === 'tds_deposit' ? 'deposited' : 'filed'}`}
-      description="Enter the date and the reference from the portal. Once saved, it cannot be changed here."
+      description="Enter the date and the reference from the portal. Only the owner can correct it later."
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
@@ -85,6 +85,58 @@ function MarkFiled({ item, onClose }: { item: DueWithFiling; onClose: () => void
   );
 }
 
+/** Review M-14: the owner corrects a wrong ARN, challan or date, or removes a filing marked by mistake. Both are audited with the reason. */
+function CorrectFiling({ item, onClose }: { item: DueWithFiling & { filed: NonNullable<DueWithFiling['filed']> }; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [filedOn, setFiledOn] = useState(item.filed.filedOn);
+  const [reference, setReference] = useState(item.filed.reference);
+  const [reason, setReason] = useState('');
+  const url = `/api/compliance/filings/${item.kind}/${item.period}`;
+  const done = async () => {
+    await qc.invalidateQueries({ queryKey: COMPLIANCE_KEY });
+    await qc.invalidateQueries({ queryKey: ['escalations'] });
+    onClose();
+  };
+  const save = useMutation({ mutationFn: () => api(url, { method: 'PATCH', body: { filedOn, reference: reference.trim(), reason: reason.trim() } }), onSuccess: done });
+  const remove = useMutation({ mutationFn: () => api(`${url}/remove`, { method: 'POST', body: { reason: reason.trim() } }), onSuccess: done });
+  const label = item.kind === 'tds_deposit' ? 'Challan (CIN)' : 'ARN';
+  const hasReason = reason.trim().length >= 3;
+  const changed = filedOn !== item.filed.filedOn || reference.trim() !== item.filed.reference;
+  return (
+    <Dialog
+      title={`Correct ${itemName(item)}`}
+      description="Fix a wrong date or reference, or remove a filing marked by mistake so it can be marked again. The reason is kept in the audit log."
+      onClose={onClose}
+      footer={
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" loading={remove.isPending} disabled={!hasReason || save.isPending} onClick={() => remove.mutate()}>
+            Remove filing
+          </Button>
+          <Button loading={save.isPending} disabled={!hasReason || !changed || !filedOn || reference.trim().length < 3 || remove.isPending} onClick={() => save.mutate()}>
+            Save correction
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error ?? remove.error} />
+        <Field label="Filed on" required>
+          <Input type="date" max={todayIst()} value={filedOn} onChange={(e) => setFiledOn(e.target.value)} />
+        </Field>
+        <Field label={label} required>
+          <Input value={reference} maxLength={60} onChange={(e) => setReference(e.target.value)} />
+        </Field>
+        <Field label="Reason" required>
+          <Textarea value={reason} maxLength={300} rows={2} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
 /** Pass 8, 4.6 (research D2): GSTR-1, GSTR-3B and TDS deposit dates for the last three months. */
 export function DueDatesCard() {
   const me = useMe().data;
@@ -93,9 +145,11 @@ export function DueDatesCard() {
   const from = addMonths(thisMonth, -3);
   const to = addMonths(thisMonth, -1);
   const [marking, setMarking] = useState<DueWithFiling | null>(null);
+  const [correcting, setCorrecting] = useState<(DueWithFiling & { filed: NonNullable<DueWithFiling['filed']> }) | null>(null);
   const due = useQuery({ queryKey: [...COMPLIANCE_KEY, 'due', from, to], queryFn: () => api<DueWithFiling[]>(`/api/compliance/due?from=${from}&to=${to}`), enabled: !!me && can(me.role, 'reports.view') });
   if (!me || !can(me.role, 'reports.view')) return null;
   const canMark = can(me.role, 'gst.manage');
+  const canCorrect = me.role === 'owner';
   const rows = [...(due.data ?? [])].sort((a, b) => b.period.localeCompare(a.period) || a.dueOn.localeCompare(b.dueOn));
   return (
     <section id="due-dates" aria-labelledby="due-dates-title" className="rounded-xl border border-slate-200 bg-white p-4">
@@ -121,11 +175,17 @@ export function DueDatesCard() {
                   {d.kind === 'tds_deposit' ? 'Mark deposited' : 'Mark filed'}
                 </Button>
               )}
+              {d.filed && canCorrect && (
+                <Button size="sm" variant="ghost" aria-label={`Correct ${itemName(d)}`} onClick={() => setCorrecting({ ...d, filed: d.filed! })}>
+                  Correct
+                </Button>
+              )}
             </li>
           );
         })}
       </ul>
       {marking && <MarkFiled item={marking} onClose={() => setMarking(null)} />}
+      {correcting && <CorrectFiling key={`${correcting.kind}:${correcting.period}`} item={correcting} onClose={() => setCorrecting(null)} />}
     </section>
   );
 }

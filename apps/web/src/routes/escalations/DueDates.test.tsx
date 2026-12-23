@@ -79,6 +79,56 @@ it('a manager reads the dates but cannot mark them filed', async () => {
   expect(card.queryByRole('button', { name: /^Mark / })).toBeNull();
 });
 
+it('the owner corrects a wrong challan, or removes a filing marked by mistake (M-14)', async () => {
+  const patched: unknown[] = [];
+  const removed: unknown[] = [];
+  server.use(
+    http.patch('/api/compliance/filings/:kind/:period', async ({ request, params }) => {
+      const body = (await request.json()) as { filedOn: string; reference: string; reason: string };
+      patched.push({ ...params, ...body });
+      due = due.map((d) => ((d as { kind: string }).kind === params.kind ? { ...(d as object), filed: { filedOn: body.filedOn, reference: body.reference, filedByName: me.name } } : d));
+      return HttpResponse.json({ kind: params.kind, period: params.period, ...body });
+    }),
+    http.post('/api/compliance/filings/:kind/:period/remove', async ({ request, params }) => {
+      removed.push({ ...params, ...((await request.json()) as object) });
+      due = due.map((d) => ((d as { kind: string }).kind === params.kind ? { ...(d as object), filed: null } : d));
+      return HttpResponse.json({ ok: true });
+    }),
+  );
+  me = user('owner');
+  renderApp('/escalations');
+  const card = within(await screen.findByRole('region', { name: 'Due dates' }));
+  const tds = within(await card.findByRole('listitem', { name: 'TDS deposit for Nov 2026' }));
+  await userEvent.click(await tds.findByRole('button', { name: 'Correct TDS deposit for Nov 2026' }));
+  let dialog = within(await screen.findByRole('dialog'));
+  const ref = dialog.getByLabelText(/^Challan/) as HTMLInputElement;
+  expect(ref.value).toBe('CIN0012345');
+  await userEvent.clear(ref);
+  await userEvent.type(ref, 'CIN0012399');
+  expect((dialog.getByRole('button', { name: 'Save correction' }) as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.type(dialog.getByLabelText(/Reason/), 'Typo in the challan');
+  await userEvent.click(dialog.getByRole('button', { name: 'Save correction' }));
+  expect(patched).toEqual([{ kind: 'tds_deposit', period: '2026-11', filedOn: '2026-12-05', reference: 'CIN0012399', reason: 'Typo in the challan' }]);
+  expect(await within(card.getByRole('listitem', { name: 'TDS deposit for Nov 2026' })).findByText(/challan CIN0012399/)).toBeTruthy();
+
+  await userEvent.click(within(card.getByRole('listitem', { name: 'TDS deposit for Nov 2026' })).getByRole('button', { name: 'Correct TDS deposit for Nov 2026' }));
+  dialog = within(await screen.findByRole('dialog'));
+  await userEvent.type(dialog.getByLabelText(/Reason/), 'Marked for the wrong month');
+  await userEvent.click(dialog.getByRole('button', { name: 'Remove filing' }));
+  expect(removed).toEqual([{ kind: 'tds_deposit', period: '2026-11', reason: 'Marked for the wrong month' }]);
+  expect(await within(card.getByRole('listitem', { name: 'TDS deposit for Nov 2026' })).findByRole('button', { name: 'Mark TDS deposit for Nov 2026 deposited' })).toBeTruthy();
+});
+
+it('the accountant cannot correct a filing, and is told only the owner can', async () => {
+  me = user('accountant');
+  renderApp('/escalations');
+  const card = within(await screen.findByRole('region', { name: 'Due dates' }));
+  await card.findByRole('listitem', { name: 'TDS deposit for Nov 2026' });
+  expect(card.queryByRole('button', { name: /^Correct / })).toBeNull();
+  await userEvent.click(card.getByRole('button', { name: 'Mark GSTR-1 for Nov 2026 filed' }));
+  expect(await screen.findByText(/Only the owner can correct it later/)).toBeTruthy();
+});
+
 it('drawings not seen on site after a day are listed for the office', async () => {
   me = user('owner');
   renderApp('/escalations');

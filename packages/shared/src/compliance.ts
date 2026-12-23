@@ -62,3 +62,17 @@ export const complianceFilingSchema = z
   })
   .strict();
 export type ComplianceFilingInput = z.infer<typeof complianceFilingSchema>;
+
+/** The owner corrects a filing marked with a wrong ARN, challan or date (review M-14). */
+export const complianceFilingCorrectSchema = z
+  .object({
+    filedOn: dateSchema,
+    reference: z.string().trim().min(3, "Enter the ARN or challan number").max(60),
+    reason: z.string().trim().min(3, 'Say why it is being corrected').max(300),
+  })
+  .strict();
+export type ComplianceFilingCorrectInput = z.infer<typeof complianceFilingCorrectSchema>;
+
+/** The owner removes a filing marked by mistake, so it can be marked again (review M-14). */
+export const complianceFilingRemoveSchema = z.object({ reason: z.string().trim().min(3, 'Say why it is being removed').max(300) }).strict();
+

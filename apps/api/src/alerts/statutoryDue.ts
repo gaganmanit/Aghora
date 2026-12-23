@@ -3,6 +3,9 @@ import { and, asc, eq, gte, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   COMPLIANCE_KIND_LABEL,
+  COMPLIANCE_KINDS,
+  complianceFilingCorrectSchema,
+  complianceFilingRemoveSchema,
   complianceFilingSchema,
   dueDates,
   ERROR_MESSAGES,
@@ -13,7 +16,7 @@ import {
 } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
-import { requirePermission } from '../auth/guard.js';
+import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { complianceFilings } from '../db/schema/compliance.js';
 import { users } from '../db/schema/identity.js';
@@ -106,6 +109,36 @@ export async function statutoryDueRoutes(app: FastifyInstance): Promise<void> {
       if (isUniqueViolation(err, 'compliance_filings_pk')) throw new DomainError('ALREADY_FILED', 409, ERROR_MESSAGES.ALREADY_FILED);
       throw err;
     }
+  });
+
+  const owner = [app.authenticate, requireRole('owner')];
+  const filingParams = z.object({ kind: z.enum(COMPLIANCE_KINDS), period: monthSchema });
+  const filingKey = (p: z.infer<typeof filingParams>) => and(eq(complianceFilings.kind, p.kind), eq(complianceFilings.period, p.period));
+
+  /** The owner corrects a wrong ARN, challan or date; the reason and the old row go to the audit log (review M-14). */
+  app.patch('/api/compliance/filings/:kind/:period', { preHandler: owner }, async (req) => {
+    const p = filingParams.parse(req.params);
+    const body = complianceFilingCorrectSchema.parse(req.body);
+    if (body.filedOn > todayIst()) throw new DomainError('FUTURE_DATE', 422, ERROR_MESSAGES.FILED_IN_FUTURE);
+    return app.db.transaction(async (tx) => {
+      const [before] = await tx.select().from(complianceFilings).where(filingKey(p)).for('update');
+      if (!before) throw new DomainError('NOT_FOUND', 404, ERROR_MESSAGES.FILING_NOT_FOUND);
+      const [r] = await tx.update(complianceFilings).set({ filedOn: body.filedOn, reference: body.reference }).where(filingKey(p)).returning();
+      await writeAudit(tx, { ...auditContext(req), action: 'correct', entity: 'compliance_filings', entityId: `${p.kind}:${p.period}`, before, after: { ...r, reason: body.reason } });
+      return r!;
+    });
+  });
+
+  /** The owner removes a filing marked by mistake, so the item is due again and can be marked afresh (review M-14). */
+  app.post('/api/compliance/filings/:kind/:period/remove', { preHandler: owner }, async (req) => {
+    const p = filingParams.parse(req.params);
+    const body = complianceFilingRemoveSchema.parse(req.body);
+    return app.db.transaction(async (tx) => {
+      const [before] = await tx.delete(complianceFilings).where(filingKey(p)).returning();
+      if (!before) throw new DomainError('NOT_FOUND', 404, ERROR_MESSAGES.FILING_NOT_FOUND);
+      await writeAudit(tx, { ...auditContext(req), action: 'remove', entity: 'compliance_filings', entityId: `${p.kind}:${p.period}`, before, after: { reason: body.reason } });
+      return { ok: true };
+    });
   });
 
   app.get('/api/compliance/filings', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async () =>

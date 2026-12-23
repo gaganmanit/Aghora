@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { dueDates } from '@aghora/shared';
 import { escalationRules, escalationTickets } from '../db/schema/alerts.js';
+import { auditLog } from '../db/schema/documents.js';
 import { setSetting } from '../masters/settings.js';
 import { call, voucherWorld, type VoucherWorld, type Signed } from '../test/fixtures.js';
 import { evaluateEscalations } from './escalations.js';
@@ -72,6 +73,24 @@ describe('GST and TDS due dates', () => {
     expect((await go(w.manager, 'POST', '/api/compliance/filings', { kind: 'gstr1', period: '2026-11', filedOn: '2026-12-10', reference: 'ARN-1' })).statusCode).toBe(403);
     expect((await go(w.accountant, 'POST', '/api/compliance/filings', { kind: 'gstr1', period: '2026-11', filedOn: '2026-12-10', reference: 'ab' })).statusCode).toBe(400);
     expect((await go(w.supervisor, 'GET', '/api/compliance/due?from=2026-11&to=2026-11')).statusCode).toBe(403);
+  });
+
+  it('the owner corrects or removes a wrong ARN, with a reason and an audit row (M-14)', async () => {
+    const url = '/api/compliance/filings/gstr3b/2026-11';
+    expect((await call(w.app, w.accountant, 'PATCH', url, { filedOn: '2026-12-18', reference: 'AA2311260012346', reason: 'Typo in the ARN' })).statusCode).toBe(403);
+    expect((await call(w.app, w.owner, 'PATCH', url, { filedOn: '2026-12-18', reference: 'AA2311260012346' })).statusCode).toBe(400);
+    const fixed = ok(await call(w.app, w.owner, 'PATCH', url, { filedOn: '2026-12-18', reference: 'AA2311260012346', reason: 'Typo in the ARN' }));
+    expect(fixed).toMatchObject({ kind: 'gstr3b', period: '2026-11', reference: 'AA2311260012346' });
+    const audits = await w.db.select().from(auditLog).where(and(eq(auditLog.entity, 'compliance_filings'), eq(auditLog.entityId, 'gstr3b:2026-11')));
+    expect(audits.map((a) => a.action)).toEqual(['create', 'correct']);
+    expect(audits[1]!.after).toMatchObject({ reference: 'AA2311260012346', reason: 'Typo in the ARN' });
+    expect((await call(w.app, w.accountant, 'POST', `${url}/remove`, { reason: 'Marked for the wrong month' })).statusCode).toBe(403);
+    expect((await call(w.app, w.owner, 'POST', `${url}/remove`, { reason: 'Marked for the wrong month' })).statusCode).toBe(200);
+    expect((await call(w.app, w.owner, 'POST', `${url}/remove`, { reason: 'Again' })).statusCode).toBe(404);
+    const list = ok(await go(w.manager, 'GET', '/api/compliance/due?from=2026-11&to=2026-11'));
+    expect(list.find((d: { kind: string }) => d.kind === 'gstr3b').filed).toBeNull();
+    // It can be marked filed again.
+    ok(await go(w.accountant, 'POST', '/api/compliance/filings', { kind: 'gstr3b', period: '2026-11', filedOn: '2026-12-18', reference: 'AA2311260012345' }), 201);
   });
 
   it('supervisor sees no ticket', async () => {
