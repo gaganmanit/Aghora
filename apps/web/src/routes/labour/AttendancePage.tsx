@@ -11,8 +11,9 @@ import { useMe } from '../../auth';
 import { CalendarDays, CheckCheck, ChevronLeft, ChevronRight, HardHat, ListChecks, Lock, MapPinOff, Minus, Plus, UserPlus, Users } from 'lucide-react';
 import { NewLabourerDialog } from './NewLabourer';
 import { RateToSetPanel } from './SetRateDialog';
+import { WeekView } from './WeekView';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Avatar, Button, Callout, Card, cn, EmptyState, IconButton, Input, Select, Skeleton, StickyBar, formatDate } from '../../components/ui';
+import { Avatar, Button, Callout, Card, cn, EmptyState, IconButton, Input, SegmentedTabs, Select, Skeleton, StickyBar, formatDate } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
 import type { Party } from '../masters/types';
@@ -54,10 +55,12 @@ export function AttendancePage() {
   const draftKey = me && canMark && projectId ? `aghora.attendance.v1.${me.id}.${projectId}.${date}` : null;
   const operatorId = me?.id;
   const groupPhotos = useGroupPhotoWork({projectId,date,canMark});
+  // Pass 9, 4.2: the day's marks, or this week's days per labourer.
+  const [view, setView] = useState<'day' | 'week'>('day');
   return (
     <AttendanceDay
       key={draftKey ?? `view.${projectId}.${date}`}
-      {...{ projects, projectId, date, today, setChosen, setDate, draftKey, operatorId, canMark, groupPhotos }}
+      {...{ projects, projectId, date, today, setChosen, setDate, draftKey, operatorId, canMark, groupPhotos, view, setView }}
     />
   );
 }
@@ -73,6 +76,8 @@ function AttendanceDay({
   operatorId,
   canMark,
   groupPhotos,
+  view,
+  setView,
 }: {
   projects: ReturnType<typeof useProjects>;
   projectId: string;
@@ -84,6 +89,8 @@ function AttendanceDay({
   operatorId?: string;
   canMark: boolean;
   groupPhotos: ReturnType<typeof useGroupPhotoWork>;
+  view: 'day' | 'week';
+  setView: (view: 'day' | 'week') => void;
 }) {
   const qc = useQueryClient();
   const projectRows = projects.data ?? [];
@@ -274,6 +281,16 @@ function AttendanceDay({
     <div className="space-y-4 md:space-y-5">
       <PageHeader title="Labour" description="Daily attendance by site. Overtime in half hours." tabs={<LabourTabs className="mb-0" />} flush />
 
+      <SegmentedTabs
+        label="Attendance view"
+        className="w-full sm:w-auto"
+        tabs={[{ id: 'day', label: 'Day' }, { id: 'week', label: 'This week' }]}
+        value={view}
+        onChange={(v) => {
+          if (v === 'week' && (save.isPending || groupPhotos.working)) return;
+          setView(v);
+        }}
+      />
       <Card bodyClassName="p-3 md:p-4">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-4">
           <label className="block">
@@ -291,7 +308,7 @@ function AttendanceDay({
               ))}
             </Select>
           </label>
-          <div>
+          {view === 'day' && <div>
             <div className="flex items-end gap-2">
               <IconButton
                 icon={ChevronLeft}
@@ -321,9 +338,9 @@ function AttendanceDay({
                 onClick={() => changeDate(shiftDays(date, 1))}
               />
             </div>
-          </div>
+          </div>}
         </div>
-        <p className="mt-2.5 flex items-center gap-1.5 text-label text-slate-500">
+        {view === 'day' && <p className="mt-2.5 flex items-center gap-1.5 text-label text-slate-500">
           <CalendarDays className="size-3.5" aria-hidden="true" />
           {WEEKDAY(date)}, {formatDate(date)}
           {date === today ? (
@@ -338,8 +355,9 @@ function AttendanceDay({
               Go to today
             </button>
           )}
-        </p>
+        </p>}
       </Card>
+      {view === 'week' && projectId && <WeekView key={projectId} projectId={projectId} today={today} />}
 
       <RateToSetPanel />
       <ErrorBanner error={projects.error ?? labourers.error ?? grid.error ?? denial} />
@@ -357,10 +375,10 @@ function AttendanceDay({
         />
       )}
 
-      {projectId && hideGrid && dirty && <Callout tone="info" title="Your unsaved marks are still here">
+      {view === 'day' && projectId && hideGrid && dirty && <Callout tone="info" title="Your unsaved marks are still here">
         Check access to this day before reviewing your edits.
       </Callout>}
-      {projectId && !hideGrid && (
+      {view === 'day' && projectId && !hideGrid && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             {!unavailable && <div className="grid min-w-0 flex-1 grid-cols-4 gap-1 sm:flex sm:flex-none sm:gap-2" aria-label="Summary">
