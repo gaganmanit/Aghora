@@ -2,7 +2,7 @@ import { ERROR_MESSAGES } from '@aghora/shared';
 import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, SETTINGS, user } from '../../test-fixtures';
 import { expectEachMessageOnce, renderApp } from '../../test-utils';
@@ -109,4 +109,22 @@ it('with no overdue stage it does not ask for a reminder', async () => {
   expect(await screen.findByText(ERROR_MESSAGES.NOTHING_OVERDUE)).toBeTruthy();
   expect(asked).toBe(0);
   expectEachMessageOnce(document.body);
+});
+
+it('on a phone each receivables card offers Remind on WhatsApp', async () => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })));
+  try {
+    const zero = { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0 };
+    server.use(
+      http.get('/api/sales/receivables', () => HttpResponse.json({
+        asOf: '2026-12-22',
+        clients: [{ ...zero, d31_60: 30_000_000, partyId: clientId, name: 'Fictional Verma', phone: null, totalPaise: 30_000_000, unappliedPaise: 0, oldestDate: '2026-12-08', advancePaise: 0, bookingNos: ['BK/26-27/007'], remindBookingId: bookingId }],
+        totals: { ...zero, d31_60: 30_000_000, totalPaise: 30_000_000, unappliedPaise: 0, advancePaise: 0 },
+      })),
+    );
+    renderApp('/receivables');
+    expect(await screen.findByRole('button', { name: 'Remind on WhatsApp' })).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

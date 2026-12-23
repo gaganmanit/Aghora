@@ -163,6 +163,7 @@ export function ReceivablesPage() {
                 </div>
               ))}
             </div>
+            {c.remindBookingId && <RemindButton bookingId={c.remindBookingId} className="w-full" />}
           </div>
         )}
       />
