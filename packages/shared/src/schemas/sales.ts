@@ -7,6 +7,7 @@ import {
   JV_STATUSES,
   LEAD_SOURCES,
   LEAD_STAGES,
+  LOST_REASONS,
   MANUAL_ACTIVITY_KINDS,
   QUOTE_TIERS,
   RECEIPT_TDS_SECTIONS,
@@ -91,11 +92,15 @@ export const leadPatchSchema = z
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");
 export type LeadPatch = z.infer<typeof leadPatchSchema>;
 
+/**
+ * Pass 8, 2.2: losing a lead needs `reasonCode` (the API answers LOST_REASON_REQUIRED without it);
+ * the note is needed only for "Other".
+ */
 export const leadStageSchema = z
-  .object({ stage: z.enum(LEAD_STAGES), reason: text(300).nullish() })
+  .object({ stage: z.enum(LEAD_STAGES), reason: text(300).nullish(), reasonCode: z.enum(LOST_REASONS).nullish() })
   .strict()
   .superRefine((s, ctx) => {
-    if (s.stage === "lost" && !s.reason) ctx.addIssue({ code: "custom", path: ["reason"], message: "Say why the lead was lost" });
+    if (s.stage === "lost" && s.reasonCode === "other" && !s.reason) ctx.addIssue({ code: "custom", path: ["reason"], message: "Say why the lead was lost" });
   });
 
 export const activityCreateSchema = z.object({ kind: z.enum(MANUAL_ACTIVITY_KINDS), body: text(2000) }).strict();
@@ -205,7 +210,12 @@ export const quotationPatchSchema = z
 export type QuotationPatch = z.infer<typeof quotationPatchSchema>;
 
 export const quoteAcceptSchema = z.object({ tier: z.enum(QUOTE_TIERS), note: text(500).nullish() }).strict();
-export const quoteDeclineSchema = z.object({ reason: text(500) }).strict();
+export const quoteDeclineSchema = z
+  .object({ reason: text(500).nullish(), reasonCode: z.enum(LOST_REASONS).nullish() })
+  .strict()
+  .superRefine((s, ctx) => {
+    if (s.reasonCode === "other" && !s.reason) ctx.addIssue({ code: "custom", path: ["reason"], message: "Say why the client declined" });
+  });
 
 // --- channel partners --------------------------------------------------------------------------
 
@@ -334,6 +344,8 @@ export const bookingReceiptSchema = z
     /** TDS the client deducted, within the gross amount (Pass 7, 2.6). */
     tdsPaise: paise.optional(),
     tdsSection: z.enum(RECEIPT_TDS_SECTIONS).optional(),
+    /** Pass 8, 2.3: the cheque or UTR number, kept on the receipt voucher. */
+    instrumentRef: z.string().trim().min(1).max(40).nullish(),
   })
   .strict()
   .refine(hasMoneyOperator, operatorRequired);
@@ -449,4 +461,29 @@ export const tranchePaySchema = z
     amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
     narration: text(300).nullish(),
   })
+  .strict();
+
+// --- Pass 8, Group 2 ---------------------------------------------------------------------------
+
+/** 2.1: extra work the client asked for after the agreement, before GST. */
+export const bookingExtraCreateSchema = z
+  .object({
+    description: z.string().trim().min(3, "Describe the extra work in a few words").max(300),
+    amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+  })
+  .strict();
+export type BookingExtraCreate = z.infer<typeof bookingExtraCreateSchema>;
+export const bookingExtraAgreeSchema = z
+  .object({
+    note: z.string().trim().min(5, "Say how the client agreed, in at least 5 characters").max(500),
+    /** The Documents entry holding the client's WhatsApp reply. */
+    documentId: uuid.nullish(),
+  })
+  .strict();
+export const bookingExtraWithdrawSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();
+export const bookingExtraDemandSchema = z.object({ invoiceDate: dateSchema, dueDate: dateSchema.nullish() }).strict();
+
+/** 2.5: a development project's RERA number and the bank ledger that holds 70% (owner only). */
+export const projectReraSchema = z
+  .object({ reraNo: z.string().trim().min(1).max(60).nullable(), reraAccountId: uuid.nullable() })
   .strict();

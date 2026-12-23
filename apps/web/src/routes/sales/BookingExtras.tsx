@@ -1,0 +1,249 @@
+import { can, EXTRA_STATUS_LABEL, extraShareText, gstOn, rupeesText, type ExtraStatus } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { CircleCheck, FileText, MessageCircle, Plus, Receipt, Undo2 } from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useMe } from '../../auth';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { MoneyInput } from '../../components/MoneyInput';
+import { shrinkPhoto } from '../../components/shrinkPhoto';
+import { Badge, Button, buttonClass, Card, Dialog, Field, formatDate, Input, Select, StatusBadge, Textarea, toast } from '../../components/ui';
+import { todayIst } from '../../workflow';
+import { waNumber } from '../reports/PartyStatementPage';
+import { SALES_ROOT, type BookingDetail, type BookingExtra } from './types';
+
+const TONE: Record<ExtraStatus, 'amber' | 'green' | 'slate'> = { proposed: 'amber', agreed: 'green', withdrawn: 'slate' };
+
+/** The client's WhatsApp chat with the request for a yes; without a number WhatsApp asks who to send it to. */
+export function extraWhatsAppHref(b: Pick<BookingDetail, 'client'>, e: Pick<BookingExtra, 'description' | 'amountPaise'>): string {
+  const text = extraShareText({ clientName: b.client.name, description: e.description, amountPaise: e.amountPaise });
+  return `https://wa.me/${waNumber(b.client.phone) ?? ''}?text=${encodeURIComponent(text)}`;
+}
+
+const liveDemand = (e: BookingExtra) => !!e.invoiceId && e.invoiceStatus !== 'cancelled';
+
+type Modal = null | 'add' | { agree: BookingExtra } | { withdraw: BookingExtra } | { demand: BookingExtra };
+
+/**
+ * Pass 8, 2.1: extra work the client asks for after the agreement. The office adds it and sends it
+ * to the client on WhatsApp; an owner or manager records the client's yes with the reply filed in
+ * Documents; only then can the demand be raised, as a draft GST invoice like a stage demand.
+ */
+export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boolean }) {
+  const me = useMe().data!;
+  const qc = useQueryClient();
+  const [modal, setModal] = useState<Modal>(null);
+  const extras = b.extras ?? [];
+  const live = b.stage === 'booked';
+  const canAdd = live && writable && can(me.role, 'bookings.manage');
+  const canAgree = writable && can(me.role, 'bookings.approve');
+  const canDemand = live && writable && can(me.role, 'bills.create');
+  const done = async (msg: string) => {
+    await qc.invalidateQueries({ queryKey: SALES_ROOT });
+    toast.success(msg);
+    setModal(null);
+  };
+  if (b.stage !== 'booked' && extras.length === 0) return null;
+  const agreed = b.extrasAgreedPaise ?? 0;
+
+  return (
+    <Card
+      flush
+      aria-label="Client extras"
+      title="Client extras"
+      description={agreed > 0 ? `Extras agreed ${rupeesText(agreed)}` : 'Work the client asks for after the agreement, priced before GST.'}
+      actions={canAdd ? <Button size="sm" variant="secondary" icon={Plus} onClick={() => setModal('add')}>Add extra</Button> : undefined}
+    >
+      {extras.length === 0 ? (
+        <p className="px-4 py-6 text-center text-sm text-slate-500 md:px-5">No extras yet.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {extras.map((e) => (
+            <li key={e.id} className="space-y-2 px-4 py-3 md:px-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-900">Extra {e.extraNo}: {e.description}</p>
+                  <p className="text-label text-slate-500 tabular-nums">{rupeesText(e.amountPaise)} + GST {rupeesText(gstOn(e.amountPaise, b.gstBps).gstPaise)}</p>
+                  {e.status === 'agreed' && e.agreedAt && (
+                    <p className="text-label text-emerald-700">
+                      Client agreed on {formatDate(e.agreedAt.slice(0, 10))}{e.agreedNote ? `: ${e.agreedNote}` : ''}
+                      {e.agreedDocumentId && <> · Reply filed in Documents{e.agreedDocumentTitle ? `: ${e.agreedDocumentTitle}` : ''}</>}
+                    </p>
+                  )}
+                  {e.status === 'withdrawn' && e.withdrawnReason && <p className="text-label text-slate-500">Withdrawn: {e.withdrawnReason}</p>}
+                </div>
+                <Badge tone={TONE[e.status]} dot size="sm">{EXTRA_STATUS_LABEL[e.status]}</Badge>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {e.status === 'proposed' && (
+                  <a className={buttonClass({ variant: 'secondary', size: 'sm' })} href={extraWhatsAppHref(b, e)} target="_blank" rel="noopener noreferrer">
+                    <MessageCircle className="size-4" aria-hidden="true" />
+                    Send to client on WhatsApp
+                  </a>
+                )}
+                {e.status === 'proposed' && canAgree && (
+                  <Button size="sm" icon={CircleCheck} onClick={() => setModal({ agree: e })}>Client agreed</Button>
+                )}
+                {e.invoiceId && (
+                  <Link to="/invoices/$id" params={{ id: e.invoiceId }} className="flex items-center gap-1.5 text-sm font-medium text-blue-700 hover:underline">
+                    <FileText className="size-4" aria-hidden="true" />
+                    {e.invoiceNo ?? 'Draft invoice'}
+                  </Link>
+                )}
+                {e.invoiceStatus && <StatusBadge status={e.invoiceStatus} size="sm" />}
+                {e.status === 'agreed' && !liveDemand(e) && canDemand && (
+                  <Button size="sm" icon={Receipt} onClick={() => setModal({ demand: e })}>Raise demand</Button>
+                )}
+                {e.status !== 'withdrawn' && !liveDemand(e) && canAdd && (
+                  <Button size="sm" variant="ghost" icon={Undo2} onClick={() => setModal({ withdraw: e })}>Withdraw</Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {modal === 'add' && <AddExtraDialog b={b} onClose={() => setModal(null)} onDone={() => done('Extra added. Send it to the client for a yes.')} />}
+      {modal && typeof modal === 'object' && 'agree' in modal && <AgreeDialog b={b} e={modal.agree} onClose={() => setModal(null)} onDone={() => done('Client agreement recorded')} />}
+      {modal && typeof modal === 'object' && 'withdraw' in modal && <WithdrawDialog e={modal.withdraw} onClose={() => setModal(null)} onDone={() => done('Extra withdrawn')} />}
+      {modal && typeof modal === 'object' && 'demand' in modal && <DemandDialog b={b} e={modal.demand} onClose={() => setModal(null)} onDone={() => done('Demand raised as a draft invoice')} />}
+    </Card>
+  );
+}
+
+function AddExtraDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () => void; onDone: () => Promise<void> }) {
+  const [description, setDescription] = useState('');
+  const [amount, setAmount] = useState<number | null>(null);
+  const ok = description.trim().length >= 3 && !!amount && amount > 0;
+  const save = useMutation({ mutationFn: () => api(`/api/bookings/${b.id}/extras`, { method: 'POST', body: { description: description.trim(), amountPaise: amount } }), onSuccess: onDone });
+  return (
+    <Dialog
+      title="Add an extra"
+      description={`Priced before GST (${b.gstBps / 100}% is added on the demand). The client agrees before any demand.`}
+      onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!ok} onClick={() => save.mutate()}>Add extra</Button></>}
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <Field label="What is the extra work?" hint="e.g. Puja room in teak, parapet raised to 4 ft">
+          <Input aria-label="What is the extra work?" value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+        <Field label="Amount before GST">
+          <MoneyInput aria-label="Amount before GST" value={amount} onChange={setAmount} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+interface ClientDoc { id: string; title: string; partyId: string | null; category: string }
+
+function AgreeDialog({ b, e, onClose, onDone }: { b: BookingDetail; e: BookingExtra; onClose: () => void; onDone: () => Promise<void> }) {
+  const [note, setNote] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [existing, setExisting] = useState('');
+  // A screenshot already filed by an earlier try is reused, so a retry files nothing twice.
+  const [filed, setFiled] = useState<{ file: File; id: string } | null>(null);
+  const docs = useQuery({
+    queryKey: ['dms-client-docs', b.client.id],
+    queryFn: () => api<ClientDoc[]>(`/api/dms/documents?${new URLSearchParams({ category: 'client', partyId: b.client.id })}`),
+  });
+  const ok = note.trim().length >= 5 && (!!file || !!existing);
+  const save = useMutation({
+    mutationFn: async () => {
+      let documentId = existing;
+      if (!documentId && file) {
+        if (filed?.file === file) documentId = filed.id;
+        else {
+          const form = new FormData();
+          form.append('meta', JSON.stringify({ title: `Client reply: extra ${e.extraNo} of ${b.bookingNo}`, category: 'client', partyId: b.client.id, folder: 'Extras' }));
+          form.append('file', await shrinkPhoto(file));
+          const doc = await api<{ id: string }>('/api/dms/documents', { method: 'POST', body: form });
+          setFiled({ file, id: doc.id });
+          documentId = doc.id;
+        }
+      }
+      return api(`/api/booking-extras/${e.id}/agree`, { method: 'POST', body: { note: note.trim(), documentId } });
+    },
+    onSuccess: onDone,
+  });
+  const choices = (docs.data ?? []).filter((d) => d.partyId === b.client.id);
+  return (
+    <Dialog
+      title={`Did the client agree to extra ${e.extraNo}?`}
+      description={`${e.description}, ${rupeesText(e.amountPaise)} + GST. File the client's WhatsApp reply so the yes is on record.`}
+      size="md"
+      onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={CircleCheck} loading={save.isPending} disabled={!ok} onClick={() => save.mutate()}>Record agreement</Button></>}
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <Field label="How did the client agree?" hint="At least 5 characters, e.g. Replied YES on WhatsApp on 21 Dec">
+          <Textarea aria-label="How did the client agree?" rows={2} maxLength={500} value={note} onChange={(ev) => setNote(ev.target.value)} />
+        </Field>
+        <Field label="Screenshot of the client's reply" hint="It is filed in Documents under the client.">
+          <Input
+            aria-label="Screenshot of the client's reply"
+            type="file"
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            disabled={!!existing}
+            onChange={(ev) => setFile(ev.target.files?.[0] ?? null)}
+          />
+        </Field>
+        {choices.length > 0 && (
+          <Field label="Or choose a reply already in Documents">
+            <Select aria-label="Or choose a reply already in Documents" value={existing} onChange={(ev) => setExisting(ev.target.value)}>
+              <option value="">None</option>
+              {choices.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+            </Select>
+          </Field>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function WithdrawDialog({ e, onClose, onDone }: { e: BookingExtra; onClose: () => void; onDone: () => Promise<void> }) {
+  const [reason, setReason] = useState('');
+  const save = useMutation({ mutationFn: () => api(`/api/booking-extras/${e.id}/withdraw`, { method: 'POST', body: { reason: reason.trim() } }), onSuccess: onDone });
+  return (
+    <Dialog
+      tone="danger"
+      title={`Withdraw extra ${e.extraNo}?`}
+      description={`${e.description}. It stays on record as withdrawn and is never demanded.`}
+      onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Keep it</Button><Button variant="danger" loading={save.isPending} disabled={reason.trim().length < 5} onClick={() => save.mutate()}>Withdraw extra</Button></>}
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <Field label="Why?" hint="At least 5 characters">
+          <Textarea aria-label="Why?" rows={2} maxLength={300} value={reason} onChange={(ev) => setReason(ev.target.value)} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+function DemandDialog({ b, e, onClose, onDone }: { b: BookingDetail; e: BookingExtra; onClose: () => void; onDone: () => Promise<void> }) {
+  const [date, setDate] = useState(todayIst());
+  const [due, setDue] = useState('');
+  const bad = due && due < date ? 'The due date cannot be before the demand' : null;
+  const save = useMutation({ mutationFn: () => api(`/api/booking-extras/${e.id}/demand`, { method: 'POST', body: { invoiceDate: date, dueDate: due || null } }), onSuccess: onDone });
+  return (
+    <Dialog
+      title={`Raise the demand for extra ${e.extraNo}`}
+      description={`A draft tax invoice for ${rupeesText(e.amountPaise)} + GST ${rupeesText(gstOn(e.amountPaise, b.gstBps).gstPaise)} goes to the invoice approvals.`}
+      onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!date || !!bad} onClick={() => save.mutate()}>Create demand</Button></>}
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Demand date"><Input type="date" value={date} min={b.agreementDate ?? b.bookingDate} onChange={(ev) => setDate(ev.target.value)} /></Field>
+          <Field label="Payment due by" hint="Optional" error={bad ?? undefined}><Input type="date" value={due} min={date} onChange={(ev) => setDue(ev.target.value)} /></Field>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+

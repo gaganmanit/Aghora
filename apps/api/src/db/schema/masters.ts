@@ -94,6 +94,10 @@ export const projects = pgTable(
     geofenceRadiusM: integer('geofence_radius_m'),
     status: text('status', { enum: PROJECT_STATUSES }).notNull().default('active'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Pass 8, 2.5: a development project's RERA registration number. */
+    reraNo: text('rera_no'),
+    /** Pass 8, 2.5: the bank ledger (under 1120) holding 70% of allottees' money; references accounts. */
+    reraAccountId: uuid('rera_account_id'),
   },
   (t) => [
     check('projects_type_check', sql`${t.type} in ('turnkey', 'development')`),

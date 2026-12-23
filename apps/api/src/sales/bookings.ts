@@ -55,6 +55,7 @@ import { logActivity } from './leads.js';
 import { nextRevision } from '../db/revision.js';
 import { assertNegotiatedBooking } from './agreements.js';
 import { assertDevelopment, unitPrice } from './units.js';
+import { bookingExtrasOf } from './extras.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const stageParams = z.object({ id: z.string().uuid(), stageId: z.string().uuid() });
@@ -207,7 +208,9 @@ export async function listBookings(db: DbOrTx, f: z.infer<typeof listQuery>) {
       agreementValuePaise: bookings.agreementValuePaise,
       gstBps: bookings.gstBps,
       registeredOn: bookings.registeredOn,
-      demandedPaise: moneySum(sql`(select sum(si.total_paise) from booking_stages s join sales_invoices si on si.id = s.sales_invoice_id where s.booking_id = "bookings"."id" and si.status = 'posted')`),
+      demandedPaise: moneySum(sql`(select sum(si.total_paise) from sales_invoices si where si.status = 'posted' and si.id in (
+        select s.sales_invoice_id from booking_stages s where s.booking_id = "bookings"."id"
+        union all select e.sales_invoice_id from booking_extras e where e.booking_id = "bookings"."id"))`),
       receivedPaise: moneySum(sql`(select sum(r.amount_paise) from booking_receipts r join vouchers v on v.id = r.voucher_id where r.booking_id = "bookings"."id" and r.kind in ('token', 'payment') and v.status = 'posted')`),
       createdAt: bookings.createdAt,
     })
@@ -263,7 +266,9 @@ export async function getBooking(db: DbOrTx, id: string) {
     .where(eq(commissions.bookingId, id));
 
   const posted = (kind: string) => receipts.filter((r) => r.kind === kind && r.voucherStatus === 'posted').reduce((s, r) => s + r.amountPaise, 0);
-  const demandedPaise = stages.filter((s) => s.invoiceStatus === 'posted').reduce((s, x) => s + (x.invoiceTotalPaise ?? 0), 0);
+  // Pass 8, 2.1: an agreed extra's posted demand is due from the client like a stage's.
+  const { extras, extrasAgreedPaise } = await bookingExtrasOf(db, id);
+  const demandedPaise = [...stages, ...extras].filter((s) => s.invoiceStatus === 'posted').reduce((s, x) => s + (x.invoiceTotalPaise ?? 0), 0);
   const receivedPaise = posted('payment');
   const tokenPaise = posted('token');
   const adjustedPaise = posted('advance_adjustment');
@@ -291,6 +296,8 @@ export async function getBooking(db: DbOrTx, id: string) {
     quotation: quote ? { ...quote, builtUpSqft: areaOut(quote.builtUpSqft)! } : null,
     channelPartner: partner ?? null,
     stages: stageRows,
+    extras,
+    extrasAgreedPaise,
     receipts,
     commission: commission ?? null,
     /** Codes the booking page explains. COMMISSION_ALREADY_PAID: paid, then the last signed copy was withdrawn. */

@@ -230,4 +230,16 @@ export const ERROR_MESSAGES = {
   PARTNERS_WORKING_REQUIRED: "Attach the CA's working before sending the partners' year-end journal for approval.",
   NOT_A_PARTNER: 'Remuneration can be given only to partners.',
   STATEMENT_PARTY_TYPE: 'A statement is kept for suppliers, contractors and clients only.',
+  // Pass 8, Group 2: quotation, sales and bookings, JV.
+  BOOKING_NOT_EXECUTED: 'Extras are added once the agreement is signed. Record the signed agreement first.',
+  EXTRA_NOT_AGREED: 'The client has not agreed to this extra yet. An owner or manager marks "Client agreed" first.',
+  EXTRA_ALREADY_DEMANDED: 'A demand is already raised for this extra, so it cannot be demanded again or withdrawn.',
+  EXTRA_ALREADY_AGREED: 'The client has already agreed to this extra.',
+  EXTRA_WITHDRAWN: 'This extra was withdrawn. Add it again if the client still wants the work.',
+  EXTRA_DOCUMENT: "File the client's WhatsApp reply in Documents under this client, then choose it here.",
+  LOST_REASON_REQUIRED: 'Choose why from the list: price, another builder, budget, postponed, plot, no response or other.',
+  RECEIPT_NOT_POSTED: 'This receipt is not approved yet, so it cannot be printed or sent. Approve its voucher first.',
+  NOTHING_OVERDUE: 'No stage of this booking is overdue, so there is nothing to remind the client about.',
+  NOT_A_DEVELOPMENT_PROJECT: 'Only a development project has a RERA account.',
+  NOT_A_BANK_ACCOUNT: 'Choose a bank account under Bank Accounts (1120) as the RERA account.',
 } as const;

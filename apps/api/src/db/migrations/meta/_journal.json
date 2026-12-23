@@ -428,6 +428,34 @@
       "when": 1797302000000,
       "tag": "0061_pass08_money_escalation_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797302100000,
+      "tag": "0063_booking_extras",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797302200000,
+      "tag": "0064_lost_reason_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797302300000,
+      "tag": "0065_project_rera",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1797302400000,
+      "tag": "0066_jv_tranche_rule",
+      "breakpoints": true
     }
   ]
 }

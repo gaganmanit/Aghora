@@ -26,6 +26,8 @@ export const UNIT_STATUSES = ['available', 'held', 'booked', 'sold'] as const;
 export const UNIT_SHARES = ['sale', 'landowner'] as const;
 export const BOOKING_STAGES = ['pre_booking', 'booked', 'cancelled'] as const;
 export const COMMISSION_STATUSES = ['accrued', 'eligible', 'approved', 'paid', 'cancelled'] as const;
+export const LOST_REASONS = ['price', 'other_builder', 'budget', 'postponed', 'plot', 'no_response', 'other'] as const;
+export const EXTRA_STATUSES = ['proposed', 'agreed', 'withdrawn'] as const;
 
 /** One spec row of a tier's sheet: what is shown and printed. */
 export type SpecRow = { label: string; value: string };
@@ -110,6 +112,8 @@ export const leads = pgTable(
     stage: text('stage', { enum: LEAD_STAGES }).notNull().default('new'),
     stageChangedAt: timestamp('stage_changed_at', { withTimezone: true }).notNull().defaultNow(),
     lostReason: text('lost_reason'),
+    /** Pass 8, 2.2: the reason from the short list; null on older rows ("Not given"). */
+    lostReasonCode: text('lost_reason_code', { enum: LOST_REASONS }),
     notes: text('notes'),
     ...created(),
   },
@@ -214,6 +218,8 @@ export const quotations = pgTable(
     outcomeAt: timestamp('outcome_at', { withTimezone: true }),
     outcomeBy: uuid('outcome_by').references(() => users.id),
     outcomeNote: text('outcome_note'),
+    /** Pass 8, 2.2: why the client declined, from the short list. */
+    declineReasonCode: text('decline_reason_code', { enum: LOST_REASONS }),
     ...created(),
   },
   (t) => [
@@ -545,3 +551,35 @@ export const signedAgreementWithdrawals = pgTable('signed_agreement_withdrawals'
   index('signed_agreement_withdrawals_booking_idx').on(t.bookingId),
   check('signed_agreement_withdrawals_reason_check', sql`length(btrim(${t.reason})) between 5 and 500`),
 ]);
+
+/** Pass 8, 2.1: priced extra work after the agreement; demanded only once the client agreed. */
+export const bookingExtras = pgTable(
+  'booking_extras',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    extraNo: integer('extra_no').notNull(),
+    description: text('description').notNull(),
+    /** Before GST. */
+    amountPaise: money('amount_paise'),
+    status: text('status', { enum: EXTRA_STATUSES }).notNull().default('proposed'),
+    agreedNote: text('agreed_note'),
+    agreedBy: uuid('agreed_by').references(() => users.id),
+    agreedAt: timestamp('agreed_at', { withTimezone: true }),
+    /** The client's WhatsApp reply, filed in Documents (dms_documents). */
+    agreedDocumentId: uuid('agreed_document_id'),
+    salesInvoiceId: uuid('sales_invoice_id').references(() => salesInvoices.id),
+    demandedAt: timestamp('demanded_at', { withTimezone: true }),
+    withdrawnReason: text('withdrawn_reason'),
+    createdBy: uuid('created_by').notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('booking_extras_no_unique').on(t.bookingId, t.extraNo),
+    check('booking_extras_status_check', sql`${t.status} in ('proposed', 'agreed', 'withdrawn')`),
+    check('booking_extras_agreed_check', sql`(${t.status} = 'agreed') = (${t.agreedAt} is not null)`),
+    check('booking_extras_invoice_check', sql`${t.salesInvoiceId} is null or ${t.status} = 'agreed'`),
+    index('booking_extras_booking_idx').on(t.bookingId),
+  ],
+);

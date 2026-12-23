@@ -53,6 +53,7 @@ import {
 import { todayIst } from '../../workflow';
 import { CashBankSelect } from './CashBankSelect';
 import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
+import { BookingExtras } from './BookingExtras';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
 
@@ -243,6 +244,8 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
               ))}
             </ol>
           </Card>
+
+          <BookingExtras b={b} writable={writable} />
 
           <Card flush title="Receipts" description="Each becomes a voucher for the accountant to check and post.">
             {b.receipts.length === 0 ? (

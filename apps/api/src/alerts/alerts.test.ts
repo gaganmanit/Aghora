@@ -94,7 +94,7 @@ describe('escalation matrix', () => {
 
   it('ships default rules the owner can read and change; others cannot change them', async () => {
     const rules = await ok(await go(w.manager, 'GET', '/api/escalations/rules'));
-    expect(rules.map((r: { source: string }) => r.source).sort()).toEqual(['approval_pending', 'bank_unreconciled', 'demand_overdue', 'document_expiry', 'dpr_missing', 'gst_mismatch', 'indent_not_ordered', 'itc_180_days', 'qa_failure_open', 'snag_overdue']);
+    expect(rules.map((r: { source: string }) => r.source).sort()).toEqual(['approval_pending', 'bank_unreconciled', 'demand_overdue', 'document_expiry', 'dpr_missing', 'gst_mismatch', 'indent_not_ordered', 'itc_180_days', 'jv_tranche_due', 'qa_failure_open', 'snag_overdue']);
     const sources = await ok(await go(w.accountant, 'GET', '/api/escalations/sources'));
     expect(sources.map((s: { id: string }) => s.id)).toEqual(expect.arrayContaining(['approval_pending', 'document_expiry', 'gst_mismatch', 'bank_unreconciled']));
     const rule = { name: 'Big payments', source: 'approval_pending', condition: 'voucher', level1Hours: 4, level2Hours: 8, level3Hours: 12, level1Role: 'manager', level2Role: 'owner', level3Role: 'owner' };

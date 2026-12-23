@@ -5,6 +5,7 @@ import type {
   BookingStage,
   CommissionStatus,
   DocStatus,
+  ExtraStatus,
   FollowUpStatus,
   LeadSource,
   LeadStage,
@@ -321,10 +322,36 @@ export interface BookingStageRow {
   siteDone?: { source: 'milestone' | 'inspection'; date: string } | null;
 }
 
+/** Pass 8, 2.1: extra work the client asked for after the agreement. */
+export interface BookingExtra {
+  id: string;
+  bookingId: string;
+  extraNo: number;
+  description: string;
+  /** Before GST. */
+  amountPaise: number;
+  status: ExtraStatus;
+  agreedNote: string | null;
+  agreedBy: string | null;
+  agreedAt: string | null;
+  agreedDocumentId: string | null;
+  agreedDocumentTitle: string | null;
+  withdrawnReason: string | null;
+  demandedAt: string | null;
+  invoiceId: string | null;
+  invoiceNo: string | null;
+  invoiceStatus: DocStatus | null;
+  invoiceTotalPaise: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface BookingReceipt {
   id: string;
   kind: BookingReceiptKind;
   amountPaise: number;
+  /** Pass 8, 2.3: the cheque or UTR number on the receipt voucher. */
+  instrumentRef?: string | null;
   tdsPaise?: number;
   tdsSection?: '194-IA' | '194C' | null;
   voucherId: string;
@@ -399,6 +426,9 @@ export interface BookingDetail {
   quotation: { id: string; docNo: string | null; version: number; builtUpSqft: string } | null;
   channelPartner: { id: string; name: string; firmName: string | null; phone: string } | null;
   stages: BookingStageRow[];
+  /** Pass 8, 2.1; left out by older servers. */
+  extras?: BookingExtra[];
+  extrasAgreedPaise?: number;
   receipts: BookingReceipt[];
   commission: (Omit<Commission, 'bookingNo' | 'bookingStage' | 'projectCode' | 'unitNo' | 'clientName'> & { tdsBps: number }) | null;
   /** COMMISSION_ALREADY_PAID: the partner was paid, then the last signed copy was withdrawn. */

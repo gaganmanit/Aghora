@@ -1,5 +1,6 @@
 import { formatINR, roundDiv } from "./money";
 import { daysBetween } from "./schemas/inventory";
+import { amountInWords } from "./words";
 
 /**
  * Sales, quotations, bookings and JV land: constants and the money maths the API and the web
@@ -463,3 +464,84 @@ export const DEFAULT_QUOTE_TERMS = [
 
 /** Pass 7, 2.8: the tax point on money paid to landowners under a revenue-share JV (the CA confirms it). */
 export const LANDOWNER_TDS_NOTE = "TDS under 194-IC at 10% applies to money paid to the landowners. CA to confirm.";
+
+// --- Pass 8, Group 2: extras, lost reasons, receipts, reminders, RERA ----------------------------
+
+/** Pass 8, 2.2: why a lead was lost or a quotation declined. Older rows have none ("Not given"). */
+export const LOST_REASONS = ["price", "other_builder", "budget", "postponed", "plot", "no_response", "other"] as const;
+export type LostReason = (typeof LOST_REASONS)[number];
+export const LOST_REASON_LABEL: Record<LostReason | "not_given", string> = {
+  price: "Price",
+  other_builder: "Chose another builder",
+  budget: "Budget or loan not ready",
+  postponed: "Postponed",
+  plot: "Location or plot issue",
+  no_response: "No response",
+  other: "Other",
+  not_given: "Not given",
+};
+
+/** Pass 8, 2.1: a client extra after the agreement. */
+export const EXTRA_STATUSES = ["proposed", "agreed", "withdrawn"] as const;
+export type ExtraStatus = (typeof EXTRA_STATUSES)[number];
+export const EXTRA_STATUS_LABEL: Record<ExtraStatus, string> = { proposed: "Waiting for the client", agreed: "Client agreed", withdrawn: "Withdrawn" };
+
+/** Most characters a WhatsApp share text carries (Pass 7 rule). */
+export const WHATSAPP_TEXT_LIMIT = 1000;
+
+/** Rupees for a message: "₹5,00,000", or "₹1,250.50" when there are paise. */
+export const rupeesText = (paise: number) => formatINR(paise).replace(/\.00$/, "");
+
+/** A date for a message: "22 Dec 2026". */
+export function messageDate(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m! - 1];
+  return `${d} ${month} ${y}`;
+}
+
+/** A receipt's amount in words, in sentence case: 50000000 → "Five lakh rupees only". */
+export function rupeesInWords(paise: number): string {
+  const m = /^Rupees (.+?)(?: and (.+) Paise)? Only$/.exec(amountInWords(paise))!;
+  const words = m[1]!.toLowerCase();
+  const unit = Math.floor(paise / 100) === 1 ? "rupee" : "rupees";
+  const head = `${words[0]!.toUpperCase()}${words.slice(1)} ${unit}`;
+  return m[2] ? `${head} and ${m[2].toLowerCase()} paise only` : `${head} only`;
+}
+
+/** Cuts a list message to the WhatsApp limit, ending "…and N more" when lines are left out. */
+export function fitLines(head: string, lines: readonly string[], tail: string, limit = WHATSAPP_TEXT_LIMIT): string {
+  for (let keep = lines.length; keep >= 0; keep--) {
+    const left = lines.length - keep;
+    const body = [head, ...lines.slice(0, keep), ...(left > 0 ? [`…and ${left} more`] : []), tail].filter(Boolean).join("\n");
+    if (body.length <= limit) return body;
+  }
+  return `${head}\n…and ${lines.length} more`.slice(0, limit);
+}
+
+/** Pass 8, 2.1: the text asking the client to confirm an extra. */
+export function extraShareText(e: { clientName: string; description: string; amountPaise: number }): string {
+  const text = `Dear ${e.clientName}, as discussed: ${e.description}. Extra cost ${rupeesText(e.amountPaise)} + GST. Please reply YES to confirm. – Aghora Buildcon`;
+  return text.length <= WHATSAPP_TEXT_LIMIT ? text : `${text.slice(0, WHATSAPP_TEXT_LIMIT - 1)}…`;
+}
+
+/** Pass 8, 2.3: the text sent with a client's receipt. */
+export function receiptShareText(r: { amountPaise: number; instrumentRef: string | null; cashOrBank: "cash" | "bank"; date: string; bookingNo: string; rvNo: string }): string {
+  const by = r.instrumentRef ? ` by ${/^\d{6}$/.test(r.instrumentRef) ? "cheque" : "UTR"} ${r.instrumentRef}` : r.cashOrBank === "cash" ? " in cash" : "";
+  return `Received with thanks ${rupeesText(r.amountPaise)}${by} on ${messageDate(r.date)} towards ${r.bookingNo}. Receipt ${r.rvNo}.`;
+}
+
+/** Pass 8, 2.4: a polite reminder of overdue stages, with the balance due today. */
+export function clientReminderText(r: { clientName: string; stages: ReadonlyArray<{ name: string; amountPaise: number; dueDate: string }>; balancePaise: number }): string {
+  const tail = `Balance due today ${rupeesText(r.balancePaise)}. – Aghora Buildcon`;
+  if (r.stages.length === 1) {
+    const s = r.stages[0]!;
+    return `Dear ${r.clientName}, stage ${s.name} of ${rupeesText(s.amountPaise)} was due on ${messageDate(s.dueDate)}. ${tail}`;
+  }
+  const lines = r.stages.map((s) => `- stage ${s.name} of ${rupeesText(s.amountPaise)} was due on ${messageDate(s.dueDate)}`);
+  return fitLines(`Dear ${r.clientName}, these stages are overdue:`, lines, tail);
+}
+
+/** Pass 8, 2.5: the share of allottees' money a development project keeps in its RERA account. */
+export const RERA_HOLD_BPS = 7000;
+export const RERA_NOTE = "Withdrawals need the engineer's, architect's and CA's certificate. CA to confirm whether GST and TDS count in collections.";
+export const RERA_RECEIPT_NOTICE = "70% of this belongs in the RERA account.";
