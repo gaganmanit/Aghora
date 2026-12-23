@@ -66,6 +66,8 @@ describe('client receipt', () => {
       stageName: 'Plinth',
     });
     expect(r.bookingNo).toMatch(/^BK\/FIX\//);
+    // Pass 8, 2.7: nothing of our cost or margin goes to the client.
+    expect(JSON.stringify(r)).not.toMatch(/costRate|margin|Margin/);
     const booking = ok(await call(w.app, w.accountant, 'GET', `/api/bookings/${bookingId}`));
     expect(booking.receipts.find((x: { voucherId: string }) => x.voucherId === voucherId).instrumentRef).toBe('SBIN526351234567');
   });

@@ -98,7 +98,7 @@ export function ClientStatementPage({ bookingId, clientId, projectId }: { bookin
         </div>
       </div>
       {quiet && <p role="status" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700 print:hidden">{(remind.error as ApiError).message}</p>}
-      <ErrorBanner error={ledger.error ?? stages.error ?? (quiet ? null : remind.error) ?? settings.error} />
+      <ErrorBanner error={ledger.error ?? stages.error ?? settings.error ?? remind.error} shownBelow={['NOTHING_OVERDUE']} />
       {!s || !p ? (
         !ledger.error && !stages.error && <LoadingState />
       ) : (
