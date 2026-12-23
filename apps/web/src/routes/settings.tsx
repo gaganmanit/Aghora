@@ -1,4 +1,4 @@
-import { BUDGET_HEAD_LABEL, BUDGET_HEADS, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS } from '@aghora/shared';
+import { BUDGET_HEAD_LABEL, BUDGET_HEADS, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS, TDS_SECTION_393_NOTE } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
 import { Boxes, Building2, Calculator, CircleCheck, ClipboardCheck, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren } from 'lucide-react';
@@ -180,7 +180,7 @@ const DEFS: Record<Key, Def> = {
   },
   'sales.commission_tds_bps': {
     label: 'TDS on commission (%)',
-    hint: 'Section 194H. Confirm with the CA.',
+    hint: `Section 194H. ${TDS_SECTION_393_NOTE}`,
     toDraft: (v) => pct(v as number),
     toValue: (d) => toBps(String(d)),
   },

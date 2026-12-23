@@ -1,4 +1,5 @@
-import { screen, waitFor } from '@testing-library/react';
+import { ERROR_MESSAGES } from '@aghora/shared';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -94,4 +95,22 @@ describe('New labourer', () => {
     await screen.findByText('No labourers on the list yet.');
     expect(asked).toBe(false);
   });
+
+  it('a wage sheet waiting for a rate shows the labourers to set, once', async () => {
+    asUser('accountant');
+    const ramesh = { id: newId(), name: 'Ramesh (fictional)', phone: null, skill: 'skilled', createdAt: `${today}T05:00:00.000Z` };
+    server.use(
+      http.get('/api/wage-sheets', () => HttpResponse.json([])),
+      http.get('/api/labourers/rate-to-set', () => HttpResponse.json([ramesh])),
+      http.post('/api/wage-sheets', () => HttpResponse.json({ code: 'LABOUR_RATE_MISSING', message: ERROR_MESSAGES.LABOUR_RATE_MISSING(1) }, { status: 422 })),
+    );
+    const { container } = renderApp('/labour/wage-sheets');
+    await userEvent.click(await screen.findByRole('button', { name: /New wage sheet/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create wage sheet' }));
+    const waiting = await screen.findByRole('region', { name: 'Rates to set before this wage sheet' });
+    expect(within(waiting).getByText(ERROR_MESSAGES.LABOUR_RATE_MISSING(1))).toBeTruthy();
+    expect(within(waiting).getByRole('button', { name: 'Set rate for Ramesh (fictional)' })).toBeTruthy();
+    expectEachMessageOnce(container);
+  });
 });
+

@@ -9,6 +9,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, Checkbox, cn, DataTable, Dialog, Field, Input, PageHeader, Select, StatCard, Tabs, toast, type BadgeTone, type Column } from '../../components/ui';
 import { splitLink, timeAgo } from '../alerts/notifications';
 import { DueDatesCard, NotSeenOnSite } from './DueDates';
+import { whatsappHref } from '../../components/share';
 
 interface Rule {
   id: string;
@@ -302,7 +303,7 @@ export function EscalationsPage() {
               icon={MessageCircle}
               disabled={!summary.data || summary.isFetching}
               title="Opens WhatsApp with today's summary. You choose who gets it and press Send."
-              onClick={() => summary.data && window.open(`https://wa.me/?text=${encodeURIComponent(summary.data.text)}`, '_blank', 'noopener')}
+              onClick={() => summary.data && window.open(whatsappHref(null, summary.data.text), '_blank', 'noopener')}
             >
               Send today's summary on WhatsApp
             </Button>

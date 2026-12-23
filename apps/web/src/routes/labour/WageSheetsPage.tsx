@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { FileSpreadsheet, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocStatusTabs } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -11,9 +11,12 @@ import { Button, Card, DataTable, Field, formatDate, Input, Money, PageHeader, S
 import { projectLabel, useProjects } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
 import { LabourTabs } from './LabourTabs';
+import { RateToSetPanel } from './SetRateDialog';
 import { WAGE_SHEET_LISTS_KEY, type WageSheetDetail, type WageSheetSummary } from './types';
 
 /** Wage sheets, newest first, with a form that builds one from a project's unbilled attendance. */
+const RATE_MISSING: readonly string[] = ['LABOUR_RATE_MISSING'];
+
 export function WageSheetsPage() {
   const me = useMe().data;
   const qc = useQueryClient();
@@ -102,7 +105,14 @@ export function WageSheetsPage() {
             </Field>
             {create.error ? (
               <div className="sm:col-span-3">
-                <ErrorBanner error={create.error} />
+                <ErrorBanner error={create.error} shownBelow={RATE_MISSING} />
+                {/* Pass 9, 4.1: the sheet waits for the rates of new labourers; they can be set here. */}
+                {create.error instanceof ApiError && RATE_MISSING.includes(create.error.code) && (
+                  <section aria-label="Rates to set before this wage sheet" className="space-y-2">
+                    <p className="text-sm font-medium text-amber-800">{create.error.message}</p>
+                    <RateToSetPanel />
+                  </section>
+                )}
               </div>
             ) : null}
             <div className="flex gap-2 sm:col-span-3">

@@ -15,7 +15,7 @@ import { ContractorSelect, PersonSelect, PhotoPicker, PhotosCard, SiteSelect, us
 import { FixesCard } from './FixesCard';
 import { QualityFigures, SeverityBadge, severityOptions } from './parts';
 import { docKey, listKey, SNAGS_PATH, type SnagDetail, type SnagRow } from './types';
-import { waNumber } from '../reports/PartyStatementPage';
+import { whatsappHref } from '../../components/share';
 
 type Tab = 'open' | 'fixed' | 'closed' | '';
 
@@ -179,7 +179,7 @@ function SendToContractor({ projectId, contractorId, name, open, canSend }: { pr
   const send = useMutation({
     mutationFn: async () => {
       const share = await api<{ text: string; phone: string | null; count: number }>(`/api/snags/share-text?projectId=${projectId}&contractorId=${contractorId}`);
-      window.open(`https://wa.me/${waNumber(share.phone) ?? ''}?text=${encodeURIComponent(share.text)}`, '_blank', 'noopener');
+      window.open(whatsappHref(share.phone, share.text), '_blank', 'noopener');
       await api('/api/snags/notified', { method: 'POST', body: { projectId, contractorId } });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: listKey('snag') }),

@@ -6,7 +6,7 @@ import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { BackLink, Button, formatDate, LoadingState, LogoMark } from '../../components/ui';
 import { docSettings, useSettings } from '../../masterData';
-import { waNumber } from '../reports/PartyStatementPage';
+import { whatsappHref } from '../../components/share';
 import { wageSheetKey, type WageSheetDetail, type WageSheetLine } from './types';
 
 const cell = 'border border-slate-300 px-2 py-2 align-middle print:border-slate-600';
@@ -15,7 +15,7 @@ const head = 'border border-slate-300 bg-slate-100 px-2 py-1.5 text-[11px] font-
 
 /** One labourer's wage slip (their own figures only), opened in WhatsApp to their number. */
 export function wageSlipHref(slip: { text: string; phone: string | null }): string {
-  return `https://wa.me/${waNumber(slip.phone) ?? ''}?text=${encodeURIComponent(slip.text)}`;
+  return whatsappHref(slip.phone, slip.text);
 }
 
 /**

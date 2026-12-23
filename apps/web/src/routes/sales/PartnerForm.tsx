@@ -1,4 +1,4 @@
-import { channelPartnerCreateSchema } from '@aghora/shared';
+import { channelPartnerCreateSchema, TDS_SECTION_393_NOTE } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Handshake, Landmark, UserRound } from 'lucide-react';
 import { useState } from 'react';
@@ -97,7 +97,7 @@ export function PartnerForm({ partner, onClose, onSaved }: { partner?: PartnerDe
           <Field label="Email" error={errors.email}>
             <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
-          <Field label="PAN" hint="Needed for TDS under 194H and for KYC" error={errors.pan}>
+          <Field label="PAN" hint={`Needed for TDS under 194H (${TDS_SECTION_393_NOTE}) and for KYC`} error={errors.pan}>
             <Input value={pan} className="uppercase" maxLength={10} onChange={(e) => setPan(e.target.value)} />
           </Field>
           <Field label="GSTIN" error={errors.gstin}>

@@ -1,4 +1,4 @@
-import { bpsPct, can, formatINR } from '@aghora/shared';
+import { bpsPct, can, formatINR, TDS_SECTION_393_NOTE } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { BadgeCheck, Coins, Handshake, Plus, ShieldAlert, Users, Wallet } from 'lucide-react';
@@ -76,7 +76,7 @@ export function PartnersPage() {
     <div>
       <PageHeader
         title="Channel partners"
-        description={`Brokers who bring buyers. Commission of ${bpsPct(defaultBps)} accrues on the agreement value; TDS under 194H is deducted when it is approved.`}
+        description={`Brokers who bring buyers. Commission of ${bpsPct(defaultBps)} accrues on the agreement value; TDS under 194H is deducted when it is approved (${TDS_SECTION_393_NOTE}).`}
         actions={
           me && can(me.role, 'partners.manage') ? (
             <Button icon={Plus} onClick={() => setCreating(true)}>
