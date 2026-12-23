@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, date, index, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, index, integer, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 
@@ -20,6 +20,8 @@ export const dmsDocuments = pgTable(
     /** Roles that may open it besides the owner; empty means the office roles. */
     allowedRoles: text('allowed_roles').array().notNull().default(sql`'{}'::text[]`),
     currentVersion: integer('current_version').notNull().default(1),
+    /** Pass 8, 4.5: a project document (a drawing) whose new versions notify the site. */
+    sendToSite: boolean('send_to_site').notNull().default(false),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     /** The creator's initial upload intent remains stable after later metadata or file changes. */
     requestId: uuid('request_id'),
@@ -63,4 +65,19 @@ export const dmsVersions = pgTable(
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [unique('dms_versions_document_version_unique').on(t.documentId, t.version), check('dms_versions_size_check', sql`${t.size} >= 0`)],
+);
+
+/** Pass 8, 4.5: "Seen on site" for a version, once per user. */
+export const dmsAcknowledgements = pgTable(
+  'dms_acknowledgements',
+  {
+    versionId: uuid('version_id')
+      .notNull()
+      .references(() => dmsVersions.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: 'dms_acknowledgements_pk', columns: [t.versionId, t.userId] })],
 );

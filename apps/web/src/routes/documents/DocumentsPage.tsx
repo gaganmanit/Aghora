@@ -27,12 +27,12 @@ import {
   toast,
   type Column,
 } from '../../components/ui';
-import { AccessPicker, CATEGORY_ICON, ExpiryBadge, FileIcon, placeLabel, Preview, ROLE_LABEL, UploadDialog } from './parts';
-import { DMS_KEY, fileSize, type DmsDoc, type DmsTree, type DmsVersion, type Place } from './types';
+import { AccessPicker, CATEGORY_ICON, ExpiryBadge, FileIcon, placeLabel, Preview, ROLE_LABEL, SitePanel, UploadDialog } from './parts';
+import { DMS_KEY, fileSize, type DmsDoc, type DmsSiteStatus, type DmsTree, type DmsVersion, type Place } from './types';
 
 import { readDocumentUpload } from './documentUploadRecovery';
 
-type Detail = DmsDoc & { versions: DmsVersion[] };
+type Detail = DmsDoc & Partial<DmsSiteStatus> & { versions: DmsVersion[] };
 
 function TreeButton({
   active,
@@ -615,6 +615,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               ]}
             />
           )}
+          {!editing && <SitePanel doc={d} />}
           <section aria-labelledby="dms-versions">
             <h3 id="dms-versions" className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
               <History className="size-4 text-slate-400" aria-hidden="true" /> Versions

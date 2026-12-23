@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import multipart, { type MultipartFile, type MultipartValue } from '@fastify/multipart';
-import { and, asc, desc, eq, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   can,
@@ -10,6 +10,7 @@ import {
   DMS_CATEGORY_LABEL,
   DMS_EXPIRY_ALERT_DAYS,
   DMS_PARTY_CATEGORY,
+  ERROR_MESSAGES,
   dmsDocumentCreateSchema,
   dmsDocumentPatchSchema,
   type DmsCategory,
@@ -19,14 +20,14 @@ import { auditContext, writeAudit } from '../audit/audit.js';
 import { projectIdsOf, requirePermission, type AuthUser } from '../auth/guard.js';
 import { todayIst } from '../approvals/workflow.js';
 import type { Db, DbOrTx } from '../db/client.js';
-import { dmsDocuments, dmsVersions } from '../db/schema/dms.js';
-import { users } from '../db/schema/identity.js';
+import { dmsAcknowledgements, dmsDocuments, dmsVersions } from '../db/schema/dms.js';
+import { userProjects, users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, conflict } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from '../files/storage.js';
 import { documentViewers } from './visibility.js';
 import { assertDocumentOperator, documentRequestFields, documentRequestMissing, findDocumentRequest, publicDocument } from './createRequest.js';
-import { notify } from '../alerts/notifications.js';
+import { activeUsersWithRoles, notify } from '../alerts/notifications.js';
 import { registerEscalationSource, registerEvaluatorStep, resolveEscalation } from '../alerts/escalations.js';
 import { dateText } from '../alerts/text.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
@@ -129,6 +130,7 @@ const docColumns = {
   expiryDate: dmsDocuments.expiryDate,
   allowedRoles: dmsDocuments.allowedRoles,
   currentVersion: dmsDocuments.currentVersion,
+  sendToSite: dmsDocuments.sendToSite,
   archivedAt: dmsDocuments.archivedAt,
   createdBy: dmsDocuments.createdBy,
   createdByName: users.name,
@@ -251,7 +253,8 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
         .innerJoin(users, eq(users.id, dmsVersions.uploadedBy))
         .where(eq(dmsVersions.documentId, id))
         .orderBy(desc(dmsVersions.version));
-      return { ...doc, daysToExpiry: doc.expiryDate ? daysToExpiry(doc.expiryDate) : null, canEdit: canEdit(req.user, doc as unknown as Doc), versions };
+      const { seenIds, ...site } = await siteAcknowledgements(tx, doc, versions[0]);
+      return { ...doc, seenByMe: seenIds.has(req.user.id), daysToExpiry: doc.expiryDate ? daysToExpiry(doc.expiryDate) : null, canEdit: canEdit(req.user, doc as unknown as Doc), versions, ...site };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
@@ -370,6 +373,7 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
         .returning();
       await tx.update(dmsDocuments).set({ currentVersion: version, ...(expiryDate === undefined ? {} : { expiryDate }), updatedAt: nextRevision(dmsDocuments.updatedAt) }).where(eq(dmsDocuments.id, id));
       if (expiryDate !== undefined && expiryDate !== locked.expiryDate) await resolveEscalation(tx, 'dms_document', id, 'Expiry date changed');
+      if (locked.sendToSite && locked.category === 'project' && locked.projectId) await notifySite(tx, locked, row!);
       await writeAudit(tx, { ...auditContext(req), action: 'new_version', entity: 'dms_documents', entityId: id,
         ...(expiryDate === undefined ? {} : { before: { currentVersion: locked.currentVersion, expiryDate: locked.expiryDate } }),
         after: expiryDate === undefined ? row : { ...row, expiryDate },
@@ -396,6 +400,16 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
       if (patch.allowedRoles && !can(req.user.role, 'dms.manage')) throw forbidden();
       assertRevision(locked.updatedAt, expectedRevision);
       const { archived, ...rest } = patch;
+      // Pass 8, 4.5: only a project document goes to the site, marked by an owner or a manager. The
+      // site must be able to open it, so supervisors and managers join its readers.
+      if (rest.sendToSite !== undefined) {
+        if (editor.role !== 'owner' && editor.role !== 'manager') throw new DomainError('FORBIDDEN', 403, ERROR_MESSAGES.SEND_TO_SITE_BY_MANAGER);
+        if (locked.category !== 'project') throw new DomainError('SEND_TO_SITE_PROJECT_ONLY', 422, ERROR_MESSAGES.SEND_TO_SITE_PROJECT_ONLY);
+        if (rest.sendToSite) {
+          const roles = (rest.allowedRoles ?? locked.allowedRoles) as Role[];
+          rest.allowedRoles = roles.length === 0 ? ['manager', 'accountant', 'supervisor'] : [...new Set<Role>([...roles, 'manager', 'supervisor'])];
+        }
+      }
       const [after] = await tx
         .update(dmsDocuments)
         .set({
@@ -412,6 +426,24 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
     });
   });
 
+  /** Pass 8, 4.5: "Seen on site" for a version; a second press changes nothing. */
+  app.post('/api/dms/versions/:id/seen', signedIn, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const [v] = await app.db.select({ documentId: dmsVersions.documentId }).from(dmsVersions).where(eq(dmsVersions.id, id));
+    if (!v) throw notFound();
+    const doc = await loadDoc(app.db, v.documentId);
+    if (!canView(req.user, doc)) throw notFound();
+    await app.db.insert(dmsAcknowledgements).values({ versionId: id, userId: req.user.id }).onConflictDoNothing();
+    const [row] = await app.db.select({ at: dmsAcknowledgements.at }).from(dmsAcknowledgements).where(and(eq(dmsAcknowledgements.versionId, id), eq(dmsAcknowledgements.userId, req.user.id)));
+    return { versionId: id, seenAt: row!.at };
+  });
+
+  /** Pass 8, 4.5: documents sent to site whose current version someone on the site has not seen after 24 hours (office). */
+  app.get('/api/dms/not-seen', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    return notSeenOnSite(app.db, new Date(), (d) => canView(req.user, d));
+  });
+
   app.get('/api/dms/versions/:id/file', signedIn, async (req, reply) => {
     const { id } = idParams.parse(req.params);
     const [v] = await app.db.select().from(dmsVersions).where(eq(dmsVersions.id, id));
@@ -426,6 +458,79 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
       .header('x-content-type-options', 'nosniff')
       .send(await storage.get(v.storageKey));
   });
+}
+
+// --- Pass 8, 4.5: new versions reach the site ---------------------------------------------------
+
+const DAY_MS = 86_400_000;
+
+/**
+ * A new version of a document marked "send to site": one notification to each active supervisor
+ * of the project and each manager who can open the document, once per version.
+ */
+async function notifySite(tx: DbOrTx, doc: Doc, version: typeof dmsVersions.$inferSelect): Promise<number> {
+  const viewers = new Set(await documentViewers(tx, doc.id));
+  const site = (await activeUsersWithRoles(tx, ['supervisor', 'manager'], doc.projectId)).filter((u) => viewers.has(u));
+  return notify(tx, site, {
+    kind: 'document',
+    severity: 'warning',
+    title: `New version ${version.version} of ${doc.title}`,
+    body: version.note ? `What changed: ${version.note}. Use this one on site and press Seen on site.` : 'Use this one on site and press Seen on site.',
+    link: `/documents?doc=${doc.id}`,
+    entityType: 'dms_document',
+    entityId: doc.id,
+    dedupeKey: `dms-ver:${version.id}`,
+  });
+}
+
+/** Active supervisors assigned to the project who can open the document (the people asked to press Seen). */
+async function siteSupervisors(db: DbOrTx, doc: Pick<Doc, 'id' | 'projectId'>) {
+  if (!doc.projectId) return [];
+  const viewers = await documentViewers(db, doc.id, 'supervisor');
+  if (!viewers.length) return [];
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .innerJoin(userProjects, and(eq(userProjects.userId, users.id), eq(userProjects.projectId, doc.projectId)))
+    .where(inArray(users.id, viewers))
+    .orderBy(asc(users.name));
+}
+
+/**
+ * Who has seen the current version (name and time), and, for a document sent to site whose
+ * current version is more than 24 hours old, the site supervisors who have not.
+ */
+async function siteAcknowledgements(db: DbOrTx, doc: Pick<Doc, 'id' | 'projectId' | 'sendToSite'>, current?: { id: string; at: Date }, now = new Date()) {
+  if (!current) return { seenBy: [], notSeenSince24h: [], seenIds: new Set<string>() };
+  const seen = await db
+    .select({ userId: dmsAcknowledgements.userId, name: users.name, at: dmsAcknowledgements.at })
+    .from(dmsAcknowledgements)
+    .innerJoin(users, eq(users.id, dmsAcknowledgements.userId))
+    .where(eq(dmsAcknowledgements.versionId, current.id))
+    .orderBy(asc(dmsAcknowledgements.at));
+  const late = doc.sendToSite && now.getTime() - current.at.getTime() > DAY_MS;
+  const seenIds = new Set(seen.map((s) => s.userId));
+  const notSeen = late ? (await siteSupervisors(db, doc)).filter((u) => !seenIds.has(u.id)).map((u) => u.name) : [];
+  return { seenBy: seen.map(({ name, at }) => ({ name, at })), notSeenSince24h: notSeen, seenIds };
+}
+
+/** Documents sent to site whose current version is over 24 hours old and not yet seen by everyone on the site. */
+export async function notSeenOnSite(db: DbOrTx, now: Date, visibleTo: (d: Doc) => boolean) {
+  const docs = await db
+    .select()
+    .from(dmsDocuments)
+    .where(and(eq(dmsDocuments.sendToSite, true), isNull(dmsDocuments.archivedAt)))
+    .orderBy(asc(dmsDocuments.title));
+  const out: Array<{ documentId: string; title: string; projectId: string | null; projectCode: string | null; version: number; versionAt: Date; notSeen: string[] }> = [];
+  for (const d of docs.filter(visibleTo)) {
+    const [current] = await db.select().from(dmsVersions).where(and(eq(dmsVersions.documentId, d.id), eq(dmsVersions.version, d.currentVersion)));
+    if (!current) continue;
+    const { notSeenSince24h } = await siteAcknowledgements(db, d, current, now);
+    if (!notSeenSince24h.length) continue;
+    const [p] = d.projectId ? await db.select({ code: projects.code }).from(projects).where(eq(projects.id, d.projectId)) : [];
+    out.push({ documentId: d.id, title: d.title, projectId: d.projectId, projectCode: p?.code ?? null, version: current.version, versionAt: current.at, notSeen: notSeenSince24h });
+  }
+  return out;
 }
 
 // --- expiry reminders and escalation ------------------------------------------------------------

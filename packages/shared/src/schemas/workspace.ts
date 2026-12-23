@@ -72,6 +72,8 @@ export const dmsDocumentPatchSchema = z
     expiryDate: dmsFields.expiryDate,
     allowedRoles: rolesList,
     archived: z.boolean(),
+    /** Pass 8, 4.5: notify the site of each new version (project documents; owner or manager). */
+    sendToSite: z.boolean(),
   })
   .partial()
   .strict()

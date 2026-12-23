@@ -222,4 +222,6 @@ export const SETTING_SCHEMAS = {
   "escalation.interval_minutes": z.number().int().min(0).max(1440),
   /** Pass 8, 4.2: minimum daily wage per skill as notified by MP; the owner enters it. */
   "labour.min_daily_wage": minDailyWageSchema,
+  /** Pass 8, 4.6: the first month whose returns are tracked (blank: the month of the first journal). */
+  "compliance.start_period": z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/, "Enter a month as YYYY-MM").nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;

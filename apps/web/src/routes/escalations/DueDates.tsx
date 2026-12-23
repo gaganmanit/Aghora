@@ -1,0 +1,175 @@
+import { can, COMPLIANCE_KIND_LABEL, COMPLIANCE_NOTE, TDS_SECTION_393_NOTE, type ComplianceKind } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { CalendarClock, CircleCheckBig, FileWarning } from 'lucide-react';
+import { useState } from 'react';
+import { api } from '../../api';
+import { useMe } from '../../auth';
+import { ErrorBanner } from '../../components/ErrorBanner';
+import { Badge, Button, Dialog, Field, formatDate, Input, type BadgeTone } from '../../components/ui';
+import { todayIst } from '../../workflow';
+
+/** Pass 8, 4.6: one return or deposit, with the filing record that alone may call it filed. */
+export interface DueWithFiling {
+  kind: ComplianceKind;
+  period: string;
+  dueOn: string;
+  filed: { filedOn: string; reference: string; filedByName: string | null } | null;
+}
+
+export const COMPLIANCE_KEY = ['compliance'] as const;
+/** "Nov 2026" for 2026-11. */
+export const periodText = (period: string) => formatDate(`${period}-01`).replace(/^1 /, '');
+const itemName = (d: Pick<DueWithFiling, 'kind' | 'period'>) => `${COMPLIANCE_KIND_LABEL[d.kind]} for ${periodText(d.period)}`;
+const refName = (kind: ComplianceKind) => (kind === 'tds_deposit' ? 'challan' : 'ARN');
+const addMonths = (ym: string, n: number) => {
+  const [y, m] = ym.split('-').map(Number) as [number, number];
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+};
+
+/**
+ * The state of one item, from the filing record only: a return is "Filed" only when someone has
+ * recorded its ARN; otherwise, once the date has passed, the portal is the place to check.
+ */
+export function dueState(d: DueWithFiling, today: string): { text: string; tone: BadgeTone } {
+  if (d.filed) return { text: `${d.kind === 'tds_deposit' ? 'Deposited' : 'Filed'} ${formatDate(d.filed.filedOn)}, ${refName(d.kind)} ${d.filed.reference}`, tone: 'green' };
+  if (d.dueOn < today) return { text: `Due ${formatDate(d.dueOn)}: date passed, check the portal`, tone: 'red' };
+  return { text: `Due ${formatDate(d.dueOn)}`, tone: d.dueOn <= addDays(today, 3) ? 'amber' : 'slate' };
+}
+function addDays(iso: string, n: number) {
+  const t = new Date(`${iso}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+
+function MarkFiled({ item, onClose }: { item: DueWithFiling; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [filedOn, setFiledOn] = useState('');
+  const [reference, setReference] = useState('');
+  const save = useMutation({
+    mutationFn: () => api('/api/compliance/filings', { method: 'POST', body: { kind: item.kind, period: item.period, filedOn, reference: reference.trim() } }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: COMPLIANCE_KEY });
+      await qc.invalidateQueries({ queryKey: ['escalations'] });
+      onClose();
+    },
+  });
+  const label = item.kind === 'tds_deposit' ? 'Challan (CIN)' : 'ARN';
+  return (
+    <Dialog
+      title={`Mark ${itemName(item)} ${item.kind === 'tds_deposit' ? 'deposited' : 'filed'}`}
+      description="Enter the date and the reference from the portal. Once saved, it cannot be changed here."
+      onClose={onClose}
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={save.isPending} disabled={!filedOn || reference.trim().length < 3} onClick={() => save.mutate()}>
+            Save filing
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <Field label="Filed on" required>
+          <Input type="date" max={todayIst()} value={filedOn} onChange={(e) => setFiledOn(e.target.value)} />
+        </Field>
+        <Field label={label} required>
+          <Input value={reference} maxLength={60} onChange={(e) => setReference(e.target.value)} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Pass 8, 4.6 (research D2): GSTR-1, GSTR-3B and TDS deposit dates for the last three months. */
+export function DueDatesCard() {
+  const me = useMe().data;
+  const today = todayIst();
+  const thisMonth = today.slice(0, 7);
+  const from = addMonths(thisMonth, -3);
+  const to = addMonths(thisMonth, -1);
+  const [marking, setMarking] = useState<DueWithFiling | null>(null);
+  const due = useQuery({ queryKey: [...COMPLIANCE_KEY, 'due', from, to], queryFn: () => api<DueWithFiling[]>(`/api/compliance/due?from=${from}&to=${to}`), enabled: !!me && can(me.role, 'reports.view') });
+  if (!me || !can(me.role, 'reports.view')) return null;
+  const canMark = can(me.role, 'gst.manage');
+  const rows = [...(due.data ?? [])].sort((a, b) => b.period.localeCompare(a.period) || a.dueOn.localeCompare(b.dueOn));
+  return (
+    <section id="due-dates" aria-labelledby="due-dates-title" className="rounded-xl border border-slate-200 bg-white p-4">
+      <h2 id="due-dates-title" className="flex items-center gap-2 text-base font-semibold text-slate-900">
+        <CalendarClock className="size-4 text-slate-400" aria-hidden="true" /> Due dates
+      </h2>
+      <p className="mt-0.5 text-label text-slate-500">{COMPLIANCE_NOTE}</p>
+      <ErrorBanner error={due.error} />
+      <ul className="mt-3 divide-y divide-slate-100">
+        {rows.map((d) => {
+          const state = dueState(d, today);
+          return (
+            <li key={`${d.kind}:${d.period}`} aria-label={itemName(d)} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900">{itemName(d)}</p>
+                {d.kind === 'tds_deposit' && <p className="text-label text-slate-500">{TDS_SECTION_393_NOTE}</p>}
+                <Badge tone={state.tone} size="sm" dot>
+                  {state.text}
+                </Badge>
+              </div>
+              {!d.filed && canMark && (
+                <Button size="sm" variant="secondary" aria-label={`Mark ${itemName(d)} ${d.kind === 'tds_deposit' ? 'deposited' : 'filed'}`} onClick={() => setMarking(d)}>
+                  {d.kind === 'tds_deposit' ? 'Mark deposited' : 'Mark filed'}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {marking && <MarkFiled item={marking} onClose={() => setMarking(null)} />}
+    </section>
+  );
+}
+
+interface NotSeen {
+  documentId: string;
+  title: string;
+  projectCode: string | null;
+  version: number;
+  versionAt: string;
+  notSeen: string[];
+}
+
+/** Pass 8, 4.5: drawings sent to site whose current version someone on the site has not seen after a day. */
+export function NotSeenOnSite() {
+  const me = useMe().data;
+  const allowed = !!me && can(me.role, 'reports.view');
+  const q = useQuery({ queryKey: ['dms', 'not-seen'], queryFn: () => api<NotSeen[]>('/api/dms/not-seen'), enabled: allowed });
+  if (!allowed) return null;
+  const rows = q.data ?? [];
+  return (
+    <section aria-labelledby="not-seen-title" className="rounded-xl border border-slate-200 bg-white p-4">
+      <h2 id="not-seen-title" className="flex items-center gap-2 text-base font-semibold text-slate-900">
+        <FileWarning className="size-4 text-slate-400" aria-hidden="true" /> Drawings not seen on site
+      </h2>
+      <ErrorBanner error={q.error} />
+      {q.isSuccess && rows.length === 0 && (
+        <p className="mt-2 flex items-center gap-2 text-sm text-slate-500">
+          <CircleCheckBig className="size-4 text-emerald-500" aria-hidden="true" /> Every new version sent to site has been seen within a day.
+        </p>
+      )}
+      <ul className="mt-2 divide-y divide-slate-100">
+        {rows.map((r) => (
+          <li key={r.documentId} className="py-2.5">
+            <Link to="/documents" search={{ doc: r.documentId } as never} className="text-sm font-medium text-blue-700 hover:underline">
+              {r.title}
+            </Link>
+            <p className="text-label text-slate-500">
+              Version {r.version}
+              {r.projectCode ? ` · ${r.projectCode}` : ''} · not seen by {r.notSeen.join(', ')}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

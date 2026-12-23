@@ -23,8 +23,10 @@ it('adds creation identity without rewriting legacy document metadata or version
     const versions = (await db.execute(sql`select to_jsonb(v) as row from dms_versions v where document_id=${id}`)).rows;
     await runMigrations(db);
     const after = (await db.execute<{ doc: Record<string, unknown> }>(sql`select to_jsonb(d) as doc from dms_documents d where id=${id}`)).rows[0]!.doc;
-    const { request_id, request_fingerprint, ...legacy } = after;
+    // Pass 8 (0073) adds send_to_site, false for every existing document.
+    const { request_id, request_fingerprint, send_to_site, ...legacy } = after;
     expect(legacy).toEqual(before);
+    expect(send_to_site).toBe(false);
     expect(request_id).toBeNull(); expect(request_fingerprint).toBeNull();
     expect((await db.execute(sql`select to_jsonb(v) as row from dms_versions v where document_id=${id}`)).rows).toEqual(versions);
     await runMigrations(db);

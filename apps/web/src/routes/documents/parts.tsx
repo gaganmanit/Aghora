@@ -1,13 +1,13 @@
 import { can, dmsDocumentCreateSchema, DMS_CATEGORIES, DMS_CATEGORY_LABEL, DMS_FOLDER_SUGGESTIONS, DMS_PARTY_CATEGORY, ROLES, type DmsCategory, type Role, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
-import { Building2, ExternalLink, FileImage, FileText, FileUp, HardHat, Handshake, MapPinned, Scale, Store, Users } from 'lucide-react';
+import { Building2, Eye, ExternalLink, FileImage, FileText, FileUp, HardHat, Handshake, MapPinned, Scale, Store, Users } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, apiBlob, ApiError, fetchMe, type SessionUser } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, Button, Callout, Checkbox, cn, Dialog, Field, Input, Select, Spinner, Textarea, toast } from '../../components/ui';
-import { DMS_KEY, type DmsDoc, type Place } from './types';
+import { Badge, Button, Callout, Checkbox, cn, Dialog, Field, formatDate, Input, Select, Spinner, Textarea, toast } from '../../components/ui';
+import { DMS_KEY, type DmsDoc, type DmsSiteStatus, type DmsVersion, type Place } from './types';
 import type { Party, Project } from '../masters/types';
 import { assertDocumentUploadIdentity, documentFileIdentity, forgetDocumentUpload, readDocumentUpload, rememberDocumentFile, rememberedDocumentFile, storeDocumentUpload, type DocumentUploadIdentity, type PendingDocumentUpload } from './documentUploadRecovery';
 
@@ -427,3 +427,72 @@ function UploadEditor({ place, me, onClose, onSaved, onPending }: { place: Place
   );
 }
 
+
+/**
+ * Pass 8, 4.5: a project drawing "sent to site". An owner or manager turns it on; each new version
+ * then reaches the project's supervisors and managers, who press Seen on site. The office sees who
+ * has, and who has not after a day.
+ */
+export function SitePanel({ doc }: { doc: DmsDoc & Partial<DmsSiteStatus> & { versions: DmsVersion[] } }) {
+  const qc = useQueryClient();
+  const me = useMe().data;
+  const current = doc.versions.find((v) => v.version === doc.currentVersion) ?? doc.versions[0];
+  const refresh = () => qc.invalidateQueries({ queryKey: DMS_KEY });
+  const toggle = useMutation({
+    mutationFn: (sendToSite: boolean) =>
+      api<DmsDoc>(`/api/dms/documents/${doc.id}`, { method: 'PATCH', headers: { 'if-match': JSON.stringify(doc.updatedAt) }, body: { sendToSite } }),
+    onSuccess: refresh,
+  });
+  const seen = useMutation({
+    mutationFn: (versionId: string) => api<{ seenAt: string }>(`/api/dms/versions/${versionId}/seen`, { method: 'POST' }),
+    onSuccess: refresh,
+  });
+  if (doc.category !== 'project' || !me) return null;
+  const sending = !!doc.sendToSite;
+  const canSwitch = doc.canEdit && !doc.archivedAt && (me.role === 'owner' || me.role === 'manager');
+  const asked = sending && !doc.seenByMe && !!current && (me.role === 'supervisor' || me.role === 'manager');
+  const seenBy = doc.seenBy ?? [];
+  const late = doc.notSeenSince24h ?? [];
+  return (
+    <section aria-labelledby="dms-site" className="space-y-2 rounded-xl border border-slate-200 p-3">
+      <h3 id="dms-site" className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+        <HardHat className="size-4 text-slate-400" aria-hidden="true" /> On site
+      </h3>
+      <ErrorBanner error={toggle.error ?? seen.error} />
+      <p className="text-sm text-slate-600">
+        {sending ? 'New versions of this document go to the site. Site supervisors press Seen on site.' : 'New versions are not sent to the site.'}
+      </p>
+      {canSwitch && (
+        <Checkbox
+          label="Send new versions to the site"
+          checked={sending}
+          disabled={toggle.isPending}
+          onChange={(e) => toggle.mutate(e.target.checked)}
+        />
+      )}
+      {asked && (
+        <Button variant="secondary" icon={Eye} loading={seen.isPending} aria-label={`Seen on site: version ${current!.version}`} onClick={() => seen.mutate(current!.id)}>
+          Seen on site
+        </Button>
+      )}
+      {sending && doc.seenByMe && current && <p className="text-sm text-emerald-700">You marked version {current.version} seen.</p>}
+      {seenBy.length > 0 && (
+        <div>
+          <p className="text-label font-medium text-slate-500">Seen version {current?.version} on site</p>
+          <ul className="text-sm text-slate-800">
+            {seenBy.map((s) => (
+              <li key={s.name + s.at}>
+                <span>{s.name}</span> <span className="text-slate-500">· {formatDate(s.at)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {late.length > 0 && (
+        <Callout tone="warning" role="status">
+          Not seen after 24 hours: {late.join(', ')}
+        </Callout>
+      )}
+    </section>
+  );
+}

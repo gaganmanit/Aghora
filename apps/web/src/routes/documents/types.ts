@@ -26,6 +26,17 @@ export interface DmsDoc {
   filename: string | null;
   daysToExpiry: number | null;
   canEdit: boolean;
+  /** Pass 8, 4.5: new versions are announced to the project's site supervisors and managers. */
+  sendToSite?: boolean;
+}
+
+/** Pass 8, 4.5: who has pressed Seen on site for the current version. */
+export interface DmsSiteStatus {
+  sendToSite: boolean;
+  seenBy: Array<{ name: string; at: string }>;
+  /** Site supervisors who have not seen a version more than 24 hours old. */
+  notSeenSince24h: string[];
+  seenByMe: boolean;
 }
 
 export interface DmsVersion {

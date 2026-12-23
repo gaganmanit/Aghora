@@ -40,6 +40,7 @@ const KIND: Record<string, { icon: LucideIcon; label: string }> = {
   approval_decision: { icon: CircleCheck, label: 'Decision' },
   escalation: { icon: Siren, label: 'Escalation' },
   document_expiry: { icon: FileClock, label: 'Document' },
+  document: { icon: FileClock, label: 'New drawing version' },
   gst: { icon: ReceiptIndianRupee, label: 'GST' },
   bank: { icon: Landmark, label: 'Bank' },
 };

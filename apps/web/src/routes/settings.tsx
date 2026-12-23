@@ -218,6 +218,12 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number | string | null>).map(([k, x]) => [k, x == null ? '' : k === 'asFrom' ? String(x) : String(Number(x) / 100)])),
     toValue: (d) => Object.fromEntries(Object.entries(d as Record<string, string>).map(([k, x]) => [k, k === 'asFrom' ? x.trim() || null : paiseOrNull(x)])),
   },
+  'compliance.start_period': {
+    label: 'Track return due dates from (month)',
+    hint: 'YYYY-MM. Blank: from the month of the first journal entry. Monthly filing assumed. CA to confirm.',
+    toDraft: (v) => String(v ?? ''),
+    toValue: (d) => String(d).trim() || null,
+  },
   'tds.sections': {
     label: 'TDS rates (%)',
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number>).map(([k, b]) => [k, pct(b)])),
@@ -247,7 +253,7 @@ const SECTIONS: Section[] = [
     title: 'GST and TDS',
     description: 'Rates offered on bills and invoices.',
     icon: Percent,
-    keys: ['gst.rates', 'tds.sections'],
+    keys: ['gst.rates', 'tds.sections', 'compliance.start_period'],
   },
   {
     id: 'approvals',

@@ -401,6 +401,10 @@ export async function escalationRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/escalations/evaluate', { preHandler: readers }, async () => evaluateEscalations(app.db));
+
+  // Pass 8, 4.6: return and deposit due dates (loaded here, after this module, to register its source).
+  const { statutoryDueRoutes } = await import('./statutoryDue.js');
+  await app.register(statutoryDueRoutes);
 }
 
 /** Starts the periodic evaluator (server only, not tests); stops with the app. */

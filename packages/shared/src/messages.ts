@@ -265,4 +265,8 @@ export const ERROR_MESSAGES = {
   CUBE_ACTION_RECORDED: "The engineer's action is already recorded, so the results stay as they are.",
   CUBE_ACTION_BY_ENGINEER: "The engineer's action on a weak result is recorded by an owner or a manager.",
   CUBE_ACTION_NOT_NEEDED: "Only a 28-day result below the grade needs the engineer's action.",
+  SEND_TO_SITE_PROJECT_ONLY: 'Only a project document can be sent to the site. File it under the project first.',
+  SEND_TO_SITE_BY_MANAGER: 'An owner or a manager decides which documents go to the site.',
+  ALREADY_FILED: 'This return or deposit is already marked filed for that month.',
+  FILED_IN_FUTURE: 'The filing date cannot be after today.',
 } as const;

@@ -153,6 +153,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'partners.interest_bps': null,
   // Pass 8, Group 4: minimum daily wage per skill as notified by MP (owner enters; CA or labour office to confirm).
   'labour.min_daily_wage': { asFrom: null, unskilled: null, semi_skilled: null, skilled: null, highly_skilled: null },
+  // Pass 8, 4.6: the first month whose returns are tracked (null: the month of the first posted entry).
+  'compliance.start_period': null,
 };
 
 export interface SeedOptions {

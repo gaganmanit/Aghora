@@ -8,6 +8,7 @@ import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, Checkbox, cn, DataTable, Dialog, Field, Input, PageHeader, Select, StatCard, Tabs, toast, type BadgeTone, type Column } from '../../components/ui';
 import { splitLink, timeAgo } from '../alerts/notifications';
+import { DueDatesCard, NotSeenOnSite } from './DueDates';
 
 interface Rule {
   id: string;
@@ -399,6 +400,10 @@ export function EscalationsPage() {
         {tab === 'resolved' && (
           <DataTable label="Closed escalations" columns={ticketColumns(true)} rows={resolved.data ?? []} rowKey={(t) => t.id} loading={resolved.isPending} empty="No closed escalations yet." pageSize={30} />
         )}
+        <div className="grid gap-4 lg:grid-cols-2">
+          <DueDatesCard />
+          <NotSeenOnSite />
+        </div>
       </div>
       {editing && sources.data && <RuleDialog rule={editing === 'new' ? null : editing} sources={sources.data} onClose={() => setEditing(null)} />}
     </div>
