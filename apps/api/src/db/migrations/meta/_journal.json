@@ -463,6 +463,13 @@
       "when": 1797302500000,
       "tag": "0067_issue_work_order",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1797302600000,
+      "tag": "0068_equipment_hire_bills",
+      "breakpoints": true
     }
   ]
 }

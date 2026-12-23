@@ -8,7 +8,7 @@ import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, buttonClass, DataTable, formatDate, formatRupees, Money, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, TabLinks, Tabs, type Column } from '../../components/ui';
-import { CorrectHireDialog, HIRES_KEY, HireForm, OffHireDialog, type HireRow } from './HireForm';
+import { billedText, CorrectHireDialog, HIRES_KEY, HireForm, LinkHireBillDialog, OffHireDialog, type HireRow } from './HireForm';
 import { useSites } from './parts';
 import { ASSETS_PATH, listKey, type AssetRow } from './types';
 
@@ -175,6 +175,7 @@ export function HiredPage() {
   const [adding, setAdding] = useState(false);
   const [closing, setClosing] = useState<HireRow | null>(null);
   const [correcting, setCorrecting] = useState<HireRow | null>(null);
+  const [linking, setLinking] = useState<HireRow | null>(null);
   const corrector = me?.role === 'owner' || me?.role === 'manager';
   const list = useQuery({ queryKey: HIRES_KEY, queryFn: () => api<HireRow[]>('/api/equipment-hires'), refetchOnWindowFocus: 'always' });
   const sites = useSites().data ?? [];
@@ -189,6 +190,11 @@ export function HiredPage() {
       {corrector && (
         <Button size="sm" variant="ghost" aria-label={`Correct: ${h.description}`} onClick={() => setCorrecting(h)}>
           {h.rateMissing ? 'Enter rate' : 'Correct'}
+        </Button>
+      )}
+      {office && (
+        <Button size="sm" variant="ghost" aria-label={`Link bill: ${h.description}`} onClick={() => setLinking(h)}>
+          Link bill
         </Button>
       )}
     </div>
@@ -217,6 +223,13 @@ export function HiredPage() {
       ? [
           { header: 'Rate', numeric: true, cell: (h: HireRow) => (h.ratePaise ? `${formatRupees(h.ratePaise)}/${h.ratePer}` : <Badge tone="amber">Rate to enter</Badge>) },
           { header: 'Expected charge', numeric: true, cell: (h: HireRow) => (h.chargePaise == null ? '—' : <Money paise={h.chargePaise} />) },
+          {
+            header: 'Billed',
+            cell: (h: HireRow) => {
+              const text = billedText(h);
+              return text ? <span className={(h.differencePaise ?? 0) > 0 ? 'font-medium text-amber-800' : 'text-slate-700'}>{text}</span> : <span className="text-slate-400">No bill linked</span>;
+            },
+          },
         ]
       : []),
     { header: 'Action', srOnlyHeader: true, cell: (h) => offButton(h) },
@@ -277,6 +290,7 @@ export function HiredPage() {
                 {office && h.chargePaise != null && ` · ${formatRupees(h.chargePaise)}`}
                 {office && h.rateMissing && ' · Rate to enter'}
               </p>
+              {office && billedText(h) && <p className={(h.differencePaise ?? 0) > 0 ? 'mt-0.5 text-label font-medium text-amber-800' : 'mt-0.5 text-label text-slate-600'}>{billedText(h)}</p>}
             </div>
             <div className="shrink-0">
               {h.offHire && <Badge size="sm">Off hire</Badge>}
@@ -288,6 +302,7 @@ export function HiredPage() {
       {adding && <HireForm projectId={projectId || undefined} onClose={() => setAdding(false)} />}
       {closing && <OffHireDialog hire={closing} onClose={() => setClosing(null)} />}
       {correcting && <CorrectHireDialog hire={correcting} onClose={() => setCorrecting(null)} />}
+      {linking && <LinkHireBillDialog hire={linking} onClose={() => setLinking(null)} />}
     </div>
   );
 }

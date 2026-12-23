@@ -451,3 +451,27 @@ export const equipmentHires = pgTable(
     index('equipment_hires_project_idx').on(t.projectId),
   ],
 );
+
+/** A posted hire bill linked to the hire it is for, with the part of the bill for this hire (Pass 8, 3.3). */
+export const equipmentHireBills = pgTable(
+  'equipment_hire_bills',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    hireId: uuid('hire_id')
+      .notNull()
+      .references(() => equipmentHires.id),
+    purchaseBillId: uuid('purchase_bill_id')
+      .notNull()
+      .references(() => purchaseBills.id),
+    amountPaise: bigint('amount_paise', { mode: 'number' }).notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('equipment_hire_bills_amount_check', sql`${t.amountPaise} > 0`),
+    unique('equipment_hire_bills_unique').on(t.hireId, t.purchaseBillId),
+    index('equipment_hire_bills_bill_idx').on(t.purchaseBillId),
+  ],
+);

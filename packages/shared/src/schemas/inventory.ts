@@ -375,3 +375,12 @@ export const hirePatchSchema = z
   .strict()
   .refine((p) => Object.keys(p).some((k) => k !== "reason"), { message: "Change the rate, a date, the quantity or the description" });
 export type HirePatch = z.infer<typeof hirePatchSchema>;
+
+/** POST /api/equipment-hires/:id/bills (office): the part of a posted hire bill that is for this hire (Pass 8, 3.3). */
+export const hireBillLinkSchema = z
+  .object({
+    purchaseBillId: uuid.transform((id) => id.toLowerCase()),
+    amountPaise: z.number().int().positive().max(100_000_000_000),
+  })
+  .strict();
+export type HireBillLink = z.infer<typeof hireBillLinkSchema>;

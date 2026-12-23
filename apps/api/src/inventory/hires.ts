@@ -1,18 +1,21 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, hireCreateSchema, hireOffSchema, hirePatchSchema, qtyToMilli, type HireCreate, type HirePatch, type HireRatePer } from '@aghora/shared';
+import { ERROR_MESSAGES, hireBillLinkSchema, hireCreateSchema, hireOffSchema, hirePatchSchema, qtyToMilli, type HireCreate, type HirePatch, type HireRatePer } from '@aghora/shared';
+import { rupeesText } from '../alerts/text.js';
 import { todayIst } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requireRole, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { equipmentHires } from '../db/schema/inventory.js';
+import { purchaseBills } from '../db/schema/bills.js';
+import { equipmentHireBills, equipmentHires } from '../db/schema/inventory.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { conflict, DomainError } from '../errors.js';
 import { ifMatchRevision, nextRevision, revisionChanged } from '../db/revision.js';
 import { actorAndAudit, qtyOut, type AuditInfo } from '../procurement/common.js';
 
 const idParams = z.object({ id: z.string().uuid() });
+const linkParams = z.object({ id: z.string().uuid(), linkId: z.string().uuid() });
 const listQuery = z.object({ projectId: z.string().uuid().optional() });
 
 const DAY_MS = 86_400_000;
@@ -39,10 +42,13 @@ export function hireCharge(h: { onHire: string; offHire: string | null; ratePais
   return roundDiv(value, h.ratePer === 'day' ? 1000n : 30_000n);
 }
 
-type HireRow = typeof equipmentHires.$inferSelect & { projectCode: string; partyName: string };
+interface HireBillRow { id: string; purchaseBillId: string; billNo: string; billDate: string; amountPaise: number }
+type HireRow = typeof equipmentHires.$inferSelect & { projectCode: string; partyName: string; bills: HireBillRow[] };
 
 function view(h: HireRow, asOf: string) {
   const rated = h.ratePaise !== null && h.ratePer !== null;
+  const chargePaise = rated ? hireCharge({ ...h, ratePaise: h.ratePaise!, ratePer: h.ratePer! }, asOf) : null;
+  const billedPaise = h.bills.reduce((a, b) => a + b.amountPaise, 0);
   return {
     id: h.id,
     projectId: h.projectId,
@@ -58,8 +64,12 @@ function view(h: HireRow, asOf: string) {
     note: h.note,
     daysOnHire: daysInclusive(h.onHire, h.offHire ?? asOf),
     /** No charge until the office enters the rate. */
-    chargePaise: rated ? hireCharge({ ...h, ratePaise: h.ratePaise!, ratePer: h.ratePer! }, asOf) : null,
+    chargePaise,
     rateMissing: !rated,
+    /** Pass 8, 3.3: approved bills linked to the hire, and what they bill against the expected charge. */
+    bills: h.bills,
+    billedPaise,
+    differencePaise: chargePaise === null ? null : billedPaise - chargePaise,
     createdAt: h.createdAt,
     updatedAt: h.updatedAt,
   };
@@ -69,7 +79,7 @@ type HireView = ReturnType<typeof view>;
 /** Supervisors record and close hires but never see what they cost. */
 function forUser(user: AuthUser, h: HireView) {
   if (user.role !== 'supervisor') return h;
-  const { ratePaise: _rate, ratePer: _per, chargePaise: _charge, rateMissing: _missing, ...rest } = h;
+  const { ratePaise: _rate, ratePer: _per, chargePaise: _charge, rateMissing: _missing, bills: _bills, billedPaise: _billed, differencePaise: _difference, ...rest } = h;
   return rest;
 }
 
@@ -83,7 +93,57 @@ async function loadHires(db: DbOrTx, where: SQL | undefined): Promise<HireRow[]>
     .innerJoin(parties, eq(parties.id, equipmentHires.partyId))
     .where(where)
     .orderBy(asc(projects.code), desc(equipmentHires.onHire), asc(equipmentHires.description));
-  return rows.map((r) => ({ ...r.hire, projectCode: r.projectCode, partyName: r.partyName }));
+  const ids = rows.map((r) => r.hire.id);
+  const links = ids.length
+    ? await db
+        .select({ id: equipmentHireBills.id, hireId: equipmentHireBills.hireId, purchaseBillId: equipmentHireBills.purchaseBillId, billNo: purchaseBills.billNo, billDate: purchaseBills.billDate, amountPaise: equipmentHireBills.amountPaise })
+        .from(equipmentHireBills)
+        .innerJoin(purchaseBills, eq(purchaseBills.id, equipmentHireBills.purchaseBillId))
+        .where(and(inArray(equipmentHireBills.hireId, ids), eq(purchaseBills.status, 'posted')))
+        .orderBy(asc(purchaseBills.billDate), asc(equipmentHireBills.createdAt))
+    : [];
+  return rows.map((r) => ({
+    ...r.hire,
+    projectCode: r.projectCode,
+    partyName: r.partyName,
+    bills: links.filter((l) => l.hireId === r.hire.id).map(({ hireId: _hire, ...l }) => l),
+  }));
+}
+
+/**
+ * Links part of a posted bill to a hire (Pass 8, 3.3): the bill must be of the hire's supplier and
+ * site (HIRE_BILL_PARTY), and the links on a bill cannot add up to more than its taxable value
+ * (HIRE_BILL_OVER). The bill row is locked, so two links to one bill queue up.
+ */
+export async function linkHireBill(tx: Tx, hireId: string, input: { purchaseBillId: string; amountPaise: number }, user: AuthUser, audit: AuditInfo = {}) {
+  const [hire] = await tx.select().from(equipmentHires).where(eq(equipmentHires.id, hireId)).for('update');
+  if (!hire) throw new DomainError('HIRE_NOT_FOUND', 404, 'Hire not found');
+  const [bill] = await tx
+    .select({ id: purchaseBills.id, partyId: purchaseBills.partyId, projectId: purchaseBills.projectId, status: purchaseBills.status, taxablePaise: purchaseBills.taxablePaise })
+    .from(purchaseBills)
+    .where(eq(purchaseBills.id, input.purchaseBillId))
+    .orderBy(asc(purchaseBills.id))
+    .for('update');
+  if (!bill || bill.status !== 'posted' || bill.partyId !== hire.partyId || bill.projectId !== hire.projectId) {
+    throw new DomainError('HIRE_BILL_PARTY', 422, ERROR_MESSAGES.HIRE_BILL_PARTY);
+  }
+  const [linked] = await tx
+    .select({ paise: sql<number>`coalesce(sum(${equipmentHireBills.amountPaise}), 0)::bigint`.mapWith(Number), mine: sql<number>`count(*) filter (where ${equipmentHireBills.hireId} = ${hireId})::int` })
+    .from(equipmentHireBills)
+    .where(eq(equipmentHireBills.purchaseBillId, bill.id));
+  if ((linked?.mine ?? 0) > 0) throw new DomainError('HIRE_BILL_LINKED', 409, ERROR_MESSAGES.HIRE_BILL_LINKED);
+  const left = Math.max(0, (bill.taxablePaise ?? 0) - (linked?.paise ?? 0));
+  if (input.amountPaise > left) throw new DomainError('HIRE_BILL_OVER', 422, ERROR_MESSAGES.HIRE_BILL_OVER(rupeesText(left)));
+  const [row] = await tx.insert(equipmentHireBills).values({ hireId, purchaseBillId: bill.id, amountPaise: input.amountPaise, createdBy: user.id }).returning();
+  await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'link_bill', entity: 'equipment_hire_bills', entityId: row!.id, after: row });
+  return row!;
+}
+
+/** Removes a hire's link to a bill, with an audit row. */
+export async function unlinkHireBill(tx: Tx, hireId: string, linkId: string, user: AuthUser, audit: AuditInfo = {}) {
+  const [row] = await tx.delete(equipmentHireBills).where(and(eq(equipmentHireBills.id, linkId), eq(equipmentHireBills.hireId, hireId))).returning();
+  if (!row) throw new DomainError('HIRE_BILL_NOT_FOUND', 404, 'That bill is not linked to this hire.');
+  await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'unlink_bill', entity: 'equipment_hire_bills', entityId: row.id, before: row });
 }
 
 async function getHire(db: DbOrTx, id: string) {
@@ -201,6 +261,21 @@ export async function hireRoutes(app: FastifyInstance): Promise<void> {
     const { audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => createHire(tx, body, req.user, audit));
     return reply.status(201).send(forUser(req.user, created));
+  });
+
+  /** Pass 8, 3.3: the office links a posted bill of the hire's supplier and site to the hire. */
+  app.post('/api/equipment-hires/:id/bills', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const body = hireBillLinkSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    return reply.status(201).send(await app.db.transaction((tx) => linkHireBill(tx, id, body, req.user, audit)));
+  });
+
+  app.delete('/api/equipment-hires/:id/bills/:linkId', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req) => {
+    const { id, linkId } = linkParams.parse(req.params);
+    const { audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => unlinkHireBill(tx, id, linkId, req.user, audit));
+    return { ok: true };
   });
 
   app.patch('/api/equipment-hires/:id', { preHandler: [app.authenticate, requireRole('owner', 'manager')] }, async (req) => {

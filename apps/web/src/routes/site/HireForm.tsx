@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck, PencilLine, Truck } from 'lucide-react';
+import { CalendarCheck, Link2, PencilLine, Truck } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useMe } from '../../auth';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, Checkbox, Dialog, Field, Input, Select, Textarea, toast } from '../../components/ui';
+import { Button, Checkbox, Dialog, Field, formatDate, formatRupees, Input, Select, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { useSites } from './parts';
 
@@ -28,8 +28,22 @@ export interface HireRow {
   /** Null until the rate is entered; absent for supervisors. */
   chargePaise?: number | null;
   rateMissing?: boolean;
+  /** Pass 8, 3.3: approved bills linked to the hire, and what they bill against the expected charge (office only). */
+  bills?: Array<{ id: string; purchaseBillId: string; billNo: string; billDate: string; amountPaise: number }>;
+  billedPaise?: number;
+  differencePaise?: number | null;
   createdAt: string;
   updatedAt?: string;
+}
+
+/** "Billed ₹54,000 of ₹40,500 expected (₹13,500 more)", or null before any bill is linked. */
+export function billedText(h: HireRow): string | null {
+  if (!h.bills?.length || h.billedPaise === undefined) return null;
+  const billed = `Billed ${formatRupees(h.billedPaise)}`;
+  if (h.chargePaise == null || h.differencePaise == null) return `${billed} (no rate entered to compare)`;
+  const diff = h.differencePaise;
+  const how = diff === 0 ? 'as expected' : `${formatRupees(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'}`;
+  return `${billed} of ${formatRupees(h.chargePaise)} expected (${how})`;
 }
 
 export const HIRES_KEY = ['equipment-hires'] as const;
@@ -280,6 +294,74 @@ export function CorrectHireDialog({ hire, onClose }: { hire: HireRow; onClose: (
           <Textarea rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
         {tried && !reasonError && Object.keys(change).length === 0 && <p className="text-sm text-amber-800 sm:col-span-2">Nothing is different yet. Change the rate or a date.</p>}
+      </div>
+    </Dialog>
+  );
+}
+
+interface PostedBill { id: string; partyId: string; billNo: string; billDate: string; projectId: string | null; taxablePaise: number; status: string }
+
+/**
+ * Pass 8, 3.3: the office links an approved bill of the hire's supplier and site to the hire, with
+ * the part of the bill that is for this hire (all of it by default). The difference from the
+ * expected charge is only shown.
+ */
+export function LinkHireBillDialog({ hire, onClose }: { hire: HireRow; onClose: () => void }) {
+  const qc = useQueryClient();
+  const bills = useQuery({ queryKey: ['purchase-bills', 'posted'], queryFn: () => api<PostedBill[]>('/api/purchase-bills?status=posted') });
+  const linked = new Set((hire.bills ?? []).map((b) => b.purchaseBillId));
+  const choices = (bills.data ?? []).filter((b) => b.status === 'posted' && b.partyId === hire.partyId && b.projectId === hire.projectId && !linked.has(b.id));
+  const [billId, setBillId] = useState('');
+  const [amountPaise, setAmountPaise] = useState<number | null>(null);
+  const [tried, setTried] = useState(false);
+  const bill = choices.find((b) => b.id === billId);
+  const save = useMutation({
+    mutationFn: () => api(`/api/equipment-hires/${hire.id}/bills`, { method: 'POST', body: { purchaseBillId: billId, amountPaise: amountPaise ?? bill!.taxablePaise } }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: HIRES_KEY });
+      toast.success('Bill linked');
+      onClose();
+    },
+  });
+  const submit = () => {
+    setTried(true);
+    if (!bill || save.isPending) return;
+    save.mutate();
+  };
+  return (
+    <Dialog
+      title="Link a hire bill"
+      description={`${hire.description} from ${hire.partyName}. Choose its approved bill for this site.`}
+      icon={Link2}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={save.isPending} onClick={submit}>
+            Link bill
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <ErrorBanner error={save.error ?? bills.error} />
+        <Field label="Bill" error={tried && !bill ? 'Choose the bill' : undefined} hint={bills.isSuccess && choices.length === 0 ? 'No approved bill of this supplier for this site is left to link.' : undefined}>
+          <Select value={billId} onChange={(e) => { setBillId(e.target.value); setAmountPaise(null); }}>
+            <option value="">Choose the bill</option>
+            {choices.map((b) => (
+              <option key={b.id} value={b.id}>
+                {`${b.billNo} · ${formatDate(b.billDate)} · ${formatRupees(b.taxablePaise)}`}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {bill && (
+          <Field label="Amount for this hire (before GST)" hint="The whole bill, unless part of it is for something else.">
+            <MoneyInput value={amountPaise ?? bill.taxablePaise} onChange={setAmountPaise} />
+          </Field>
+        )}
       </div>
     </Dialog>
   );
