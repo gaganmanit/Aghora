@@ -409,6 +409,8 @@ export const bookingStages = pgTable(
     salesInvoiceId: uuid('sales_invoice_id').references(() => salesInvoices.id),
     demandedAt: timestamp('demanded_at', { withTimezone: true }),
     dueDate: date('due_date'),
+    /** Pass 9, 2.3: the site milestones that finish this stage (all of them); null: matched by name. */
+    siteMilestones: text('site_milestones').array(),
   },
   (t) => [
     unique('booking_stages_line_unique').on(t.bookingId, t.lineNo),

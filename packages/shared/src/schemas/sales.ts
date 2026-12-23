@@ -487,3 +487,11 @@ export const bookingExtraDemandSchema = z.object({ invoiceDate: dateSchema, dueD
 export const projectReraSchema = z
   .object({ reraNo: z.string().trim().min(1).max(60).nullable(), reraAccountId: uuid.nullable() })
   .strict();
+
+// --- Pass 9, Group 2 --------------------------------------------------------------------------
+
+/** 2.3: the site milestones that finish a client stage (1 to 5 from the project's list), or null for the name match. */
+export const stageSiteLinkSchema = z
+  .object({ siteMilestones: z.array(text(200)).min(1, "Choose at least one milestone").max(5, "Choose at most five milestones").nullable() })
+  .strict();
+export type StageSiteLink = z.infer<typeof stageSiteLinkSchema>;

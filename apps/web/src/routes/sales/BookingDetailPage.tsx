@@ -56,6 +56,7 @@ import { CashBankSelect } from './CashBankSelect';
 import { InstrumentField, instrumentError, instrumentOf } from '../vouchers/fields';
 import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
 import { SiteVisitPhotos } from './LeadPhotos';
+import { DoneWhen, StageSiteLinkDialog } from './StageSiteLink';
 import { BookingExtras } from './BookingExtras';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
@@ -98,6 +99,8 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
   const canApprove = can(me.role, 'bookings.approve');
   const canReceive = can(me.role, 'vouchers.create');
   const canDemand = can(me.role, 'bills.create');
+  const canLink = canDemand || can(me.role, 'crm.manage');
+  const [linking, setLinking] = useState<BookingStageRow | null>(null);
   const m = b.money;
   const nextStage = b.stages.find((s) => s.state === 'pending');
   // Pass 8, 2.4: offered only when a demand is overdue (the server answers NOTHING_OVERDUE otherwise).
@@ -248,6 +251,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                         {s.siteDone ? `Done on site ${formatDateShort(s.siteDone.date)}` : 'Not done on site yet'}
                       </p>
                     )}
+                    {s.siteDone !== undefined && <DoneWhen stage={s} onEdit={live && canLink && s.state === 'pending' ? () => setLinking(s) : undefined} />}
                   </div>
                   <div className="ml-11 flex flex-wrap items-center gap-3 sm:ml-0">
                     {s.invoiceId ? (
@@ -424,6 +428,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           onDone={() => done(`${modal.demand.name} demand raised as a draft invoice`)}
         />
       )}
+      {linking && <StageSiteLinkDialog bookingId={b.id} projectId={b.projectId} stage={linking} onClose={() => setLinking(null)} />}
       {modal === 'cancel' && <CancelDialog b={b} onClose={() => setModal(null)} onDone={() => done('Booking cancelled')} />}
       {modal === 'receipt' && <ReceiptDialog b={b} writable={writable} onClose={() => setModal(null)} onDone={() => done('Receipt sent to the accountant as a draft voucher')} />}
       {modal === 'adjust' && <AdjustDialog b={b} writable={writable} onClose={() => setModal(null)} onDone={() => done('Adjustment sent as a draft journal')} />}
@@ -444,7 +449,7 @@ function Money({ label, value, sub, tone, children }: { label: string; value: nu
   );
 }
 
-function DateDialog({
+export function DateDialog({
   title,
   description,
   label,

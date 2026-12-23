@@ -158,11 +158,19 @@ async function insertBooking(tx: Tx, b: NewBooking, actor: Actor, audit: AuditIn
 
 export type SiteDone = { source: 'milestone' | 'inspection'; date: string } | null;
 
+/** A booking stage as site evidence sees it: its name, and the milestones it is linked to (Pass 9, 2.3). */
+export interface EvidenceStage {
+  name: string;
+  siteMilestones?: string[] | null;
+}
+
 /**
  * When the site recorded each stage of a project as done (Pass 7, 2.5): achieved work-order
- * milestones and posted passing inspections, matched by normalised stage name. Earliest wins.
+ * milestones and posted passing inspections, by normalised name; the earliest record of a name
+ * wins. A stage linked to milestones (Pass 9, 2.3) is done when all of them are, on the latest
+ * of their dates; an unlinked stage is matched by its own name, as before.
  */
-async function siteEvidence(db: DbOrTx, projectId: string): Promise<(stage: string) => SiteDone> {
+export async function siteEvidence(db: DbOrTx, projectId: string): Promise<(stage: EvidenceStage | string) => SiteDone> {
   const rows = await db.execute<{ key: string; source: 'milestone' | 'inspection'; date: string }>(sql`
     select m.name as key, 'milestone' as source, min(m.achieved_on)::text as date
     from work_order_milestones m join work_orders wo on wo.id = m.work_order_id
@@ -179,7 +187,17 @@ async function siteEvidence(db: DbOrTx, projectId: string): Promise<(stage: stri
     const seen = best.get(key);
     if (!seen || r.date < seen.date) best.set(key, { source: r.source, date: r.date });
   }
-  return (stage) => best.get(normalizeMilestone(stage)) ?? null;
+  return (stage) => {
+    const s = typeof stage === 'string' ? { name: stage } : stage;
+    if (!s.siteMilestones?.length) return best.get(normalizeMilestone(s.name)) ?? null;
+    let latest: NonNullable<SiteDone> | null = null;
+    for (const m of s.siteMilestones) {
+      const done = best.get(normalizeMilestone(m));
+      if (!done) return null;
+      if (!latest || done.date > latest.date) latest = done;
+    }
+    return latest;
+  };
 }
 
 const moneySum = (expr: SQL) => sql<number>`coalesce(${expr}, 0)::bigint`.mapWith(Number);
@@ -245,6 +263,7 @@ export async function getBooking(db: DbOrTx, id: string) {
       bps: bookingStages.bps,
       amountPaise: bookingStages.amountPaise,
       dueDate: bookingStages.dueDate,
+      siteMilestones: bookingStages.siteMilestones,
       demandedAt: bookingStages.demandedAt,
       invoiceId: bookingStages.salesInvoiceId,
       invoiceNo: salesInvoices.docNo,
@@ -282,7 +301,7 @@ export async function getBooking(db: DbOrTx, id: string) {
       ...s,
       gstPaise: g.gstPaise,
       /** When the site recorded this stage as done, if it has (Pass 7, 2.5). */
-      siteDone: doneOnSite(s.name),
+      siteDone: doneOnSite(s),
       /** pending: not demanded; demanded: invoice in approval; invoiced: invoice posted. */
       state: !live ? 'pending' : s.invoiceStatus === 'posted' ? 'invoiced' : 'demanded',
     };
@@ -712,7 +731,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       }
       if (body.dueDate && body.dueDate < body.invoiceDate) throw new DomainError('BAD_DATE', 422, 'The due date cannot be before the demand date');
       // A stage the site has not recorded as done needs a reason, kept with the demand (Pass 7, 2.5).
-      const early = (await siteEvidence(tx, b.projectId))(s.name) ? null : (body.earlyReason?.trim() ?? '');
+      const early = (await siteEvidence(tx, b.projectId))(s) ? null : (body.earlyReason?.trim() ?? '');
       if (early !== null && early.length < 5) throw new DomainError('STAGE_NOT_DONE_ON_SITE', 422, ERROR_MESSAGES.STAGE_NOT_DONE_ON_SITE);
       const earlyNote = early ? `Raised before site completion: ${early}` : null;
       const [project] = await tx.select({ stateCode: projects.stateCode }).from(projects).where(eq(projects.id, b.projectId));

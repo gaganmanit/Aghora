@@ -6,12 +6,13 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { cn, DataTable, FootCell, formatDate, Input, PageHeader, SearchInput, StatCard, TableToolbar, type Column } from '../../components/ui';
+import { cn, DataTable, FootCell, formatDate, Input, PageHeader, SearchInput, StatCard, TableToolbar, Tabs, type Column } from '../../components/ui';
 import { useAccounts } from '../../masterData';
 import { fyStart } from '../reports/params';
 import { todayIst } from '../../workflow';
 import { compactINR, RECEIVABLES_KEY, type AgingRow, type Receivables } from './types';
 import { RemindButton } from './ClientStatement';
+import { ReadyToDemandTable, useReadyToDemand } from './ReadyToDemand';
 
 const BUCKET_TONE: Record<AgingBucket, string> = { d0_30: 'bg-emerald-500', d31_60: 'bg-amber-400', d61_90: 'bg-orange-500', d90_plus: 'bg-red-600' };
 const BUCKET_TEXT: Record<AgingBucket, string> = { d0_30: 'text-slate-700', d31_60: 'text-amber-700', d61_90: 'text-orange-700', d90_plus: 'font-semibold text-red-700' };
@@ -20,6 +21,8 @@ const BUCKET_TEXT: Record<AgingBucket, string> = { d0_30: 'text-slate-700', d31_
 export function ReceivablesPage() {
   const [asOf, setAsOf] = useState(todayIst());
   const [q, setQ] = useState('');
+  const [view, setView] = useState<'due' | 'ready'>('due');
+  const ready = useReadyToDemand();
   const r = useQuery({ queryKey: [...RECEIVABLES_KEY, asOf], queryFn: () => api<Receivables>(`/api/sales/receivables?asOf=${asOf}`), placeholderData: (p) => p });
   const debtors = useAccounts().data?.find((a) => a.systemKey === CLIENT_DEBTORS_ACCOUNT);
   const rows = (r.data?.clients ?? []).filter((c) => matches(q, c.name, c.phone, ...c.bookingNos));
@@ -115,6 +118,14 @@ export function ReceivablesPage() {
         </section>
       )}
 
+      <Tabs
+        label="Receivables"
+        className="mb-4"
+        value={view}
+        onChange={setView}
+        tabs={[{ id: 'due', label: 'Due from clients' }, { id: 'ready', label: 'Ready to demand', count: ready.data?.length }]}
+      />
+      {view === 'ready' ? <ReadyToDemandTable /> : <>
       <ErrorBanner error={r.error} />
       <DataTable
         label="Receivables by client"
@@ -167,6 +178,7 @@ export function ReceivablesPage() {
           </div>
         )}
       />
+      </>}
     </div>
   );
 }

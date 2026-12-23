@@ -327,6 +327,25 @@ export interface BookingStageRow {
   state: 'pending' | 'demanded' | 'invoiced';
   /** When the site recorded the stage as done (Pass 7, 2.5); left out by older servers. */
   siteDone?: { source: 'milestone' | 'inspection'; date: string } | null;
+  /** Pass 9, 2.3: the site milestones that finish this stage; null: matched by name. */
+  siteMilestones?: string[] | null;
+}
+
+/** Pass 9, 2.3: a stage done on site with no live demand. */
+export interface ReadyToDemandRow {
+  bookingId: string;
+  bookingNo: string;
+  projectId: string;
+  projectCode: string;
+  clientPartyId: string;
+  clientName: string;
+  stageId: string;
+  lineNo: number;
+  stageName: string;
+  amountPaise: number;
+  gstPaise: number;
+  siteDoneOn: string;
+  siteMilestones: string[] | null;
 }
 
 /** Pass 8, 2.1: extra work the client asked for after the agreement. */
