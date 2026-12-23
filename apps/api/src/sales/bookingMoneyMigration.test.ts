@@ -28,7 +28,7 @@ it('keeps every original receipt and voucher field through two migration runs an
     const original = await voucher(actor);
     await db.execute(sql`insert into booking_receipts(booking_id,voucher_id,kind,amount_paise,created_by)
       values(${booking},${original},'token',200000,${actor})`);
-    const snapshot = async () => (await db.execute(sql`select to_jsonb(v)-'instrument_ref' as voucher, to_jsonb(r)-'request_id'-'request_fingerprint'-'tds_paise'-'tds_section' as receipt
+    const snapshot = async () => (await db.execute(sql`select to_jsonb(v)-'instrument_ref'-'payable_kind'-'payable_id' as voucher, to_jsonb(r)-'request_id'-'request_fingerprint'-'tds_paise'-'tds_section' as receipt
       from booking_receipts r join vouchers v on r.voucher_id=v.id where v.id=${original}`)).rows;
     const before = await snapshot();
     expect(before).toHaveLength(1);
@@ -43,6 +43,9 @@ it('keeps every original receipt and voucher field through two migration runs an
       // Pass 8, 1.1 adds the cheque or UTR number: an existing voucher has none.
       expect((await db.execute(sql`select instrument_ref from vouchers where id=${original}`)).rows)
         .toEqual([{ instrument_ref: null }]);
+      // Pass 8 review M-2 (0076) adds the bill a Pay voucher pays: an existing voucher has none.
+      expect((await db.execute(sql`select payable_kind, payable_id from vouchers where id=${original}`)).rows)
+        .toEqual([{ payable_kind: null, payable_id: null }]);
     }
     const key = randomUUID(), digest = 'a'.repeat(64);
     const insert = async (requestId: string | null, fingerprint: string | null, creator = actor) =>
