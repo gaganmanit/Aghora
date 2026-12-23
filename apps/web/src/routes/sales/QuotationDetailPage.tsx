@@ -35,6 +35,7 @@ import { lostChoice, LostReasonPicker } from './LostReasons';
 import { readPreview, rememberPreview, TierChoice } from './TierChoice';
 import { QuotationChangesSection } from './QuotationChanges';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
+import { canShareQuote, QuotationShareButton } from './QuotationShare';
 import { bookingBlockReason, leadKey, quoteDisplayStatus, quoteKey, QUOTATIONS_PATH, QUOTES_KEY, SALES_ROOT, sqft, type LeadDetail, type QuoteDetail } from './types';
 
 const STEPS = { approve: 'Approved', cancel: 'Cancelled' };
@@ -152,6 +153,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
               </Button>
             )}
             <QuotationPdfButton quote={quote} />
+            {canQuote && canShareQuote(quote, today) && <QuotationShareButton quote={quote} />}
             <Link to="/quotations/$id/agreement" params={{ id: quote.id }} className={buttonClass({ variant: 'secondary' })}>
               <ScrollText className="size-4" aria-hidden="true" />
               Agreement

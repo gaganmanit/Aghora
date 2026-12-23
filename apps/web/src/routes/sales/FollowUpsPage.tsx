@@ -11,6 +11,7 @@ import { shiftDays, todayIst } from '../../workflow';
 import { CrmTabs } from './LeadsPage';
 import { LeadStageBadge, useSalesSummary } from './parts';
 import { WhyWeLost } from './LostReasons';
+import { LeadWhatsApp } from './LeadWhatsApp';
 import { FOLLOW_UPS_KEY, SALES_ROOT, type FollowUp } from './types';
 
 type View = 'overdue' | 'today' | 'upcoming' | 'done';
@@ -94,6 +95,7 @@ export function FollowUpsPage() {
             <Phone className="size-3.5" aria-hidden="true" />
             Call
           </a>
+          <LeadWhatsApp leadId={f.leadId} phone={f.phone} size="sm" label={`WhatsApp ${f.leadName}`} />
           {f.status === 'open' && canAct && (
             <Button size="sm" icon={CheckCheck} onClick={() => setClosing(f)}>
               Done
@@ -146,6 +148,7 @@ export function FollowUpsPage() {
                 <Phone className="size-3.5" aria-hidden="true" />
                 Call {f.phone}
               </a>
+              <LeadWhatsApp leadId={f.leadId} phone={f.phone} size="sm" className="flex-1" />
               {f.status === 'open' && canAct && (
                 <Button size="sm" icon={CheckCheck} className="flex-1" onClick={() => setClosing(f)}>
                   Mark done

@@ -32,6 +32,7 @@ import {
   Receipt,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { LeadWhatsApp } from './LeadWhatsApp';
 import { api, ApiError } from '../../api';
 import { ME_KEY, useMe, type SessionUser } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -207,6 +208,7 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
               <Phone className="size-4" aria-hidden="true" />
               Call
             </a>
+            <LeadWhatsApp leadId={lead.id} phone={lead.phone} />
             {canEdit && (
               <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
                 Edit

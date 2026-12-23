@@ -570,6 +570,9 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     return reply.status(201).send(await presentQuotation(app.db, created, req.user.role));
   });
 
+  // Pass 9, 2.1: the text that goes with the PDF on WhatsApp. Sending stays the /send step below.
+  app.get('/api/quotations/:id/share-text', { preHandler: readers }, async (req) => quoteShareText(app.db, idParams.parse(req.params).id));
+
   app.post('/api/quotations/:id/send', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const { actor, audit } = actorAndAudit(req);
@@ -638,4 +641,20 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
     });
   });
+}
+
+/**
+ * Pass 9, 2.1: "Dear {lead}, our quotation {QT no} v{n} for your {built-up} sq ft house at
+ * {location}: Essential ₹x, Smart ₹y, Premium ₹z per sq ft before GST. Valid till {date}. –
+ * {company}". Only an approved quotation has one (QUOTE_NOT_POSTED). The file name is the
+ * number with "-" for "/", and the version.
+ */
+export async function quoteShareText(db: DbOrTx, id: string): Promise<{ phone: string | null; text: string; filename: string }> {
+  const q = await getQuotation(db, id);
+  if (q.status !== 'posted' || !q.docNo) throw new DomainError('QUOTE_NOT_POSTED', 409, ERROR_MESSAGES.QUOTE_NOT_POSTED);
+  const company = (await getSetting<string | null>(db, 'company.name').catch(() => null)) || 'Aghora Buildcon';
+  const where = q.siteLocation ?? q.lead.location;
+  const rates = q.tiers.map((t) => `${TIER_LABEL[t.tier]} ${rupees(t.ratePaise)}`).join(', ');
+  const text = `Dear ${q.lead.name}, our quotation ${q.docNo} v${q.version} for your ${formatSqft(q.builtUpSqft)} house${where ? ` at ${where}` : ''}: ${rates} per sq ft before GST. Valid till ${longDate(q.validUntil)}. – ${company}`;
+  return { phone: q.lead.phone, text, filename: `${q.docNo.replaceAll('/', '-')}-v${q.version}.pdf` };
 }

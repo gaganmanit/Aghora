@@ -298,4 +298,6 @@ export const ERROR_MESSAGES = {
   NO_PAYMENT_ADVICE: 'A payment advice is made only for a posted payment to a supplier or contractor.',
   IMPORT_HAS_ERRORS: 'Some rows of the list have mistakes. Correct them, then add the items again.',
   IMPORT_GST_RATE: (pct: string) => `GST ${pct}% is not one of the rates in Settings`,
+  // Pass 9, Group 2: quotation, sales and bookings, JV.
+  QUOTE_NOT_POSTED: 'Only an approved quotation can be sent to the client. Send it for approval first.',
 } as const;
