@@ -243,6 +243,8 @@ describe('wage sheets', () => {
         dailyRatePaise: 70_000,
         otPaise: 35_000,
         amountPaise: 455_000,
+        setOffPaise: null,
+        netPaidPaise: null,
       },
       {
         lineNo: 2,
@@ -255,6 +257,8 @@ describe('wage sheets', () => {
         dailyRatePaise: 60_000,
         otPaise: 0,
         amountPaise: 90_000,
+        setOffPaise: null,
+        netPaidPaise: null,
       },
     ]);
     // Every row in the range is held by the sheet, absent days included; day 8 is outside it.

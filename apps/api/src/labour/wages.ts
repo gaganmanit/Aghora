@@ -21,6 +21,7 @@ import { voucherLines, vouchers, type VoucherLineRow } from '../db/schema/vouche
 import { createVoucher, getVoucher, registerVoucherGuard } from '../vouchers/service.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
+import { dateText, rupeesText } from '../alerts/text.js';
 
 const DOC_TYPE = 'wage_sheet';
 
@@ -183,6 +184,7 @@ export async function getWageSheet(db: DbOrTx, id: string) {
     .innerJoin(vouchers, eq(vouchers.id, wageSheets.paymentVoucherId))
     .where(eq(wageSheets.id, id));
   const live = payment && payment.status !== 'cancelled';
+  const split = live ? await paymentSplit(db, payment.id) : null;
   const [confirmer] = sheet.earlierPaymentsConfirmedBy
     ? await db.select({ name: users.name }).from(users).where(eq(users.id, sheet.earlierPaymentsConfirmedBy))
     : [];
@@ -190,7 +192,14 @@ export async function getWageSheet(db: DbOrTx, id: string) {
     ...sheet,
     /** Who confirmed the earlier payments of a sheet from before Pass 7 were checked (re-review N-2). */
     earlierPaymentsConfirmedByName: confirmer?.name ?? null,
-    lines,
+    /**
+     * Per line, from the sheet's own payment voucher (Pass 8, 4.1): the advance it sets off and
+     * the cash it pays (Dr 2120 less Cr 1150). Null while the sheet has no live payment voucher.
+     */
+    lines: lines.map((l) => {
+      const p = split?.get(l.partyId);
+      return { ...l, setOffPaise: split ? (p?.setOffPaise ?? 0) : null, netPaidPaise: split ? (p ? p.paidPaise - p.setOffPaise : 0) : null };
+    }),
     /** The voucher that pays the sheet, if one was made (Pass 7, 4.5). */
     paymentVoucher: payment ?? null,
     /** Posted, no payment voucher of its own, and nothing left to pay: earlier vouchers paid it. */
@@ -201,6 +210,41 @@ export async function getWageSheet(db: DbOrTx, id: string) {
 }
 
 export type WageSheetDetail = Awaited<ReturnType<typeof getWageSheet>>;
+
+/** Per labourer on a payment voucher: wages paid (Dr 2120) and advance set off (Cr 1150). */
+async function paymentSplit(db: DbOrTx, voucherId: string) {
+  const payable = (await systemAccount(db, '2120')).id;
+  const advances = (await systemAccount(db, '1150')).id;
+  const rows = await db
+    .select({ partyId: voucherLines.partyId, accountId: voucherLines.accountId, debitPaise: voucherLines.debitPaise, creditPaise: voucherLines.creditPaise })
+    .from(voucherLines)
+    .where(and(eq(voucherLines.voucherId, voucherId), inArray(voucherLines.accountId, [payable, advances])));
+  const out = new Map<string, { paidPaise: number; setOffPaise: number }>();
+  for (const r of rows) {
+    if (!r.partyId) continue;
+    const p = out.get(r.partyId) ?? { paidPaise: 0, setOffPaise: 0 };
+    if (r.accountId === payable) p.paidPaise += r.debitPaise - r.creditPaise;
+    else p.setOffPaise += r.creditPaise - r.debitPaise;
+    out.set(r.partyId, p);
+  }
+  return out;
+}
+
+/**
+ * Pass 8, 4.1 (research L1): one labourer's wage slip as plain text for WhatsApp, with their own
+ * figures only, and their phone. 404 when the labourer is not on the sheet.
+ */
+export async function wageSlip(db: DbOrTx, sheetId: string, partyId: string): Promise<{ text: string; phone: string | null }> {
+  const sheet = await getWageSheet(db, sheetId);
+  const line = sheet.lines.find((l) => l.partyId === partyId);
+  if (!line) throw new DomainError('NOT_ON_WAGE_SHEET', 404, ERROR_MESSAGES.NOT_ON_WAGE_SHEET);
+  const [party] = await db.select({ phone: parties.phone }).from(parties).where(eq(parties.id, partyId));
+  const head = `Wages ${dateText(sheet.fromDate)}–${dateText(sheet.toDate)} at ${sheet.projectName}: ${Number(line.days)} days, OT ${line.otHours} h, wages ${rupeesText(line.amountPaise)}`;
+  const paid = line.netPaidPaise === null
+    ? ', not paid yet.'
+    : `, advance set off ${rupeesText(line.setOffPaise ?? 0)}, paid ${rupeesText(line.netPaidPaise)}${sheet.paymentVoucher?.status === 'posted' ? '' : ' (payment awaiting approval)'}.`;
+  return { text: `${head}${paid}`, phone: party?.phone ?? null };
+}
 
 function snapshot(sheet: WageSheetDetail) {
   const { attachments: _files, history: _history, ...rest } = sheet;
@@ -598,6 +642,7 @@ export async function payWageSheet(tx: Tx, id: string, input: WageSheetPay, acto
     {
       type: cashPaise > 0 ? 'payment' : 'journal',
       date: todayIst(),
+      instrumentRef: cashPaise > 0 ? (input.instrumentRef ?? null) : null,
       narration: `Wages ${sheet.docNo} (${sheet.fromDate} to ${sheet.toDate})${setOff > 0 ? ', advances set off' : ''}`,
       projectId: sheet.projectId,
       lines,

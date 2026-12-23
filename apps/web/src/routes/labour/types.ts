@@ -59,6 +59,9 @@ export interface WageSheetLine {
   dailyRatePaise: number;
   otPaise: number;
   amountPaise: number;
+  /** From the sheet's payment voucher (Pass 8, 4.1); null while it has none. */
+  setOffPaise?: number | null;
+  netPaidPaise?: number | null;
 }
 
 export type WageSheetDetail = WageSheetSummary &

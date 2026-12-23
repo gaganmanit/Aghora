@@ -1,14 +1,14 @@
 import { can, formatINR } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Banknote, CalendarRange, ClipboardCheck, Clock, FolderKanban, Hash, IndianRupee, UserRound, Users } from 'lucide-react';
+import { Banknote, CalendarRange, ClipboardCheck, Clock, FolderKanban, Hash, IndianRupee, Printer, UserRound, Users } from 'lucide-react';
 import { useState } from 'react';
 import { useMe } from '../../auth';
 import { api } from '../../api';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, Badge, Button, buttonClass, Callout, Card, Checkbox, DataTable, DetailList, Dialog, DocPageSkeleton, Field, FootCell, formatDate, formatIstDate, PageHeader, Select, StatusBadge, toast, type Column } from '../../components/ui';
+import { BackLink, Badge, Button, buttonClass, Callout, Card, Checkbox, DataTable, DetailList, Dialog, DocPageSkeleton, Field, FootCell, formatDate, formatIstDate, Input, PageHeader, Select, StatusBadge, toast, type Column } from '../../components/ui';
 import { useAccounts } from '../../masterData';
 import { cashBankAccounts } from '../vouchers/fields';
 import { useWorkflowActions } from '../../components/WorkflowActions';
@@ -70,9 +70,15 @@ function SheetView({ s }: { s: WageSheetDetail }) {
           </>
         }
         actions={
-          workflow.buttons || mayPay || mayConfirm || payment || s.paidEarlier ? (
+          workflow.buttons || mayPay || mayConfirm || payment || s.paidEarlier || s.status === 'posted' ? (
             <>
               {workflow.buttons}
+              {s.status === 'posted' && (
+                <Link to="/labour/wage-sheets/$id/print" params={{ id: s.id }} className={buttonClass({ variant: 'secondary' })}>
+                  <Printer className="size-4" aria-hidden="true" />
+                  Print register
+                </Link>
+              )}
               {s.paidEarlier && !payment && (
                 <Badge tone="green" className="self-center">
                   Paid by earlier vouchers
@@ -235,12 +241,13 @@ function PayDialog({ s, onClose }: { s: WageSheetDetail; onClose: () => void }) 
   const accounts = cashBankAccounts(useAccounts().data ?? []);
   const [account, setAccount] = useState('');
   const [setOff, setSetOff] = useState(true);
+  const [instrumentRef, setInstrumentRef] = useState('');
   const plan = useQuery({ queryKey: [...wageSheetKey(s.id), 'payable'], queryFn: () => api<WageSheetPayable>(`/api/wage-sheets/${s.id}/payable`) });
   const p = plan.data;
   const waitingOwner = !!p?.legacy && !p.confirmedAt;
   const blocked = !p || p.payPaise === 0 || waitingOwner;
   const pay = useMutation({
-    mutationFn: () => api<{ id: string }>(`/api/wage-sheets/${s.id}/pay`, { method: 'POST', body: { cashBankAccountId: account, setOffAdvances: setOff } }),
+    mutationFn: () => api<{ id: string }>(`/api/wage-sheets/${s.id}/pay`, { method: 'POST', body: { cashBankAccountId: account, setOffAdvances: setOff, ...(instrumentRef.trim() ? { instrumentRef: instrumentRef.trim() } : {}) } }),
     onSuccess: async (v) => {
       await qc.invalidateQueries({ queryKey: wageSheetKey(s.id) });
       toast.success('Payment voucher made. It goes for approval like any payment.');
@@ -328,6 +335,9 @@ function PayDialog({ s, onClose }: { s: WageSheetDetail; onClose: () => void }) 
               </option>
             ))}
           </Select>
+        </Field>
+        <Field label="Cheque or UTR number" hint="Optional. Leave blank for cash.">
+          <Input value={instrumentRef} maxLength={40} onChange={(e) => setInstrumentRef(e.target.value)} />
         </Field>
         <Checkbox
           label="Set off open advances"

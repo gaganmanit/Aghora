@@ -26,6 +26,7 @@ import { AttendancePage } from './routes/labour/AttendancePage';
 import { LABOUR_PATH } from './routes/labour/types';
 import { BalancesPage } from './routes/labour/BalancesPage';
 import { WageSheetDetailPage } from './routes/labour/WageSheetDetailPage';
+import { WageRegisterPrint } from './routes/labour/WageRegisterPrint';
 import { WageSheetsPage } from './routes/labour/WageSheetsPage';
 import { LoginPage } from './routes/login';
 import { MastersPage } from './routes/masters';
@@ -396,6 +397,17 @@ const wageSheetDetailRoute = createRoute({
   component: function WageSheetDetailRoute() {
     const { id } = wageSheetDetailRoute.useParams();
     return <WageSheetDetailPage key={id} id={id} />;
+  },
+});
+
+// Pass 8, 4.1: the wage register to print and sign, with a slip per labourer.
+const wageRegisterRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/labour/wage-sheets/$id/print',
+  beforeLoad: guardOffice,
+  component: function WageRegisterRoute() {
+    const { id } = wageRegisterRoute.useParams();
+    return <WageRegisterPrint key={id} id={id} />;
   },
 });
 
@@ -825,6 +837,7 @@ const routeTree = rootRoute.addChildren([
     invoicePrintRoute,
     wageSheetsRoute,
     wageSheetDetailRoute,
+    wageRegisterRoute,
     balancesRoute,
     newIndentRoute,
     indentDetailRoute,

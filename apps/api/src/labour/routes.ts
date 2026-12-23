@@ -17,7 +17,7 @@ import { assertProjectAccess, requirePermission, requireRole } from '../auth/gua
 import { users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
-import { confirmEarlierPayments, createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable } from './wages.js';
+import { confirmEarlierPayments, createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable, wageSlip } from './wages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const dayParams = z.object({ id: z.string().uuid(), date: dateSchema });
@@ -116,6 +116,17 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const sheet = await getWageSheet(app.db, id);
     return sheetPayable(app.db, sheet);
+  });
+
+  /** Pass 8, 4.1: one labourer's wage slip as WhatsApp text (office roles; never a supervisor). */
+  app.get('/api/wage-sheets/:id/slip-text/:partyId', { preHandler: office }, async (req, reply) => {
+    const { id, partyId } = z.object({ id: z.string().uuid(), partyId: z.string().uuid() }).parse(req.params);
+    const def = getDocType('wage_sheet');
+    const doc = await def.load(app.db, id);
+    if (!doc) throw docNotFound();
+    assertCanRead(def, req.user, doc);
+    reply.header('cache-control', 'no-store');
+    return wageSlip(app.db, id, partyId);
   });
 
   app.post('/api/wage-sheets/:id/:action', { preHandler: office }, async (req) => {

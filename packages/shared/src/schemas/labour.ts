@@ -94,5 +94,12 @@ export type WageSheetCreate = z.infer<typeof wageSheetCreateSchema>;
  * POST /api/wage-sheets/:id/pay. A sheet from before Pass 7 is paid only after the owner has
  * confirmed its earlier payments were checked (POST /api/wage-sheets/:id/confirm-earlier-payments).
  */
-export const wageSheetPaySchema = z.object({ cashBankAccountId: z.string().uuid(), setOffAdvances: z.boolean() }).strict();
+export const wageSheetPaySchema = z
+  .object({
+    cashBankAccountId: z.string().uuid(),
+    setOffAdvances: z.boolean(),
+    /** Pass 8, 4.1: the cheque or UTR number (Group 1's field); dropped when advances cover it all (a journal). */
+    instrumentRef: z.string().trim().min(1).max(40).nullish(),
+  })
+  .strict();
 export type WageSheetPay = z.infer<typeof wageSheetPaySchema>;
