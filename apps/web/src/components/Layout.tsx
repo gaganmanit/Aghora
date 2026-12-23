@@ -50,9 +50,9 @@ export { LogoMark };
 
 const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', manager: 'Manager', accountant: 'Accountant', supervisor: 'Site supervisor' };
 
-/** Live count of documents waiting for the signed-in user (owners and managers). */
+/** Live count of documents waiting for the signed-in user (the office; Pass 9, 3.7 adds the accountant's site cash). */
 function usePendingCount(role: Role) {
-  const enabled = role === 'owner' || role === 'manager';
+  const enabled = role === 'owner' || role === 'manager' || role === 'accountant';
   const inbox = useQuery({ ...inboxQuery, enabled, refetchInterval: 60_000 });
   return enabled ? (inbox.data?.length ?? 0) : 0;
 }

@@ -424,8 +424,10 @@ async function approvalThreshold(db: DbOrTx): Promise<number | null> {
  * Registered inbox sources add the changes waiting on issued documents (`pendingChange`).
  */
 export async function inboxFor(db: DbOrTx, user: AuthUser): Promise<InboxItem[]> {
-  // Managers also approve some verified documents (purchase orders within the limit).
-  const statuses: DocStatus[] = user.role === 'owner' || user.role === 'manager' ? ['submitted', 'verified'] : [];
+  // Managers also approve some verified documents (purchase orders within the limit). Pass 9, 3.7:
+  // every office role is asked, and the rules below keep what this user may act on; for the
+  // accountant that is checked site cash today. Supervisors approve nothing.
+  const statuses: DocStatus[] = user.role === 'supervisor' ? [] : ['submitted', 'verified'];
   if (statuses.length === 0) return [];
 
   const candidates: InboxItem[] = [];
