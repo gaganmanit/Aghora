@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { FileText, MessageCircle, Printer } from 'lucide-react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { waNumber, whatsappHref } from '../../components/share';
 import { BackLink, Button, buttonClass, Card, formatDate, LoadingState, LogoMark } from '../../components/ui';
 import { docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
@@ -47,14 +48,9 @@ export function retentionNote(s: Pick<PartyStatement, 'side' | 'retentionHeldPai
   return s.side === 'we_owe' && (s.retentionHeldPaise ?? 0) > 0 ? `Of which retention held ${rupees(s.retentionHeldPaise!)}, not yet due` : null;
 }
 
-/** Indian mobile number for wa.me (91 and ten digits), or null. */
-export function waNumber(phone: string | null): string | null {
-  const d = (phone ?? '').replace(/\D/g, '');
-  if (d.length === 10) return `91${d}`;
-  if (d.length === 12 && d.startsWith('91')) return d;
-  if (d.length === 11 && d.startsWith('0')) return `91${d.slice(1)}`;
-  return null;
-}
+// Pass 9, 1.1: kept as a re-export so the screens that still import it from here keep working
+// until their groups move them to components/share.
+export { waNumber };
 
 /** The balance confirmation to send the party, on WhatsApp; without a phone WhatsApp asks who to send it to. */
 export function statementWhatsAppHref(s: Pick<PartyStatement, 'party' | 'to' | 'closingPaise' | 'side' | 'retentionHeldPaise'>): string {
@@ -67,8 +63,7 @@ export function statementWhatsAppHref(s: Pick<PartyStatement, 'party' | 'to' | '
       : held > 0
         ? `Balance as per our books on ${formatDate(s.to)}: ${amount} payable to you, and ${rupees(held)} retention held, not yet due. Please confirm.`
         : `Balance as per our books on ${formatDate(s.to)}: ${amount} ${s.side === 'we_owe' ? 'payable to you' : 'due from you'}. Please confirm.`;
-  const n = waNumber(s.party.phone);
-  return `https://wa.me/${n ?? ''}?text=${encodeURIComponent(text)}`;
+  return whatsappHref(s.party.phone, text);
 }
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
