@@ -21,6 +21,8 @@ export interface AdvancePayable {
   paidPaise: number;
   waitingPaise: number;
   payNowPaise: number;
+  /** Review I-1: the contractor's advances on the site that no order's Pay advance made. */
+  unlinkedPaise?: number;
 }
 
 export const ADVANCE_TDS_NOTE = 'TDS on advances: CA to confirm. TDS is deducted on the running bills.';
@@ -126,6 +128,11 @@ export function PayAdvanceDialog({ wo, onClose }: { wo: WoDetail; onClose: () =>
             <dt className="font-medium text-slate-700">Can be paid now</dt>
             <dd className="text-right font-medium tabular-nums">{formatINR(p.payNowPaise)}</dd>
           </dl>
+        )}
+        {p && (p.unlinkedPaise ?? 0) > 0 && (
+          <Callout tone="warning">
+            {formatRupees(p.unlinkedPaise!)} of advances to this contractor on this site are not linked to any work order. Check that this order's advance was not paid already before you pay it.
+          </Callout>
         )}
         {nothing && (
           <Callout tone={pay.error ? 'warning' : 'info'}>

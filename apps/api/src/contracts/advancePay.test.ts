@@ -45,7 +45,7 @@ describe('pay the agreed advance', () => {
   let voucherId: string;
 
   it('drafts the agreed advance on 1140', async () => {
-    expect(ok(await payable())).toEqual({ agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 5_000_000 });
+    expect(ok(await payable())).toEqual({ agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 5_000_000, unlinkedPaise: 0 });
     expect(ok(await pay({ amountPaise: 5_000_001 }), 422)).toMatchObject({ code: 'PAY_MORE_THAN_DUE', message: ERROR_MESSAGES.ADVANCE_MORE_THAN_DUE('₹50,000') });
     const v = ok(await pay(), 201);
     voucherId = v.id;
@@ -58,7 +58,7 @@ describe('pay the agreed advance', () => {
   });
 
   it('second press while it waits', async () => {
-    expect(ok(await payable())).toEqual({ agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 5_000_000, payNowPaise: 0 });
+    expect(ok(await payable())).toEqual({ agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 5_000_000, payNowPaise: 0, unlinkedPaise: 0 });
     expect(ok(await pay(), 409)).toMatchObject({ code: 'NOTHING_LEFT_TO_PAY', message: ERROR_MESSAGES.ADVANCE_NOTHING_LEFT });
   });
 
@@ -71,7 +71,7 @@ describe('pay the agreed advance', () => {
     const wo = ok(await call(w.app, w.accountant, 'GET', `/api/work-orders/${woId}`));
     expect(wo.advancePaidPaise).toBe(5_000_000);
     expect(wo.advanceRecoveredPaise).toBe(0);
-    expect(ok(await payable())).toEqual({ agreedPaise: 5_000_000, paidPaise: 5_000_000, waitingPaise: 0, payNowPaise: 0 });
+    expect(ok(await payable())).toEqual({ agreedPaise: 5_000_000, paidPaise: 5_000_000, waitingPaise: 0, payNowPaise: 0, unlinkedPaise: 0 });
     expect(ok(await pay(), 409).code).toBe('NOTHING_LEFT_TO_PAY');
   });
 
@@ -81,3 +81,70 @@ describe('pay the agreed advance', () => {
     expect((await pay({}, w.manager)).statusCode).toBe(403);
   });
 });
+
+// Review I-1: "paid" is per work order (its own linked advance payments, less their reversals),
+// not the contractor's whole 1140 balance on the site.
+describe('two orders for one contractor on one site', () => {
+  async function issuedWithAdvance(title: string, advancePaise: number) {
+    const card = ok(await call(w.app, w.accountant, 'POST', '/api/rate-cards', {
+      contractorId: verma, title: `${title} rates`, validFrom: '2026-11-01',
+      items: [{ description: `${title} labour`, uom: 'sqm', measureType: 'area', ratePaise: 30_000, gstBps: 0 }],
+    }), 201);
+    const wo = ok(await call(w.app, w.accountant, 'POST', '/api/work-orders', {
+      contractorId: verma, projectId: w.projectId, rateCardId: card.id, contractModel: 'labour_only', title, woDate: '2026-12-01',
+      retentionBps: 500, advancePaise, advanceRecoveryBps: 1000, items: [{ rateItemId: card.items[0].id, qty: '500' }],
+    }), 201);
+    ok(await call(w.app, w.accountant, 'POST', `/api/work-orders/${wo.id}/submit`, {}));
+    ok(await call(w.app, w.manager, 'POST', `/api/work-orders/${wo.id}/verify`, {}));
+    ok(await call(w.app, w.owner, 'POST', `/api/work-orders/${wo.id}/approve`, {}));
+    return wo.id as string;
+  }
+  const payableOf = (id: string) => call(w.app, w.accountant, 'GET', `/api/work-orders/${id}/advance-payable`);
+  const payOn = (id: string, body: Record<string, unknown> = {}) => call(w.app, w.accountant, 'POST', `/api/work-orders/${id}/pay-advance`, { date: DATE, cashBankAccountId: w.A['1110'], ...body });
+  async function post(voucherId: string) {
+    await attachReceipt(w, voucherId);
+    for (const [u, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) ok(await call(w.app, u, 'POST', `/api/vouchers/${voucherId}/${action}`, {}));
+  }
+
+  it('the RCC advance already paid does not count against the plaster order', async () => {
+    // The first describe paid and posted the RCC order's ₹50,000 advance.
+    const plaster = await issuedWithAdvance('Fictional plaster', 3_000_000);
+    expect(ok(await payableOf(plaster))).toMatchObject({ agreedPaise: 3_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 3_000_000 });
+    const v = ok(await payOn(plaster), 201);
+    await post(v.id);
+    expect(ok(await payableOf(plaster))).toMatchObject({ paidPaise: 3_000_000, payNowPaise: 0 });
+    // The RCC order is unchanged by the plaster advance.
+    expect(ok(await payable())).toMatchObject({ agreedPaise: 5_000_000, paidPaise: 5_000_000, payNowPaise: 0 });
+  });
+
+  it('a larger second advance is offered in full', async () => {
+    const tiling = await issuedWithAdvance('Fictional tiling', 8_000_000);
+    expect(ok(await payableOf(tiling))).toMatchObject({ agreedPaise: 8_000_000, paidPaise: 0, payNowPaise: 8_000_000 });
+  });
+
+  it('a hand journal crediting 1140 for the contractor does not reopen the agreed advance', async () => {
+    const j = ok(await call(w.app, w.accountant, 'POST', '/api/vouchers', {
+      type: 'journal', date: DATE, narration: 'Fictional advance set off against a debit note', projectId: w.projectId,
+      lines: [
+        { accountId: w.A['2110'], partyId: verma, projectId: w.projectId, debitPaise: 1_000_000 },
+        { accountId: w.A['1140'], partyId: verma, projectId: w.projectId, creditPaise: 1_000_000 },
+      ],
+    }), 201);
+    await post(j.id);
+    expect(ok(await payable())).toMatchObject({ paidPaise: 5_000_000, payNowPaise: 0 });
+  });
+
+  it('an advance paid the old way, with no order, is shown as not linked', async () => {
+    const v = ok(await call(w.app, w.accountant, 'POST', '/api/vouchers', {
+      type: 'payment', date: DATE, narration: 'Fictional advance paid before Pay advance', projectId: w.projectId,
+      lines: [
+        { accountId: w.A['1140'], partyId: verma, projectId: w.projectId, debitPaise: 2_000_000 },
+        { accountId: w.A['1110'], creditPaise: 2_000_000 },
+      ],
+    }), 201);
+    await post(v.id);
+    // ₹20,000 paid less the ₹10,000 journal set-off above; Pay now is unchanged.
+    expect(ok(await payable())).toMatchObject({ paidPaise: 5_000_000, payNowPaise: 0, unlinkedPaise: 1_000_000 });
+  });
+});
+

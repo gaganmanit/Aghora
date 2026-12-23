@@ -24,6 +24,8 @@ export interface AdvancePayable {
   paidPaise: number;
   waitingPaise: number;
   payNowPaise: number;
+  /** The contractor's advances on the site not made by any order's Pay advance (a warning). */
+  unlinkedPaise: number;
 }
 
 interface AdvanceOrder {
@@ -47,19 +49,32 @@ async function loadOrder(db: DbOrTx, id: string, lock = false): Promise<AdvanceO
 
 /**
  * Pass 9, 3.4: what of the order's agreed advance is paid and what can be paid now.
- * - Paid: the contractor's advances (1140) on the order's site, before the running bills recover
- *   them (entries of RA bills, and their reversals, are left out), so a recovery never reopens the
- *   agreed advance. A cancelled advance payment nets out with its reversal.
+ * - Paid (review I-1): per order. The net Dr 1140 of posted payment vouchers linked to this order
+ *   (`payable_kind = 'work_order_advance'`, `payable_id` = the order), less their reversals: a
+ *   cancelled advance nets out, because its reversal keeps the voucher as its source. Another
+ *   order's advance, a running bill's recovery or a hand journal on 1140 never changes it.
  * - Waiting: Dr 1140 on payment vouchers made with Pay advance on this order, not yet approved.
  * - Pay now: agreed less paid less waiting, never below 0.
+ * - Not linked: the contractor's advances (1140) on the order's site that no work order's Pay
+ *   advance made (older payments, hand entries), net, before running-bill recoveries. Shown as a
+ *   warning so an advance paid the old way is not paid twice; it does not change Pay now.
  */
 export async function advancePayable(db: DbOrTx, wo: AdvanceOrder): Promise<AdvancePayable> {
   const advances = await systemAccount(db, CONTRACTOR_ADVANCES_ACCOUNT);
+  const net = sql<string>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::text`;
+  const linkedTo = (orderId?: string) =>
+    sql`${journalEntries.sourceType} = 'payment_voucher' and ${journalEntries.sourceId} in (
+      select v.id from vouchers v where v.payable_kind = 'work_order_advance'${orderId ? sql` and v.payable_id = ${orderId}` : sql``})`;
   const [paid] = await db
-    .select({ v: sql<string>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::text` })
+    .select({ v: net })
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
-    .where(and(eq(journalLines.accountId, advances.id), eq(journalLines.partyId, wo.contractorId), eq(journalLines.projectId, wo.projectId), ne(journalEntries.sourceType, 'ra_bill')));
+    .where(and(eq(journalLines.accountId, advances.id), eq(journalLines.partyId, wo.contractorId), linkedTo(wo.id)));
+  const [unlinked] = await db
+    .select({ v: net })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+    .where(and(eq(journalLines.accountId, advances.id), eq(journalLines.partyId, wo.contractorId), eq(journalLines.projectId, wo.projectId), ne(journalEntries.sourceType, 'ra_bill'), sql`not (${linkedTo()})`));
   const [waiting] = await db
     .select({ v: sql<string>`coalesce(sum(${voucherLines.debitPaise} - ${voucherLines.creditPaise}), 0)::text` })
     .from(voucherLines)
@@ -74,7 +89,13 @@ export async function advancePayable(db: DbOrTx, wo: AdvanceOrder): Promise<Adva
     );
   const paidPaise = Math.max(0, Number(paid?.v ?? 0));
   const waitingPaise = Math.max(0, Number(waiting?.v ?? 0));
-  return { agreedPaise: wo.advancePaise, paidPaise, waitingPaise, payNowPaise: Math.max(0, wo.advancePaise - paidPaise - waitingPaise) };
+  return {
+    agreedPaise: wo.advancePaise,
+    paidPaise,
+    waitingPaise,
+    payNowPaise: Math.max(0, wo.advancePaise - paidPaise - waitingPaise),
+    unlinkedPaise: Math.max(0, Number(unlinked?.v ?? 0)),
+  };
 }
 
 /**

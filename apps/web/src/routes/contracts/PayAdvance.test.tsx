@@ -18,7 +18,7 @@ const TDS_NOTE = 'TDS on advances: CA to confirm. TDS is deducted on the running
 const wo = issuedOrder();
 const voucherId = newId();
 
-function serve(role: 'accountant' | 'manager' | 'supervisor', due = { agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 5_000_000 }) {
+function serve(role: 'accountant' | 'manager' | 'supervisor', due: Record<string, number> = { agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 5_000_000, unlinkedPaise: 0 }) {
   const paid: unknown[] = [];
   server.use(
     http.get('/api/me', () => HttpResponse.json(user(role))),
@@ -81,4 +81,15 @@ describe('pay the agreed advance', () => {
     await screen.findByRole('heading', { name: /Work order WO\/26-27\/00007/ });
     expect(screen.queryByRole('button', { name: 'Pay advance' })).toBeNull();
   });
+
+  // Review I-1: paid is per order; advances paid the old way, with no order, are named as a warning.
+  it('warns about advances on the site not linked to an order', async () => {
+    serve('accountant', { agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 5_000_000, unlinkedPaise: 2_000_000 });
+    const { container } = renderApp(`/work-orders/${wo.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Pay advance' }));
+    const d = within(await screen.findByRole('dialog', { name: 'Pay the agreed advance' }));
+    expect(await d.findByText(/₹20,000 of advances to this contractor on this site are not linked to any work order/)).toBeTruthy();
+    expectEachMessageOnce(container);
+  });
 });
+
