@@ -41,6 +41,7 @@ import {
   DropdownMenu,
   Field,
   formatDate,
+  formatIstDate,
   formatDateShort,
   Input,
   PageHeader,
@@ -188,7 +189,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           </Callout>
         )}
         {b.stage === 'cancelled' && (
-          <Callout tone="danger" title={`Cancelled${b.cancelledAt ? ` on ${formatDate(b.cancelledAt.slice(0, 10))}` : ''}`}>
+          <Callout tone="danger" title={`Cancelled${b.cancelledAt ? ` on ${formatIstDate(b.cancelledAt)}` : ''}`}>
             <p>{b.cancelReason}</p>
           </Callout>
         )}

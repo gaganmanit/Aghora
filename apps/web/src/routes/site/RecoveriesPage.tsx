@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Callout, DataTable, Dialog, Field, formatDate, Input, Money, PageHeader, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
+import { Button, Callout, DataTable, Dialog, Field, formatDate, formatIstDate, Input, Money, PageHeader, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
 import { useContractors } from './parts';
 import { StockControlTabs, StockFigures } from './StockControlTabs';
 import type { RecoveryRow } from './types';
@@ -36,7 +36,7 @@ export function RecoveriesPage() {
   const openTotal = filtered.filter((r) => r.status === 'open').reduce((s, r) => s + r.amountPaise, 0);
 
   const columns: Column<RecoveryRow>[] = [
-    { header: 'Raised', cell: (r) => <span className="whitespace-nowrap tabular-nums">{formatDate(r.createdAt.slice(0, 10))}</span>, width: '112px' },
+    { header: 'Raised', cell: (r) => <span className="whitespace-nowrap tabular-nums">{formatIstDate(r.createdAt)}</span>, width: '112px' },
     { header: 'Contractor', cell: (r) => <span className="font-medium text-slate-900">{r.contractorName}</span> },
     {
       header: 'For',

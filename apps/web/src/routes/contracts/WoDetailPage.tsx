@@ -40,6 +40,7 @@ import {
   Field,
   FootCell,
   formatDate,
+  formatIstDate,
   Input,
   PageHeader,
   StatCard,
@@ -342,7 +343,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
           </section>
         )}
         {wo.workStatus === 'closed' && wo.closeReason && (
-          <Callout tone="info" title={`Closed on ${formatDate(wo.closedAt?.slice(0, 10))}`}>
+          <Callout tone="info" title={`Closed on ${formatIstDate(wo.closedAt)}`}>
             <p className="font-medium">Reason recorded at closure</p>
             <p>{wo.closeReason}</p>
           </Callout>

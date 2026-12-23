@@ -17,6 +17,7 @@ import {
   Drawer,
   Field,
   formatDate,
+  formatIstDate,
   Input,
   PageHeader,
   SearchInput,
@@ -614,7 +615,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               items={[
                 { label: 'Folder', value: placeLabel(d) },
                 { label: 'Expiry', value: d.expiryDate ? formatDate(d.expiryDate) : 'None' },
-                { label: 'Added by', value: `${d.createdByName}, ${formatDate(d.createdAt)}` },
+                { label: 'Added by', value: `${d.createdByName}, ${formatIstDate(d.createdAt)}` },
                 {
                   label: 'Who can open it',
                   value:

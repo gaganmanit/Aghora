@@ -8,6 +8,7 @@ import { ME_KEY, useMe } from '../auth';
 import { useSearchParam } from '../components/charts';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { Badge, buttonClass, Button, Card, cn, Field, formatDate, formatDateShort, Input, PageHeader, Skeleton, useIsMobile, type BadgeTone } from '../components/ui';
+import { todayIst } from '../workflow';
 import { LABOUR_PATH } from '../routes/labour/types';
 import type { DprWorkRow } from '../routes/site/types';
 import { scheduleIstRollover } from './rollover';
@@ -45,7 +46,6 @@ export interface SiteDayRead {
   review: { id: string; docNo: string | null; projectId: string; projectCode: string; reportDate: string }[] | null;
 }
 
-const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const hours = (h: string | number | null) => `${Number(h ?? 0).toLocaleString('en-IN')} h`;
 const CATEGORY: Record<string, string> = {

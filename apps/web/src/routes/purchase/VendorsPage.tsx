@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Avatar, Button, DataTable, Drawer, formatDate, Money, PageHeader, SearchInput, TableToolbar, Tabs, type Column } from '../../components/ui';
+import { Avatar, Button, DataTable, Drawer, formatIstDate, Money, PageHeader, SearchInput, TableToolbar, Tabs, type Column } from '../../components/ui';
 import { stateLabel } from '../../states';
 import { PartyForm } from '../masters/PartyForm';
 import { useVendors, VerificationBadge } from './parts';
@@ -78,7 +78,7 @@ export function VendorsPage() {
       cell: (v) => (
         <span className="inline-flex flex-col items-start gap-0.5">
           <VerificationBadge status={v.verificationStatus} />
-          {v.verifiedAt && <span className="text-label text-slate-500 tabular-nums">{formatDate(v.verifiedAt.slice(0, 10))}</span>}
+          {v.verifiedAt && <span className="text-label text-slate-500 tabular-nums">{formatIstDate(v.verifiedAt)}</span>}
         </span>
       ),
     },

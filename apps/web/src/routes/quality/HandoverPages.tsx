@@ -10,7 +10,7 @@ import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, Badge, Button, buttonClass, Callout, Card, Checkbox, DataTable, DetailList, DocPageSkeleton, Field, formatDate, IconButton, Input, LoadingState, LogoMark, PageHeader, SearchInput, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
+import { BackLink, Badge, Button, buttonClass, Callout, Card, Checkbox, DataTable, DetailList, DocPageSkeleton, Field, formatDate, formatIstDate, IconButton, Input, LoadingState, LogoMark, PageHeader, SearchInput, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
@@ -359,7 +359,7 @@ function HandoverView({ h }: { h: HandoverDetail }) {
                 { label: 'Handover date', icon: CalendarDays, value: formatDate(h.handoverDate) },
                 { label: 'Defect liability', icon: CalendarRange, value: `${h.dlpMonths} months`, sub: `To ${formatDate(h.dlpEndsOn)}` },
                 { label: 'Snags', icon: Handshake, value: `${h.snags.closed} of ${h.snags.total} closed` },
-                h.docNo && { label: 'Certificate', icon: FileBadge, value: h.docNo, sub: h.issuedAt ? `Issued ${formatDate(h.issuedAt.slice(0, 10))}` : undefined },
+                h.docNo && { label: 'Certificate', icon: FileBadge, value: h.docNo, sub: h.issuedAt ? `Issued ${formatIstDate(h.issuedAt)}` : undefined },
                 h.notes && { label: 'Notes', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{h.notes}</span>, wide: true },
               ]}
             />

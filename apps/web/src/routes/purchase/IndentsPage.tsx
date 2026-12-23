@@ -8,7 +8,7 @@ import { useTabParam } from '../../components/charts';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, buttonClass, cn, DataTable, formatDate, PageHeader, SearchInput, Select, TableToolbar, Tabs, type Column } from '../../components/ui';
+import { BackLink, buttonClass, cn, DataTable, formatDate, formatIstDate, PageHeader, SearchInput, Select, TableToolbar, Tabs, type Column } from '../../components/ui';
 import { useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { IndentForm } from './IndentForm';
@@ -76,7 +76,7 @@ export function IndentsPage() {
         </span>
       ),
     },
-    { header: 'Raised', hideOnSmall: true, cell: (i) => <span className="whitespace-nowrap text-slate-500 tabular-nums">{formatDate(i.createdAt.slice(0, 10))}</span> },
+    { header: 'Raised', hideOnSmall: true, cell: (i) => <span className="whitespace-nowrap text-slate-500 tabular-nums">{formatIstDate(i.createdAt)}</span> },
     { header: 'Status', cell: (i) => <IndentStatusBadge indent={i} /> },
   ];
 

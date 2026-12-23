@@ -9,7 +9,7 @@ import { uploadAttachment } from '../../components/Attachments';
 import { DocLoadError } from '../../components/DocLoadError';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, Badge, Button, Card, DataTable, DetailList, Dialog, DocPageSkeleton, Field, formatDate, Input, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
+import { BackLink, Badge, Button, Card, DataTable, DetailList, Dialog, DocPageSkeleton, Field, formatDate, formatIstDate, Input, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { ContractorSelect, PhotoPicker, PhotosCard } from '../site/parts';
 import { FixesCard } from './FixesCard';
@@ -281,7 +281,7 @@ function TicketView({ t }: { t: TicketDetail }) {
                 { label: 'Routed to', icon: HardHat, value: t.contractorName ?? 'Our own team' },
                 { label: 'Trade', icon: Tag, value: SNAG_CATEGORY_LABEL[t.category] },
                 { label: 'Fix by', icon: CalendarClock, value: t.dueDate ? formatDate(t.dueDate) : '—' },
-                t.closedAt && { label: 'Closed', icon: CalendarDays, value: formatDate(t.closedAt.slice(0, 10)) },
+                t.closedAt && { label: 'Closed', icon: CalendarDays, value: formatIstDate(t.closedAt) },
               ]}
             />
           </Card>

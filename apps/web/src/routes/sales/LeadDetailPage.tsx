@@ -53,6 +53,7 @@ import {
   EmptyState,
   Field,
   formatDate,
+  formatIstDate,
   formatRupees,
   Input,
   PageHeader,
@@ -277,7 +278,7 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
                 { label: 'Budget', icon: IndianRupee, value: lead.budgetPaise ? compactINR(lead.budgetPaise) : <span className="text-slate-400">Not given</span> },
                 { label: 'Followed up by', icon: UserRound, value: lead.assignedName ?? <span className="text-slate-400">Nobody</span> },
                 lead.email && { label: 'Email', icon: Mail, value: lead.email },
-                { label: 'Added', icon: CalendarClock, value: formatDate(lead.createdAt.slice(0, 10)) },
+                { label: 'Added', icon: CalendarClock, value: formatIstDate(lead.createdAt) },
                 lead.notes && { label: 'Notes', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{lead.notes}</span>, wide: true },
               ]}
             />

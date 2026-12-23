@@ -3,12 +3,11 @@ import { Send } from 'lucide-react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { shareFile } from '../../components/share';
-import { Button, formatDate } from '../../components/ui';
+import { Button, formatIstDate } from '../../components/ui';
 import { docSettings, useSettings } from '../../masterData';
 import { poKey, type PoDetail } from './types';
 
 /** The IST calendar date of a timestamp. */
-const istDate = (at: string) => new Date(Date.parse(at) + 330 * 60_000).toISOString().slice(0, 10);
 
 /**
  * Pass 9, 1.7: the approved order goes to the supplier on WhatsApp. The order's PDF (the
@@ -55,7 +54,7 @@ export function PoSentNote({ po }: { po: PoDetail }) {
   if (!po.sentAt) return null;
   return (
     <p role="status" className="text-sm text-slate-600">
-      Sent {formatDate(istDate(po.sentAt))}
+      Sent {formatIstDate(po.sentAt)}
       {po.sentByName ? ` by ${po.sentByName}` : ''}
     </p>
   );

@@ -7,7 +7,7 @@ import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
-import { BackLink, Button, buttonClass, Callout, Card, DataTable, DetailList, DocPageSkeleton, formatDate, PageHeader, type Column } from '../../components/ui';
+import { BackLink, Button, buttonClass, Callout, Card, DataTable, DetailList, DocPageSkeleton, formatDate, formatIstDate, PageHeader, type Column } from '../../components/ui';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { todayIst } from '../../workflow';
 import { IndentForm } from './IndentForm';
@@ -153,7 +153,7 @@ function IndentView({ i, unavailable }: { i: IndentDetail; unavailable: boolean 
                   label: 'Raised by',
                   icon: UserRound,
                   value: i.createdByName ?? (isCreator ? me.name : '—'),
-                  sub: `${formatDate(i.createdAt.slice(0, 10))}${i.createdByRole ? ` · ${i.createdByRole}` : ''}`,
+                  sub: `${formatIstDate(i.createdAt)}${i.createdByRole ? ` · ${i.createdByRole}` : ''}`,
                 },
                 i.note && { label: 'Note', icon: StickyNote, value: <span className="font-normal whitespace-pre-wrap text-slate-700">{i.note}</span>, wide: true },
               ]}

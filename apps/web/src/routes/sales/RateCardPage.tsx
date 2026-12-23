@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { BackLink, Button, Card, cn, Drawer, Field, formatDate, IconButton, Input, LoadingState, PageHeader, Textarea, toast } from '../../components/ui';
+import { BackLink, Button, Card, cn, Drawer, Field, formatIstDate, IconButton, Input, LoadingState, PageHeader, Textarea, toast } from '../../components/ui';
 import { useSettings } from '../../masterData';
 import { fieldErrors } from './form';
 import { TierChip, tierStyle, useTiers } from './parts';
@@ -60,7 +60,7 @@ export function RateCardPage() {
                   </div>
                 ))}
               </dl>
-              <footer className="border-t border-slate-100 px-4 py-2.5 text-label text-slate-500 md:px-5">Updated {formatDate(t.updatedAt.slice(0, 10))}</footer>
+              <footer className="border-t border-slate-100 px-4 py-2.5 text-label text-slate-500 md:px-5">Updated {formatIstDate(t.updatedAt)}</footer>
             </section>
           ))}
         </div>

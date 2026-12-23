@@ -246,7 +246,7 @@ export async function getLead(db: DbOrTx, id: string) {
  */
 type LeadDoc = WorkflowDoc;
 const leadDoc = (r: { id: string; stage: string; createdAt: Date; createdBy: string } | undefined): LeadDoc | null =>
-  r ? { id: r.id, status: r.stage === 'lost' ? 'cancelled' : 'draft', date: r.createdAt.toISOString().slice(0, 10), projectId: null, createdBy: r.createdBy, journalEntryId: null } : null;
+  r ? { id: r.id, status: r.stage === 'lost' ? 'cancelled' : 'draft', date: todayIst(r.createdAt), projectId: null, createdBy: r.createdBy, journalEntryId: null } : null;
 registerDocType<LeadDoc>('lead', {
   table: leads as never,
   postsToLedger: false,

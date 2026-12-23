@@ -8,7 +8,7 @@ import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { shrinkPhoto } from '../../components/shrinkPhoto';
-import { Badge, Button, buttonClass, Card, Dialog, Field, formatDate, Input, Select, StatusBadge, Textarea, toast } from '../../components/ui';
+import { Badge, Button, buttonClass, Card, Dialog, Field, formatIstDate, Input, Select, StatusBadge, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { whatsappHref } from '../../components/share';
 import { SALES_ROOT, type BookingDetail, type BookingExtra } from './types';
@@ -67,7 +67,7 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
                   <p className="text-label text-slate-500 tabular-nums">{rupeesText(e.amountPaise)}{b.gstBps > 0 ? ` + GST ${rupeesText(gstOn(e.amountPaise, b.gstBps).gstPaise)}` : ''}</p>
                   {e.status === 'agreed' && e.agreedAt && (
                     <p className="text-label text-emerald-700">
-                      Client agreed on {formatDate(e.agreedAt.slice(0, 10))}{e.agreedNote ? `: ${e.agreedNote}` : ''}
+                      Client agreed on {formatIstDate(e.agreedAt)}{e.agreedNote ? `: ${e.agreedNote}` : ''}
                       {e.agreedDocumentId && <> · Reply filed in Documents{e.agreedDocumentTitle ? `: ${e.agreedDocumentTitle}` : ''}</>}
                     </p>
                   )}

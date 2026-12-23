@@ -9,7 +9,7 @@ import { AttachmentList, FileCapture } from '../../components/Attachments';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, BackLink, Button, Callout, Card, DetailList, DocPageSkeleton, formatDate, PageHeader, toast } from '../../components/ui';
+import { Badge, BackLink, Button, Callout, Card, DetailList, DocPageSkeleton, formatIstDate, PageHeader, toast } from '../../components/ui';
 import { CommissionLedger } from './CommissionLedger';
 import { LeadStageBadge } from './parts';
 import { PartnerForm } from './PartnerForm';
@@ -107,7 +107,7 @@ function PartnerView({ p }: { p: PartnerDetail }) {
                       <span className="min-w-0">
                         <span className="block truncate font-medium text-slate-900">{l.name}</span>
                         <span className="text-label text-slate-500 tabular-nums">
-                          {l.leadNo} · {formatDate(l.createdAt.slice(0, 10))}
+                          {l.leadNo} · {formatIstDate(l.createdAt)}
                         </span>
                       </span>
                       <LeadStageBadge stage={l.stage} size="sm" />
@@ -130,7 +130,7 @@ function PartnerView({ p }: { p: PartnerDetail }) {
                 p.reraNo && { label: 'RERA agent no.', icon: FileBadge, value: p.reraNo },
                 p.bank?.accountNo && { label: 'Bank', icon: Landmark, value: `${p.bank.bankName ?? 'A/c'} ${p.bank.accountNo}`, sub: [p.bank.ifsc, p.bank.accountName].filter(Boolean).join(' · ') },
                 p.address && { label: 'Address', icon: MapPin, value: <span className="font-normal whitespace-pre-wrap">{p.address}</span> },
-                p.kycVerifiedAt && { label: 'KYC verified', icon: BadgeCheck, value: formatDate(p.kycVerifiedAt.slice(0, 10)), sub: p.kycVerifiedByName ?? undefined },
+                p.kycVerifiedAt && { label: 'KYC verified', icon: BadgeCheck, value: formatIstDate(p.kycVerifiedAt), sub: p.kycVerifiedByName ?? undefined },
                 p.firmName && { label: 'Firm', icon: Building, value: p.firmName },
               ]}
             />

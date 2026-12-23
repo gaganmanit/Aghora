@@ -7,7 +7,7 @@ import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Badge, Button, Callout, Card, EmptyState, formatDate, Input, toast } from '../../components/ui';
+import { Badge, Button, Callout, Card, EmptyState, formatDate, formatIstDate, Input, toast } from '../../components/ui';
 import { useParties } from '../../masterData';
 import { VOUCHER_LISTS_KEY } from '../vouchers/types';
 import { FinTable, type Row } from './panels';
@@ -183,7 +183,7 @@ export function PartnersYearEndPanel({ fy }: { fy: string }) {
             <Callout tone="info" title="This year's journal is made">
               <p>
                 {STATUS_LABEL[journal.status] ?? journal.status}
-                {journal.docNo ? ` as ${journal.docNo}` : ''}, made on {formatDate(journal.createdAt.slice(0, 10))}.{' '}
+                {journal.docNo ? ` as ${journal.docNo}` : ''}, made on {formatIstDate(journal.createdAt)}.{' '}
                 <Link to="/vouchers/$id" params={{ id: journal.voucherId }} className="font-medium text-blue-700 hover:underline">
                   Open the journal
                 </Link>

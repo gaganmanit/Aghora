@@ -394,8 +394,8 @@ function SnagView({ s }: { s: SnagDetail }) {
                 { label: 'Trade', icon: Tag, value: SNAG_CATEGORY_LABEL[s.category] },
                 { label: 'Fixed by', icon: UserRound, value: s.assigneeName, sub: s.assigneeType === 'contractor' ? 'Contractor' : 'Staff' },
                 { label: 'Fix by', icon: CalendarClock, value: s.dueDate ? formatDate(s.dueDate) : <span className="text-slate-400">No date</span> },
-                { label: 'Logged', icon: CalendarDays, value: formatDate(s.createdAt.slice(0, 10)), sub: s.createdByName ?? undefined },
-                s.closedAt && { label: 'Closed', icon: CalendarDays, value: formatDate(s.closedAt.slice(0, 10)) },
+                { label: 'Logged', icon: CalendarDays, value: formatIstDate(s.createdAt), sub: s.createdByName ?? undefined },
+                s.closedAt && { label: 'Closed', icon: CalendarDays, value: formatIstDate(s.closedAt) },
               ]}
             />
           </Card>

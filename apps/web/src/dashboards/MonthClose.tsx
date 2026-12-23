@@ -7,7 +7,7 @@ import { api, ApiError, type SessionUser } from '../api';
 import { ME_KEY, useMe } from '../auth';
 import { useSearchParam } from '../components/charts';
 import { ErrorBanner } from '../components/ErrorBanner';
-import { Badge, Button, Card, Checkbox, Dialog, Field, formatDate, formatRupees, Input, PageHeader, Skeleton, toast, useIsMobile, type BadgeTone } from '../components/ui';
+import { Badge, Button, Card, Checkbox, Dialog, Field, formatDate, formatIstDate, formatRupees, Input, PageHeader, Skeleton, toast, useIsMobile, type BadgeTone } from '../components/ui';
 import { scheduleIstRollover } from './rollover';
 
 type CheckState = 'open' | 'clear' | 'info' | 'error';
@@ -62,7 +62,6 @@ export interface MonthCloseRead {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const monthText = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 /** The IST calendar date of a timestamp. */
-const istDate = (iso: string) => new Date(Date.parse(iso) + 330 * 60_000).toISOString().slice(0, 10);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const STATE: Record<CheckState, [string, BadgeTone]> = { open: ['Open', 'amber'], clear: ['Clear', 'green'], info: ['For information', 'slate'], error: ['Could not check', 'red'] };
 const TAX_TONE: Record<TaxDate['state'], BadgeTone> = { filed: 'green', paid: 'green', due: 'blue', overdue: 'red', date_passed: 'amber', none: 'slate' };
@@ -296,7 +295,7 @@ function LockBar({ data, name, ownerOnly, onLock }: { data: MonthCloseRead; name
   if (data.locked) {
     return (
       <p role="status" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-800">
-        <Lock className="size-4" aria-hidden="true" /> Locked on {formatDate(istDate(data.locked.lockedAt))} by {data.locked.lockedByName ?? 'a former user'}. The checks are shown for reference.
+        <Lock className="size-4" aria-hidden="true" /> Locked on {formatIstDate(data.locked.lockedAt)} by {data.locked.lockedByName ?? 'a former user'}. The checks are shown for reference.
       </p>
     );
   }

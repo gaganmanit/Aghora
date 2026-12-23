@@ -18,6 +18,7 @@ import {
   EmptyState,
   Field,
   formatDate,
+  formatIstDate,
   formatRupees,
   Input,
   Money,
@@ -510,7 +511,7 @@ function ImportsTab({ accountId }: { accountId: string }) {
         { header: 'Lines', numeric: true, cell: (s) => s.lineCount },
         { header: 'Skipped (already in)', numeric: true, hideOnSmall: true, cell: (s) => s.duplicateCount },
         { header: 'Closing balance', numeric: true, cell: (s) => <Money paise={s.closingBalancePaise} /> },
-        { header: 'Imported', hideOnSmall: true, cell: (s) => <span className="text-slate-600">{formatDate(s.importedAt)} · {s.importedByName}</span> },
+        { header: 'Imported', hideOnSmall: true, cell: (s) => <span className="text-slate-600">{formatIstDate(s.importedAt)} · {s.importedByName}</span> },
       ]}
     />
   );
