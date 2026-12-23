@@ -197,13 +197,23 @@ it('within the norm: nothing to add', async () => {
   expect(within(panel).queryByRole('button', { name: 'Add excess material deduction' })).toBeNull();
 }, 20_000);
 
-it('a contractor holding several orders with this material: the contractor total, no deduction offered', async () => {
-  preview.materialCheck = preview.materialCheck!.map((r) => ({ ...r, orderCount: 2, suggestedPaise: 0 }));
-  mount();
+it('a contractor holding several orders, with material given without an order: the contractor total, no deduction offered', async () => {
+  preview.materialCheck = preview.materialCheck!.map((r) => ({ ...r, orderCount: 2, unassignedQty: '5.000', suggestedPaise: 0 }));
+  const { container } = mount();
   const panel = await screen.findByRole('region', { name: 'Material against the norm' }, { timeout: 4000 });
   expect(panel.textContent).toContain('Contractor total across 2 orders');
-  expect(panel.textContent).toContain('Not suggested as a deduction: issues do not say which order they were for.');
+  expect(panel.textContent).toContain('Given without an order: 5 bag. Name the order on new issues to split them.');
   expect(within(panel).queryByRole('button', { name: 'Add excess material deduction' })).toBeNull();
+  expectEachMessageOnce(container);
+}, 20_000);
+
+it('Pass 8, 3.4: several orders, every issue naming its order: this order alone, and the excess suggested', async () => {
+  preview.materialCheck = preview.materialCheck!.map((r) => ({ ...r, orderCount: 2, unassignedQty: '0.000' }));
+  mount();
+  const panel = await screen.findByRole('region', { name: 'Material against the norm' }, { timeout: 4000 });
+  expect(panel.textContent).toContain('This order only (the contractor has 2 orders here)');
+  expect(panel.textContent).not.toContain('Contractor total');
+  expect(within(panel).getByRole('button', { name: 'Add excess material deduction' })).toBeTruthy();
 }, 20_000);
 
 it('shows the material check while a draft bill is edited, and reads it again after saving', async () => {

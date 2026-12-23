@@ -4,8 +4,13 @@ import { Badge, Button } from '../../components/ui';
 import { fmtQty, qtyUnit } from './parts';
 import type { MaterialCheckRow } from './types';
 
-/** More than one of the contractor's orders uses the material: the row is their total. */
-const shared = (r: MaterialCheckRow) => (r.orderCount ?? 1) > 1;
+/**
+ * More than one of the contractor's orders uses the material and some was given without naming
+ * an order (older issues): the row is their total (Pass 8, 3.4). Rows of older servers carry no
+ * `unassignedQty`, and are their total too.
+ */
+const shared = (r: MaterialCheckRow) => (r.orderCount ?? 1) > 1 && (r.unassignedQty === undefined || Number(r.unassignedQty) > 0);
+const ownOrder = (r: MaterialCheckRow) => (r.orderCount ?? 1) > 1 && !shared(r);
 
 /** The deduction reason the button writes for a material over its allowance. */
 export const excessReason = (r: MaterialCheckRow) => `${r.itemName}: ${qtyUnit(r.excessQty, r.uom)} over the norm`;
@@ -43,6 +48,7 @@ export function MaterialCheckPanel({ rows, added, onAdd }: { rows: MaterialCheck
                 {excess ? <Badge tone="amber" size="sm">{`${qtyUnit(r.excessQty, r.uom)} over`}</Badge> : <Badge tone="green" size="sm">Within the norm</Badge>}
               </div>
               {shared(r) && <p className="text-label font-medium text-slate-700">{`Contractor total across ${r.orderCount} orders`}</p>}
+              {ownOrder(r) && <p className="text-label font-medium text-slate-700">{`This order only (the contractor has ${r.orderCount} orders here)`}</p>}
               <p className="text-label text-slate-600 tabular-nums">
                 {`${qtyUnit(r.issuedQtyToDate, r.uom)} issued · ${qtyUnit(r.allowedQty, r.uom)} allowed`}
                 {` (${fmtQty(r.measuredQtyToDate)} measured × ${fmtQty(r.normQtyPerUnit)} + ${r.tolerancePct}%)`}
@@ -51,8 +57,11 @@ export function MaterialCheckPanel({ rows, added, onAdd }: { rows: MaterialCheck
                 <p className="text-label text-slate-600 tabular-nums">
                   {`At ${formatINR(r.avgRatePaise)} a ${r.uom}: ${formatINR(r.excessValuePaise)}`}
                   {r.deductedBeforePaise > 0 ? ` · ${formatINR(r.deductedBeforePaise)} deducted on earlier bills` : ''}
-                  {'. Not suggested as a deduction: issues do not say which order they were for. Split it between the orders yourself.'}
+                  {'. Not suggested as a deduction. Split it between the orders yourself.'}
                 </p>
+              )}
+              {shared(r) && r.unassignedQty !== undefined && (
+                <p className="recovery text-label text-amber-800">{`Given without an order: ${qtyUnit(r.unassignedQty, r.uom)}. Name the order on new issues to split them.`}</p>
               )}
               {excess && !shared(r) && (
                 <p className="text-label text-slate-600 tabular-nums">

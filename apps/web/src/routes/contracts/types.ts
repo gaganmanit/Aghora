@@ -475,8 +475,10 @@ export interface MaterialCheckRow {
   excessValuePaise: number;
   deductedBeforePaise: number;
   suggestedPaise: number;
-  /** The contractor's orders on the site using this material: above 1, the row is their total and nothing is suggested. */
+  /** The contractor's orders on the site using this material that still count (open, or given material after closing). */
   orderCount?: number;
+  /** Pass 8, 3.4: given to the contractor without naming an order. Above 0 with several orders, the row is their total and nothing is suggested. */
+  unassignedQty?: string;
 }
 
 export interface ContractsSummary {
