@@ -137,16 +137,8 @@ export function IndentsPage() {
 }
 
 /** /indents/new */
-/** Pass 8, 1.6: `/indents/new?projectId=…&itemId=…` starts the form with that site and item. */
-export interface NewIndentSearch {
-  projectId?: string;
-  itemId?: string;
-}
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function validateNewIndentSearch(raw: Record<string, unknown>): NewIndentSearch {
-  const id = (k: string) => (typeof raw[k] === 'string' && UUID.test(raw[k] as string) ? (raw[k] as string) : undefined);
-  return { projectId: id('projectId'), itemId: id('itemId') };
-}
+export { validateNewIndentSearch, type NewIndentSearch } from '../searchParams';
+import type { NewIndentSearch } from '../searchParams';
 
 export function NewIndentPage() {
   const navigate = useNavigate();

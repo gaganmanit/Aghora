@@ -201,8 +201,21 @@ test('keeps the initial app and framework scripts within the service worker prec
     const file = await get(path);
     expect(file.headers()['content-type']).toContain('javascript');
     expect(file.headers()['cache-control']).toContain('immutable');
-    expect((await file.body()).byteLength).toBeLessThanOrEqual(2 * 1024 * 1024);
+    const bytes = (await file.body()).byteLength;
+    expect(bytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+    // Pass 9 review: pages load on first use, so the entry itself stays well under the limit.
+    if (path.startsWith('/assets/index-')) expect(bytes).toBeLessThanOrEqual(1.5 * 1024 * 1024);
     expect(worker).toContain(path.slice(1));
+  }
+  // Every script the worker precaches fits its limit, and the pages split out of the entry
+  // (and the PDF code) are precached too, so they still open offline.
+  const precached = Array.from(new Set(Array.from(worker.matchAll(/"(assets\/[\w.-]+\.js)"/g), (match) => match[1]!)));
+  expect(precached.length).toBeGreaterThan(scripts.length);
+  for (const page of ['BookingDetailPage-', 'VoucherDetailPage-', 'DashboardPage-']) expect(precached.some((p) => p.startsWith('assets/' + page)), page).toBe(true);
+  expect(precached.some((p) => /^assets\/(?:quotationPdf|poPdf)-/.test(p))).toBe(true);
+  for (const path of precached) {
+    const file = await get('/' + path);
+    expect((await file.body()).byteLength, path).toBeLessThanOrEqual(2 * 1024 * 1024);
   }
 });
 

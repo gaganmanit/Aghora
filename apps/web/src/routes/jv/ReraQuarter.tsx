@@ -1,4 +1,4 @@
-import { RERA_QUARTER_RE, reraQuarterDates, reraQuarterOf } from '@aghora/shared';
+import { reraQuarterDates, reraQuarterOf } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Download, Printer } from 'lucide-react';
@@ -31,16 +31,8 @@ export const quarterLabel = (quarter: string) => {
   return `Q${q} of ${y}-${String((Number(y) + 1) % 100).padStart(2, '0')}`;
 };
 
-/** The quarter before the one a date falls in: the last one to report. */
-export function previousQuarter(today: string): string {
-  const [y, q] = reraQuarterOf(today).split('-Q').map(Number) as [number, number];
-  return q === 1 ? `${y - 1}-Q4` : `${y}-Q${q - 1}`;
-}
-
-/** The print route's search: a quarter like 2026-Q3, else the last one to report. */
-export const validateQuarterSearch = (s: Record<string, unknown>): { quarter: string } => ({
-  quarter: typeof s.quarter === 'string' && RERA_QUARTER_RE.test(s.quarter) ? s.quarter : previousQuarter(todayIst()),
-});
+export { previousQuarter, validateQuarterSearch } from '../searchParams';
+import { previousQuarter } from '../searchParams';
 
 /** The last eight quarters, newest first, starting with the current one. */
 function recentQuarters(today: string): string[] {

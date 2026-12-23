@@ -144,7 +144,7 @@ describe('Attendance', () => {
       confirm.mockReturnValue(true);
       await userEvent.click(screen.getByRole('link', { name: 'Tasks' }));
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Ramesh present' })).toBeNull());
-      await userEvent.click(screen.getByRole('link', { name: 'Attendance' }));
+      await userEvent.click(await screen.findByRole('link', { name: 'Attendance' }));
       expect((await screen.findByRole('button', { name: 'Ramesh present' })).getAttribute('aria-pressed')).toBe('false');
     } finally {
       confirm.mockRestore();
