@@ -123,6 +123,29 @@ it('the office sees who has seen it and who has not after a day, and a manager t
   expectEachMessageOnce(document.body);
 });
 
+it('after turning sending on, the manager adds the revision straight away, with no review step (found in the Pass 8 browser check)', async () => {
+  me = user('manager');
+  detail = { ...detail, canEdit: true, sendToSite: false, allowedRoles: [] };
+  const posted: string[] = [];
+  server.use(
+    http.post('/api/dms/documents/' + id + '/versions', ({ request }) => {
+      posted.push(request.headers.get('if-match') ?? '');
+      const v3 = newId();
+      detail = { ...detail, currentVersion: 3, versions: [version(v3, 3), ...detail.versions], updatedAt: '2026-12-20T04:00:02.000Z' };
+      return HttpResponse.json(version(v3, 3), { status: 201 });
+    }),
+  );
+  open();
+  const d = within(await screen.findByRole('dialog'));
+  const site = within(await d.findByRole('region', { name: 'On site' }));
+  await userEvent.click(site.getByRole('checkbox', { name: 'Send new versions to the site' }));
+  expect(await site.findByText(/New versions of this document go to the site/)).toBeTruthy();
+  await userEvent.upload(d.getByLabelText('New version file'), new File(['%PDF-1.4'], 'ground-floor-r3.pdf', { type: 'application/pdf' }));
+  expect(d.queryByRole('region', { name: 'Document review' })).toBeNull();
+  await userEvent.click(d.getByRole('button', { name: 'Add version 3' }));
+  expect(posted).toEqual([JSON.stringify('2026-12-20T04:00:01.000Z')]);
+});
+
 it('an accountant sees no switch and no Seen button', async () => {
   me = user('accountant');
   detail = { ...detail, canEdit: true };

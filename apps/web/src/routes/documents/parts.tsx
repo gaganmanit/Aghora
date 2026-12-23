@@ -433,7 +433,14 @@ function UploadEditor({ place, me, onClose, onSaved, onPending }: { place: Place
  * then reaches the project's supervisors and managers, who press Seen on site. The office sees who
  * has, and who has not after a day.
  */
-export function SitePanel({ doc }: { doc: DmsDoc & Partial<DmsSiteStatus> & { versions: DmsVersion[] } }) {
+export function SitePanel({
+  doc,
+  onSaved,
+}: {
+  doc: DmsDoc & Partial<DmsSiteStatus> & { versions: DmsVersion[] };
+  /** Called with the revision this switch replaced, once the fresh document is read, so open forms move on with it. */
+  onSaved?: (replaced: string) => void;
+}) {
   const qc = useQueryClient();
   const me = useMe().data;
   const current = doc.versions.find((v) => v.version === doc.currentVersion) ?? doc.versions[0];
@@ -441,7 +448,11 @@ export function SitePanel({ doc }: { doc: DmsDoc & Partial<DmsSiteStatus> & { ve
   const toggle = useMutation({
     mutationFn: (sendToSite: boolean) =>
       api<DmsDoc>(`/api/dms/documents/${doc.id}`, { method: 'PATCH', headers: { 'if-match': JSON.stringify(doc.updatedAt) }, body: { sendToSite } }),
-    onSuccess: refresh,
+    onSuccess: async (_saved, _on, ctx) => {
+      await refresh();
+      onSaved?.(ctx.replaced);
+    },
+    onMutate: () => ({ replaced: doc.updatedAt }),
   });
   const seen = useMutation({
     mutationFn: (versionId: string) => api<{ seenAt: string }>(`/api/dms/versions/${versionId}/seen`, { method: 'POST' }),

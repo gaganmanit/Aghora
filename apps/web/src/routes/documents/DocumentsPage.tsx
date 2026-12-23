@@ -369,6 +369,7 @@ function NewVersion({
   onSaved,
   writeLock,
   onWriting,
+  ownChange,
 }: {
   doc: Detail;
   readError: unknown;
@@ -376,9 +377,16 @@ function NewVersion({
   onSaved: (version: DmsVersion) => void;
   writeLock: { current: boolean };
   onWriting: (value: boolean) => void;
+  /** This user's own change from the drawer (the "send to site" switch): the revision it replaced and the document after it. */
+  ownChange?: { replaced: string; fresh: Detail } | null;
 }) {
   const qc = useQueryClient();
   const guard = useDocumentReview(doc, readError, onDenied);
+  // The user's own switch is no one else's change: when it replaced exactly the revision this form
+  // was based on, move the form on to the saved document instead of asking for a review.
+  useEffect(() => {
+    if (ownChange && ownChange.fresh.id === guard.basis.id && ownChange.replaced === guard.basis.updatedAt && !writeLock.current) guard.saved(ownChange.fresh);
+  }, [ownChange]);
   const [file, setFile] = useState<File | null>(null);
   const [note, setNote] = useState('');
   const [expiry, setExpiry] = useState('');
@@ -461,6 +469,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const [editing, setEditing] = useState(false);
   const [versionId, setVersionId] = useState<string | null>(null);
   const [previewWait, setPreviewWait] = useState<string | null>(null);
+  const [ownChange, setOwnChange] = useState<{ replaced: string; fresh: Detail } | null>(null);
   const [writing, setWriting] = useState(false);
   const writeLock = useRef(false);
   const [denied, setDenied] = useState<unknown>(null);
@@ -615,7 +624,15 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               ]}
             />
           )}
-          {!editing && <SitePanel doc={d} />}
+          {!editing && (
+            <SitePanel
+              doc={d}
+              onSaved={(replaced) => {
+                const fresh = qc.getQueryData<Detail>(docKey(d.id));
+                if (fresh) setOwnChange({ replaced, fresh });
+              }}
+            />
+          )}
           <section aria-labelledby="dms-versions">
             <h3 id="dms-versions" className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
               <History className="size-4 text-slate-400" aria-hidden="true" /> Versions
@@ -647,6 +664,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           {offeredVersion.current && (
             <NewVersion
               doc={d}
+              ownChange={ownChange}
               readError={q.error}
               onDenied={forget}
               writeLock={writeLock}
