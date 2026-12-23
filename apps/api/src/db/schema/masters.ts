@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   customType,
+  date,
   doublePrecision,
   integer,
   jsonb,
@@ -65,6 +66,9 @@ export const parties = pgTable(
     verificationId: uuid('verification_id'),
     /** Opaque token invalidating visits after identity changes or a recorded decision. */
     verificationRevision: uuid('verification_revision'),
+    /** Pass 9, 1.8 (0079): last confirmed active on the GST portal, and by whom (FK to users in the migration). Cleared when the GSTIN changes. */
+    gstinCheckedOn: date('gstin_checked_on'),
+    gstinCheckedBy: uuid('gstin_checked_by'),
     active: boolean('active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

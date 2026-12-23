@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, eq, or, sql } from 'drizzle-orm';
-import { z } from 'zod';
-import { ERROR_MESSAGES, PARTY_TYPES, partyCreateSchema, partyPatchSchema } from '@aghora/shared';
+import { z, ZodError } from 'zod';
+import { ERROR_MESSAGES, gstinCheckCharacterOk, PARTY_TYPES, partyCreateSchema, partyPatchSchema } from '@aghora/shared';
+import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
@@ -53,6 +54,25 @@ async function createPartnerLedgers(tx: DbOrTx, party: { id: string; name: strin
     });
   }
 }
+
+/**
+ * Pass 9, 1.8: a PAN that disagrees with its GSTIN is refused with its own code (422), not as
+ * a generic validation error, so the form can show the PAN the GSTIN carries.
+ */
+function parseParty<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch (e) {
+    if (e instanceof ZodError) {
+      const issue = e.issues.find((i) => i.code === 'custom' && (i.params as { code?: string } | undefined)?.code === 'GSTIN_PAN_MISMATCH');
+      if (issue) throw new DomainError('GSTIN_PAN_MISMATCH', 422, issue.message);
+    }
+    throw e;
+  }
+}
+
+/** Pass 9, 1.8: warnings that never block a save. */
+const withWarnings = <T extends { gstin: string | null }>(row: T) => ({ ...row, warnings: row.gstin && !gstinCheckCharacterOk(row.gstin) ? ['GSTIN_CHECK_CHARACTER'] : [] });
 
 const withoutConfirm = <T extends { confirmDuplicate?: boolean }>({ confirmDuplicate: _c, ...rest }: T) => rest;
 
@@ -106,7 +126,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/parties', { preHandler: write }, async (req, reply) => {
-    const { confirmDuplicate, ...body } = partyCreateSchema.parse(req.body);
+    const { confirmDuplicate, ...body } = parseParty(() => partyCreateSchema.parse(req.body));
     const matches = await possibleDuplicates(app.db, body);
     if (matches.length > 0 && confirmDuplicate !== true) {
       // A warning, not a refusal: branches can share a PAN. The screen asks "Create anyway?".
@@ -123,7 +143,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
       await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'parties', entityId: row!.id, after });
       return row!;
     });
-    return reply.status(201).send(created);
+    return reply.status(201).send(withWarnings(created));
   });
 
   app.patch('/api/parties/:id', { preHandler: write }, async (req) => {
@@ -133,7 +153,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
       const [before] = await tx.select().from(parties).where(eq(parties.id, id)).for('update');
       if (!before) throw notFound();
       // Re-validate the whole party so cross-field rules (GSTIN state, labour rate, ...) hold.
-      const merged = partyCreateSchema.parse({
+      const merged = parseParty(() => partyCreateSchema.parse({
         type: before.type as PartyType,
         name: before.name,
         gstin: before.gstin,
@@ -152,14 +172,16 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
         skill: before.skill,
         active: before.active,
         ...patch,
-      });
+      }));
+      // Pass 9, 1.8: a new GSTIN has not been checked on the portal yet.
+      const gstinChanged = (merged.gstin ?? null) !== (before.gstin?.trim().toUpperCase() ?? null);
       // Every identity edit invalidates pending visits, including a vendor not yet verified.
       const identityChanged = before.type === 'vendor' &&
         ((merged.gstin ?? null) !== (before.gstin?.trim().toUpperCase() ?? null) || bankIdentity(merged.bank ?? null) !== bankIdentity(before.bank ?? null));
       const reverify = identityChanged && before.verificationStatus === 'verified';
       const [after] = await tx
         .update(parties)
-        .set({ ...withoutConfirm(merged), ...(identityChanged ? { verificationRevision: randomUUID() } : {}), ...(reverify ? { verificationStatus: 'unverified' as const, verificationId: null } : {}) })
+        .set({ ...withoutConfirm(merged), ...(gstinChanged ? { gstinCheckedOn: null, gstinCheckedBy: null } : {}), ...(identityChanged ? { verificationRevision: randomUUID() } : {}), ...(reverify ? { verificationStatus: 'unverified' as const, verificationId: null } : {}) })
         .where(eq(parties.id, id))
         .returning();
       if (reverify) {
@@ -182,7 +204,20 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
         }
       }
       await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'parties', entityId: id, before, after });
-      return after!;
+      return withWarnings(after!);
+    });
+  });
+
+  // Pass 9, 1.8: the office confirmed on the GST portal that the GSTIN is active.
+  app.post('/api/parties/:id/gstin-checked', { preHandler: write }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    return app.db.transaction(async (tx) => {
+      const [before] = await tx.select().from(parties).where(eq(parties.id, id)).for('update');
+      if (!before) throw notFound();
+      if (!before.gstin) throw new DomainError('NO_GSTIN', 422, 'This party has no GSTIN to check.');
+      const [after] = await tx.update(parties).set({ gstinCheckedOn: todayIst(), gstinCheckedBy: req.user.id }).where(eq(parties.id, id)).returning();
+      await writeAudit(tx, { ...auditContext(req), action: 'gstin_checked', entity: 'parties', entityId: id, after: { gstin: after!.gstin, gstinCheckedOn: after!.gstinCheckedOn } });
+      return withWarnings(after!);
     });
   });
 }

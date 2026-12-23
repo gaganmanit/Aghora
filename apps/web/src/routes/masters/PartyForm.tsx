@@ -1,15 +1,15 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { formatINR, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, type LabourSkill, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
+import { formatINR, GST_PORTAL_SEARCH_URL, GSTIN_RE, gstinCheckCharacterOk, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, type LabourSkill, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Controller, useForm, useWatch, type Resolver } from 'react-hook-form';
+import { Controller, useForm, useWatch, type Control, type Resolver } from 'react-hook-form';
 import { useSettings } from '../../masterData';
 import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { CopyPlus, Landmark, Phone, UserRound } from 'lucide-react';
 import { MoneyInput } from '../../components/MoneyInput';
 import { PercentInput } from '../../components/PercentInput';
-import { Button, Callout, Dialog, Field as FormField, FormActions, FormSection, Input, Select, Textarea, toast } from '../../components/ui';
+import { Button, Callout, Dialog, Field as FormField, formatDate, FormActions, FormSection, Input, Select, Textarea, toast } from '../../components/ui';
 import type { Party } from './types';
 
 /** Form state in the same shape the API takes: money in paise, profit share in bps, blanks as null. */
@@ -160,6 +160,7 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
             <FormField label="GSTIN" hint="15 characters; leave blank if unregistered" error={errors.gstin?.message} className="sm:col-span-2">
               <Input className="uppercase" aria-invalid={!!errors.gstin} {...register('gstin')} />
             </FormField>
+            <GstinNote control={control} party={party} />
             <FormField label="PAN" error={errors.pan?.message}>
               <Input className="uppercase" aria-invalid={!!errors.pan} {...register('pan')} />
             </FormField>
@@ -309,5 +310,51 @@ function MinimumWageWarning({ control }: { control: import('react-hook-form').Co
     <Callout tone="warning" className="sm:col-span-2" title={`Below the minimum for ${LABOUR_SKILL_LABEL[skill as LabourSkill].toLowerCase()} (${formatINR(floor).replace(/\.00$/, '')})`}>
       {MIN_WAGE_NOTE}
     </Callout>
+  );
+}
+
+/**
+ * Pass 9, 1.8: a GSTIN whose last character does not fit the rest is probably mistyped. It is
+ * a warning with a link to the portal's taxpayer search, never a refusal. A saved GSTIN can be
+ * marked as checked active on the portal; a new GSTIN clears that mark.
+ */
+function GstinNote({ control, party }: { control: Control<PartyValues>; party?: Party }) {
+  const qc = useQueryClient();
+  const typed = (useWatch({ control, name: 'gstin' }) ?? '').trim().toUpperCase();
+  const [checkedOn, setCheckedOn] = useState(party?.gstinCheckedOn ?? null);
+  const check = useMutation({
+    mutationFn: () => api<Party>(`/api/parties/${party!.id}/gstin-checked`, { method: 'POST', body: {} }),
+    onSuccess: async (saved) => {
+      setCheckedOn(saved.gstinCheckedOn ?? null);
+      await qc.invalidateQueries({ queryKey: ['parties'] });
+    },
+  });
+  const suspect = GSTIN_RE.test(typed) && !gstinCheckCharacterOk(typed);
+  const saved = !!party?.gstin && typed === party.gstin;
+  if (!suspect && !saved) return null;
+  return (
+    <div className="space-y-2 sm:col-span-2">
+      {suspect && (
+        <section role="status" aria-label="GSTIN check">
+          <Callout tone="warning" title="Check this GSTIN on the GST portal">
+            <p>
+              The last character does not fit the rest, so a character may be mistyped. You can still save it.{' '}
+              <a href={GST_PORTAL_SEARCH_URL} target="_blank" rel="noopener noreferrer" aria-label="GST portal taxpayer search" className="font-medium underline">
+                Search the taxpayer on the GST portal
+              </a>
+            </p>
+          </Callout>
+        </section>
+      )}
+      {saved && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+          <span>{checkedOn ? `Checked active on ${formatDate(checkedOn)}` : 'Not checked on the GST portal yet'}</span>
+          <Button type="button" size="sm" variant="secondary" loading={check.isPending} onClick={() => check.mutate()}>
+            Checked active today
+          </Button>
+          <ErrorBanner error={check.error} />
+        </div>
+      )}
+    </div>
   );
 }

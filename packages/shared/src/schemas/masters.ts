@@ -2,6 +2,8 @@ import { z } from "zod";
 import { tdsSectionsSchema } from "./bills";
 import { paymentStagesSchema } from "./stages";
 import { budgetSplitSchema } from "./workspace";
+import { ERROR_MESSAGES } from "../messages";
+import { panOfGstin } from "../gstin";
 
 export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -93,12 +95,16 @@ const partyFields = {
  * Cross-field rules shared by create and (merged) patch. Also derives `stateCode`
  * from the GSTIN when only the GSTIN is given.
  */
-function partyRules<T extends { type: PartyType; gstin?: string | null; stateCode?: string | null; dailyRatePaise?: number | null; profitShareBps?: number | null }>(
+function partyRules<T extends { type: PartyType; gstin?: string | null; pan?: string | null; stateCode?: string | null; dailyRatePaise?: number | null; profitShareBps?: number | null }>(
   p: T,
   ctx: z.RefinementCtx,
 ): void {
   if (p.gstin && p.stateCode && p.gstin.slice(0, 2) !== p.stateCode) {
     ctx.addIssue({ code: "custom", path: ["gstin"], message: "GSTIN state does not match state code" });
+  }
+  // Pass 9, 1.8: the PAN is part of the GSTIN, so the two must agree.
+  if (p.gstin && p.pan && GSTIN_RE.test(p.gstin) && p.pan !== panOfGstin(p.gstin)) {
+    ctx.addIssue({ code: "custom", path: ["pan"], message: ERROR_MESSAGES.GSTIN_PAN_MISMATCH(panOfGstin(p.gstin)), params: { code: "GSTIN_PAN_MISMATCH" } });
   }
   if (p.type === "labour" && !(p.dailyRatePaise != null && p.dailyRatePaise > 0)) {
     ctx.addIssue({ code: "custom", path: ["dailyRatePaise"], message: "Labour needs a daily rate above zero" });
@@ -108,8 +114,10 @@ function partyRules<T extends { type: PartyType; gstin?: string | null; stateCod
   }
 }
 
-function deriveState<T extends { gstin?: string | null; stateCode?: string | null }>(p: T): T {
-  return p.gstin && !p.stateCode ? { ...p, stateCode: p.gstin.slice(0, 2) } : p;
+function deriveState<T extends { gstin?: string | null; pan?: string | null; stateCode?: string | null }>(p: T): T {
+  const withState = p.gstin && !p.stateCode ? { ...p, stateCode: p.gstin.slice(0, 2) } : p;
+  // Pass 9, 1.8: with only the GSTIN given, the PAN is read from it.
+  return withState.gstin && !withState.pan ? { ...withState, pan: panOfGstin(withState.gstin) } : withState;
 }
 
 export const partyCreateSchema = z

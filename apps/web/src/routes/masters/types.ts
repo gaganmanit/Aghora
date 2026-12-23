@@ -20,6 +20,9 @@ export interface Party {
   msmeType?: 'micro' | 'small' | 'medium' | null;
   udyamNo?: string | null;
   verificationStatus?: 'unverified' | 'verified' | 'rejected';
+  /** Pass 9, 1.8: last confirmed active on the GST portal. */
+  gstinCheckedOn?: string | null;
+  gstinCheckedBy?: string | null;
   active: boolean;
 }
 

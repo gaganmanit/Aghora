@@ -30,3 +30,4 @@ export * from "./schemas/debitNotes";
 export * from "./schemas/payables";
 export * from "./compliance";
 export * from "./cashLimits";
+export * from "./gstin";
