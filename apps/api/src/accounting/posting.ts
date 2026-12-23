@@ -147,6 +147,9 @@ async function checkLines(tx: Tx, lines: readonly Line[]) {
     const rule = siteCashRule(lines.map((l) => ({ ...l, onSiteCash: l.accountId === siteCash.id })));
     if (rule.problem) throw invalid('SITE_CASH_NEEDS_SITE', ERROR_MESSAGES.SITE_CASH_NEEDS_SITE);
     if (rule.unassignedCreditPaise > 0) {
+      // Re-review N-1: two assignments approved at once must not both spend the same unassigned
+      // cash. The second waits here until the first commits, then reads what is left.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('site_cash_unassigned'))`);
       const unassigned = await unassignedSiteCash(tx, siteCash.id);
       if (rule.unassignedCreditPaise > unassigned) throw invalid('SITE_CASH_ASSIGN_MORE', ERROR_MESSAGES.SITE_CASH_ASSIGN_MORE(formatINR(Math.max(unassigned, 0))));
     }

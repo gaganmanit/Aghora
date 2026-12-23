@@ -188,3 +188,52 @@ describe('site cash is kept per site (I-1)', () => {
     expect((await siteCash(w.supervisor)).cashHeldPaise).toBe(410_000);
   });
 });
+
+describe('assigning unassigned site cash, two at once (re-review N-1)', () => {
+  it('two ₹7,000 moves from ₹7,000 unassigned: the second waits for the first, then is refused', async () => {
+    // Clear what the earlier tests left unassigned, then leave exactly ₹7,000 with no site.
+    await w.db.transaction(async (tx) => {
+      const [entry] = await tx
+        .insert(journalEntries)
+        .values({ entryNo: 'CV/25-26/09998', fy: '25-26', date: '2026-03-11', narration: 'Imprest (old)', sourceType: 'contra_voucher', createdBy: w.owner.id })
+        .returning({ id: journalEntries.id });
+      await tx.insert(journalLines).values([
+        { entryId: entry!.id, accountId: A['1160']!, debitPaise: 700_000 },
+        { entryId: entry!.id, accountId: w.A['1110']!, creditPaise: 700_000 },
+      ]);
+    });
+    expect(await siteCash(w.owner)).toMatchObject({ unassignedPaise: 700_000 });
+
+    const move = () => ({
+      date: '2026-12-06', prefix: 'JV', sourceType: 'probe', sourceId: randomUUID(), narration: 'Site cash not assigned to a site, moved to P-2',
+      lines: [
+        { accountId: A['1160']!, projectId: w.otherProjectId, debitPaise: 700_000 },
+        { accountId: A['1160']!, creditPaise: 700_000 },
+      ],
+    });
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let posted!: () => void;
+    const postedSignal = new Promise<void>((r) => (posted = r));
+    const first = w.db.transaction(async (tx) => {
+      const r = await postEntry(tx, move(), w.owner);
+      posted();
+      await gate; // the first approval has posted but not yet committed
+      return r;
+    });
+    await postedSignal;
+
+    const second = w.db.transaction((tx) => postEntry(tx, move(), w.accountant));
+    // Give the second approval time to read the unassigned amount before the first commits.
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+
+    const [a, b] = await Promise.allSettled([first, second]);
+    expect(a.status).toBe('fulfilled');
+    expect(b.status).toBe('rejected');
+    expect((b as PromiseRejectedResult).reason).toMatchObject({ code: 'SITE_CASH_ASSIGN_MORE' });
+    expect(await siteCash(w.owner)).toMatchObject({ unassignedPaise: 0 });
+    expect(ok(await go(w.owner, 'GET', `/api/projects/${w.otherProjectId}/site-cash`)).cashHeldPaise).toBe(770_000);
+  });
+});
