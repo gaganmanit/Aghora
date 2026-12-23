@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { CalendarCheck, Flag, MessageCircle, Printer } from 'lucide-react';
+import { CalendarCheck, Flag, MessageCircle, Milestone, Printer } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { AttachmentList } from '../../components/Attachments';
@@ -17,6 +17,8 @@ export interface ProgressUpdate {
   to: string;
   days: Array<{ date: string; work: string[] }>;
   stagesDone: Array<{ name: string; date: string }>;
+  /** Pass 8, 3.8: the next pending stages of the site's open orders, by due date. */
+  nextStages?: Array<{ name: string; plannedDate: string | null }>;
   photos: Array<{ id: string; caption: string; date: string }>;
   client: { name: string; mobile: string | null } | null;
 }
@@ -37,6 +39,7 @@ export function updateText(u: ProgressUpdate): string {
   for (const d of u.days) if (d.work.length) out.push(`${formatDateShort(d.date)}: ${d.work.join('; ')}`);
   if (!u.days.some((d) => d.work.length)) out.push('No work reported this week.');
   if (u.stagesDone.length) out.push('', `Stages done: ${u.stagesDone.map((s) => `${s.name} (${formatDateShort(s.date)})`).join(', ')}`);
+  if (u.nextStages?.length) out.push('', `Next stages: ${u.nextStages.map((s) => (s.plannedDate ? `${s.name}, planned ${formatDateShort(s.plannedDate)}` : s.name)).join('; ')}`);
   if (u.photos.length) out.push('', `${u.photos.length} site ${u.photos.length === 1 ? 'photo follows' : 'photos follow'}.`);
   return out.join('\n');
 }
@@ -152,6 +155,21 @@ export function ProgressUpdatePage() {
                       {s.name}
                     </span>
                     <span className="text-slate-500 tabular-nums">{formatDateShort(s.date)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {!!u.nextStages?.length && (
+            <Card title="Next stages" titleId="pu-next-h" aria-labelledby="pu-next-h" bodyClassName="p-0">
+              <ul className="divide-y divide-slate-100">
+                {u.nextStages.map((s) => (
+                  <li key={`${s.name}-${s.plannedDate ?? ''}`} className="flex items-center justify-between gap-3 px-4 py-3 text-sm md:px-5">
+                    <span className="flex items-center gap-2 font-medium text-slate-900">
+                      <Milestone className="size-4 text-blue-600" aria-hidden="true" />
+                      {s.name}
+                    </span>
+                    <span className="text-slate-500 tabular-nums">{s.plannedDate ? `Planned ${formatDateShort(s.plannedDate)}` : 'No date yet'}</span>
                   </li>
                 ))}
               </ul>

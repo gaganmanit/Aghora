@@ -85,6 +85,7 @@ import { NewWorkOrderPage, WorkOrdersPage } from './routes/contracts/WorkOrdersP
 import { RetentionHeldPage } from './routes/contracts/RetentionHeldPage';
 import { SiteCashDetailPage, SiteCashPage } from './routes/site/SiteCashPage';
 import { NewSiteCashPage } from './routes/site/SiteCashForm';
+import { StagePlanPage } from './routes/site/StagePlanPage';
 import { WoPrintPage } from './routes/contracts/WoPrintPage';
 import { DprDetailPage } from './routes/site/DprDetailPage';
 import { DprListPage, NewDprPage } from './routes/site/DprListPage';
@@ -790,6 +791,14 @@ const newSiteCashRoute = createRoute({
   },
 });
 const siteCashDetailRoute = detailRoute('/site-cash/$id', '/site-cash', SiteCashDetailPage);
+// Pass 8, 3.8: the site's stage plan (anyone on the site; no money).
+const stagePlanRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/stage-plan',
+  beforeLoad: guardSection('/dpr'),
+  validateSearch: (s: Record<string, unknown>): { projectId?: string } => uuidSearch('projectId')(s),
+  component: StagePlanPage,
+});
 
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
@@ -890,6 +899,7 @@ const routeTree = rootRoute.addChildren([
     retentionHeldRoute,
     newSiteCashRoute,
     siteCashDetailRoute,
+    stagePlanRoute,
     notFoundRoute,
   ]),
 ]);

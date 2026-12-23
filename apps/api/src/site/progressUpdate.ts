@@ -11,6 +11,7 @@ import { bookings } from '../db/schema/sales.js';
 import { dailyReports, dprWork } from '../db/schema/site.js';
 import { DomainError } from '../errors.js';
 import { todayIst } from '../approvals/workflow.js';
+import { nextStages } from './stagePlan.js';
 
 /** YYYY-MM-DD plus `n` days. */
 function shiftDays(iso: string, n: number): string {
@@ -86,6 +87,8 @@ export async function progressUpdate(db: DbOrTx, projectId: string, from: string
     days,
     stagesDone: stagesDone.map((s) => ({ name: s.name, date: s.date! })),
     photos: photos.map((p) => ({ id: p.id, caption: firstLine.get(p.docId) ?? 'Site photo', date: dateOf.get(p.docId)! })),
+    // Pass 8, 3.8: "Next stages: First floor slab, planned 15 Jan".
+    nextStages: await nextStages(db, projectId),
     client: client ?? null,
   };
 }

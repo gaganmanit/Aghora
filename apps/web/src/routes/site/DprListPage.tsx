@@ -1,7 +1,7 @@
 import { can, HINDRANCE_LABEL, type DocStatus } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Camera, CircleAlert, ClipboardCheck, Clock3, MessageCircle, NotebookPen, Plus, Scale, TriangleAlert, Users } from 'lucide-react';
+import { Camera, CircleAlert, ClipboardCheck, Clock3, MessageCircle, Milestone, NotebookPen, Plus, Scale, TriangleAlert, Users } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -100,6 +100,10 @@ export function DprListPage() {
 
   const newButton = (
     <>
+      <Link to="/stage-plan" className={buttonClass({ variant: 'secondary' })}>
+        <Milestone className="size-4" aria-hidden="true" />
+        Stage plan
+      </Link>
       {me && me.role !== 'supervisor' && (
         <Link to="/progress-update" className={buttonClass({ variant: 'secondary' })}>
           <MessageCircle className="size-4" aria-hidden="true" />

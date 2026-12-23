@@ -30,6 +30,7 @@ beforeEach(() => {
       { date: '2026-12-17', work: [] },
     ],
     stagesDone: [{ name: 'Plinth complete', date: '2026-12-17' }],
+    nextStages: [{ name: 'First floor slab', plannedDate: '2027-01-15' }, { name: 'Parapet', plannedDate: null }],
     photos: [{ id: newId(), caption: 'Plinth beam casting', date: '2026-12-16' }],
     client: { name: 'Mr Verma', mobile: '98765 43210' },
   };
@@ -86,4 +87,16 @@ it('a supervisor is not offered the client update', async () => {
   renderApp('/dpr');
   await screen.findByRole('heading', { name: 'Daily reports' });
   expect(screen.queryByRole('link', { name: 'Client update' })).toBeNull();
+});
+
+it('the update tells the client the next stages and their planned dates (Pass 8, 3.8)', async () => {
+  const { container } = renderApp(`/progress-update?projectId=${PROJECT.id}&to=2026-12-21`);
+  const link = await screen.findByRole('link', { name: 'Send on WhatsApp to Mr Verma' });
+  const text = decodeURIComponent(link.getAttribute('href')!.split('?text=')[1]!);
+  expect(text).toContain('Next stages: First floor slab, planned 15 Jan; Parapet');
+  const next = screen.getByRole('region', { name: 'Next stages' });
+  expect(within(next).getByText('First floor slab')).toBeTruthy();
+  expect(within(next).getByText('Planned 15 Jan')).toBeTruthy();
+  expect(within(next).getByText('No date yet')).toBeTruthy();
+  expectEachMessageOnce(container);
 });
