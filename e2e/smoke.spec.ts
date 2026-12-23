@@ -62,9 +62,9 @@ async function selectOptionContaining(page: Page, selectName: string, text: stri
   await select.selectOption(value!);
 }
 
-/** The status badge beside the bill's heading. */
+/** The status badge beside the bill's heading (first of the badges: Pass 8 adds Unpaid or Paid after it). */
 const billStatus = (page: Page) =>
-  page.getByRole('heading', { name: `Purchase bill ${BILL_NO}` }).locator('xpath=following-sibling::span[1]');
+  page.getByRole('heading', { name: `Purchase bill ${BILL_NO}` }).locator('xpath=following-sibling::span[1]/*[1]');
 
 test('owner, accountant and manager take a purchase bill from entry to a balanced trial balance', async ({ browser, request }) => {
   // --- users for the other roles, through the API ---------------------------------------------
