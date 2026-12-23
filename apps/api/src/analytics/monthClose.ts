@@ -86,6 +86,8 @@ export interface CloseCheck {
   detail: string;
   link: string;
 }
+/** Review M-4: the Month close GSTR-3B amount does not include Rule 37 (180-day) reversals. */
+export const GSTR3B_ESTIMATE_NOTE = 'Estimate before Rule 37 reversals. CA to confirm.';
 export interface TaxDate {
   kind: ComplianceKind;
   label: string;
@@ -233,9 +235,10 @@ export async function monthClose(db: DbOrTx, user: AuthUser, q: { month?: string
     }
     // A return is "Filed" only from its filing record; otherwise the portal is the place to check.
     const estimate = d.kind === 'gstr3b' && gst ? Math.max(0, gst.netPayablePaise) : null;
-    if (filed) return { ...base, amountPaise: estimate, state: 'filed', text: `Filed ${dateText(filed.filedOn)}, ARN ${filed.reference}`, note: null };
-    if (q.today > d.dueOn) return { ...base, amountPaise: estimate, state: 'date_passed', text: 'Date passed, check the portal', note: null };
-    return { ...base, amountPaise: estimate, state: 'due', text: `Due ${dateText(d.dueOn)}`, note: null };
+    const note = estimate === null ? null : GSTR3B_ESTIMATE_NOTE;
+    if (filed) return { ...base, amountPaise: estimate, state: 'filed', text: `Filed ${dateText(filed.filedOn)}, ARN ${filed.reference}`, note };
+    if (q.today > d.dueOn) return { ...base, amountPaise: estimate, state: 'date_passed', text: 'Date passed, check the portal', note };
+    return { ...base, amountPaise: estimate, state: 'due', text: `Due ${dateText(d.dueOn)}`, note };
   });
 
   const msme = await msmeDues(db, q.today).catch(() => null);

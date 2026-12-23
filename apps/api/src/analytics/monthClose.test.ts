@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { postEntry } from '../accounting/posting.js';
 import { call, voucherWorld, type Signed } from '../test/fixtures.js';
-import { monthClose } from './monthClose.js';
+import { GSTR3B_ESTIMATE_NOTE, monthClose } from './monthClose.js';
 
 // Pass 8, 4.8 (dashboard research, design 8 "Month close"): one read of the month's close checks.
 let w: Awaited<ReturnType<typeof voucherWorld>>;
@@ -76,6 +76,9 @@ describe('month close', () => {
     const before = await monthClose(w.db, auth(w.owner), { month: '2026-11', today: TODAY });
     expect(tax(before, 'gstr3b')).toMatchObject({ dueOn: '2026-12-20', state: 'date_passed', filed: null });
     expect(tax(before, 'gstr3b').text).toBe('Date passed, check the portal');
+    // Review M-4: the amount leaves out Rule 37 reversals, and says so.
+    expect(tax(before, 'gstr3b').note).toBe(GSTR3B_ESTIMATE_NOTE);
+    expect(GSTR3B_ESTIMATE_NOTE).toBe('Estimate before Rule 37 reversals. CA to confirm.');
     expect(JSON.stringify(before.taxDates)).not.toMatch(/Filed/);
     const early = await monthClose(w.db, auth(w.owner), { month: '2026-11', today: '2026-12-15' });
     expect(tax(early, 'gstr3b')).toMatchObject({ state: 'due', text: 'Due 20 Dec 2026' });
