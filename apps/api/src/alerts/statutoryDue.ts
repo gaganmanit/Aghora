@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, gte, lte, min } from 'drizzle-orm';
+import { and, asc, eq, gte, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   COMPLIANCE_KIND_LABEL,
@@ -15,7 +15,6 @@ import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
-import { journalEntries } from '../db/schema/accounting.js';
 import { complianceFilings } from '../db/schema/compliance.js';
 import { users } from '../db/schema/identity.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
@@ -54,20 +53,21 @@ export async function complianceDue(db: DbOrTx, from: string, to: string): Promi
   });
 }
 
-/** The first month to track: the setting `compliance.start_period`, else the month of the first posted journal. */
-async function startPeriod(db: DbOrTx): Promise<string | null> {
+/**
+ * The first month to track: the setting `compliance.start_period` (Settings, owner). Review I-4:
+ * migration 0074 sets it to the month of the deploy, and an empty setting means the current month,
+ * so the first run never raises a ticket for every month since the first journal.
+ */
+async function startPeriod(db: DbOrTx, today: string): Promise<string> {
   const set = await getSetting<string | null>(db, 'compliance.start_period').catch(() => null);
-  if (set) return set;
-  const [first] = await db.select({ date: min(journalEntries.date) }).from(journalEntries);
-  return first?.date ? first.date.slice(0, 7) : null;
+  return set || today.slice(0, 7);
 }
 
 registerEscalationSource('statutory_due', {
   label: 'Return or deposit due',
   async list(db, _rule, now) {
     const today = todayIst(now);
-    const from = await startPeriod(db);
-    if (!from) return [];
+    const from = await startPeriod(db, today);
     const items = await complianceDue(db, from, today.slice(0, 7));
     return items
       .filter((i) => !i.filed && plusDays(i.dueOn, -WARN_DAYS) <= today)

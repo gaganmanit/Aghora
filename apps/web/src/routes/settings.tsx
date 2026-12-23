@@ -230,7 +230,7 @@ const DEFS: Record<Key, Def> = {
   },
   'compliance.start_period': {
     label: 'Track return due dates from (month)',
-    hint: 'YYYY-MM. Blank: from the month of the first journal entry. Monthly filing assumed. CA to confirm.',
+    hint: 'YYYY-MM. Set when this release was installed. Blank: the current month only, so keep a month here. Monthly filing assumed. CA to confirm.',
     toDraft: (v) => String(v ?? ''),
     toValue: (d) => String(d).trim() || null,
   },

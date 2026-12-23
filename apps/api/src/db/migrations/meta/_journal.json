@@ -505,6 +505,13 @@
       "when": 1797303100000,
       "tag": "0073_dms_site_and_filings",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797303200000,
+      "tag": "0074_compliance_start_period",
+      "breakpoints": true
     }
   ]
 }
