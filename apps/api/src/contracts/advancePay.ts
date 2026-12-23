@@ -13,7 +13,8 @@ import { workOrders } from '../db/schema/contracts.js';
 import { voucherLines, vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { cashWarningsFor } from '../vouchers/cashLimits.js';
-import { createVoucher } from '../vouchers/service.js';
+import { createVoucher, registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
+import type { VoucherLineRow } from '../db/schema/vouchers.js';
 import { actorAndAudit, type AuditInfo } from './common.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -134,6 +135,26 @@ export async function payAdvance(tx: Tx, id: string, input: PayablePay, actor: A
     { kind: 'work_order_advance', id: wo.id },
   );
 }
+
+/**
+ * Review M-1: a voucher made by Pay advance keeps to the agreed advance. When it is sent for
+ * approval, and again at approval, its Dr 1140 for the contractor must not be more than the agreed
+ * advance less what is paid and less other vouchers waiting on the order (PAY_MORE_THAN_DUE).
+ */
+async function assertAdvanceWithinAgreed(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void> {
+  const [v] = await tx.select({ kind: vouchers.payableKind, id: vouchers.payableId }).from(vouchers).where(eq(vouchers.id, doc.id));
+  if (v?.kind !== 'work_order_advance' || !v.id) return;
+  const wo = await loadOrder(tx, v.id, true);
+  const advances = await systemAccount(tx, CONTRACTOR_ADVANCES_ACCOUNT);
+  const own = lines.filter((l) => l.accountId === advances.id && l.partyId === wo.contractorId).reduce((s, l) => s + l.debitPaise - l.creditPaise, 0);
+  if (own <= 0) return;
+  const due = await advancePayable(tx, wo);
+  const ownWaiting = ['draft', 'submitted', 'verified'].includes(doc.status) ? own : 0;
+  const limit = Math.max(0, wo.advancePaise - due.paidPaise - (due.waitingPaise - ownWaiting));
+  if (own > limit) throw new DomainError('PAY_MORE_THAN_DUE', 422, ERROR_MESSAGES.ADVANCE_MORE_THAN_DUE(rupeesText(limit)));
+}
+
+registerVoucherGuard({ beforeSubmit: assertAdvanceWithinAgreed, beforeApprove: assertAdvanceWithinAgreed });
 
 /** The office reads it; owner and accountant (vouchers.create) pay it. Never supervisors. */
 export async function advancePayRoutes(app: FastifyInstance): Promise<void> {

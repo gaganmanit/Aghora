@@ -11,9 +11,9 @@ import { accounts, journalEntries } from '../db/schema/accounting.js';
 import { purchaseBills } from '../db/schema/bills.js';
 import { raBills } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { voucherLines, vouchers } from '../db/schema/vouchers.js';
+import { voucherLines, vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
-import { createVoucher, waitingPayments, type VoucherDetail } from '../vouchers/service.js';
+import { createVoucher, registerVoucherGuard, waitingPayments, type VoucherDetail, type VoucherDoc } from '../vouchers/service.js';
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 
@@ -158,6 +158,28 @@ async function payableOf(db: DbOrTx, doc: PayableDoc): Promise<Payable> {
     status: payStatusOf(doc.docPaise, openPaise),
   };
 }
+
+/**
+ * Review M-1: a voucher made by a bill's Pay keeps to what is due. When it is sent for approval,
+ * and again at approval, its Dr 2110 for the bill's party must not be more than the bill's open
+ * amount, nor the party's open total less other payments waiting (PAY_MORE_THAN_DUE).
+ */
+async function assertBillPayWithinDue(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void> {
+  const [v] = await tx.select({ kind: vouchers.payableKind, id: vouchers.payableId }).from(vouchers).where(eq(vouchers.id, doc.id));
+  if ((v?.kind !== 'purchase_bill' && v?.kind !== 'ra_bill') || !v.id) return;
+  const bill = await loadPayable(tx, v.kind, v.id);
+  if (bill.status !== 'posted') return;
+  const creditors = await systemAccount(tx, '2110');
+  const own = lines.filter((l) => l.accountId === creditors.id && l.partyId === bill.partyId).reduce((s, l) => s + l.debitPaise - l.creditPaise, 0);
+  if (own <= 0) return;
+  const open = await openPayables(tx, { partyId: bill.partyId });
+  const openPaise = open.find((o) => o.id === bill.id)?.outstandingPaise ?? 0;
+  const partyOpen = open.reduce((s, o) => s + o.outstandingPaise, 0);
+  const limit = Math.max(0, Math.min(openPaise, partyOpen - (await waitingPayments(tx, bill.partyId, doc.id))));
+  if (own > limit) throw new DomainError('PAY_MORE_THAN_DUE', 422, ERROR_MESSAGES.PAY_MORE_THAN_DUE(rupeesText(limit)));
+}
+
+registerVoucherGuard({ beforeSubmit: assertBillPayWithinDue, beforeApprove: assertBillPayWithinDue });
 
 /** What is paid and still open on one bill, and what Pay would pay now. A bill not yet posted shows nothing to pay. */
 export async function payableFor(db: DbOrTx, kind: PayableKind, id: string): Promise<Payable> {
