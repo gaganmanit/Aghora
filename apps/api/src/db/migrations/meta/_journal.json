@@ -484,6 +484,13 @@
       "when": 1797302800000,
       "tag": "0070_stage_late_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797302900000,
+      "tag": "0071_labour_skill",
+      "breakpoints": true
     }
   ]
 }

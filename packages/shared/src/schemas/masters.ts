@@ -25,6 +25,28 @@ export function msmeDueDate(billDate: string, creditDays: number | null): string
 export const PROJECT_TYPES = ["turnkey", "development"] as const;
 export const PROJECT_STATUSES = ["active", "closed"] as const;
 export const PARTY_TYPES = ["client", "vendor", "contractor", "labour", "partner"] as const;
+
+/** Pass 8, 4.2: a labourer's skill, as the minimum wage notification groups them. */
+export const LABOUR_SKILLS = ["unskilled", "semi_skilled", "skilled", "highly_skilled"] as const;
+export type LabourSkill = (typeof LABOUR_SKILLS)[number];
+export const LABOUR_SKILL_LABEL: Record<LabourSkill, string> = {
+  unskilled: "Unskilled",
+  semi_skilled: "Semi-skilled",
+  skilled: "Skilled",
+  highly_skilled: "Highly skilled",
+};
+/** Minimum daily wage per skill (paise; null: not entered), as notified from `asFrom`. */
+export const minDailyWageSchema = z
+  .object({
+    asFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-10-01").nullable(),
+    unskilled: z.number().int().min(0).nullable(),
+    semi_skilled: z.number().int().min(0).nullable(),
+    skilled: z.number().int().min(0).nullable(),
+    highly_skilled: z.number().int().min(0).nullable(),
+  })
+  .strict();
+export type MinDailyWage = z.infer<typeof minDailyWageSchema>;
+export const MIN_WAGE_NOTE = "As notified by the Madhya Pradesh government. CA or labour office to confirm the current rates.";
 export type PartyType = (typeof PARTY_TYPES)[number];
 
 const upper = (v: unknown) => (typeof v === "string" ? v.trim().toUpperCase() : v);
@@ -60,6 +82,8 @@ const partyFields = {
   msmeType: z.enum(MSME_TYPES).nullish(),
   udyamNo: z.preprocess(upper, z.string().regex(UDYAM_RE, "Udyam number looks like UDYAM-MP-12-0012345")).nullish(),
   dailyRatePaise: z.number().int().nullish(),
+  /** Labour only: the skill the minimum wage is checked against (Pass 8, 4.2). */
+  skill: z.enum(LABOUR_SKILLS).nullish(),
   profitShareBps: z.number().int().min(0).max(10000).nullish(),
   active: z.boolean().optional(),
 };
@@ -196,4 +220,6 @@ export const SETTING_SCHEMAS = {
   "dashboard.default_design": z.string().trim().min(1).max(60).regex(/^[a-z0-9-]+$/),
   /** Escalation evaluator: hours between automatic runs (0 turns the timer off; it still runs on request). */
   "escalation.interval_minutes": z.number().int().min(0).max(1440),
+  /** Pass 8, 4.2: minimum daily wage per skill as notified by MP; the owner enters it. */
+  "labour.min_daily_wage": minDailyWageSchema,
 } as const satisfies Record<string, z.ZodTypeAny>;

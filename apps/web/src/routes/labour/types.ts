@@ -1,4 +1,4 @@
-import type { AttendanceStatus, DocStatus } from '@aghora/shared';
+import type { AttendanceStatus, DocStatus, LabourSkill } from '@aghora/shared';
 import type { DocCreator, HistoryStep } from '../../workflow';
 
 /** The labour section's own path; section routes are plain strings to the router's types. */
@@ -62,6 +62,8 @@ export interface WageSheetLine {
   /** From the sheet's payment voucher (Pass 8, 4.1); null while it has none. */
   setOffPaise?: number | null;
   netPaidPaise?: number | null;
+  /** The labourer's rate is below the minimum set for their skill (Pass 8, 4.2). */
+  belowMinimum?: { skill: LabourSkill; minimumPaise: number } | null;
 }
 
 export type WageSheetDetail = WageSheetSummary &

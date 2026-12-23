@@ -1,5 +1,5 @@
 import { and, asc, between, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
-import { ERROR_MESSAGES, WAGE_SHEET_PREFIX, wageAmount, type DocStatus, type VoucherLine, type WageSheetCreate, type WageSheetPay } from '@aghora/shared';
+import { ERROR_MESSAGES, WAGE_SHEET_PREFIX, wageAmount, type DocStatus, type LabourSkill, type MinDailyWage, type VoucherLine, type WageSheetCreate, type WageSheetPay } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
 import {
@@ -173,6 +173,7 @@ export async function getWageSheet(db: DbOrTx, id: string) {
       dailyRatePaise: wageSheetLines.dailyRatePaise,
       otPaise: wageSheetLines.otPaise,
       amountPaise: wageSheetLines.amountPaise,
+      skill: parties.skill,
     })
     .from(wageSheetLines)
     .innerJoin(parties, eq(parties.id, wageSheetLines.partyId))
@@ -185,6 +186,7 @@ export async function getWageSheet(db: DbOrTx, id: string) {
     .where(eq(wageSheets.id, id));
   const live = payment && payment.status !== 'cancelled';
   const split = live ? await paymentSplit(db, payment.id) : null;
+  const minimum = await getSetting<MinDailyWage | null>(db, 'labour.min_daily_wage').catch(() => null);
   const [confirmer] = sheet.earlierPaymentsConfirmedBy
     ? await db.select({ name: users.name }).from(users).where(eq(users.id, sheet.earlierPaymentsConfirmedBy))
     : [];
@@ -196,9 +198,9 @@ export async function getWageSheet(db: DbOrTx, id: string) {
      * Per line, from the sheet's own payment voucher (Pass 8, 4.1): the advance it sets off and
      * the cash it pays (Dr 2120 less Cr 1150). Null while the sheet has no live payment voucher.
      */
-    lines: lines.map((l) => {
+    lines: lines.map(({ skill, ...l }) => {
       const p = split?.get(l.partyId);
-      return { ...l, setOffPaise: split ? (p?.setOffPaise ?? 0) : null, netPaidPaise: split ? (p ? p.paidPaise - p.setOffPaise : 0) : null };
+      return { ...l, belowMinimum: belowMinimum(minimum, skill, l.dailyRatePaise), setOffPaise: split ? (p?.setOffPaise ?? 0) : null, netPaidPaise: split ? (p ? p.paidPaise - p.setOffPaise : 0) : null };
     }),
     /** The voucher that pays the sheet, if one was made (Pass 7, 4.5). */
     paymentVoucher: payment ?? null,
@@ -210,6 +212,15 @@ export async function getWageSheet(db: DbOrTx, id: string) {
 }
 
 export type WageSheetDetail = Awaited<ReturnType<typeof getWageSheet>>;
+
+/**
+ * Pass 8, 4.2 (research L2): the minimum for the labourer's skill when their rate is below it, as
+ * the owner entered it from the MP notification. A warning only; null without a skill or minimum.
+ */
+export function belowMinimum(minimum: MinDailyWage | null, skill: LabourSkill | null, ratePaise: number): { skill: LabourSkill; minimumPaise: number } | null {
+  const floor = skill && minimum ? minimum[skill] : null;
+  return floor != null && ratePaise < floor ? { skill: skill!, minimumPaise: floor } : null;
+}
 
 /** Per labourer on a payment voucher: wages paid (Dr 2120) and advance set off (Cr 1150). */
 async function paymentSplit(db: DbOrTx, voucherId: string) {

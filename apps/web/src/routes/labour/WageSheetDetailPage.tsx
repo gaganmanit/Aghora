@@ -1,4 +1,4 @@
-import { can, formatINR } from '@aghora/shared';
+import { can, formatINR, LABOUR_SKILL_LABEL } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Banknote, CalendarRange, ClipboardCheck, Clock, FolderKanban, Hash, IndianRupee, Printer, UserRound, Users } from 'lucide-react';
@@ -15,7 +15,19 @@ import { useWorkflowActions } from '../../components/WorkflowActions';
 import { wageSheetKey, type WageSheetDetail, type WageSheetLine, type WageSheetPayable } from './types';
 
 const columns: Column<WageSheetLine>[] = [
-  { header: 'Labourer', cell: (l) => <span className="font-medium text-slate-900">{l.partyName}</span> },
+  {
+    header: 'Labourer',
+    cell: (l) => (
+      <div>
+        <span className="font-medium text-slate-900">{l.partyName}</span>
+        {l.belowMinimum && (
+          <span className="mt-0.5 block text-label font-medium text-amber-800">
+            Below the minimum for {LABOUR_SKILL_LABEL[l.belowMinimum.skill].toLowerCase()} ({formatINR(l.belowMinimum.minimumPaise).replace(/\.00$/, '')})
+          </span>
+        )}
+      </div>
+    ),
+  },
   {
     header: 'Days',
     numeric: true,

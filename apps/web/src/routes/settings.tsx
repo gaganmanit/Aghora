@@ -1,4 +1,4 @@
-import { SETTING_SCHEMAS } from '@aghora/shared';
+import { LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
 import { Boxes, Building2, CircleCheck, ClipboardCheck, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren } from 'lucide-react';
@@ -23,7 +23,14 @@ interface Def {
   toDraft: (v: unknown) => Draft;
   /** Draft -> value to send (may be invalid; the schema decides). */
   toValue: (d: Draft) => unknown;
+  /** A setting with several parts: each part's label and unit (default %). */
+  parts?: Record<string, { label: string; unit?: '%' | '₹' | 'date' }>;
+  /** The label from the current draft (e.g. a date in it). */
+  labelFor?: (d: Draft) => string;
 }
+
+/** Rupees as typed -> paise, blank -> null. */
+const paiseOrNull = (s: string) => (s.trim() === '' ? null : Math.round(Number(s.replace(/,/g, '')) * 100));
 
 const text: Pick<Def, 'toDraft' | 'toValue'> = {
   toDraft: (v) => String(v ?? ''),
@@ -197,6 +204,20 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => String(v ?? ''),
     toValue: (d) => Number(d),
   },
+  'labour.min_daily_wage': {
+    label: 'Minimum daily wage',
+    hint: MIN_WAGE_NOTE,
+    labelFor: (d) => {
+      const from = (d as Record<string, string>).asFrom?.trim();
+      return from ? `Minimum daily wage (as notified by MP from ${from})` : 'Minimum daily wage (as notified by MP)';
+    },
+    parts: {
+      asFrom: { label: 'Notified from', unit: 'date' },
+      ...Object.fromEntries(LABOUR_SKILLS.map((k) => [k, { label: LABOUR_SKILL_LABEL[k], unit: '₹' as const }])),
+    },
+    toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number | string | null>).map(([k, x]) => [k, x == null ? '' : k === 'asFrom' ? String(x) : String(Number(x) / 100)])),
+    toValue: (d) => Object.fromEntries(Object.entries(d as Record<string, string>).map(([k, x]) => [k, k === 'asFrom' ? x.trim() || null : paiseOrNull(x)])),
+  },
   'tds.sections': {
     label: 'TDS rates (%)',
     toDraft: (v) => Object.fromEntries(Object.entries(v as Record<string, number>).map(([k, b]) => [k, pct(b)])),
@@ -264,7 +285,7 @@ const SECTIONS: Section[] = [
     title: 'Labour',
     description: 'Used to work out wages from attendance.',
     icon: HardHat,
-    keys: ['labour.hours_per_day', 'labour.ot_multiplier'],
+    keys: ['labour.hours_per_day', 'labour.ot_multiplier', 'labour.min_daily_wage'],
   },
   {
     id: 'stock',
@@ -351,21 +372,43 @@ function SettingField({ settingKey, draft, problem, onChange }: { settingKey: Ke
         )}
       </Field>
     );
+  const order = def.parts ? Object.keys(def.parts).filter((k) => k in draft) : Object.keys(draft);
   return (
     <fieldset className="sm:col-span-2">
-      <legend className="mb-1.5 text-sm font-medium text-slate-700">{def.label}</legend>
+      <legend className="mb-1.5 text-sm font-medium text-slate-700">{def.labelFor?.(draft) ?? def.label}</legend>
+      {def.hint && <p className="-mt-1 mb-2 text-label text-slate-500">{def.hint}</p>}
       <div className="grid gap-3 sm:grid-cols-3">
-        {Object.entries(draft).map(([k, v]) => (
-          <label key={k} className="block">
-            <span className="mb-1 block text-label font-medium text-slate-500">{k}</span>
-            <span className="relative block">
-              <Input inputMode="decimal" className="pr-8 text-right tabular-nums" value={v} onChange={(e) => onChange({ ...draft, [k]: e.target.value })} />
-              <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-slate-400" aria-hidden="true">
-                %
-              </span>
-            </span>
-          </label>
-        ))}
+        {order.map((k) => {
+          const part = def.parts?.[k];
+          const unit = part?.unit ?? '%';
+          return (
+            <label key={k} className="block">
+              <span className="mb-1 block text-label font-medium text-slate-500">{part?.label ?? k}</span>
+              {unit === 'date' ? (
+                <Input type="date" value={draft[k]} onChange={(e) => onChange({ ...draft, [k]: e.target.value })} />
+              ) : (
+                <span className="relative block">
+                  {unit === '₹' && (
+                    <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-slate-400" aria-hidden="true">
+                      ₹
+                    </span>
+                  )}
+                  <Input
+                    inputMode="decimal"
+                    className={unit === '₹' ? 'pl-7 text-right tabular-nums' : 'pr-8 text-right tabular-nums'}
+                    value={draft[k]}
+                    onChange={(e) => onChange({ ...draft, [k]: e.target.value })}
+                  />
+                  {unit === '%' && (
+                    <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-slate-400" aria-hidden="true">
+                      %
+                    </span>
+                  )}
+                </span>
+              )}
+            </label>
+          );
+        })}
       </div>
       {problem && (
         <p role="alert" className="mt-1.5 text-label font-medium text-red-700">

@@ -1,8 +1,9 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, type MsmeType, type PartyType } from '@aghora/shared';
+import { formatINR, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, type LabourSkill, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Controller, useForm, type Resolver } from 'react-hook-form';
+import { Controller, useForm, useWatch, type Resolver } from 'react-hook-form';
+import { useSettings } from '../../masterData';
 import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { CopyPlus, Landmark, Phone, UserRound } from 'lucide-react';
@@ -23,6 +24,8 @@ interface PartyValues {
   address: string | null;
   trade: string | null;
   dailyRatePaise: number | null;
+  /** Labour: '' when not set (Pass 8, 4.2). */
+  skill: LabourSkill | '';
   profitShareBps: number | null;
   /** Typed text; sent as whole days. */
   creditDays: string;
@@ -51,6 +54,7 @@ export function toPartyPayload(v: PartyValues) {
     address: blank(v.address),
     trade: blank(v.trade),
     dailyRatePaise: v.type === 'labour' ? v.dailyRatePaise : null,
+    skill: v.type === 'labour' && v.skill ? v.skill : null,
     profitShareBps: v.type === 'partner' ? v.profitShareBps : null,
     creditDays: isSupplier(v.type) && v.creditDays.trim() !== '' ? Number(v.creditDays.trim()) : null,
     msmeType: isSupplier(v.type) && v.msmeType ? v.msmeType : null,
@@ -101,6 +105,7 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
       address: party?.address ?? '',
       trade: party?.trade ?? '',
       dailyRatePaise: party?.dailyRatePaise ?? null,
+      skill: party?.skill ?? '',
       profitShareBps: party?.profitShareBps ?? null,
       creditDays: party?.creditDays != null ? String(party.creditDays) : '',
       msmeType: party?.msmeType ?? '',
@@ -195,6 +200,17 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
                 render={({ field }) => <MoneyInput value={field.value} onChange={field.onChange} invalid={!!err('dailyRatePaise')} />}
               />
             </FormField>
+            <FormField label="Skill" hint="Checked against the minimum daily wage in Settings.">
+              <Select {...register('skill')}>
+                <option value="">Not set</option>
+                {LABOUR_SKILLS.map((k) => (
+                  <option key={k} value={k}>
+                    {LABOUR_SKILL_LABEL[k]}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <MinimumWageWarning control={control} />
           </>
         )}
         {type === 'partner' && (
@@ -277,5 +293,21 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
         </Dialog>
       )}
     </form>
+  );
+}
+
+/**
+ * Pass 8, 4.2: "Below the minimum for skilled (₹500)" when the daily rate is under the minimum the
+ * owner entered for the skill. A warning only: the labourer is saved at the agreed rate.
+ */
+function MinimumWageWarning({ control }: { control: import('react-hook-form').Control<PartyValues> }) {
+  const [rate, skill] = useWatch({ control, name: ['dailyRatePaise', 'skill'] });
+  const minimum = useSettings().data?.get('labour.min_daily_wage') as MinDailyWage | null | undefined;
+  const floor = skill && minimum ? minimum[skill] : null;
+  if (floor == null || rate == null || Number.isNaN(rate) || rate >= floor) return null;
+  return (
+    <Callout tone="warning" className="sm:col-span-2" title={`Below the minimum for ${LABOUR_SKILL_LABEL[skill as LabourSkill].toLowerCase()} (${formatINR(floor).replace(/\.00$/, '')})`}>
+      {MIN_WAGE_NOTE}
+    </Callout>
   );
 }

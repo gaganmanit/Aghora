@@ -151,6 +151,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'escalation.interval_minutes': 15,
   /** Pass 8, 1.4: interest on partners' capital (bps a year) as the deed allows; null: the deed allows none. CA to confirm. */
   'partners.interest_bps': null,
+  // Pass 8, Group 4: minimum daily wage per skill as notified by MP (owner enters; CA or labour office to confirm).
+  'labour.min_daily_wage': { asFrom: null, unskilled: null, semi_skilled: null, skilled: null, highly_skilled: null },
 };
 
 export interface SeedOptions {

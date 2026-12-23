@@ -51,6 +51,8 @@ export const parties = pgTable(
     trade: text('trade'),
     dailyRatePaise: bigint('daily_rate_paise', { mode: 'number' }),
     profitShareBps: integer('profit_share_bps'),
+    /** Labour: skill for the minimum wage check (Pass 8, 4.2). */
+    skill: text('skill', { enum: ['unskilled', 'semi_skilled', 'skilled', 'highly_skilled'] }),
     /** Vendors: name over the shop, credit allowed, and the last physical verification. */
     tradeName: text('trade_name'),
     creditDays: integer('credit_days'),

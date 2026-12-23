@@ -12,6 +12,7 @@ export interface Party {
   bank: { accountName?: string; accountNo: string; ifsc: string; bankName?: string } | null;
   trade: string | null;
   dailyRatePaise: number | null;
+  skill?: import('@aghora/shared').LabourSkill | null;
   profitShareBps: number | null;
   /** Shop or brand name (vendors, contractors). */
   tradeName?: string | null;
