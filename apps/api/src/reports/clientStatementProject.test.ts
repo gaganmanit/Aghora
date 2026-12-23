@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bookings, bookingStages } from '../db/schema/sales.js';
+import { setSetting } from '../masters/settings.js';
 import { attachReceipt, billWorld, call, type BillWorld } from '../test/fixtures.js';
 
 /**
@@ -34,6 +35,8 @@ async function booking(projectId: string, amountPaise: number) {
 let cancelledInvoiceId: string;
 beforeAll(async () => {
   w = await billWorld();
+  // Receipts here land in Cash in Hand above the cash receipt limit (Pass 9, 1.2), which is tested in vouchers/cashLimits.test.ts.
+  await setSetting(w.db, 'cash.receipt_limit_paise', 100_000_000_000);
   // Project A: a demand of ₹10,00,000 and a receipt of ₹4,00,000. Project B: a demand of ₹7,00,000.
   const a = await booking(w.projectId, 100_000_000);
   const { voucherId } = ok(await call(w.app, w.accountant, 'POST', `/api/bookings/${a.id}/receipts`, { kind: 'payment', date: '2026-12-02', cashBankAccountId: w.A['1110'], amountPaise: 40_000_000 }), 201);

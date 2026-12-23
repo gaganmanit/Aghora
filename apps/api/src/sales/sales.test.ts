@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { fyOf } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
+import { setSetting } from '../masters/settings.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { projects } from '../db/schema/masters.js';
 import { commissions, leadActivities } from '../db/schema/sales.js';
@@ -16,6 +17,8 @@ const FY = fyOf(today);
 
 beforeAll(async () => {
   w = await billWorld();
+  // These receipts land in Cash in Hand for amounts above the cash receipt limit (Pass 9, 1.2), which is tested in vouchers/cashLimits.test.ts.
+  await setSetting(w.db, 'cash.receipt_limit_paise', 100_000_000_000);
   for (const code of ['1400', '1410', '2160', '2400', '5710']) w.A[code] = (await systemAccount(w.db, code)).id;
   const [p] = await w.db
     .insert(projects)

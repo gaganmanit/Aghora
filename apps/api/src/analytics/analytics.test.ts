@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { systemAccount } from '../accounting/accounts.js';
 import { todayIst } from '../approvals/workflow.js';
 import { auditLog } from '../db/schema/documents.js';
+import { setSetting } from '../masters/settings.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { gstReturnMonth, headOf } from './analytics.js';
 
@@ -25,6 +26,8 @@ async function voucher(body: Record<string, unknown>, submitOnly = false) {
 
 beforeAll(async () => {
   w = await billWorld();
+  // Receipts here land in Cash in Hand above the cash receipt limit (Pass 9, 1.2), which is tested in vouchers/cashLimits.test.ts.
+  await setSetting(w.db, 'cash.receipt_limit_paise', 100_000_000_000);
   w.A['5200'] = (await systemAccount(w.db, '5200')).id;
   // November: ₹2,00,000 cement and ₹50,000 labour paid in cash on P-1.
   await voucher({ type: 'payment', date: '2026-11-15', narration: 'Cement, cash', projectId: w.projectId, lines: [{ accountId: w.A['5100'], projectId: w.projectId, debitPaise: 20_000_000 }, { accountId: w.A['1110'], creditPaise: 20_000_000 }] });

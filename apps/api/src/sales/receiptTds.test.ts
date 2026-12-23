@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { bookingReceipts, bookings } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
+import { setSetting } from '../masters/settings.js';
 import { attachReceipt, call, entryLines, voucherWorld, type VoucherWorld } from '../test/fixtures.js';
 
 // Pass 7, 2.6 (research B3): TDS the client deducted (194-IA on property, 194C on works).
@@ -23,6 +24,8 @@ async function post(voucherId: string) {
 
 beforeAll(async () => {
   w = await voucherWorld();
+  // These receipts land in Cash in Hand for amounts above the cash receipt limit (Pass 9, 1.2), which is tested in vouchers/cashLimits.test.ts.
+  await setSetting(w.db, 'cash.receipt_limit_paise', 100_000_000_000);
   const [b] = await w.db.insert(bookings).values({
     bookingNo: 'BK/FIX/' + randomUUID(), kind: 'turnkey', projectId: w.projectId, clientPartyId: w.clientId,
     bookingDate: '2026-12-01', agreementDate: '2026-12-01', agreementValuePaise: 6_000_000_000, gstBps: 0, stage: 'booked', createdBy: w.accountant.id,

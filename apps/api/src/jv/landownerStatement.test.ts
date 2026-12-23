@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { projects } from '../db/schema/masters.js';
 import { bookings } from '../db/schema/sales.js';
+import { setSetting } from '../masters/settings.js';
 import { call, SAMPLE, upload, voucherWorld, type VoucherWorld } from '../test/fixtures.js';
 
 // Pass 7, 2.8 (research J2): what a revenue-share JV owes the landowners, less the advance paid.
@@ -22,6 +23,8 @@ const parcel = (over: object) => ({
 
 beforeAll(async () => {
   w = await voucherWorld();
+  // Receipts here land in Cash in Hand above the cash receipt limit (Pass 9, 1.2), which is tested in vouchers/cashLimits.test.ts.
+  await setSetting(w.db, 'cash.receipt_limit_paise', 100_000_000_000);
   const [p] = await w.db.insert(projects).values({ code: 'JVR-1', name: 'Fictional revenue share', type: 'development', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
   projectId = p!.id;
   revenueJv = ok(await call(w.app, w.manager, 'POST', '/api/jv', parcel({

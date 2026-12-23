@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { postEntry, type PostLine } from '../accounting/posting.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { bookingExtras, bookings } from '../db/schema/sales.js';
+import { setSetting } from '../masters/settings.js';
 import { attachReceipt, billWorld, call, type BillWorld } from '../test/fixtures.js';
 import { budgetVsActual } from './analytics.js';
 
@@ -44,6 +45,8 @@ const row = async (projectId: string) => (await budgetVsActual(w.db, { projectId
 
 beforeAll(async () => {
   w = await billWorld();
+  // Receipts here land in Cash in Hand above the cash receipt limit (Pass 9, 1.2), which is tested in vouchers/cashLimits.test.ts.
+  await setSetting(w.db, 'cash.receipt_limit_paise', 100_000_000_000);
   site = await project();
   bookingId = await booking(site);
   // ₹10,00,000 in from the client; ₹12,50,000 paid out for the site in two payments.

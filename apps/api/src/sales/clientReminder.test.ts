@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parties } from '../db/schema/masters.js';
 import { bookings, bookingStages } from '../db/schema/sales.js';
+import { setSetting } from '../masters/settings.js';
 import { attachReceipt, billWorld, call, type BillWorld } from '../test/fixtures.js';
 
 // Pass 8, 2.4 (research B2): the client's statement and a WhatsApp reminder of an overdue demand.
@@ -43,6 +44,8 @@ const reminder = (id: string) => call(w.app, w.accountant, 'GET', `/api/bookings
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T05:00:00Z') });
   w = await billWorld();
+  // These receipts land in Cash in Hand for amounts above the cash receipt limit (Pass 9, 1.2), which is tested in vouchers/cashLimits.test.ts.
+  await setSetting(w.db, 'cash.receipt_limit_paise', 100_000_000_000);
   await w.db.update(parties).set({ phone: '9876543210' }).where(eq(parties.id, w.gstClientId));
   const b = await booking(w.gstClientId, [['Plinth', 100_000_000], ['Roof slab', 50_000_000], ['Finishing', 50_000_000]]);
   bookingId = b.id;
