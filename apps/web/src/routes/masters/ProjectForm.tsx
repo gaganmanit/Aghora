@@ -170,14 +170,29 @@ export const reraBankAccounts = (accounts: Account[]) => {
 };
 
 /** Pass 8, 2.5: the owner names the RERA registration and the separate bank account holding 70% of collections. */
-function ReraSettings({ project }: { project: Project & { reraNo?: string | null; reraAccountId?: string | null } }) {
+function ReraSettings({ project }: { project: Project & { reraNo?: string | null; reraAccountId?: string | null; reraAccountFrom?: string | null } }) {
   const qc = useQueryClient();
   const banks = reraBankAccounts(useAccounts().data ?? []);
   const [reraNo, setReraNo] = useState(project.reraNo ?? '');
   const [accountId, setAccountId] = useState(project.reraAccountId ?? '');
+  // Pass 9, 2.6: money counts from this day (blank: today when the account is saved). Changing the
+  // date of the same account needs a reason.
+  const [from, setFrom] = useState(project.reraAccountFrom ?? '');
+  const [reason, setReason] = useState('');
+  const sameAccount = !!accountId && accountId === project.reraAccountId;
+  const fromChanged = !!from && from !== (sameAccount ? project.reraAccountFrom : null);
+  const needsReason = sameAccount && !!project.reraAccountFrom && fromChanged;
   const save = useMutation({
     mutationFn: () =>
-      api<Project>(`/api/projects/${project.id}/rera`, { method: 'PUT', body: { reraNo: reraNo.trim() || null, reraAccountId: accountId || null } }),
+      api<Project>(`/api/projects/${project.id}/rera`, {
+        method: 'PUT',
+        body: {
+          reraNo: reraNo.trim() || null,
+          reraAccountId: accountId || null,
+          ...(accountId && fromChanged ? { reraAccountFrom: from } : {}),
+          ...(needsReason ? { reason: reason.trim() } : {}),
+        },
+      }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['projects'] });
       toast.success('RERA account saved', `${project.code} ${project.name}`);
@@ -207,9 +222,19 @@ function ReraSettings({ project }: { project: Project & { reraNo?: string | null
             ))}
           </Select>
         </FormField>
+        {accountId && (
+          <FormField label="Counted from" hint="The day the bank designated the account. Money before it is shown apart, not counted. Blank: today.">
+            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </FormField>
+        )}
+        {needsReason && (
+          <FormField label="Why does the date change?" hint="At least 5 characters; kept in the audit log">
+            <Input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+          </FormField>
+        )}
       </div>
       <div>
-        <Button type="button" variant="secondary" loading={save.isPending} onClick={() => save.mutate()}>
+        <Button type="button" variant="secondary" loading={save.isPending} disabled={needsReason && reason.trim().length < 5} onClick={() => save.mutate()}>
           Save RERA account
         </Button>
       </div>

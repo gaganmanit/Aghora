@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { ERROR_MESSAGES, geofenceRule, projectCreateSchema, projectPatchSchema, projectReraSchema } from '@aghora/shared';
+import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
@@ -107,8 +108,22 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         const [taken] = await tx.select({ code: projects.code }).from(projects).where(and(eq(projects.reraAccountId, body.reraAccountId), ne(projects.id, id)));
         if (taken) throw new DomainError('RERA_ACCOUNT_IN_USE', 409, ERROR_MESSAGES.RERA_ACCOUNT_IN_USE(taken.code));
       }
-      const [after] = await tx.update(projects).set({ reraNo: body.reraNo, reraAccountId: body.reraAccountId }).where(eq(projects.id, id)).returning();
-      await writeAudit(tx, { ...auditContext(req), action: 'rera', entity: 'projects', entityId: id, before: { reraNo: before.reraNo, reraAccountId: before.reraAccountId }, after: body });
+      // Pass 9, 2.6: money counts from the day the account was designated: today when an account
+      // is first chosen (or changed), unless given; changing the date of the same account needs a reason.
+      const sameAccount = !!body.reraAccountId && body.reraAccountId === before.reraAccountId;
+      const reraAccountFrom = !body.reraAccountId ? null : body.reraAccountFrom ?? (sameAccount ? before.reraAccountFrom : null) ?? todayIst();
+      if (sameAccount && before.reraAccountFrom && reraAccountFrom !== before.reraAccountFrom && !body.reason) {
+        throw new DomainError('RERA_FROM_REASON', 422, ERROR_MESSAGES.RERA_FROM_REASON);
+      }
+      const [after] = await tx.update(projects).set({ reraNo: body.reraNo, reraAccountId: body.reraAccountId, reraAccountFrom }).where(eq(projects.id, id)).returning();
+      await writeAudit(tx, {
+        ...auditContext(req),
+        action: 'rera',
+        entity: 'projects',
+        entityId: id,
+        before: { reraNo: before.reraNo, reraAccountId: before.reraAccountId, reraAccountFrom: before.reraAccountFrom },
+        after: { reraNo: body.reraNo, reraAccountId: body.reraAccountId, reraAccountFrom, ...(body.reason ? { reason: body.reason } : {}) },
+      });
       return after!;
     });
   });

@@ -49,7 +49,8 @@ describe('RERA account', () => {
 
   it('only the owner sets it', async () => {
     fails(await setRera(w.manager, devId, { reraNo: 'P-BPL-26-1234', reraAccountId: reraBank }), 403, 'FORBIDDEN');
-    const saved = ok(await setRera(w.owner, devId, { reraNo: 'P-BPL-26-1234', reraAccountId: reraBank }));
+    // Pass 9, 2.6: designated from 1 Dec, before the receipts below.
+    const saved = ok(await setRera(w.owner, devId, { reraNo: 'P-BPL-26-1234', reraAccountId: reraBank, reraAccountFrom: '2026-12-01' }));
     expect(saved).toMatchObject({ reraNo: 'P-BPL-26-1234', reraAccountId: reraBank });
     const audits = await w.db.select().from(auditLog).where(and(eq(auditLog.entityId, devId), eq(auditLog.action, 'rera')));
     expect(audits).toHaveLength(1);
@@ -81,6 +82,8 @@ describe('RERA account', () => {
     expect(r).toEqual({
       reraNo: 'P-BPL-26-1234',
       accountName: 'Fictional RERA designated account',
+      accountFrom: '2026-12-01',
+      beforePaise: 0,
       collectionsPaise: 1_000_000_000,
       requiredPaise: 700_000_000,
       paidInPaise: 600_000_000,

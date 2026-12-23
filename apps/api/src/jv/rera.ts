@@ -23,7 +23,8 @@ export async function developmentProject(db: DbOrTx, projectId: string) {
  * Pass 8, 2.5: the RERA 70% account of a development project. Collections are the posted booking
  * receipts on the project (token and payment, gross of the client's TDS); 70% of them must be held.
  * Paid in is every posted debit to the designated bank ledger (receipts and contra transfers),
- * taken out its credits; short is what the balance lacks of the 70%. Whether GST and TDS count in
+ * taken out its credits, both from the day the account was designated (Pass 9, 2.6; what it held
+ * before is shown apart, not counted); short is what the balance lacks of the 70%. Whether GST and TDS count in
  * "amounts realised" is for the CA (RERA_NOTE).
  */
 export async function reraAccount(db: DbOrTx, projectId: string) {
@@ -39,24 +40,34 @@ export async function reraAccount(db: DbOrTx, projectId: string) {
   let accountName: string | null = null;
   let paidInPaise = 0;
   let takenOutPaise = 0;
+  let beforePaise = 0;
   if (p.reraAccountId) {
     const [a] = await db.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, p.reraAccountId));
     accountName = a?.name ?? null;
+    // Pass 9, 2.6: only lines dated on or after the designation count; earlier ones make "before".
+    const from = p.reraAccountFrom;
+    const counted = from ? sql`${journalEntries.date} >= ${from}` : sql`true`;
     const [m] = await db
       .select({
-        debit: sql<number>`coalesce(sum(${journalLines.debitPaise}), 0)::bigint`.mapWith(Number),
-        credit: sql<number>`coalesce(sum(${journalLines.creditPaise}), 0)::bigint`.mapWith(Number),
+        debit: sql<number>`coalesce(sum(${journalLines.debitPaise}) filter (where ${counted}), 0)::bigint`.mapWith(Number),
+        credit: sql<number>`coalesce(sum(${journalLines.creditPaise}) filter (where ${counted}), 0)::bigint`.mapWith(Number),
+        before: sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}) filter (where not ${counted}), 0)::bigint`.mapWith(Number),
       })
       .from(journalLines)
       .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
       .where(eq(journalLines.accountId, p.reraAccountId));
     paidInPaise = m?.debit ?? 0;
     takenOutPaise = m?.credit ?? 0;
+    beforePaise = m?.before ?? 0;
   }
   const balancePaise = paidInPaise - takenOutPaise;
   return {
     reraNo: p.reraNo,
     accountName,
+    /** The day the account was designated: paid in and taken out count from it. */
+    accountFrom: p.reraAccountFrom,
+    /** The balance before that day: shown, not counted (CA to confirm). */
+    beforePaise,
     collectionsPaise,
     requiredPaise,
     paidInPaise,

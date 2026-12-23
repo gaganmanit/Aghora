@@ -310,4 +310,5 @@ export const ERROR_MESSAGES = {
   CHOICE_NOT_OPEN: 'This choice is already made or withdrawn, so it cannot be changed.',
   CHOICE_NOT_CHOSEN: 'Record the client\'s choice first; only a choice over its allowance becomes an extra.',
   CHOICE_EXTRA_LINKED: 'This choice already has an extra. Withdraw that extra first to add another.',
+  RERA_FROM_REASON: 'Say why the RERA account date changes, in at least 5 characters.',
 } as const;

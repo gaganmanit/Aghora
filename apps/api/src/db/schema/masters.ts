@@ -105,6 +105,8 @@ export const projects = pgTable(
     reraNo: text('rera_no'),
     /** Pass 8, 2.5: the bank ledger (under 1120) holding 70% of allottees' money; references accounts. */
     reraAccountId: uuid('rera_account_id'),
+    /** Pass 9, 2.6: the day the RERA account was designated; money counts from it. */
+    reraAccountFrom: date('rera_account_from'),
   },
   (t) => [
     check('projects_type_check', sql`${t.type} in ('turnkey', 'development')`),

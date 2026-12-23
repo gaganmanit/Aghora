@@ -487,7 +487,14 @@ export const bookingExtraDemandSchema = z.object({ invoiceDate: dateSchema, dueD
 
 /** 2.5: a development project's RERA number and the bank ledger that holds 70% (owner only). */
 export const projectReraSchema = z
-  .object({ reraNo: z.string().trim().min(1).max(60).nullable(), reraAccountId: uuid.nullable() })
+  .object({
+    reraNo: z.string().trim().min(1).max(60).nullable(),
+    reraAccountId: uuid.nullable(),
+    /** Pass 9, 2.6: the day the account was designated (today when first chosen, unless given). */
+    reraAccountFrom: dateSchema.nullish(),
+    /** Pass 9, 2.6: why the date changes (needed when it does). */
+    reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300).nullish(),
+  })
   .strict();
 
 // --- Pass 9, Group 2 --------------------------------------------------------------------------

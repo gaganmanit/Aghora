@@ -2,12 +2,16 @@ import { formatINR } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Callout, Card, cn } from '../../components/ui';
+import { Callout, Card, cn, formatDate } from '../../components/ui';
 
 /** GET /api/projects/:id/rera-account (Pass 8, 2.5). */
 export interface ReraAccount {
   reraNo: string | null;
   accountName: string | null;
+  /** Pass 9, 2.6: the day the account was designated; paid in and taken out count from it. */
+  accountFrom: string | null;
+  /** Pass 9, 2.6: what the account held before that day (not counted). */
+  beforePaise: number;
   collectionsPaise: number;
   requiredPaise: number;
   paidInPaise: number;
@@ -21,7 +25,8 @@ export const reraAccountKey = (projectId: string) => ['projects', projectId, 're
 
 /**
  * Pass 8, 2.5: the RERA 70% account of a development project: collections, the 70% to hold, what was
- * paid in and taken out, and the shortfall. Shows nothing for a project that is not a development.
+ * paid in and taken out (from the day the account was designated, Pass 9, 2.6), and the shortfall.
+ * Shows nothing for a project that is not a development.
  */
 export function ReraAccountCard({ projectId }: { projectId: string }) {
   const q = useQuery({
@@ -49,6 +54,7 @@ export function ReraAccountCard({ projectId }: { projectId: string }) {
             {' · '}
             {r.accountName ?? 'No RERA bank account chosen yet. The owner chooses it on the project.'}
           </p>
+          {r.accountFrom && <p className="mb-2 text-label text-slate-500">Counted from {formatDate(r.accountFrom)}</p>}
           <dl className="divide-y divide-slate-100">
             {row('Collected from buyers', r.collectionsPaise)}
             {row('70% to hold', r.requiredPaise)}
@@ -56,6 +62,11 @@ export function ReraAccountCard({ projectId }: { projectId: string }) {
             {row('Taken out', r.takenOutPaise)}
             {row('Balance', r.balancePaise, true)}
           </dl>
+          {r.accountFrom && r.beforePaise !== 0 && (
+            <p className="mt-2 text-sm text-slate-600 tabular-nums">
+              {`In the account before ${formatDate(r.accountFrom)}: ${formatINR(r.beforePaise).replace(/\.00$/, '')} (not counted; CA to confirm)`}
+            </p>
+          )}
           <p className={cn('mt-2 text-sm font-semibold', r.shortPaise > 0 ? 'text-red-700' : 'text-emerald-700')}>
             {r.shortPaise > 0 ? `Short ${formatINR(r.shortPaise).replace(/\.00$/, '')}` : 'The 70% is held.'}
           </p>
