@@ -341,6 +341,10 @@ export const grnWithoutOrderSchema = z
       .min(1, "Add at least one item")
       .max(50)
       .refine((ls) => new Set(ls.map((l) => l.itemId)).size === ls.length, "Each item can appear once"),
+    /** Review I-4: one id per delivery the person means, kept across retries on a poor network. */
+    requestId: z.string().uuid().optional(),
+    /** Review I-4: the login that opened the form; another login is refused. */
+    expectedOperatorId: z.string().uuid().optional(),
   })
   .strict();
 export type GrnWithoutOrder = z.infer<typeof grnWithoutOrderSchema>;

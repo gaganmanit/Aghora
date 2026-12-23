@@ -419,6 +419,10 @@ export const stockIssueReturnSchema = z
     qty: positiveQtySchema,
     reason: z.string().trim().min(3, "Say why it is returned (at least 3 letters)").max(300),
     date: dateSchema,
+    /** Review I-4: one id per return the person means, kept across retries on a poor network. */
+    requestId: z.string().uuid().optional(),
+    /** Review I-4: the login that opened the dialog; another login is refused. */
+    expectedOperatorId: z.string().uuid().optional(),
   })
   .strict();
 export type StockIssueReturn = z.infer<typeof stockIssueReturnSchema>;

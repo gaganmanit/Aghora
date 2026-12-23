@@ -70,6 +70,8 @@ describe('delivery without an order', () => {
     await waitFor(() => expect(sent).toBeTruthy());
     expect(sent).toMatchObject({ withoutOrder: true, projectId: PROJECT.id, vendorId: vendor.id, challanNo: 'FIC-CH-9', lines: [{ itemId: sand.id, qtyReceived: '12' }] });
     expect(JSON.stringify(sent)).not.toMatch(/rate/i);
+    // Review I-4: the save carries the operator's request id.
+    expect(sent).toMatchObject({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), expectedOperatorId: supervisor.id });
     // Lands on the saved delivery, which waits for its order and cannot be recorded yet.
     expect(await screen.findByRole('status', { name: 'Waiting for an order' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Record delivery' })).toBeNull();

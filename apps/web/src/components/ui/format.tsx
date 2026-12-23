@@ -12,15 +12,24 @@ export function formatDate(iso: string | null | undefined): string {
 }
 
 /**
+ * The India date (YYYY-MM-DD) of an instant: "2026-12-12T19:00:00Z" (00:30 on 13 Dec in India) →
+ * "2026-12-13". A plain date is returned as it is; anything unreadable too. Use it, never
+ * `.slice(0, 10)` of a timestamp, which gives the UTC day (wrong before 05:30 in India).
+ */
+export function istDateOf(iso: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return iso;
+  return new Date(at + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+/**
  * The day in India of an instant: "2026-12-12T19:00:00Z" (00:30 on 13 Dec in India) →
  * "13 Dec 2026". A plain date ("2026-12-12") is shown as it is.
  */
 export function formatIstDate(iso: string | null | undefined): string {
   if (!iso) return '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return formatDate(iso);
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return iso;
-  return formatDate(new Date(at + 330 * 60_000).toISOString().slice(0, 10));
+  return formatDate(istDateOf(iso));
 }
 
 /** "2026-12-12" → "12 Dec" (lists where the year is obvious). */

@@ -31,7 +31,9 @@ const movement = (over: Record<string, unknown>) => ({
   slipId: null, returnedQty: '0.000', createdByName: 'supervisor user', createdAt: `${TODAY}T05:00:00.000Z`, ...over,
 });
 const todays = movement({});
-const older = movement({ date: '2026-12-01', qty: '-5.000', contractorName: null });
+const older = movement({ date: '2026-12-01', qty: '-5.000', contractorName: null, createdAt: '2026-12-01T05:00:00.000Z' });
+// Review M-8: keyed in today for yesterday; the supervisor can still give it back.
+const backlog = movement({ date: '2026-12-01', qty: '-4.000', contractorName: null });
 
 beforeEach(() => {
   localStorage.clear();
@@ -80,7 +82,41 @@ describe('return to stock', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Return to stock' }));
     await waitFor(() => expect(sent).toBeTruthy());
     expect(sent!.url).toBe(`/api/stock/issues/${todays.id}/return`);
-    expect(sent!.body).toEqual({ qty: '8', reason: 'Unused after the pour', date: TODAY });
+    expect(sent!.body).toEqual({ qty: '8', reason: 'Unused after the pour', date: TODAY, requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), expectedOperatorId: supervisor.id });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Return to stock' })).toBeNull());
   });
+
+  // Review I-4: a lost answer is retried with the same request id, so the return is saved once.
+  it('a retry after a dropped connection sends the same request id', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post('/api/stock/issues/:id/return', async ({ request }) => {
+        bodies.push((await request.json()) as Record<string, unknown>);
+        if (bodies.length === 1) return HttpResponse.error();
+        return HttpResponse.json({ ...todays, id: newId(), type: 'RETURN', qty: '8.000' }, { status: 200 });
+      }),
+    );
+    renderApp('/stock');
+    await userEvent.click(await screen.findByText('Fictional cement OPC 53'));
+    const drawer = await screen.findByRole('dialog', { name: 'Fictional cement OPC 53' });
+    await userEvent.click((await within(drawer).findAllByRole('button', { name: 'Return to stock' }))[0]!);
+    const dialog = await screen.findByRole('dialog', { name: 'Return to stock' });
+    expect(within(dialog).queryByLabelText('Date')).toBeNull();
+    await userEvent.type(within(dialog).getByLabelText('Quantity returned (bag)'), '8');
+    await userEvent.type(within(dialog).getByLabelText('Why is it returned?'), 'Unused after the pour');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Return to stock' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Return to stock' }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]!.requestId).toBe(bodies[0]!.requestId);
+  });
+
+  it('an issue keyed in today for an earlier day can be returned on site', async () => {
+    server.use(http.get('/api/stock/movements', () => HttpResponse.json([backlog, older])));
+    renderApp('/stock');
+    await userEvent.click(await screen.findByText('Fictional cement OPC 53'));
+    const drawer = await screen.findByRole('dialog', { name: 'Fictional cement OPC 53' });
+    expect(await within(drawer).findAllByRole('button', { name: 'Return to stock' })).toHaveLength(1);
+  });
 });
+

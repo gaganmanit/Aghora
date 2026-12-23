@@ -88,3 +88,28 @@ describe('new labourer from the site', () => {
     expect(vendor.statusCode).toBe(422);
   });
 });
+
+// Pass 9 review I-4: a new labourer sent twice is added once, and a second person with the same
+// name on the labour list is a question, not a silent duplicate.
+describe('new labourer, retried', () => {
+  it('the same request id returns the first labourer', async () => {
+    const requestId = (await import('node:crypto')).randomUUID();
+    const body = { name: 'Suresh (fictional)', skill: 'unskilled', requestId, expectedOperatorId: w.supervisor.id };
+    const first = ok(await go(w.supervisor, 'POST', `/api/projects/${w.projectId}/labourers`, body), 201);
+    const again = ok(await go(w.supervisor, 'POST', `/api/projects/${w.projectId}/labourers`, body), 200);
+    expect(again.id).toBe(first.id);
+    const rows = await w.db.select().from(parties).where(and(eq(parties.type, 'labour'), eq(parties.name, 'Suresh (fictional)')));
+    expect(rows).toHaveLength(1);
+    const changed = await go(w.supervisor, 'POST', `/api/projects/${w.projectId}/labourers`, { ...body, skill: 'skilled' });
+    expect(changed.statusCode).toBe(409);
+    expect(changed.json().code).toBe('LABOURER_REQUEST_CHANGED');
+  });
+
+  it('a labourer with the same name asks first, then adds when confirmed', async () => {
+    const res = await go(w.supervisor, 'POST', `/api/projects/${w.projectId}/labourers`, { name: '  suresh   (FICTIONAL) ', skill: 'unskilled' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'LABOURER_POSSIBLE_DUPLICATE' });
+    expect(res.json().message).toContain('Suresh (fictional)');
+    ok(await go(w.supervisor, 'POST', `/api/projects/${w.projectId}/labourers`, { name: 'Suresh (fictional)', skill: 'unskilled', confirmDuplicate: true }), 201);
+  });
+});

@@ -59,10 +59,41 @@ describe('New labourer', () => {
     await userEvent.selectOptions(screen.getByLabelText(/Skill/), 'skilled');
     expect(screen.getByRole('dialog', { name: 'New labourer' }).textContent).toContain('The office sets the daily rate');
     await userEvent.click(screen.getByRole('button', { name: 'Add labourer' }));
-    await waitFor(() => expect(posts).toEqual([{ name: 'Ramesh (fictional)', skill: 'skilled' }]));
+    await waitFor(() => expect(posts).toEqual([{ name: 'Ramesh (fictional)', skill: 'skilled', requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), expectedOperatorId: expect.any(String) }]));
     expect(await screen.findByRole('button', { name: 'Ramesh (fictional) present' })).toBeTruthy();
     expect(document.body.textContent).not.toContain('₹');
     expectEachMessageOnce(container);
+  });
+
+  // Review I-4: a retry keeps the request id; the same name is a question, then "Add anyway".
+  it('a retry keeps the request id, and the same name asks first', async () => {
+    asUser('supervisor');
+    const posts: Array<Record<string, unknown>> = [];
+    const ramesh = { id: newId(), type: 'labour', name: 'Mahesh (fictional)', phone: null, skill: 'skilled', active: true };
+    server.use(
+      http.post(`/api/projects/${PROJECT.id}/labourers`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        posts.push(body);
+        if (posts.length === 1) return HttpResponse.error();
+        if (!body.confirmDuplicate) return HttpResponse.json({ code: 'LABOURER_POSSIBLE_DUPLICATE', message: ERROR_MESSAGES.LABOURER_POSSIBLE_DUPLICATE('Mahesh (fictional)') }, { status: 409 });
+        return HttpResponse.json(ramesh, { status: 201 });
+      }),
+    );
+    const { container } = renderApp('/labour');
+    await userEvent.click((await screen.findAllByRole('button', { name: 'New labourer' }))[0]!);
+    await userEvent.type(screen.getByLabelText(/Name/), 'Mahesh (fictional)');
+    await userEvent.selectOptions(screen.getByLabelText(/Skill/), 'skilled');
+    await userEvent.click(screen.getByRole('button', { name: 'Add labourer' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Add labourer' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]!.requestId).toBe(posts[0]!.requestId);
+    expect(await screen.findByText(/already on the labour list/)).toBeTruthy();
+    expectEachMessageOnce(container);
+    await userEvent.click(screen.getByRole('button', { name: 'Add anyway' }));
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2]).toMatchObject({ confirmDuplicate: true });
+    expect(posts[2]!.requestId).not.toBe(posts[1]!.requestId);
   });
 
   it('the office sees new labourers and sets the rate', async () => {

@@ -87,6 +87,7 @@ export const CONFLICT_MESSAGES = {
   GRN_CHANGED: RECOVERY.changed('delivery') + ' Check the quantities and date first.',
   GRN_DATE_CHANGED: 'Someone else changed the date of this delivery. Look at the latest delivery, then try again.',
   GRN_REQUEST_CHANGED: RECOVERY.savedDifferently('delivery'),
+  GRN_OPERATOR_CHANGED: RECOVERY.otherLogin('delivery'),
   HANDOVER_CHANGED: RECOVERY.changed('handover'),
   HIRE_CHANGED: RECOVERY.changed('hire'),
   INDENT_ALLOCATION_CHANGED:
@@ -119,6 +120,10 @@ export const CONFLICT_MESSAGES = {
   SNAG_CHANGED: RECOVERY.changed('snag'),
   STOCK_ISSUE_CHANGED: RECOVERY.savedDifferently('stock issue'),
   STOCK_ISSUE_OPERATOR_CHANGED: RECOVERY.otherLogin('stock issue'),
+  STOCK_RETURN_CHANGED: RECOVERY.savedDifferently('return'),
+  STOCK_RETURN_OPERATOR_CHANGED: RECOVERY.otherLogin('return'),
+  LABOURER_REQUEST_CHANGED: RECOVERY.savedDifferently('labourer'),
+  LABOURER_OPERATOR_CHANGED: RECOVERY.otherLogin('labourer'),
   TASK_CHANGED: RECOVERY.changed('task'),
   TASK_OPERATOR_CHANGED: RECOVERY.otherLogin('task'),
   TRANSFER_CHANGED: RECOVERY.changed('transfer') + ' Check it before you send it for approval.',
@@ -335,5 +340,7 @@ export const ERROR_MESSAGES = {
   // Pass 9 review fixes.
   HANDOVER_BOOKING_UNCLEAR: 'This handover does not match one booking of the project, so we cannot tell what the client owes. Choose the booking on the handover first.',
   HANDOVER_BOOKING_NOT_LIVE: 'Choose a live booking of this project.',
+  RETURN_DATE_TODAY: 'On site a return to stock is dated today. Ask the manager to enter an earlier date.',
+  LABOURER_POSSIBLE_DUPLICATE: (names: string) => `${names} is already on the labour list. Add a new labourer only if this is a different person.`,
   GSTIN_PAN_MISMATCH_SAVED: (pan: string) => `The PAN saved for this party is not the one in its GSTIN (${pan}). Correct the PAN or the GSTIN when you can; other changes still save.`,
 } as const;

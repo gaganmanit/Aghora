@@ -116,6 +116,12 @@ export const newLabourerSchema = z
     name: z.string().trim().min(2, "Enter the labourer's name").max(150),
     phone: z.string().trim().regex(/^\+?\d{10,15}$/, "Phone must be 10 to 15 digits").nullish(),
     skill: z.enum(LABOUR_SKILLS),
+    /** Review I-4: one id per labourer the person means, kept across retries on a poor network. */
+    requestId: z.string().uuid().optional(),
+    /** Review I-4: the login that opened the dialog; another login is refused. */
+    expectedOperatorId: z.string().uuid().optional(),
+    /** Add even though a labourer with the same name is on the list (after LABOURER_POSSIBLE_DUPLICATE). */
+    confirmDuplicate: z.boolean().optional(),
   })
   .strict();
 export type NewLabourer = z.infer<typeof newLabourerSchema>;

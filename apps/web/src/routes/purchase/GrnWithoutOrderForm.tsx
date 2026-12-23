@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Camera, Plus, Save, Trash2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
+import { useMe } from '../../auth';
 import { uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { shrinkPhoto } from '../../components/shrinkPhoto';
@@ -80,13 +81,19 @@ function GrnWithoutOrderForm() {
   const invalid = Object.values(headErr).some(Boolean) || rows.some((r) => Object.values(rowErr(r)).some(Boolean));
   const setRow = (key: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
+  const me = useMe().data;
+  const requestId = useRef(crypto.randomUUID());
   const save = useMutation({
+    retry: false,
     mutationFn: async () => {
       if (!saved.current) {
         const made = await api<GrnDetail>('/api/grns', {
           method: 'POST',
           body: {
             withoutOrder: true,
+            // Review I-4: the same id on every retry, so a lost answer does not make two deliveries.
+            requestId: requestId.current,
+            ...(me ? { expectedOperatorId: me.id } : {}),
             projectId,
             vendorId,
             grnDate,
@@ -108,6 +115,10 @@ function GrnWithoutOrderForm() {
     onSuccess: async (id) => {
       await refreshProcurement(qc);
       void navigate({ to: '/deliveries/$id', params: { id } });
+    },
+    onError: (error) => {
+      // A refusal saved nothing (before the delivery itself was saved): the next try is a new request.
+      if (!saved.current && error instanceof ApiError && [400, 403, 409, 422].includes(error.status)) requestId.current = crypto.randomUUID();
     },
   });
 

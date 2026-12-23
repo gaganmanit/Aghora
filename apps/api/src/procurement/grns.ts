@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
@@ -53,7 +54,7 @@ import { reverseMovements } from '../inventory/common.js';
 import { loadParty } from '../bills/common.js';
 import { loadItems } from './common.js';
 
-import { findGrnRequest, grnRequestFields, replayGrnRequest } from './grnRequest.js';
+import { findGrnRequest, grnRequestFields, lockGrnRequest, replayGrnRequest } from './grnRequest.js';
 import { nextRevision, ifMatchRevision, revisionChanged } from '../db/revision.js';
 
 const DOC_TYPE = 'grn';
@@ -262,13 +263,36 @@ export async function createGrn(tx: Tx, input: GrnCreate, user: AuthUser, audit:
   return after;
 }
 
+/** Review I-4: a waiting delivery's request identity, scoped to the operator, as an ordered one's is. */
+function waitingRequestFields(input: GrnWithoutOrder, actorId: string) {
+  if (!input.requestId) return { requestId: null, requestFingerprint: null };
+  const requestFingerprint = createHash('sha256').update(JSON.stringify({
+    actorId: actorId.toLowerCase(), withoutOrder: true, projectId: input.projectId.toLowerCase(), vendorId: input.vendorId.toLowerCase(), grnDate: input.grnDate,
+    challanNo: input.challanNo ?? null, vehicleNo: input.vehicleNo ?? null, notes: input.notes ?? null,
+    lines: input.lines.map((l) => ({ itemId: l.itemId.toLowerCase(), qtyReceived: milliToQty(qtyToMilli(l.qtyReceived)) })),
+  })).digest('hex');
+  return { requestId: input.requestId.toLowerCase(), requestFingerprint };
+}
+
 /**
  * Pass 9, 1.5: a delivery recorded with no order (grn.create on the user's sites): an active
  * supplier, active items and the quantities received. It saves as a draft that waits for the
  * office's order; no rate is asked or kept.
  */
-export async function createGrnWithoutOrder(tx: Tx, input: GrnWithoutOrder, user: AuthUser, audit: AuditInfo = {}): Promise<GrnDetail> {
+export async function createGrnWithoutOrder(tx: Tx, input: GrnWithoutOrder, user: AuthUser, audit: AuditInfo = {}): Promise<GrnDetail & { replayed?: true }> {
   assertProjectAccess(user, input.projectId);
+  // Review I-4: a retried save (same operator, same request id) returns the first delivery.
+  const request = waitingRequestFields(input, user.id);
+  if (request.requestId) {
+    if (input.expectedOperatorId && input.expectedOperatorId.toLowerCase() !== user.id.toLowerCase()) throw conflict('GRN_OPERATOR_CHANGED');
+    await lockGrnRequest(tx, user.id, request.requestId);
+    const [first] = await tx.select({ id: grns.id, projectId: grns.projectId, fingerprint: grns.requestFingerprint }).from(grns).where(and(eq(grns.createdBy, user.id), eq(grns.requestId, request.requestId)));
+    if (first) {
+      assertProjectAccess(user, first.projectId);
+      if (first.fingerprint !== request.requestFingerprint) throw conflict('GRN_REQUEST_CHANGED');
+      return { ...(await getGrn(tx, first.id)), replayed: true };
+    }
+  }
   const [project] = await tx.select({ id: projects.id, status: projects.status }).from(projects).where(eq(projects.id, input.projectId));
   if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
   if (project.status !== 'active') throw new DomainError('PROJECT_CLOSED', 422, 'The project is closed');
@@ -281,6 +305,7 @@ export async function createGrnWithoutOrder(tx: Tx, input: GrnWithoutOrder, user
       purchaseOrderId: null,
       projectId: input.projectId,
       vendorId: input.vendorId,
+      ...request,
       grnDate: input.grnDate,
       challanNo: input.challanNo ?? null,
       vehicleNo: input.vehicleNo ?? null,
@@ -587,8 +612,8 @@ export async function grnRoutes(app: FastifyInstance): Promise<void> {
     if ((req.body as { withoutOrder?: unknown } | null)?.withoutOrder !== undefined) {
       const input = grnWithoutOrderSchema.parse(req.body);
       const { audit } = actorAndAudit(req);
-      const made = await app.db.transaction((tx) => createGrnWithoutOrder(tx, input, req.user, audit));
-      return reply.status(201).send(await view(req.user, made));
+      const { replayed, ...made } = await app.db.transaction((tx) => createGrnWithoutOrder(tx, input, req.user, audit));
+      return reply.status(replayed ? 200 : 201).send(await view(req.user, made));
     }
     const body = grnCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);

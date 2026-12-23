@@ -1,10 +1,11 @@
 import type { Role } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Undo2 } from 'lucide-react';
-import { useId, useState } from 'react';
-import { api } from '../../api';
+import { useId, useRef, useState } from 'react';
+import { api, ApiError } from '../../api';
+import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Dialog, Field, formatDate, Input, Textarea, toast } from '../../components/ui';
+import { Button, Dialog, Field, formatDate, Input, istDateOf, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { fmtQty, STOCK_KEY, type StockMovement } from '../purchase/types';
 
@@ -27,12 +28,13 @@ export function returnableMilli(m: MovementRow): number {
 
 /**
  * Pass 9, 3.2: who may give an issue back. Anyone who issues stock, on the day it was made (India
- * date); after that the manager or the owner. The API checks the same.
+ * date: the day it is dated or, review M-8, the day it was keyed in); after that the manager or
+ * the owner. The API checks the same.
  */
 export function mayReturn(role: Role, m: MovementRow, today = todayIst()): boolean {
   if (returnableMilli(m) === 0) return false;
   if (role === 'owner' || role === 'manager') return true;
-  return role === 'supervisor' && m.date === today;
+  return role === 'supervisor' && (m.date === today || (!!m.createdAt && istDateOf(m.createdAt) === today));
 }
 
 /**
@@ -42,7 +44,12 @@ export function mayReturn(role: Role, m: MovementRow, today = todayIst()): boole
  */
 export function IssueReturnDialog({ issue, onClose }: { issue: MovementRow; onClose: () => void }) {
   const qc = useQueryClient();
+  const me = useMe().data;
   const formId = useId();
+  // Review I-4: one id per return meant, kept while the phone retries; a refusal saved nothing.
+  const requestId = useRef(crypto.randomUUID());
+  // Review M-2: on site a return is dated today; the office may date it back to the issue.
+  const office = me?.role === 'owner' || me?.role === 'manager';
   const left = returnableMilli(issue);
   const leftText = `${fmtQty((left / 1000).toFixed(3))} ${issue.uom}`;
   const [qty, setQty] = useState('');
@@ -55,7 +62,15 @@ export function IssueReturnDialog({ issue, onClose }: { issue: MovementRow; onCl
     date: !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < issue.date || date > todayIst() ? `Choose a date from ${formatDate(issue.date)} to today` : undefined,
   };
   const save = useMutation({
-    mutationFn: () => api(`/api/stock/issues/${issue.id}/return`, { method: 'POST', body: { qty: qty.trim(), reason: reason.trim(), date } }),
+    retry: false,
+    mutationFn: () =>
+      api(`/api/stock/issues/${issue.id}/return`, {
+        method: 'POST',
+        body: { qty: qty.trim(), reason: reason.trim(), date: office ? date : todayIst(), requestId: requestId.current, ...(me ? { expectedOperatorId: me.id } : {}) },
+      }),
+    onError: (error) => {
+      if (error instanceof ApiError && [400, 403, 409, 422].includes(error.status)) requestId.current = crypto.randomUUID();
+    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: STOCK_KEY });
       toast.success(`${fmtQty(qty.trim())} ${issue.uom} back in stock`);
@@ -98,9 +113,13 @@ export function IssueReturnDialog({ issue, onClose }: { issue: MovementRow; onCl
         <Field label={`Quantity returned (${issue.uom})`} error={tried ? errs.qty : undefined} hint={tried && errs.qty ? undefined : `Up to ${leftText}`}>
           <Input inputMode="decimal" inputSize="lg" className="text-right text-lg font-semibold tabular-nums" value={qty} aria-invalid={tried && !!errs.qty} onChange={(e) => (save.reset(), setQty(e.target.value))} />
         </Field>
-        <Field label="Date" error={tried ? errs.date : undefined}>
-          <Input type="date" inputSize="lg" min={issue.date} max={todayIst()} value={date} onChange={(e) => (save.reset(), setDate(e.target.value))} />
-        </Field>
+        {office ? (
+          <Field label="Date" error={tried ? errs.date : undefined}>
+            <Input type="date" inputSize="lg" min={issue.date} max={todayIst()} value={date} onChange={(e) => (save.reset(), setDate(e.target.value))} />
+          </Field>
+        ) : (
+          <p className="self-end pb-2 text-sm text-slate-600">Returned today, {formatDate(todayIst())}</p>
+        )}
         <Field label="Why is it returned?" className="sm:col-span-2" error={tried ? errs.reason : undefined}>
           <Textarea rows={2} maxLength={300} value={reason} placeholder="e.g. Unused after the pour" onChange={(e) => (save.reset(), setReason(e.target.value))} />
         </Field>

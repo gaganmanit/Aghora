@@ -9,6 +9,7 @@ import {
   integer,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -150,3 +151,29 @@ export const attendance = pgTable(
 );
 
 export type AttendanceRow = typeof attendance.$inferSelect;
+
+/**
+ * Pass 9 review I-4 (migration 0092): the operator's request id for a new labourer added on site,
+ * so a tap retried on a poor network returns the labourer already added instead of a second one.
+ */
+export const labourerRequests = pgTable(
+  'labourer_requests',
+  {
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    requestId: uuid('request_id').notNull(),
+    requestFingerprint: text('request_fingerprint').notNull(),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'labourer_requests_pk', columns: [t.createdBy, t.requestId] }),
+    check('labourer_requests_fingerprint_check', sql`${t.requestFingerprint} ~ '^[a-f0-9]{64}$'`),
+  ],
+);

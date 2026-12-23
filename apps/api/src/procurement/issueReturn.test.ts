@@ -82,13 +82,17 @@ describe('return an issue to stock', () => {
   });
 
   it('supervisor only on the same day', async () => {
-    const old = ok(await call(w.app, w.manager, 'POST', '/api/stock/issues', { projectId: w.projectId, itemId: cement, date: daysAgo(2), qty: '5' }), 201);
-    const res = ok(await giveBack(old.id, { qty: '1' }), 403);
+    // Keyed in two days ago (review M-8: an issue keyed in today for an earlier day can still go back on site).
+    const [old] = await w.db.insert(stockMovements).values({
+      projectId: w.projectId, itemId: cement, date: daysAgo(2), type: 'ISSUE', qty: '-5', unitCostPaise: 38_000, valuePaise: -190_000, sourceType: 'issue',
+      createdBy: w.manager.id, createdAt: new Date(Date.now() - 2 * 86_400_000),
+    }).returning();
+    const res = ok(await giveBack(old!.id, { qty: '1' }), 403);
     expect(res).toMatchObject({ code: 'RETURN_SAME_DAY_ONLY', message: ERROR_MESSAGES.RETURN_SAME_DAY_ONLY });
-    ok(await giveBack(old.id, { qty: '1' }, w.manager), 201);
-    expect(ok(await giveBack(old.id, { qty: '1', date: daysAgo(3) }, w.manager), 422).code).toBe('RETURN_BEFORE_ISSUE');
+    ok(await giveBack(old!.id, { qty: '1' }, w.manager), 201);
+    expect(ok(await giveBack(old!.id, { qty: '1', date: daysAgo(3) }, w.manager), 422).code).toBe('RETURN_BEFORE_ISSUE');
     // The accountant does not issue stock, so cannot return it either.
-    expect((await giveBack(old.id, { qty: '1' }, w.accountant)).statusCode).toBe(403);
+    expect((await giveBack(old!.id, { qty: '1' }, w.accountant)).statusCode).toBe(403);
     // A supervisor off the site cannot see the issue.
     await call(w.app, w.owner, 'PUT', `/api/users/${w.supervisor.id}/projects`, { projectIds: [w.otherProjectId] });
     const today = ok(await call(w.app, w.manager, 'POST', '/api/stock/issues', { projectId: w.projectId, itemId: cement, date: TODAY, qty: '2' }), 201);

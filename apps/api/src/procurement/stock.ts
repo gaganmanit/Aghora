@@ -21,6 +21,7 @@ import {
 import { docNotFound, todayIst } from '../approvals/workflow.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
+import { assertPeriodOpen } from '../accounting/periods.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -220,6 +221,18 @@ export async function issueSlip(tx: Tx, input: StockIssueSlip, user: AuthUser, a
   return { slipId, movements: lines.map((l) => made.get(l.itemId)!) };
 }
 
+/** The India date of a moment. */
+const istDateOf = (at: Date) => new Date(at.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+
+/** Review I-4: a return's request identity, scoped to the operator and the issue it gives back. */
+function returnRequestFields(movementId: string, input: StockIssueReturn, actorId: string) {
+  if (!input.requestId) return { requestId: null, requestFingerprint: null };
+  const requestFingerprint = createHash('sha256').update(JSON.stringify({
+    actorId: actorId.toLowerCase(), movementId: movementId.toLowerCase(), date: input.date, qty: milliToQty(qtyToMilli(input.qty)), reason: input.reason.trim(),
+  })).digest('hex');
+  return { requestId: input.requestId.toLowerCase(), requestFingerprint };
+}
+
 /**
  * Pass 9, 3.2: material given back to stock against an issue (a contractor's unused bags, or a
  * wrong quantity typed). The issue stays as it is; a RETURN movement names it, with its project,
@@ -229,15 +242,34 @@ export async function issueSlip(tx: Tx, input: StockIssueSlip, user: AuthUser, a
  * (RETURN_MORE_THAN_ISSUED). Anyone who issues stock may return an issue on the day it was made
  * (India date); after that, only a manager or the owner (RETURN_SAME_DAY_ONLY, 403).
  */
-export async function returnIssue(tx: Tx, movementId: string, input: StockIssueReturn, user: AuthUser, audit: AuditInfo = {}) {
+export async function returnIssue(tx: Tx, movementId: string, input: StockIssueReturn, user: AuthUser, audit: AuditInfo = {}): Promise<ReturnType<typeof issueView> & { replayed?: true }> {
+  // Review I-4: a retried return (same operator, same request id) is the first one, not a second.
+  const request = returnRequestFields(movementId, input, user.id);
+  if (request.requestId) {
+    if (input.expectedOperatorId && input.expectedOperatorId.toLowerCase() !== user.id.toLowerCase()) throw conflict('STOCK_RETURN_OPERATOR_CHANGED');
+    await lockStockIssueRequest(tx, user.id, request.requestId);
+    const [first] = await tx.select().from(stockMovements).where(and(eq(stockMovements.createdBy, user.id), eq(stockMovements.requestId, request.requestId)));
+    if (first) {
+      assertProjectAccess(user, first.projectId);
+      if (first.type !== 'RETURN' || first.requestFingerprint !== request.requestFingerprint) throw conflict('STOCK_RETURN_CHANGED');
+      return { ...issueView(first), replayed: true };
+    }
+  }
   const [issue] = await tx.select().from(stockMovements).where(eq(stockMovements.id, movementId)).for('update');
   if (!issue) throw docNotFound();
   assertProjectAccess(user, issue.projectId);
   if (issue.type !== 'ISSUE' || issue.sourceType !== 'issue') throw new DomainError('RETURN_NOT_AN_ISSUE', 422, ERROR_MESSAGES.RETURN_NOT_AN_ISSUE);
-  if (user.role !== 'owner' && user.role !== 'manager' && issue.date !== todayIst()) {
+  const today = todayIst();
+  const office = user.role === 'owner' || user.role === 'manager';
+  // Review M-8: on site, "the day it was made" is the day it was dated or the day it was keyed in.
+  if (!office && issue.date !== today && istDateOf(issue.createdAt) !== today) {
     throw new DomainError('RETURN_SAME_DAY_ONLY', 403, ERROR_MESSAGES.RETURN_SAME_DAY_ONLY);
   }
+  // Review M-2: never a future date; on site, today; and the month must be open even at no value.
+  if (input.date > today) throw new DomainError('FUTURE_DATE', 422, 'A return cannot be dated in the future.');
   if (input.date < issue.date) throw new DomainError('RETURN_BEFORE_ISSUE', 422, ERROR_MESSAGES.RETURN_BEFORE_ISSUE);
+  if (!office && input.date !== today) throw new DomainError('RETURN_DATE_TODAY', 422, ERROR_MESSAGES.RETURN_DATE_TODAY);
+  await assertPeriodOpen(tx, input.date);
   await lockStock(tx, issue.projectId, issue.itemId);
   const [back] = await tx
     .select({
@@ -295,6 +327,7 @@ export async function returnIssue(tx: Tx, movementId: string, input: StockIssueR
       contractorId: issue.contractorId,
       workOrderId: issue.workOrderId,
       returnsMovementId: issue.id,
+      ...request,
       createdBy: user.id,
     })
     .returning();
@@ -513,8 +546,8 @@ export async function stockRoutes(app: FastifyInstance): Promise<void> {
     const { movementId } = returnParams.parse(req.params);
     const body = stockIssueReturnSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
-    const mv = await app.db.transaction((tx) => returnIssue(tx, movementId, body, req.user, audit));
-    return reply.status(201).send(req.user.role === 'supervisor' ? noMoney(mv) : mv);
+    const { replayed, ...mv } = await app.db.transaction((tx) => returnIssue(tx, movementId, body, req.user, audit));
+    return reply.status(replayed ? 200 : 201).send(req.user.role === 'supervisor' ? noMoney(mv) : mv);
   });
 
   app.post('/api/stock/issues', { preHandler: [app.authenticate, requirePermission('stock.issue')] }, async (req, reply) => {

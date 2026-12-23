@@ -419,7 +419,8 @@ export const stockMovements = pgTable(
     check('stock_movements_return_check', sql`(${t.type} = 'RETURN') = (${t.returnsMovementId} is not null)`),
     check('stock_movements_qty_check', sql`${t.qty} <> 0`),
     check('stock_movements_unit_cost_check', sql`${t.unitCostPaise} >= 0`),
-    check('stock_movements_issue_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[a-f0-9]{64}$' and ${t.type} = 'ISSUE' and ${t.sourceType} = 'issue')`),
+    // Review I-4 (migration 0092): a return may carry a request id too.
+    check('stock_movements_issue_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[a-f0-9]{64}$' and ((${t.type} = 'ISSUE' and ${t.sourceType} = 'issue') or (${t.type} = 'RETURN' and ${t.sourceType} = 'return')))`),
     uniqueIndex('stock_movements_issue_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     index('stock_movements_project_item_idx').on(t.projectId, t.itemId),
     index('stock_movements_source_idx').on(t.sourceType, t.sourceId),

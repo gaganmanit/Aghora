@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ACTIONS,
@@ -19,7 +20,8 @@ import { auditContext, writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { DomainError } from '../errors.js';
+import { labourerRequests } from '../db/schema/labour.js';
+import { DomainError, conflict } from '../errors.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
 import { confirmEarlierPayments, createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable, wageSlip } from './wages.js';
 
@@ -77,19 +79,45 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/projects/:id/labourers', { preHandler: [app.authenticate, requirePermission('attendance.mark')] }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
     assertProjectAccess(req.user, id);
-    const body = newLabourerSchema.parse(req.body);
+    const { requestId, expectedOperatorId, confirmDuplicate, ...body } = newLabourerSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
-    const created = await app.db.transaction(async (tx) => {
+    const out = await app.db.transaction(async (tx) => {
       const [project] = await tx.select({ id: projects.id, code: projects.code }).from(projects).where(eq(projects.id, id));
       if (!project) throw new DomainError('PROJECT_NOT_FOUND', 404, 'Project not found');
+      const shown = { id: parties.id, type: parties.type, name: parties.name, phone: parties.phone, skill: parties.skill, active: parties.active };
+      // Review I-4: a tap retried on a poor network returns the labourer already added.
+      const fingerprint = requestId
+        ? createHash('sha256').update(JSON.stringify({ actorId: req.user.id.toLowerCase(), projectId: id.toLowerCase(), name: body.name, phone: body.phone ?? null, skill: body.skill })).digest('hex')
+        : null;
+      if (requestId) {
+        if (expectedOperatorId && expectedOperatorId.toLowerCase() !== req.user.id.toLowerCase()) throw conflict('LABOURER_OPERATOR_CHANGED');
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('labourer_request'), hashtext(${`${req.user.id.toLowerCase()}:${requestId.toLowerCase()}`}))`);
+        const [first] = await tx.select().from(labourerRequests).where(and(eq(labourerRequests.createdBy, req.user.id), eq(labourerRequests.requestId, requestId.toLowerCase())));
+        if (first) {
+          if (first.requestFingerprint !== fingerprint || first.projectId !== id) throw conflict('LABOURER_REQUEST_CHANGED');
+          const [row] = await tx.select(shown).from(parties).where(eq(parties.id, first.partyId));
+          return { row: row!, replayed: true };
+        }
+      }
+      // Review I-4: an active labourer with the same name is a question first ("Add anyway?").
+      if (confirmDuplicate !== true) {
+        const same = await tx
+          .select({ name: parties.name })
+          .from(parties)
+          .where(and(eq(parties.type, 'labour'), eq(parties.active, true), sql`lower(regexp_replace(btrim(${parties.name}), '\\s+', ' ', 'g')) = ${body.name.trim().replace(/\s+/g, ' ').toLowerCase()}`));
+        if (same.length > 0) {
+          throw new DomainError('LABOURER_POSSIBLE_DUPLICATE', 409, ERROR_MESSAGES.LABOURER_POSSIBLE_DUPLICATE(same.map((p) => p.name).join(', ')));
+        }
+      }
       const [row] = await tx
         .insert(parties)
         .values({ type: 'labour', name: body.name, phone: body.phone ?? null, skill: body.skill, dailyRatePaise: null, active: true })
-        .returning({ id: parties.id, type: parties.type, name: parties.name, phone: parties.phone, skill: parties.skill, active: parties.active });
-      await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'parties', entityId: row!.id, after: { ...body, type: 'labour', dailyRatePaise: null, note: `added on site at ${project.code}`, projectId: id } });
-      return row!;
+        .returning(shown);
+      if (requestId) await tx.insert(labourerRequests).values({ createdBy: req.user.id, requestId: requestId.toLowerCase(), requestFingerprint: fingerprint!, partyId: row!.id, projectId: id });
+      await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'parties', entityId: row!.id, after: { ...body, type: 'labour', dailyRatePaise: null, note: `added on site at ${project.code}`, projectId: id, ...(confirmDuplicate ? { confirmedDuplicate: true } : {}) } });
+      return { row: row!, replayed: false };
     });
-    return reply.status(201).send(created);
+    return reply.status(out.replayed ? 200 : 201).send(out.row);
   });
 
   /** Pass 9, 4.1: active labourers with no daily rate yet ("New on site, rate to set"), for the office. */
