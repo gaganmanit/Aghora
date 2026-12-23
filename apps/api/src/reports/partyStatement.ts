@@ -19,6 +19,11 @@ export interface PartyStatement {
   closingPaise: number;
   /** we_owe: a supplier's or contractor's credit, or a client's advance; they_owe: the other way. */
   side: 'we_owe' | 'they_owe';
+  /**
+   * Review M-7: of the closing balance, the contractor's retention held on 2150 (credit), which is
+   * not yet due. "Payable to you" leaves it out. Always 0 for a client.
+   */
+  retentionHeldPaise: number;
   open: OpenPayable[] | OpenDocument[];
 }
 
@@ -81,5 +86,15 @@ export async function partyStatement(db: DbOrTx, partyId: string, q: { from: str
   const open = client
     ? (await openInvoices(db, q.projectId)).filter((d) => d.partyId === partyId)
     : (await openPayables(db, { partyId })).filter((d) => !q.projectId || d.projectId === q.projectId);
-  return { party, from: q.from, to: q.to, openingPaise, rows, closingPaise, side: owedToUs ? 'they_owe' : 'we_owe', open };
+  let retentionHeldPaise = 0;
+  if (!client) {
+    const retention = await systemAccount(db, '2150');
+    const [held] = await db
+      .select({ net: sql<number>`coalesce(sum(${journalLines.creditPaise} - ${journalLines.debitPaise}), 0)::bigint`.mapWith(Number) })
+      .from(journalLines)
+      .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+      .where(and(scope, eq(journalLines.accountId, retention.id), lte(journalEntries.date, q.to)));
+    retentionHeldPaise = Math.max(0, held?.net ?? 0);
+  }
+  return { party, from: q.from, to: q.to, openingPaise, rows, closingPaise, side: owedToUs ? 'they_owe' : 'we_owe', retentionHeldPaise, open };
 }

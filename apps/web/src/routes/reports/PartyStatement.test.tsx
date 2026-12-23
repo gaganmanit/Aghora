@@ -58,6 +58,18 @@ describe('Party statement', () => {
     expectEachMessageOnce(document.body);
   });
 
+  it('retention held is not "payable to you" (M-7)', async () => {
+    setup('9876543210');
+    const held = { ...statement('9876543210'), closingPaise: 7_003_200, retentionHeldPaise: 4_500_000 };
+    server.use(http.get(`/api/parties/${partyId}/statement`, () => HttpResponse.json(held)));
+    renderApp(`/parties/${partyId}/statement?from=2026-12-01&to=2026-12-31`);
+    const link = await screen.findByRole('link', { name: 'Send on WhatsApp' });
+    expect(decodeURIComponent(link.getAttribute('href')!.split('?text=')[1]!)).toBe(
+      'Balance as per our books on 31 Dec 2026: ₹25,032 payable to you, and ₹45,000 retention held, not yet due. Please confirm.',
+    );
+    expect(screen.getByText('Of which retention held ₹45,000, not yet due')).toBeTruthy();
+  });
+
   it('without a phone the link lets you choose the contact', async () => {
     setup(null);
     renderApp(`/parties/${partyId}/statement?from=2026-12-01&to=2026-12-31`);

@@ -22,6 +22,8 @@ export interface PartyStatement {
   rows: Array<{ date: string; docNo: string; narration: string; debitPaise: number; creditPaise: number; balancePaise: number }>;
   closingPaise: number;
   side: 'we_owe' | 'they_owe';
+  /** Review M-7: of what we owe, the contractor's retention held, not yet due. */
+  retentionHeldPaise?: number;
   open: Array<{ id: string; docNo: string | null; date: string; dueDate: string; outstandingPaise: number; projectName: string | null }>;
 }
 
@@ -40,6 +42,11 @@ export function balanceLabel(s: Pick<PartyStatement, 'closingPaise' | 'side'>): 
   return `${s.side === 'we_owe' ? 'We owe' : 'They owe'} ${rupees(Math.abs(s.closingPaise))}`;
 }
 
+/** "Of which retention held ₹45,000, not yet due", when some of what we owe is retention. */
+export function retentionNote(s: Pick<PartyStatement, 'side' | 'retentionHeldPaise'>): string | null {
+  return s.side === 'we_owe' && (s.retentionHeldPaise ?? 0) > 0 ? `Of which retention held ${rupees(s.retentionHeldPaise!)}, not yet due` : null;
+}
+
 /** Indian mobile number for wa.me (91 and ten digits), or null. */
 export function waNumber(phone: string | null): string | null {
   const d = (phone ?? '').replace(/\D/g, '');
@@ -50,12 +57,16 @@ export function waNumber(phone: string | null): string | null {
 }
 
 /** The balance confirmation to send the party, on WhatsApp; without a phone WhatsApp asks who to send it to. */
-export function statementWhatsAppHref(s: Pick<PartyStatement, 'party' | 'to' | 'closingPaise' | 'side'>): string {
-  const amount = rupees(Math.abs(s.closingPaise));
+export function statementWhatsAppHref(s: Pick<PartyStatement, 'party' | 'to' | 'closingPaise' | 'side' | 'retentionHeldPaise'>): string {
+  // Review M-7: retention held is owed but not yet due, so it is not "payable to you".
+  const held = s.side === 'we_owe' ? Math.min(s.retentionHeldPaise ?? 0, Math.abs(s.closingPaise)) : 0;
+  const amount = rupees(Math.abs(s.closingPaise) - held);
   const text =
     s.closingPaise === 0
       ? `Balance as per our books on ${formatDate(s.to)}: nil. Please confirm.`
-      : `Balance as per our books on ${formatDate(s.to)}: ${amount} ${s.side === 'we_owe' ? 'payable to you' : 'due from you'}. Please confirm.`;
+      : held > 0
+        ? `Balance as per our books on ${formatDate(s.to)}: ${amount} payable to you, and ${rupees(held)} retention held, not yet due. Please confirm.`
+        : `Balance as per our books on ${formatDate(s.to)}: ${amount} ${s.side === 'we_owe' ? 'payable to you' : 'due from you'}. Please confirm.`;
   const n = waNumber(s.party.phone);
   return `https://wa.me/${n ?? ''}?text=${encodeURIComponent(text)}`;
 }
@@ -135,6 +146,7 @@ export function PartyStatementPage({ id }: { id: string }) {
             <div className="text-right">
               <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">{s.closingPaise === 0 ? 'Balance' : s.side === 'we_owe' ? 'We owe' : 'They owe'}</p>
               <p className="text-lg font-bold tabular-nums">{s.closingPaise === 0 ? 'Settled' : rupees(Math.abs(s.closingPaise))}</p>
+              {retentionNote(s) && <p className="text-slate-600">{retentionNote(s)}</p>}
             </div>
           </section>
           {/* On a phone the A4 table scrolls inside the sheet instead of widening the page. */}
@@ -224,6 +236,7 @@ export function PartyBalance({ partyId }: { partyId: string }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       {q.data && <span className="text-sm font-semibold text-slate-900 tabular-nums">{balanceLabel(q.data)}</span>}
+      {q.data && retentionNote(q.data) && <span className="text-label text-slate-500">{retentionNote(q.data)}</span>}
       <Link to="/parties/$id/statement" params={{ id: partyId }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
         <FileText className="size-4" aria-hidden="true" />
         Statement

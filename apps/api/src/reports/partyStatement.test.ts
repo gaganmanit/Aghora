@@ -80,6 +80,19 @@ describe('party statement', () => {
     expect(s.closingPaise).toBe(0);
   });
 
+  it('retention held is shown apart from what is payable (M-7)', async () => {
+    const retention = (await call(w.app, w.accountant, 'GET', '/api/accounts')).json().find((a: { code: string }) => a.code === '2150').id;
+    await post('2026-12-10', 'RA bill retention', [
+      { accountId: w.A['5100']!, projectId: w.projectId, debitPaise: 4_500_000 },
+      { accountId: retention, partyId: w.contractorId, projectId: w.projectId, creditPaise: 4_500_000 },
+    ]);
+    const s = (await call(w.app, w.accountant, 'GET', `/api/parties/${w.contractorId}/statement?from=2026-12-01&to=2026-12-31`)).json();
+    expect(s.closingPaise).toBe(2_503_200 + 4_500_000);
+    expect(s.retentionHeldPaise).toBe(4_500_000);
+    const client = (await call(w.app, w.accountant, 'GET', `/api/parties/${w.gstClientId}/statement?from=2026-04-01&to=2026-12-31`)).json();
+    expect(client.retentionHeldPaise).toBe(0);
+  });
+
   it('supervisor 403', async () => {
     const res = await call(w.app, w.supervisor, 'GET', `/api/parties/${w.contractorId}/statement?from=2026-12-01&to=2026-12-31`);
     expect(res.statusCode).toBe(403);
