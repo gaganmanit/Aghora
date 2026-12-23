@@ -108,9 +108,9 @@ export function PartyStatementPage({ id }: { id: string }) {
       ) : (
         <article
           aria-label="Statement of account"
-          className="mx-auto max-w-[210mm] rounded-sm bg-white px-[12mm] py-[11mm] text-[12.5px] leading-snug text-slate-900 shadow-pop ring-1 ring-slate-200 print:max-w-none print:rounded-none print:p-0 print:shadow-none print:ring-0"
+          className="mx-auto max-w-[210mm] rounded-sm bg-white px-4 py-5 sm:px-[12mm] sm:py-[11mm] text-[12.5px] leading-snug text-slate-900 shadow-pop ring-1 ring-slate-200 print:max-w-none print:rounded-none print:p-0 print:shadow-none print:ring-0"
         >
-          <header className="flex items-start justify-between gap-6 border-b-2 border-slate-900 pb-4">
+          <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 border-b-2 border-slate-900 pb-4">
             <div className="flex items-start gap-3">
               <LogoMark className="size-11 rounded-lg print:shadow-none" />
               <div>
@@ -119,7 +119,7 @@ export function PartyStatementPage({ id }: { id: string }) {
                 {company?.companyGstin && <p className="mt-1 font-medium">GSTIN: {company.companyGstin}</p>}
               </div>
             </div>
-            <div className="shrink-0 text-right">
+            <div className="shrink-0 sm:text-right print:text-right">
               <p className="text-lg font-bold tracking-[0.12em] uppercase">Statement of account</p>
               <p className="text-slate-700">
                 {formatDate(s.from)} – {formatDate(s.to)}
@@ -137,48 +137,51 @@ export function PartyStatementPage({ id }: { id: string }) {
               <p className="text-lg font-bold tabular-nums">{s.closingPaise === 0 ? 'Settled' : rupees(Math.abs(s.closingPaise))}</p>
             </div>
           </section>
-          <table className="mt-4 w-full border-collapse" aria-label="Statement of account">
-            <thead>
-              <tr>
-                <th scope="col" className={head}>Date</th>
-                <th scope="col" className={head}>Document</th>
-                <th scope="col" className={head}>Particulars</th>
-                <th scope="col" className={`${head} text-right`}>Debit</th>
-                <th scope="col" className={`${head} text-right`}>Credit</th>
-                <th scope="col" className={`${head} text-right`}>Balance</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td className={cell}>{formatDate(s.from)}</td>
-                <td className={cell} />
-                <td className={`${cell} font-medium`}>Opening balance</td>
-                <td className={num} />
-                <td className={num} />
-                <td className={num}>{bal(s.openingPaise, natural)}</td>
-              </tr>
-              {s.rows.map((r, i) => (
-                <tr key={`${r.docNo}-${i}`}>
-                  <td className={`${cell} whitespace-nowrap tabular-nums`}>{formatDate(r.date)}</td>
-                  <td className={`${cell} whitespace-nowrap tabular-nums`}>{r.docNo}</td>
-                  <td className={cell}>{r.narration}</td>
-                  <td className={num}>{amt(r.debitPaise)}</td>
-                  <td className={num}>{amt(r.creditPaise)}</td>
-                  <td className={num}>{bal(r.balancePaise, natural)}</td>
+          {/* On a phone the A4 table scrolls inside the sheet instead of widening the page. */}
+          <div className="mt-4 overflow-x-auto print:overflow-visible">
+            <table className="w-full min-w-[34rem] border-collapse print:min-w-0" aria-label="Statement of account">
+              <thead>
+                <tr>
+                  <th scope="col" className={head}>Date</th>
+                  <th scope="col" className={head}>Document</th>
+                  <th scope="col" className={head}>Particulars</th>
+                  <th scope="col" className={`${head} text-right`}>Debit</th>
+                  <th scope="col" className={`${head} text-right`}>Credit</th>
+                  <th scope="col" className={`${head} text-right`}>Balance</th>
                 </tr>
-              ))}
-              <tr className="font-semibold">
-                <td className={cell}>{formatDate(s.to)}</td>
-                <td className={cell} />
-                <td className={cell}>Closing balance</td>
-                <td className={num} />
-                <td className={num} />
-                <td className={num}>
-                  <span>{formatINR(Math.abs(s.closingPaise))}</span> {s.closingPaise === 0 ? '' : s.side === 'we_owe' ? 'payable' : 'due'}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className={cell}>{formatDate(s.from)}</td>
+                  <td className={cell} />
+                  <td className={`${cell} font-medium`}>Opening balance</td>
+                  <td className={num} />
+                  <td className={num} />
+                  <td className={num}>{bal(s.openingPaise, natural)}</td>
+                </tr>
+                {s.rows.map((r, i) => (
+                  <tr key={`${r.docNo}-${i}`}>
+                    <td className={`${cell} whitespace-nowrap tabular-nums`}>{formatDate(r.date)}</td>
+                    <td className={`${cell} whitespace-nowrap tabular-nums`}>{r.docNo}</td>
+                    <td className={cell}>{r.narration}</td>
+                    <td className={num}>{amt(r.debitPaise)}</td>
+                    <td className={num}>{amt(r.creditPaise)}</td>
+                    <td className={num}>{bal(r.balancePaise, natural)}</td>
+                  </tr>
+                ))}
+                <tr className="font-semibold">
+                  <td className={cell}>{formatDate(s.to)}</td>
+                  <td className={cell} />
+                  <td className={cell}>Closing balance</td>
+                  <td className={num} />
+                  <td className={num} />
+                  <td className={num}>
+                    <span>{formatINR(Math.abs(s.closingPaise))}</span> {s.closingPaise === 0 ? '' : s.side === 'we_owe' ? 'payable' : 'due'}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           {s.open.length > 0 && (
             <section className="mt-5">
               <h2 className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">{s.party.type === 'client' ? 'Invoices not yet paid' : 'Bills not yet paid'}</h2>

@@ -48,7 +48,7 @@ export function ImportDialog({ period, onClose }: { period: string; onClose: () 
     mutationFn: async () => api<{ import: { period: string; invoiceCount: number; creditNoteCount?: number }; warnings: string[]; recon: ReconSummary }>('/api/gst/gstr2b/import', { method: 'POST', body: { content: await readText(file!), fileName: file!.name } }),
     onSuccess: async (r) => {
       await qc.invalidateQueries({ queryKey: GST_KEY });
-      toast.success(`GSTR-2B imported: ${r.import.invoiceCount} invoices${r.import.creditNoteCount ? `, ${r.import.creditNoteCount} credit notes` : ''}`, r.warnings.length ? r.warnings.join(' ') : `Matched ${bpsPct(r.recon.matchRateBps)} of bills for ${r.import.period}`);
+      toast.success(`GSTR-2B imported: ${r.import.invoiceCount} invoices${r.import.creditNoteCount ? `, ${r.import.creditNoteCount} credit notes` : ''}`, toastWarnings(r.warnings) || `Matched ${bpsPct(r.recon.matchRateBps)} of bills for ${r.import.period}`);
       onClose();
     },
   });
@@ -419,4 +419,9 @@ export function ReconTab({ period, canManage, onImport }: { period: string; canM
       {dialog}
     </div>
   );
+}
+
+/** The import's warnings for the toast. The credit-note field note is left out: the Credit notes section shows it. */
+export function toastWarnings(warnings: string[]): string {
+  return warnings.filter((w) => w !== GSTR2B_CDNR_UNVERIFIED).join(' ');
 }

@@ -7,6 +7,7 @@ import { setTokens } from '../../api';
 import { PROJECT, user } from '../../test-fixtures';
 import { expectEachMessageOnce, renderApp } from '../../test-utils';
 import { GST_RECON, GST_SUMMARY } from '../streamd.fixtures';
+import { toastWarnings } from './ReconTab';
 
 /** Pass 8, 1.3: supplier credit notes in GSTR-2B against our debit notes, in their own section. */
 const server = setupServer();
@@ -59,4 +60,10 @@ it('shows credit notes in their own section, linked to the debit note, with the 
   expect(within(invoices).queryByText('CN/45')).toBeNull();
   expect(screen.getByText(/1 credit note/)).toBeTruthy();
   expectEachMessageOnce(container);
+});
+
+it('the import toast leaves the credit-note field note to the Credit notes section, so it shows once', () => {
+  const other = 'The file is for GSTIN 23AAAAA0000A1Z5, but the company GSTIN is 23AAAFA1234B1Z9';
+  expect(toastWarnings([other, GSTR2B_CDNR_UNVERIFIED])).toBe(other);
+  expect(toastWarnings([GSTR2B_CDNR_UNVERIFIED])).toBe('');
 });

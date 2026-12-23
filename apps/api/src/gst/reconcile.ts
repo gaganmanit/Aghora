@@ -538,23 +538,26 @@ export async function reconSummary(db: DbOrTx, period: string) {
       portalTax: gstReconItems.portalTaxPaise,
       available: gstr2bRecords.itcAvailable,
       docType: gstr2bRecords.docType,
+      debitNoteId: gstReconItems.debitNoteId,
     })
     .from(gstReconItems)
     .leftJoin(gstr2bRecords, eq(gstr2bRecords.id, gstReconItems.recordId))
     .where(eq(gstReconItems.period, period));
   const [imp] = await db
-    .select({ id: gstr2bImports.id, fileName: gstr2bImports.fileName, importedAt: gstr2bImports.importedAt, invoiceCount: gstr2bImports.invoiceCount, skipped: gstr2bImports.skipped, gstin: gstr2bImports.gstin })
+    .select({ id: gstr2bImports.id, fileName: gstr2bImports.fileName, importedAt: gstr2bImports.importedAt, invoiceCount: gstr2bImports.invoiceCount, creditNoteCount: gstr2bImports.creditNoteCount, skipped: gstr2bImports.skipped, gstin: gstr2bImports.gstin })
     .from(gstr2bImports)
     .where(and(eq(gstr2bImports.period, period), isNull(gstr2bImports.replacedAt)));
   const items = rows.filter(i => !i.stale);
-  const counts = countByStatus(items);
-  const considered = items.length - counts.missing_in_books;
+  // Pass 8, 1.3: counts and the match rate are of bills; credit-note rows have their own section.
+  const bills = items.filter((i) => i.docType !== 'credit_note' && !i.debitNoteId);
+  const counts = countByStatus(bills);
+  const considered = bills.length - counts.missing_in_books;
   const unresolved = items.filter((i) => (i.status !== 'matched' || i.itcAtRisk > 0) && i.resolution !== 'accepted');
   return {
     period,
     import: imp ?? null,
     counts,
-    total: items.length,
+    total: bills.length,
     staleCount: rows.length - items.length,
     /** Matched bills over bills considered (all except 2B-only rows), in basis points. */
     matchRateBps: considered > 0 ? Math.round((counts.matched * 10000) / considered) : null,

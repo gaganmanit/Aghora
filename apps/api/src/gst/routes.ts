@@ -77,6 +77,7 @@ export async function gstRoutes(app: FastifyInstance): Promise<void> {
         fileName: gstr2bImports.fileName,
         gstin: gstr2bImports.gstin,
         invoiceCount: gstr2bImports.invoiceCount,
+        creditNoteCount: gstr2bImports.creditNoteCount,
         skipped: gstr2bImports.skipped,
         importedAt: gstr2bImports.importedAt,
         importedByName: users.name,

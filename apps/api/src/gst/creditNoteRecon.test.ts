@@ -108,6 +108,16 @@ describe('credit notes in the GSTR-2B reconciliation', () => {
     const all = (await ok(await go(w.accountant, 'GET', '/api/gst/reconciliation?period=2026-12'))).items;
     expect(all.filter((r: { docType: string }) => r.docType === 'invoice').map((r: { invoiceNo: string }) => r.invoiceNo)).toEqual(['RCW-500']);
   });
+
+  it('the month summary counts bills only, and keeps the credit-note count of the import', async () => {
+    const r = (await ok(await go(w.accountant, 'GET', '/api/gst/summary?period=2026-12'))).reconciliation;
+    expect(r.import).toMatchObject({ creditNoteCount: 2 });
+    // Only RCW-500 is a bill; the three credit-note rows are left out of the bill counts.
+    expect(r.total).toBe(1);
+    expect(r.counts.matched + r.counts.missing_in_2b + r.counts.amount_mismatch).toBe(1);
+    // The 2B credit note with no debit note still puts its credit at risk.
+    expect(r.itcAtRiskPaise).toBeGreaterThanOrEqual(1_800);
+  });
 });
 
 describe('migration 0059', () => {
