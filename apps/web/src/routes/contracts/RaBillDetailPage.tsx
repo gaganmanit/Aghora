@@ -1,7 +1,7 @@
-import { amountInWords, formatINR, RA_DEDUCTION_LABEL, RECOVERY } from '@aghora/shared';
+import { amountInWords, can, formatINR, RA_DEDUCTION_LABEL, RECOVERY } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { BadgePercent, CalendarDays, FileSignature, FolderKanban, Handshake, Pencil, Printer, ReceiptText, Ruler, UserRound } from 'lucide-react';
+import { BadgePercent, CalendarDays, FileSignature, FolderKanban, Handshake, IndianRupee, Pencil, Printer, ReceiptText, Ruler, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
@@ -9,6 +9,7 @@ import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { BackLink, Badge, Button, buttonClass, Callout, Card, DetailList, DocPageSkeleton, formatDate, PageHeader, StatusBadge, TotalsPanel } from '../../components/ui';
 import { WorkOrderHolds } from './WorkOrderHolds';
+import { PayBillDialog, PayStatusBadge, usePayable } from '../bills/PayBillDialog';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { bpsLabel } from '../../masterData';
 import { RaBillForm, RaLinesTable, raTotalsRows } from './RaBillForm';
@@ -85,6 +86,10 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState<RaDetail | null>(null);
   const isDraft = ra.status === 'draft';
+  // Pass 8, 3.5: paid, part paid or unpaid, and Pay from the bill's page (Group 1's helper and dialog).
+  const [paying, setPaying] = useState(false);
+  const payable = usePayable(`/api/ra-bills/${ra.id}/payable`, raKey(ra.id), ra.status === 'posted' && can(me.role, 'reports.view'));
+  const mayPay = !!payable.data && payable.data.payNowPaise > 0 && can(me.role, 'vouchers.create');
   const workflow = useWorkflowActions({
     docType: 'ra_bill',
     doc: { ...ra, amountPaise: ra.netPayablePaise },
@@ -138,7 +143,12 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
       <PageHeader
         eyebrow={<BackLink to={RA_BILLS_PATH}>All RA bills</BackLink>}
         title={ra.docNo ? `RA bill ${ra.docNo}` : `RA bill ${ra.raSeq}${ra.status === 'draft' ? ' (draft)' : ''}`}
-        badge={<StatusBadge status={ra.status} />}
+        badge={
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <StatusBadge status={ra.status} />
+            {payable.data && <PayStatusBadge status={payable.data.status} openPaise={payable.data.openPaise} />}
+          </span>
+        }
         meta={
           <>
             <span className="font-medium text-slate-700">{ra.contractorName}</span>
@@ -150,6 +160,11 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
         }
         actions={
           <>
+            {mayPay && (
+              <Button icon={IndianRupee} onClick={() => setPaying(true)}>
+                Pay
+              </Button>
+            )}
             {isDraft && ra.createdBy === me.id && (
               <Button variant="secondary" icon={Pencil} disabled={readFailed} onClick={() => setEditing(ra)}>
                 Edit draft
@@ -164,6 +179,15 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
         }
       />
       {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+      {paying && (
+        <PayBillDialog
+          title={`Pay RA bill ${ra.docNo ?? ra.raSeq}`}
+          payablePath={`/api/ra-bills/${ra.id}/payable`}
+          payPath={`/api/ra-bills/${ra.id}/pay`}
+          queryKey={raKey(ra.id)}
+          onClose={() => setPaying(false)}
+        />
+      )}
       {(isDraft || ra.status === 'submitted' || ra.status === 'verified') && <WorkOrderHolds id={ra.workOrderId} />}
       {ra.status === 'cancelled' && (
         <div className="-mt-1 mb-5">

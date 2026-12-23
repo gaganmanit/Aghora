@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  payablePaySchema,
   ACTIONS,
   CONTRACTOR_ADVANCES_ACCOUNT,
   CONTRACTOR_RECOVERIES_ACCOUNT,
@@ -50,6 +51,7 @@ import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { advanceRecovered } from './work-orders.js';
 import { materialCheck } from './materialCheck.js';
+import { draftPayablePayment, payableFor, payStatuses } from '../bills/payables.js';
 import { recoveriesByIds, recoveriesOnLiveBills, reopenRaBillRecoveries, settleRaBillRecoveries } from '../inventory/recoveries.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
@@ -647,7 +649,27 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.get('/api/ra-bills', { preHandler: office }, async (req) => listRaBills(app.db, listQuery.parse(req.query)));
+  app.get('/api/ra-bills', { preHandler: office }, async (req) => {
+    const rows = await listRaBills(app.db, listQuery.parse(req.query));
+    // Pass 8, 3.5: paid, part paid or unpaid on each approved bill (first in, first out over the contractor's bills).
+    const paid = await payStatuses(app.db, rows.map((r) => ({ id: r.id, status: r.status, payablePaise: r.netPayablePaise ?? 0, partyId: r.contractorId })));
+    return rows.map((r) => ({ ...r, payStatus: paid.get(r.id) ?? null }));
+  });
+
+  /** Pass 8, 3.5: what is paid and open on an RA bill, and what Pay would pay now (as purchase bills, 1.2). */
+  app.get('/api/ra-bills/:id/payable', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    return payableFor(app.db, 'ra_bill', id);
+  });
+
+  /** Pass 8, 3.5: drafts a payment voucher for what can be paid on the RA bill now. */
+  app.post('/api/ra-bills/:id/pay', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const body = payablePaySchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const voucher = await app.db.transaction((tx) => draftPayablePayment(tx, 'ra_bill', id, body, actor, audit));
+    return reply.status(201).send(await withPeople(app.db, voucher));
+  });
 
   /** Material against the norm for a saved bill (a draft being edited), at its bill date (Pass 7 review M-8). */
   app.get('/api/ra-bills/:id/material-check', { preHandler: office }, async (req) => {

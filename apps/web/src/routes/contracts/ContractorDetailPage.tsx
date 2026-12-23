@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
+import { PartyBalance } from '../reports/PartyStatementPage';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import {
@@ -54,6 +55,8 @@ function ContractorView({ c }: { c: ContractorDetail }) {
   const [editing, setEditing] = useState(false);
   const [card, setCard] = useState<RateCard | 'new' | null>(null);
   const canManage = can(me.role, 'contracts.manage');
+  // Pass 8, 3.5: "We owe ₹x" and the statement, as on a supplier's page (1.8).
+  const seesBalance = can(me.role, 'reports.view') || can(me.role, 'vouchers.create');
   const p = c.profile;
 
   const woColumns: Column<ContractorDetail['workOrders'][number]>[] = [
@@ -128,12 +131,15 @@ function ContractorView({ c }: { c: ContractorDetail }) {
           </>
         }
         actions={
-          canManage && (
+          (canManage || seesBalance) && (
             <>
-              <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
-                {p ? 'Edit profile' : 'Set up profile'}
-              </Button>
-              {p && (
+              {seesBalance && <PartyBalance partyId={c.id} />}
+              {canManage && (
+                <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
+                  {p ? 'Edit profile' : 'Set up profile'}
+                </Button>
+              )}
+              {canManage && p && (
                 <Link to="/work-orders/new" search={{ contractorId: c.id }} className={buttonClass()}>
                   <FileSignature className="size-4" aria-hidden="true" />
                   New work order

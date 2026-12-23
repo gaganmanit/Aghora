@@ -1,4 +1,4 @@
-import type { ContractModel, ContractorModel, DocStatus, MeasureType, RaDeductionKind, TdsSection } from '@aghora/shared';
+import type { ContractModel, ContractorModel, DocStatus, MeasureType, RaDeductionKind, TdsSection, PayStatus } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 export const CONTRACTORS_PATH: string = '/contractors';
@@ -336,6 +336,8 @@ export interface RaSummary extends DocCreator {
   netPayablePaise: number;
   status: DocStatus;
   createdAt: string;
+  /** Pass 8, 3.5: paid, part paid or unpaid (posted bills, first in, first out over the contractor's bills). */
+  payStatus?: { status: PayStatus; openPaise: number } | null;
 }
 
 export interface RaLine {

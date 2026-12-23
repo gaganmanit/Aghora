@@ -13,6 +13,7 @@ import type { DocStatus } from '@aghora/shared';
 import { formatINR } from '@aghora/shared';
 import { raBillName, useContractsSummary } from './parts';
 import { RaBillForm } from './RaBillForm';
+import { PayStatusBadge } from '../bills/PayBillDialog';
 import { RA_BILLS_PATH, RA_LISTS_KEY, type RaSummary } from './types';
 
 /** Running-account bills of contractors: drafts, those in approval, posted and cancelled, with the money position on top. */
@@ -78,7 +79,15 @@ export function RaBillsPage() {
       numeric: true,
       cell: (b) => <Money paise={b.netPayablePaise} className="font-semibold" />,
     },
-    { header: 'Status', cell: (b) => <StatusBadge status={b.status} /> },
+    {
+      header: 'Status',
+      cell: (b) => (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <StatusBadge status={b.status} />
+          {b.payStatus && <PayStatusBadge status={b.payStatus.status} openPaise={b.payStatus.openPaise} size="sm" />}
+        </span>
+      ),
+    },
   ];
 
   const newButton = canCreate && (
