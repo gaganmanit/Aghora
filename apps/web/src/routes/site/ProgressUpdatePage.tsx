@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { AttachmentList } from '../../components/Attachments';
 import { useSearchParam } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { waNumber, whatsappHref } from '../../components/share';
 import { BackLink, Button, buttonClass, Card, Field, formatDate, formatDateShort, Input, LoadingState, PageHeader, Select } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
@@ -24,14 +25,6 @@ export interface ProgressUpdate {
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-
-/** An Indian mobile as wa.me wants it (91 and ten digits), or null. */
-export function waNumber(mobile: string | null | undefined): string | null {
-  const digits = (mobile ?? '').replace(/\D/g, '');
-  if (digits.length === 10) return `91${digits}`;
-  if (digits.length === 12 && digits.startsWith('91')) return digits;
-  return null;
-}
 
 /** The plain-text summary that goes in the WhatsApp message. */
 export function updateText(u: ProgressUpdate): string {
@@ -66,8 +59,9 @@ export function ProgressUpdatePage() {
     retry: false,
   });
   const u = q.data;
+  // Pass 9, 3.8: the link comes from share.ts, the one place that builds wa.me links.
   const number = waNumber(u?.client?.mobile);
-  const href = u ? `https://wa.me/${number ?? ''}?text=${encodeURIComponent(updateText(u))}` : undefined;
+  const href = u ? whatsappHref(u.client?.mobile, updateText(u)) : undefined;
 
   return (
     <div>

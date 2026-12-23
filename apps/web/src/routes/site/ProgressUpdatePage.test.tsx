@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { setTokens } from '../../api';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
 import { expectEachMessageOnce, renderApp } from '../../test-utils';
+import * as progressPage from './ProgressUpdatePage';
 import type { ProgressUpdate } from './ProgressUpdatePage';
 
 const server = setupServer();
@@ -71,6 +72,15 @@ it('without a client mobile the link lets you pick the chat', async () => {
   renderApp(`/progress-update?projectId=${PROJECT.id}&to=2026-12-21`);
   const link = await screen.findByRole('link', { name: 'Send on WhatsApp' });
   expect(link.getAttribute('href')!.startsWith('https://wa.me/?text=')).toBe(true);
+});
+
+it('builds its link with share.ts (Pass 9, 3.8)', async () => {
+  // A landline-style 0 prefix is read as share.ts reads it; the page keeps no waNumber of its own.
+  expect('waNumber' in progressPage).toBe(false);
+  update = { ...update, client: { name: 'Mr Verma', mobile: '098765 43210' } };
+  renderApp(`/progress-update?projectId=${PROJECT.id}&to=2026-12-21`);
+  const link = await screen.findByRole('link', { name: 'Send on WhatsApp to Mr Verma' });
+  expect(link.getAttribute('href')!.startsWith('https://wa.me/919876543210?text=')).toBe(true);
 });
 
 const SUMMARY = { asOf: '2026-12-22', since: '2026-12-22', activeProjects: 1, submittedToday: 0, missingToday: 1, awaitingReview: 0, openBlockers: 0, hoursLostOpen: 0, variances7Days: 0, projects: [], blockers: [], variances: [] };
