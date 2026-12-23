@@ -16,6 +16,7 @@ import { shiftDays, todayIst } from '../../workflow';
 import type { Project } from '../masters/types';
 import { remainingQuantity, useItems, useVendorItems, useVendors, VerificationBadge } from './parts';
 import { fmtQty, indentKey, poKey, type IndentDetail, type Item, type PoDetail, type VendorItem, type VendorRow } from './types';
+import { LastRate } from './lastRate';
 
 interface LineValues {
   key: number;
@@ -559,6 +560,7 @@ function Inner({
                         <Field compact label={`Rate${it ? ` per ${it.uom}` : ''}`} error={e.ratePaise} hint={e.ratePaise ? undefined : rateHint}>
                           <MoneyInput align="right" aria-label={`Line ${n} rate`} invalid={!!e.ratePaise} value={l.ratePaise} onChange={(v) => setLine(l.key, { ratePaise: v, usesAgreedRate: false })} />
                         </Field>
+                        {l.itemId && <LastRate itemId={l.itemId} ratePaise={l.ratePaise} />}
                         {agreed && differs && (
                           <Button size="sm" variant="secondary" className="mt-2" onClick={() => setLine(l.key, {
                             ratePaise: agreed.ratePaise, gstBps: String(agreed.gstBps), usesAgreedRate: true, usesAgreedGst: true,

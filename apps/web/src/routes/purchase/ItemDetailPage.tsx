@@ -1,7 +1,7 @@
 import { can, formatINR } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Boxes, CircleCheck, FileBadge, Layers, Pencil, Percent, Ruler, Store, TriangleAlert, Warehouse } from 'lucide-react';
+import { Boxes, CircleCheck, FileBadge, Layers, Pencil, Percent, Receipt, Ruler, Store, TriangleAlert, Warehouse } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -10,6 +10,7 @@ import { Badge, BackLink, Button, Card, DataTable, DetailList, DocPageSkeleton, 
 import { bpsLabel, byId, useProjects } from '../../masterData';
 import { ItemDrawer } from './ItemsPage';
 import { VerificationBadge } from './parts';
+import { usePurchaseHistory, type PurchaseHistoryRow } from './lastRate';
 import { CATEGORY_LABEL, fmtQty, itemKey, ITEMS_PATH, qtyUnit, type ItemDetail } from './types';
 
 /** One item: its master data, the vendors that supply it at what rate, and stock per site. */
@@ -136,7 +137,41 @@ export function ItemDetailPage({ id }: { id: string }) {
           </Card>
         </div>
       </div>
+      {office && <LastOrders itemId={item.id} uom={item.uom} />}
       {editing && <ItemDrawer item={item} onClose={() => setEditing(false)} />}
     </div>
+  );
+}
+
+/** Pass 8, 1.7: the last 10 issued orders for the item and what we paid (office only). */
+function LastOrders({ itemId, uom }: { itemId: string; uom: string }) {
+  const history = usePurchaseHistory(itemId, 10);
+  const cols: Column<PurchaseHistoryRow>[] = [
+    {
+      header: 'Order',
+      cell: (r) => (
+        <Link to="/purchase-orders/$id" params={{ id: r.poId }} className="font-medium whitespace-nowrap text-slate-900 tabular-nums hover:text-blue-700 hover:underline">
+          {r.poNo ?? 'Order'}
+        </Link>
+      ),
+    },
+    { header: 'Date', cell: (r) => <span className="whitespace-nowrap text-slate-600 tabular-nums">{formatDate(r.date)}</span> },
+    { header: 'Vendor', cell: (r) => r.vendorName },
+    { header: 'Site', hideOnSmall: true, cell: (r) => r.projectCode },
+    { header: 'Quantity', numeric: true, hideOnSmall: true, cell: (r) => qtyUnit(r.qty, uom) },
+    { header: 'Rate', numeric: true, cell: (r) => <span className="font-medium text-slate-900">{formatINR(r.ratePaise)}</span> },
+  ];
+  return (
+    <Card flush className="mt-5" title={<span id="ih-h">Last 10 orders</span>} description="Issued orders, newest first, at the rate approved." aria-labelledby="ih-h">
+      <DataTable
+        bare
+        label="Last 10 orders"
+        columns={cols}
+        rows={history.data?.rows ?? []}
+        rowKey={(r) => `${r.poId}-${r.date}-${r.ratePaise}-${r.qty}`}
+        loading={history.isLoading}
+        empty={{ icon: Receipt, title: 'No orders yet', description: 'Issued purchase orders for this item will show here.' }}
+      />
+    </Card>
   );
 }

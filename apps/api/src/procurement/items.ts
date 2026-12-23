@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ERROR_MESSAGES, ITEM_CATEGORIES, can, itemCreateSchema, itemPatchSchema, normaliseItemName, type ItemCreate } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
-import { requirePermission } from '../auth/guard.js';
+import { requirePermission, requireRole } from '../auth/guard.js';
 import { assertGstRates } from '../bills/common.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
-import { parties } from '../db/schema/masters.js';
-import { grnLines, indentLines, items, purchaseOrderLines, stockMovements, vendorItems } from '../db/schema/procurement.js';
+import { parties, projects } from '../db/schema/masters.js';
+import { grnLines, indentLines, items, purchaseOrderLines, purchaseOrders, stockMovements, vendorItems } from '../db/schema/procurement.js';
 import { materialNorms } from '../db/schema/contracts.js';
 import { siteAssets, stockAuditLines, stockTransferLines, wastageLogs } from '../db/schema/inventory.js';
 import { dprAlignments, dprMaterials } from '../db/schema/site.js';
@@ -129,6 +129,16 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
       .where(and(q.category ? eq(items.category, q.category) : undefined, q.active ? eq(items.active, q.active === 'true') : undefined))
       .orderBy(asc(items.name));
     return rows.map(itemOut);
+  });
+
+  /**
+   * Pass 8, 1.7: what we last paid for the item, newest first: lines of issued orders (not
+   * cancelled; short-closed ones count), at the rate approved (amendments included). Office only.
+   */
+  app.get('/api/items/:id/purchase-history', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(50).default(10) }).parse(req.query);
+    return { rows: await purchaseHistory(app.db, id, limit) };
   });
 
   /** One item with its vendors (office only) and its stock on each project. */
@@ -264,4 +274,25 @@ async function itemStock(db: DbOrTx, itemId: string) {
     .where(eq(stockMovements.itemId, itemId))
     .groupBy(stockMovements.projectId);
   return rows;
+}
+
+/** Lines of issued purchase orders for an item, newest first (Pass 8, 1.7). */
+export async function purchaseHistory(db: DbOrTx, itemId: string, limit = 10) {
+  return db
+    .select({
+      poId: purchaseOrders.id,
+      poNo: purchaseOrders.docNo,
+      date: purchaseOrders.poDate,
+      vendorName: parties.name,
+      projectCode: projects.code,
+      qty: purchaseOrderLines.qty,
+      ratePaise: purchaseOrderLines.ratePaise,
+    })
+    .from(purchaseOrderLines)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderLines.poId))
+    .innerJoin(parties, eq(parties.id, purchaseOrders.vendorId))
+    .innerJoin(projects, eq(projects.id, purchaseOrders.projectId))
+    .where(and(eq(purchaseOrderLines.itemId, itemId), eq(purchaseOrders.status, 'posted')))
+    .orderBy(desc(purchaseOrders.poDate), desc(purchaseOrders.issuedAt), desc(purchaseOrderLines.lineNo))
+    .limit(limit);
 }
