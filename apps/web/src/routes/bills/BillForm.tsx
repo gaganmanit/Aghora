@@ -1,6 +1,6 @@
 import { formatINR, normalizeBillNo, TDS_SECTION_LABEL, TDS_SECTIONS, TDS_SECTIONS_CA_TO_CONFIRM, TDS_2025_NOTE, type TdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { api, ApiError } from '../../api';
 import { Plus, Trash2 } from 'lucide-react';
@@ -147,7 +147,7 @@ function lineErrors(l: BillLineValues, headerProjectId: string, accounts: Accoun
  * quantity, unit, rate, GST rate, input credit). Totals are worked out live with the same
  * shared maths the server posts. Saves a draft (POST, or PATCH of an existing draft).
  */
-export function BillForm({ bill, onSaved, onCancel }: { bill?: BillDetail; onSaved: (b: BillDetail) => void; onCancel?: () => void }) {
+export function BillForm({ bill, poId, onSaved, onCancel }: { bill?: BillDetail; poId?: string; onSaved: (b: BillDetail) => void; onCancel?: () => void }) {
   const accounts = useAccounts();
   const parties = useParties();
   const projects = useProjects();
@@ -158,6 +158,7 @@ export function BillForm({ bill, onSaved, onCancel }: { bill?: BillDetail; onSav
   return (
     <BillFormInner
       bill={bill}
+      startPoId={bill ? undefined : poId}
       accounts={accounts.data}
       parties={parties.data}
       projects={projects.data}
@@ -170,6 +171,7 @@ export function BillForm({ bill, onSaved, onCancel }: { bill?: BillDetail; onSav
 
 function BillFormInner({
   bill,
+  startPoId,
   accounts,
   parties,
   projects,
@@ -178,6 +180,8 @@ function BillFormInner({
   onCancel,
 }: {
   bill?: BillDetail;
+  /** Pass 9, 1.6: opened from an order or a delivery; the order's supplier, project and open lines fill in. */
+  startPoId?: string;
   accounts: Account[];
   parties: Party[];
   projects: Project[];
@@ -286,6 +290,33 @@ function BillFormInner({
       if (getValues('purchaseOrderId') === poId) setPoNotice('Order could not be checked. Your existing lines and project are kept.');
     }
   };
+  // Pass 9, 1.6: opened from the order or delivery page, the bill starts against that order.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!startPoId || started.current) return;
+    started.current = true;
+    void (async () => {
+      try {
+        const b = await qc.fetchQuery({ queryKey: ['po-billable', startPoId, ''], queryFn: () => api<PoBillable>(`/api/purchase-orders/${startPoId}/billable`) });
+        if (getValues('partyId') || getValues('purchaseOrderId')) return;
+        setValue('partyId', b.vendorId);
+        await pickOrder(startPoId);
+      } catch {
+        setPoNotice('Order could not be checked. Choose the supplier and the order.');
+      }
+    })();
+    // Runs once, on opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startPoId]);
+  // The order list loads after the supplier is set; take the order's place of supply from it once.
+  const placed = useRef(false);
+  useEffect(() => {
+    if (!startPoId || placed.current || values.purchaseOrderId !== startPoId) return;
+    const po = orders.data?.find((o) => o.id === startPoId);
+    if (!po) return;
+    placed.current = true;
+    setValue('placeOfSupply', po.placeOfSupply);
+  }, [startPoId, orders.data, values.purchaseOrderId, setValue]);
   // Deliveries of this vendor on the bill's project that no bill has cleared yet: billing the
   // same material to an expense ledger instead would charge it twice.
   const openGrns = useQuery({

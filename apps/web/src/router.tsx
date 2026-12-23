@@ -246,7 +246,17 @@ const voucherDetailRoute = createRoute({
   },
 });
 
-const newBillRoute = createRoute({ getParentRoute: () => appRoute, path: '/bills/new', beforeLoad: guardSection('/bills'), component: NewBillPage });
+// Pass 9, 1.6: ?poId= opens the form against that order (from the order or the delivery page).
+const newBillRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/bills/new',
+  beforeLoad: guardSection('/bills'),
+  validateSearch: (s: Record<string, unknown>): { poId?: string } => uuidSearch('poId')(s),
+  component: function NewBillRoute() {
+    const { poId } = newBillRoute.useSearch();
+    return <NewBillPage key={poId ?? ''} poId={poId} />;
+  },
+});
 
 const billDetailRoute = createRoute({
   getParentRoute: () => appRoute,

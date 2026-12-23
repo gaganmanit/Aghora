@@ -158,6 +158,8 @@ function PoView({ po }: { po: PoDetail }) {
   ];
   const sum = (pick: (l: PoLine) => number) => po.lines.reduce((s, l) => s + pick(l), 0);
   const mayReceive = open && can(me.role, 'grn.create');
+  // Pass 9, 1.6: goods received and not yet billed; the accountant enters the supplier's bill from here.
+  const mayBill = issued && can(me.role, 'bills.create') && po.lines.some((l) => l.billedQty !== undefined && Number(l.receivedQty) > Number(l.billedQty));
   const mayShortClose = open && (me.role === 'owner' || me.role === 'manager');
   // An issued order that is not short-closed can be changed; the change waits for approval.
   const mayAmend = issued && hasMoney && po.receiptStatus !== 'short_closed' && !po.pendingAmendment && can(me.role, 'purchase.manage');
@@ -202,6 +204,12 @@ function PoView({ po }: { po: PoDetail }) {
               </Link>
             )}
             {office && workflow.buttons}
+            {mayBill && (
+              <Link to="/bills/new" search={{ poId: po.id }} className={buttonClass({ variant: mayReceive ? 'secondary' : 'primary' })}>
+                <ReceiptIndianRupee className="size-4" aria-hidden="true" />
+                Enter supplier's bill
+              </Link>
+            )}
             {mayReceive && (
               <Link to="/deliveries/new" search={{ poId: po.id }} className={buttonClass()}>
                 <PackageCheck className="size-4" aria-hidden="true" />
