@@ -139,6 +139,8 @@ export interface LeadDetail extends LeadRow {
     tiers: TierTotals;
   }[];
   bookings: { id: string; bookingNo: string; stage: BookingStage; kind: SalePath; agreementValuePaise: number; bookingDate: string }[];
+  /** Pass 9, 2.2: photos and files from the site visit. */
+  attachments?: Attachment[];
 }
 
 export interface SpecRow {
@@ -429,6 +431,8 @@ export interface BookingDetail {
   project: { id: string; code: string; name: string; type: string; siteAddress: string; stateCode: string; reraAccountId?: string | null };
   unit: (Omit<UnitRow, 'projectCode' | 'projectName' | 'bookingNo' | 'holdUntil' | 'buyerName' | 'agreementValuePaise'>) | null;
   lead: { id: string; leadNo: string; name: string } | null;
+  /** Pass 9, 2.2: the lead's site-visit photos (read through the lead). */
+  leadAttachments?: Attachment[];
   quotation: { id: string; docNo: string | null; version: number; builtUpSqft: string } | null;
   channelPartner: { id: string; name: string; firmName: string | null; phone: string } | null;
   stages: BookingStageRow[];

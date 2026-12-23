@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import multipart, { type MultipartFile, type MultipartValue } from '@fastify/multipart';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { can, DOC_CREATE_PERMISSION, DOC_TYPES } from '@aghora/shared';
+import { can, DOC_CREATE_PERMISSION, DOC_TYPES, ERROR_MESSAGES } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import {
   assertCanRead,
@@ -203,6 +203,28 @@ export async function fileRoutes(app: FastifyInstance, opts: { storage?: Storage
       assertCanRead(def, actor, locked);
       const row = await uploadedFile(tx, docType, locked.id, actor.id, requestId);
       return { attachment: row ? attachmentDto(row) : null };
+    });
+  });
+
+  // Pass 9, 2.2: a photo or file of a lead can be taken off again by the office while the lead is
+  // not lost. The stored bytes stay (the audit row names them); only the attachment goes.
+  app.delete('/api/files/:id', { preHandler: app.authenticate }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    return app.db.transaction(async (tx) => {
+      const [row] = await tx.select().from(attachments).where(eq(attachments.id, id)).for('update');
+      if (!row || !isRegisteredDocType(row.docType)) throw fileNotFound();
+      if (row.docType !== 'lead') throw new DomainError('FILE_NOT_REMOVABLE', 409, ERROR_MESSAGES.FILE_NOT_REMOVABLE);
+      const def = getDocType(row.docType);
+      const actor = await currentUploader(tx, req.user);
+      const doc = await def.loadForUpdate(tx, row.docId);
+      if (!doc) throw fileNotFound();
+      assertCanRead(def, actor, doc);
+      if (!can(actor.role, DOC_CREATE_PERMISSION[row.docType])) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+      if (doc.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${doc.status} document cannot take attachments`);
+      await tx.delete(attachments).where(eq(attachments.id, id));
+      const { requestId: _requestId, requestSha256: _requestSha256, ...auditRow } = row;
+      await writeAudit(tx, { ...auditContext(req), action: 'delete', entity: 'attachments', entityId: id, before: auditRow });
+      return { ok: true };
     });
   });
 

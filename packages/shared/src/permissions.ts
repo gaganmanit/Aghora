@@ -127,6 +127,8 @@ export const DOC_TYPES = [
   "debit_note",
   "wo_variation",
   "site_cash",
+  // Pass 9, 2.2: photos and files of a lead (no workflow).
+  "lead",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -162,6 +164,7 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   debit_note: "bills.create",
   wo_variation: "contracts.manage",
   site_cash: "site_cash.record",
+  lead: "crm.manage",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
@@ -395,7 +398,7 @@ function checkDraftOnly(role: Role, action: Action, c: TransitionContext): Trans
 /** Site documents approved in one step by an owner or manager (stock audits, transfers, wastage, QA sign-off, ...). */
 export const SITE_APPROVAL_DOCS = ["stock_audit", "stock_transfer", "wastage", "asset_writeoff", "qa_inspection", "rectification", "handover"] as const;
 /** Registers kept by their own routes; the workflow only serves their photos (no steps at all). */
-const NO_WORKFLOW_DOCS: readonly DocType[] = ["snag", "dlp_ticket", "warranty"];
+const NO_WORKFLOW_DOCS: readonly DocType[] = ["snag", "dlp_ticket", "warranty", "lead"];
 
 /**
  * Site approval: draft -submit-> submitted -approve-> posted; submit by the creator; approve

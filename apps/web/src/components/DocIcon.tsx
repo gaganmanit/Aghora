@@ -34,6 +34,7 @@ export const DOC_ICON: Record<DocType, LucideIcon> = {
   debit_note: ReceiptText,
   wo_variation: FileSignature,
   site_cash: Wallet,
+  lead: Handshake,
 };
 
 /** Soft tint per document type, so lists of mixed documents scan quickly. */
@@ -68,6 +69,7 @@ export const DOC_TONE: Record<DocType, string> = {
   debit_note: 'bg-amber-50 text-amber-700',
   wo_variation: 'bg-orange-50 text-orange-600',
   site_cash: 'bg-emerald-50 text-emerald-600',
+  lead: 'bg-sky-50 text-sky-600',
 };
 
 /** The document type's icon in a tinted square. */

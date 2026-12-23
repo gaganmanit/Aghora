@@ -38,7 +38,7 @@ import {
 import { systemAccount } from '../accounting/accounts.js';
 import { nextNumber } from '../accounting/numbering.js';
 import type { Actor } from '../accounting/posting.js';
-import { todayIst } from '../approvals/workflow.js';
+import { attachmentsOf, todayIst } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { createSalesInvoice } from '../bills/sales.js';
@@ -294,6 +294,8 @@ export async function getBooking(db: DbOrTx, id: string) {
     project: project!,
     unit: unit ? { ...unit, areaSqft: areaOut(unit.areaSqft)!, carpetAreaSqft: areaOut(unit.carpetAreaSqft), listPricePaise: unitPrice(unit) } : null,
     lead: lead ?? null,
+    /** Pass 9, 2.2: the lead's site-visit photos and files, read (not copied) from the lead. */
+    leadAttachments: lead ? await attachmentsOf(db, 'lead', lead.id) : [],
     quotation: quote ? { ...quote, builtUpSqft: areaOut(quote.builtUpSqft)! } : null,
     channelPartner: partner ?? null,
     stages: stageRows,

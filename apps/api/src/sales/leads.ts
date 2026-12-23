@@ -25,7 +25,7 @@ import {
 } from '@aghora/shared';
 import { nextNumber } from '../accounting/numbering.js';
 import type { Actor } from '../accounting/posting.js';
-import { todayIst } from '../approvals/workflow.js';
+import { attachmentsOf, registerDocType, todayIst, type WorkflowDoc } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -235,8 +235,37 @@ export async function getLead(db: DbOrTx, id: string) {
       tiers: Object.fromEntries(totals.filter((t) => t.quotationId === q.id).map((t) => [t.tier, t.totalPaise])),
     })),
     bookings: sales,
+    /** Pass 9, 2.2: photos and files from the site visit. */
+    attachments: await attachmentsOf(db, 'lead', id),
   };
 }
+
+/**
+ * Pass 9, 2.2: a lead takes photos and files (the plot, the road, the neighbours) while it is
+ * not lost, from office roles; supervisors never see it (it has no site). No workflow.
+ */
+type LeadDoc = WorkflowDoc;
+const leadDoc = (r: { id: string; stage: string; createdAt: Date; createdBy: string } | undefined): LeadDoc | null =>
+  r ? { id: r.id, status: r.stage === 'lost' ? 'cancelled' : 'draft', date: r.createdAt.toISOString().slice(0, 10), projectId: null, createdBy: r.createdBy, journalEntryId: null } : null;
+registerDocType<LeadDoc>('lead', {
+  table: leads as never,
+  postsToLedger: false,
+  async load(db, id) {
+    const [r] = await db.select({ id: leads.id, stage: leads.stage, createdAt: leads.createdAt, createdBy: leads.createdBy }).from(leads).where(eq(leads.id, id));
+    return leadDoc(r);
+  },
+  async loadForUpdate(tx, id) {
+    const [r] = await tx.select({ id: leads.id, stage: leads.stage, createdAt: leads.createdAt, createdBy: leads.createdBy }).from(leads).where(eq(leads.id, id)).for('update');
+    return leadDoc(r);
+  },
+  async post() {
+    throw new Error('A lead has no approval');
+  },
+  canRead: (user) => user.role !== 'supervisor',
+  async listByStatus() {
+    return [];
+  },
+});
 
 export async function createLead(tx: Tx, input: LeadCreate, actor: Actor, audit: AuditInfo = {}) {
   await assertRefs(tx, input);

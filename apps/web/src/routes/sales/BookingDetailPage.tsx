@@ -55,6 +55,7 @@ import { todayIst } from '../../workflow';
 import { CashBankSelect } from './CashBankSelect';
 import { InstrumentField, instrumentError, instrumentOf } from '../vouchers/fields';
 import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
+import { SiteVisitPhotos } from './LeadPhotos';
 import { BookingExtras } from './BookingExtras';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
@@ -342,6 +343,8 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
               ]}
             />
           </Card>
+
+          <SiteVisitPhotos files={b.leadAttachments ?? []} />
 
           {b.channelPartner && (
             <Card title="Channel partner" actions={b.commission ? <CommissionBadge status={b.commission.status} size="sm" /> : undefined}>

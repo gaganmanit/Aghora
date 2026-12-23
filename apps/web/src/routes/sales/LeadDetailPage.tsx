@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { LeadWhatsApp } from './LeadWhatsApp';
+import { AddPhotosAfterVisit, LeadPhotos } from './LeadPhotos';
 import { api, ApiError } from '../../api';
 import { ME_KEY, useMe, type SessionUser } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -359,6 +360,7 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
 
         <div className="min-w-0 space-y-5">
           <FollowUps lead={lead} canEdit={canEdit && open} />
+          <LeadPhotos lead={lead} canWrite={canEdit} />
         </div>
       </div>
 
@@ -406,10 +408,12 @@ function Timeline({ lead, canLog }: { lead: LeadDetail; canLog: boolean }) {
   const qc = useQueryClient();
   const [kind, setKind] = useState<ActivityKind>('call');
   const [body, setBody] = useState('');
+  const [visited, setVisited] = useState(false);
   const log = useMutation({
     mutationFn: () => api<LeadDetail>(`/api/leads/${lead.id}/activities`, { method: 'POST', body: { kind, body: body.trim() } }),
     onSuccess: async (saved) => {
       qc.setQueryData(leadKey(lead.id), saved);
+      setVisited(kind === 'site_visit');
       setBody('');
       await qc.invalidateQueries({ queryKey: SALES_ROOT });
     },
@@ -444,6 +448,12 @@ function Timeline({ lead, canLog }: { lead: LeadDetail; canLog: boolean }) {
           </div>
           <Textarea aria-label="What happened" rows={2} maxLength={2000} value={body} placeholder={kind === 'site_visit' ? 'Who came, what they liked, what they asked…' : 'What was discussed…'} onChange={(e) => setBody(e.target.value)} />
           <ErrorBanner error={log.error} />
+          {visited && (
+            <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+              Site visit logged. Add photos of the plot while you have them.
+              <AddPhotosAfterVisit />
+            </p>
+          )}
           <div className="mt-2 flex items-center justify-between gap-3">
             <p className="text-label text-slate-500">{kind === 'site_visit' ? 'Moves the lead to Site visit.' : lead.stage === 'new' && kind !== 'note' && kind !== 'email' ? 'Moves the lead to Contacted.' : ''}</p>
             <Button type="submit" size="sm" icon={Send} loading={log.isPending} disabled={!body.trim()}>

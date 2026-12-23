@@ -115,6 +115,7 @@ const TYPE_TAB: Record<DocType, string> = {
   debit_note: 'Debit notes',
   wo_variation: 'Work order variations',
   site_cash: 'Site cash',
+  lead: 'Leads',
 };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */

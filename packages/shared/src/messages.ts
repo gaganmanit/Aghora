@@ -300,4 +300,5 @@ export const ERROR_MESSAGES = {
   IMPORT_GST_RATE: (pct: string) => `GST ${pct}% is not one of the rates in Settings`,
   // Pass 9, Group 2: quotation, sales and bookings, JV.
   QUOTE_NOT_POSTED: 'Only an approved quotation can be sent to the client. Send it for approval first.',
+  FILE_NOT_REMOVABLE: 'Only a photo or file of a lead can be removed here.',
 } as const;
