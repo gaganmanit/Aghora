@@ -600,3 +600,12 @@ export function reraQuarterOf(date: string): string {
   return m <= 3 ? `${y - 1}-Q4` : `${y}-Q${Math.ceil((m - 3) / 3)}`;
 }
 export const RERA_RECEIPT_NOTICE = "70% of this belongs in the RERA account.";
+
+/**
+ * Pass 9, 4.9: the limits design 9 "Collections" states on screen (docs/research/dashboards/pass-09.md).
+ * Site evidence is per project, so a stage name done on one block lists every booking's stage of
+ * that name; and RERA collections are gross receipts with refunds not taken off.
+ */
+export const COLLECTIONS_MATCH_NOTE =
+  "Matched by stage name across the project: a stage recorded done on one block lists every booking with that stage. Check the unit before raising a demand.";
+export const COLLECTIONS_RERA_NOTE = "RERA collections are gross receipts and refunds are not subtracted. CA to confirm before treating short as final.";

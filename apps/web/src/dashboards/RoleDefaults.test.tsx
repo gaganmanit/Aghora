@@ -45,6 +45,7 @@ beforeEach(() => {
 describe('a default dashboard per role', () => {
   it('each design declares the roles it serves, as the API checks them', () => {
     for (const d of DESIGNS) expect([...d.roles].sort()).toEqual([...DESIGN_ROLES[d.id]!].sort());
+    expect(Object.keys(DESIGN_ROLES).sort()).toEqual(DESIGNS.map((d) => d.id).sort());
   });
 
   it('a supervisor picks only from the designs for their role', async () => {

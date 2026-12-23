@@ -291,7 +291,7 @@ describe('Supervisor sites', () => {
 describe('Design 7', () => {
   it('design 7 is listed and renders', async () => {
     expect(designById('site-day')).toMatchObject({ id: 'site-day', name: 'Site day', pass: 7, sources: 'docs/research/dashboards/pass-07.md' });
-    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8]);
+    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8, 9]);
     renderApp('/settings');
     const card = await screen.findByRole('listitem', { name: 'Site day design' });
     expect(within(card).getByText('Pass 7')).toBeTruthy();
@@ -321,7 +321,7 @@ describe('Design 8', () => {
     expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=month-close');
     // Every earlier design stays selectable.
     for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
-    expect(DESIGNS).toHaveLength(8);
+    expect(DESIGNS.length).toBeGreaterThanOrEqual(8);
   });
 
   it('renders Month close as the chosen design', async () => {
@@ -334,5 +334,31 @@ describe('Design 8', () => {
     renderApp('/');
     expect(await screen.findByRole('heading', { name: 'Month close' })).toBeTruthy();
     expect(await screen.findByText('Nothing to close yet.')).toBeTruthy();
+  });
+});
+
+describe('Design 9', () => {
+  it('design 9 is listed and renders', async () => {
+    expect(designById('collections')).toMatchObject({ id: 'collections', name: 'Collections', pass: 9, sources: 'docs/research/dashboards/pass-09.md', thumbnail: '/dashboard-designs/collections.svg' });
+    expect(designById('collections').roles).toEqual(['owner', 'manager', 'accountant']);
+    renderApp('/settings');
+    const card = await screen.findByRole('listitem', { name: 'Collections design' });
+    expect(within(card).getByText('Pass 9')).toBeTruthy();
+    expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=collections');
+    // Every earlier design and Classic stay selectable.
+    for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
+    expect(DESIGNS).toHaveLength(9);
+  });
+
+  it('renders Collections as the chosen design', async () => {
+    design = { userDesign: 'collections', companyDefault: 'classic', effective: 'collections' };
+    server.use(
+      http.get('/api/dashboard/collections', () =>
+        HttpResponse.json({ asOf: '2026-12-22', projectId: null, hasBookings: false, canDemand: true, totals: { overduePaise: 0, overdueBuyers: 0, dueIn30Paise: 0, collectedThisMonthPaise: 0, collectedTdsThisMonthPaise: 0, readyCount: 0, unpostedCount: 0 }, overdue: [], dueSoon: [], monthDues: null, collected: [], ready: [], unposted: [], projects: [], aging: { d0_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, totalPaise: 0, unappliedPaise: 0, advancePaise: 0 } }),
+      ),
+    );
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Collections' })).toBeTruthy();
+    expect(await screen.findByText('No bookings yet')).toBeTruthy();
   });
 });

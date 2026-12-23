@@ -8,6 +8,7 @@ import { SiteQuality } from './SiteQuality';
 import { ProjectPerformance } from './ProjectPerformance';
 import { SiteDay } from './SiteDay';
 import { MonthClose } from './MonthClose';
+import { Collections } from './Collections';
 
 /**
  * Every dashboard design the app can show. Each pass may add one; none is ever removed, so
@@ -108,6 +109,15 @@ export const DESIGNS: readonly DashboardDesign[] = [
     thumbnail: '/dashboard-designs/month-close.svg',
     roles: DESIGN_ROLES['month-close']!,
     component: MonthClose,
+  },
+  {
+    id: 'collections', name: 'Collections', pass: 9,
+    description: 'What buyers owe and from whom, what came in, which finished stages have no demand yet, and whether each RERA account holds its 70%. For the office; owner and accountant raise demands.',
+    highlights: ['Overdue demands with Remind on WhatsApp and Call', 'Done on site, not demanded; demands not yet posted', 'Collected by month; units, money and RERA by project'],
+    sources: 'docs/research/dashboards/pass-09.md',
+    thumbnail: '/dashboard-designs/collections.svg',
+    roles: DESIGN_ROLES['collections']!,
+    component: Collections,
   },
 ];
 

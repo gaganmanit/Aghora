@@ -9,6 +9,7 @@ import { userPreferences } from '../db/schema/analytics.js';
 import { getSetting, setSetting } from '../masters/settings.js';
 import { dashboardSummary } from './summary.js';
 import { supplierReview } from './supplierReview.js';
+import { collections } from './collections.js';
 
 /** Today's date in India (IST, UTC+5:30) as YYYY-MM-DD. */
 const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -56,6 +57,13 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
     z.object({}).strict().parse(req.query);
     const asOf = todayIst();
     return app.db.transaction(tx => supplierReview(tx, asOf), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  /** Pass 9, 4.9: design 9 "Collections" (owner, manager, accountant; supervisors 403). */
+  app.get('/api/dashboard/collections', guard, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const q = z.object({ projectId: z.string().uuid().optional() }).strict().parse(req.query);
+    return app.db.transaction((tx) => collections(tx, { projectId: q.projectId, today: todayIst(), role: req.user.role }), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   app.get('/api/dashboard/design', { preHandler: app.authenticate }, async (req) => designState(app, req.user));
