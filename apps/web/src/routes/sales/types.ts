@@ -426,7 +426,7 @@ export interface BookingDetail {
   cancelReason: string | null;
   createdAt: string;
   client: { id: string; name: string; phone: string | null; address: string | null; gstin: string | null; pan: string | null; stateCode: string | null };
-  project: { id: string; code: string; name: string; type: string; siteAddress: string; stateCode: string };
+  project: { id: string; code: string; name: string; type: string; siteAddress: string; stateCode: string; reraAccountId?: string | null };
   unit: (Omit<UnitRow, 'projectCode' | 'projectName' | 'bookingNo' | 'holdUntil' | 'buyerName' | 'agreementValuePaise'>) | null;
   lead: { id: string; leadNo: string; name: string } | null;
   quotation: { id: string; docNo: string | null; version: number; builtUpSqft: string } | null;

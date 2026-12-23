@@ -1,4 +1,4 @@
-import { bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, TDS_2025_NOTE, TIER_LABEL, type BookingReceiptKind, type ReceiptTdsSection, RECOVERY } from '@aghora/shared';
+import { bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, RERA_RECEIPT_NOTICE, TDS_2025_NOTE, TIER_LABEL, type BookingReceiptKind, type ReceiptTdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -570,6 +570,8 @@ function ReceiptDialog({ b, writable, onClose, onDone }: { b: BookingDetail; wri
   const flow = useBookingMoneyRequest(b, 'receipt', writable, onDone);
   const tdsProblem = !tds ? null : !(tds > 0) ? 'Enter the TDS amount' : amount && tds >= amount ? ERROR_MESSAGES.TDS_TOO_HIGH : !section ? 'Choose the section' : null;
   const instrumentProblem = instrumentError(instrument);
+  // Pass 8, 2.5: money for a development project that lands outside its RERA account.
+  const reraMiss = b.project.type === 'development' && !!b.project.reraAccountId && !!account && account !== b.project.reraAccountId;
   const ok = !!account && !!amount && amount > 0 && !!date && !tdsProblem && !instrumentProblem;
   return (
     <Dialog title="Record money received" description={`From ${b.client.name} for ${b.bookingNo}. Attach the bank slip or cheque on the voucher before it is submitted.`} size="md" onClose={onClose}
@@ -589,6 +591,7 @@ function ReceiptDialog({ b, writable, onClose, onDone }: { b: BookingDetail; wri
             <Field label="Amount" error={tried && !(amount && amount > 0) ? 'Enter the amount' : undefined}><MoneyInput aria-label="Amount" value={amount} onChange={setAmount} invalid={tried && !(amount && amount > 0)} /></Field>
             <Field label="Date"><Input type="date" value={date} max={todayIst()} onChange={e => setDate(e.target.value)} /></Field>
             <Field label="Into" className="sm:col-span-2" error={tried && !account ? 'Choose the cash or bank account' : undefined}><CashBankSelect value={account} onChange={setAccount} invalid={tried && !account} /></Field>
+            {reraMiss && <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:col-span-2">{RERA_RECEIPT_NOTICE}</p>}
             <InstrumentField value={instrument} onChange={e => setInstrument(e.target.value)} error={instrumentProblem ?? undefined} />
             <Field label="Narration (optional)"><Input value={narration} maxLength={300} placeholder="e.g. NEFT from HDFC" onChange={e => setNarration(e.target.value)} /></Field>
             <Field label="TDS deducted by the client" hint="Optional. Enter it when the bank got less because the client deducted TDS." error={tds ? tdsProblem ?? undefined : undefined}>

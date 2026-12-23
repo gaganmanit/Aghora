@@ -5,10 +5,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
 import { api } from '../../api';
+import { useMe } from '../../auth';
+import { useAccounts } from '../../masterData';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Building2, LocateFixed, MapPin } from 'lucide-react';
+import { Building2, Landmark, LocateFixed, MapPin } from 'lucide-react';
 import { Button, Callout, Field as FormField, FormActions, FormSection, Input, Select, Textarea, toast } from '../../components/ui';
-import type { Party, Project } from './types';
+import type { Account, Party, Project } from './types';
 
 interface ProjectValues {
   code: string;
@@ -78,7 +80,9 @@ export function ProjectForm({ project, onDone }: { project?: Project; onDone: ()
     );
   };
 
+  const owner = useMe().data?.role === 'owner';
   return (
+    <>
     <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="flex flex-col gap-6">
       <ErrorBanner error={save.error} setError={setError as never} />
       <FormSection title="Project" description="How the project appears on vouchers, bills and reports." icon={Building2}>
@@ -154,5 +158,61 @@ export function ProjectForm({ project, onDone }: { project?: Project; onDone: ()
         </Button>
       </FormActions>
     </form>
+    {project?.type === 'development' && owner && <ReraSettings project={project} />}
+    </>
+  );
+}
+
+/** Pass 8, 2.5: bank ledgers under Bank Accounts (1120), the only ones that can be the RERA account. */
+export const reraBankAccounts = (accounts: Account[]) => {
+  const banks = new Set(accounts.filter((a) => a.systemKey === '1120').map((a) => a.id));
+  return accounts.filter((a) => a.isCashBank && !a.isGroup && a.active && !!a.parentId && banks.has(a.parentId));
+};
+
+/** Pass 8, 2.5: the owner names the RERA registration and the separate bank account holding 70% of collections. */
+function ReraSettings({ project }: { project: Project & { reraNo?: string | null; reraAccountId?: string | null } }) {
+  const qc = useQueryClient();
+  const banks = reraBankAccounts(useAccounts().data ?? []);
+  const [reraNo, setReraNo] = useState(project.reraNo ?? '');
+  const [accountId, setAccountId] = useState(project.reraAccountId ?? '');
+  const save = useMutation({
+    mutationFn: () =>
+      api<Project>(`/api/projects/${project.id}/rera`, { method: 'PUT', body: { reraNo: reraNo.trim() || null, reraAccountId: accountId || null } }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['projects'] });
+      toast.success('RERA account saved', `${project.code} ${project.name}`);
+    },
+  });
+  return (
+    <section aria-labelledby="project-rera" className="mt-6 flex flex-col gap-4 border-t border-slate-200 pt-6">
+      <div className="flex items-start gap-3">
+        <Landmark className="mt-0.5 size-5 text-slate-500" aria-hidden />
+        <div>
+          <h3 id="project-rera" className="text-sm font-semibold text-slate-900">RERA account</h3>
+          <p className="text-label text-slate-500">70% of the money from buyers must be held in a separate bank account. Only the owner changes this.</p>
+        </div>
+      </div>
+      <ErrorBanner error={save.error} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField label="RERA registration number">
+          <Input value={reraNo} maxLength={60} onChange={(e) => setReraNo(e.target.value)} />
+        </FormField>
+        <FormField label="RERA bank account" hint="A bank ledger under Bank Accounts (1120)">
+          <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+            <option value="">Not chosen</option>
+            {banks.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.code} {a.name}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      </div>
+      <div>
+        <Button type="button" variant="secondary" loading={save.isPending} onClick={() => save.mutate()}>
+          Save RERA account
+        </Button>
+      </div>
+    </section>
   );
 }

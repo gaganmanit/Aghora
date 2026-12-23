@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { geofenceRule, projectCreateSchema, projectPatchSchema } from '@aghora/shared';
+import { ERROR_MESSAGES, geofenceRule, projectCreateSchema, projectPatchSchema, projectReraSchema } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
-import { assertProjectAccess, requirePermission } from '../auth/guard.js';
+import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
+import { accounts } from '../db/schema/accounting.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 
@@ -71,6 +72,8 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         const [before] = await tx.select().from(projects).where(eq(projects.id, id)).for('update');
         if (!before) throw notFound();
         const merged = { ...before, ...patch };
+        // Pass 8, 2.5: a project with a RERA account stays a development project.
+        if (merged.type !== 'development' && before.reraAccountId) throw new DomainError('NOT_A_DEVELOPMENT_PROJECT', 422, ERROR_MESSAGES.NOT_A_DEVELOPMENT_PROJECT);
         z.object({}).passthrough().superRefine((_, ctx) => geofenceRule(merged, ctx)).parse({});
         if (patch.clientPartyId !== undefined) await assertClient(tx, patch.clientPartyId);
         const [after] = await tx.update(projects).set(patch).where(eq(projects.id, id)).returning();
@@ -80,5 +83,30 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       throw codeTaken(err);
     }
+  });
+
+  /**
+   * Pass 8, 2.5: a development project's RERA number and the bank ledger holding 70% of what
+   * allottees pay. Only the owner sets them; the account must be an active bank ledger under Bank
+   * Accounts (1120). Audited.
+   */
+  app.put('/api/projects/:id/rera', { preHandler: [app.authenticate, requireRole('owner')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = projectReraSchema.parse(req.body);
+    return app.db.transaction(async (tx) => {
+      const [before] = await tx.select().from(projects).where(eq(projects.id, id)).for('update');
+      if (!before) throw notFound();
+      if (before.type !== 'development') throw new DomainError('NOT_A_DEVELOPMENT_PROJECT', 404, ERROR_MESSAGES.NOT_A_DEVELOPMENT_PROJECT);
+      if (body.reraAccountId) {
+        const [a] = await tx.select().from(accounts).where(eq(accounts.id, body.reraAccountId));
+        const [parent] = a?.parentId ? await tx.select({ systemKey: accounts.systemKey }).from(accounts).where(eq(accounts.id, a.parentId)) : [];
+        if (!a || a.isGroup || !a.isCashBank || !a.active || parent?.systemKey !== '1120') {
+          throw new DomainError('NOT_A_BANK_ACCOUNT', 422, ERROR_MESSAGES.NOT_A_BANK_ACCOUNT);
+        }
+      }
+      const [after] = await tx.update(projects).set({ reraNo: body.reraNo, reraAccountId: body.reraAccountId }).where(eq(projects.id, id)).returning();
+      await writeAudit(tx, { ...auditContext(req), action: 'rera', entity: 'projects', entityId: id, before: { reraNo: before.reraNo, reraAccountId: before.reraAccountId }, after: body });
+      return after!;
+    });
   });
 }

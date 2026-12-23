@@ -58,6 +58,7 @@ import { assertCashBank } from '../sales/commissions.js';
 import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from '../sales/common.js';
 import { createVoucher, registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
 import { assertPaymentOperator, findPaymentRequest, paymentRequestFields, registerPaymentRequestLookup } from './paymentRequest.js';
+import { reraRoutes } from './rera.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const DOC_TYPE = 'jv_approval';
@@ -477,6 +478,8 @@ export async function jvSummary(db: DbOrTx, today = todayIst()) {
  * accountant), allowed only once the tranche's required approvals are signed off. Office reads.
  */
 export async function jvRoutes(app: FastifyInstance): Promise<void> {
+  // Pass 8, 2.5: the RERA 70% account of a development project.
+  await app.register(reraRoutes);
   registerPaymentRequestLookup(app);
   const readers = officeOnly(app);
   const writers = [app.authenticate, requirePermission('jv.manage')];

@@ -232,7 +232,7 @@ export async function getBooking(db: DbOrTx, id: string) {
     .select({ id: parties.id, name: parties.name, phone: parties.phone, address: parties.address, gstin: parties.gstin, pan: parties.pan, stateCode: parties.stateCode })
     .from(parties)
     .where(eq(parties.id, b.clientPartyId));
-  const [project] = await db.select({ id: projects.id, code: projects.code, name: projects.name, type: projects.type, siteAddress: projects.siteAddress, stateCode: projects.stateCode }).from(projects).where(eq(projects.id, b.projectId));
+  const [project] = await db.select({ id: projects.id, code: projects.code, name: projects.name, type: projects.type, siteAddress: projects.siteAddress, stateCode: projects.stateCode, reraAccountId: projects.reraAccountId }).from(projects).where(eq(projects.id, b.projectId));
   const [unit] = b.unitId ? await db.select().from(units).where(eq(units.id, b.unitId)) : [];
   const [lead] = b.leadId ? await db.select({ id: leads.id, leadNo: leads.leadNo, name: leads.name }).from(leads).where(eq(leads.id, b.leadId)) : [];
   const [quote] = b.quotationId ? await db.select({ id: quotations.id, docNo: quotations.docNo, version: quotations.version, builtUpSqft: quotations.builtUpSqft }).from(quotations).where(eq(quotations.id, b.quotationId)) : [];
