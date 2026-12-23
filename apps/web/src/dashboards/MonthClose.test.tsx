@@ -90,7 +90,7 @@ describe('Month close', () => {
     expect(within(taxes.getByRole('listitem', { name: 'GSTR-3B for Nov 2026' })).getByText('Date passed, check the portal')).toBeTruthy();
     expect(taxes.queryByText(/Filed/)).toBeNull();
     expect(taxes.getByText('CA to confirm: Income-tax Act 2025 section 393 mapping')).toBeTruthy();
-    expect(taxes.getByText('Monthly filing assumed. CA to confirm.')).toBeTruthy();
+    expect(taxes.getByText('GST filing monthly or quarterly as set in Settings. CA to confirm.')).toBeTruthy();
     const docs = within(screen.getByRole('region', { name: 'Open documents dated in Nov 2026' }));
     expect(docs.getByRole('link', { name: /Purchase bill/ }).getAttribute('href')).toBe('/bills/b1');
     expectEachMessageOnce(document.body);

@@ -163,6 +163,9 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'company.client_bank': null,
   // Pass 9, 4.4: the office WhatsApp number on the client's handover pack (null until the owner enters it).
   'company.office_whatsapp': null,
+  // Pass 9, 4.5: GST filing monthly or quarterly (QRMP), and the quarterly days from the CA (none built in).
+  'gst.filing_frequency': 'monthly',
+  'gst.qrmp_days': { gstr1: null, gstr3b: null },
 };
 
 export interface SeedOptions {

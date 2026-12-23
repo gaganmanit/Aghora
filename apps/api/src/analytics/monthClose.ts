@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { can, COMPLIANCE_KIND_LABEL, DOC_TYPES, dueDates, fyOf, monthSchema, RETENTION_PAYABLE_ACCOUNT, TDS_SECTION_393_NOTE, type ComplianceKind, type DocStatus, type DocType } from '@aghora/shared';
+import { can, COMPLIANCE_KIND_SHORT, DOC_TYPES, dueDates, fyOf, fyQuarterOf, periodLabel, monthSchema, RETENTION_PAYABLE_ACCOUNT, TDS_SECTION_393_NOTE, type ComplianceKind, type DocStatus, type DocType } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { untaggedRetention } from '../accounting/retention.js';
 import { getDocType, isRegisteredDocType, mayRead, todayIst } from '../approvals/workflow.js';
@@ -15,6 +15,7 @@ import { users } from '../db/schema/identity.js';
 import { attendance } from '../db/schema/labour.js';
 import { gstMonthSummary } from '../gst/routes.js';
 import { dateText, rupeesText } from '../alerts/text.js';
+import { dueOptions } from '../alerts/statutoryDue.js';
 import { docLabel } from '../alerts/notifications.js';
 import { msmeDues } from '../reports/msmeDues.js';
 import { tdsRegister } from '../reports/tdsRegister.js';
@@ -92,7 +93,8 @@ export interface TaxDate {
   kind: ComplianceKind;
   label: string;
   period: string;
-  dueOn: string;
+  /** Null for a quarterly GST return whose day is not entered in Settings yet (Pass 9, 4.5). */
+  dueOn: string | null;
   /** TDS short or the GSTR-3B estimate; null when there is nothing to show. */
   amountPaise: number | null;
   state: 'filed' | 'paid' | 'due' | 'overdue' | 'date_passed' | 'none';
@@ -215,14 +217,22 @@ export async function monthClose(db: DbOrTx, user: AuthUser, q: { month?: string
     }),
   ];
 
-  const filings = await db.select().from(complianceFilings).where(eq(complianceFilings.period, month));
-  const filingOf = (kind: ComplianceKind) => filings.find((f) => f.kind === kind) ?? null;
+  // Pass 9, 4.5: the month's own items, and the quarter's when the month ends one.
+  const filings = await db.select().from(complianceFilings).where(inArray(complianceFilings.period, [month, fyQuarterOf(month)]));
+  const filingOf = (kind: ComplianceKind, period: string) => filings.find((f) => f.kind === kind && f.period === period) ?? null;
   const tds = await tdsRegister(db, fyOf(from), q.today).catch(() => null);
   const tdsMonth = (tds?.months ?? []).filter((m) => m.month === month);
-  const taxDates: TaxDate[] = dueDates(month).map((d) => {
-    const f = filingOf(d.kind);
+  const taxDates: TaxDate[] = dueDates(month, await dueOptions(db)).map((d) => {
+    const f = filingOf(d.kind, d.period);
     const filed = f ? { filedOn: f.filedOn, reference: f.reference } : null;
-    const base = { kind: d.kind, label: `${COMPLIANCE_KIND_LABEL[d.kind]} for ${monthText(month)}`, period: month, dueOn: d.dueOn, filed };
+    const base = { kind: d.kind, label: `${COMPLIANCE_KIND_SHORT[d.kind]} for ${periodLabel(d.period)}`, period: d.period, dueOn: d.dueOn, filed };
+    if (d.dueOn === null) return { ...base, amountPaise: null, state: 'none', text: d.note ?? 'Date not set', note: 'CA to confirm the quarterly days.' };
+    if (d.kind === 'tds_return') {
+      const note = 'CA to confirm the form under the 2025 Act.';
+      if (filed) return { ...base, amountPaise: null, state: 'filed', text: `Filed ${dateText(filed.filedOn)}, token ${filed.reference}`, note };
+      if (q.today > d.dueOn) return { ...base, amountPaise: null, state: 'date_passed', text: 'Date passed, check the portal', note };
+      return { ...base, amountPaise: null, state: 'due', text: `Due ${dateText(d.dueOn)}`, note };
+    }
     if (d.kind === 'tds_deposit') {
       const deducted = tdsMonth.reduce((s, m) => s + m.deductedPaise, 0);
       const short = tdsMonth.reduce((s, m) => s + m.shortPaise, 0);
@@ -230,7 +240,7 @@ export async function monthClose(db: DbOrTx, user: AuthUser, q: { month?: string
       if (!tds) return { ...base, amountPaise: null, state: 'none', text: 'Could not check', note };
       if (deducted === 0 && !filed) return { ...base, amountPaise: null, state: 'none', text: 'No TDS recorded for this month', note };
       if (short === 0) return { ...base, amountPaise: deducted, state: 'paid', text: filed ? `Deposited ${dateText(filed.filedOn)}, challan ${filed.reference}` : 'Paid', note };
-      const late = q.today > d.dueOn;
+      const late = q.today > d.dueOn!;
       return { ...base, amountPaise: short, state: late ? 'overdue' : 'due', text: late ? `${rupeesText(short)} overdue since ${dateText(d.dueOn)}` : `${rupeesText(short)} due ${dateText(d.dueOn)}`, note };
     }
     // A return is "Filed" only from its filing record; otherwise the portal is the place to check.

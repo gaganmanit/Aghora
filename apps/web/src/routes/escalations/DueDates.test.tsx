@@ -54,7 +54,7 @@ it('GSTR-3B is never shown filed without a filing record, and the accountant rec
   me = user('accountant');
   renderApp('/escalations');
   const card = within(await screen.findByRole('region', { name: 'Due dates' }));
-  expect(card.getByText('Monthly filing assumed. CA to confirm.')).toBeTruthy();
+  expect(card.getByText('GST filing monthly or quarterly as set in Settings. CA to confirm.')).toBeTruthy();
   const tds = within(await card.findByRole('listitem', { name: 'TDS deposit for Nov 2026' }));
   expect(tds.getByText('CA to confirm: Income-tax Act 2025 section 393 mapping')).toBeTruthy();
   expect(tds.getByText(/Deposited 5 Dec 2026, challan CIN0012345/)).toBeTruthy();

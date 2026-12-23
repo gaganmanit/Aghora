@@ -21,10 +21,11 @@ interface CloseCheck {
   link: string;
 }
 interface TaxDate {
-  kind: 'tds_deposit' | 'gstr1' | 'gstr3b';
+  kind: 'tds_deposit' | 'gstr1' | 'gstr3b' | 'tds_return' | 'iff';
   label: string;
   period: string;
-  dueOn: string;
+  /** Null for a quarterly GST return whose day is not entered in Settings (Pass 9, 4.5). */
+  dueOn: string | null;
   amountPaise: number | null;
   state: 'filed' | 'paid' | 'due' | 'overdue' | 'date_passed' | 'none';
   text: string;
@@ -202,10 +203,10 @@ function MonthCloseBody({ data, me, onLocked }: { data: MonthCloseRead; me: Sess
           <Card title="Tax dates" aria-label="Tax dates" flush>
             <ul className="divide-y divide-slate-100">
               {data.taxDates.map((t) => (
-                <li key={t.kind} aria-label={t.label} className="px-4 py-3">
+                <li key={`${t.kind}-${t.period}`} aria-label={t.label} className="px-4 py-3">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="text-sm font-medium text-slate-900">{t.label}</span>
-                    <span className="text-label text-slate-500">due {formatDate(t.dueOn)}</span>
+                    <span className="text-label text-slate-500">{t.dueOn ? `due ${formatDate(t.dueOn)}` : 'Enter the quarterly days in Settings'}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <Badge tone={TAX_TONE[t.state]} size="sm" dot>
@@ -286,7 +287,7 @@ function Figure({ label, value }: { label: string; value: ReactNode }) {
 }
 
 function nextTax(data: MonthCloseRead): string {
-  const pending = data.taxDates.filter((t) => t.state === 'due' || t.state === 'overdue');
+  const pending = data.taxDates.filter((t): t is TaxDate & { dueOn: string } => (t.state === 'due' || t.state === 'overdue') && t.dueOn !== null);
   const t = pending.sort((a, b) => a.dueOn.localeCompare(b.dueOn))[0];
   return t ? `${t.label.replace(/ for .*/, '')}: ${t.state === 'overdue' ? 'overdue' : formatDate(t.dueOn)}` : 'None pending';
 }

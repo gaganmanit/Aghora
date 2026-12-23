@@ -1,26 +1,58 @@
 import { z } from "zod";
-import { dateSchema, monthSchema } from "./schemas/accounting";
+import { dateSchema } from "./schemas/accounting";
 
 /**
- * Pass 8, 4.6 (research D2): monthly return and deposit due dates. Shared by the due-date list,
- * its escalation source and the Month close dashboard (4.8). Monthly filing is assumed: quarterly
- * (QRMP) GST and quarterly TDS returns are not covered. CA to confirm the firm's frequency.
+ * Pass 8, 4.6 (research D2), with Pass 9, 4.5 (research D1): return and deposit due dates. Shared by
+ * the due-date list, its escalation source and the Month close dashboard. GST is filed monthly
+ * unless the setting `gst.filing_frequency` says quarterly (QRMP); the quarterly GSTR-1 and GSTR-3B
+ * days come from Settings (`gst.qrmp_days`), entered by the owner from the CA, never built in.
  */
-export const COMPLIANCE_KINDS = ["tds_deposit", "gstr1", "gstr3b"] as const;
+export const COMPLIANCE_KINDS = ["tds_deposit", "gstr1", "gstr3b", "tds_return", "iff"] as const;
 export type ComplianceKind = (typeof COMPLIANCE_KINDS)[number];
 export const COMPLIANCE_KIND_LABEL: Record<ComplianceKind, string> = {
   tds_deposit: "TDS deposit",
   gstr1: "GSTR-1",
   gstr3b: "GSTR-3B",
+  tds_return: "TDS statement (26Q). CA to confirm the form under the 2025 Act.",
+  iff: "Invoice furnishing (IFF)",
 };
-export const COMPLIANCE_NOTE = "Monthly filing assumed. CA to confirm.";
+/** A short name for lists, without the note that the long label carries. */
+export const COMPLIANCE_KIND_SHORT: Record<ComplianceKind, string> = {
+  tds_deposit: "TDS deposit",
+  gstr1: "GSTR-1",
+  gstr3b: "GSTR-3B",
+  tds_return: "TDS statement (26Q)",
+  iff: "IFF",
+};
+export const COMPLIANCE_NOTE = "GST filing monthly or quarterly as set in Settings. CA to confirm.";
 /** Every TDS label carries this until the CA maps the 1961 sections to the 2025 Act. */
 export const TDS_SECTION_393_NOTE = "CA to confirm: Income-tax Act 2025 section 393 mapping";
+/** Shown on a quarterly GST return whose day is not entered yet. */
+export const QRMP_DAYS_MISSING = "Enter the quarterly days in Settings";
+
+export const GST_FILING_FREQUENCIES = ["monthly", "quarterly"] as const;
+export type GstFilingFrequency = (typeof GST_FILING_FREQUENCIES)[number];
+/** Days of the month after a quarter on which quarterly GSTR-1 and GSTR-3B fall due (from the CA). */
+export interface QrmpDays {
+  gstr1: number | null;
+  gstr3b: number | null;
+}
+export const qrmpDaysSchema = z
+  .object({ gstr1: z.number().int().min(1).max(28).nullable(), gstr3b: z.number().int().min(1).max(28).nullable() })
+  .strict();
+
+export interface DueOptions {
+  frequency?: GstFilingFrequency;
+  qrmpDays?: QrmpDays;
+}
 
 export interface DueItem {
   kind: ComplianceKind;
+  /** YYYY-MM for a month, YYYY-Qn (financial-year quarter, Q1 = April to June) for a quarter. */
   period: string;
-  dueOn: string;
+  /** Null when the day is still to be entered in Settings (see `note`). */
+  dueOn: string | null;
+  note?: string;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -30,20 +62,64 @@ export function nextMonth(period: string): string {
   return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`;
 }
 
+/** The financial-year quarter of a month: 2026-12 → 2026-Q3, 2027-02 → 2026-Q4. */
+export function fyQuarterOf(month: string): string {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const fy = m >= 4 ? y : y - 1;
+  return `${fy}-Q${Math.floor(((m + 8) % 12) / 3) + 1}`;
+}
+
+/** 1, 2 or 3: the month's place in its financial-year quarter. */
+const placeInQuarter = (month: string) => ((Number(month.slice(5, 7)) + 8) % 12) % 3 + 1;
+
+/** Quarterly TDS statement due dates: Q1 31 July, Q2 31 October, Q3 31 January, Q4 31 May. */
+function tdsReturnDue(quarter: string): string {
+  const fy = Number(quarter.slice(0, 4));
+  return { Q1: `${fy}-07-31`, Q2: `${fy}-10-31`, Q3: `${fy + 1}-01-31`, Q4: `${fy + 1}-05-31` }[quarter.slice(5) as "Q1"]!;
+}
+
 /**
- * Due dates for a month's returns and deposits: TDS deposit on the 7th of the next month (30 April
- * for March, as the TDS register has it), GSTR-1 on the 11th and GSTR-3B on the 20th of the next
- * month. Ordered by date.
+ * Due dates for a month's returns and deposits, by date where known:
+ * - TDS deposit on the 7th of the next month (30 April for March, as the TDS register has it);
+ * - in the last month of a financial-year quarter, the quarter's TDS statement (26Q);
+ * - monthly GST: GSTR-1 on the 11th and GSTR-3B on the 20th of the next month;
+ * - quarterly GST (QRMP): IFF by the 13th for the first two months of the quarter, and the
+ *   quarter's GSTR-1 and GSTR-3B on the days in Settings, or with no date and a note to enter them.
  */
-export function dueDates(period: string): DueItem[] {
+export function dueDates(period: string, opts: DueOptions = {}): DueItem[] {
   const next = nextMonth(period);
   const march = period.endsWith("-03");
-  return [
-    { kind: "tds_deposit", period, dueOn: march ? `${next}-30` : `${next}-07` },
-    { kind: "gstr1", period, dueOn: `${next}-11` },
-    { kind: "gstr3b", period, dueOn: `${next}-20` },
-  ];
+  const out: DueItem[] = [{ kind: "tds_deposit", period, dueOn: march ? `${next}-30` : `${next}-07` }];
+  const place = placeInQuarter(period);
+  const quarter = fyQuarterOf(period);
+  if (opts.frequency === "quarterly") {
+    if (place < 3) out.push({ kind: "iff", period, dueOn: `${next}-13` });
+    else {
+      for (const kind of ["gstr1", "gstr3b"] as const) {
+        const day = opts.qrmpDays?.[kind] ?? null;
+        out.push(day === null ? { kind, period: quarter, dueOn: null, note: QRMP_DAYS_MISSING } : { kind, period: quarter, dueOn: `${next}-${pad(day)}` });
+      }
+    }
+  } else {
+    out.push({ kind: "gstr1", period, dueOn: `${next}-11` }, { kind: "gstr3b", period, dueOn: `${next}-20` });
+  }
+  if (place === 3) out.push({ kind: "tds_return", period: quarter, dueOn: tdsReturnDue(quarter) });
+  return out;
 }
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const QUARTER_MONTHS: Record<string, [string, string, number]> = { Q1: ["Apr", "Jun", 0], Q2: ["Jul", "Sep", 0], Q3: ["Oct", "Dec", 0], Q4: ["Jan", "Mar", 1] };
+
+/** "Nov 2026" for 2026-11; "Oct to Dec 2026 (Q3)" for the financial-year quarter 2026-Q3. */
+export function periodLabel(period: string): string {
+  const y = Number(period.slice(0, 4));
+  const q = QUARTER_MONTHS[period.slice(5)];
+  if (q) return `${q[0]} to ${q[1]} ${y + q[2]} (${period.slice(5)})`;
+  return `${MONTH_NAMES[Number(period.slice(5, 7)) - 1]} ${y}`;
+}
+
+/** A filing period: a month (YYYY-MM) or a financial-year quarter (YYYY-Qn). */
+export const filingPeriodSchema = z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2]|Q[1-4])$/, "Enter a month as YYYY-MM or a quarter as YYYY-Q1 to Q4");
 
 /** Months from `from` to `to`, both YYYY-MM, inclusive. */
 export function monthsBetween(from: string, to: string): string[] {
@@ -55,10 +131,10 @@ export function monthsBetween(from: string, to: string): string[] {
 export const complianceFilingSchema = z
   .object({
     kind: z.enum(COMPLIANCE_KINDS),
-    period: monthSchema,
+    period: filingPeriodSchema,
     filedOn: dateSchema,
-    /** The ARN of a return or the challan (CIN) of a deposit. */
-    reference: z.string().trim().min(3, "Enter the ARN or challan number").max(60),
+    /** The ARN of a return, the challan (CIN) of a deposit, or the token number of a TDS statement. */
+    reference: z.string().trim().min(3, "Enter the ARN, challan or token number").max(60),
   })
   .strict();
 export type ComplianceFilingInput = z.infer<typeof complianceFilingSchema>;

@@ -1,9 +1,14 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, gte, lte } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  COMPLIANCE_KIND_LABEL,
+  COMPLIANCE_KIND_SHORT,
   COMPLIANCE_KINDS,
+  filingPeriodSchema,
+  periodLabel,
+  type DueOptions,
+  type GstFilingFrequency,
+  type QrmpDays,
   complianceFilingCorrectSchema,
   complianceFilingRemoveSchema,
   complianceFilingSchema,
@@ -11,7 +16,6 @@ import {
   ERROR_MESSAGES,
   monthSchema,
   monthsBetween,
-  type ComplianceKind,
   type DueItem,
 } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
@@ -34,21 +38,31 @@ import { dateText } from './text.js';
 /** Days before a due date that an unfiled item starts to escalate. */
 const WARN_DAYS = 3;
 const plusDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export const periodText = (period: string) => `${MONTHS[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`;
+export const periodText = periodLabel;
 
 export interface DueWithFiling extends DueItem {
   filed: { filedOn: string; reference: string; filedByName: string | null } | null;
 }
 
-/** Due items of the months `from`–`to`, each with its filing record if one exists. */
+/** Pass 9, 4.5: GST filing monthly or quarterly (QRMP), with the quarterly days from Settings. */
+export async function dueOptions(db: DbOrTx): Promise<DueOptions> {
+  const frequency = (await getSetting<GstFilingFrequency>(db, 'gst.filing_frequency').catch(() => 'monthly' as const)) ?? 'monthly';
+  const qrmpDays = (await getSetting<QrmpDays | null>(db, 'gst.qrmp_days').catch(() => null)) ?? { gstr1: null, gstr3b: null };
+  return { frequency, qrmpDays };
+}
+
+/** Due items of the months `from`–`to` (and the quarters that end in them), each with its filing record if one exists. */
 export async function complianceDue(db: DbOrTx, from: string, to: string): Promise<DueWithFiling[]> {
-  const items = monthsBetween(from, to).flatMap(dueDates);
-  const filings = await db
-    .select({ kind: complianceFilings.kind, period: complianceFilings.period, filedOn: complianceFilings.filedOn, reference: complianceFilings.reference, filedByName: users.name })
-    .from(complianceFilings)
-    .leftJoin(users, eq(users.id, complianceFilings.filedBy))
-    .where(and(gte(complianceFilings.period, from), lte(complianceFilings.period, to)));
+  const opts = await dueOptions(db);
+  const items = monthsBetween(from, to).flatMap((m) => dueDates(m, opts));
+  const periods = [...new Set(items.map((i) => i.period))];
+  const filings = periods.length
+    ? await db
+        .select({ kind: complianceFilings.kind, period: complianceFilings.period, filedOn: complianceFilings.filedOn, reference: complianceFilings.reference, filedByName: users.name })
+        .from(complianceFilings)
+        .leftJoin(users, eq(users.id, complianceFilings.filedBy))
+        .where(inArray(complianceFilings.period, periods))
+    : [];
   const byKey = new Map(filings.map((f) => [`${f.kind}:${f.period}`, f]));
   return items.map((i) => {
     const f = byKey.get(`${i.kind}:${i.period}`);
@@ -72,12 +86,13 @@ registerEscalationSource('statutory_due', {
     const today = todayIst(now);
     const from = await startPeriod(db, today);
     const items = await complianceDue(db, from, today.slice(0, 7));
+    // A quarterly return whose day is not entered yet has no date to count from (the due list asks for it).
     return items
-      .filter((i) => !i.filed && plusDays(i.dueOn, -WARN_DAYS) <= today)
+      .filter((i): i is DueWithFiling & { dueOn: string } => !i.filed && i.dueOn !== null && plusDays(i.dueOn, -WARN_DAYS) <= today)
       .map((i) => ({
         entityType: 'compliance_due',
         entityId: `${i.kind}:${i.period}`,
-        title: `${COMPLIANCE_KIND_LABEL[i.kind as ComplianceKind]} for ${periodText(i.period)} due ${dateText(i.dueOn)}, not marked filed`,
+        title: `${COMPLIANCE_KIND_SHORT[i.kind]} for ${periodText(i.period)} due ${dateText(i.dueOn)}, not marked filed`,
         link: '/escalations#due-dates',
         projectId: null,
         since: new Date(Date.parse(`${plusDays(i.dueOn, -WARN_DAYS)}T00:00:00+05:30`)),
@@ -112,7 +127,7 @@ export async function statutoryDueRoutes(app: FastifyInstance): Promise<void> {
   });
 
   const owner = [app.authenticate, requireRole('owner')];
-  const filingParams = z.object({ kind: z.enum(COMPLIANCE_KINDS), period: monthSchema });
+  const filingParams = z.object({ kind: z.enum(COMPLIANCE_KINDS), period: filingPeriodSchema });
   const filingKey = (p: z.infer<typeof filingParams>) => and(eq(complianceFilings.kind, p.kind), eq(complianceFilings.period, p.period));
 
   /** The owner corrects a wrong ARN, challan or date; the reason and the old row go to the audit log (review M-14). */

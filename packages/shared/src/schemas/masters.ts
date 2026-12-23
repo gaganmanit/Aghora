@@ -4,6 +4,7 @@ import { paymentStagesSchema } from "./stages";
 import { budgetSplitSchema } from "./workspace";
 import { ERROR_MESSAGES } from "../messages";
 import { panOfGstin } from "../gstin";
+import { GST_FILING_FREQUENCIES, qrmpDaysSchema } from "../compliance";
 
 export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -248,4 +249,8 @@ export const SETTING_SCHEMAS = {
     .nullable(),
   /** Pass 9, 4.4: the office WhatsApp number a client sends defects to, printed on the handover pack. */
   "company.office_whatsapp": z.string().trim().regex(/^\+?\d{10,15}$/, "Phone must be 10 to 15 digits").nullable(),
+  /** Pass 9, 4.5: GST returns monthly, or quarterly under QRMP (CA to confirm). */
+  "gst.filing_frequency": z.enum(GST_FILING_FREQUENCIES),
+  /** Pass 9, 4.5: the days of the month after a quarter on which quarterly GSTR-1 and GSTR-3B fall due, from the CA. */
+  "gst.qrmp_days": qrmpDaysSchema,
 } as const satisfies Record<string, z.ZodTypeAny>;

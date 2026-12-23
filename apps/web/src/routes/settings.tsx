@@ -233,7 +233,7 @@ const DEFS: Record<Key, Def> = {
   },
   'compliance.start_period': {
     label: 'Track return due dates from (month)',
-    hint: 'YYYY-MM. Set when this release was installed. Blank: the current month only, so keep a month here. Monthly filing assumed. CA to confirm.',
+    hint: 'YYYY-MM. Set when this release was installed. Blank: the current month only, so keep a month here. GST filing as set under GST filing below. CA to confirm.',
     toDraft: (v) => String(v ?? ''),
     toValue: (d) => String(d).trim() || null,
   },

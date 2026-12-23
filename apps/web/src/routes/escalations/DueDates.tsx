@@ -1,4 +1,4 @@
-import { can, COMPLIANCE_KIND_LABEL, COMPLIANCE_NOTE, TDS_SECTION_393_NOTE, type ComplianceKind } from '@aghora/shared';
+import { can, COMPLIANCE_KIND_SHORT, COMPLIANCE_NOTE, periodLabel, TDS_SECTION_393_NOTE, type ComplianceKind } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClock, CircleCheckBig, FileWarning } from 'lucide-react';
@@ -13,15 +13,21 @@ import { todayIst } from '../../workflow';
 export interface DueWithFiling {
   kind: ComplianceKind;
   period: string;
-  dueOn: string;
+  /** Null for a quarterly GST return whose day is not entered in Settings (Pass 9, 4.5). */
+  dueOn: string | null;
+  note?: string;
   filed: { filedOn: string; reference: string; filedByName: string | null } | null;
 }
 
 export const COMPLIANCE_KEY = ['compliance'] as const;
-/** "Nov 2026" for 2026-11. */
-export const periodText = (period: string) => formatDate(`${period}-01`).replace(/^1 /, '');
-const itemName = (d: Pick<DueWithFiling, 'kind' | 'period'>) => `${COMPLIANCE_KIND_LABEL[d.kind]} for ${periodText(d.period)}`;
-const refName = (kind: ComplianceKind) => (kind === 'tds_deposit' ? 'challan' : 'ARN');
+/** "Nov 2026" for 2026-11; "Oct to Dec 2026 (Q3)" for a quarter (Pass 9, 4.5). */
+export const periodText = periodLabel;
+const itemName = (d: Pick<DueWithFiling, 'kind' | 'period'>) => `${COMPLIANCE_KIND_SHORT[d.kind]} for ${periodText(d.period)}`;
+const refName = (kind: ComplianceKind) => (kind === 'tds_deposit' ? 'challan' : kind === 'tds_return' ? 'token' : 'ARN');
+/** The reference a filing takes: a deposit's challan, a TDS statement's token number, a return's ARN. */
+const refLabel = (kind: ComplianceKind) => (kind === 'tds_deposit' ? 'Challan (CIN)' : kind === 'tds_return' ? 'Token number' : 'ARN');
+/** Pass 9, 4.5: what each kind needs the CA to confirm, under its name. */
+const kindNote = (kind: ComplianceKind) => (kind === 'tds_deposit' ? TDS_SECTION_393_NOTE : kind === 'tds_return' ? 'CA to confirm the form under the 2025 Act.' : null);
 const addMonths = (ym: string, n: number) => {
   const [y, m] = ym.split('-').map(Number) as [number, number];
   const t = y * 12 + (m - 1) + n;
@@ -33,9 +39,11 @@ const addMonths = (ym: string, n: number) => {
  * recorded its ARN; otherwise, once the date has passed, the portal is the place to check.
  */
 export function dueState(d: DueWithFiling, today: string): { text: string; tone: BadgeTone } {
+  if (!d.filed && d.dueOn === null) return { text: d.note ?? 'Enter the quarterly days in Settings', tone: 'amber' };
   if (d.filed) return { text: `${d.kind === 'tds_deposit' ? 'Deposited' : 'Filed'} ${formatDate(d.filed.filedOn)}, ${refName(d.kind)} ${d.filed.reference}`, tone: 'green' };
-  if (d.dueOn < today) return { text: `Due ${formatDate(d.dueOn)}: date passed, check the portal`, tone: 'red' };
-  return { text: `Due ${formatDate(d.dueOn)}`, tone: d.dueOn <= addDays(today, 3) ? 'amber' : 'slate' };
+  const dueOn = d.dueOn ?? '';
+  if (dueOn < today) return { text: `Due ${formatDate(dueOn)}: date passed, check the portal`, tone: 'red' };
+  return { text: `Due ${formatDate(dueOn)}`, tone: dueOn <= addDays(today, 3) ? 'amber' : 'slate' };
 }
 function addDays(iso: string, n: number) {
   const t = new Date(`${iso}T00:00:00Z`);
@@ -55,7 +63,7 @@ function MarkFiled({ item, onClose }: { item: DueWithFiling; onClose: () => void
       onClose();
     },
   });
-  const label = item.kind === 'tds_deposit' ? 'Challan (CIN)' : 'ARN';
+  const label = refLabel(item.kind);
   return (
     <Dialog
       title={`Mark ${itemName(item)} ${item.kind === 'tds_deposit' ? 'deposited' : 'filed'}`}
@@ -99,7 +107,7 @@ function CorrectFiling({ item, onClose }: { item: DueWithFiling & { filed: NonNu
   };
   const save = useMutation({ mutationFn: () => api(url, { method: 'PATCH', body: { filedOn, reference: reference.trim(), reason: reason.trim() } }), onSuccess: done });
   const remove = useMutation({ mutationFn: () => api(`${url}/remove`, { method: 'POST', body: { reason: reason.trim() } }), onSuccess: done });
-  const label = item.kind === 'tds_deposit' ? 'Challan (CIN)' : 'ARN';
+  const label = refLabel(item.kind);
   const hasReason = reason.trim().length >= 3;
   const changed = filedOn !== item.filed.filedOn || reference.trim() !== item.filed.reference;
   return (
@@ -137,7 +145,7 @@ function CorrectFiling({ item, onClose }: { item: DueWithFiling & { filed: NonNu
   );
 }
 
-/** Pass 8, 4.6 (research D2): GSTR-1, GSTR-3B and TDS deposit dates for the last three months. */
+/** Pass 8, 4.6 (research D2), Pass 9, 4.5: return and deposit dates for the last three months, and the quarters ending in them. */
 export function DueDatesCard() {
   const me = useMe().data;
   const today = todayIst();
@@ -150,7 +158,7 @@ export function DueDatesCard() {
   if (!me || !can(me.role, 'reports.view')) return null;
   const canMark = can(me.role, 'gst.manage');
   const canCorrect = me.role === 'owner';
-  const rows = [...(due.data ?? [])].sort((a, b) => b.period.localeCompare(a.period) || a.dueOn.localeCompare(b.dueOn));
+  const rows = [...(due.data ?? [])].sort((a, b) => (b.dueOn ?? '9999').localeCompare(a.dueOn ?? '9999'));
   return (
     <section id="due-dates" aria-labelledby="due-dates-title" className="rounded-xl border border-slate-200 bg-white p-4">
       <h2 id="due-dates-title" className="flex items-center gap-2 text-base font-semibold text-slate-900">
@@ -165,12 +173,12 @@ export function DueDatesCard() {
             <li key={`${d.kind}:${d.period}`} aria-label={itemName(d)} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-slate-900">{itemName(d)}</p>
-                {d.kind === 'tds_deposit' && <p className="text-label text-slate-500">{TDS_SECTION_393_NOTE}</p>}
+                {kindNote(d.kind) && <p className="text-label text-slate-500">{kindNote(d.kind)}</p>}
                 <Badge tone={state.tone} size="sm" dot>
                   {state.text}
                 </Badge>
               </div>
-              {!d.filed && canMark && (
+              {!d.filed && canMark && d.dueOn !== null && (
                 <Button size="sm" variant="secondary" aria-label={`Mark ${itemName(d)} ${d.kind === 'tds_deposit' ? 'deposited' : 'filed'}`} onClick={() => setMarking(d)}>
                   {d.kind === 'tds_deposit' ? 'Mark deposited' : 'Mark filed'}
                 </Button>
