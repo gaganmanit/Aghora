@@ -90,6 +90,23 @@ describe('partners year-end', () => {
     expect(res.statusCode).toBe(403);
   });
 
+  it('a year-end journal edited after it was made is refused (M-5)', async () => {
+    const v = (await call(w.app, w.owner, 'POST', '/api/reports/partners-year-end/journal', { fy: '2026-27', remuneration: deed() })).json();
+    await upload(w.app, w.owner, { docType: 'voucher', docId: v.id }, { filename: 'working.pdf', content: SAMPLE.pdf, contentType: 'application/pdf' });
+    // Move ₹1,000 of partner A's credit to partner B.
+    const lines = v.lines.map((l: Record<string, unknown>) => ({
+      accountId: l.accountId, ...(l.partyId ? { partyId: l.partyId } : {}), ...(l.narration ? { narration: l.narration } : {}),
+      ...(Number(l.debitPaise) > 0 ? { debitPaise: l.debitPaise } : {}),
+      ...(Number(l.creditPaise) > 0 ? { creditPaise: Number(l.creditPaise) + (l.accountId === partner.a.currentId ? -100_000 : l.accountId === partner.b.currentId ? 100_000 : 0) } : {}),
+    }));
+    const edited = await call(w.app, w.owner, 'PATCH', `/api/vouchers/${v.id}`, { lines });
+    expect(edited.statusCode, edited.body).toBe(200);
+    const refused = await call(w.app, w.owner, 'POST', `/api/vouchers/${v.id}/submit`, {});
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json()).toMatchObject({ code: 'PARTNERS_JOURNAL_CHANGED', message: ERROR_MESSAGES.PARTNERS_JOURNAL_CHANGED });
+    expect((await call(w.app, w.owner, 'POST', `/api/vouchers/${v.id}/discard`, {})).statusCode).toBe(200);
+  });
+
   it('journal balances and posts once', async () => {
     const res = await call(w.app, w.owner, 'POST', '/api/reports/partners-year-end/journal', { fy: '2026-27', remuneration: deed() });
     expect(res.statusCode, res.body).toBe(201);

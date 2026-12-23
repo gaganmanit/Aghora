@@ -254,6 +254,8 @@ export const ERROR_MESSAGES = {
   RETENTION_RELEASE_MORE: (held: string) => `Only ${held} of this contractor's retention is held on this site. Release that or less.`,
   RETENTION_RELEASE_WAITING: (left: string, waiting: string) =>
     `Only ${left} of this contractor's retention on this site is left to release: ${waiting} is already in a release waiting for approval.`,
+  PARTNERS_JOURNAL_CHANGED:
+    "This year-end journal was changed after it was made, so it no longer matches the partners' working. Discard it and make it again from Partners' year-end.",
   SITE_CASH_HEAD: 'Site cash can be spent only on site expenses, transport, machinery hire or materials. Choose one of those.',
   SITE_CASH_PHOTO: 'Add a photo of the bill or slip before sending this spend.',
   SITE_CASH_KIND: 'A spend needs a head and no labourer; kharchi needs a labourer and no head.',

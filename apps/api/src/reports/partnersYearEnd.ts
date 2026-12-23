@@ -209,6 +209,27 @@ export async function partnersYearEnd(db: DbOrTx, fy: string, remuneration: Read
   };
 }
 
+/** The year-end journal's lines for a working `r` (the same each time it is read). */
+async function yearEndLines(tx: DbOrTx, r: PartnersYearEnd): Promise<VoucherLine[]> {
+  const ledgers = new Map((await partnerLedgers(tx)).map((p) => [p.partyId, p]));
+  const [interest, remunerationAcc, transferred] = await Promise.all(['5950', '5960', '3300'].map((k) => systemAccount(tx, k)));
+  const side = (paise: number) => (paise >= 0 ? { debitPaise: paise } : { creditPaise: -paise });
+  const credit = (paise: number) => (paise >= 0 ? { creditPaise: paise } : { debitPaise: -paise });
+  const lines: VoucherLine[] = [];
+  const interestTotal = r.partners.reduce((s, p) => s + p.interestPaise, 0);
+  if (interestTotal > 0) lines.push({ accountId: interest!.id, debitPaise: interestTotal, narration: "Interest on partners' capital" });
+  if (r.remunerationBookedPaise > 0) lines.push({ accountId: remunerationAcc!.id, debitPaise: r.remunerationBookedPaise, narration: "Partners' remuneration (40(b) limit)" });
+  if (r.remainderPaise !== 0) lines.push({ accountId: transferred!.id, ...side(r.remainderPaise), narration: 'Profit after interest and remuneration, shared' });
+  for (const p of r.partners) {
+    const total = p.interestPaise + p.remunerationPaise + p.sharePaise;
+    const currentId = ledgers.get(p.partyId)?.currentId;
+    if (total === 0) continue;
+    if (!currentId) throw new DomainError('NO_PARTNERS', 422, ERROR_MESSAGES.NO_PARTNERS);
+    lines.push({ accountId: currentId, partyId: p.partyId, ...credit(total), narration: `${p.name}: interest, remuneration and share` });
+  }
+  return lines;
+}
+
 /**
  * Makes the year's draft journal, dated 31 March: Dr 5950 interest, Dr 5960 remuneration,
  * Dr 3300 the remainder (Cr when it is a loss), and each partner's current account with
@@ -233,22 +254,7 @@ export async function makePartnersJournal(
   if (existing) await tx.delete(partnerYearEnds).where(eq(partnerYearEnds.fy, year));
 
   const r = await partnersYearEnd(tx, year, remuneration);
-  const ledgers = new Map((await partnerLedgers(tx)).map((p) => [p.partyId, p]));
-  const [interest, remunerationAcc, transferred] = await Promise.all(['5950', '5960', '3300'].map((k) => systemAccount(tx, k)));
-  const side = (paise: number) => (paise >= 0 ? { debitPaise: paise } : { creditPaise: -paise });
-  const credit = (paise: number) => (paise >= 0 ? { creditPaise: paise } : { debitPaise: -paise });
-  const lines: VoucherLine[] = [];
-  const interestTotal = r.partners.reduce((s, p) => s + p.interestPaise, 0);
-  if (interestTotal > 0) lines.push({ accountId: interest!.id, debitPaise: interestTotal, narration: "Interest on partners' capital" });
-  if (r.remunerationBookedPaise > 0) lines.push({ accountId: remunerationAcc!.id, debitPaise: r.remunerationBookedPaise, narration: "Partners' remuneration (40(b) limit)" });
-  if (r.remainderPaise !== 0) lines.push({ accountId: transferred!.id, ...side(r.remainderPaise), narration: 'Profit after interest and remuneration, shared' });
-  for (const p of r.partners) {
-    const total = p.interestPaise + p.remunerationPaise + p.sharePaise;
-    const currentId = ledgers.get(p.partyId)?.currentId;
-    if (total === 0) continue;
-    if (!currentId) throw new DomainError('NO_PARTNERS', 422, ERROR_MESSAGES.NO_PARTNERS);
-    lines.push({ accountId: currentId, partyId: p.partyId, ...credit(total), narration: `${p.name}: interest, remuneration and share` });
-  }
+  const lines = await yearEndLines(tx, r);
   const input = voucherCreateSchema.parse({
     type: 'journal',
     date: r.to,
@@ -260,13 +266,27 @@ export async function makePartnersJournal(
   return voucher;
 }
 
-/** The CA's working is attached before the year-end journal goes for approval. */
+/** Review M-5: the year-end journal still has the lines made from its working (narrations aside). */
+async function assertJournalAsMade(tx: Tx, voucherId: string, lines: ReadonlyArray<{ accountId: string; partyId: string | null; projectId: string | null; debitPaise: number; creditPaise: number }>) {
+  const [row] = await tx.select({ computed: partnerYearEnds.computed }).from(partnerYearEnds).where(eq(partnerYearEnds.voucherId, voucherId));
+  if (!row) return false;
+  const key = (l: { accountId: string; partyId?: string | null; projectId?: string | null; debitPaise?: number; creditPaise?: number }) =>
+    [l.accountId, l.partyId ?? '', l.projectId ?? '', l.debitPaise ?? 0, l.creditPaise ?? 0].join('|');
+  const made = (await yearEndLines(tx, row.computed as PartnersYearEnd)).map(key).sort();
+  const now = lines.map(key).sort();
+  if (made.length !== now.length || made.some((k, i) => k !== now[i])) throw new DomainError('PARTNERS_JOURNAL_CHANGED', 422, ERROR_MESSAGES.PARTNERS_JOURNAL_CHANGED);
+  return true;
+}
+
+/** The CA's working is attached before the year-end journal goes for approval, and its lines are as made. */
 registerVoucherGuard({
-  async beforeSubmit(tx, doc) {
+  async beforeSubmit(tx, doc, lines) {
     if (doc.type !== 'journal') return;
-    const [row] = await tx.select({ fy: partnerYearEnds.fy }).from(partnerYearEnds).where(eq(partnerYearEnds.voucherId, doc.id));
-    if (row && !(await hasAttachment(tx, 'voucher', doc.id))) {
+    if ((await assertJournalAsMade(tx, doc.id, lines)) && !(await hasAttachment(tx, 'voucher', doc.id))) {
       throw new DomainError('PARTNERS_WORKING_REQUIRED', 422, ERROR_MESSAGES.PARTNERS_WORKING_REQUIRED);
     }
+  },
+  async beforeApprove(tx, doc, lines) {
+    if (doc.type === 'journal') await assertJournalAsMade(tx, doc.id, lines);
   },
 });
