@@ -65,7 +65,7 @@ describe('client extras', () => {
 
     const detail = ok(await call(w.app, w.accountant, 'GET', `/api/bookings/${bookingId}`));
     expect(detail.extrasAgreedPaise).toBe(8_500_000);
-    expect(detail.extras).toEqual([expect.objectContaining({ id: extra.id, extraNo: 1, status: 'agreed', invoiceId, demandedAt: expect.any(String) })]);
+    expect(detail.extras).toEqual([expect.objectContaining({ id: extra.id, extraNo: 1, status: 'agreed', invoiceId, demandedAt: expect.any(String), dueDate: '2026-12-27' })]);
   });
 
   it('not agreed is refused', async () => {

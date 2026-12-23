@@ -570,6 +570,8 @@ export const bookingExtras = pgTable(
     agreedDocumentId: uuid('agreed_document_id'),
     salesInvoiceId: uuid('sales_invoice_id').references(() => salesInvoices.id),
     demandedAt: timestamp('demanded_at', { withTimezone: true }),
+    /** When the client is to pay the extra's demand (as for a stage). */
+    dueDate: date('due_date'),
     withdrawnReason: text('withdrawn_reason'),
     createdBy: uuid('created_by').notNull().references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

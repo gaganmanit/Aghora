@@ -109,6 +109,7 @@ import { WoVariationPage } from './routes/contracts/WoVariation';
 import { ProgressUpdatePage } from './routes/site/ProgressUpdatePage';
 import { PartyStatementPage } from './routes/reports/PartyStatementPage';
 import { ReceiptPrintPage } from './routes/sales/ReceiptPrintPage';
+import { ClientStatementPage } from './routes/sales/ClientStatement';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -759,6 +760,18 @@ const receiptPrintRoute = createRoute({
   },
 });
 
+const clientStatementRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/bookings/$id/statement',
+  beforeLoad: guardSection('/bookings'),
+  validateSearch: (s: Record<string, unknown>): { clientId?: string; projectId?: string } => ({ ...uuidSearch('clientId')(s), ...uuidSearch('projectId')(s) }),
+  component: function ClientStatementRoute() {
+    const { id } = clientStatementRoute.useParams();
+    const { clientId, projectId } = clientStatementRoute.useSearch();
+    return clientId ? <ClientStatementPage key={id} bookingId={id} clientId={clientId} projectId={projectId} /> : <NotFoundPage />;
+  },
+});
+
 /** Any other address inside the app: a "not found" page within the shell. */
 const notFoundRoute = createRoute({ getParentRoute: () => appRoute, path: '$', component: NotFoundPage });
 
@@ -854,6 +867,7 @@ const routeTree = rootRoute.addChildren([
     progressUpdateRoute,
     partyStatementRoute,
     receiptPrintRoute,
+    clientStatementRoute,
     notFoundRoute,
   ]),
 ]);

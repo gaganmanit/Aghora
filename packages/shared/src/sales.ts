@@ -530,15 +530,18 @@ export function receiptShareText(r: { amountPaise: number; instrumentRef: string
   return `Received with thanks ${rupeesText(r.amountPaise)}${by} on ${messageDate(r.date)} towards ${r.bookingNo}. Receipt ${r.rvNo}.`;
 }
 
-/** Pass 8, 2.4: a polite reminder of overdue stages, with the balance due today. */
-export function clientReminderText(r: { clientName: string; stages: ReadonlyArray<{ name: string; amountPaise: number; dueDate: string }>; balancePaise: number }): string {
+/**
+ * Pass 8, 2.4: a polite reminder of overdue demands, with the balance due today. `label` names the
+ * demand as the client knows it: "stage Plinth", or "extra 1 (Puja room)".
+ */
+export function clientReminderText(r: { clientName: string; items: ReadonlyArray<{ label: string; amountPaise: number; dueDate: string }>; balancePaise: number }): string {
   const tail = `Balance due today ${rupeesText(r.balancePaise)}. – Aghora Buildcon`;
-  if (r.stages.length === 1) {
-    const s = r.stages[0]!;
-    return `Dear ${r.clientName}, stage ${s.name} of ${rupeesText(s.amountPaise)} was due on ${messageDate(s.dueDate)}. ${tail}`;
+  const line = (s: (typeof r.items)[number]) => `${s.label} of ${rupeesText(s.amountPaise)} was due on ${messageDate(s.dueDate)}`;
+  if (r.items.length === 1) {
+    const text = `Dear ${r.clientName}, ${line(r.items[0]!)}. ${tail}`;
+    return text.length <= WHATSAPP_TEXT_LIMIT ? text : fitLines(`Dear ${r.clientName},`, [line(r.items[0]!)], tail);
   }
-  const lines = r.stages.map((s) => `- stage ${s.name} of ${rupeesText(s.amountPaise)} was due on ${messageDate(s.dueDate)}`);
-  return fitLines(`Dear ${r.clientName}, these stages are overdue:`, lines, tail);
+  return fitLines(`Dear ${r.clientName}, these payments are overdue:`, r.items.map((s) => `- ${line(s)}`), tail);
 }
 
 /** Pass 8, 2.5: the share of allottees' money a development project keeps in its RERA account. */

@@ -12,6 +12,7 @@ import {
   Handshake,
   Home,
   IndianRupee,
+  MessageCircle,
   MoreHorizontal,
   Printer,
   Receipt,
@@ -55,6 +56,7 @@ import { CashBankSelect } from './CashBankSelect';
 import { InstrumentField, instrumentError, instrumentOf } from '../vouchers/fields';
 import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
 import { BookingExtras } from './BookingExtras';
+import { reminderHref, useReminder } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
 
@@ -97,6 +99,8 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
   const canDemand = can(me.role, 'bills.create');
   const m = b.money;
   const nextStage = b.stages.find((s) => s.state === 'pending');
+  // Pass 8, 2.4: offered only when a demand is overdue (the server answers NOTHING_OVERDUE otherwise).
+  const remind = useReminder(b.id, live && m.demandedPaise > 0);
   const done = async (msg: string) => {
     await qc.invalidateQueries({ queryKey: SALES_ROOT });
     toast.success(msg);
@@ -201,7 +205,25 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
-          <Card flush title="Payment schedule" description={nextStage ? `Next to demand: ${nextStage.name}` : 'Every stage has been demanded.'}>
+          <Card
+            flush
+            title="Payment schedule"
+            description={nextStage ? `Next to demand: ${nextStage.name}` : 'Every stage has been demanded.'}
+            actions={
+              <div className="flex flex-wrap gap-2">
+                {remind.data && (
+                  <a className={buttonClass({ variant: 'secondary', size: 'sm' })} href={reminderHref(remind.data)} target="_blank" rel="noopener noreferrer">
+                    <MessageCircle className="size-4" aria-hidden="true" />
+                    Remind on WhatsApp
+                  </a>
+                )}
+                <Link to="/bookings/$id/statement" params={{ id: b.id }} search={{ clientId: b.client.id, projectId: b.projectId }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                  <FileText className="size-4" aria-hidden="true" />
+                  Statement
+                </Link>
+              </div>
+            }
+          >
             <ol className="divide-y divide-slate-100">
               {b.stages.map((s) => (
                 <li key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 md:px-5">

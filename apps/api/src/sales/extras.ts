@@ -39,6 +39,7 @@ const extraColumns = {
   agreedDocumentTitle: dmsDocuments.title,
   withdrawnReason: bookingExtras.withdrawnReason,
   demandedAt: bookingExtras.demandedAt,
+  dueDate: bookingExtras.dueDate,
   invoiceId: bookingExtras.salesInvoiceId,
   invoiceNo: salesInvoices.docNo,
   invoiceStatus: salesInvoices.status,
@@ -151,7 +152,7 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
       if (await liveDemand(tx, e.salesInvoiceId)) throw refuse('EXTRA_ALREADY_DEMANDED');
       await tx
         .update(bookingExtras)
-        .set({ status: 'withdrawn', agreedAt: null, salesInvoiceId: null, demandedAt: null, withdrawnReason: reason, updatedAt: new Date() })
+        .set({ status: 'withdrawn', agreedAt: null, salesInvoiceId: null, demandedAt: null, dueDate: null, withdrawnReason: reason, updatedAt: new Date() })
         .where(eq(bookingExtras.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'withdraw', entity: 'booking_extras', entityId: id, before: { status: e.status, agreedAt: e.agreedAt, agreedNote: e.agreedNote }, after: { status: 'withdrawn', reason } });
     });
@@ -186,7 +187,7 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
         actor,
         audit,
       );
-      await tx.update(bookingExtras).set({ salesInvoiceId: invoice.id, demandedAt: new Date(), updatedAt: new Date() }).where(eq(bookingExtras.id, id));
+      await tx.update(bookingExtras).set({ salesInvoiceId: invoice.id, demandedAt: new Date(), dueDate: body.dueDate ?? null, updatedAt: new Date() }).where(eq(bookingExtras.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'demand', entity: 'booking_extras', entityId: id, after: { invoiceId: invoice.id, invoiceDate: body.invoiceDate, dueDate: body.dueDate ?? null } });
       if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Demand raised for extra ${e.extraNo} of ${b.bookingNo}`, actor.id, { type: 'booking', id: b.id });
       return { invoiceId: invoice.id };

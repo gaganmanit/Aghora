@@ -11,6 +11,7 @@ import { useAccounts } from '../../masterData';
 import { fyStart } from '../reports/params';
 import { todayIst } from '../../workflow';
 import { compactINR, RECEIVABLES_KEY, type AgingRow, type Receivables } from './types';
+import { RemindButton } from './ClientStatement';
 
 const BUCKET_TONE: Record<AgingBucket, string> = { d0_30: 'bg-emerald-500', d31_60: 'bg-amber-400', d61_90: 'bg-orange-500', d90_plus: 'bg-red-600' };
 const BUCKET_TEXT: Record<AgingBucket, string> = { d0_30: 'text-slate-700', d31_60: 'text-amber-700', d61_90: 'text-orange-700', d90_plus: 'font-semibold text-red-700' };
@@ -51,6 +52,12 @@ export function ReceivablesPage() {
       cell: (c) => (c.advancePaise + c.unappliedPaise ? <span className="text-emerald-700">{formatINR(c.advancePaise + c.unappliedPaise)}</span> : <span className="text-slate-300">—</span>),
     },
     {
+      header: 'Remind',
+      srOnlyHeader: true,
+      width: '1px',
+      cell: (c) => (c.remindBookingId ? <RemindButton bookingId={c.remindBookingId} className="whitespace-nowrap" /> : null),
+    },
+    {
       header: 'Ledger',
       srOnlyHeader: true,
       width: '1px',
@@ -73,7 +80,7 @@ export function ReceivablesPage() {
     <div>
       <PageHeader
         title="Receivables"
-        description="Posted stage demands still unpaid, aged from the invoice date. Payments settle the oldest demand first."
+        description="Posted demands still unpaid, aged from the invoice date. Payments settle the oldest demand first."
         actions={
           <label className="flex shrink-0 items-center gap-2 text-sm whitespace-nowrap text-slate-600">
             <CalendarDays className="size-4 text-slate-400" aria-hidden="true" />

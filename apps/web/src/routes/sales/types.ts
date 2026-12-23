@@ -343,6 +343,7 @@ export interface BookingExtra {
   agreedDocumentTitle: string | null;
   withdrawnReason: string | null;
   demandedAt: string | null;
+  dueDate?: string | null;
   invoiceId: string | null;
   invoiceNo: string | null;
   invoiceStatus: DocStatus | null;
@@ -503,6 +504,8 @@ export interface AgingRow extends Record<AgingBucket, number> {
   oldestDate: string | null;
   advancePaise: number;
   bookingNos: string[];
+  /** Pass 8, 2.4: the client's oldest booking with an overdue demand; left out by older servers. */
+  remindBookingId?: string | null;
 }
 
 export interface Receivables {

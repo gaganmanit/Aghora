@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS "booking_extras" (
   "agreed_document_id" uuid REFERENCES "dms_documents"("id"),
   "sales_invoice_id" uuid REFERENCES "sales_invoices"("id"),
   "demanded_at" timestamp with time zone,
+  "due_date" date,
   "withdrawn_reason" text,
   "created_by" uuid NOT NULL REFERENCES "users"("id"),
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
