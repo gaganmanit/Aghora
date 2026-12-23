@@ -38,6 +38,7 @@ import { actorAndAudit, loadItems, qtyOut, sumQty, type AuditInfo } from './comm
 import { orderedByIndentLine } from './indentAllocation.js';
 import { assertIndentOperator, currentIndentOperator, findIndentRequest, indentRequestFields, indentRequestMissing, visibleIndentProject } from './indentRequest.js';
 import { nextRevision, ifMatchRevision, revisionChanged } from '../db/revision.js';
+import './indentEscalation.js';
 
 const DOC_TYPE = 'indent';
 const idParams = z.object({ id: z.string().uuid() });

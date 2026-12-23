@@ -1,6 +1,6 @@
 import { can } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ClipboardList, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
@@ -137,12 +137,24 @@ export function IndentsPage() {
 }
 
 /** /indents/new */
+/** Pass 8, 1.6: `/indents/new?projectId=…&itemId=…` starts the form with that site and item. */
+export interface NewIndentSearch {
+  projectId?: string;
+  itemId?: string;
+}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function validateNewIndentSearch(raw: Record<string, unknown>): NewIndentSearch {
+  const id = (k: string) => (typeof raw[k] === 'string' && UUID.test(raw[k] as string) ? (raw[k] as string) : undefined);
+  return { projectId: id('projectId'), itemId: id('itemId') };
+}
+
 export function NewIndentPage() {
   const navigate = useNavigate();
+  const start = useSearch({ strict: false }) as NewIndentSearch;
   return (
     <div>
       <PageHeader eyebrow={<BackLink to={INDENTS_PATH}>All indents</BackLink>} title="New indent" description="What the site needs and by when. The manager or owner approves it." />
-      <IndentForm onSaved={(i) => void navigate({ to: '/indents/$id', params: { id: i.id } })} onCancel={() => void navigate({ to: INDENTS_PATH })} />
+      <IndentForm start={start} onSaved={(i) => void navigate({ to: '/indents/$id', params: { id: i.id } })} onCancel={() => void navigate({ to: INDENTS_PATH })} />
     </div>
   );
 }

@@ -28,7 +28,14 @@ const blank = (): LineValues => ({ key: nextKey++, itemId: '', qty: '', note: ''
  * Raise or edit an indent, phone first: the site, the date it is needed by, and items with
  * big quantity boxes. "Submit" saves and sends it for approval in one go.
  */
-export function IndentForm({ indent, onSaved, onCancel, detailUnavailable }: { indent?: IndentDetail; detailUnavailable?: boolean; onSaved: (i: IndentDetail) => void; onCancel?: () => void }) {
+export function IndentForm({ indent, onSaved, onCancel, detailUnavailable, start }: {
+  indent?: IndentDetail;
+  detailUnavailable?: boolean;
+  onSaved: (i: IndentDetail) => void;
+  onCancel?: () => void;
+  /** Pass 8, 1.6: a new indent opened from a link (Running low) starts with this site and one line of this item. */
+  start?: { projectId?: string; itemId?: string };
+}) {
   const projects = useProjects();
   const items = useItems();
   const me = useMe();
@@ -42,7 +49,7 @@ export function IndentForm({ indent, onSaved, onCancel, detailUnavailable }: { i
           onClick={() => { void projects.refetch(); void items.refetch(); void me.refetch(); }}>Check lists again</Button>
       </div>}
       <Inner key={JSON.stringify([me.data.id, indent?.id])} indent={indent} operatorId={me.data.id} unavailable={!!error || !!detailUnavailable}
-        projects={projects.data} items={items.data} onSaved={onSaved} onCancel={onCancel} />
+        projects={projects.data} items={items.data} onSaved={onSaved} onCancel={onCancel} start={indent ? undefined : start} />
     </>
   );
 }
@@ -55,6 +62,7 @@ function Inner({
   items,
   onSaved,
   onCancel,
+  start,
 }: {
   operatorId: string;
   unavailable: boolean;
@@ -63,14 +71,17 @@ function Inner({
   items: Item[];
   onSaved: (i: IndentDetail) => void;
   onCancel?: () => void;
+  start?: { projectId?: string; itemId?: string };
 }) {
   const qc = useQueryClient();
   const active = projects.filter((p) => p.status === 'active');
-  const [projectId, setProjectId] = useState(indent?.projectId ?? (active.length === 1 ? active[0]!.id : ''));
+  const startSite = active.find((p) => p.id === start?.projectId)?.id;
+  const startItem = items.find((i) => i.active && i.id === start?.itemId)?.id;
+  const [projectId, setProjectId] = useState(indent?.projectId ?? startSite ?? (active.length === 1 ? active[0]!.id : ''));
   const [requiredBy, setRequiredBy] = useState(indent?.requiredBy ?? shiftDays(todayIst(), 3));
   const [note, setNote] = useState(indent?.note ?? '');
   const [lines, setLines] = useState<LineValues[]>(
-    indent ? indent.lines.map((l) => ({ key: nextKey++, itemId: l.itemId, qty: fmtQty(l.qty), note: l.note ?? '' })) : [blank()],
+    indent ? indent.lines.map((l) => ({ key: nextKey++, itemId: l.itemId, qty: fmtQty(l.qty), note: l.note ?? '' })) : [{ ...blank(), itemId: startItem ?? '' }],
   );
   const [tried, setTried] = useState(false);
   const usable = items.filter((i) => i.active || lines.some((l) => l.itemId === i.id));

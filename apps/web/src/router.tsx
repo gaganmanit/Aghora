@@ -35,7 +35,7 @@ import { NotFoundPage, PlaceholderPage, RouteErrorPage } from './routes/placehol
 import { GrnDetailPage } from './routes/purchase/GrnDetailPage';
 import { GrnsPage, NewGrnPage } from './routes/purchase/GrnsPage';
 import { IndentDetailPage } from './routes/purchase/IndentDetailPage';
-import { IndentsPage, NewIndentPage } from './routes/purchase/IndentsPage';
+import { IndentsPage, NewIndentPage, validateNewIndentSearch } from './routes/purchase/IndentsPage';
 import { ItemDetailPage } from './routes/purchase/ItemDetailPage';
 import { ItemsPage } from './routes/purchase/ItemsPage';
 import { PoDetailPage } from './routes/purchase/PoDetailPage';
@@ -282,7 +282,7 @@ const uuidSearch = (key: string) => (search: Record<string, unknown>) => {
   return typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v) ? { [key]: v } : {};
 };
 
-const newIndentRoute = createRoute({ getParentRoute: () => appRoute, path: '/indents/new', beforeLoad: guardSection('/indents'), component: NewIndentPage });
+const newIndentRoute = createRoute({ getParentRoute: () => appRoute, path: '/indents/new', beforeLoad: guardSection('/indents'), validateSearch: validateNewIndentSearch, component: NewIndentPage });
 
 const indentDetailRoute = createRoute({
   getParentRoute: () => appRoute,
