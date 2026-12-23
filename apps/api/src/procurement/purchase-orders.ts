@@ -431,10 +431,12 @@ async function checkFromDelivery(tx: Tx, grnId: string, input: Pick<PoCreate, 'v
  * is left alone.
  */
 async function linkWaitingDelivery(tx: Tx, poId: string, actor: Actor): Promise<void> {
-  const [po] = await tx.select({ fromGrnId: purchaseOrders.fromGrnId }).from(purchaseOrders).where(eq(purchaseOrders.id, poId));
+  const [po] = await tx.select({ fromGrnId: purchaseOrders.fromGrnId, poDate: purchaseOrders.poDate }).from(purchaseOrders).where(eq(purchaseOrders.id, poId));
   if (!po?.fromGrnId) return;
   const [g] = await tx.select().from(grns).where(eq(grns.id, po.fromGrnId)).for('update');
   if (!g || g.status !== 'draft' || g.purchaseOrderId !== null) return;
+  // Review M-9: the delivery's date may have moved since the order was made.
+  if (po.poDate > g.grnDate) throw new DomainError('GRN_ORDER_DATE', 422, ERROR_MESSAGES.GRN_ORDER_DATE(g.grnDate));
   const poLines = await tx.select({ id: purchaseOrderLines.id, itemId: purchaseOrderLines.itemId }).from(purchaseOrderLines).where(eq(purchaseOrderLines.poId, poId));
   const byItem = new Map(poLines.map((l) => [l.itemId, l.id]));
   const lines = await tx.select().from(grnLines).where(eq(grnLines.grnId, g.id));

@@ -130,4 +130,19 @@ describe('delivery without an order', () => {
     const g = await waitingDelivery();
     expect(ok(await go(w.supervisor, 'POST', `/api/grns/${g.id}/discard`, {})).status).toBe('cancelled');
   });
+
+  it('review M-9: once an order is made from it, the delivery cannot be dated before the order', async () => {
+    const g = await waitingDelivery();
+    const po = ok(await orderFrom(g.id), 201);
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const refused = ok(await go(w.supervisor, 'PATCH', `/api/grns/${g.id}`, { grnDate: yesterday }), 422);
+    expect(refused).toMatchObject({ code: 'GRN_DATE_BEFORE_ORDER', message: `An order dated ${today} was made from this delivery. Date the delivery on or after the order's date.` });
+    // Other details can still be corrected.
+    ok(await go(w.supervisor, 'PATCH', `/api/grns/${g.id}`, { challanNo: 'CH-772' }));
+    // And if the date moved anyway (an older edit), approval of the order does not link it.
+    await w.db.update(grns).set({ grnDate: yesterday }).where(eq(grns.id, g.id));
+    for (const [actor, verb] of [[w.accountant, 'submit'], [w.manager, 'verify']] as const) ok(await go(actor, 'POST', `/api/purchase-orders/${po.id}/${verb}`, {}));
+    expect(ok(await go(w.owner, 'POST', `/api/purchase-orders/${po.id}/approve`, {}), 422).code).toBe('GRN_ORDER_DATE');
+    expect((await w.db.select({ purchaseOrderId: grns.purchaseOrderId }).from(grns).where(eq(grns.id, g.id)))[0]!.purchaseOrderId).toBeNull();
+  });
 });

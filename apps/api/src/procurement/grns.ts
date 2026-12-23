@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   aggregateQtyToMilli,
@@ -335,6 +335,15 @@ export async function updateGrn(tx: Tx, id: string, patch: GrnPatch, user: AuthU
     // Pass 9, 1.5: a delivery waiting for its order keeps its items; the details can be corrected.
     if (changes.lines) throw new DomainError('GRN_WAITING_LINES', 409, ERROR_MESSAGES.GRN_WAITING_LINES);
     if (changes.grnDate && changes.grnDate > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'A delivery cannot be received in the future.');
+    // Review M-9: an order made from this delivery is dated on or before it; keep it so.
+    if (changes.grnDate && changes.grnDate !== locked.grnDate) {
+      const [order] = await tx
+        .select({ poDate: purchaseOrders.poDate })
+        .from(purchaseOrders)
+        .where(and(eq(purchaseOrders.fromGrnId, id), ne(purchaseOrders.status, 'cancelled'), sql`${purchaseOrders.poDate} > ${changes.grnDate}`))
+        .limit(1);
+      if (order) throw new DomainError('GRN_DATE_BEFORE_ORDER', 422, ERROR_MESSAGES.GRN_DATE_BEFORE_ORDER(order.poDate));
+    }
     await tx
       .update(grns)
       .set({

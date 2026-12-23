@@ -296,6 +296,7 @@ export const ERROR_MESSAGES = {
   GRN_ALREADY_ORDERED: 'An order has already been made from this delivery. Open that order, or cancel it first.',
   GRN_ORDER_NOT_FROM_DELIVERY: 'The order does not match this delivery. Its supplier, site and items must be the same as the delivery.',
   GRN_ORDER_DATE: (date: string) => `Date the order on or before the delivery's date, ${date}.`,
+  GRN_DATE_BEFORE_ORDER: (date: string) => `An order dated ${date} was made from this delivery. Date the delivery on or after the order's date.`,
   GRN_WAITING_LINES: 'The items of a delivery waiting for an order cannot be changed. Discard it and record it again.',
   PO_NOT_APPROVED: 'Only an approved order can be sent to the supplier.',
   GSTIN_PAN_MISMATCH: (pan: string) => `The PAN in this GSTIN is ${pan}. Correct the PAN or the GSTIN.`,
