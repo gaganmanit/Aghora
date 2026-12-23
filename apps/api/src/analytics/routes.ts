@@ -11,6 +11,7 @@ import { bookings, quotations, quotationTiers } from '../db/schema/sales.js';
 import { getSetting } from '../masters/settings.js';
 import { DomainError } from '../errors.js';
 import { analytics, budgetVsActual } from './analytics.js';
+import { monthCloseRoutes } from './monthClose.js';
 import { siteDayRoutes } from './siteDay.js';
 
 const analyticsQuery = z
@@ -28,6 +29,7 @@ const idParams = z.object({ id: z.string().uuid() });
 export async function analyticsRoutes(app: FastifyInstance): Promise<void> {
   const readers = [app.authenticate, requirePermission('reports.view')];
   await siteDayRoutes(app);
+  await monthCloseRoutes(app);
 
   app.get('/api/analytics', { preHandler: readers }, async (req) => analytics(app.db, req.user, analyticsQuery.parse(req.query)));
 

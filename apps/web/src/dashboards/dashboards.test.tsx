@@ -291,7 +291,7 @@ describe('Supervisor sites', () => {
 describe('Design 7', () => {
   it('design 7 is listed and renders', async () => {
     expect(designById('site-day')).toMatchObject({ id: 'site-day', name: 'Site day', pass: 7, sources: 'docs/research/dashboards/pass-07.md' });
-    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7]);
+    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8]);
     renderApp('/settings');
     const card = await screen.findByRole('listitem', { name: 'Site day design' });
     expect(within(card).getByText('Pass 7')).toBeTruthy();
@@ -309,5 +309,30 @@ describe('Design 7', () => {
     renderApp('/');
     expect(await screen.findByRole('heading', { name: 'Site day' })).toBeTruthy();
     expect(await screen.findByText('No active sites.')).toBeTruthy();
+  });
+});
+
+describe('Design 8', () => {
+  it('design 8 is listed and renders', async () => {
+    expect(designById('month-close')).toMatchObject({ id: 'month-close', name: 'Month close', pass: 8, sources: 'docs/research/dashboards/pass-08.md', thumbnail: '/dashboard-designs/month-close.svg' });
+    renderApp('/settings');
+    const card = await screen.findByRole('listitem', { name: 'Month close design' });
+    expect(within(card).getByText('Pass 8')).toBeTruthy();
+    expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=month-close');
+    // Every earlier design stays selectable.
+    for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
+    expect(DESIGNS).toHaveLength(8);
+  });
+
+  it('renders Month close as the chosen design', async () => {
+    design = { userDesign: 'month-close', companyDefault: 'classic', effective: 'month-close' };
+    server.use(
+      http.get('/api/dashboard/month-close', () =>
+        HttpResponse.json({ month: '2026-11', today: '2026-12-23', hasPostings: false, locked: null, canLock: true, checks: [], checksClear: 0, checksTotal: 0, openDocuments: { count: 0, rows: [] }, bank: [], taxDates: [], msme: null, otherUnlocked: [] }),
+      ),
+    );
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Month close' })).toBeTruthy();
+    expect(await screen.findByText('Nothing to close yet.')).toBeTruthy();
   });
 });

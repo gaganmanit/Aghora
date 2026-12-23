@@ -6,6 +6,7 @@ import { SupplierReview } from './SupplierReview';
 import { SiteQuality } from './SiteQuality';
 import { ProjectPerformance } from './ProjectPerformance';
 import { SiteDay } from './SiteDay';
+import { MonthClose } from './MonthClose';
 
 /**
  * Every dashboard design the app can show. Each pass may add one; none is ever removed, so
@@ -88,6 +89,14 @@ export const DESIGNS: readonly DashboardDesign[] = [
     sources: 'docs/research/dashboards/pass-07.md',
     thumbnail: '/dashboard-designs/site-day.svg',
     component: SiteDay,
+  },
+  {
+    id: 'month-close', name: 'Month close', pass: 8,
+    description: 'Can last month be locked, what is still open, and which tax dates are next. For the office; owner and accountant lock.',
+    highlights: ['Checks from the books: documents, attendance, bank, GSTR-2B, retention', 'TDS, GSTR-1 and GSTR-3B dates; filed only from a filing record', 'Lock the month, with the open documents listed first'],
+    sources: 'docs/research/dashboards/pass-08.md',
+    thumbnail: '/dashboard-designs/month-close.svg',
+    component: MonthClose,
   },
 ];
 

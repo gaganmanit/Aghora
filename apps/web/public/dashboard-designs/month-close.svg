@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500" role="img" aria-labelledby="title">
+  <title id="title">Month close preview with example checks</title>
+  <rect width="800" height="500" fill="#f8fafc"/>
+  <g fill="#0f172a" font-family="Arial, sans-serif">
+    <text x="24" y="43" font-size="28" font-weight="bold">Month close</text>
+    <text x="520" y="42" font-size="16" fill="#475569">Nov 2026 · Not locked</text>
+    <g transform="translate(24 66)">
+      <rect width="176" height="70" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="12" y="25" font-size="14" fill="#475569">Checks</text>
+      <text x="12" y="54" font-size="18" font-weight="bold">Clear 4 of 6</text>
+    </g>
+    <g transform="translate(212 66)">
+      <rect width="176" height="70" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="12" y="25" font-size="14" fill="#475569">Open documents</text>
+      <text x="12" y="56" font-size="24" font-weight="bold">9</text>
+    </g>
+    <g transform="translate(400 66)">
+      <rect width="176" height="70" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="12" y="25" font-size="14" fill="#475569">Unmatched bank lines</text>
+      <text x="12" y="56" font-size="24" font-weight="bold">14</text>
+    </g>
+    <g transform="translate(588 66)">
+      <rect width="188" height="70" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="12" y="25" font-size="14" fill="#475569">Next tax date</text>
+      <text x="12" y="54" font-size="18" font-weight="bold" fill="#b91c1c">TDS: overdue</text>
+    </g>
+    <g transform="translate(24 156)">
+      <rect width="480" height="250" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="16" y="30" font-size="16" font-weight="bold">Checks for Nov 2026</text>
+      <g font-size="14">
+        <text x="16" y="64" fill="#475569">Entries</text><text x="100" y="64" fill="#1d4ed8">9 documents not posted</text><text x="400" y="64" fill="#b45309">Open</text>
+        <text x="16" y="96" fill="#475569">Entries</text><text x="100" y="96">All attendance on a sheet</text><text x="400" y="96" fill="#047857">Clear</text>
+        <text x="16" y="128" fill="#475569">Bank</text><text x="100" y="128" fill="#1d4ed8">HDFC: 14 lines unmatched</text><text x="400" y="128" fill="#b45309">Open</text>
+        <text x="16" y="160" fill="#475569">Bank</text><text x="100" y="160">Books agree with statement</text><text x="400" y="160" fill="#047857">Clear</text>
+        <text x="16" y="192" fill="#475569">Purchases</text><text x="100" y="192">Not billed: Rs 3.2 L</text><text x="400" y="192" fill="#475569">Info</text>
+        <text x="16" y="224" fill="#475569">GST</text><text x="100" y="224" fill="#1d4ed8">GSTR-2B not imported</text><text x="400" y="224" fill="#b45309">Open</text>
+      </g>
+    </g>
+    <g transform="translate(520 156)">
+      <rect width="256" height="250" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="16" y="30" font-size="16" font-weight="bold">Tax dates</text>
+      <g font-size="13">
+        <text x="16" y="64">TDS for Nov · 7 Dec</text><text x="16" y="84" fill="#b91c1c">Rs 41,200 overdue</text>
+        <text x="16" y="118">GSTR-1 for Nov · 11 Dec</text><text x="16" y="138" fill="#b45309">Date passed, check the portal</text>
+        <text x="16" y="172">GSTR-3B for Nov · 20 Dec</text><text x="16" y="192" fill="#047857">Filed 19 Dec, ARN AA23…</text>
+        <text x="16" y="230" fill="#64748b">Monthly filing assumed. CA to confirm.</text>
+      </g>
+    </g>
+    <g transform="translate(24 424)">
+      <rect width="752" height="52" rx="11" fill="#1d4ed8"/>
+      <text x="300" y="33" font-size="18" font-weight="bold" fill="white">Lock Nov 2026</text>
+    </g>
+  </g>
+</svg>

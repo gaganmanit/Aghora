@@ -272,5 +272,6 @@ export const ERROR_MESSAGES = {
   BUDGET_SPLIT_NOT_SET: 'Set how the cost splits across the heads in Settings (Budget split) first.',
   NO_QUOTE_COST: 'The quotation has no cost rate for the chosen tier. Enter the budget by hand, or add the cost on the rate card for new quotations.',
   BUDGET_EXISTS: 'This project already has a budget. Choose Replace to fill it again from the quotation.',
+  OPEN_DOCUMENTS_OWNER_LOCKS: 'Some documents dated in this month are not posted yet. Post or discard them first, or ask the owner to lock the month.',
   NO_QUOTED_BOOKING: 'This project has no live turnkey booking made from a quotation.',
 } as const;

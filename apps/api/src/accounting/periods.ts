@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { fyOf, monthSchema } from '@aghora/shared';
+import { ERROR_MESSAGES, fyOf, monthSchema } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { Tx } from '../db/client.js';
@@ -72,6 +72,12 @@ export async function periodRoutes(app: FastifyInstance): Promise<void> {
       return app.db.transaction(async (tx) => {
         // Waits for in-flight postings in this month (see monthLockKey).
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext('fiscal_periods'), ${monthLockKey(first)}::int)`);
+        // Pass 8, 4.8: a month with documents not yet posted is locked by the owner only (they can
+        // then not be posted with a date in it). Loaded late: the workflow registry imports postings.
+        if (req.user.role !== 'owner') {
+          const { openDocumentCount } = await import('../analytics/monthClose.js');
+          if ((await openDocumentCount(tx, month)) > 0) throw new DomainError('OPEN_DOCUMENTS_OWNER_LOCKS', 409, ERROR_MESSAGES.OPEN_DOCUMENTS_OWNER_LOCKS);
+        }
         const [row] = await tx
           .insert(fiscalPeriods)
           .values({ month: first, lockedAt: sql`now()`, lockedBy: req.user.id })
