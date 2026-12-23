@@ -338,7 +338,7 @@ There is no development project on live. These two items finish Pass 8's RERA ca
 
 ### AN2. Dashboard design 9
 
-See [docs/research/dashboards/pass-09.md](../dashboards/pass-09.md). The plan keeps a slot (4.9) and migration 0092 for it.
+See [docs/research/dashboards/pass-09.md](../dashboards/pass-09.md), which proposes design 9 "Collections". Its "Done, not demanded" widget is the same question as B1, so the plan has it read B1's list. The plan keeps a slot (4.9) and migration 0092 for it.
 
 ---
 
