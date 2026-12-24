@@ -151,6 +151,7 @@ const ReraQuarterPrintPage = lazyPage(() => import('./routes/jv/ReraQuarter'), '
 // Pass 10, Group 2.
 const CreditNoteDetailPage = lazyPage(() => import('./routes/invoices/CreditNoteDetailPage'), 'CreditNoteDetailPage');
 const ClientTdsPage = lazyPage(() => import('./routes/sales/ClientTdsPage'), 'ClientTdsPage');
+const WipWorksheetPage = lazyPage(() => import('./routes/sales/WipWorksheet'), 'WipWorksheetPage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -916,6 +917,8 @@ const reraQuarterPrintRoute = createRoute({
 const creditNoteDetailRoute = detailRoute('/credit-notes/$id', '/invoices', CreditNoteDetailPage);
 // Pass 10, 2.4: TDS deducted from us by clients, checked against Form 168.
 const clientTdsRoute = createRoute({ getParentRoute: () => appRoute, path: '/receivables/client-tds', beforeLoad: guardSection('/receivables'), component: ClientTdsPage });
+// Pass 10, 2.5: work in progress at 31 March for a turnkey booking.
+const wipRoute = detailRoute('/bookings/$id/wip', '/bookings', WipWorksheetPage);
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1024,6 +1027,7 @@ const routeTree = rootRoute.addChildren([
     issueSlipRoute,
     creditNoteDetailRoute,
     clientTdsRoute,
+    wipRoute,
     notFoundRoute,
   ]),
 ]);

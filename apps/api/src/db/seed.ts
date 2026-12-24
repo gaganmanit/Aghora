@@ -41,6 +41,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '1190', name: 'Retention Receivable', parent: '1100' },
   /** Materials received at site and not yet consumed; per project (charged to 5100 on issue). */
   { code: '1195', name: 'Site Stock (Materials)', parent: '1100', requiresProject: true },
+  /** Pass 10, 2.5: work earned and not yet billed at 31 March (percentage of completion; CA to confirm); per project. */
+  { code: '1196', name: 'Unbilled work (work in progress)', parent: '1100', requiresProject: true },
   /** Output GST paid on client advances (CGST Act s.13); set off when the tax invoice is raised. */
   { code: '1450', name: 'GST on Advances (Pending Set-off)', parent: '1100' },
   { code: '1200', name: 'Fixed Assets', parent: '1000', group: true },
@@ -62,6 +64,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '2160', name: 'Client Advances', parent: '2100', controlPartyType: 'client' },
   /** GRN value at PO rates until the supplier's bill arrives (the bill debits it); per project. */
   { code: '2170', name: 'Goods Received Not Billed', parent: '2100', requiresProject: true },
+  /** Pass 10, 2.5: billed ahead of the work earned at 31 March; per project. */
+  { code: '2180', name: 'Billed ahead of work', parent: '2100', requiresProject: true },
   /** Approved channel partner commission (net of TDS) until paid. */
   { code: '2400', name: 'Channel Partner Commission Payable', parent: '2100' },
 

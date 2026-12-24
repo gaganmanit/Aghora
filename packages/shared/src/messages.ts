@@ -387,4 +387,8 @@ export const ERROR_MESSAGES = {
   FINAL_ACCOUNT_NOT_SAVED: 'Save the final account first, then mark it signed.',
   FINAL_ACCOUNT_NOT_SIGNED: 'Only a signed final account can be reopened.',
   SEEN_MORE_THAN_DEDUCTED: 'The amount seen in Form 168 is more than the TDS on this receipt. Check the figure.',
+  NOT_A_TURNKEY_BOOKING: 'Work in progress is worked out only for a turnkey booking, a house built for the client.',
+  WIP_JOURNAL_EXISTS: 'This booking already has its work-in-progress journal for the year. Cancel both of its journals first to make a new pair.',
+  WIP_JOURNAL_CHANGED: 'The work-in-progress journal must keep the lines, date and project it was made with. Cancel it and make it again from the worksheet.',
+  WIP_NOTHING_TO_POST: 'Earned and billed are equal, so there is nothing to post.',
 } as const;

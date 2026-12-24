@@ -1,7 +1,7 @@
 import type { AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { journalEntries, journalLines } from './accounting.js';
+import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { journalEntries } from './accounting.js';
 import { salesCreditNotes, salesInvoices } from './bills.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
@@ -668,7 +668,8 @@ export const bookingFinalAccounts = pgTable(
 export const clientTdsChecks = pgTable(
   'client_tds_checks',
   {
-    journalLineId: uuid('journal_line_id').primaryKey().references(() => journalLines.id),
+    /** A journal line (append-only, so no foreign key: see 0103). */
+    journalLineId: uuid('journal_line_id').primaryKey(),
     seenOn: date('seen_on').notNull(),
     seenPaise: money('seen_paise'),
     note: text('note'),
@@ -676,6 +677,30 @@ export const clientTdsChecks = pgTable(
     checkedAt: timestamp('checked_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [check('client_tds_checks_paise_check', sql`${t.seenPaise} > 0`)],
+);
+
+/**
+ * Pass 10, 2.5 (0104): the work-in-progress worksheet of a turnkey booking for a financial year:
+ * the typed cost to finish, the figures behind it, and the optional draft journal (31 March) with
+ * its reversal (1 April), both or neither. One per year and booking.
+ */
+export const wipWorksheets = pgTable(
+  'wip_worksheets',
+  {
+    fy: text('fy').notNull(),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    toFinishPaise: money('to_finish_paise'),
+    computed: jsonb('computed').$type<Record<string, unknown>>().notNull(),
+    voucherId: uuid('voucher_id').unique().references(() => vouchers.id),
+    reversalVoucherId: uuid('reversal_voucher_id').unique().references(() => vouchers.id),
+    createdBy: uuid('created_by').notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.fy, t.bookingId] }),
+    check('wip_worksheets_to_finish_check', sql`${t.toFinishPaise} >= 0`),
+    check('wip_worksheets_pair_check', sql`(${t.voucherId} is null) = (${t.reversalVoucherId} is null)`),
+  ],
 );
 
 export const CHOICE_STATUSES = ['open', 'chosen', 'withdrawn'] as const;

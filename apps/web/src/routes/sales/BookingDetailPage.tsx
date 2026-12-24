@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarCheck,
   CalendarClock,
+  ChartPie,
   ChevronDown,
   CircleX,
   FileSignature,
@@ -232,6 +233,12 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                   <FileText className="size-4" aria-hidden="true" />
                   Statement
                 </Link>
+                {b.kind === 'turnkey' && b.stage === 'booked' && can(me.role, 'reports.view') && (
+                  <Link to="/bookings/$id/wip" params={{ id: b.id }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                    <ChartPie className="size-4" aria-hidden="true" />
+                    Work in progress
+                  </Link>
+                )}
               </div>
             }
           >

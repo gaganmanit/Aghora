@@ -584,3 +584,7 @@ export const clientTdsSeenSchema = z
   })
   .strict();
 export type ClientTdsSeen = z.infer<typeof clientTdsSeenSchema>;
+
+/** 2.5: the typed estimate of the cost to finish a turnkey booking, at 31 March. */
+export const wipEstimateSchema = z.object({ toFinishPaise: paise }).strict();
+export type WipEstimate = z.infer<typeof wipEstimateSchema>;

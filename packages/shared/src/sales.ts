@@ -571,6 +571,13 @@ export function clientTdsShareText(c: { clientName: string; amountPaise: number;
   return text.length <= WHATSAPP_TEXT_LIMIT ? text : `${text.slice(0, WHATSAPP_TEXT_LIMIT - 1)}…`;
 }
 
+/** Pass 10, 2.5: shown on the work-in-progress worksheet and its journal. */
+export const WIP_NOTE = "Percentage of completion (ICDS III). CA to confirm method and applicability.";
+/** Pass 10, 2.5: work earned and not yet billed at 31 March. */
+export const WIP_UNBILLED_ACCOUNT = "1196";
+/** Pass 10, 2.5: billed ahead of the work earned at 31 March. */
+export const WIP_BILLED_AHEAD_ACCOUNT = "2180";
+
 /** Pass 8, 2.3: the text sent with a client's receipt. */
 export function receiptShareText(r: { amountPaise: number; instrumentRef: string | null; cashOrBank: "cash" | "bank"; date: string; bookingNo: string; rvNo: string }): string {
   const by = r.instrumentRef ? ` by ${/^\d{6}$/.test(r.instrumentRef) ? "cheque" : "UTR"} ${r.instrumentRef}` : r.cashOrBank === "cash" ? " in cash" : "";
