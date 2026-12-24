@@ -16,6 +16,7 @@ import {
   handoverCreateSchema,
   handoverPatchSchema,
   handoverPaperSchema,
+  handoverEndInspectionSchema,
   HANDOVER_PAPER_LABEL,
   type HandoverPaperKind,
   normalizeMilestone as normalizeKey,
@@ -56,6 +57,7 @@ import type { VoucherLineRow } from '../db/schema/vouchers.js';
 import { registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
 import { dateText } from '../alerts/text.js';
 import { getSetting } from '../masters/settings.js';
+import { retentionHeld } from '../contracts/retentionDue.js';
 
 import { checkDlpMonths, handoverDlpDefault } from './dlpDefault.js';
 import { lockHandover, lockHandoverUnits } from './handoverLock.js';
@@ -90,6 +92,8 @@ const headerColumns = {
   dlpSource: handovers.dlpSource,
   dlpReason: handovers.dlpReason,
   dlpAgreementNo: handovers.dlpAgreementNo,
+  dlpEndInspectedOn: handovers.dlpEndInspectedOn,
+  dlpEndNote: handovers.dlpEndNote,
 };
 
 function base(db: DbOrTx) {
@@ -661,7 +665,9 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
     const [row] = await db.select({ signedCertificateDocumentId: handovers.signedCertificateDocumentId, testRecordsDocumentId: handovers.testRecordsDocumentId }).from(handovers).where(eq(handovers.id, id));
     const papers = await papersOf(db, row!, user);
     if (user.role === 'supervisor') return { ...h, papers, bookingId: null, noBookingReason: null, clientBalance: null, duesAck: null, bookingChoices: [] };
-    return withPeople(db, { ...h, papers, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id), bookingChoices: await handoverBookingChoices(db, h) });
+    // Pass 10, 4.5: the retention still held on the site, for the office at the end of the period.
+    const retention = (await retentionHeld(db)).filter((r) => r.projectId === h.projectId);
+    return withPeople(db, { ...h, papers, retentionHeld: retention, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id), bookingChoices: await handoverBookingChoices(db, h) });
   };
 
   app.get('/api/handovers', { preHandler: app.authenticate }, async (req) => {
@@ -845,6 +851,25 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
     const h = await handoverOfBooking(app.db, id);
     if (!h) return null;
     return { handoverId: h.id, unit: h.unit, status: h.status, docNo: h.docNo, papers: await papersOf(app.db, h, req.user) };
+  });
+
+  /**
+   * Pass 10, 4.5 (research QA3): the joint inspection at the end of the defect repair period, with
+   * what was found. Recording it resolves the dlp_ending escalation.
+   */
+  app.post('/api/handovers/:id/end-inspection', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = handoverEndInspectionSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    if (body.inspectedOn > todayIst()) throw new DomainError('FUTURE_DATE', 422, ERROR_MESSAGES.DATE_IN_FUTURE);
+    await app.db.transaction(async (tx) => {
+      const h = await lockHandover(tx, id);
+      if (!h) throw docNotFound();
+      if (h.status !== 'posted') throw new DomainError('HANDOVER_NOT_ISSUED', 409, ERROR_MESSAGES.END_INSPECTION_BEFORE_ISSUE);
+      await tx.update(handovers).set({ dlpEndInspectedOn: body.inspectedOn, dlpEndNote: body.note }).where(eq(handovers.id, id));
+      await writeAudit(tx, { actor, ...audit, action: 'end_inspection', entity: 'handovers', entityId: id, before: { inspectedOn: h.dlpEndInspectedOn, note: h.dlpEndNote }, after: body });
+    });
+    return view(app.db, id, req.user);
   });
 
   /** Pass 9, 4.4: the handover pack text (anyone who can read the handover; it carries no money). */

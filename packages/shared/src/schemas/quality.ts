@@ -429,3 +429,12 @@ export const handoverPaperSchema = z
   })
   .strict();
 export type HandoverPaperInput = z.infer<typeof handoverPaperSchema>;
+
+/** Pass 10, 4.5 (research QA3): the joint inspection with the client at the end of the defect repair period. */
+export const handoverEndInspectionSchema = z
+  .object({
+    inspectedOn: dateSchema,
+    note: z.string().trim().min(3, "Say what was found, in a few words").max(500),
+  })
+  .strict();
+export type HandoverEndInspection = z.infer<typeof handoverEndInspectionSchema>;

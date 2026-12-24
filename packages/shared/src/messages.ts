@@ -410,4 +410,5 @@ export const ERROR_MESSAGES = {
   SIGNED_CERTIFICATE_BEFORE_ISSUE: 'Issue the certificate first, then file the copy the client signed.',
   PAPER_UNLINK_REASON: 'Say why the paper is taken off the handover, in 5 to 300 characters.',
   PAPER_UNLINK_OWNER: 'Only the owner can take a filed paper off a handover.',
+  END_INSPECTION_BEFORE_ISSUE: 'The end-of-period inspection is recorded on an issued handover.',
 } as const;

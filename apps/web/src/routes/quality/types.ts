@@ -195,6 +195,9 @@ export interface HandoverRow {
   dlpSource?: 'agreement' | 'development' | 'setting' | null;
   dlpReason?: string | null;
   dlpAgreementNo?: string | null;
+  /** Pass 10, 4.5: the joint inspection at the end of the defect repair period. */
+  dlpEndInspectedOn?: string | null;
+  dlpEndNote?: string | null;
 }
 
 export interface HandoverDetail extends HandoverRow, DocCreator {
@@ -230,6 +233,8 @@ export interface HandoverDetail extends HandoverRow, DocCreator {
    */
   /** Pass 10, 4.3: the signed certificate and the test records, filed in Documents. */
   papers?: import('./HandoverPapers').HandoverPapersData;
+  /** Pass 10, 4.5: retention still held on the site (office roles only). */
+  retentionHeld?: Array<{ partyId: string; partyName: string; heldPaise: number; dueOn: string | null }>;
   bookingChoices?: Array<{ id: string; bookingNo: string; unitNo: string | null; clientName: string; managerMay?: boolean; linkedTo?: string | null }>;
 }
 

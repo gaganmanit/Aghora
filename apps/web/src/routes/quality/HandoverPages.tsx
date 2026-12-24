@@ -18,6 +18,7 @@ import { SiteSelect } from '../site/parts';
 import { HandoverTabs, QualityFigures } from './parts';
 import { NewTicketDialog } from './TicketPages';
 import { HandoverPapersCard } from './HandoverPapers';
+import { HandoverEndCard } from './HandoverEnd';
 import { bookingUnclear, ClientBalanceCard, owedOf } from './HandoverDues';
 import { docKey, HANDOVER_PATH, listKey, type ChecklistLine, type HandoverDetail, type HandoverRow } from './types';
 
@@ -469,6 +470,7 @@ function HandoverView({ h }: { h: HandoverDetail }) {
         <div className="min-w-0 space-y-5">
           <ClientBalanceCard h={h} />
           <HandoverPapersCard h={h} />
+          <HandoverEndCard h={h} />
           <Card title="Warranties" description="Handed to the buyer with this unit." actions={<Link to="/handover/warranties" className="text-sm font-medium text-blue-700 hover:underline">Register</Link>}>
             {h.warranties.length === 0 ? (
               <p className="text-sm text-slate-500">None on the register for this unit or the project.</p>
