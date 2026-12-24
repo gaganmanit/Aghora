@@ -1,4 +1,5 @@
 import { formatINR } from '@aghora/shared';
+import type { ReactNode } from 'react';
 import { Button, Card } from '../../components/ui';
 import type { GstMonth } from './types';
 
@@ -10,7 +11,7 @@ export const GST_ADVANCES_NOTE = 'GST on advances: CA to confirm for this contra
  * received, less tax on advances set off against invoices, is the liability; the credit used comes
  * off it, and the rest is paid in cash. Client receipts of the month not yet marked are counted.
  */
-export function PayablePanel({ s, onMarkAdvances }: { s: GstMonth; onMarkAdvances: () => void }) {
+export function PayablePanel({ s, onMarkAdvances, setOff }: { s: GstMonth; onMarkAdvances: () => void; setOff?: ReactNode }) {
   const p = s.payable;
   if (!p) return null;
   const unmarked = s.unmarkedReceipts?.length ?? 0;
@@ -52,6 +53,7 @@ export function PayablePanel({ s, onMarkAdvances }: { s: GstMonth; onMarkAdvance
         </div>
       )}
       <p className="mt-3 text-xs text-amber-800">{GST_ADVANCES_NOTE}</p>
+      {setOff && <div className="mt-3">{setOff}</div>}
     </Card>
   );
 }

@@ -73,7 +73,20 @@ export interface GstMonth {
   payable?: { invoicesPaise: number; advancesReceivedPaise: number; advancesAdjustedPaise: number; liabilityPaise: number; creditUsedPaise: number; cashPaise: number };
   /** Pass 10, 1.4: client receipts of the month not yet marked as an advance or not. */
   unmarkedReceipts?: Array<{ voucherId: string; docNo: string | null; date: string; partyId: string; partyName: string; amountPaise: number }>;
-  books: { output: { totals: TaxSplit }; input: { totals: TaxSplit }; netPayable: TaxSplit; carryForward: TaxSplit; openingCredit?: TaxSplit };
+  books: { output: { totals: TaxSplit }; input: { totals: TaxSplit }; netPayable: TaxSplit; carryForward: TaxSplit; openingCredit?: TaxSplit; utilisation?: Array<{ from: string; to: string; paise: number }> };
+  /** Pass 10, 1.5: GSTR-3B marked filed in Due dates, and the month's set-off and payment if made. */
+  gstr3bFiled?: boolean;
+  setOff?: {
+    journalVoucherId: string;
+    journalStatus: string;
+    journalNo: string | null;
+    paymentVoucherId: string | null;
+    paymentStatus: string | null;
+    paymentNo: string | null;
+    cpin: string | null;
+    cin: string | null;
+    challanDate: string | null;
+  } | null;
   advances: { taxOnAdvancesPaise: number; setOffPaise: number; openBalancePaise: number };
   reconciliation: ReconSummary;
   heldFromSuppliersPaise: number;

@@ -1,0 +1,87 @@
+import { GST_SET_OFF_NOTE } from '@aghora/shared';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { setTokens } from '../../api';
+import { newId, PROJECT, user } from '../../test-fixtures';
+import { expectEachMessageOnce, renderApp } from '../../test-utils';
+import { GST_RECON, GST_SUMMARY } from '../streamd.fixtures';
+
+/** Pass 10, 1.5: set off and pay, once GSTR-3B is marked filed. */
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+const heads = (cgst: number, sgst = cgst, igst = 0) => ({ cgst, sgst, igst });
+const journalId = newId();
+const bankId = newId();
+const base = {
+  ...GST_SUMMARY,
+  period: '2026-11',
+  books: { ...GST_SUMMARY.books, utilisation: [{ from: 'cgst', to: 'cgst', paise: 9_000_000 }, { from: 'sgst', to: 'sgst', paise: 9_000_000 }], netPayable: heads(6_000_000), carryForward: heads(0) },
+  netPayablePaise: 12_000_000,
+  payable: { invoicesPaise: 30_000_000, advancesReceivedPaise: 0, advancesAdjustedPaise: 0, liabilityPaise: 30_000_000, creditUsedPaise: 18_000_000, cashPaise: 12_000_000 },
+  unmarkedReceipts: [],
+  gstr3bFiled: true,
+  setOff: null as unknown,
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  setTokens({ accessToken: 't', refreshToken: 'r' });
+  server.use(
+    http.get('/api/me', () => HttpResponse.json(user('accountant'))),
+    http.get('/api/projects', () => HttpResponse.json([PROJECT])),
+    http.get('/api/dashboard/design', () => HttpResponse.json({ userDesign: null, companyDefault: 'classic', effective: 'classic' })),
+    http.get('/api/approvals/inbox', () => HttpResponse.json([])),
+    http.get('/api/notifications/unread-count', () => HttpResponse.json({ count: 0 })),
+    http.get('/api/gst/reconciliation', () => HttpResponse.json({ summary: GST_RECON.summary, items: [] })),
+    http.get('/api/gst/holds', () => HttpResponse.json([])),
+    http.get('/api/bank/accounts', () => HttpResponse.json([{ id: bankId, code: '1121', name: 'HDFC Current A/c (fictional)', active: true }])),
+  );
+});
+
+describe('set off and pay', () => {
+  it('not offered before GSTR-3B is filed', async () => {
+    server.use(http.get('/api/gst/summary', () => HttpResponse.json({ ...base, gstr3bFiled: false })));
+    renderApp('/gst?period=2026-11');
+    await screen.findByRole('region', { name: 'GST payable' });
+    expect(screen.queryByRole('button', { name: 'Set off and pay' })).toBeNull();
+    expect(screen.getByText(/Mark GSTR-3B as filed in Due dates/)).toBeTruthy();
+  });
+
+  it('makes the set-off journal, then the payment by challan', async () => {
+    let summary = base;
+    const posts: Array<[string, unknown]> = [];
+    server.use(
+      http.get('/api/gst/summary', () => HttpResponse.json(summary)),
+      http.post('/api/gst/set-off', async ({ request }) => {
+        posts.push(['set-off', await request.json()]);
+        summary = { ...base, setOff: { journalVoucherId: journalId, journalStatus: 'draft', journalNo: null, paymentVoucherId: null, paymentStatus: null, paymentNo: null, cpin: null, cin: null, challanDate: null } };
+        return HttpResponse.json({ id: journalId }, { status: 201 });
+      }),
+      http.post('/api/gst/set-off/2026-11/payment', async ({ request }) => {
+        posts.push(['payment', await request.json()]);
+        return HttpResponse.json({ id: newId() }, { status: 201 });
+      }),
+    );
+    const { container } = renderApp('/gst?period=2026-11');
+    await userEvent.click(await screen.findByRole('button', { name: 'Set off and pay' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Set off and pay for Nov 2026' });
+    expect(within(dialog).getAllByText(GST_SET_OFF_NOTE)).toHaveLength(1);
+    expect(within(dialog).getByText('CGST credit against CGST')).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Make set-off journal' }));
+    await waitFor(() => expect(posts[0]).toEqual(['set-off', { period: '2026-11' }]));
+    expect(await within(dialog).findByRole('link', { name: 'Open the set-off journal' })).toBeTruthy();
+    await userEvent.selectOptions(within(dialog).getByLabelText('Paid from'), bankId);
+    await userEvent.type(within(dialog).getByLabelText('CPIN'), '26122300012345');
+    await userEvent.type(within(dialog).getByLabelText('CIN'), 'HDFC26122300012345');
+    await userEvent.type(within(dialog).getByLabelText('Challan date'), '2026-12-20');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Make GST payment' }));
+    await waitFor(() => expect(posts[1]).toEqual(['payment', { bankAccountId: bankId, cpin: '26122300012345', cin: 'HDFC26122300012345', challanDate: '2026-12-20' }]));
+    expectEachMessageOnce(container);
+  });
+});

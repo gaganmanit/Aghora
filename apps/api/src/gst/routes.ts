@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { GST_RECON_STATUSES, gstAdvanceAdjustSchema, gstAdvanceCreateSchema, gstPortalCreditSchema, gstr2bImportSchema, gstReconActionSchema, periodSchema } from '@aghora/shared';
+import { GST_RECON_STATUSES, gstAdvanceAdjustSchema, gstAdvanceCreateSchema, gstPaymentSchema, gstPortalCreditSchema, gstSetOffSchema, gstr2bImportSchema, gstReconActionSchema, periodSchema } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
@@ -13,6 +13,8 @@ import { todayIst } from '../approvals/workflow.js';
 import { activeUsersWithRoles, notify } from '../alerts/notifications.js';
 import { adjustAdvance, advanceCandidates, advancesForMonth, listAdvances, markAdvance } from './advances.js';
 import { gstr1Summary } from './outward.js';
+import { makeGstPayment, makeGstSetOff, setOffOf } from './setOff.js';
+import { complianceFilings } from '../db/schema/compliance.js';
 import { gstHolds, importGstr2b, reconcilePeriod, reconItems, reconSummary, resolveReconItem } from './reconcile.js';
 import { rupeesText } from '../alerts/text.js';
 
@@ -56,10 +58,15 @@ export async function gstMonthSummary(db: DbOrTx, period: string) {
   const creditUsedPaise = books.utilisation.reduce((s, u) => s + u.paise, 0);
   const cashPaise = sum(books.netPayable);
   const unmarkedReceipts = (await advanceCandidates(db)).filter((c) => c.date >= from && c.date <= to);
+  // Pass 10, 1.5: whether GSTR-3B is marked filed, and the month's set-off and payment.
+  const [filed] = await db.select({ period: complianceFilings.period }).from(complianceFilings).where(and(eq(complianceFilings.kind, 'gstr3b'), eq(complianceFilings.period, period)));
+  const setOff = await setOffOf(db, period);
   return {
     period,
     payable: { invoicesPaise, advancesReceivedPaise, advancesAdjustedPaise, liabilityPaise, creditUsedPaise, cashPaise },
     unmarkedReceipts,
+    gstr3bFiled: !!filed,
+    setOff,
     openingCreditPaise: sum(books.openingCredit),
     portalCredit,
     portalDifference,
@@ -100,6 +107,21 @@ export async function gstRoutes(app: FastifyInstance): Promise<void> {
       await writeAudit(tx, { actor, ...audit, action: before ? 'update' : 'create', entity: 'gst_portal_credit', entityId: period, before: before ?? undefined, after: row });
       return row!;
     });
+  });
+
+  /** Pass 10, 1.5: the draft set-off journal of a month whose GSTR-3B is filed. */
+  app.post('/api/gst/set-off', { preHandler: managers }, async (req, reply) => {
+    const { period } = gstSetOffSchema.parse(req.body);
+    const { actor, audit } = ctx(req);
+    return reply.status(201).send(await app.db.transaction((tx) => makeGstSetOff(tx, period, actor, audit)));
+  });
+
+  /** Pass 10, 1.5: the draft bank payment of the month's GST, by challan. */
+  app.post('/api/gst/set-off/:period/payment', { preHandler: managers }, async (req, reply) => {
+    const { period } = z.object({ period: periodSchema }).parse(req.params);
+    const body = gstPaymentSchema.parse(req.body);
+    const { actor, audit } = ctx(req);
+    return reply.status(201).send(await app.db.transaction((tx) => makeGstPayment(tx, period, body, actor, audit)));
   });
 
   app.get('/api/gst/gstr2b/imports', { preHandler: readers }, async () => {

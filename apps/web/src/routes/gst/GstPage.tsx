@@ -12,6 +12,7 @@ import { todayIst } from '../../workflow';
 import { AdvancesTab } from './AdvancesTab';
 import { CreditPanel } from './CreditPanel';
 import { PayablePanel } from './PayablePanel';
+import { SetOffDialog } from './SetOffDialog';
 import { OutwardTab } from './OutwardTab';
 import { ImportDialog, ReconTab } from './ReconTab';
 import { GST_KEY, type GstMonth } from './types';
@@ -32,6 +33,7 @@ export function GstPage() {
   const period = fromUrl && /^\d{4}-(0[1-9]|1[0-2])$/.test(fromUrl) ? fromUrl : defaultPeriod();
   const [tab, setTab] = useState<Tab>('recon');
   const [importing, setImporting] = useState(false);
+  const [settingOff, setSettingOff] = useState(false);
   const canManage = !!me && can(me.role, 'gst.manage');
   const summary = useQuery({ queryKey: [...GST_KEY, 'summary', period], queryFn: () => api<GstMonth>(`/api/gst/summary?period=${period}`), refetchOnWindowFocus: 'always' });
   const s = summary.error ? undefined : summary.data;
@@ -92,7 +94,21 @@ export function GstPage() {
 
         {s && (
           <div className="grid gap-5 lg:grid-cols-2">
-            <PayablePanel s={s} onMarkAdvances={() => setTab('advances')} />
+            <PayablePanel
+              s={s}
+              onMarkAdvances={() => setTab('advances')}
+              setOff={
+                canManage ? (
+                  s.gstr3bFiled ? (
+                    <Button size="sm" onClick={() => setSettingOff(true)}>
+                      Set off and pay
+                    </Button>
+                  ) : (
+                    <p className="text-xs text-slate-500">Mark GSTR-3B as filed in Due dates to set off and pay.</p>
+                  )
+                ) : null
+              }
+            />
             <CreditPanel key={`${period}-${s.portalCredit?.enteredAt ?? ''}`} period={period} s={s} canManage={canManage} />
           </div>
         )}
@@ -116,6 +132,7 @@ export function GstPage() {
         {tab === 'outward' && <OutwardTab period={period} />}
         {tab === 'advances' && <AdvancesTab canManage={canManage} />}
       </div>
+      {settingOff && s && <SetOffDialog s={s} onClose={() => setSettingOff(false)} />}
       {importing && <ImportDialog period={period} onClose={() => setImporting(false)} />}
     </div>
   );

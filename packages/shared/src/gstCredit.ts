@@ -20,3 +20,20 @@ export type GstPortalCredit = z.infer<typeof gstPortalCreditSchema>;
 
 /** Shown beside the books' carried credit and the portal's figure. */
 export const GST_PORTAL_NOTE = "The portal's ledger is the truth. CA to confirm.";
+
+/** POST /api/gst/set-off: the month whose GSTR-3B is filed. */
+export const gstSetOffSchema = z.object({ period: month }).strict();
+
+/** POST /api/gst/set-off/:period/payment: the challan as paid on the portal. */
+export const gstPaymentSchema = z
+  .object({
+    bankAccountId: z.string().uuid(),
+    cpin: z.string().trim().regex(/^[0-9]{14}$/, "The CPIN has 14 digits"),
+    cin: z.string().trim().min(3, "Enter the CIN from the challan").max(40),
+    challanDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the challan date"),
+  })
+  .strict();
+export type GstPayment = z.infer<typeof gstPaymentSchema>;
+
+/** Shown beside Set off and pay. */
+export const GST_SET_OFF_NOTE = "Copy what the portal did. CA to confirm.";

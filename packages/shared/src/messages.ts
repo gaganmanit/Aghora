@@ -356,4 +356,12 @@ export const ERROR_MESSAGES = {
   POSTING_BEFORE_BILL: 'The books cannot take a bill before its own date. Choose the bill date or a later day.',
   POSTING_AFTER_TODAY: 'The posting date cannot be after today.',
   BILL_MONTH_LOCKED: (month: string, day: string) => `${month} is locked. Post this bill on ${day}.`,
+  GSTR3B_NOT_FILED: (month: string) => `Mark GSTR-3B for ${month} as filed first, with its ARN. Then copy the set-off the portal made.`,
+  SET_OFF_EXISTS: (month: string) => `The set-off for ${month} is already made. Open its journal, or cancel it to make it again.`,
+  NOTHING_TO_SET_OFF: (month: string) => `No credit was used in ${month}, so there is nothing to set off. Pay any GST due with an ordinary payment voucher.`,
+  SET_OFF_FIRST: (month: string) => `Make the set-off for ${month} first, then the payment.`,
+  GST_PAYMENT_EXISTS: (month: string) => `The GST payment for ${month} is already made. Open it, or cancel it to make it again.`,
+  NOTHING_TO_PAY: (month: string) => `No GST is left to pay in cash for ${month}.`,
+  GST_PAID_FROM_BANK: 'GST is paid from a bank account. Choose the bank the challan was paid from.',
+  SET_OFF_CHANGED: 'This entry copies the GST portal. Keep its lines and date as they were made, or cancel it and make it again.',
 } as const;
