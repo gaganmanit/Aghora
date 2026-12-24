@@ -348,6 +348,11 @@ export type VoucherDoc = WorkflowDoc & Pick<Voucher, 'type' | 'narration'>;
  * DomainError to refuse the step.
  */
 export interface VoucherGuard {
+  /**
+   * Runs before a workflow step locks the voucher's row, so a module can lock other rows first
+   * and keep one lock order (e.g. a work-in-progress journal before its reversal, review N-1).
+   */
+  lockBefore?(tx: Tx, voucherId: string): Promise<void>;
   beforeSubmit?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
   beforeApprove?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
   beforeCancel?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[], actor: Actor): Promise<void>;
@@ -383,6 +388,7 @@ registerDocType<VoucherDoc>(DOC_TYPE, {
   },
 
   async loadForUpdate(tx, id) {
+    for (const g of voucherGuards) await g.lockBefore?.(tx, id);
     const [row] = await tx.select(docColumns).from(vouchers).where(eq(vouchers.id, id)).for('update');
     return row ?? null;
   },
