@@ -48,8 +48,18 @@ export async function gstMonthSummary(db: DbOrTx, period: string) {
   const portalDifference = portal
     ? { cgst: portal.cgstPaise - books.carryForward.cgst, sgst: portal.sgstPaise - books.carryForward.sgst, igst: portal.igstPaise - books.carryForward.igst }
     : null;
+  // Pass 10, 1.4: the month's payable in three lines that add up, then the credit and the cash.
+  const invoicesPaise = sum(books.output.totals);
+  const advancesReceivedPaise = sum(books.advances.received);
+  const advancesAdjustedPaise = sum(books.advances.adjusted);
+  const liabilityPaise = invoicesPaise + advancesReceivedPaise - advancesAdjustedPaise;
+  const creditUsedPaise = books.utilisation.reduce((s, u) => s + u.paise, 0);
+  const cashPaise = sum(books.netPayable);
+  const unmarkedReceipts = (await advanceCandidates(db)).filter((c) => c.date >= from && c.date <= to);
   return {
     period,
+    payable: { invoicesPaise, advancesReceivedPaise, advancesAdjustedPaise, liabilityPaise, creditUsedPaise, cashPaise },
+    unmarkedReceipts,
     openingCreditPaise: sum(books.openingCredit),
     portalCredit,
     portalDifference,

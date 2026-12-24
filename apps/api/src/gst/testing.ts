@@ -35,3 +35,42 @@ export async function outputInvoice(world: BillWorld, invoiceDate: string, taxab
   return id;
 }
 
+
+/** Submits, verifies and approves a voucher. */
+export async function postVoucher(world: BillWorld, id: string) {
+  for (const [u, a] of steps) {
+    const r = await call(world.app, world[u], 'POST', `/api/vouchers/${id}/${a}`, {});
+    expect(r.statusCode, r.body).toBe(200);
+  }
+}
+
+/** A posted client receipt into cash, credited to 2160 Client Advances for `partyId`. */
+export async function clientReceipt(world: BillWorld, date: string, paise: number, partyId = world.gstClientId) {
+  const advances = (await call(world.app, world.accountant, 'GET', '/api/accounts')).json().find((a: { code: string }) => a.code === '2160').id as string;
+  const v = await call(world.app, world.accountant, 'POST', '/api/vouchers', {
+    type: 'receipt', date, narration: 'Client advance', projectId: world.projectId,
+    lines: [{ accountId: world.A['1110'], debitPaise: paise }, { accountId: advances, partyId, creditPaise: paise }],
+  });
+  expect(v.statusCode, v.body).toBe(201);
+  const id = v.json().id as string;
+  const file = await upload(world.app, world.accountant, { docType: 'voucher', docId: id }, { filename: 'r.jpg', content: SAMPLE.jpeg, contentType: 'image/jpeg' });
+  expect(file.statusCode, file.body).toBe(201);
+  await postVoucher(world, id);
+  return id;
+}
+
+/** Marks a receipt as an advance at 18% and posts its GST voucher. */
+export async function markedAdvance(world: BillWorld, voucherId: string, partyId = world.gstClientId) {
+  const r = await call(world.app, world.accountant, 'POST', '/api/gst/advances', { voucherId, partyId, gstBps: 1800 });
+  expect(r.statusCode, r.body).toBe(201);
+  const adv = r.json() as { id: string; taxVoucherId: string };
+  await postVoucher(world, adv.taxVoucherId);
+  return adv;
+}
+
+/** Sets part of an advance off against an invoice and posts the set-off voucher. */
+export async function adjustedAdvance(world: BillWorld, advanceId: string, salesInvoiceId: string, taxablePaise: number, date: string) {
+  const r = await call(world.app, world.accountant, 'POST', `/api/gst/advances/${advanceId}/adjust`, { salesInvoiceId, taxablePaise, date });
+  expect(r.statusCode, r.body).toBe(201);
+  await postVoucher(world, r.json().voucherId);
+}

@@ -11,6 +11,7 @@ import { Button, Callout, formatRupees, Input, PageHeader, StatCard, Tabs } from
 import { todayIst } from '../../workflow';
 import { AdvancesTab } from './AdvancesTab';
 import { CreditPanel } from './CreditPanel';
+import { PayablePanel } from './PayablePanel';
 import { OutwardTab } from './OutwardTab';
 import { ImportDialog, ReconTab } from './ReconTab';
 import { GST_KEY, type GstMonth } from './types';
@@ -89,7 +90,12 @@ export function GstPage() {
           />
         </div>
 
-        {s && <CreditPanel key={`${period}-${s.portalCredit?.enteredAt ?? ''}`} period={period} s={s} canManage={canManage} />}
+        {s && (
+          <div className="grid gap-5 lg:grid-cols-2">
+            <PayablePanel s={s} onMarkAdvances={() => setTab('advances')} />
+            <CreditPanel key={`${period}-${s.portalCredit?.enteredAt ?? ''}`} period={period} s={s} canManage={canManage} />
+          </div>
+        )}
 
         <Callout tone="info" title="Prepared for your CA">
           Compare posted bills with the imported statement. Your CA reviews and files returns on the GST portal.

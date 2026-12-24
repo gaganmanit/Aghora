@@ -69,6 +69,10 @@ export interface GstMonth {
   /** Pass 10, 1.3: the portal's closing credit as typed, and portal less books by head. */
   portalCredit?: (TaxSplit & { enteredAt: string }) | null;
   portalDifference?: TaxSplit | null;
+  /** Pass 10, 1.4: invoices + advances received − advances set off = liability; less credit used = cash. */
+  payable?: { invoicesPaise: number; advancesReceivedPaise: number; advancesAdjustedPaise: number; liabilityPaise: number; creditUsedPaise: number; cashPaise: number };
+  /** Pass 10, 1.4: client receipts of the month not yet marked as an advance or not. */
+  unmarkedReceipts?: Array<{ voucherId: string; docNo: string | null; date: string; partyId: string; partyName: string; amountPaise: number }>;
   books: { output: { totals: TaxSplit }; input: { totals: TaxSplit }; netPayable: TaxSplit; carryForward: TaxSplit; openingCredit?: TaxSplit };
   advances: { taxOnAdvancesPaise: number; setOffPaise: number; openBalancePaise: number };
   reconciliation: ReconSummary;

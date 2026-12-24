@@ -4,6 +4,8 @@ import type { DbOrTx } from '../db/client.js';
 import { getSetting } from '../masters/settings.js';
 import { debitNoteLines, debitNotes, purchaseBillLines, purchaseBills, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
 import { raBillLines, raBills } from '../db/schema/contracts.js';
+import { gstAdvanceAdjustments, gstAdvances } from '../db/schema/gst.js';
+import { vouchers } from '../db/schema/vouchers.js';
 import { itc180, type Itc180 } from './itc180.js';
 
 export const GST_HEADS = ['cgst', 'sgst', 'igst'] as const;
@@ -40,6 +42,13 @@ export interface GstSummary {
   input: GstSide;
   /** Input credit given back on the month's posted debit notes, already taken off `input`. */
   debitNotes: GstSide;
+  /**
+   * Pass 10, 1.4: GST on advances by head: tax booked on receipts of the month (posted tax voucher,
+   * by date received) and tax set off against invoices in the month (posted set-off voucher, by date).
+   */
+  advances: { received: HeadAmounts; adjusted: HeadAmounts };
+  /** What the credit is set against: output tax plus tax on advances received, less tax on advances set off. */
+  liability: HeadAmounts;
   utilisation: GstUtilisation[];
   netPayable: HeadAmounts;
   /** The closing credit: the month's input and the opening credit, less what was used. The next month's opening. */
@@ -235,7 +244,26 @@ async function monthBooks(db: DbOrTx, month: string): Promise<MonthBooks> {
 
   const output = side(out);
   const input = side([...inn, ...ra, ...dn.map(negate)]);
-  return { output, input, debitNotes: side(dn), liability: { ...output.totals } };
+
+  // Pass 10, 1.4: tax on advances received in the month, and set off against invoices in it.
+  const heads = (t: { cgst: SQLWrapper; sgst: SQLWrapper; igst: SQLWrapper }) => ({ cgst: sum(t.cgst), sgst: sum(t.sgst), igst: sum(t.igst) });
+  const [received] = await db
+    .select(heads({ cgst: gstAdvances.cgstPaise, sgst: gstAdvances.sgstPaise, igst: gstAdvances.igstPaise }))
+    .from(gstAdvances)
+    .innerJoin(vouchers, eq(vouchers.id, gstAdvances.taxVoucherId))
+    .where(and(eq(vouchers.status, 'posted'), between(gstAdvances.receivedOn, from, to)));
+  const [adjusted] = await db
+    .select(heads({ cgst: gstAdvanceAdjustments.cgstPaise, sgst: gstAdvanceAdjustments.sgstPaise, igst: gstAdvanceAdjustments.igstPaise }))
+    .from(gstAdvanceAdjustments)
+    .innerJoin(vouchers, eq(vouchers.id, gstAdvanceAdjustments.voucherId))
+    .where(and(eq(vouchers.status, 'posted'), between(gstAdvanceAdjustments.date, from, to)));
+  const advances = { received: received ?? zero(), adjusted: adjusted ?? zero() };
+  const liability = {
+    cgst: output.totals.cgst + advances.received.cgst - advances.adjusted.cgst,
+    sgst: output.totals.sgst + advances.received.sgst - advances.adjusted.sgst,
+    igst: output.totals.igst + advances.received.igst - advances.adjusted.igst,
+  };
+  return { output, input, debitNotes: side(dn), advances, liability };
 }
 
 /** What one month's documents give, before any carried credit. */
@@ -243,7 +271,8 @@ interface MonthBooks {
   output: GstSide;
   input: GstSide;
   debitNotes: GstSide;
-  /** What the month's credit is set against: the output tax. */
+  advances: { received: HeadAmounts; adjusted: HeadAmounts };
+  /** What the month's credit is set against (Pass 10, 1.4): output tax plus advances received less set off. */
   liability: HeadAmounts;
 }
 
@@ -302,6 +331,8 @@ export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary>
     output: b.output,
     input: b.input,
     debitNotes: b.debitNotes,
+    advances: b.advances,
+    liability: b.liability,
     ...utilise(b.liability, addHeads(b.input.totals, opening)),
     itcLines: itcLines(b.input.totals, rule37),
     rule37,
