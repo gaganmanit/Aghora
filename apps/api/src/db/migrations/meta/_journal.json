@@ -729,6 +729,13 @@
       "when": 1797306400000,
       "tag": "0108_wages_unpaid_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797306600000,
+      "tag": "0110_handover_dlp_and_papers",
+      "breakpoints": true
     }
   ]
 }

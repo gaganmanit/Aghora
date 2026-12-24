@@ -402,4 +402,7 @@ export const ERROR_MESSAGES = {
   PROJECT_CLOSE_CHECK: 'Use Close, which checks what is still open.',
   PROJECT_CLOSE_REASON: 'Give a reason of 10 to 300 characters for closing with items open.',
   LABOUR_BALANCE_DUE: (name: string, amount: string) => `${name} is owed ${amount}. Pay within two working days of leaving (Code on Wages 2019, section 17(2); CA to confirm).`,
+  // Pass 10, Group 4: quality and handover, documents and escalation, dashboards.
+  DLP_SHORTER_REASON: (months: number, agreementNo: string) => `The signed agreement${agreementNo ? ` ${agreementNo}` : ''} promises ${months} months of defect repair. Say why this handover gives fewer, in 5 to 300 characters.`,
+  DLP_DEVELOPMENT_MIN: (months: number) => `A unit in a development gets at least ${months} months of defect repair (RERA Act section 14(3)). CA or lawyer to confirm which units it covers.`,
 } as const;

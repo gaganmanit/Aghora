@@ -191,6 +191,10 @@ export interface HandoverRow {
   updatedAt?: string;
   openSnags?: number;
   openTickets?: number;
+  /** Pass 10, 4.1: where the defect repair months came from, and the reason for fewer. */
+  dlpSource?: 'agreement' | 'development' | 'setting' | null;
+  dlpReason?: string | null;
+  dlpAgreementNo?: string | null;
 }
 
 export interface HandoverDetail extends HandoverRow, DocCreator {
@@ -204,6 +208,7 @@ export interface HandoverDetail extends HandoverRow, DocCreator {
     company: HandoverDetail['company'];
     warranties: HandoverDetail['warranties'];
     closedSnags: number;
+    dlpAgreementNo?: string | null;
   } | null;
   company: { name: string; address: string; gstin: string | null };
   snags: { total: number; closed: number; pending: Array<{ id: string; docNo: string; location: string; description: string; severity: Severity; status: DefectStatus; dueDate: string | null }> };

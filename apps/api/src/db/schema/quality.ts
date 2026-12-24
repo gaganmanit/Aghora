@@ -18,6 +18,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { users } from './identity.js';
+import { dmsDocuments } from './dms.js';
 import { bookings } from './sales.js';
 import { workOrders } from './contracts.js';
 import { parties, projects } from './masters.js';
@@ -216,6 +217,8 @@ export interface CertificateSnapshot {
     id: string; item: string; category: (typeof WARRANTY_CATEGORIES)[number]; vendorName: string | null;
     startDate: string; endsOn: string; reference: string | null;
   }>;
+  /** Pass 10, 4.1: the agreement the defect repair months came from (absent before Pass 10). */
+  dlpAgreementNo?: string | null;
 }
 
 /**
@@ -255,9 +258,20 @@ export const handovers = pgTable(
     bookingId: uuid('booking_id').references((): AnyPgColumn => bookings.id),
     /** Pass 9 review I-2 (migration 0091): the owner's reason when the handover is for no booking. */
     noBookingReason: text('no_booking_reason'),
+    /** Pass 10, 4.1 (migration 0110): where the defect repair months came from, and the reason for fewer. */
+    dlpSource: text('dlp_source', { enum: ['agreement', 'development', 'setting'] }),
+    dlpReason: text('dlp_reason'),
+    dlpAgreementNo: text('dlp_agreement_no'),
+    /** Pass 10, 4.3 (migration 0110): the signed certificate and the test records, filed in Documents. */
+    signedCertificateDocumentId: uuid('signed_certificate_document_id').references((): AnyPgColumn => dmsDocuments.id),
+    testRecordsDocumentId: uuid('test_records_document_id').references((): AnyPgColumn => dmsDocuments.id),
+    /** Pass 10, 4.5 (migration 0110): the joint inspection at the end of the defect repair period. */
+    dlpEndInspectedOn: date('dlp_end_inspected_on'),
+    dlpEndNote: text('dlp_end_note'),
   },
   (t) => [
     siteStatusCheck('handovers_status_check', t.status),
+    check('handovers_dlp_source_check', sql`${t.dlpSource} is null or ${t.dlpSource} in ('agreement','development','setting')`),
     check('handovers_dues_ack_check', sql`(${t.duesAckPaise} is null and ${t.duesAckNote} is null and ${t.duesAckBy} is null) or (${t.duesAckPaise} > 0 and length(btrim(coalesce(${t.duesAckNote}, ''))) > 0 and ${t.duesAckBy} is not null)`),
     check('handovers_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
     check('handovers_dlp_check', sql`${t.dlpMonths} >= 0 and ${t.dlpEndsOn} >= ${t.handoverDate} - 1`),

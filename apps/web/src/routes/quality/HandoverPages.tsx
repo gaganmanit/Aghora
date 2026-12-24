@@ -2,7 +2,7 @@ import { ACTIONS, can, coverEndsOn, DEFAULT_HANDOVER_CHECKLIST, WARRANTY_CATEGOR
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, CalendarRange, FileBadge, PackageOpen, FolderKanban, Handshake, Pencil, Plus, Printer, Save, ShieldCheck, Siren, Trash2, UserRound } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
@@ -134,12 +134,49 @@ interface Form {
   handoverDate: string;
   receivedBy: string;
   dlpMonths: string;
+  dlpReason: string;
   checklist: ChecklistLine[];
   notes: string;
 }
 
-function HandoverFields({ f, set, tried }: { f: Form; set: (p: Partial<Form>) => void; tried: boolean }) {
+/** Pass 10, 4.1 and 4.2: the months a handover starts with, and where they come from. */
+export interface DlpDefault {
+  months: number;
+  source: 'agreement' | 'development' | 'setting';
+  agreementNo: string | null;
+  minimum: number | null;
+}
+export const RERA_DLP_NOTE = 'RERA Act section 14(3). CA or lawyer to confirm which units it covers.';
+
+/** Reads the default months for the site and unit typed; fills the months field once per site and unit. */
+function useDlpDefault(projectId: string, unit: string, handoverId: string | undefined, fill: ((months: number) => void) | null) {
+  const key = unit.trim();
+  const q = useQuery({
+    queryKey: ['quality', 'dlp-default', projectId, key, handoverId ?? null],
+    enabled: !!projectId && !!key,
+    queryFn: () => api<DlpDefault>(`/api/handovers/dlp-default?${new URLSearchParams({ projectId, unit: key, ...(handoverId ? { handoverId } : {}) }).toString()}`),
+  });
+  const filled = useRef<string | null>(null);
+  const tag = `${projectId}:${key}`;
+  useEffect(() => {
+    if (!q.data || !fill || filled.current === tag) return;
+    filled.current = tag;
+    fill(q.data.months);
+  }, [q.data, fill, tag]);
+  return q.data ?? null;
+}
+
+function dlpHint(d: DlpDefault | null) {
+  if (!d) return null;
+  if (d.source === 'agreement') return `From agreement ${d.agreementNo ?? ''}`.trim();
+  if (d.source === 'development') return RERA_DLP_NOTE;
+  return 'From Settings';
+}
+
+function HandoverFields({ f, set, tried, dlp }: { f: Form; set: (p: Partial<Form>) => void; tried: boolean; dlp: DlpDefault | null }) {
   const months = Number(f.dlpMonths);
+  const shorter = !!dlp && dlp.source === 'agreement' && /^\d{1,3}$/.test(f.dlpMonths) && months < dlp.months;
+  const belowFloor = !!dlp && dlp.minimum !== null && /^\d{1,3}$/.test(f.dlpMonths) && months < dlp.minimum;
   const setLine = (i: number, p: Partial<ChecklistLine>) => set({ checklist: f.checklist.map((l, j) => (j === i ? { ...l, ...p } : l)) });
   return (
     <>
@@ -154,9 +191,21 @@ function HandoverFields({ f, set, tried }: { f: Form; set: (p: Partial<Form>) =>
           <Field label="Handover date">
             <Input type="date" value={f.handoverDate} onChange={(e) => set({ handoverDate: e.target.value })} />
           </Field>
-          <Field label="Defect liability period (months)" hint={Number.isInteger(months) && months >= 0 && f.handoverDate ? `Covers defects until ${formatDate(coverEndsOn(f.handoverDate, months))}` : undefined}>
+          <Field
+            label="Defect repair period (months)"
+            hint={Number.isInteger(months) && months >= 0 && f.handoverDate ? `Covers defects until ${formatDate(coverEndsOn(f.handoverDate, months))}` : undefined}
+            error={belowFloor ? `At least ${dlp!.minimum} months for a development unit` : undefined}
+          >
             <Input inputMode="numeric" value={f.dlpMonths} onChange={(e) => set({ dlpMonths: e.target.value })} />
           </Field>
+          {dlp && (
+            <p className={`text-label md:col-span-2 ${dlp.source === 'setting' ? 'text-slate-500' : 'font-medium text-slate-700'}`}>{dlpHint(dlp)}</p>
+          )}
+          {shorter && (
+            <Field label="Why fewer months than the agreement?" className="md:col-span-2" hint={`The agreement promises ${dlp!.months} months. 5 to 300 characters.`} error={tried && f.dlpReason.trim().length < 5 ? 'Say why, in at least 5 characters' : undefined}>
+              <Textarea rows={2} maxLength={300} value={f.dlpReason} onChange={(e) => set({ dlpReason: e.target.value })} />
+            </Field>
+          )}
           <Field label="Notes (optional)" className="md:col-span-2">
             <Textarea rows={2} maxLength={1000} value={f.notes} onChange={(e) => set({ notes: e.target.value })} />
           </Field>
@@ -202,6 +251,7 @@ const body = (f: Form) => ({
   handoverDate: f.handoverDate,
   receivedBy: f.receivedBy.trim(),
   dlpMonths: Number(f.dlpMonths),
+  dlpReason: f.dlpReason.trim() || null,
   checklist: f.checklist.map((l) => ({ label: l.label, handed: l.handed, note: l.note?.trim() || null })),
   notes: f.notes.trim() || null,
 });
@@ -214,7 +264,11 @@ export function NewHandoverPage() {
   const [projectId, setProjectId] = useState('');
   const [tried, setTried] = useState(false);
   const [f, setF] = useState<Form | null>(null);
-  const form: Form = f ?? { unit: '', handoverDate: todayIst(), receivedBy: '', dlpMonths: settings.data ? String(settings.data.get('dlp.default_months') ?? 12) : '12', checklist: DEFAULT_HANDOVER_CHECKLIST.map((label) => ({ label, handed: true, note: null })), notes: '' };
+  const form: Form = f ?? { unit: '', handoverDate: todayIst(), receivedBy: '', dlpMonths: settings.data ? String(settings.data.get('dlp.default_months') ?? 12) : '12', dlpReason: '', checklist: DEFAULT_HANDOVER_CHECKLIST.map((label) => ({ label, handed: true, note: null })), notes: '' };
+  const formRef = useRef(form);
+  formRef.current = form;
+  const fill = useCallback((months: number) => setF({ ...formRef.current, dlpMonths: String(months) }), []);
+  const dlp = useDlpDefault(projectId, form.unit, undefined, fill);
   const save = useMutation({
     mutationFn: () => api<HandoverDetail>('/api/handovers', { method: 'POST', body: { projectId, ...body(form) } }),
     onSuccess: async (h) => {
@@ -233,7 +287,7 @@ export function NewHandoverPage() {
             <SiteSelect value={projectId} onChange={setProjectId} />
           </Field>
         </Card>
-        <HandoverFields f={form} set={(p) => setF({ ...form, ...p })} tried={tried} />
+        <HandoverFields f={form} set={(p) => setF({ ...form, ...p })} tried={tried} dlp={dlp} />
         <ErrorBanner error={save.error} />
         <div className="flex justify-end">
           <Button
@@ -357,7 +411,8 @@ function HandoverView({ h }: { h: HandoverDetail }) {
                 { label: 'Site', icon: FolderKanban, value: `${h.projectCode} ${h.projectName}`, sub: h.clientName ?? undefined },
                 { label: 'Keys received by', icon: UserRound, value: h.receivedBy },
                 { label: 'Handover date', icon: CalendarDays, value: formatDate(h.handoverDate) },
-                { label: 'Defect liability', icon: CalendarRange, value: `${h.dlpMonths} months`, sub: `To ${formatDate(h.dlpEndsOn)}` },
+                { label: 'Defect repair period', icon: CalendarRange, value: `${h.dlpMonths} months`, sub: `To ${formatDate(h.dlpEndsOn)}${h.dlpAgreementNo ? ` · as in agreement ${h.dlpAgreementNo}` : h.dlpSource === 'development' ? ' · RERA Act section 14(3)' : ''}` },
+                h.dlpReason && { label: 'Fewer months than the agreement', value: <span className="font-normal text-slate-700">{h.dlpReason}</span>, wide: true },
                 { label: 'Snags', icon: Handshake, value: `${h.snags.closed} of ${h.snags.total} closed` },
                 h.docNo && { label: 'Certificate', icon: FileBadge, value: h.docNo, sub: h.issuedAt ? `Issued ${formatIstDate(h.issuedAt)}` : undefined },
                 h.notes && { label: 'Notes', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{h.notes}</span>, wide: true },
@@ -432,8 +487,9 @@ function HandoverView({ h }: { h: HandoverDetail }) {
 
 function EditHandover({ h, onDone }: { h: HandoverDetail; onDone: () => void }) {
   const qc = useQueryClient();
-  const [f, setF] = useState<Form>({ unit: h.unit, handoverDate: h.handoverDate, receivedBy: h.receivedBy, dlpMonths: String(h.dlpMonths), checklist: h.checklist, notes: h.notes ?? '' });
+  const [f, setF] = useState<Form>({ unit: h.unit, handoverDate: h.handoverDate, receivedBy: h.receivedBy, dlpMonths: String(h.dlpMonths), dlpReason: h.dlpReason ?? '', checklist: h.checklist, notes: h.notes ?? '' });
   const [tried, setTried] = useState(false);
+  const dlp = useDlpDefault(h.projectId, f.unit, h.id, null);
   const save = useMutation({
     mutationFn: () => api<HandoverDetail>(`/api/handovers/${h.id}`, { method: 'PATCH', body: body(f) }),
     onSuccess: async (saved) => {
@@ -447,7 +503,7 @@ function EditHandover({ h, onDone }: { h: HandoverDetail; onDone: () => void }) 
     <div className="mx-auto max-w-4xl pb-4">
       <PageHeader eyebrow={<BackLink to={`${HANDOVER_PATH}/${h.id}`}>{`Handover of ${h.unit}`}</BackLink>} title="Edit handover" />
       <div className="space-y-5">
-        <HandoverFields f={f} set={(p) => setF((x) => ({ ...x, ...p }))} tried={tried} />
+        <HandoverFields f={f} set={(p) => setF((x) => ({ ...x, ...p }))} tried={tried} dlp={dlp} />
         <ErrorBanner error={save.error} />
         <div className="flex justify-end gap-3">
           <Button variant="secondary" onClick={onDone}>
@@ -651,6 +707,9 @@ export function HandoverCertificatePage({ id }: { id: string }) {
 
         <section className="mt-5 rounded border border-slate-300 p-3 print:border-slate-500">
           <p className="font-semibold">Defect liability period</p>
+          <p className="mt-1 font-medium">
+            Defect repair period {h.dlpMonths} months{(captured?.dlpAgreementNo ?? h.dlpAgreementNo) ? `, as in agreement ${captured?.dlpAgreementNo ?? h.dlpAgreementNo}` : ''}
+          </p>
           <p className="mt-1">
             {details.company.name} will rectify, at no cost to the buyer, any structural or workmanship defect reported in writing within <strong>{h.dlpMonths} months</strong> of handover, that is up to <strong>{formatDate(h.dlpEndsOn)}</strong>. Damage from misuse, alterations or normal wear is not covered.
           </p>

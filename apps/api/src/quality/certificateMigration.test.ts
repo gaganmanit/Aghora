@@ -28,7 +28,9 @@ it('preserves existing issued certificates without inventing a historical snapsh
     const after = (await db.execute<{ row: Record<string, unknown> }>(sql`select to_jsonb(g) as row from handovers g where id=${legacy}`)).rows[0]!.row;
     // Pass 9, 4.3 (0089) adds the dues acknowledgement, and review I-2 (0091) the booking link,
     // empty on every earlier handover.
-    const { certificate_snapshot, dues_ack_paise, dues_ack_note, dues_ack_by, booking_id, no_booking_reason, ...previous } = after;
+    // Pass 10 (0110) adds the defect repair source, the filed papers and the end inspection, all empty.
+    const { certificate_snapshot, dues_ack_paise, dues_ack_note, dues_ack_by, booking_id, no_booking_reason, dlp_source, dlp_reason, dlp_agreement_no, signed_certificate_document_id, test_records_document_id, dlp_end_inspected_on, dlp_end_note, ...previous } = after;
+    expect([dlp_source, dlp_reason, dlp_agreement_no, signed_certificate_document_id, test_records_document_id, dlp_end_inspected_on, dlp_end_note]).toEqual([null, null, null, null, null, null, null]);
     expect(previous).toEqual(before);
     expect(certificate_snapshot).toBeNull();
     expect([dues_ack_paise, dues_ack_note, dues_ack_by]).toEqual([null, null, null]);

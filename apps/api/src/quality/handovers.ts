@@ -52,6 +52,7 @@ import { registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
 import { dateText } from '../alerts/text.js';
 import { getSetting } from '../masters/settings.js';
 
+import { checkDlpMonths, handoverDlpDefault } from './dlpDefault.js';
 import { lockHandover, lockHandoverUnits } from './handoverLock.js';
 
 const DOC_TYPE = 'handover';
@@ -81,6 +82,9 @@ const headerColumns = {
   createdBy: handovers.createdBy,
   createdAt: handovers.createdAt,
   updatedAt: handovers.updatedAt,
+  dlpSource: handovers.dlpSource,
+  dlpReason: handovers.dlpReason,
+  dlpAgreementNo: handovers.dlpAgreementNo,
 };
 
 function base(db: DbOrTx) {
@@ -184,6 +188,8 @@ function checklistOf(input: Pick<HandoverCreate, 'checklist'>) {
 export async function createHandover(tx: Tx, input: HandoverCreate, user: AuthUser, audit: AuditInfo = {}) {
   await activeProject(tx, input.projectId, user);
   await lockHandoverUnits(tx, input.projectId, [input.unit]);
+  // Pass 10, 4.1 and 4.2: the months are checked against the agreement or the development floor.
+  const dlp = checkDlpMonths(await handoverDlpDefault(tx, input), input.dlpMonths, input.dlpReason);
   try {
     const [row] = await tx
       .insert(handovers)
@@ -197,11 +203,12 @@ export async function createHandover(tx: Tx, input: HandoverCreate, user: AuthUs
         dlpEndsOn: coverEndsOn(input.handoverDate, input.dlpMonths),
         checklist: checklistOf(input),
         notes: input.notes ?? null,
+        ...dlp,
         createdBy: user.id,
       })
       .returning({ id: handovers.id });
     const after = await getHandover(tx, row!.id);
-    await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'handovers', entityId: row!.id, after: input });
+    await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'handovers', entityId: row!.id, after: { ...input, ...dlp } });
     return after;
   } catch (err) {
     if (isUniqueViolation(err, 'handovers_unit_unique')) throw new DomainError('UNIT_HANDOVER_EXISTS', 409, `${input.unit} already has a handover; open that one`);
@@ -261,7 +268,7 @@ export function sameUnit(handoverUnit: string, bookingUnit: string): boolean {
  * turnkey house). With no match, `choices` lists the project's live bookings: when there are any,
  * the gate refuses to issue until the office chooses one (or the owner records that there is none).
  */
-async function bookingOfHandover(db: DbOrTx, h: HandoverRef): Promise<{ id: string | null; choices: HandoverBookingChoice[] }> {
+export async function bookingOfHandover(db: DbOrTx, h: HandoverRef): Promise<{ id: string | null; choices: HandoverBookingChoice[] }> {
   if (h.bookingId) return { id: h.bookingId, choices: [] };
   if (h.noBookingReason) return { id: null, choices: [] };
   const rows = await db
@@ -452,7 +459,7 @@ registerDocType<HandoverDoc>(DOC_TYPE, {
     if (s.pending.length > 0) throw new DomainError('SNAGS_OPEN', 409, `${s.pending.length} snags of ${h!.unit} were reopened or added since; close them first`);
     const docNo = await nextNumber(tx, HANDOVER_PREFIX, fyOf(h!.handoverDate));
     const certificateSnapshot: CertificateSnapshot = {
-      version: 1, closedSnags: s.closed, ...await certificateFields(tx, h!, h!.unitKey),
+      version: 1, closedSnags: s.closed, ...await certificateFields(tx, h!, h!.unitKey), ...(h!.dlpAgreementNo ? { dlpAgreementNo: h!.dlpAgreementNo } : {}),
     };
     await tx.update(handovers).set({ issuedAt: new Date(), certificateSnapshot, dlpEndsOn: coverEndsOn(h!.handoverDate, h!.dlpMonths) }).where(eq(handovers.id, doc.id));
     return { entryNo: docNo, entryId: null };
@@ -603,6 +610,15 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
     return view(app.db, id, req.user);
   });
 
+  /** Pass 10, 4.1: the defect repair months a new handover starts with, and where they come from. */
+  app.get('/api/handovers/dlp-default', { preHandler: writers }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const q = z.object({ projectId: z.string().uuid(), unit: z.string().trim().min(1).max(60), handoverId: z.string().uuid().optional() }).strict().parse(req.query);
+    const [h] = q.handoverId ? await app.db.select({ bookingId: handovers.bookingId, noBookingReason: handovers.noBookingReason, unit: handovers.unit }).from(handovers).where(eq(handovers.id, q.handoverId)) : [];
+    const sameUnit = h && h.unit === q.unit;
+    return handoverDlpDefault(app.db, { projectId: q.projectId, unit: q.unit, bookingId: sameUnit ? h.bookingId : null, noBookingReason: sameUnit ? h.noBookingReason : null });
+  });
+
   app.post('/api/handovers', { preHandler: writers }, async (req, reply) => {
     const body = handoverCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
@@ -620,6 +636,11 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
       if (h.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${h.status} handover cannot be edited`);
       if (h.createdBy !== req.user.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft handover');
       const set: Record<string, unknown> = { ...patch, updatedAt: new Date() };
+      // Pass 10, 4.1 and 4.2: the months are checked again against the unit as it will be saved.
+      const unitChanging = patch.unit !== undefined && patch.unit !== h.unit;
+      const ref = { projectId: h.projectId, unit: patch.unit ?? h.unit, bookingId: unitChanging ? null : h.bookingId, noBookingReason: unitChanging ? null : h.noBookingReason };
+      const dlpReason = patch.dlpReason !== undefined ? patch.dlpReason : h.dlpReason;
+      Object.assign(set, checkDlpMonths(await handoverDlpDefault(tx, ref), patch.dlpMonths ?? h.dlpMonths, dlpReason));
       if (patch.unit) set.unitKey = normalizeKey(patch.unit);
       if (patch.checklist) set.checklist = checklistOf({ checklist: patch.checklist });
       set.dlpEndsOn = coverEndsOn(patch.handoverDate ?? h.handoverDate, patch.dlpMonths ?? h.dlpMonths);

@@ -228,6 +228,8 @@ const handoverFields = {
   receivedBy: text(120),
   /** Defect liability period from the handover date, in months. */
   dlpMonths: z.number().int().min(0).max(120),
+  /** Pass 10, 4.1: why the handover gives fewer months than the signed agreement (5 to 300 characters; the API checks). */
+  dlpReason: z.string().trim().max(300).nullish(),
   checklist: z.array(z.object({ label: text(150), handed: z.boolean(), note: text(150).nullish() }).strict()).max(30),
   notes: text(1000).nullish(),
 };
