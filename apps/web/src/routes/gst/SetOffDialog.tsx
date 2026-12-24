@@ -1,4 +1,4 @@
-import { formatINR, GST_SET_OFF_NOTE, GST_SET_OFF_ORDER_NOTE } from '@aghora/shared';
+import { ERROR_MESSAGES, formatINR, GST_SET_OFF_NOTE, GST_SET_OFF_ORDER_NOTE } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -14,6 +14,22 @@ const HEAD = { cgst: 'CGST', sgst: 'SGST', igst: 'IGST' } as const;
 type Head = keyof typeof HEAD;
 
 /**
+ * Review N-2: what the dialog says about the journal's date, worded from whether the month is
+ * locked now (`monthLocked`, `postingDate` from the API), not from the date itself. Nothing while
+ * the journal is dated the month's last day of an open month.
+ */
+function journalDateNote(period: string, setOff: NonNullable<GstMonth['setOff']>): string | null {
+  const { journalDate, postingDate, monthLocked } = setOff;
+  if (!journalDate || !postingDate) return null;
+  const month = fullMonth(period);
+  const dated = `Dated ${formatDate(journalDate)}`;
+  if (journalDate === postingDate) return monthLocked ? `${dated}, the first open day: ${month} is locked. Its GST month stays ${month}.` : null;
+  // A posted journal keeps its date; one waiting is refused until it is dated the day the API names.
+  if (setOff.journalStatus === 'posted') return journalDate.slice(0, 7) === period ? null : `${dated}. Its GST month stays ${month}.`;
+  return `${dated}. ${ERROR_MESSAGES.SET_OFF_DATE(month, formatDate(postingDate), !!monthLocked)}`;
+}
+
+/**
  * Pass 10, 1.5: after GSTR-3B is marked filed, copy what the portal did: a draft journal moving the
  * credit used against the tax payable (Rule 88A order), then a payment voucher for the cash part,
  * by challan. Both go through the usual approval.
@@ -26,6 +42,7 @@ export function SetOffDialog({ s, onClose }: { s: GstMonth; onClose: () => void 
   const journalLive = !!setOff && setOff.journalStatus !== 'cancelled';
   const paymentLive = !!setOff?.paymentVoucherId && setOff.paymentStatus !== 'cancelled';
   const steps = (s.books.utilisation ?? []).filter((u) => u.paise > 0);
+  const dateNote = setOff ? journalDateNote(period, setOff) : null;
   const cash = s.books.netPayable;
   const [bankAccountId, setBank] = useState('');
   const [cpin, setCpin] = useState('');
@@ -61,9 +78,7 @@ export function SetOffDialog({ s, onClose }: { s: GstMonth; onClose: () => void 
           <ErrorBanner error={journal.error} />
           {setOff && journalLive ? (
             <>
-              {setOff.journalDate && setOff.journalDate.slice(0, 7) !== period && (
-                <p className="mt-1 text-slate-600">{`Dated ${formatDate(setOff.journalDate)}, the first open day: ${fullMonth(period)} is locked. Its GST month stays ${fullMonth(period)}.`}</p>
-              )}
+              {dateNote && <p className="mt-1 text-slate-600">{dateNote}</p>}
               <Link to="/vouchers/$id" params={{ id: setOff.journalVoucherId }} className="mt-2 inline-block text-blue-700 hover:underline">
                 Open the set-off journal
               </Link>

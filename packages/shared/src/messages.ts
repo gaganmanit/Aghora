@@ -364,7 +364,11 @@ export const ERROR_MESSAGES = {
   GST_PAYMENT_EXISTS: (month: string) => `The GST payment for ${month} is already made. Open it, or cancel it to make it again.`,
   NOTHING_TO_PAY: (month: string) => `No GST is left to pay in cash for ${month}.`,
   GST_PAID_FROM_BANK: 'GST is paid from a bank account. Choose the bank the challan was paid from.',
-  SET_OFF_CHANGED: "This entry copies the GST portal. Keep its lines as they were made, dated the month's last day or, if that month is locked, a later open day up to today. Or cancel it and make it again.",
+  SET_OFF_CHANGED: 'This entry copies the GST portal. Keep its lines as they were made, or cancel it and make it again.',
+  SET_OFF_DATE: (month: string, day: string, locked: boolean) =>
+    locked
+      ? `Date the set-off journal for ${month} on ${day}, the first open day: ${month} is locked. Its GST month stays ${month}.`
+      : `Date the set-off journal for ${month} on ${day}, the last day of the month.`,
   DEPRECIATION_EXISTS: "This year's depreciation journal is already made. Cancel it first to make it again.",
   DEPRECIATION_WORKING_REQUIRED: "Attach the CA's depreciation working before sending the journal for approval.",
   NOTHING_TO_DEPRECIATE: "No rate gives a figure. Type the CA's rate for at least one asset ledger.",

@@ -86,7 +86,7 @@ describe('set off and pay', () => {
   });
 
   it('review I-1 and I-2: shows the posting day of a locked month, and makes a cancelled journal again; a refusal shows once', async () => {
-    const setOff = { journalVoucherId: journalId, journalStatus: 'posted', journalNo: 'JV/26-27/00004', journalDate: '2026-12-01', paymentVoucherId: null, paymentStatus: null, paymentNo: null, cpin: null, cin: null, challanDate: null };
+    const setOff = { journalVoucherId: journalId, journalStatus: 'posted', journalNo: 'JV/26-27/00004', journalDate: '2026-12-01', monthLocked: true, postingDate: '2026-12-01', paymentVoucherId: null, paymentStatus: null, paymentNo: null, cpin: null, cin: null, challanDate: null };
     let summary: typeof base = { ...base, setOff };
     server.use(
       http.get('/api/gst/summary', () => HttpResponse.json(summary)),
@@ -110,5 +110,34 @@ describe('set off and pay', () => {
     expect(await within(dialog).findByText(ERROR_MESSAGES.SET_OFF_PAYMENT_LIVE('Nov 2026', true))).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: 'Make GST payment' })).toBeNull();
     expectEachMessageOnce(again.container);
+  });
+
+  it('review N-2: the date is worded from the lock state, not from the date', async () => {
+    const draft = { journalVoucherId: journalId, journalStatus: 'draft', journalNo: null, paymentVoucherId: null, paymentStatus: null, paymentNo: null, cpin: null, cin: null, challanDate: null };
+    let summary: typeof base = { ...base, setOff: { ...draft, journalDate: '2026-12-01', monthLocked: false, postingDate: '2026-11-30' } };
+    server.use(http.get('/api/gst/summary', () => HttpResponse.json(summary)));
+    const open = async () => {
+      const r = renderApp('/gst?period=2026-11');
+      await userEvent.click(await screen.findByRole('button', { name: 'Set off and pay' }));
+      return { ...r, dialog: await screen.findByRole('dialog', { name: 'Set off and pay for Nov 2026' }) };
+    };
+
+    // November is open (unlocked since the journal was made): it does not say November is locked.
+    let r = await open();
+    expect(within(r.dialog).getByText(`Dated 1 Dec 2026. ${ERROR_MESSAGES.SET_OFF_DATE('Nov 2026', '30 Nov 2026', false)}`)).toBeTruthy();
+    expect(within(r.dialog).queryByText(/Nov 2026 is locked/)).toBeNull();
+    r.unmount();
+
+    // Dated the month's last day while the month is open: nothing to say.
+    summary = { ...base, setOff: { ...draft, journalDate: '2026-11-30', monthLocked: false, postingDate: '2026-11-30' } };
+    r = await open();
+    expect(within(r.dialog).queryByText(/^Dated /)).toBeNull();
+    r.unmount();
+
+    // November locked after the journal was made on its last day: it names the first open day.
+    summary = { ...base, setOff: { ...draft, journalDate: '2026-11-30', monthLocked: true, postingDate: '2026-12-01' } };
+    r = await open();
+    expect(within(r.dialog).getByText(`Dated 30 Nov 2026. ${ERROR_MESSAGES.SET_OFF_DATE('Nov 2026', '1 Dec 2026', true)}`)).toBeTruthy();
+    expectEachMessageOnce(r.container);
   });
 });

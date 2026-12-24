@@ -3,7 +3,7 @@ import { ERROR_MESSAGES, voucherCreateSchema } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { firstOpenDay } from '../accounting/periods.js';
 import type { Actor } from '../accounting/posting.js';
-import { todayIst } from '../approvals/workflow.js';
+import { dateText } from '../alerts/text.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
@@ -73,6 +73,18 @@ export async function setOffPostingDate(db: DbOrTx, period: string): Promise<str
   return firstOpenDay(db, monthRange(period).to);
 }
 
+/**
+ * Review N-2: the set-off journal is dated `setOffPostingDate` and no other day, checked when it
+ * is made, submitted and approved (422 SET_OFF_DATE). A month locked or unlocked in between moves
+ * the day, and the message names it.
+ */
+async function assertSetOffDate(db: DbOrTx, period: string, date: string) {
+  const day = await setOffPostingDate(db, period);
+  if (date === day) return;
+  const locked = day !== monthRange(period).to;
+  throw new DomainError('SET_OFF_DATE', 422, ERROR_MESSAGES.SET_OFF_DATE(monthText(period), dateText(day), locked));
+}
+
 const lock = (tx: Tx, period: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`gst-set-off:${period}`}))`);
 
 /**
@@ -113,11 +125,13 @@ export async function makeGstSetOff(tx: Tx, period: string, actor: Actor, audit:
   const s = await gstSummary(tx, period);
   if (s.utilisation.length === 0) throw new DomainError('NOTHING_TO_SET_OFF', 422, ERROR_MESSAGES.NOTHING_TO_SET_OFF(monthText(period)));
   const computed: SetOffComputed = { utilisation: s.utilisation, openingCredit: s.openingCredit, netPayable: s.netPayable, carryForward: s.carryForward };
+  const date = await setOffPostingDate(tx, period);
+  await assertSetOffDate(tx, period, date);
   const voucher = await createVoucher(
     tx,
     voucherCreateSchema.parse({
       type: 'journal',
-      date: await setOffPostingDate(tx, period),
+      date,
       narration: `GST set-off for ${monthText(period)} as filed in GSTR-3B`,
       lines: await setOffLines(tx, s.utilisation),
     }),
@@ -215,12 +229,17 @@ export async function setOffOf(db: DbOrTx, period: string) {
     .innerJoin(journal, eq(journal.id, gstSetOffs.journalVoucherId))
     .leftJoin(payment, eq(payment.id, gstSetOffs.paymentVoucherId))
     .where(eq(gstSetOffs.period, period));
-  return row ?? null;
+  if (!row) return null;
+  // Review N-2: the day the journal must be dated now, and whether the month is locked, so the
+  // dialog words the date from the lock state.
+  const postingDate = await setOffPostingDate(db, period);
+  return Object.assign(row, { postingDate, monthLocked: postingDate !== monthRange(period).to });
 }
 
 /**
  * The set-off journal and the GST payment keep the lines, date and header they were made with
- * (no header project): editing them away from the portal is 422 SET_OFF_CHANGED at submit and approval.
+ * (no header project): editing them away from the portal is 422 SET_OFF_CHANGED at submit and approval;
+ * the journal's date is checked by `assertSetOffDate` (422 SET_OFF_DATE).
  */
 async function assertAsMade(tx: Tx, doc: { id: string; type: string; date: string; projectId: string | null }, lines: ReadonlyArray<{ accountId: string; partyId: string | null; projectId: string | null; debitPaise: number; creditPaise: number }>) {
   if (doc.type !== 'journal' && doc.type !== 'payment') return;
@@ -232,9 +251,9 @@ async function assertAsMade(tx: Tx, doc: { id: string; type: string; date: strin
   let date: string;
   if (isJournal) {
     made = await setOffLines(tx, computed.utilisation);
-    // Review I-1: the month's last day, or a later day up to today (the first open day when the month is locked).
-    const monthEnd = monthRange(row.period).to;
-    date = doc.date > monthEnd && doc.date <= todayIst() ? doc.date : monthEnd;
+    // Review N-2: the month's last day, or the first open day after it when the month is locked.
+    await assertSetOffDate(tx, row.period, doc.date);
+    date = doc.date;
   } else {
     const bank = lines.find((l) => l.creditPaise > 0);
     made = await paymentLines(tx, computed.netPayable, bank?.accountId ?? '');

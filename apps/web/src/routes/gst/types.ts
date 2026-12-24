@@ -82,6 +82,9 @@ export interface GstMonth {
     journalNo: string | null;
     /** Review I-1: the day the journal posts on (the first open day when the month is locked). */
     journalDate?: string;
+    /** Review N-2: the day the journal must be dated now: the month's last day, or the first open day while the month is locked. */
+    postingDate?: string;
+    monthLocked?: boolean;
     paymentVoucherId: string | null;
     paymentStatus: string | null;
     paymentNo: string | null;

@@ -103,15 +103,16 @@ describe('review I-1: the month is locked before the set-off is made', () => {
     await ok(await step(w.accountant, v.id, 'submit'));
     await ok(await step(w.manager, v.id, 'verify'));
     await ok(await go(w.owner, 'POST', '/api/periods/2026-08/lock'));
+    // Review N-2: the approval names the day it must move to.
     const stuck = await step(w.owner, v.id, 'approve');
-    expect(stuck.json().code).toBe('PERIOD_LOCKED');
+    expect(stuck.json()).toMatchObject({ code: 'SET_OFF_DATE', message: 'Date the set-off journal for Aug 2026 on 1 Sep 2026, the first open day: Aug 2026 is locked. Its GST month stays Aug 2026.' });
     // The owner sends it back; the accountant moves it to the first open day.
     await ok(await step(w.owner, v.id, 'reject', { comment: 'August is locked' }));
     const draft = await ok(await go(w.accountant, 'GET', `/api/vouchers/${v.id}`));
     const lines = draft.lines.map((l: { accountId: string; debitPaise: number; creditPaise: number }) => ({ accountId: l.accountId, debitPaise: l.debitPaise, creditPaise: l.creditPaise }));
     // Before the month end is still refused.
     await ok(await go(w.accountant, 'PATCH', `/api/vouchers/${v.id}`, { date: '2026-08-30', lines }));
-    expect((await step(w.accountant, v.id, 'submit')).json().code).toBe('SET_OFF_CHANGED');
+    expect((await step(w.accountant, v.id, 'submit')).json().code).toBe('SET_OFF_DATE');
     await ok(await go(w.accountant, 'PATCH', `/api/vouchers/${v.id}`, { date: '2026-09-01', lines }));
     await postVoucher(w, v.id);
     const posted = await ok(await go(w.accountant, 'GET', `/api/vouchers/${v.id}`));
