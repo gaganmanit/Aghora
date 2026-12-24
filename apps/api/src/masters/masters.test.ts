@@ -211,15 +211,17 @@ describe('projects', () => {
     expect(partial.statusCode).toBe(400);
   });
 
-  it('PATCH closes a project and audits before/after; unknown id is 404', async () => {
+  it('Close closes a project and audits before/after; unknown id is 404', async () => {
     const created = (await as(ownerToken, 'POST', '/api/projects', body({ code: 'CLOSE-ME' }))).json();
-    const res = await as(ownerToken, 'PATCH', `/api/projects/${created.id}`, { status: 'closed' });
+    // Pass 10, 3.6: a plain status change is refused; Close checks what is still open.
+    expect((await as(ownerToken, 'PATCH', `/api/projects/${created.id}`, { status: 'closed' })).json().code).toBe('PROJECT_CLOSE_CHECK');
+    const res = await as(ownerToken, 'POST', `/api/projects/${created.id}/close`, {});
     expect(res.statusCode).toBe(200);
     expect(res.json().status).toBe('closed');
     const [row] = await db
       .select()
       .from(auditLog)
-      .where(and(eq(auditLog.entityId, created.id), eq(auditLog.action, 'update')));
+      .where(and(eq(auditLog.entityId, created.id), eq(auditLog.action, 'close')));
     expect(row!.before).toMatchObject({ status: 'active' });
     expect(row!.after).toMatchObject({ status: 'closed' });
     const clash = await as(ownerToken, 'PATCH', `/api/projects/${created.id}`, { code: 'PRJ-1' });

@@ -712,3 +712,37 @@ registerVoucherGuard({
   beforeSubmit: (tx, doc, lines) => assertWageVoucher(tx, doc, lines, 'submit'),
   beforeApprove: (tx, doc, lines) => assertWageVoucher(tx, doc, lines, 'approve'),
 });
+
+/** A posted wage sheet not yet paid (Pass 10, 3.6 and 3.8). */
+export interface UnpaidWageSheet {
+  id: string;
+  docNo: string | null;
+  projectId: string;
+  projectCode: string;
+  fromDate: string;
+  toDate: string;
+  totalPaise: number;
+  labourers: number;
+}
+
+/**
+ * Posted wage sheets not paid, by the paid rule of labour balances: no posted payment voucher,
+ * and not a sheet from before Pass 7 (`legacy_payment`) whose earlier payments the owner confirmed.
+ */
+export async function unpaidWageSheets(db: DbOrTx, f: { projectId?: string } = {}): Promise<UnpaidWageSheet[]> {
+  const rows = await db.execute<{ id: string; doc_no: string | null; project_id: string; project_code: string; from_date: string; to_date: string; total_paise: string; labourers: number }>(sql`
+    select ws.id, ws.doc_no, ws.project_id, p.code as project_code, ws.from_date::text as from_date, ws.to_date::text as to_date,
+      ws.total_paise::text as total_paise,
+      (select count(distinct l.party_id)::int from wage_sheet_lines l where l.sheet_id = ws.id) as labourers
+    from wage_sheets ws
+    join projects p on p.id = ws.project_id
+    where ws.status = 'posted'
+      ${f.projectId ? sql`and ws.project_id = ${f.projectId}` : sql``}
+      and not exists (select 1 from vouchers v where v.id = ws.payment_voucher_id and v.status = 'posted')
+      and not (ws.legacy_payment and ws.earlier_payments_confirmed_by is not null)
+    order by ws.to_date, ws.doc_no`);
+  return rows.rows.map((r) => ({
+    id: r.id, docNo: r.doc_no, projectId: r.project_id, projectCode: r.project_code, fromDate: r.from_date, toDate: r.to_date,
+    totalPaise: Number(r.total_paise), labourers: Number(r.labourers),
+  }));
+}

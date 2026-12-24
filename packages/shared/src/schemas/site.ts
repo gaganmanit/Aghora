@@ -328,3 +328,12 @@ export const cashCountSchema = z
 export type CashCount = z.infer<typeof cashCountSchema>;
 export const siteCashPatchSchema = z.object(siteCashFields).partial().strict();
 export type SiteCashPatch = z.infer<typeof siteCashPatchSchema>;
+
+/**
+ * POST /api/projects/:id/close (Pass 10, 3.6): closes a project once nothing is open. With items
+ * still open, only the owner may close, giving a reason of 10 to 300 characters.
+ */
+export const projectCloseSchema = z
+  .object({ reason: z.string().trim().max(300).nullish().transform((r) => r || null) })
+  .strict();
+export type ProjectClose = z.infer<typeof projectCloseSchema>;

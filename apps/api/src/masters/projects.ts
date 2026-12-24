@@ -9,6 +9,7 @@ import type { DbOrTx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
+import { projectCloseRoutes } from './projectClose.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const notFound = () => new DomainError('PROJECT_NOT_FOUND', 404, 'Project not found');
@@ -30,6 +31,8 @@ function codeTaken(err: unknown): unknown {
 
 export async function projectRoutes(app: FastifyInstance): Promise<void> {
   const write = [app.authenticate, requirePermission('masters.write')];
+
+  await projectCloseRoutes(app);
 
   /** All projects, or only the assigned ones for a supervisor. */
   app.get('/api/projects', { preHandler: app.authenticate }, async (req) => {
@@ -68,6 +71,11 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/projects/:id', { preHandler: write }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = projectPatchSchema.parse(req.body);
+    // Pass 10, 3.6: closing goes through POST /close, which checks what is still open. Reopening is unchanged.
+    if (patch.status === 'closed') {
+      const [current] = await app.db.select({ status: projects.status }).from(projects).where(eq(projects.id, id));
+      if (current?.status !== 'closed') throw new DomainError('PROJECT_CLOSE_CHECK', 409, ERROR_MESSAGES.PROJECT_CLOSE_CHECK);
+    }
     try {
       return await app.db.transaction(async (tx) => {
         const [before] = await tx.select().from(projects).where(eq(projects.id, id)).for('update');

@@ -398,4 +398,7 @@ export const ERROR_MESSAGES = {
   WO_FINAL_OWNER: (amount: string) => `${amount} of advance or recoveries is still outstanding on this order. Only the owner can close it, ticking that figure.`,
   WO_FINAL_ACK: (amount: string) => `Tick the figure outstanding, ${amount}, to close the order with it.`,
   CASH_COUNT_REASON: 'The count differs from the books. Say why, in 5 to 300 characters, so the accountant can book the difference.',
+  PROJECT_HAS_OPEN_ITEMS: (n: number) => `${n} ${n === 1 ? 'thing is' : 'things are'} still open at this project. Clear ${n === 1 ? 'it' : 'them'} first, or the owner can close it giving a reason.`,
+  PROJECT_CLOSE_CHECK: 'Use Close, which checks what is still open.',
+  PROJECT_CLOSE_REASON: 'Give a reason of 10 to 300 characters for closing with items open.',
 } as const;

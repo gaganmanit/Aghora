@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, DataTable, Drawer, SearchInput, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
 import { stateLabel } from '../../states';
+import { ProjectCloseDialog } from './ProjectCloseDialog';
 import { ProjectForm } from './ProjectForm';
 import type { Project } from './types';
 
@@ -12,11 +13,13 @@ export function ProjectsTab() {
   const qc = useQueryClient();
   const [editing, setEditing] = useState<Project | 'new' | null>(null);
   const [q, setQ] = useState('');
+  // Pass 10, 3.6 (U7): Close opens the check first; nothing acts on the first tap. Reopen is unchanged.
+  const [closing, setClosing] = useState<Project | null>(null);
   const list = useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('/api/projects') });
-  const setStatus = useMutation({
-    mutationFn: (p: Project) => api<Project>(`/api/projects/${p.id}`, { method: 'PATCH', body: { status: p.status === 'active' ? 'closed' : 'active' } }),
+  const reopen = useMutation({
+    mutationFn: (p: Project) => api<Project>(`/api/projects/${p.id}`, { method: 'PATCH', body: { status: 'active' } }),
     onSuccess: (_r, p) => {
-      toast.success(p.status === 'active' ? `${p.name} closed` : `${p.name} reopened`);
+      toast.success(`${p.name} reopened`);
       return qc.invalidateQueries({ queryKey: ['projects'] });
     },
   });
@@ -53,7 +56,7 @@ export function ProjectsTab() {
           <Button size="sm" variant="secondary" onClick={() => setEditing(p)}>
             Edit
           </Button>
-          <Button size="sm" variant="ghost" disabled={setStatus.isPending} onClick={() => setStatus.mutate(p)}>
+          <Button size="sm" variant="ghost" disabled={reopen.isPending} onClick={() => (p.status === 'active' ? setClosing(p) : reopen.mutate(p))}>
             {p.status === 'active' ? 'Close' : 'Reopen'}
           </Button>
         </div>
@@ -63,7 +66,7 @@ export function ProjectsTab() {
 
   return (
     <div className="space-y-4">
-      <ErrorBanner error={list.error ?? setStatus.error} />
+      <ErrorBanner error={list.error ?? reopen.error} />
       <DataTable
         label="Projects"
         columns={columns}
@@ -89,6 +92,7 @@ export function ProjectsTab() {
           ),
         }}
       />
+      {closing && <ProjectCloseDialog project={closing} onClose={() => setClosing(null)} />}
       {editing && (
         <Drawer title={editing === 'new' ? 'New project' : `Edit ${editing.name}`} onClose={() => setEditing(null)}>
           <ProjectForm key={editing === 'new' ? 'new' : editing.id} project={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />
