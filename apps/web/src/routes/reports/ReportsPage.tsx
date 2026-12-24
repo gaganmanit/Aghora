@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { fyOf } from '@aghora/shared';
-import { ArrowRightLeft, BookOpen, BookText, Banknote, Building2, FileCheck2, Handshake, Landmark, Percent, Receipt, Scale, Store, TrendingUp } from 'lucide-react';
+import { ArrowRightLeft, BookOpen, BookText, Banknote, Building2, FileCheck2, Handshake, Landmark, PackageOpen, Percent, Receipt, Scale, Store, TrendingUp } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Card, PageHeader, Tabs } from '../../components/ui';
 import { todayIst } from '../../workflow';
@@ -13,6 +13,7 @@ import { RetentionTagPanel } from './RetentionTagPanel';
 import { CashLimitsPanel, QUARTERS, TdsQuarterPanel } from './Group1Panels';
 import { BalanceSheetPanel, MsmeDuesPanel, ProfitLossPanel, TdsRegisterPanel } from './statements';
 import { REPORT_TABS, type ReportSearch, type ReportTab } from './types';
+import { GoodsNotBilledPanel } from './GoodsNotBilled';
 
 const ICONS: Record<ReportTab, LucideIcon> = {
   daybook: BookOpen,
@@ -28,6 +29,7 @@ const ICONS: Record<ReportTab, LucideIcon> = {
   msme: Store,
   partners: Handshake,
   cashlimits: Banknote,
+  'goods-not-billed': PackageOpen,
 };
 const TABS = REPORT_TABS.map((t) => ({ ...t, icon: ICONS[t.id] }));
 
@@ -66,7 +68,7 @@ export function ReportsPage() {
       {tab !== 'retention' && tab !== 'msme' && <Card flush className="mb-5" bodyClassName="flex flex-wrap items-end gap-3 p-4">
         {dated && <RangePicker value={range} onChange={(r) => set(r)} />}
         {(tab === 'gst' || tab === 'cashlimits') && <MonthPicker value={monthOf(search)} onChange={(month) => set({ month })} />}
-        {tab === 'bs' && <AsOfPicker value={asOf} onChange={(d) => set({ asOf: d })} />}
+        {(tab === 'bs' || tab === 'goods-not-billed') && <AsOfPicker value={asOf} onChange={(d) => set({ asOf: d })} />}
         {(tab === 'tds' || tab === 'partners') && <FyPicker value={fy} onChange={(v) => set({ fy: v })} />}
         {tab === 'tds' && (
           <OptionSelect label="Quarter" any="Whole year" value={search.quarter ?? ''} onChange={(q) => set({ quarter: q || undefined })} options={[...QUARTERS]} />
@@ -91,7 +93,7 @@ export function ReportsPage() {
             />
           </>
         )}
-        {tab === 'project' && (
+        {(tab === 'project' || tab === 'goods-not-billed') && (
           <OptionSelect label="Project (optional)" any="All projects" value={search.projectId ?? ''} onChange={(projectId) => set({ projectId })} options={projectOptions} />
         )}
       </Card>}
@@ -110,6 +112,7 @@ export function ReportsPage() {
       {tab === 'cashlimits' && <CashLimitsPanel month={monthOf(search)} />}
       {tab === 'msme' && <MsmeDuesPanel />}
       {tab === 'partners' && <PartnersYearEndPanel fy={fy} />}
+      {tab === 'goods-not-billed' && <GoodsNotBilledPanel asOf={asOf} projectId={search.projectId ?? ''} />}
     </div>
   );
 }

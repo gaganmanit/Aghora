@@ -140,6 +140,7 @@ export const REPORT_TABS = [
   { id: 'msme', label: 'Small supplier dues' },
   { id: 'partners', label: "Partners' year-end" },
   { id: 'cashlimits', label: 'Cash above the limits' },
+  { id: 'goods-not-billed', label: 'Goods not billed' },
 ] as const;
 export type ReportTab = (typeof REPORT_TABS)[number]['id'];
 

@@ -191,7 +191,7 @@ export async function monthClose(db: DbOrTx, user: AuthUser, q: { month?: string
       const parts = off.map((b) => (b.differencePaise === null ? `${b.name}: no statement balance` : `${b.name}: books and statement differ by ${rupeesText(Math.abs(b.differencePaise))}`));
       return { state: off.length ? 'open' : 'clear', count: off.length, detail: off.length ? parts.join('; ') : `Books agree with the statement on ${dateText(to)}` };
     }),
-    await guarded({ id: 'goods_not_billed', area: 'Purchases', title: 'Goods received, not billed', link: '/reports?tab=ledger' }, async () => {
+    await guarded({ id: 'goods_not_billed', area: 'Purchases', title: 'Goods received, not billed', link: `/reports?tab=goods-not-billed&asOf=${to}` }, async () => {
       const [r] = await db
         .select({ paise: sql<string>`coalesce(sum(${journalLines.creditPaise} - ${journalLines.debitPaise}), 0)::text` })
         .from(journalLines)

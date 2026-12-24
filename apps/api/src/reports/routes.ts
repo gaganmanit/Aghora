@@ -35,6 +35,7 @@ import { inputReversals } from './inputReversals.js';
 import { ledger, type LedgerReport } from './ledger.js';
 import { projectCost, type ProjectCostReport } from './project-cost.js';
 import { trialBalance, type TrialBalanceReport } from './trial-balance.js';
+import { goodsNotBilled } from '../bills/goodsNotBilled.js';
 
 const MAX_DAYBOOK_DAYS = 366;
 const DAY_MS = 86_400_000;
@@ -84,6 +85,7 @@ const tdsQuarterQuery = z
   })
   .strict();
 const msmeQuery = z.object({ format }).strict();
+const goodsNotBilledQuery = z.object({ asOf: dateSchema, projectId: uuid.optional(), format }).strict();
 const cashLimitsQuery = z.object({ month: monthSchema, format }).strict();
 
 /** First day of the Indian financial year (1 April) containing `date`. */
@@ -122,6 +124,7 @@ export const CSV_HEADERS = {
   tdsQuarter: ['section', 'deductee', 'pan', 'date', 'amount_credited', 'tds', 'rate_pct', 'document'],
   tdsQuarterChallans: ['month', 'deposited', 'challan_date', 'challan'],
   msmeDues: ['Supplier', 'MSME', 'Udyam number', 'Bill', 'Bill date', 'Unpaid', 'Pay by', 'Days left', 'Status'],
+  goodsNotBilled: ['supplier', 'delivery', 'date', 'age_days', 'site', 'order', 'value'],
 };
 
 /** Statement rows with the amount in rupees. */
@@ -427,6 +430,18 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
     if (q.format === 'csv') {
       const rows = report.bills.map((b) => [b.partyName, b.msmeType, b.udyamNo ?? '', b.billNo ?? '', b.billDate, rupees(b.outstandingPaise), b.dueDate, b.daysLeft, b.status]);
       return sendCsv(reply, `msme-dues-${report.today}.csv`, toCsv(CSV_HEADERS.msmeDues, rows));
+    }
+    return report;
+  });
+
+  /** Pass 10, 1.2: deliveries not yet billed, delivery by delivery, against the 2170 ledger. */
+  app.get('/api/reports/goods-not-billed', guard, async (req, reply) => {
+    const q = goodsNotBilledQuery.parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const report = await app.db.transaction((tx) => goodsNotBilled(tx, q), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    if (q.format === 'csv') {
+      const rows = report.rows.map((r) => [r.vendorName, r.grnNo ?? '', r.grnDate, r.ageDays, r.projectCode, r.poNo ?? '', rupees(r.valuePaise)]);
+      return sendCsv(reply, `goods-not-billed-${q.asOf}.csv`, toCsv(CSV_HEADERS.goodsNotBilled, rows));
     }
     return report;
   });
