@@ -107,6 +107,9 @@ export interface Gstr1 {
   b2cl: Array<{ invoiceId: string; invoiceNo: string; date: string; placeOfSupply: string; valuePaise: number; rates: RateRow[] }>;
   b2cs: Array<{ placeOfSupply: string; type: 'intra' | 'inter' } & RateRow>;
   hsn: Array<{ sac: string; count: number } & RateRow>;
+  /** Pass 10, 1.6: table 12 by buyer: with a GSTIN, and all others. */
+  hsnB2b?: Array<{ sac: string; count: number } & RateRow>;
+  hsnB2c?: Array<{ sac: string; count: number } & RateRow>;
   documents: Array<{ nature: string; from: string; to: string; total: number; cancelled: number }>;
   advancesReceived: Array<{ placeOfSupply: string } & RateRow>;
   advancesAdjusted: Array<{ placeOfSupply: string } & RateRow>;

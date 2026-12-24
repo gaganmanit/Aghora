@@ -67,6 +67,9 @@ export function OutwardTab({ period }: { period: string }) {
   if (g.totals.invoiceCount === 0 && g.advancesReceived.length === 0 && g.advancesAdjusted.length === 0)
     return <EmptyState bordered icon={FileText} title={`No tax invoices in ${period}`} description="Approved sales invoices of the month are summarised here the way GSTR-1 asks for them." />;
 
+  // Pass 10, 1.6: older servers send only the single map; treat it as all B2C then.
+  const hsnB2b = g.hsnB2b ?? [];
+  const hsnB2c = g.hsnB2c ?? (g.hsnB2b ? [] : g.hsn);
   const b2bRows: B2bRow[] = g.b2b.flatMap((i) => i.rates.map((r) => ({ ...i, ...r, key: `${i.invoiceId}:${r.gstBps}` })));
   const exportCsv = () => {
     downloadCsv(
@@ -74,11 +77,12 @@ export function OutwardTab({ period }: { period: string }) {
       ['GSTIN of recipient', 'Receiver name', 'Invoice number', 'Invoice date', 'Invoice value', 'Place of supply', 'Reverse charge', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST'],
       b2bRows.map((r) => [r.gstin, r.recipientName, r.invoiceNo, formatDate(r.date), csvRupees(r.valuePaise), stateName(r.placeOfSupply), r.reverseCharge, r.gstBps / 100, csvRupees(r.taxablePaise), csvRupees(r.igstPaise), csvRupees(r.cgstPaise), csvRupees(r.sgstPaise)]),
     );
-    downloadCsv(
-      `GSTR1-HSN-${period}.csv`,
-      ['SAC/HSN', 'Rate', 'Invoices', 'Taxable value', 'IGST', 'CGST', 'SGST'],
-      g.hsn.map((h) => [h.sac, h.gstBps / 100, h.count, csvRupees(h.taxablePaise), csvRupees(h.igstPaise), csvRupees(h.cgstPaise), csvRupees(h.sgstPaise)]),
-    );
+    for (const [name, rows] of [['b2b', hsnB2b], ['b2c', hsnB2c]] as const)
+      downloadCsv(
+        `hsn-${name}-${period}.csv`,
+        ['SAC/HSN', 'Rate', 'Invoices', 'Taxable value', 'IGST', 'CGST', 'SGST'],
+        rows.map((h) => [h.sac, h.gstBps / 100, h.count, csvRupees(h.taxablePaise), csvRupees(h.igstPaise), csvRupees(h.cgstPaise), csvRupees(h.sgstPaise)]),
+      );
   };
 
   return (
@@ -182,22 +186,29 @@ export function OutwardTab({ period }: { period: string }) {
             ]}
           />
         </Section>
-        <Section title="HSN / SAC summary (table 12)" description="By service code and rate." count={g.hsn.length}>
-          <DataTable
-            bare
-            label="HSN summary"
-            rows={g.hsn}
-            rowKey={(r) => `${r.sac}:${r.gstBps}`}
-            empty="No lines."
-            columns={[
-              { header: 'SAC', cell: (r) => <span className="font-medium tabular-nums">{r.sac}</span> },
-              { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
-              { header: 'Invoices', numeric: true, cell: (r) => r.count },
-              { header: 'Taxable', numeric: true, cell: (r) => <Money paise={r.taxablePaise} /> },
-              { header: 'Tax', numeric: true, cell: (r) => <Money paise={taxOf(r)} /> },
-            ]}
-          />
-        </Section>
+        {(
+          [
+            ['registered buyers', 'B2B', 'Invoices to buyers with a GSTIN, by service code and rate.', hsnB2b],
+            ['other buyers', 'B2C', 'Invoices to all other buyers, by service code and rate.', hsnB2c],
+          ] as const
+        ).map(([who, part, description, rows]) => (
+          <Section key={part} title={`HSN / SAC summary, ${part} (table 12)`} description={description} count={rows.length}>
+            <DataTable
+              bare
+              label={`HSN summary, ${who}`}
+              rows={[...rows]}
+              rowKey={(r) => `${r.sac}:${r.gstBps}`}
+              empty="No lines."
+              columns={[
+                { header: 'SAC', cell: (r) => <span className="font-medium tabular-nums">{r.sac}</span> },
+                { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
+                { header: 'Invoices', numeric: true, cell: (r) => r.count },
+                { header: 'Taxable', numeric: true, cell: (r) => <Money paise={r.taxablePaise} /> },
+                { header: 'Tax', numeric: true, cell: (r) => <Money paise={taxOf(r)} /> },
+              ]}
+            />
+          </Section>
+        ))}
         <Section title="Advances (table 11)" description="Tax on client advances received (11A) and set off against invoices (11B)." count={g.advancesReceived.length + g.advancesAdjusted.length}>
           <DataTable
             bare
@@ -214,7 +225,8 @@ export function OutwardTab({ period }: { period: string }) {
             ]}
           />
         </Section>
-        <Section title="Documents issued (table 13)" description="Invoice number series used this month." count={g.documents.length}>
+        <Section title="Documents issued (table 13)" description="Invoice and receipt voucher number series used this month." count={g.documents.length}>
+          <p className="px-4 pt-3 text-xs text-amber-800 md:px-5">CA to confirm which series belong in table 13.</p>
           <DataTable
             bare
             label="Documents issued"
