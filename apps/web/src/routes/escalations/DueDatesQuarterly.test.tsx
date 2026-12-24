@@ -30,6 +30,7 @@ beforeEach(() => {
     http.get('/api/escalations/sources', () => HttpResponse.json([])),
     http.get('/api/escalations/tickets', () => HttpResponse.json([])),
     http.get('/api/alerts/summary-text', () => HttpResponse.json({ text: 'Nothing pending' })),
+    http.get('/api/compliance/own-dates', () => HttpResponse.json([])),
     http.get('/api/dms/not-seen', () => HttpResponse.json([])),
     http.get('/api/compliance/due', () =>
       HttpResponse.json([

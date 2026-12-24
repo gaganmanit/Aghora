@@ -14,10 +14,10 @@ import { dateSchema } from "./schemas/accounting";
 export const TDS_STATEMENT_FORM_NOTE = "Form 26Q (may now be Form 140 under the Income-tax Act 2025). CA to confirm.";
 export const TDS_CERTIFICATE_FORM_NOTE = "Form 16A (may now be Form 131 under the Income-tax Act 2025). CA to confirm.";
 
-export const COMPLIANCE_KINDS = ["tds_deposit", "gstr1", "gstr3b", "tds_return", "iff", "tds_certificate"] as const;
+export const COMPLIANCE_KINDS = ["tds_deposit", "gstr1", "gstr3b", "tds_return", "iff", "tds_certificate", "advance_tax"] as const;
 export type ComplianceKind = (typeof COMPLIANCE_KINDS)[number];
 /** Kinds marked with a filing record (a TDS certificate is marked given one by one instead). */
-export const FILING_KINDS = ["tds_deposit", "gstr1", "gstr3b", "tds_return", "iff"] as const satisfies readonly ComplianceKind[];
+export const FILING_KINDS = ["tds_deposit", "gstr1", "gstr3b", "tds_return", "iff", "advance_tax"] as const satisfies readonly ComplianceKind[];
 export const COMPLIANCE_KIND_LABEL: Record<ComplianceKind, string> = {
   tds_deposit: "TDS deposit",
   gstr1: "GSTR-1",
@@ -25,6 +25,7 @@ export const COMPLIANCE_KIND_LABEL: Record<ComplianceKind, string> = {
   tds_return: "TDS statement: " + TDS_STATEMENT_FORM_NOTE,
   iff: "Invoice furnishing (IFF)",
   tds_certificate: "TDS certificates: " + TDS_CERTIFICATE_FORM_NOTE,
+  advance_tax: "Advance tax. CA to confirm for the firm.",
 };
 /** A short name for lists, without the note that the long label carries. */
 export const COMPLIANCE_KIND_SHORT: Record<ComplianceKind, string> = {
@@ -34,6 +35,7 @@ export const COMPLIANCE_KIND_SHORT: Record<ComplianceKind, string> = {
   tds_return: "TDS statement (26Q / 140)",
   iff: "IFF",
   tds_certificate: "TDS certificates (16A / 131)",
+  advance_tax: "Advance tax",
 };
 export const COMPLIANCE_NOTE = "GST filing monthly or quarterly as set in Settings. CA to confirm.";
 /** Every TDS label carries this until the CA maps the 1961 sections to the 2025 Act. */
@@ -124,6 +126,8 @@ export function dueDates(period: string, opts: DueOptions = {}): DueItem[] {
     out.push({ kind: "tds_return", period: quarter, dueOn: tdsReturnDue(quarter) });
     // Pass 10, 4.6: the quarter's certificates, given once the statement is filed.
     out.push({ kind: "tds_certificate", period: quarter, dueOn: tdsCertificateDue(quarter) });
+    // Pass 10, 4.7: the advance tax instalment on the 15th of June, September, December and March.
+    out.push({ kind: "advance_tax", period: quarter, dueOn: `${period}-15` });
   }
   return out;
 }
@@ -182,3 +186,49 @@ export const tdsCertificateGivenSchema = z
   .object({ givenOn: dateSchema, documentId: z.string().uuid().nullish() })
   .strict();
 export type TdsCertificateGiven = z.infer<typeof tdsCertificateGivenSchema>;
+
+// --- Pass 10, 4.7 (research D1): advance tax and the firm's own dates ---------------------------
+
+/** The year's advance tax estimate typed from the CA (setting `tax.advance_tax_estimate`). */
+export const advanceTaxEstimateSchema = z
+  .object({ fy: z.string().regex(/^[0-9]{2}-[0-9]{2}$/, "Enter the year as 26-27"), paise: z.number().int().min(0).max(1_000_000_000_000) })
+  .strict()
+  .nullable();
+export type AdvanceTaxEstimate = z.infer<typeof advanceTaxEstimateSchema>;
+export const ADVANCE_TAX_NO_ESTIMATE = "Enter the CA's estimate in Settings";
+export const ADVANCE_TAX_NOT_NEEDED = "Not needed below ₹10,000";
+/** Below this yearly estimate no advance tax is due (₹10,000). */
+const ADVANCE_TAX_FLOOR_PAISE = 1_000_000;
+/** The cumulative share due by each instalment: 15%, 45%, 75% and 100%. */
+const ADVANCE_TAX_SHARE = { Q1: 15, Q2: 45, Q3: 75, Q4: 100 } as const;
+/** "2026-Q3" → "26-27". */
+export const fyOfQuarter = (quarter: string) => {
+  const y = Number(quarter.slice(0, 4));
+  return `${pad(y % 100)}-${pad((y + 1) % 100)}`;
+};
+
+/**
+ * The cumulative advance tax due by a quarter's instalment, from the CA's yearly estimate. The app
+ * works out no tax: with no estimate for that year there is no amount, only a note.
+ */
+export function advanceTaxDue(quarter: string, estimate: AdvanceTaxEstimate | undefined): { amountPaise: number | null; note?: string } {
+  if (!estimate || estimate.fy !== fyOfQuarter(quarter)) return { amountPaise: null, note: ADVANCE_TAX_NO_ESTIMATE };
+  if (estimate.paise < ADVANCE_TAX_FLOOR_PAISE) return { amountPaise: null, note: ADVANCE_TAX_NOT_NEEDED };
+  const share = ADVANCE_TAX_SHARE[quarter.slice(5) as keyof typeof ADVANCE_TAX_SHARE];
+  return { amountPaise: Math.round((estimate.paise * share) / 100) };
+}
+
+/** A date of the firm's own (the audit, the income-tax return, the GST annual return). */
+export const ownDateSchema = z
+  .object({
+    title: z.string().trim().min(3, "Enter a name of 3 to 120 characters").max(120),
+    dueOn: dateSchema,
+    note: z.string().trim().max(300).nullish(),
+  })
+  .strict();
+export type OwnDateInput = z.infer<typeof ownDateSchema>;
+/** An own date done: the date and a note (the API asks for the note with OWN_DATE_NEEDS_NOTE). */
+export const ownDateDoneSchema = z
+  .object({ doneOn: dateSchema, note: z.string().trim().max(300).nullish() })
+  .strict();
+export type OwnDateDone = z.infer<typeof ownDateDoneSchema>;

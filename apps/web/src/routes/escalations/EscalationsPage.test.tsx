@@ -31,6 +31,7 @@ beforeEach(() => {
     http.get('/api/escalations/tickets', () => HttpResponse.json([])),
     http.get('/api/alerts/summary-text', () => HttpResponse.json({ text: TEXT })),
     http.get('/api/compliance/due', () => HttpResponse.json([])),
+    http.get('/api/compliance/own-dates', () => HttpResponse.json([])),
     http.get('/api/dms/not-seen', () => HttpResponse.json([])),
   );
 });

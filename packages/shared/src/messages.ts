@@ -414,4 +414,6 @@ export const ERROR_MESSAGES = {
   CERTIFICATES_MARKED_EACH: 'Mark each certificate as given.',
   CERTIFICATE_NEEDS_FILE: 'File the certificate in Documents first, then mark it given.',
   TDS_RETURN_NOT_FILED: "Mark the quarter's TDS statement filed first. The certificate list is made from it.",
+  OWN_DATE_NEEDS_NOTE: 'Write a note on how it was done, in 3 to 300 characters.',
+  OWN_DATE_ALREADY_DONE: 'This date is already marked done.',
 } as const;

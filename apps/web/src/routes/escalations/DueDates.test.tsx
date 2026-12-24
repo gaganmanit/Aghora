@@ -38,6 +38,7 @@ beforeEach(() => {
     http.get('/api/escalations/tickets', () => HttpResponse.json([])),
     http.get('/api/alerts/summary-text', () => HttpResponse.json({ text: 'Nothing pending' })),
     http.get('/api/compliance/due', () => HttpResponse.json(due)),
+    http.get('/api/compliance/own-dates', () => HttpResponse.json([])),
     http.get('/api/dms/not-seen', () =>
       HttpResponse.json([{ documentId: docId, title: 'Ground floor plan', projectId: PROJECT.id, projectCode: 'P-01', version: 3, versionAt: '2026-12-21T04:00:00.000Z', notSeen: ['Mohan'] }]),
     ),

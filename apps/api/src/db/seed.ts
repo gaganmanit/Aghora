@@ -178,6 +178,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   // Pass 10, 4.2: a development unit's defect repair months (RERA Act section 14(3)) and ticket target.
   'dlp.development_months': 60,
   'dlp.development_ticket_days': 30,
+  // Pass 10, 4.7: the year's advance tax estimate from the CA ({ fy: '26-27', paise }), typed by the owner.
+  'tax.advance_tax_estimate': null,
 };
 
 export interface SeedOptions {

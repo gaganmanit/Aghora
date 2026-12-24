@@ -1,8 +1,12 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  advanceTaxDue,
+  type AdvanceTaxEstimate,
   COMPLIANCE_KIND_SHORT,
+  ownDateDoneSchema,
+  ownDateSchema,
   FILING_KINDS,
   filingPeriodSchema,
   periodLabel,
@@ -22,7 +26,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
-import { complianceFilings } from '../db/schema/compliance.js';
+import { complianceFilings, complianceOwnDates } from '../db/schema/compliance.js';
 import { users } from '../db/schema/identity.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -47,6 +51,8 @@ export interface DueWithFiling extends DueItem {
   filed: { filedOn: string; reference: string; filedByName: string | null } | null;
   /** Pass 10, 4.6: for the quarter's TDS certificates, how many are listed and still to give. */
   certificates?: { total: number; open: number; statementFiled: boolean };
+  /** Pass 10, 4.7: advance tax due by this instalment (cumulative), from the CA's estimate; null with a note when there is none. */
+  amountPaise?: number | null;
 }
 
 /** Pass 9, 4.5: GST filing monthly or quarterly (QRMP), with the quarterly days from Settings. */
@@ -70,6 +76,7 @@ export async function complianceDue(db: DbOrTx, from: string, to: string): Promi
     : [];
   const byKey = new Map(filings.map((f) => [`${f.kind}:${f.period}`, f]));
   const out: DueWithFiling[] = [];
+  let estimate: { value: AdvanceTaxEstimate } | undefined;
   for (const i of items) {
     if (i.kind === 'tds_certificate') {
       // Pass 10, 4.6: done once the statement is filed and every certificate is given.
@@ -78,7 +85,14 @@ export async function complianceDue(db: DbOrTx, from: string, to: string): Promi
       continue;
     }
     const f = byKey.get(`${i.kind}:${i.period}`);
-    out.push({ ...i, filed: f ? { filedOn: f.filedOn, reference: f.reference, filedByName: f.filedByName } : null });
+    const filed = f ? { filedOn: f.filedOn, reference: f.reference, filedByName: f.filedByName } : null;
+    if (i.kind === 'advance_tax') {
+      // Pass 10, 4.7: the cumulative share of the CA's yearly estimate; the app works out no tax.
+      estimate ??= { value: await getSetting<AdvanceTaxEstimate>(db, 'tax.advance_tax_estimate').catch(() => null) };
+      out.push({ ...i, ...advanceTaxDue(i.period, estimate.value), filed });
+      continue;
+    }
+    out.push({ ...i, filed });
   }
   return out;
 }
@@ -101,19 +115,34 @@ registerEscalationSource('statutory_due', {
     const items = await complianceDue(db, from, today.slice(0, 7));
     // A quarterly return whose day is not entered yet has no date to count from (the due list asks for it).
     return items
-      .filter((i): i is DueWithFiling & { dueOn: string } => !i.filed && i.dueOn !== null && plusDays(i.dueOn, -WARN_DAYS) <= today)
+      // Pass 10, 4.7: advance tax escalates only once the CA's estimate gives an amount to pay.
+      .filter((i): i is DueWithFiling & { dueOn: string } => !i.filed && i.dueOn !== null && plusDays(i.dueOn, -WARN_DAYS) <= today && (i.kind !== 'advance_tax' || i.amountPaise != null))
       .map((i) => ({
         entityType: 'compliance_due',
         entityId: `${i.kind}:${i.period}`,
         title: i.kind === 'tds_certificate'
           ? `${COMPLIANCE_KIND_SHORT[i.kind]} for ${periodText(i.period)} due ${dateText(i.dueOn)}, ${i.certificates?.statementFiled ? `${i.certificates.open} not given` : 'statement not marked filed'}`
-          : `${COMPLIANCE_KIND_SHORT[i.kind]} for ${periodText(i.period)} due ${dateText(i.dueOn)}, not marked filed`,
+          : `${COMPLIANCE_KIND_SHORT[i.kind]} for ${periodText(i.period)} due ${dateText(i.dueOn)}, not marked ${i.kind === 'advance_tax' ? 'paid' : 'filed'}`,
         link: i.kind === 'tds_certificate' ? `/escalations/tds-certificates?quarter=${i.period}` : '/escalations#due-dates',
         projectId: null,
         since: new Date(Date.parse(`${plusDays(i.dueOn, -WARN_DAYS)}T00:00:00+05:30`)),
-      }));
+      }))
+      .concat(await ownDatesDue(db, today));
   },
 });
+
+/** Pass 10, 4.7: the firm's own dates not marked done, from the day after the date, like any statutory due. */
+async function ownDatesDue(db: DbOrTx, today: string) {
+  const rows = await db.select().from(complianceOwnDates).where(and(isNull(complianceOwnDates.doneOn), lt(complianceOwnDates.dueOn, today)));
+  return rows.map((d) => ({
+    entityType: 'compliance_own_date',
+    entityId: d.id,
+    title: `${d.title} due ${dateText(d.dueOn)}, not marked done`,
+    link: '/escalations#own-dates',
+    projectId: null,
+    since: new Date(Date.parse(`${plusDays(d.dueOn, 1)}T00:00:00+05:30`)),
+  }));
+}
 
 const dueQuery = z.object({ from: monthSchema, to: monthSchema }).strict().refine((q) => q.from <= q.to, { message: 'From must be before to', path: ['to'] });
 
@@ -173,6 +202,40 @@ export async function statutoryDueRoutes(app: FastifyInstance): Promise<void> {
       if (!before) throw new DomainError('NOT_FOUND', 404, ERROR_MESSAGES.FILING_NOT_FOUND);
       await writeAudit(tx, { ...auditContext(req), action: 'remove', entity: 'compliance_filings', entityId: `${p.kind}:${p.period}`, before, after: { reason: body.reason } });
       return { ok: true };
+    });
+  });
+
+  // Pass 10, 4.7: the firm's own dates (the audit, the income-tax return, the GST annual return).
+  const ownDateFields = {
+    id: complianceOwnDates.id, title: complianceOwnDates.title, dueOn: complianceOwnDates.dueOn, note: complianceOwnDates.note,
+    doneOn: complianceOwnDates.doneOn, doneNote: complianceOwnDates.doneNote, doneByName: users.name,
+  };
+  app.get('/api/compliance/own-dates', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async (_req, reply) => {
+    reply.header('cache-control', 'no-store');
+    return app.db.select(ownDateFields).from(complianceOwnDates).leftJoin(users, eq(users.id, complianceOwnDates.doneBy)).orderBy(asc(complianceOwnDates.dueOn), asc(complianceOwnDates.title));
+  });
+  app.post('/api/compliance/own-dates', { preHandler: [app.authenticate, requirePermission('gst.manage')] }, async (req, reply) => {
+    const body = ownDateSchema.parse(req.body);
+    const row = await app.db.transaction(async (tx) => {
+      const [r] = await tx.insert(complianceOwnDates).values({ title: body.title, dueOn: body.dueOn, note: body.note ?? null, createdBy: req.user.id }).returning();
+      await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'compliance_own_dates', entityId: r!.id, after: r });
+      return r!;
+    });
+    return reply.status(201).send(row);
+  });
+  app.post('/api/compliance/own-dates/:id/done', { preHandler: [app.authenticate, requirePermission('gst.manage')] }, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const body = ownDateDoneSchema.parse(req.body);
+    const note = body.note?.trim() ?? '';
+    if (note.length < 3) throw new DomainError('OWN_DATE_NEEDS_NOTE', 422, ERROR_MESSAGES.OWN_DATE_NEEDS_NOTE);
+    if (body.doneOn > todayIst()) throw new DomainError('FUTURE_DATE', 422, ERROR_MESSAGES.DATE_IN_FUTURE);
+    return app.db.transaction(async (tx) => {
+      const [before] = await tx.select().from(complianceOwnDates).where(eq(complianceOwnDates.id, id)).for('update');
+      if (!before) throw new DomainError('NOT_FOUND', 404, 'Date not found');
+      if (before.doneOn) throw new DomainError('ALREADY_DONE', 409, ERROR_MESSAGES.OWN_DATE_ALREADY_DONE);
+      const [after] = await tx.update(complianceOwnDates).set({ doneOn: body.doneOn, doneNote: note, doneBy: req.user.id }).where(eq(complianceOwnDates.id, id)).returning();
+      await writeAudit(tx, { ...auditContext(req), action: 'done', entity: 'compliance_own_dates', entityId: id, before, after });
+      return after!;
     });
   });
 
