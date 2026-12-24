@@ -656,7 +656,7 @@ function DocumentDrawer({ id, onClose }: { id: string; onClose: () => void }) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-slate-900">{v.filename}</span>
                       <span className="block text-label text-slate-500">
-                        {v.uploadedByName} · {formatDate(v.at)} · {fileSize(v.size)}
+                        {v.uploadedByName} · {formatIstDate(v.at)} · {fileSize(v.size)}
                         {v.note && ` · ${v.note}`}
                       </span>
                     </span>

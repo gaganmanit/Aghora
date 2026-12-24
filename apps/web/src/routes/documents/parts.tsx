@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { api, apiBlob, ApiError, fetchMe, type SessionUser } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, Button, Callout, Checkbox, cn, Dialog, Field, formatDate, Input, Select, Spinner, Textarea, toast } from '../../components/ui';
+import { Badge, Button, Callout, Checkbox, cn, Dialog, Field, formatIstDate, Input, Select, Spinner, Textarea, toast } from '../../components/ui';
 import { DMS_KEY, type DmsDoc, type DmsSiteStatus, type DmsVersion, type Place } from './types';
 import type { Party, Project } from '../masters/types';
 import { assertDocumentUploadIdentity, documentFileIdentity, forgetDocumentUpload, readDocumentUpload, rememberDocumentFile, rememberedDocumentFile, storeDocumentUpload, type DocumentUploadIdentity, type PendingDocumentUpload } from './documentUploadRecovery';
@@ -496,7 +496,7 @@ export function SitePanel({
           <ul className="text-sm text-slate-800">
             {seenBy.map((s) => (
               <li key={s.name + s.at}>
-                <span>{s.name}</span> <span className="text-slate-500">· {formatDate(s.at)}</span>
+                <span>{s.name}</span> <span className="text-slate-500">· {formatIstDate(s.at)}</span>
               </li>
             ))}
           </ul>

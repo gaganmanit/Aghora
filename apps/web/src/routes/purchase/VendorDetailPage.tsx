@@ -40,6 +40,7 @@ import {
   Drawer,
   Field,
   formatDate,
+  formatIstDate,
   IconButton,
   Input,
   PageHeader,
@@ -263,7 +264,7 @@ function VendorView({ v, hidden, onRateChecked }: { v: VendorProfile; hidden: bo
                     <p className="font-medium text-slate-900">
                       {x.outcome === 'verified' ? 'Verified' : 'Rejected'} by {x.createdByName}
                     </p>
-                    <p className="text-label text-slate-500 tabular-nums">{formatDate((x.recordedAt ?? x.createdAt).slice(0, 10))}</p>
+                    <p className="text-label text-slate-500 tabular-nums">{formatIstDate(x.recordedAt ?? x.createdAt)}</p>
                     {x.note && <p className="mt-1 text-slate-600">{x.note}</p>}
                   </div>
                 </div>
@@ -298,7 +299,7 @@ function VisitSummary({ visit }: { visit: VendorVisit }) {
             {visit.status === 'draft' ? 'Draft visit' : ok ? 'Verified' : 'Rejected'} by {visit.createdByName}
           </p>
           <p className="text-label text-slate-500 tabular-nums">
-            {formatDate((visit.recordedAt ?? visit.createdAt).slice(0, 10))}
+            {formatIstDate(visit.recordedAt ?? visit.createdAt)}
             {visit.createdByRole ? ` · ${visit.createdByRole}` : ''}
           </p>
         </div>
