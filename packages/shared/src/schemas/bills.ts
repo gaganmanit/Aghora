@@ -105,6 +105,12 @@ const purchaseBillFields = {
   partyId: uuid,
   billNo: text(50).refine((b) => normalizeBillNo(b).length > 0, "Bill number needs a letter or digit"),
   billDate: dateSchema,
+  /**
+   * Pass 10, 1.1: the day the books take the bill; defaults to the bill date. On or after the bill
+   * date (POSTING_BEFORE_BILL), not after today, and in an open month (PERIOD_LOCKED names the
+   * first open day).
+   */
+  postingDate: dateSchema.nullish(),
   projectId: uuid.nullish(),
   placeOfSupply: stateCode,
   tdsSection: z.enum(TDS_SECTIONS).nullish(),

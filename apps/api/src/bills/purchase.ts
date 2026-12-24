@@ -25,9 +25,12 @@ import {
   hasAttachment,
   historyOf,
   registerDocType,
+  todayIst,
   type DocSummary,
   type WorkflowDoc,
 } from '../approvals/workflow.js';
+import { firstOpenDay } from '../accounting/periods.js';
+import { dateText } from '../alerts/text.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
@@ -139,6 +142,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
     )
     .limit(1);
   if (dup) throw duplicateBillNo(input.billNo);
+  const postingDate = await checkPostingDate(db, input);
 
   return {
     header: {
@@ -146,6 +150,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
       billNo: input.billNo,
       billNoNorm,
       billDate: input.billDate,
+      postingDate,
       fy,
       projectId: input.projectId ?? null,
       placeOfSupply: input.placeOfSupply,
@@ -179,6 +184,26 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
       ...lineTax[i]!,
     })),
   };
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * Pass 10, 1.1: the day the books take the bill, the bill date unless another is given. It is on or
+ * after the bill date (POSTING_BEFORE_BILL); a later posting date is not after today
+ * (POSTING_AFTER_TODAY); and its month is open, else 422 PERIOD_LOCKED naming the first open day.
+ * Approval still checks the lock inside postEntry.
+ */
+async function checkPostingDate(db: DbOrTx, input: PurchaseBillCreate): Promise<string> {
+  const postingDate = input.postingDate ?? input.billDate;
+  if (postingDate < input.billDate) throw new DomainError('POSTING_BEFORE_BILL', 422, ERROR_MESSAGES.POSTING_BEFORE_BILL);
+  if (postingDate !== input.billDate && postingDate > todayIst()) throw new DomainError('POSTING_AFTER_TODAY', 422, ERROR_MESSAGES.POSTING_AFTER_TODAY);
+  const open = await firstOpenDay(db, postingDate);
+  if (open !== postingDate) {
+    const month = `${MONTH_NAMES[Number(postingDate.slice(5, 7)) - 1]} ${postingDate.slice(0, 4)}`;
+    throw new DomainError('PERIOD_LOCKED', 422, ERROR_MESSAGES.BILL_MONTH_LOCKED(month, dateText(open)));
+  }
+  return postingDate;
 }
 
 /**
@@ -333,6 +358,7 @@ const headerColumns = {
   partyName: parties.name,
   billNo: purchaseBills.billNo,
   billDate: purchaseBills.billDate,
+  postingDate: purchaseBills.postingDate,
   fy: purchaseBills.fy,
   projectId: purchaseBills.projectId,
   placeOfSupply: purchaseBills.placeOfSupply,
@@ -410,6 +436,7 @@ const VIEW_HEADER = [
   'partyName',
   'billNo',
   'billDate',
+  'postingDate',
   'fy',
   'projectId',
   'placeOfSupply',
@@ -476,6 +503,8 @@ function asInput(bill: PurchaseBillDetail): PurchaseBillCreate {
     partyId: bill.partyId,
     billNo: bill.billNo,
     billDate: bill.billDate,
+    // A posting date equal to the bill date is the default: it follows the bill date when that is edited.
+    postingDate: bill.postingDate === bill.billDate ? null : bill.postingDate,
     projectId: bill.projectId,
     placeOfSupply: bill.placeOfSupply,
     tdsSection: bill.tdsSection as TdsSection | null,
@@ -583,7 +612,8 @@ type BillDoc = WorkflowDoc & { billNo: string };
 const docColumns = {
   id: purchaseBills.id,
   status: purchaseBills.status,
-  date: purchaseBills.billDate,
+  // The books' date (Pass 10, 1.1): month close and the lock rule count a draft in its posting month.
+  date: purchaseBills.postingDate,
   projectId: purchaseBills.projectId,
   createdBy: purchaseBills.createdBy,
   journalEntryId: purchaseBills.journalEntryId,
@@ -652,7 +682,7 @@ registerDocType<BillDoc>(DOC_TYPE, {
     return postEntry(
       tx,
       {
-        date: bill.billDate,
+        date: bill.postingDate,
         narration: `Purchase bill ${bill.billNo} from ${bill.partyName}`,
         sourceType: DOC_TYPE,
         sourceId: bill.id,
@@ -672,7 +702,7 @@ registerDocType<BillDoc>(DOC_TYPE, {
       .select({
         id: purchaseBills.id,
         status: purchaseBills.status,
-        date: purchaseBills.billDate,
+        date: purchaseBills.postingDate,
         amountPaise: purchaseBills.totalPaise,
         narration: sql<string>`${parties.name} || ' bill ' || ${purchaseBills.billNo}`,
         projectId: purchaseBills.projectId,

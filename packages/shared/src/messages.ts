@@ -352,4 +352,8 @@ export const ERROR_MESSAGES = {
     `${amount} of advances to this contractor on this site were paid without naming a work order. Link that payment to its work order first, so the advance is not paid twice.`,
   ADVANCE_LINK_NOT_ADVANCE: 'Only an approved payment of an advance to this contractor on this site, not yet linked to a work order, can be linked.',
   ADVANCE_LINK_MORE_THAN_AGREED: (amount: string) => `This payment is more than is left of the order's agreed advance (${amount}). Link it to the order it was paid for.`,
+  // Pass 10, Group 1: accounts and tax, procurement, vendors and items.
+  POSTING_BEFORE_BILL: 'The books cannot take a bill before its own date. Choose the bill date or a later day.',
+  POSTING_AFTER_TODAY: 'The posting date cannot be after today.',
+  BILL_MONTH_LOCKED: (month: string, day: string) => `${month} is locked. Post this bill on ${day}.`,
 } as const;

@@ -33,6 +33,8 @@ export interface BillSummary {
   partyName: string;
   billNo: string;
   billDate: string;
+  /** Pass 10, 1.1: the day the books take the bill (the bill date unless its month was locked). */
+  postingDate?: string;
   fy: string;
   projectId: string | null;
   placeOfSupply: string;

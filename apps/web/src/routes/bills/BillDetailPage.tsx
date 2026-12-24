@@ -89,6 +89,7 @@ function BillView({ b }: { b: BillDetail }) {
   const payable = usePayable(`/api/purchase-bills/${b.id}/payable`, billKey(b.id), office && b.status === 'posted' && hasMoney);
   const mayPay = !!payable.data && payable.data.payNowPaise > 0 && can(me.role, 'vouchers.create');
   const party = parties.get(b.partyId);
+  const latePosted = !!b.postingDate && b.postingDate !== b.billDate;
   const projectName = (pid: string | null) => (pid && projects.get(pid) ? projectLabel(projects.get(pid)!) : '');
 
   if (editing) {
@@ -151,7 +152,7 @@ function BillView({ b }: { b: BillDetail }) {
           <>
             <span className="font-medium text-slate-700">{b.partyName}</span>
             <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{formatDate(b.billDate)}</span>
+            <span className="tabular-nums">{latePosted ? `Bill date ${formatDate(b.billDate)} · posted ${formatDate(b.postingDate)}` : formatDate(b.billDate)}</span>
             {b.docNo && (
               <>
                 <span aria-hidden="true">·</span>
@@ -207,7 +208,13 @@ function BillView({ b }: { b: BillDetail }) {
                   value: b.partyName,
                   sub: party ? `${party.gstin ? `GSTIN ${party.gstin}` : 'No GSTIN'} · ${party.stateCode ? stateLabel(party.stateCode) : 'State not set'}` : undefined,
                 },
-                { label: 'Bill date', icon: CalendarDays, value: formatDate(b.billDate) },
+                {
+                  label: 'Bill date',
+                  icon: CalendarDays,
+                  value: formatDate(b.billDate),
+                  // Pass 10, 1.1: a bill dated in a locked month is posted on the first open day.
+                  sub: latePosted ? `Posted ${formatDate(b.postingDate)}. CA to confirm which month the input tax and TDS fall in.` : undefined,
+                },
                 b.purchaseOrderId && {
                   label: 'Purchase order',
                   icon: ShoppingCart,

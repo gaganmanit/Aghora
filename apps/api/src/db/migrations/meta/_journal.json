@@ -631,6 +631,13 @@
       "when": 1797304900000,
       "tag": "0093_old_way_advances",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797305000000,
+      "tag": "0094_purchase_bill_posting_date",
+      "breakpoints": true
     }
   ]
 }

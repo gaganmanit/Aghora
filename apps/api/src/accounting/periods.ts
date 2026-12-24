@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, fyOf, monthSchema } from '@aghora/shared';
+import { can, ERROR_MESSAGES, fyOf, monthSchema } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
-import type { Tx } from '../db/client.js';
+import type { DbOrTx, Tx } from '../db/client.js';
 import { fiscalPeriods } from '../db/schema/accounting.js';
 import { DomainError } from '../errors.js';
 
@@ -44,6 +44,29 @@ export async function assertPeriodOpen(tx: Tx, date: string): Promise<void> {
   }
 }
 
+/**
+ * Pass 10, 1.1: `date` when its month is open, else the first day of the first later month that
+ * is not locked. A late bill is posted there; no month is unlocked for it.
+ */
+export async function firstOpenDay(db: DbOrTx, date: string): Promise<string> {
+  assertDate(date);
+  const locked = new Set(
+    (
+      await db
+        .select({ month: sql<string>`to_char(${fiscalPeriods.month}, 'YYYY-MM')` })
+        .from(fiscalPeriods)
+        .where(and(isNotNull(fiscalPeriods.lockedAt), sql`${fiscalPeriods.month} >= ${`${date.slice(0, 7)}-01`}::date`))
+    ).map((r) => r.month),
+  );
+  let month = date.slice(0, 7);
+  if (!locked.has(month)) return date;
+  while (locked.has(month)) {
+    const [y, m] = month.split('-').map(Number) as [number, number];
+    month = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  }
+  return `${month}-01`;
+}
+
 type PeriodRow = typeof fiscalPeriods.$inferSelect;
 
 function periodDto(row: PeriodRow) {
@@ -51,6 +74,7 @@ function periodDto(row: PeriodRow) {
 }
 
 const monthParams = z.object({ month: monthSchema });
+const firstOpenQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
 
 export async function periodRoutes(app: FastifyInstance): Promise<void> {
   /** Locked months, oldest first. */
@@ -61,6 +85,15 @@ export async function periodRoutes(app: FastifyInstance): Promise<void> {
       .where(isNotNull(fiscalPeriods.lockedAt))
       .orderBy(fiscalPeriods.month);
     return rows.map(periodDto);
+  });
+
+  /** Pass 10, 1.1: the first day a document dated `date` can be posted on (bill and voucher makers). */
+  app.get('/api/periods/first-open', { preHandler: app.authenticate }, async (req) => {
+    if (!can(req.user.role, 'bills.create') && !can(req.user.role, 'vouchers.create')) {
+      throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+    }
+    const { date } = firstOpenQuery.parse(req.query);
+    return { date: await firstOpenDay(app.db, date) };
   });
 
   app.post(

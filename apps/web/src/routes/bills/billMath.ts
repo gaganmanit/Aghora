@@ -22,6 +22,8 @@ export interface BillFormValues {
   partyId: string;
   billNo: string;
   billDate: string;
+  /** Pass 10, 1.1: the day the books take the bill; empty means the bill date. */
+  postingDate: string;
   projectId: string;
   placeOfSupply: string;
   tdsSection: TdsSection | '';

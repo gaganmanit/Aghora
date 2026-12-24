@@ -6,7 +6,7 @@ import { api, ApiError } from '../../api';
 import { Plus, Trash2 } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, Callout, Card, Field as FormField, IconButton, Input, LoadingState, Select, StickyBar, Textarea } from '../../components/ui';
+import { Button, Callout, Card, Field as FormField, formatDate, IconButton, Input, LoadingState, Select, StickyBar, Textarea } from '../../components/ui';
 import { accountLabel, bpsLabel, docSettings, useAccounts, useParties, useProjects, useSettings, type DocSettings } from '../../masterData';
 import { StateOptions, stateLabel } from '../../states';
 import { todayIst } from '../../workflow';
@@ -38,6 +38,10 @@ interface OpenGrn {
   valuePaise: number;
 }
 
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** 2026-12-20 → December 2026. */
+const monthName = (date: string) => `${MONTH_NAMES[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+
 const defaultGst = (rates: number[]) => String(rates.includes(1800) ? 1800 : (rates[0] ?? 0));
 
 const blankLine = (rates: number[]): BillLineValues => ({
@@ -60,6 +64,7 @@ function initialValues(bill: BillDetail | undefined, s: DocSettings): BillFormVa
       partyId: '',
       billNo: '',
       billDate: todayIst(),
+      postingDate: '',
       projectId: '',
       placeOfSupply: s.companyState,
       tdsSection: '',
@@ -73,6 +78,7 @@ function initialValues(bill: BillDetail | undefined, s: DocSettings): BillFormVa
     partyId: bill.partyId,
     billNo: bill.billNo,
     billDate: bill.billDate,
+    postingDate: bill.postingDate && bill.postingDate !== bill.billDate ? bill.postingDate : '',
     projectId: bill.projectId ?? '',
     placeOfSupply: bill.placeOfSupply,
     tdsSection: bill.tdsSection ?? '',
@@ -100,6 +106,7 @@ function billPayload(v: BillFormValues) {
     partyId: v.partyId,
     billNo: v.billNo.trim(),
     billDate: v.billDate,
+    ...(v.postingDate && v.postingDate !== v.billDate ? { postingDate: v.postingDate } : {}),
     projectId: v.projectId || null,
     placeOfSupply: v.placeOfSupply,
     tdsSection: v.tdsSection || null,
@@ -204,6 +211,7 @@ function BillFormInner({
         else if (billNo.length > 50) e.billNo = fieldError('Keep the bill number to 50 characters');
         else if (!normalizeBillNo(billNo)) e.billNo = fieldError('The bill number needs a letter or digit');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(v.billDate)) e.billDate = fieldError('Choose the bill date');
+        else if (v.postingDate && v.postingDate < v.billDate) e.postingDate = fieldError('Post on the bill date or a later day');
         if (!/^[0-9]{2}$/.test(v.placeOfSupply)) e.placeOfSupply = fieldError('Choose the place of supply');
         if (v.notes.trim().length > 500) e.notes = fieldError('Keep the notes under 500 characters');
         const rows = v.lines.map((l) => lineErrors(l, v.projectId, accounts));
@@ -346,10 +354,28 @@ function BillFormInner({
   const amounts = billFormAmounts({ lines, tdsSection: values.tdsSection ?? '' }, { interState, tdsSections: settings.tdsSections });
   const stateMissing = !!party && !party.stateCode && lines.some((l) => Number(l.gstBps) > 0);
 
+  // Pass 10, 1.1: a bill dated in a locked month is posted on the first open day.
+  const billDateOk = /^\d{4}-\d{2}-\d{2}$/.test(values.billDate ?? '');
+  const firstOpen = useQuery({
+    queryKey: ['first-open', values.billDate],
+    queryFn: () => api<{ date: string }>(`/api/periods/first-open?date=${values.billDate}`),
+    enabled: billDateOk,
+    staleTime: 60_000,
+  });
+  useEffect(() => {
+    const open = firstOpen.data?.date;
+    const current = getValues('postingDate');
+    if (!open || !billDateOk) return;
+    if (open !== values.billDate && (!current || current < open)) setValue('postingDate', open);
+    else if (open === values.billDate && current && current <= values.billDate) setValue('postingDate', '');
+  }, [firstOpen.data, values.billDate, billDateOk, getValues, setValue]);
+  const postingDate = values.postingDate && values.postingDate !== values.billDate ? values.postingDate : '';
+  const lockedMonth = firstOpen.data && firstOpen.data.date !== values.billDate ? monthName(values.billDate) : null;
+
   const save = useMutation({
     mutationFn: (body: ReturnType<typeof billPayload>) =>
       bill
-        ? api<BillDetail>(`/api/purchase-bills/${bill.id}`, { method: 'PATCH', body })
+        ? api<BillDetail>(`/api/purchase-bills/${bill.id}`, { method: 'PATCH', body: { postingDate: null, ...body } })
         : api<BillDetail>('/api/purchase-bills', { method: 'POST', body }),
     onSuccess: async (saved) => {
       qc.setQueryData(billKey(saved.id), saved);
@@ -421,6 +447,16 @@ function BillFormInner({
           <FormField label="Bill date" error={errors.billDate?.message}>
             <Input type="date" aria-invalid={!!errors.billDate} {...register('billDate')} />
           </FormField>
+          {postingDate && (
+            <div>
+              <FormField label="Posting date" error={errors.postingDate?.message} hint={`Bill date ${formatDate(values.billDate)} · posted ${formatDate(postingDate)}`}>
+                <Input type="date" aria-invalid={!!errors.postingDate} {...register('postingDate')} />
+              </FormField>
+              <p className="mt-1 text-xs text-amber-800">
+                {lockedMonth ? `${lockedMonth} is locked. ` : ''}CA to confirm which month the input tax and TDS fall in.
+              </p>
+            </div>
+          )}
           <FormField label="Project" error={errors.projectId?.message} hint={values.purchaseOrderId ? 'Order-linked rows post to the order project. Other rows can choose their own project.' : 'Lines can name another project'}>
             {values.purchaseOrderId ? <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
               <input type="hidden" {...register('projectId')} />

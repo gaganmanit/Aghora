@@ -144,7 +144,7 @@ export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
 
 /**
  * GST for a month: output tax from posted sales invoices (by invoice date) and input tax
- * from posted purchase bills (by bill date), ITC-eligible lines only, and from posted RA
+ * from posted purchase bills (by posting date, Pass 10 1.1), ITC-eligible lines only, and from posted RA
  * bills of GST-registered contractors on projects that allow ITC, less the input tax given
  * back on posted debit notes (by note date, ITC-eligible bill lines). Cancelled documents
  * are excluded (only status 'posted' counts).
@@ -180,7 +180,8 @@ export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary>
       and(
         eq(purchaseBills.status, 'posted'),
         eq(purchaseBillLines.itcEligible, true),
-        between(purchaseBills.billDate, from, to),
+        // Pass 10, 1.1: the posting month, when the books take the credit (CA to confirm on the bill).
+        between(purchaseBills.postingDate, from, to),
       ),
     )
     .groupBy(purchaseBillLines.gstBps, purchaseBills.interState)

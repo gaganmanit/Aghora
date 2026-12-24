@@ -64,6 +64,8 @@ export const purchaseBills = pgTable(
     /** Bill number uppercased with only letters and digits, for the duplicate rule. */
     billNoNorm: text('bill_no_norm').notNull(),
     billDate: date('bill_date').notNull(),
+    /** Pass 10, 1.1: the date the books take the bill (the bill date, or the first open day after a locked month). */
+    postingDate: date('posting_date').notNull(),
     fy: text('fy').notNull(),
     projectId: uuid('project_id').references(() => projects.id),
     placeOfSupply: text('place_of_supply').notNull(),
@@ -90,6 +92,8 @@ export const purchaseBills = pgTable(
     index('purchase_bills_status_idx').on(t.status),
     index('purchase_bills_date_idx').on(t.billDate),
     index('purchase_bills_po_idx').on(t.purchaseOrderId),
+    check('purchase_bills_posting_date_check', sql`${t.postingDate} >= ${t.billDate}`),
+    index('purchase_bills_posting_date_idx').on(t.postingDate),
   ],
 );
 
