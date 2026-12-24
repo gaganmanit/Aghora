@@ -1,12 +1,13 @@
-import { can, formatINR, rupeesText, sumAreas } from '@aghora/shared';
+import { can, finalAccountShareText, formatINR, rupeesText, sumAreas } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CircleCheck, Pencil, Plus, Printer, RotateCcw, Trash2 } from 'lucide-react';
+import { CircleCheck, MessageCircle, Pencil, Plus, Printer, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
+import { whatsappHref } from '../../components/share';
 import { shrinkPhoto } from '../../components/shrinkPhoto';
 import { Badge, Button, buttonClass, Card, Dialog, Field, formatDate, IconButton, Input, Select, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
@@ -113,6 +114,17 @@ export function FinalAccount({ b, writable }: { b: BookingDetail; writable: bool
               <Printer className="size-4" aria-hidden="true" />
               Print
             </Link>
+          )}
+          {fa?.saved && f && (
+            <a
+              href={whatsappHref(b.client.phone, finalAccountShareText({ clientName: b.client.name, bookingNo: b.bookingNo, totalAreaSqft: f.totalAreaSqft, totalPaise: f.totalPaise, receivedPaise: f.receivedPaise, balancePaise: f.balancePaise, balanceDueBy: fa.balanceDueBy }))}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClass({ variant: 'secondary', size: 'sm' })}
+            >
+              <MessageCircle className="size-4" aria-hidden="true" />
+              Send on WhatsApp
+            </a>
           )}
         </div>
       }

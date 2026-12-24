@@ -562,6 +562,22 @@ export function creditShareText(c: { clientName: string; creditNo: number; descr
 /** Pass 10, 2.2: the GST note shown with every agreed credit and credit note. */
 export const CREDIT_NOTE_GST_NOTE = "Credit note under section 34 of the CGST Act. CA to confirm.";
 
+/**
+ * Pass 10, 2.3 and 2.7: the final account as sent to the client for signing: the measured area,
+ * the total with GST, what was received, and the balance or the refund (no cost or margin).
+ */
+export function finalAccountShareText(f: { clientName: string; bookingNo: string; totalAreaSqft: string; totalPaise: number; receivedPaise: number; balancePaise: number; balanceDueBy: string | null }): string {
+  const area = Number(f.totalAreaSqft).toLocaleString("en-IN", { maximumFractionDigits: 3 });
+  const balance =
+    f.balancePaise > 0
+      ? `Balance ${rupeesText(f.balancePaise)}${f.balanceDueBy ? `, due by ${messageDate(f.balanceDueBy)}` : ""}.`
+      : f.balancePaise < 0
+        ? `Refund due to you ${rupeesText(-f.balancePaise)}.`
+        : "Nothing is due.";
+  const text = `Dear ${f.clientName}, the final account of ${f.bookingNo}: measured area ${area} sq ft, total ${rupeesText(f.totalPaise)} with GST, received ${rupeesText(f.receivedPaise)}. ${balance} Please check it, sign it and send it back to us. – Aghora Buildcon`;
+  return text.length <= WHATSAPP_TEXT_LIMIT ? text : `${text.slice(0, WHATSAPP_TEXT_LIMIT - 1)}…`;
+}
+
 /** Pass 10, 2.4: the heading note of "TDS deducted from us". */
 export const CLIENT_TDS_NOTE = `Form 168 (earlier 26AS). ${TDS_SECTION_393_NOTE}.`;
 

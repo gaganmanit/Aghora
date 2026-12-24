@@ -78,6 +78,11 @@ it('difference links to extra and credit', async () => {
   expect(within(c).getByText('GST at 18%: CA to confirm')).toBeTruthy();
   expect(within(c).getByText(/of which TDS deducted by the client ₹40,000/)).toBeTruthy();
   expect(within(c).getByRole('button', { name: 'Add as agreed credit' })).toBeTruthy();
+  // Pass 10, 2.7: the text for the client goes out through share.ts as a wa.me link.
+  const share = within(c).getByRole('link', { name: 'Send on WhatsApp' });
+  expect(share.getAttribute('href')).toBe(
+    `https://wa.me/919826012345?text=${encodeURIComponent('Dear Mrs A. Sharma, the final account of BK/26-27/0004: measured area 1,820 sq ft, total ₹44,36,800 with GST, received ₹40,00,000. Balance ₹4,36,800. Please check it, sign it and send it back to us. – Aghora Buildcon')}`,
+  );
   await userEvent.click(within(c).getByRole('button', { name: 'Add as client extra' }));
   const dialog = await screen.findByRole('dialog', { name: 'Add an extra' });
   await userEvent.click(within(dialog).getByRole('button', { name: 'Add extra' }));

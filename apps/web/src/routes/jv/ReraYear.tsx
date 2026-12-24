@@ -132,7 +132,19 @@ export function ReraYearPage({ id, fy: initialFy }: { id: string; fy?: string })
           {r.withdrawals.length === 0 ? (
             <p className="mt-1 text-slate-600">No withdrawal in the year.</p>
           ) : (
-            <div className="-mx-1 overflow-x-auto">
+            <>
+            <ul aria-label="Withdrawals on a phone" className="mt-2 divide-y divide-slate-200 border-y border-slate-200 sm:hidden print:hidden">
+              {r.withdrawals.map((x, i) => (
+                <li key={i} className="py-2">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="font-medium tabular-nums">{x.voucherNo}</span>
+                    <span className="font-medium tabular-nums">{formatINR(x.paise)}</span>
+                  </div>
+                  <p className="text-slate-600">{formatDate(x.date)} · {x.narration}</p>
+                </li>
+              ))}
+            </ul>
+            <div className="-mx-1 hidden overflow-x-auto sm:block print:block">
               <table aria-label="Withdrawals" className="mt-2 w-full border-collapse">
                 <thead>
                   <tr><th className={`${head} text-left`}>Date</th><th className={`${head} text-left`}>Voucher</th><th className={`${head} text-left`}>Narration</th><th className={`${head} text-right`}>Amount</th></tr>
@@ -149,6 +161,7 @@ export function ReraYearPage({ id, fy: initialFy }: { id: string; fy?: string })
                 </tbody>
               </table>
             </div>
+            </>
           )}
           <Callout tone="warning" className="mt-4">
             <p>{r.note}</p>
