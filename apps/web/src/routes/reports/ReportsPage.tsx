@@ -55,14 +55,15 @@ export function ReportsPage() {
     });
   const switchTab = (next: ReportTab) =>
     // The account choice is per tab: a cash/bank account is not offered on the general ledger and vice versa.
-    set({ tab: next, accountId: undefined });
+    // Pass 10, 1.9: the small supplier dues' "As on 31 March" switch is not a date for the other tabs.
+    set({ tab: next, accountId: undefined, ...(search.asOf === 'year-end' ? { asOf: undefined } : {}) });
 
   const ledgerAccounts = (accounts.data ?? []).filter((a) => !a.isGroup && a.active && (tab !== 'cashbank' || a.isCashBank));
   const dated = tab === 'daybook' || tab === 'ledger' || tab === 'cashbank' || tab === 'trial' || tab === 'project' || tab === 'pl';
-  const asOf = search.asOf ?? todayIst();
+  const asOf = search.asOf && search.asOf !== 'year-end' ? search.asOf : todayIst();
   const fy = search.fy ?? fyOf(todayIst());
   // Pass 10, 1.8: confirmations are asked as on 31 March of the year.
-  const yearEnd = search.asOf ?? fyRange(fyOf(todayIst())).to;
+  const yearEnd = search.asOf && search.asOf !== 'year-end' ? search.asOf : fyRange(fyOf(todayIst())).to;
 
   const projectOptions = (projects.data ?? []).map((p) => ({ id: p.id, label: projectLabel(p) }));
 
@@ -117,7 +118,7 @@ export function ReportsPage() {
       {tab === 'bs' && <BalanceSheetPanel asOf={asOf} />}
       {tab === 'tds' && (search.quarter ? <TdsQuarterPanel fy={fy} quarter={search.quarter} /> : <TdsRegisterPanel fy={fy} />)}
       {tab === 'cashlimits' && <CashLimitsPanel month={monthOf(search)} />}
-      {tab === 'msme' && <MsmeDuesPanel />}
+      {tab === 'msme' && <MsmeDuesPanel yearEnd={search.asOf === 'year-end'} onYearEnd={(on) => set({ asOf: on ? 'year-end' : undefined })} />}
       {tab === 'partners' && <PartnersYearEndPanel fy={fy} />}
       {tab === 'depreciation' && <DepreciationPanel fy={fy} />}
       {tab === 'balance-confirmations' && <BalanceConfirmationsPanel asOf={yearEnd} />}

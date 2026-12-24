@@ -24,7 +24,8 @@ export function validateSearch(raw: Record<string, unknown>): ReportSearch {
     accountId: str('accountId'),
     partyId: str('partyId'),
     projectId: str('projectId'),
-    asOf: date('asOf'),
+    // Pass 10, 1.9: the small supplier dues as on 31 March.
+    asOf: tab === 'msme' && raw.asOf === 'year-end' ? 'year-end' : date('asOf'),
     fy: fy && FY.test(fy) && (Number(fy.slice(0, 2)) + 1) % 100 === Number(fy.slice(3)) ? fy : undefined,
     // The router reads ?quarter=3 as the number 3.
     quarter: ['1', '2', '3', '4'].includes(String(raw.quarter ?? '')) ? String(raw.quarter) : undefined,

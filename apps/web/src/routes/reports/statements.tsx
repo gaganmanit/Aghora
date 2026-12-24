@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { CircleAlert, CircleCheck, FileSearch } from 'lucide-react';
 import { Badge, Callout, EmptyState, formatDate } from '../../components/ui';
 import { amt, FinTable, money, period, Pill, ReportBody, signed, useReport, type Row } from './panels';
-import type { BalanceSheetReport, MsmeDuesReport, ProfitLossReport, StatementGroup, TdsRegisterReport } from './types';
+import type { BalanceSheetReport, MsmeDuesReport, MsmeYearEndReport, ProfitLossReport, StatementGroup, TdsRegisterReport } from './types';
 import type { Range } from './params';
 
 /** Group rows, then each account under it, then the group's total; a group with no accounts is one line. */
@@ -171,8 +171,70 @@ export function TdsRegisterPanel({ fy }: { fy: string }) {
 const MSME_LABEL = { micro: 'Micro', small: 'Small', medium: 'Medium' } as const;
 const daysText = (n: number) => (n < 0 ? `${-n} ${n === -1 ? 'day' : 'days'} late` : n === 0 ? 'Due today' : `${n} ${n === 1 ? 'day' : 'days'} left`);
 
-export function MsmeDuesPanel() {
-  const { result, csvPath } = useReport<MsmeDuesReport>('msme-dues', {});
+/** Pass 10, 1.9: "As on 31 March" switch for the small supplier dues. */
+function YearEndSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={() => onChange(!on)}
+      className="inline-flex items-center gap-2 rounded-lg px-1 py-1 text-sm font-medium text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+    >
+      <span className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${on ? 'bg-blue-600' : 'bg-slate-300'}`} aria-hidden="true">
+        <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-4' : 'translate-x-0.5'}`} />
+      </span>
+      As on 31 March
+    </button>
+  );
+}
+
+export function MsmeDuesPanel({ yearEnd = false, onYearEnd }: { yearEnd?: boolean; onYearEnd?: (on: boolean) => void }) {
+  const { result, csvPath } = useReport<MsmeDuesReport>('msme-dues', {}, !yearEnd);
+  const end = useReport<MsmeYearEndReport>('msme-dues', { asOf: 'year-end' }, yearEnd);
+  const toggle = onYearEnd && (
+    <div className="flex justify-end px-4 pt-3 sm:px-5">
+      <YearEndSwitch on={yearEnd} onChange={onYearEnd} />
+    </div>
+  );
+  if (yearEnd)
+    return (
+      <ReportBody
+        state={end.result}
+        csvPath={end.csvPath}
+        title={() => 'Small supplier dues as on 31 March'}
+        subtitle={(d) => `Bills of micro and small suppliers whose limit falls by ${formatDate(d.yearEnd)}: ${d.bills.length} ${d.bills.length === 1 ? 'bill' : 'bills'}, ${money(d.totalPaise)}.`}
+      >
+        {(d) => (
+          <div className="space-y-4 pb-4">
+            {toggle}
+            <Callout tone="warning" className="mx-4 sm:mx-5">
+              {d.note}
+            </Callout>
+            <FinTable
+              label="Small supplier dues as on 31 March"
+              minWidth="min-w-[760px]"
+              empty="Nothing falls due by 31 March."
+              cols={[{ label: 'Supplier' }, { label: 'Bill' }, { label: 'Pay by' }, { label: 'Outstanding', numeric: true }, { label: 'Status' }]}
+              rows={d.bills.map((b) => ({
+                key: b.billId,
+                cells: [
+                  <span className="text-slate-900">
+                    {b.partyName} <span className="text-xs text-slate-500">({MSME_LABEL[b.msmeType]})</span>
+                  </span>,
+                  <Link to="/bills/$id" params={{ id: b.billId }} className="text-blue-700 hover:underline">
+                    {b.billNo ?? 'Bill'}
+                  </Link>,
+                  <span className="whitespace-nowrap tabular-nums">{formatDate(b.dueDate)}</span>,
+                  money(b.outstandingPaise),
+                  <Badge tone={b.label === 'Past its limit' ? 'red' : 'amber'}>{b.label}</Badge>,
+                ],
+              }))}
+            />
+          </div>
+        )}
+      </ReportBody>
+    );
   return (
     <ReportBody
       state={result}
@@ -182,6 +244,7 @@ export function MsmeDuesPanel() {
     >
       {(d) => (
         <div className="space-y-4 pb-4">
+          {toggle}
           <Callout tone="info" className="mx-4 mt-3 sm:mx-5">
             {d.note}
           </Callout>

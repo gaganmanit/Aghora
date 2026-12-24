@@ -299,3 +299,7 @@ export const balanceConfirmationSchema = z
   })
   .strict();
 export type BalanceConfirmationInput = z.infer<typeof balanceConfirmationSchema>;
+
+/** Pass 10, 1.9: shown with the micro and small supplier dues as on 31 March. */
+export const MSME_YEAR_END_NOTE =
+  "Paid after its limit, the bill is allowed only in the year it is paid (section 43B(h) of the 1961 Act). CA to confirm the 2025 Act section.";

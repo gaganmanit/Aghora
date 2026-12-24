@@ -659,6 +659,13 @@
       "when": 1797305300000,
       "tag": "0097_balance_confirmations",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797305400000,
+      "tag": "0098_msme_year_end_rule",
+      "breakpoints": true
     }
   ]
 }

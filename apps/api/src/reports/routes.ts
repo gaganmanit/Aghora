@@ -31,6 +31,7 @@ import { balanceSheet, profitAndLoss, statementRows } from './financialStatement
 import { tdsQuarter, tdsRegister } from './tdsRegister.js';
 import { cashLimitsReport } from './cashLimits.js';
 import { msmeDues } from './msmeDues.js';
+import { msmeYearEnd } from './msmeYearEnd.js';
 import { gstSummary, type GstSummary } from './gst-summary.js';
 import { invoiceReversals } from './invoiceReversals.js';
 import { inputReversals } from './inputReversals.js';
@@ -89,7 +90,7 @@ const tdsQuarterQuery = z
     format,
   })
   .strict();
-const msmeQuery = z.object({ format }).strict();
+const msmeQuery = z.object({ format, asOf: z.literal('year-end').optional() }).strict();
 const goodsNotBilledQuery = z.object({ asOf: dateSchema, projectId: uuid.optional(), format }).strict();
 const cashLimitsQuery = z.object({ month: monthSchema, format }).strict();
 const confirmationsQuery = z.object({ asOf: dateSchema, format }).strict();
@@ -461,6 +462,15 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/reports/msme-dues', guard, async (req, reply) => {
     const q = msmeQuery.parse(req.query);
     reply.header('cache-control', 'no-store');
+    // Pass 10, 1.9: as on 31 March, the bills whose limit falls by the year end.
+    if (q.asOf === 'year-end') {
+      const r = await msmeYearEnd(app.db);
+      if (q.format === 'csv') {
+        const rows = r.bills.map((b) => [b.partyName, b.msmeType, b.udyamNo ?? '', b.billNo ?? '', b.billDate, rupees(b.outstandingPaise), b.dueDate, b.daysLeft, b.label]);
+        return sendCsv(reply, `msme-dues-${r.yearEnd}.csv`, toCsv(CSV_HEADERS.msmeDues, rows));
+      }
+      return r;
+    }
     const report = await msmeDues(app.db);
     if (q.format === 'csv') {
       const rows = report.bills.map((b) => [b.partyName, b.msmeType, b.udyamNo ?? '', b.billNo ?? '', b.billDate, rupees(b.outstandingPaise), b.dueDate, b.daysLeft, b.status]);

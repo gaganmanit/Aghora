@@ -216,3 +216,11 @@ export interface MsmeDuesReport {
   }>;
   mediumSuppliers: Array<{ partyId: string; name: string }>;
 }
+/** Pass 10, 1.9: GET /api/reports/msme-dues?asOf=year-end */
+export interface MsmeYearEndReport {
+  today: string;
+  yearEnd: string;
+  note: string;
+  bills: Array<MsmeDuesReport['bills'][number] & { label: 'Pay before 31 March' | 'Past its limit' }>;
+  totalPaise: number;
+}
