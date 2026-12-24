@@ -175,6 +175,9 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'dashboard.role_defaults': {},
   // Pass 10, 1.3: the portal's GST credit when the books start (null: the chain starts at zero with the first GST document).
   'gst.itc_opening': null,
+  // Pass 10, 4.2: a development unit's defect repair months (RERA Act section 14(3)) and ticket target.
+  'dlp.development_months': 60,
+  'dlp.development_ticket_days': 30,
 };
 
 export interface SeedOptions {

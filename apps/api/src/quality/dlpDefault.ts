@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { ERROR_MESSAGES } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
+import { projects } from '../db/schema/masters.js';
 import { bookings } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -49,7 +50,11 @@ export async function handoverDlpDefault(
   db: DbOrTx,
   h: { projectId: string; unit: string; bookingId?: string | null; noBookingReason?: string | null },
 ): Promise<DlpDefault> {
-  // DEVELOPMENT
+  const [project] = await db.select({ type: projects.type }).from(projects).where(eq(projects.id, h.projectId));
+  if (project?.type === 'development') {
+    const months = await settingMonths(db, 'dlp.development_months', 60);
+    return { months, source: 'development', agreementNo: null, minimum: months };
+  }
   const { id } = await bookingOfHandover(db, { projectId: h.projectId, unit: h.unit, bookingId: h.bookingId ?? null, noBookingReason: h.noBookingReason ?? null });
   const agreed = id ? await agreementMonths(db, id) : null;
   if (agreed) return { ...agreed, source: 'agreement', minimum: null };

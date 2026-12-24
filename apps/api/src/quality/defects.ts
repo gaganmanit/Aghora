@@ -85,6 +85,16 @@ function plusDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * Pass 10, 4.2 (research J2): a defect ticket's due date. A typed date stands. A development
+ * unit's ticket is due `dlp.development_ticket_days` (30) after it is reported; any other the
+ * `dlp.ticket_sla_days` (7).
+ */
+export function dlpTicketDue(t: { development: boolean; reportedOn: string; typed?: string | null; slaDays: number; developmentDays: number }): string {
+  if (t.typed) return t.typed;
+  return plusDays(t.reportedOn, t.development ? t.developmentDays : t.slaDays);
+}
+
 async function checkAssignee(db: DbOrTx, type: 'user' | 'contractor' | undefined, userId?: string | null, contractorId?: string | null) {
   if (type === 'user') {
     const [u] = await db.select({ active: users.active, name: users.name }).from(users).where(eq(users.id, userId!));
@@ -559,10 +569,13 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       if (body.reportedOn > todayIst()) throw new DomainError('BAD_DATE', 422, 'A defect cannot be reported in the future');
       if (body.contractorId) await loadParty(tx, body.contractorId, ['contractor']);
       const sla = await getSetting<number>(tx, 'dlp.ticket_sla_days');
+      const developmentDays = (await getSetting<number | null>(tx, 'dlp.development_ticket_days').catch(() => null)) ?? 30;
+      const [p] = await tx.select({ type: projects.type }).from(projects).where(eq(projects.id, h.projectId));
+      const dueDate = dlpTicketDue({ development: p?.type === 'development', reportedOn: body.reportedOn, typed: body.dueDate, slaDays: sla, developmentDays });
       const docNo = await nextNumber(tx, DLP_TICKET_PREFIX, fyOf(body.reportedOn));
       const [row] = await tx
         .insert(dlpTickets)
-        .values({ ...body, contact: body.contact ?? null, contractorId: body.contractorId ?? null, dueDate: body.dueDate ?? plusDays(body.reportedOn, sla), docNo, createdBy: req.user.id })
+        .values({ ...body, contact: body.contact ?? null, contractorId: body.contractorId ?? null, dueDate, docNo, createdBy: req.user.id })
         .returning();
       await writeAudit(tx, { actor: req.user, ...audit, action: 'create', entity: 'dlp_tickets', entityId: row!.id, after: row });
       return row!.id;

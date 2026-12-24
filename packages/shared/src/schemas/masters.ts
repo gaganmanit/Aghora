@@ -283,6 +283,10 @@ export const SETTING_SCHEMAS = {
   "dashboard.role_defaults": dashboardRoleDefaultsSchema,
   /** Pass 10, 1.3: the portal's credit when the books start, and its month (null: start from the first GST document). */
   "gst.itc_opening": gstItcOpeningSchema.nullable(),
+  /** Pass 10, 4.2: the fewest defect repair months for a development unit (RERA Act section 14(3); CA or lawyer to confirm). */
+  "dlp.development_months": z.number().int().min(1).max(120),
+  /** Pass 10, 4.2: days a development unit's defect ticket may stay open. */
+  "dlp.development_ticket_days": z.number().int().min(1).max(365),
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**
