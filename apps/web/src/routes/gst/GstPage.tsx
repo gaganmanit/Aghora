@@ -10,6 +10,7 @@ import { bpsPct, monthLabel, useSearchParam } from '../../components/charts';
 import { Button, Callout, formatRupees, Input, PageHeader, StatCard, Tabs } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { AdvancesTab } from './AdvancesTab';
+import { CreditPanel } from './CreditPanel';
 import { OutwardTab } from './OutwardTab';
 import { ImportDialog, ReconTab } from './ReconTab';
 import { GST_KEY, type GstMonth } from './types';
@@ -87,6 +88,8 @@ export function GstPage() {
             className="col-span-2 xl:col-span-1"
           />
         </div>
+
+        {s && <CreditPanel key={`${period}-${s.portalCredit?.enteredAt ?? ''}`} period={period} s={s} canManage={canManage} />}
 
         <Callout tone="info" title="Prepared for your CA">
           Compare posted bills with the imported statement. Your CA reviews and files returns on the GST portal.

@@ -32,12 +32,16 @@ describe('GST summary lines', () => {
     const s = await gstSummary(w.db, '2026-10');
     expect(s.input.totals).toEqual({ cgst: -36_000, sgst: -36_000, igst: 0 });
     expect(s.itcLines.find((l) => l.key === 'debit_note_reversal')).toEqual({ key: 'debit_note_reversal', label: 'ITC reversed by debit notes', paise: 72_000, note: 'CA to confirm the month', heads: { cgst: 36_000, sgst: 36_000, igst: 0 } });
-    // Payable is as Pass 7 worked it out: the shortfall is paid, nothing is carried forward negative.
+    // Pass 10, 1.3: September's unused credit is carried into October, and it covers the shortfall.
+    // Nothing is carried forward negative.
+    expect(s.openingCredit).toEqual({ cgst: 36_000, sgst: 36_000, igst: 0 });
     expect({ netPayable: s.netPayable, carryForward: s.carryForward }).toEqual({
-      netPayable: utilise(s.output.totals, s.input.totals).netPayable,
+      netPayable: utilise(s.output.totals, { cgst: 0, sgst: 0, igst: 0 }).netPayable,
       carryForward: { cgst: 0, sgst: 0, igst: 0 },
     });
-    expect(s.netPayable).toEqual({ cgst: 36_000, sgst: 36_000, igst: 0 });
+    expect(s.netPayable).toEqual({ cgst: 0, sgst: 0, igst: 0 });
+    // Without the carried credit (Pass 7's working), the shortfall would be paid.
+    expect(utilise(s.output.totals, s.input.totals).netPayable).toEqual({ cgst: 36_000, sgst: 36_000, igst: 0 });
   });
 
   it('no shortfall, no line', async () => {

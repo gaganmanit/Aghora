@@ -1,12 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { GST_RECON_STATUSES, gstAdvanceAdjustSchema, gstAdvanceCreateSchema, gstr2bImportSchema, gstReconActionSchema, periodSchema } from '@aghora/shared';
-import { auditContext } from '../audit/audit.js';
+import { GST_RECON_STATUSES, gstAdvanceAdjustSchema, gstAdvanceCreateSchema, gstPortalCreditSchema, gstr2bImportSchema, gstReconActionSchema, periodSchema } from '@aghora/shared';
+import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
-import { gstr2bImports } from '../db/schema/gst.js';
+import { gstPortalCredit, gstr2bImports } from '../db/schema/gst.js';
 import { users } from '../db/schema/identity.js';
 import { gstSummary, monthRange } from '../reports/gst-summary.js';
 import { todayIst } from '../approvals/workflow.js';
@@ -42,8 +42,17 @@ export async function gstMonthSummary(db: DbOrTx, period: string) {
   const advances = await advancesForMonth(db, from, to);
   const holds = await gstHolds(db);
   const sum = (h: { cgst: number; sgst: number; igst: number }) => h.cgst + h.sgst + h.igst;
+  // Pass 10, 1.3: the portal's closing credit as typed, and portal less books per head.
+  const [portal] = await db.select().from(gstPortalCredit).where(eq(gstPortalCredit.period, period));
+  const portalCredit = portal ? { cgst: portal.cgstPaise, sgst: portal.sgstPaise, igst: portal.igstPaise, enteredAt: portal.enteredAt } : null;
+  const portalDifference = portal
+    ? { cgst: portal.cgstPaise - books.carryForward.cgst, sgst: portal.sgstPaise - books.carryForward.sgst, igst: portal.igstPaise - books.carryForward.igst }
+    : null;
   return {
     period,
+    openingCreditPaise: sum(books.openingCredit),
+    portalCredit,
+    portalDifference,
     outputTaxPaise: sum(books.output.totals),
     inputTaxPaise: sum(books.input.totals),
     netPayablePaise: sum(books.netPayable),
@@ -67,6 +76,20 @@ export async function gstRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/gst/summary', { preHandler: readers }, async (req) => {
     const q = periodQuery.parse(req.query);
     return app.db.transaction(tx => gstMonthSummary(tx, q.period ?? thisMonth()), snapshot);
+  });
+
+  /** Pass 10, 1.3: the electronic credit ledger's closing balance for a month, as typed from the portal. */
+  app.put('/api/gst/portal-credit/:period', { preHandler: managers }, async (req) => {
+    const { period } = z.object({ period: periodSchema }).parse(req.params);
+    const body = gstPortalCreditSchema.parse(req.body);
+    const { actor, audit } = ctx(req);
+    return app.db.transaction(async (tx) => {
+      const [before] = await tx.select().from(gstPortalCredit).where(eq(gstPortalCredit.period, period)).for('update');
+      const values = { period, ...body, enteredBy: actor.id, enteredAt: new Date() };
+      const [row] = await tx.insert(gstPortalCredit).values(values).onConflictDoUpdate({ target: gstPortalCredit.period, set: values }).returning();
+      await writeAudit(tx, { actor, ...audit, action: before ? 'update' : 'create', entity: 'gst_portal_credit', entityId: period, before: before ?? undefined, after: row });
+      return row!;
+    });
   });
 
   app.get('/api/gst/gstr2b/imports', { preHandler: readers }, async () => {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { gstItcOpeningSchema } from "../gstCredit";
 import { tdsSectionsSchema } from "./bills";
 import { paymentStagesSchema } from "./stages";
 import { budgetSplitSchema, dashboardRoleDefaultsSchema } from "./workspace";
@@ -279,4 +280,6 @@ export const SETTING_SCHEMAS = {
   "gst.qrmp_days": qrmpDaysSchema,
   /** Pass 9, 4.8: the dashboard design each role starts on (owner). */
   "dashboard.role_defaults": dashboardRoleDefaultsSchema,
+  /** Pass 10, 1.3: the portal's credit when the books start, and its month (null: start from the first GST document). */
+  "gst.itc_opening": gstItcOpeningSchema.nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;

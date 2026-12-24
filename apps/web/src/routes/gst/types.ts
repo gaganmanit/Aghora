@@ -64,7 +64,12 @@ export interface GstMonth {
   inputTaxPaise: number;
   netPayablePaise: number;
   carryForwardPaise: number;
-  books: { output: { totals: TaxSplit }; input: { totals: TaxSplit }; netPayable: TaxSplit; carryForward: TaxSplit };
+  /** Pass 10, 1.3: credit carried in from the month before, all heads. */
+  openingCreditPaise?: number;
+  /** Pass 10, 1.3: the portal's closing credit as typed, and portal less books by head. */
+  portalCredit?: (TaxSplit & { enteredAt: string }) | null;
+  portalDifference?: TaxSplit | null;
+  books: { output: { totals: TaxSplit }; input: { totals: TaxSplit }; netPayable: TaxSplit; carryForward: TaxSplit; openingCredit?: TaxSplit };
   advances: { taxOnAdvancesPaise: number; setOffPaise: number; openBalancePaise: number };
   reconciliation: ReconSummary;
   heldFromSuppliersPaise: number;

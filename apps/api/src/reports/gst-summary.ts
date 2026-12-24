@@ -1,5 +1,7 @@
 import { and, asc, between, eq, sql, type SQLWrapper } from 'drizzle-orm';
+import type { GstItcOpening } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
+import { getSetting } from '../masters/settings.js';
 import { debitNoteLines, debitNotes, purchaseBillLines, purchaseBills, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
 import { raBillLines, raBills } from '../db/schema/contracts.js';
 import { itc180, type Itc180 } from './itc180.js';
@@ -31,6 +33,8 @@ export interface GstUtilisation {
 
 export interface GstSummary {
   month: string;
+  /** Pass 10, 1.3: credit carried in from the month before (the chain worked out from the books). */
+  openingCredit: HeadAmounts;
   output: GstSide;
   /** Input credit net of the month's debit notes (so it ties to 1170-1172). */
   input: GstSide;
@@ -38,6 +42,7 @@ export interface GstSummary {
   debitNotes: GstSide;
   utilisation: GstUtilisation[];
   netPayable: HeadAmounts;
+  /** The closing credit: the month's input and the opening credit, less what was used. The next month's opening. */
   carryForward: HeadAmounts;
   /**
    * Pass 8, 1.5: credit lines shown on their own, each "CA to confirm the month". They do not
@@ -149,7 +154,7 @@ export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
  * back on posted debit notes (by note date, ITC-eligible bill lines). Cancelled documents
  * are excluded (only status 'posted' counts).
  */
-export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary> {
+async function monthBooks(db: DbOrTx, month: string): Promise<MonthBooks> {
   const { from, to } = monthRange(month);
   const out = await db
     .select({
@@ -230,8 +235,77 @@ export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary>
 
   const output = side(out);
   const input = side([...inn, ...ra, ...dn.map(negate)]);
+  return { output, input, debitNotes: side(dn), liability: { ...output.totals } };
+}
+
+/** What one month's documents give, before any carried credit. */
+interface MonthBooks {
+  output: GstSide;
+  input: GstSide;
+  debitNotes: GstSide;
+  /** What the month's credit is set against: the output tax. */
+  liability: HeadAmounts;
+}
+
+const addHeads = (a: HeadAmounts, b: HeadAmounts): HeadAmounts => ({ cgst: a.cgst + b.cgst, sgst: a.sgst + b.sgst, igst: a.igst + b.igst });
+const nextMonth = (m: string) => {
+  const [y, mo] = m.split('-').map(Number) as [number, number];
+  return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+};
+
+/**
+ * Pass 10, 1.3: where the chain of carried credit starts. Setting `gst.itc_opening` gives the month
+ * and the portal's credit then; when it is null, the chain starts at zero in the first month with a
+ * posted sales invoice, purchase bill (posting date), RA bill or debit note. Null: no GST documents.
+ */
+export async function creditChainStart(db: DbOrTx): Promise<{ month: string; opening: HeadAmounts } | null> {
+  const setting = await getSetting<GstItcOpening | null>(db, 'gst.itc_opening').catch(() => null);
+  if (setting) return { month: setting.month, opening: { cgst: setting.cgstPaise, sgst: setting.sgstPaise, igst: setting.igstPaise } };
+  const rows = await db.execute<{ first: string | null }>(sql`
+    select to_char(min(d), 'YYYY-MM') as first from (
+      select min(invoice_date) as d from sales_invoices where status = 'posted'
+      union all select min(posting_date) from purchase_bills where status = 'posted'
+      union all select min(bill_date) from ra_bills where status = 'posted'
+      union all select min(date) from debit_notes where status = 'posted'
+    ) x`);
+  const first = rows.rows[0]?.first;
+  return first ? { month: first, opening: zero() } : null;
+}
+
+/**
+ * Pass 10, 1.3: the credit carried into `month`, worked out from the books each time (never stored):
+ * from the chain's start, each month's input plus the credit carried in is set against its liability
+ * (Rule 88A order) and what is left goes to the next month. A month before the start has none.
+ */
+export async function openingCredit(db: DbOrTx, month: string): Promise<HeadAmounts> {
+  const start = await creditChainStart(db);
+  if (!start || month < start.month) return zero();
+  let credit = start.opening;
+  for (let m = start.month; m < month; m = nextMonth(m)) {
+    const b = await monthBooks(db, m);
+    credit = utilise(b.liability, addHeads(b.input.totals, credit)).carryForward;
+  }
+  return credit;
+}
+
+/**
+ * GST for a month: the month's own documents (monthBooks), the credit carried in from the month
+ * before, the Rule 88A set-off of both against the month's liability, and the Rule 37 lines.
+ */
+export async function gstSummary(db: DbOrTx, month: string): Promise<GstSummary> {
+  const b = await monthBooks(db, month);
+  const opening = await openingCredit(db, month);
   const rule37 = await itc180(db, month);
-  return { month, output, input, debitNotes: side(dn), ...utilise(output.totals, input.totals), itcLines: itcLines(input.totals, rule37), rule37 };
+  return {
+    month,
+    openingCredit: opening,
+    output: b.output,
+    input: b.input,
+    debitNotes: b.debitNotes,
+    ...utilise(b.liability, addHeads(b.input.totals, opening)),
+    itcLines: itcLines(b.input.totals, rule37),
+    rule37,
+  };
 }
 
 /**

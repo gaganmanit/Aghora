@@ -167,6 +167,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'gst.filing_frequency': 'monthly',
   'gst.qrmp_days': { gstr1: null, gstr3b: null },
   'dashboard.role_defaults': {},
+  // Pass 10, 1.3: the portal's GST credit when the books start (null: the chain starts at zero with the first GST document).
+  'gst.itc_opening': null,
 };
 
 export interface SeedOptions {

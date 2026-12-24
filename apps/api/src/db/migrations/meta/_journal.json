@@ -638,6 +638,13 @@
       "when": 1797305000000,
       "tag": "0094_purchase_bill_posting_date",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797305100000,
+      "tag": "0095_gst_credit_and_set_off",
+      "breakpoints": true
     }
   ]
 }

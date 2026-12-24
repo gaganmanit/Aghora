@@ -31,3 +31,4 @@ export * from "./schemas/payables";
 export * from "./compliance";
 export * from "./cashLimits";
 export * from "./gstin";
+export * from "./gstCredit";

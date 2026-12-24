@@ -185,3 +185,47 @@ export const gstAdvanceAdjustments = pgTable(
   },
   (t) => [index('gst_advance_adjustments_advance_idx').on(t.advanceId), check('gst_advance_adjustments_check', sql`${t.taxablePaise} > 0`)],
 );
+
+/** Pass 10, 1.3: the portal's electronic credit ledger closing balance for a month, as typed (audited). */
+export const gstPortalCredit = pgTable(
+  'gst_portal_credit',
+  {
+    period: text('period').primaryKey(),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+    enteredBy: uuid('entered_by')
+      .notNull()
+      .references(() => users.id),
+    enteredAt: timestamp('entered_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('gst_portal_credit_period_check', sql`${t.period} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`)],
+);
+
+/** Pass 10, 1.5: the set-off journal and GST payment of a month whose GSTR-3B is filed (draft vouchers). */
+export const gstSetOffs = pgTable(
+  'gst_set_offs',
+  {
+    period: text('period').primaryKey(),
+    journalVoucherId: uuid('journal_voucher_id')
+      .notNull()
+      .unique()
+      .references(() => vouchers.id),
+    paymentVoucherId: uuid('payment_voucher_id')
+      .unique()
+      .references(() => vouchers.id),
+    /** Utilisation steps and the cash by head, as worked out when the journal was made. */
+    computed: jsonb('computed').notNull(),
+    cpin: text('cpin'),
+    cin: text('cin'),
+    challanDate: date('challan_date'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('gst_set_offs_period_check', sql`${t.period} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+    check('gst_set_offs_payment_check', sql`${t.paymentVoucherId} is null or (${t.cpin} ~ '^[0-9]{14}$' and length(${t.cin}) between 3 and 40 and ${t.challanDate} is not null)`),
+  ],
+);
