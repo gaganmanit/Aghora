@@ -5,6 +5,7 @@ import {
   can,
   csvCell,
   dateSchema,
+  depreciationInputSchema,
   ERROR_MESSAGES,
   monthSchema,
   PARTNERS_MAX_INTEREST_BPS,
@@ -36,6 +37,7 @@ import { ledger, type LedgerReport } from './ledger.js';
 import { projectCost, type ProjectCostReport } from './project-cost.js';
 import { trialBalance, type TrialBalanceReport } from './trial-balance.js';
 import { goodsNotBilled } from '../bills/goodsNotBilled.js';
+import { depreciationJournalOf, depreciationSheet, makeDepreciationJournal } from './depreciation.js';
 
 const MAX_DAYBOOK_DAYS = 366;
 const DAY_MS = 86_400_000;
@@ -394,6 +396,34 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'settings', entityId: 'partners.interest_bps', before: { value: before }, after: { value: interestBps } });
     });
     return { interestBps };
+  });
+
+  /**
+   * Pass 10, 1.7: the year-end depreciation sheet, with the CA's rates in the query
+   * (`rates=accountId:bps,...`, `half=lineId,...` for additions at half rate), and the journal if made.
+   */
+  app.get('/api/reports/depreciation', guard, async (req, reply) => {
+    const pair = z.string().regex(/^[0-9a-f-]{36}:\d{1,5}$/i);
+    const q = z
+      .object({ fy: partnersFySchema, rates: z.string().max(10_000).optional(), half: z.string().max(80_000).optional() })
+      .strict()
+      .parse(req.query);
+    const rates = (q.rates ? q.rates.split(',').filter(Boolean) : []).map((p) => {
+      const [accountId, bps] = pair.parse(p).split(':');
+      return { accountId: accountId!, rateBps: Number(bps) };
+    });
+    const input = depreciationInputSchema.parse({ rates, halfRate: q.half ? q.half.split(',').filter(Boolean) : [] });
+    reply.header('cache-control', 'no-store');
+    const sheet = await depreciationSheet(app.db, q.fy, input);
+    return { ...sheet, journal: await depreciationJournalOf(app.db, q.fy) };
+  });
+
+  app.post('/api/reports/depreciation/:fy/journal', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {
+    const { fy } = z.object({ fy: partnersFySchema }).parse(req.params);
+    const body = depreciationInputSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const voucher = await app.db.transaction((tx) => makeDepreciationJournal(tx, fy, body, actor, audit));
+    return reply.code(201).send(voucher);
   });
 
   /**

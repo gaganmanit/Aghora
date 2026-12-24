@@ -104,3 +104,17 @@ export const partnerYearEnds = pgTable('partner_year_ends', {
     .references(() => users.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Pass 10, 1.7: one depreciation journal per financial year, with the sheet it was made from. */
+export const depreciationRuns = pgTable('depreciation_runs', {
+  fy: text('fy').primaryKey(),
+  voucherId: uuid('voucher_id')
+    .notNull()
+    .unique()
+    .references(() => vouchers.id),
+  computed: jsonb('computed').notNull(),
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => users.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

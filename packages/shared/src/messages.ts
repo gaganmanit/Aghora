@@ -364,4 +364,8 @@ export const ERROR_MESSAGES = {
   NOTHING_TO_PAY: (month: string) => `No GST is left to pay in cash for ${month}.`,
   GST_PAID_FROM_BANK: 'GST is paid from a bank account. Choose the bank the challan was paid from.',
   SET_OFF_CHANGED: 'This entry copies the GST portal. Keep its lines and date as they were made, or cancel it and make it again.',
+  DEPRECIATION_EXISTS: "This year's depreciation journal is already made. Cancel it first to make it again.",
+  DEPRECIATION_WORKING_REQUIRED: "Attach the CA's depreciation working before sending the journal for approval.",
+  NOTHING_TO_DEPRECIATE: "No rate gives a figure. Type the CA's rate for at least one asset ledger.",
+  DEPRECIATION_CHANGED: 'This journal was made from the depreciation sheet. Keep its lines and date as they were made, or cancel it and make it again.',
 } as const;

@@ -73,3 +73,20 @@ export type VoucherPatch = z.infer<typeof voucherPatchSchema>;
  * (section 269ST, 1961 Act; CA to confirm the 2025 Act section). Sent with the approval.
  */
 export const cashLimitReasonSchema = z.string().trim().min(3, "Give a reason of at least 3 characters").max(300);
+
+/**
+ * Pass 10, 1.7: the year-end depreciation sheet's inputs: each asset ledger's rate from the CA
+ * (basis points, 0 to 100%) and the addition lines (journal line ids) taken at half the rate.
+ */
+export const depreciationInputSchema = z
+  .object({
+    rates: z
+      .array(z.object({ accountId: z.string().uuid(), rateBps: z.number().int().min(0, "The rate is 0% to 100%").max(10_000, "The rate is 0% to 100%") }).strict())
+      .max(200),
+    halfRate: z.array(z.string().uuid()).max(2000).default([]),
+  })
+  .strict();
+export type DepreciationInput = z.infer<typeof depreciationInputSchema>;
+
+/** Shown on the depreciation sheet and its journal. */
+export const DEPRECIATION_NOTE = "Rates, blocks and the half-year rule: CA to confirm.";

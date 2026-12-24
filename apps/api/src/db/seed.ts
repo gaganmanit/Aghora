@@ -99,6 +99,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '5900', name: 'Round Off', parent: '5000' },
   { code: '5950', name: "Interest on Partners' Capital", parent: '5000' },
   { code: '5960', name: "Partners' Remuneration", parent: '5000' },
+  /** Pass 10, 1.7: the year's depreciation, credited straight to each asset ledger (written-down value). */
+  { code: '5970', name: 'Depreciation', parent: '5000' },
 ];
 
 const KIND_BY_FIRST_DIGIT: Record<string, AccountKind> = {
