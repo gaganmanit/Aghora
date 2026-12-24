@@ -574,3 +574,13 @@ export const finalAccountSaveSchema = z
 export type FinalAccountSave = z.infer<typeof finalAccountSaveSchema>;
 export const finalAccountSignSchema = z.object({ signedDocumentId: uuid.nullish(), signedOn: dateSchema }).strict();
 export const finalAccountReopenSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();
+
+/** 2.4: a client's TDS line as seen in Form 168 (earlier 26AS). */
+export const clientTdsSeenSchema = z
+  .object({
+    seenOn: dateSchema,
+    seenPaise: paise.refine((p) => p > 0, "Enter the amount seen"),
+    note: z.string().trim().max(300).nullish(),
+  })
+  .strict();
+export type ClientTdsSeen = z.infer<typeof clientTdsSeenSchema>;

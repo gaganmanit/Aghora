@@ -1,7 +1,7 @@
 import { AGING_BUCKETS, AGING_LABEL, CLIENT_DEBTORS_ACCOUNT, formatINR, type AgingBucket } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { BookOpenText, CalendarDays, HandCoins, Hourglass, IndianRupee, Wallet } from 'lucide-react';
+import { BookOpenText, CalendarDays, HandCoins, Hourglass, IndianRupee, ReceiptIndianRupee, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { matches } from '../../components/DocStatusTabs';
@@ -85,11 +85,17 @@ export function ReceivablesPage() {
         title="Receivables"
         description="Posted demands still unpaid, aged from the invoice date. Payments settle the oldest demand first."
         actions={
+          <div className="flex flex-wrap items-center gap-3">
+          <Link to="/receivables/client-tds" className="inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap text-blue-700 hover:underline">
+            <ReceiptIndianRupee className="size-4" aria-hidden="true" />
+            TDS deducted from us
+          </Link>
           <label className="flex shrink-0 items-center gap-2 text-sm whitespace-nowrap text-slate-600">
             <CalendarDays className="size-4 text-slate-400" aria-hidden="true" />
             As of
             <Input type="date" value={asOf} max={todayIst()} className="w-40" onChange={(e) => e.target.value && setAsOf(e.target.value)} />
           </label>
+          </div>
         }
       />
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">

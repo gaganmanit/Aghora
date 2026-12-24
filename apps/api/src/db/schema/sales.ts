@@ -1,7 +1,7 @@
 import type { AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { journalEntries } from './accounting.js';
+import { journalEntries, journalLines } from './accounting.js';
 import { salesCreditNotes, salesInvoices } from './bills.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
@@ -659,6 +659,23 @@ export const bookingFinalAccounts = pgTable(
     check('booking_final_accounts_status_check', sql`${t.status} in ('draft','signed')`),
     check('booking_final_accounts_signed_check', sql`${t.status} <> 'signed' or (${t.signedDocumentId} is not null and ${t.signedOn} is not null and ${t.snapshot} is not null)`),
   ],
+);
+
+/**
+ * Pass 10, 2.4 (0103): a TDS Receivable (1180) line a client deducted, as seen in Form 168 (earlier
+ * 26AS): the date, the amount seen (never more than the line) and a note. Typed, not imported.
+ */
+export const clientTdsChecks = pgTable(
+  'client_tds_checks',
+  {
+    journalLineId: uuid('journal_line_id').primaryKey().references(() => journalLines.id),
+    seenOn: date('seen_on').notNull(),
+    seenPaise: money('seen_paise'),
+    note: text('note'),
+    checkedBy: uuid('checked_by').notNull().references(() => users.id),
+    checkedAt: timestamp('checked_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('client_tds_checks_paise_check', sql`${t.seenPaise} > 0`)],
 );
 
 export const CHOICE_STATUSES = ['open', 'chosen', 'withdrawn'] as const;

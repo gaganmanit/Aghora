@@ -1,6 +1,7 @@
 import { formatINR, roundDiv } from "./money";
 import { daysBetween } from "./schemas/inventory";
 import { amountInWords } from "./words";
+import { periodLabel, TDS_SECTION_393_NOTE } from "./compliance";
 
 /**
  * Sales, quotations, bookings and JV land: constants and the money maths the API and the web
@@ -560,6 +561,15 @@ export function creditShareText(c: { clientName: string; creditNo: number; descr
 
 /** Pass 10, 2.2: the GST note shown with every agreed credit and credit note. */
 export const CREDIT_NOTE_GST_NOTE = "Credit note under section 34 of the CGST Act. CA to confirm.";
+
+/** Pass 10, 2.4: the heading note of "TDS deducted from us". */
+export const CLIENT_TDS_NOTE = `Form 168 (earlier 26AS). ${TDS_SECTION_393_NOTE}.`;
+
+/** Pass 10, 2.4: asking a client for the TDS certificate of a quarter (`quarter` as "2026-Q3"). */
+export function clientTdsShareText(c: { clientName: string; amountPaise: number; quarter: string }): string {
+  const text = `Dear ${c.clientName}, please send the TDS certificate (Form 16A, may now be Form 131 under the Income-tax Act 2025; CA to confirm) for ${rupeesText(c.amountPaise)} deducted in ${periodLabel(c.quarter)}. – Aghora Buildcon`;
+  return text.length <= WHATSAPP_TEXT_LIMIT ? text : `${text.slice(0, WHATSAPP_TEXT_LIMIT - 1)}…`;
+}
 
 /** Pass 8, 2.3: the text sent with a client's receipt. */
 export function receiptShareText(r: { amountPaise: number; instrumentRef: string | null; cashOrBank: "cash" | "bank"; date: string; bookingNo: string; rvNo: string }): string {

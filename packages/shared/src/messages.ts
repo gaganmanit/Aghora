@@ -386,4 +386,5 @@ export const ERROR_MESSAGES = {
   FINAL_ACCOUNT_SIGNED: 'The final account is signed, so its figures are fixed. The owner can reopen it with a reason.',
   FINAL_ACCOUNT_NOT_SAVED: 'Save the final account first, then mark it signed.',
   FINAL_ACCOUNT_NOT_SIGNED: 'Only a signed final account can be reopened.',
+  SEEN_MORE_THAN_DEDUCTED: 'The amount seen in Form 168 is more than the TDS on this receipt. Check the figure.',
 } as const;

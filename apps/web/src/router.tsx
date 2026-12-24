@@ -150,6 +150,7 @@ const ClientStatementPage = lazyPage(() => import('./routes/sales/ClientStatemen
 const ReraQuarterPrintPage = lazyPage(() => import('./routes/jv/ReraQuarter'), 'ReraQuarterPrintPage');
 // Pass 10, Group 2.
 const CreditNoteDetailPage = lazyPage(() => import('./routes/invoices/CreditNoteDetailPage'), 'CreditNoteDetailPage');
+const ClientTdsPage = lazyPage(() => import('./routes/sales/ClientTdsPage'), 'ClientTdsPage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -913,6 +914,8 @@ const reraQuarterPrintRoute = createRoute({
 
 // Pass 10, Group 2: the sales credit note.
 const creditNoteDetailRoute = detailRoute('/credit-notes/$id', '/invoices', CreditNoteDetailPage);
+// Pass 10, 2.4: TDS deducted from us by clients, checked against Form 168.
+const clientTdsRoute = createRoute({ getParentRoute: () => appRoute, path: '/receivables/client-tds', beforeLoad: guardSection('/receivables'), component: ClientTdsPage });
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1020,6 +1023,7 @@ const routeTree = rootRoute.addChildren([
     reraQuarterPrintRoute,
     issueSlipRoute,
     creditNoteDetailRoute,
+    clientTdsRoute,
     notFoundRoute,
   ]),
 ]);
