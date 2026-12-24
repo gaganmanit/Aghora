@@ -153,6 +153,8 @@ const CreditNoteDetailPage = lazyPage(() => import('./routes/invoices/CreditNote
 const ClientTdsPage = lazyPage(() => import('./routes/sales/ClientTdsPage'), 'ClientTdsPage');
 const WipWorksheetPage = lazyPage(() => import('./routes/sales/WipWorksheet'), 'WipWorksheetPage');
 const ReraYearPage = lazyPage(() => import('./routes/jv/ReraYear'), 'ReraYearPage');
+// Pass 10, Group 3.
+const StockAsOnPage = lazyPage(() => import('./routes/purchase/StockAsOn'), 'StockAsOnPage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -933,6 +935,9 @@ const reraYearRoute = createRoute({
   },
 });
 
+// Pass 10, 3.1: stock as on a date.
+const stockAsOnRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock/as-on', beforeLoad: guardSection('/stock'), component: StockAsOnPage });
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   ssoRoute,
@@ -1042,6 +1047,7 @@ const routeTree = rootRoute.addChildren([
     clientTdsRoute,
     wipRoute,
     reraYearRoute,
+    stockAsOnRoute,
     notFoundRoute,
   ]),
 ]);

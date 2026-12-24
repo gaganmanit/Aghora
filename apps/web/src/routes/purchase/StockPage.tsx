@@ -1,7 +1,7 @@
 import { can, ERROR_MESSAGES, formatINR, RECOVERY, type Role } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowDownLeft, ArrowUpRight, Boxes, Hammer, IndianRupee, Layers, TriangleAlert, Undo2, Warehouse } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Boxes, CalendarDays, Hammer, IndianRupee, Layers, TriangleAlert, Undo2, Warehouse } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, fetchMe } from '../../api';
 import { useTabParam } from '../../components/charts';
@@ -149,7 +149,13 @@ export function StockPage() {
         title="Site stock"
         description="Accepted deliveries less material issued to work, per site."
         actions={
-          canIssue && (
+          <>
+            {/* Pass 10, 3.1: stock as on a date, with print and CSV. */}
+            <Link to="/stock/as-on" className={buttonClass({ variant: 'secondary' })}>
+              <CalendarDays className="size-4" aria-hidden="true" />
+              As on a date
+            </Link>
+            {canIssue && (
             <>
               {/* Pass 9, 3.1: several items to one contractor on one slip. */}
               <Link to="/stock/issue" className={buttonClass({ variant: 'secondary' })}>
@@ -160,7 +166,8 @@ export function StockPage() {
                 Issue to work
               </Button>
             </>
-          )
+            )}
+          </>
         }
       />
 

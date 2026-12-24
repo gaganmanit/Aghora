@@ -30,10 +30,16 @@ import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
 import { DomainError, conflict } from '../errors.js';
+import { rupees, toCsv } from '../reports/routes.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from './common.js';
 import { assertStockIssueOperator, findStockIssueRequest, lockStockIssueRequest, replayStockIssueRequest, stockIssueRequestFields } from './stockIssueRequest.js';
 
 const balanceQuery = z.object({ projectId: z.string().uuid().optional() });
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a date');
+const summaryQuery = z
+  .object({ from: isoDate, to: isoDate, projectId: z.string().uuid().transform((id) => id.toLowerCase()).optional(), format: z.enum(['json', 'csv']).optional() })
+  .strict()
+  .refine((q) => q.from <= q.to, { message: 'The from date must not be after the to date', path: ['from'] });
 const movementQuery = z.object({ projectId: z.string().uuid().optional(), itemId: z.string().uuid().optional() });
 const returnParams = z.object({ movementId: z.string().uuid().transform((id) => id.toLowerCase()) }).strict();
 const issueRequestParams = z.object({ requestId: z.string().uuid().transform((id) => id.toLowerCase()) }).strict();
@@ -384,6 +390,117 @@ export async function stockBalances(db: DbOrTx, f: { projectId?: string; project
   });
 }
 
+/**
+ * Pass 10, 3.1: stock as on a date, from stock movements only (ruling 8). Per project and item:
+ * opening (movements before `from`), received (GRN_IN, TRANSFER_IN), issued (ISSUE less RETURN,
+ * and TRANSFER_OUT), wasted (WASTAGE), adjusted (ADJUSTMENT, signed) and closing (movements up
+ * to `to`), quantity and value. Per project, the 1195 Site Stock balance as on `to` and its
+ * difference from the closing value (ledger − closing). Rows with nothing in them are left out.
+ */
+export async function stockSummary(db: DbOrTx, q: { from: string; to: string; projectId?: string; projectIds?: string[] }) {
+  if (q.projectIds?.length === 0) return { from: q.from, to: q.to, rows: [], projects: [] };
+  const scope = (col: SQL) =>
+    and(
+      q.projectId ? sql`${col} = ${q.projectId}::uuid` : undefined,
+      q.projectIds ? sql`${col} in (${sql.join(q.projectIds.map((id) => sql`${id}::uuid`), sql`, `)})` : undefined,
+    ) ?? sql`true`;
+  const result = await db.execute<{
+    project_id: string; project_code: string; project_name: string; item_id: string; item_code: string; item_name: string; uom: string;
+    opening_qty: string; opening_value: string; received_qty: string; received_value: string; issued_qty: string; issued_value: string;
+    wasted_qty: string; wasted_value: string; adjusted_qty: string; adjusted_value: string; closing_qty: string; closing_value: string;
+  }>(sql`
+    with m as (
+      select project_id, item_id, type, qty, value_paise, date < ${q.from}::date as before
+      from stock_movements where date <= ${q.to}::date and ${scope(sql`project_id`)}
+    ), s as (
+      select project_id, item_id,
+        coalesce(sum(qty) filter (where before), 0) as opening_qty,
+        coalesce(sum(value_paise) filter (where before), 0) as opening_value,
+        coalesce(sum(qty) filter (where not before and type in ('GRN_IN', 'TRANSFER_IN')), 0) as received_qty,
+        coalesce(sum(value_paise) filter (where not before and type in ('GRN_IN', 'TRANSFER_IN')), 0) as received_value,
+        coalesce(-sum(qty) filter (where not before and type in ('ISSUE', 'RETURN', 'TRANSFER_OUT')), 0) as issued_qty,
+        coalesce(-sum(value_paise) filter (where not before and type in ('ISSUE', 'RETURN', 'TRANSFER_OUT')), 0) as issued_value,
+        coalesce(-sum(qty) filter (where not before and type = 'WASTAGE'), 0) as wasted_qty,
+        coalesce(-sum(value_paise) filter (where not before and type = 'WASTAGE'), 0) as wasted_value,
+        coalesce(sum(qty) filter (where not before and type = 'ADJUSTMENT'), 0) as adjusted_qty,
+        coalesce(sum(value_paise) filter (where not before and type = 'ADJUSTMENT'), 0) as adjusted_value,
+        sum(qty) as closing_qty, sum(value_paise) as closing_value,
+        bool_or(not before) as moved
+      from m group by 1, 2
+    )
+    select s.project_id, p.code as project_code, p.name as project_name, s.item_id, it.code as item_code, it.name as item_name, it.uom,
+      s.opening_qty::numeric(14,3)::text as opening_qty, s.opening_value::text as opening_value,
+      s.received_qty::numeric(14,3)::text as received_qty, s.received_value::text as received_value,
+      s.issued_qty::numeric(14,3)::text as issued_qty, s.issued_value::text as issued_value,
+      s.wasted_qty::numeric(14,3)::text as wasted_qty, s.wasted_value::text as wasted_value,
+      s.adjusted_qty::numeric(14,3)::text as adjusted_qty, s.adjusted_value::text as adjusted_value,
+      s.closing_qty::numeric(14,3)::text as closing_qty, s.closing_value::text as closing_value
+    from s join projects p on p.id = s.project_id join items it on it.id = s.item_id
+    where s.moved or s.closing_qty <> 0 or s.closing_value <> 0
+    order by p.code, it.name
+  `);
+  const rows = result.rows.map((r) => ({
+    projectId: r.project_id,
+    projectCode: r.project_code,
+    projectName: r.project_name,
+    itemId: r.item_id,
+    itemCode: r.item_code,
+    itemName: r.item_name,
+    uom: r.uom,
+    openingQty: r.opening_qty,
+    openingValuePaise: Number(r.opening_value),
+    receivedQty: r.received_qty,
+    receivedValuePaise: Number(r.received_value),
+    issuedQty: r.issued_qty,
+    issuedValuePaise: Number(r.issued_value),
+    wastedQty: r.wasted_qty,
+    wastedValuePaise: Number(r.wasted_value),
+    adjustedQty: r.adjusted_qty,
+    adjustedValuePaise: Number(r.adjusted_value),
+    closingQty: r.closing_qty,
+    closingValuePaise: Number(r.closing_value),
+  }));
+  const ledger = await db.execute<{ project_id: string; project_code: string; paise: string }>(sql`
+    select l.project_id, p.code as project_code, sum(l.debit_paise - l.credit_paise)::text as paise
+    from journal_lines l
+    join journal_entries e on e.id = l.entry_id
+    join accounts a on a.id = l.account_id
+    join projects p on p.id = l.project_id
+    where a.system_key = ${SITE_STOCK_ACCOUNT} and e.date <= ${q.to}::date and ${scope(sql`l.project_id`)}
+    group by 1, 2
+  `);
+  const byProject = new Map<string, { projectId: string; projectCode: string; closingValuePaise: number; ledgerPaise: number; differencePaise: number }>();
+  const at = (projectId: string, projectCode: string) => {
+    let p = byProject.get(projectId);
+    if (!p) byProject.set(projectId, (p = { projectId, projectCode, closingValuePaise: 0, ledgerPaise: 0, differencePaise: 0 }));
+    return p;
+  };
+  for (const r of rows) at(r.projectId, r.projectCode).closingValuePaise += r.closingValuePaise;
+  for (const l of ledger.rows) at(l.project_id, l.project_code).ledgerPaise = Number(l.paise);
+  const projectRows = [...byProject.values()]
+    .map((p) => ({ ...p, differencePaise: p.ledgerPaise - p.closingValuePaise }))
+    .filter((p) => p.closingValuePaise !== 0 || p.ledgerPaise !== 0 || rows.some((r) => r.projectId === p.projectId))
+    .sort((a, b) => a.projectCode.localeCompare(b.projectCode));
+  return { from: q.from, to: q.to, rows, projects: projectRows };
+}
+export type StockSummary = Awaited<ReturnType<typeof stockSummary>>;
+
+/** The summary as a CSV: one row per project and item (quantities, and rupees for the office). */
+export function stockSummaryCsv(s: StockSummary, withValues: boolean): string {
+  const header = ['site', 'item', 'uom', 'opening', 'received', 'issued', 'wasted', 'adjusted', 'closing', ...(withValues ? ['closing_value'] : [])];
+  const lines = s.rows.map((r) => [
+    r.projectCode, r.itemName, r.uom, r.openingQty, r.receivedQty, r.issuedQty, r.wastedQty, r.adjustedQty, r.closingQty,
+    ...(withValues ? [rupees(r.closingValuePaise)] : []),
+  ]);
+  if (withValues) {
+    for (const p of s.projects) {
+      lines.push([p.projectCode, `Site stock ledger (1195) on ${s.to}`, '', '', '', '', '', '', '', rupees(p.ledgerPaise)]);
+      lines.push([p.projectCode, 'Difference (ledger less stock)', '', '', '', '', '', '', '', rupees(p.differencePaise)]);
+    }
+  }
+  return toCsv(header, lines);
+}
+
 /** Movements newest first (at most 300). */
 export async function stockMovementRows(db: DbOrTx, f: { projectId?: string; itemId?: string; projectIds?: string[] }) {
   if (f.projectIds?.length === 0) return [];
@@ -523,6 +640,26 @@ export async function stockRoutes(app: FastifyInstance): Promise<void> {
     if (projectId) assertProjectAccess(req.user, projectId);
     const rows = await lowStock(app.db, { projectIds: projectId ? [projectId] : req.user.role === 'supervisor' ? req.user.projectIds : undefined });
     return { rows };
+  });
+
+  /**
+   * Pass 10, 3.1: stock as on a date. The office sees every site with values and the 1195 tie;
+   * a supervisor sees their own sites, quantities only (as /api/stock/balances).
+   */
+  app.get('/api/stock/summary', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const q = summaryQuery.parse(req.query);
+    if (q.projectId) assertProjectAccess(req.user, q.projectId);
+    const sup = req.user.role === 'supervisor';
+    const s = await stockSummary(app.db, { from: q.from, to: q.to, projectId: q.projectId, projectIds: sup ? req.user.projectIds : undefined });
+    if (q.format === 'csv') {
+      return reply
+        .header('content-type', 'text/csv; charset=utf-8')
+        .header('content-disposition', `attachment; filename="stock-${q.from}-to-${q.to}.csv"`)
+        .send(stockSummaryCsv(s, !sup));
+    }
+    if (!sup) return s;
+    return { from: s.from, to: s.to, rows: s.rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.endsWith('Paise')))) };
   });
 
   app.get('/api/stock/movements', { preHandler: app.authenticate }, async (req) => {
