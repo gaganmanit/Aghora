@@ -628,6 +628,39 @@ export const bookingCredits = pgTable(
   ],
 );
 
+/** Pass 10, 2.3 (0102): a floor as measured jointly with the client. */
+export interface FinalAccountFloor {
+  name: string;
+  areaSqft: string;
+}
+
+/**
+ * Pass 10, 2.3 (0102): the client's final account at handover. Signing freezes every figure in
+ * `snapshot`; it never changes the booking value or raises a demand.
+ */
+export const bookingFinalAccounts = pgTable(
+  'booking_final_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').notNull().unique().references(() => bookings.id),
+    floors: jsonb('floors').$type<FinalAccountFloor[]>().notNull(),
+    /** Per sq ft, before GST. */
+    ratePaise: money('rate_paise'),
+    rateNote: text('rate_note'),
+    measurementDocumentId: uuid('measurement_document_id').references(() => dmsDocuments.id),
+    status: text('status', { enum: ['draft', 'signed'] }).notNull().default('draft'),
+    signedDocumentId: uuid('signed_document_id').references(() => dmsDocuments.id),
+    signedOn: date('signed_on'),
+    snapshot: jsonb('snapshot').$type<Record<string, unknown>>(),
+    ...created(),
+  },
+  (t) => [
+    check('booking_final_accounts_rate_check', sql`${t.ratePaise} > 0`),
+    check('booking_final_accounts_status_check', sql`${t.status} in ('draft','signed')`),
+    check('booking_final_accounts_signed_check', sql`${t.status} <> 'signed' or (${t.signedDocumentId} is not null and ${t.signedOn} is not null and ${t.snapshot} is not null)`),
+  ],
+);
+
 export const CHOICE_STATUSES = ['open', 'chosen', 'withdrawn'] as const;
 
 /**

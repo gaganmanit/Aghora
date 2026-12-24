@@ -561,3 +561,16 @@ export type BookingCreditCreate = z.infer<typeof bookingCreditCreateSchema>;
 export const bookingCreditAgreeSchema = z.object({ agreedDocumentId: uuid.nullish() }).strict();
 export const bookingCreditWithdrawSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();
 
+/** 2.3: the final account as the office saves it: floors measured jointly, and the rate per sq ft before GST. */
+export const finalAccountSaveSchema = z
+  .object({
+    floors: z.array(z.object({ name: text(80), areaSqft: areaSchema }).strict()).min(1, "Add at least one floor").max(20),
+    ratePaise: paise.refine((p) => p > 0, "Enter the rate"),
+    /** Why the rate differs from the agreed one (FINAL_RATE_NEEDS_NOTE when it does and this is empty). */
+    rateNote: z.string().trim().max(300).nullish(),
+    measurementDocumentId: uuid.nullish(),
+  })
+  .strict();
+export type FinalAccountSave = z.infer<typeof finalAccountSaveSchema>;
+export const finalAccountSignSchema = z.object({ signedDocumentId: uuid.nullish(), signedOn: dateSchema }).strict();
+export const finalAccountReopenSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();

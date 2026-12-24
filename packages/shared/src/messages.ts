@@ -381,4 +381,9 @@ export const ERROR_MESSAGES = {
   CREDIT_NOT_PROPOSED: 'Only a credit waiting for the client can be agreed.',
   CREDIT_ALREADY_APPLIED: 'This credit is already taken off a demand or given by a credit note. Cancel that first.',
   CREDIT_WITHDRAWN: 'This credit was withdrawn.',
+  FINAL_RATE_NEEDS_NOTE: 'The rate differs from the agreed one. Say why in the rate note.',
+  FINAL_ACCOUNT_NEEDS_SCAN: 'File the final account signed by both sides in Documents first, under the client or the project, then mark it signed.',
+  FINAL_ACCOUNT_SIGNED: 'The final account is signed, so its figures are fixed. The owner can reopen it with a reason.',
+  FINAL_ACCOUNT_NOT_SAVED: 'Save the final account first, then mark it signed.',
+  FINAL_ACCOUNT_NOT_SIGNED: 'Only a signed final account can be reopened.',
 } as const;

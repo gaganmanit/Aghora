@@ -1,20 +1,18 @@
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { defaultAgreement } from '@aghora/shared';
 import { evaluateEscalations } from '../alerts/escalations.js';
 import { todayIst } from '../approvals/workflow.js';
 import { escalationRules, escalationTickets } from '../db/schema/alerts.js';
 import { auditLog } from '../db/schema/documents.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { uploadSignedAgreement } from './agreementFixture.js';
 import { bookingDates } from './bookingDates.js';
+import { signedBooking } from './signedBookingFixture.js';
 import { addDays } from './common.js';
 
 // Pass 10, 2.1 (research Q1): the promised and actual dates on the booking.
 let w: BillWorld;
 let bookingId: string;
 let bookingNo: string;
-let sequence = 0;
 const today = todayIst();
 const ok = (res: { statusCode: number; body: string }, status = 200) => {
   expect(res.statusCode, res.body).toBe(status);
@@ -28,69 +26,9 @@ const go = (actor: Signed, method: 'GET' | 'POST' | 'PUT', path: string, body?: 
 const open = () => w.db.select().from(escalationTickets).where(and(eq(escalationTickets.source, 'completion_near'), eq(escalationTickets.status, 'open')));
 const at = (date: string) => new Date(`${date}T06:00:00Z`);
 
-/** A turnkey booking whose signed agreement (revision 1) promises 2027-01-15 to 2027-06-30. */
-async function signedBooking() {
-  const lead = ok(await go(w.accountant, 'POST', '/api/leads', { name: 'Mrs A. Sharma (fictional)', phone: '9826000071', source: 'referral', location: 'Bhopal' }), 201);
-  const q = ok(
-    await go(w.accountant, 'POST', '/api/quotations', {
-      leadId: lead.id,
-      quoteDate: today,
-      validUntil: addDays(today, 30),
-      floors: [{ name: 'Ground floor', areaSqft: '1000' }],
-      tiers: [
-        { tier: 'essential', ratePaise: 145000 },
-        { tier: 'smart', ratePaise: 155000 },
-        { tier: 'premium', ratePaise: 170000 },
-      ],
-      stages: [
-        { name: 'Advance', bps: 1000 },
-        { name: 'Handover', bps: 9000 },
-      ],
-    }),
-    201,
-  );
-  const state = ok(await go(w.owner, 'GET', `/api/quotations/${q.id}/agreement`));
-  const draft = defaultAgreement('premium');
-  draft.details.startDate = '2027-01-15';
-  draft.details.completionDate = '2027-06-30';
-  draft.details.number = 'AGR-FIX-' + ++sequence;
-  ok(await go(w.owner, 'PUT', `/api/quotations/${q.id}/agreement`, { revision: 0, basis: state.basis, draft }));
-  ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/submit`, {}));
-  ok(await go(w.owner, 'POST', `/api/quotations/${q.id}/approve`, {}));
-  ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/send`, {}));
-  const accepted = ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/accept`, { tier: 'premium' }));
-  const b = ok(
-    await go(w.owner, 'POST', `/api/leads/${accepted.leadId}/convert`, {
-      quotationId: q.id,
-      tier: 'premium',
-      agreementRevision: 1,
-      client: { partyId: w.gstClientId },
-      project: { code: 'DATES-' + sequence, name: 'Fictional villa', siteAddress: 'Bhopal', stateCode: '23' },
-      bookingDate: today,
-    }),
-    201,
-  );
-  const signed = await uploadSignedAgreement(w.app, w.owner, b.id, {
-    clientSigner: 'Mrs A. Sharma (fictional)',
-    aghoraSigner: 'Fictional Partner',
-    clientSignedOn: today,
-    aghoraSignedOn: today,
-    clientConfirmed: 'true',
-    aghoraConfirmed: 'true',
-    quotationId: q.id,
-    quotationVersion: String(accepted.version),
-    agreementRevision: '1',
-    tier: 'premium',
-    taxablePaise: String(b.agreementValuePaise),
-  });
-  const booked = ok(signed);
-  expect(booked.stage).toBe('booked');
-  return { id: booked.id as string, bookingNo: booked.bookingNo as string, projectCode: 'DATES-' + sequence };
-}
-
 beforeAll(async () => {
   w = await billWorld();
-  const b = await signedBooking();
+  const b = await signedBooking(w);
   bookingId = b.id;
   bookingNo = b.bookingNo;
 }, 90_000);
@@ -129,7 +67,7 @@ describe('promised and actual dates on the booking', () => {
     expect(tickets).toHaveLength(1);
     expect(tickets[0]).toMatchObject({ entityType: 'booking', entityId: bookingId });
     expect(tickets[0]!.projectId).not.toBeNull();
-    expect(tickets[0]!.title).toBe(`Promised completion 30 Jun 2027: ${bookingNo}, DATES-1. Not recorded as finished.`);
+    expect(tickets[0]!.title).toBe(`Promised completion 30 Jun 2027: ${bookingNo}, SIGNED-1. Not recorded as finished.`);
     expect(tickets[0]!.title).not.toContain('₹');
     expect(tickets[0]!.since.toISOString()).toBe('2027-05-30T18:30:00.000Z');
   });

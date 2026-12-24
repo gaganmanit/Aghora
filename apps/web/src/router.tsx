@@ -145,6 +145,7 @@ const WoVariationPage = lazyPage(() => import('./routes/contracts/WoVariation'),
 const ProgressUpdatePage = lazyPage(() => import('./routes/site/ProgressUpdatePage'), 'ProgressUpdatePage');
 const PartyStatementPage = lazyPage(() => import('./routes/reports/PartyStatementPage'), 'PartyStatementPage');
 const ReceiptPrintPage = lazyPage(() => import('./routes/sales/ReceiptPrintPage'), 'ReceiptPrintPage');
+const FinalAccountPrintPage = lazyPage(() => import('./routes/sales/FinalAccountPrint'), 'FinalAccountPrintPage');
 const ClientStatementPage = lazyPage(() => import('./routes/sales/ClientStatement'), 'ClientStatementPage');
 const ReraQuarterPrintPage = lazyPage(() => import('./routes/jv/ReraQuarter'), 'ReraQuarterPrintPage');
 // Pass 10, Group 2.
@@ -784,6 +785,8 @@ const agreementRoute = detailRoute('/quotations/$id/agreement', '/agreements', A
 const quotationPrintRoute = detailRoute('/quotations/$id/print', '/quotations', QuotationPrintPage);
 const bookingDetailRoute = detailRoute('/bookings/$id', '/bookings', BookingDetailPage);
 const bookingPrintRoute = detailRoute('/bookings/$id/print', '/bookings', BookingPrintPage);
+// Pass 10, 2.3: the client's final account on A4.
+const finalAccountPrintRoute = detailRoute('/bookings/$id/final-account/print', '/bookings', FinalAccountPrintPage);
 const partnerDetailRoute = detailRoute('/channel-partners/$id', '/channel-partners', PartnerDetailPage);
 const jvDetailRoute = detailRoute('/jv/$id', '/jv', JvDetailPage);
 const jvApprovalRoute = detailRoute('/jv/approvals/$id', '/jv', JvApprovalPage);
@@ -994,6 +997,7 @@ const routeTree = rootRoute.addChildren([
     agreementRoute,
     bookingDetailRoute,
     bookingPrintRoute,
+    finalAccountPrintRoute,
     unitsRoute,
     partnerDetailRoute,
     jvDetailRoute,

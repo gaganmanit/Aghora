@@ -680,6 +680,13 @@
       "when": 1797305700000,
       "tag": "0101_booking_credits_and_credit_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797305800000,
+      "tag": "0102_booking_final_accounts",
+      "breakpoints": true
     }
   ]
 }
