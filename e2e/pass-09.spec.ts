@@ -3,7 +3,8 @@ import { expect, test, type APIRequestContext, type Browser, type Page, type Tes
 
 /**
  * Pass 9 browser checks on fictional records in an isolated local ERP, after the review fixes:
- * the handover gate with a demand still in approval (C-1), Pay advance per work order (I-1), a
+ * the handover gate with a demand still in approval (C-1, with the manager's 409), a manager's
+ * booking link refused for another unit (re-review N-1), Pay advance per work order (I-1), a
  * labourer added at site whose wage sheet waits for the office's rate, a delivery without an
  * order turned into an order, a multi-item issue slip and a return, the Collections dashboard,
  * and a cash receipt of ₹2 lakh refused without the owner's reason.
@@ -110,8 +111,9 @@ async function supplier(call: Call, attach: (t: string, id: string) => Promise<v
   return vendor;
 }
 
-test('C-1: a handover waits while the last demand is still in approval', async ({ page, playwright }, info) => {
+test('C-1: a handover waits while the last demand is still in approval', async ({ browser, page, playwright }, info) => {
   const { call, api, attach, bank } = await ownerApi(playwright, info);
+  const open: Array<() => Promise<void>> = [];
   try {
     const id = run();
     const today = istToday();
@@ -140,6 +142,14 @@ test('C-1: a handover waits while the last demand is still in approval', async (
     expect(detail.clientBalance).toMatchObject({ duePaise: 0, notDemandedPaise: 40_000_000, inApprovalPaise: 40_000_000 });
     // Even the owner must tick "Hand over with ₹4,00,000 due" and write a note first.
     expect(await call<{ code: string; message: string }>('handovers/' + handover.id + '/approve', {}, 'POST', 422)).toMatchObject({ code: 'HANDOVER_DUES_ACK', message: expect.stringContaining('₹4,00,000 due') });
+    // Re-review: a manager is refused outright (409); only the owner issues with money due.
+    const manager = await staff(browser, info, call, 'manager', 'Fictional manager ' + id);
+    open.push(manager.close);
+    const refused = await asUser(manager.page, 'handovers/' + handover.id + '/approve', 'POST', {});
+    expect(refused).toMatchObject({ status: 409, body: { code: 'HANDOVER_DUES_OWNER' } });
+    await manager.page.goto('/handover/' + handover.id);
+    await expect(manager.page.getByText('The owner issues a handover with money due.')).toBeVisible();
+    await expect(manager.page.getByRole('button', { name: 'Issue certificate' })).toHaveCount(0);
 
     await ownerPage(page);
     await page.goto('/handover/' + handover.id);
@@ -148,6 +158,54 @@ test('C-1: a handover waits while the last demand is still in approval', async (
     await expect(page.getByRole('button', { name: 'Issue certificate' })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('handover-demand-in-approval.png'), animations: 'disabled' });
   } finally {
+    for (const close of open) await close();
+    await api.dispose();
+  }
+});
+
+test('N-1: a manager cannot move a handover to another unit\'s booking', async ({ browser, playwright }, info) => {
+  const { call, api } = await ownerApi(playwright, info);
+  const open: Array<() => Promise<void>> = [];
+  try {
+    const id = run();
+    const today = istToday();
+    const project = await call('projects', { code: 'HL-' + id, name: 'Fictional link towers ' + id, type: 'development', siteAddress: 'Bhopal', stateCode: '23' });
+    await call('units/bulk', { projectId: project.id, units: [{ unitNo: 'H-201', unitType: '2BHK', areaSqft: '1000', ratePaise: 600000 }, { unitNo: 'H-202', unitType: '2BHK', areaSqft: '1000', ratePaise: 600000 }] });
+    const units = await call<Array<Row & { unitNo: string }>>('units?projectId=' + project.id);
+    const book = async (unitNo: string) => {
+      const b = await call<Row>('bookings', {
+        unitId: units.find((u) => u.unitNo === unitNo)!.id, client: { name: 'Fictional buyer ' + unitNo + ' ' + id }, bookingDate: today, agreementValuePaise: 60_000_000, gstBps: 0,
+        stages: [{ name: 'On possession', bps: 10000 }],
+      });
+      await call('bookings/' + b.id + '/agreement', { agreementDate: today });
+      return b.id;
+    };
+    const h201 = await book('H-201');
+    const h202 = await book('H-202');
+    const handover = (unit: string) => call<Row>('handovers', { projectId: project.id, unit, handoverDate: today, receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 12, checklist: [] });
+    const exact = await handover('H-201');
+    const unclear = await handover('H 201 (2BHK)');
+    for (const h of [exact, unclear]) await call('handovers/' + h.id + '/submit', {});
+
+    const manager = await staff(browser, info, call, 'manager', 'Fictional manager ' + id);
+    open.push(manager.close);
+    // Probe A: an exact match cannot be moved by a manager to the other unit's booking.
+    expect(await asUser(manager.page, 'handovers/' + exact.id + '/booking', 'PUT', { bookingId: h202 })).toMatchObject({ status: 403, body: { code: 'HANDOVER_LINK_OWNER' } });
+    expect(await asUser(manager.page, 'handovers/' + exact.id + '/approve', 'POST', {})).toMatchObject({ status: 409, body: { code: 'HANDOVER_DUES_OWNER' } });
+    // On the unclear handover the manager may pick only the booking of the same unit.
+    expect(await asUser(manager.page, 'handovers/' + unclear.id + '/booking', 'PUT', { bookingId: h202 })).toMatchObject({ status: 403, body: { code: 'HANDOVER_LINK_OWNER' } });
+    await manager.page.goto('/handover/' + unclear.id);
+    const booking = manager.page.getByLabel('Booking');
+    await expect(booking.locator('option', { hasText: 'unit H-202' })).toBeDisabled();
+    await expect(manager.page.getByText('A booking of another unit is chosen by the owner.')).toBeVisible();
+    await manager.page.screenshot({ path: info.outputPath('handover-link-manager.png'), animations: 'disabled' });
+    await booking.selectOption(h201);
+    await manager.page.getByRole('button', { name: 'Use this booking' }).click();
+    // The booking of the same unit is the manager's to choose; with money due, only the owner issues.
+    await expect(manager.page.getByText('The owner issues a handover with money due.')).toBeVisible();
+    expect(await call('handovers/' + unclear.id)).toMatchObject({ bookingId: h201, clientBalance: { bookingId: h201, notDemandedPaise: 60_000_000 } });
+  } finally {
+    for (const close of open) await close();
     await api.dispose();
   }
 });
