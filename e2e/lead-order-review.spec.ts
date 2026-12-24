@@ -169,7 +169,8 @@ test('reviews a revised contractor order and cannot print an issued copy after c
   await expect(page.getByText('Extended plaster scope', { exact: true })).toBeVisible();
   expect(await request(path)).toMatchObject({ status: 'verified', docNo: null });
   await issue.click();
-  await page.getByRole('link', { name: 'Print', exact: true }).click();
+  // Pass 10, 3.3: the final account card has its own Print; the order's comes first.
+  await page.getByRole('link', { name: 'Print', exact: true }).first().click();
   const print = button(page, 'Print');
   await expect(print).toBeEnabled();
   await page.evaluate(() => {

@@ -69,8 +69,9 @@ test('previews project retention, preserves a saved release and prevents releasi
   });
   await approved(source.id);
   // The defect period can end after site work has already closed.
-  const closed = await request.patch('/api/projects/' + project.id, {
-    headers: { authorization: 'Bearer ' + ownerToken }, data: { status: 'closed' },
+  // Pass 10, 3.6: a close goes through the check; with retention held, the owner gives a reason.
+  const closed = await request.post('/api/projects/' + project.id + '/close', {
+    headers: { authorization: 'Bearer ' + ownerToken }, data: { reason: 'Site work over; retention held to the end of the defect period (fictional)' },
   });
   expect(closed.status()).toBe(200);
 

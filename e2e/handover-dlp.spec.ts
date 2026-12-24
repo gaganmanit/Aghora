@@ -118,7 +118,9 @@ test('checks photographed repairs before handover and keeps retention held until
     await office.getByLabel('Unit', { exact: true }).fill('villa   01');
     await office.getByLabel('Keys received by', { exact: true }).fill('Fictional customer ' + run);
     await office.getByLabel('Handover date', { exact: true }).fill(today);
-    await office.getByLabel('Defect liability period (months)', { exact: true }).fill('12');
+    await office.getByLabel('Defect repair period (months)', { exact: true }).fill('12');
+    // Pass 10, 4.3: the checklist starts unticked; everything here is handed over.
+    await office.getByRole('button', { name: 'Tick all', exact: true }).click();
     const handoverCreated = office.waitForResponse((r) => r.url().endsWith('/api/handovers') && r.request().method() === 'POST');
     await office.getByRole('button', { name: 'Save handover', exact: true }).click();
     const handover = await (await handoverCreated).json();
