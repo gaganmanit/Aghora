@@ -119,4 +119,21 @@ describe('handover with money due', () => {
     expect(screen.queryByRole('button', { name: 'Not for a booking' })).toBeNull();
     expectEachMessageOnce(container);
   });
+
+  // Re-review N-1: a manager picks only a booking of the same unit (or none); never one already taken.
+  it('a manager cannot pick another unit\'s booking or one already on a handover', async () => {
+    const mine = { id: newId(), bookingNo: 'BK/26-27/0007', unitNo: 'B-203', clientName: 'Mr R. Gupta (fictional)', managerMay: true, linkedTo: null };
+    const other = { id: newId(), bookingNo: 'BK/26-27/0002', unitNo: 'B-101', clientName: 'Mrs S. Jain (fictional)', managerMay: false, linkedTo: null };
+    const taken = { id: newId(), bookingNo: 'BK/26-27/0003', unitNo: null, clientName: 'Mr K. Rao (fictional)', managerMay: true, linkedTo: 'Villa 4' };
+    serve('manager', handover({ unit: 'B 203 (2BHK)', clientBalance: null, bookingChoices: [other, taken, mine] }));
+    renderApp(`/handover/${newId()}`);
+    const options = (await screen.findAllByRole('option')) as HTMLOptionElement[];
+    const byValue = (id: string) => options.find((o) => o.value === id)!;
+    expect(byValue(mine.id).disabled).toBe(false);
+    expect(byValue(other.id).disabled).toBe(true);
+    expect(byValue(other.id).textContent).toContain('(the owner chooses)');
+    expect(byValue(taken.id).disabled).toBe(true);
+    expect(byValue(taken.id).textContent).toContain('(on the handover for Villa 4)');
+    expect(screen.getByText('A booking of another unit is chosen by the owner.')).toBeTruthy();
+  });
 });

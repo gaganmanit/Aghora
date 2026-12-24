@@ -99,6 +99,8 @@ function IssueWithDues({ h, owed }: { h: HandoverDetail; owed: number }) {
 /**
  * Review I-2: the handover's unit matches no single live booking. The owner or a manager chooses
  * the booking, so the client's balance can be read; the owner may instead say it is for no booking.
+ * Re-review N-1: a manager is offered only the bookings of the same unit or with no unit; a booking
+ * already on another handover is shown but cannot be chosen.
  */
 function ChooseBooking({ h }: { h: HandoverDetail }) {
   const me = useMe().data;
@@ -115,6 +117,8 @@ function ChooseBooking({ h }: { h: HandoverDetail }) {
     },
   });
   const canChoose = me && (me.role === 'owner' || me.role === 'manager');
+  const mayPick = (c: (typeof choices)[number]) => !c.linkedTo && (me?.role === 'owner' || c.managerMay !== false);
+  const ownerOnly = me?.role === 'manager' && choices.some((c) => !c.linkedTo && c.managerMay === false);
   return (
     <Card title="Client balance" description="Which booking is this handover for?">
       <p className="text-sm text-slate-600">
@@ -127,13 +131,15 @@ function ChooseBooking({ h }: { h: HandoverDetail }) {
             <Select value={bookingId} onChange={(e) => setBookingId(e.target.value)}>
               <option value="">Choose…</option>
               {choices.map((c) => (
-                <option key={c.id} value={c.id}>
+                <option key={c.id} value={c.id} disabled={!mayPick(c)}>
                   {c.bookingNo}
                   {c.unitNo ? `, unit ${c.unitNo}` : ''}, {c.clientName}
+                  {c.linkedTo ? ` (on the handover for ${c.linkedTo})` : !mayPick(c) ? ' (the owner chooses)' : ''}
                 </option>
               ))}
             </Select>
           </Field>
+          {ownerOnly && <p className="text-sm text-slate-600">A booking of another unit is chosen by the owner.</p>}
           <div className="flex flex-wrap gap-2">
             <Button className="w-full sm:w-auto" disabled={!bookingId} loading={save.isPending} onClick={() => save.mutate({ bookingId })}>
               Use this booking

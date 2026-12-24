@@ -219,7 +219,11 @@ export interface HandoverDetail extends HandoverRow, DocCreator {
   bookingId?: string | null;
   noBookingReason?: string | null;
   /** Review I-2: the project's live bookings, when the handover matches none of them (office roles). */
-  bookingChoices?: Array<{ id: string; bookingNo: string; unitNo: string | null; clientName: string }>;
+  /**
+   * Re-review N-1: `managerMay` (same unit, or no unit: a manager may choose it; else the owner)
+   * and `linkedTo` (the unit of another live handover already on it: nobody may choose it).
+   */
+  bookingChoices?: Array<{ id: string; bookingNo: string; unitNo: string | null; clientName: string; managerMay?: boolean; linkedTo?: string | null }>;
 }
 
 export interface HandoverClientBalance {

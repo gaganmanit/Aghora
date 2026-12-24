@@ -344,4 +344,12 @@ export const ERROR_MESSAGES = {
   RETURN_DATE_TODAY: 'On site a return to stock is dated today. Ask the manager to enter an earlier date.',
   LABOURER_POSSIBLE_DUPLICATE: (names: string) => `${names} is already on the labour list. Add a new labourer only if this is a different person.`,
   GSTIN_PAN_MISMATCH_SAVED: (pan: string) => `The PAN saved for this party is not the one in its GSTIN (${pan}). Correct the PAN or the GSTIN when you can; other changes still save.`,
+  // Pass 9 re-review fixes.
+  HANDOVER_LINK_OWNER:
+    'Only the owner can choose this booking. A manager can choose a booking only when the handover matches no single booking, and only one for the same unit or one with no unit.',
+  HANDOVER_BOOKING_TAKEN: (unit: string) => `This booking is already on the handover for ${unit}. Choose another booking, or cancel that handover first.`,
+  ADVANCE_UNLINKED: (amount: string) =>
+    `${amount} of advances to this contractor on this site were paid without naming a work order. Link that payment to its work order first, so the advance is not paid twice.`,
+  ADVANCE_LINK_NOT_ADVANCE: 'Only an approved payment of an advance to this contractor on this site, not yet linked to a work order, can be linked.',
+  ADVANCE_LINK_MORE_THAN_AGREED: (amount: string) => `This payment is more than is left of the order's agreed advance (${amount}). Link it to the order it was paid for.`,
 } as const;

@@ -239,9 +239,21 @@ export interface HandoverBookingChoice {
   bookingNo: string;
   unitNo: string | null;
   clientName: string;
+  /** Re-review N-1: a manager may choose it (same unit, or a booking with no unit); else only the owner. */
+  managerMay: boolean;
+  /** Re-review N-1: the unit of another live handover already on this booking; it cannot be chosen. */
+  linkedTo: string | null;
 }
 
-type HandoverRef = { projectId: string; unit: string; bookingId?: string | null; noBookingReason?: string | null };
+type HandoverRef = { id?: string; projectId: string; unit: string; bookingId?: string | null; noBookingReason?: string | null };
+
+/** "B 203 (2BHK)" and "b-203" are the same unit: letters and digits before any bracket. */
+const unitCore = (unit: string) => unit.split('(')[0]!.toLowerCase().replace(/[^a-z0-9]/g, '');
+/** Re-review N-1: the booking's unit is the handover's (allowing for spaces, dashes and a bracketed note). */
+export function sameUnit(handoverUnit: string, bookingUnit: string): boolean {
+  const core = unitCore(handoverUnit);
+  return core.length > 0 && core === unitCore(bookingUnit);
+}
 
 /**
  * The booking a handover is for: the one the office chose (review I-2), else the live booking of
@@ -264,7 +276,21 @@ async function bookingOfHandover(db: DbOrTx, h: HandoverRef): Promise<{ id: stri
   if (byUnit.length === 1) return { id: byUnit[0]!.id, choices: [] };
   const noUnit = rows.filter((r) => !r.unitNo);
   if (byUnit.length === 0 && noUnit.length === 1) return { id: noUnit[0]!.id, choices: [] };
-  return { id: null, choices: rows };
+  const taken = await bookingsOnOtherHandovers(db, rows.map((r) => r.id), h.id);
+  return {
+    id: null,
+    choices: rows.map((r) => ({ ...r, managerMay: !r.unitNo || sameUnit(h.unit, r.unitNo), linkedTo: taken.get(r.id) ?? null })),
+  };
+}
+
+/** Re-review N-1: of these bookings, those already on another live (not cancelled) handover, with its unit. */
+async function bookingsOnOtherHandovers(db: DbOrTx, bookingIds: string[], exceptHandoverId?: string): Promise<Map<string, string>> {
+  if (bookingIds.length === 0) return new Map();
+  const rows = await db
+    .select({ bookingId: handovers.bookingId, unit: handovers.unit })
+    .from(handovers)
+    .where(and(inArray(handovers.bookingId, bookingIds), ne(handovers.status, 'cancelled'), exceptHandoverId ? ne(handovers.id, exceptHandoverId) : undefined));
+  return new Map(rows.map((r) => [r.bookingId!, r.unit]));
 }
 
 /** The live bookings to choose from when the handover matches none (empty when it does, or none exist). */
@@ -597,6 +623,11 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
       if (patch.unit) set.unitKey = normalizeKey(patch.unit);
       if (patch.checklist) set.checklist = checklistOf({ checklist: patch.checklist });
       set.dlpEndsOn = coverEndsOn(patch.handoverDate ?? h.handoverDate, patch.dlpMonths ?? h.dlpMonths);
+      // Re-review N-2: the booking, the owner's "no booking" and the dues tick were for the old unit.
+      // A new unit starts again: the gate reads its own booking when the handover is issued.
+      const unitChanged = patch.unit !== undefined && patch.unit !== h.unit;
+      const cleared = { bookingId: null, noBookingReason: null, duesAckPaise: null, duesAckNote: null, duesAckBy: null };
+      if (unitChanged) Object.assign(set, cleared);
       try {
         await tx.update(handovers).set(set).where(eq(handovers.id, id));
       } catch (err) {
@@ -604,13 +635,23 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
         throw err;
       }
       await writeAudit(tx, { actor: req.user, ...audit, action: 'update', entity: 'handovers', entityId: id, before: h, after: patch });
+      if (unitChanged && (h.bookingId !== null || h.noBookingReason !== null || h.duesAckPaise !== null)) {
+        await writeAudit(tx, {
+          actor: req.user, ...audit, action: 'clear_booking', entity: 'handovers', entityId: id,
+          before: { unit: h.unit, bookingId: h.bookingId, noBookingReason: h.noBookingReason, duesAckPaise: h.duesAckPaise, duesAckNote: h.duesAckNote, duesAckBy: h.duesAckBy },
+          after: { unit: patch.unit, bookingId: null, noBookingReason: null, duesAckPaise: null, duesAckNote: null, duesAckBy: null },
+        });
+      }
     });
     return view(app.db, id, req.user);
   });
 
   /**
-   * Review I-2: the office (owner or manager) chooses the live booking the handover is for, while it
-   * is not yet issued; or the owner records that it is for no booking, with a reason.
+   * Review I-2: the office chooses the live booking the handover is for, while it is not yet issued;
+   * or the owner records that it is for no booking, with a reason. Re-review N-1: a manager may
+   * choose only while the handover matches no single booking, and only a booking of the same unit
+   * or one with no unit; any other link is the owner's. A booking already on another live handover
+   * is refused for everyone. The audit row keeps the link before and after.
    */
   app.put('/api/handovers/:id/booking', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
@@ -622,12 +663,28 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
       if (h.status === 'posted' || h.status === 'cancelled') throw new DomainError('NOT_EDITABLE', 409, `A ${h.status === 'posted' ? 'issued' : 'cancelled'} handover cannot be changed`);
       if (body.noBookingReason && req.user.role !== 'owner') throw new DomainError('FORBIDDEN', 403, 'Only the owner can record that a handover is for no booking');
       if (body.bookingId) {
-        const [b] = await tx.select({ id: bookings.id }).from(bookings).where(and(eq(bookings.id, body.bookingId), eq(bookings.projectId, h.projectId), ne(bookings.stage, 'cancelled')));
+        // The booking row is locked, so two handovers cannot take the same booking at once.
+        const [b] = await tx
+          .select({ id: bookings.id, unitId: bookings.unitId })
+          .from(bookings)
+          .where(and(eq(bookings.id, body.bookingId), eq(bookings.projectId, h.projectId), ne(bookings.stage, 'cancelled')))
+          .for('update');
         if (!b) throw new DomainError('HANDOVER_BOOKING_NOT_LIVE', 422, ERROR_MESSAGES.HANDOVER_BOOKING_NOT_LIVE);
+        const taken = (await bookingsOnOtherHandovers(tx, [b.id], h.id)).get(b.id);
+        if (taken !== undefined) throw new DomainError('HANDOVER_BOOKING_TAKEN', 409, ERROR_MESSAGES.HANDOVER_BOOKING_TAKEN(taken));
+        if (req.user.role !== 'owner') {
+          const [u] = b.unitId ? await tx.select({ unitNo: units.unitNo }).from(units).where(eq(units.id, b.unitId)) : [];
+          const unclear = (await bookingOfHandover(tx, { id: h.id, projectId: h.projectId, unit: h.unit })).choices.length > 0;
+          if (!unclear || (u && !sameUnit(h.unit, u.unitNo))) throw new DomainError('HANDOVER_LINK_OWNER', 403, ERROR_MESSAGES.HANDOVER_LINK_OWNER);
+        }
       }
       const set = { bookingId: body.bookingId ?? null, noBookingReason: body.noBookingReason ?? null, duesAckPaise: null, duesAckNote: null, duesAckBy: null, updatedAt: new Date() };
       await tx.update(handovers).set(set).where(eq(handovers.id, id));
-      await writeAudit(tx, { actor, ...audit, action: 'link_booking', entity: 'handovers', entityId: id, after: { bookingId: set.bookingId, noBookingReason: set.noBookingReason } });
+      await writeAudit(tx, {
+        actor, ...audit, action: 'link_booking', entity: 'handovers', entityId: id,
+        before: { bookingId: h.bookingId, noBookingReason: h.noBookingReason },
+        after: { bookingId: set.bookingId, noBookingReason: set.noBookingReason },
+      });
     });
     return view(app.db, id, req.user);
   });
