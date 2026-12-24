@@ -6,7 +6,7 @@ import { CircleAlert, CircleCheck, FileSearch } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, Card, cn, EmptyState, formatDate, Skeleton } from '../../components/ui';
+import { Badge, Card, cn, EmptyState, formatDate, Skeleton, useMediaQuery } from '../../components/ui';
 import { bpsLabel } from '../../masterData';
 import { CsvButton } from './controls';
 import { drCr, marginPct, qs, type Range } from './params';
@@ -106,11 +106,67 @@ export interface Row {
  * Report table: group rows (shaded caption), line rows, subtotals (semibold, ruled) and a
  * grand total (bold, double top rule). Amount columns are right-aligned with tabular figures.
  */
-export function FinTable({ cols, rows, label, empty, minWidth }: { cols: Col[]; rows: Row[]; label: string; empty?: string; minWidth?: string }) {
-  if (rows.length === 0) return <EmptyState compact icon={FileSearch} title={empty ?? 'Nothing in this period.'} />;
+/**
+ * Pass 10, 1.10: a report's fixed width applies from the sm breakpoint up. Written out in full so
+ * Tailwind generates each class; a width not listed here falls back to no minimum.
+ */
+const SM_MIN_WIDTH: Record<string, string> = {
+  'min-w-[560px]': 'sm:min-w-[560px]',
+  'min-w-[640px]': 'sm:min-w-[640px]',
+  'min-w-[720px]': 'sm:min-w-[720px]',
+  'min-w-[760px]': 'sm:min-w-[760px]',
+  'min-w-[820px]': 'sm:min-w-[820px]',
+  'min-w-[880px]': 'sm:min-w-[880px]',
+  'min-w-[1100px]': 'sm:min-w-[1100px]',
+};
+const smMinWidth = (minWidth?: string) => (minWidth ? (SM_MIN_WIDTH[minWidth] ?? `sm:${minWidth}`) : undefined);
+
+/**
+ * Pass 10, 1.10: the same rows as a list for phones (below 640 px). Each row shows its name (the
+ * first column) and its amount (the last amount column) on one line, the other columns in small
+ * text below; group rows are captions, totals are bold.
+ */
+function FinList({ cols, rows, label }: { cols: Col[]; rows: Row[]; label: string }) {
+  const amountAt = cols.map((c) => !!c.numeric).lastIndexOf(true);
+  const blank = (cell: ReactNode) => cell === null || cell === undefined || cell === '' || cell === false;
   return (
-    <div className="relative overflow-x-auto">
-      <table className={cn('w-full border-separate border-spacing-0 text-left text-[13px] sm:text-sm', minWidth)} aria-label={label}>
+    <ul aria-label={label} className="divide-y divide-slate-100 text-[13px]">
+      {rows.map((r) => {
+        const kind = r.kind ?? 'line';
+        if (kind === 'group')
+          return (
+            <li key={r.key} className="bg-slate-50/70 px-4 pt-4 pb-1.5 text-xs font-semibold tracking-wide text-slate-600 uppercase">
+              {r.cells[0]}
+            </li>
+          );
+        const rest = r.cells.map((cell, i) => ({ cell, col: cols[i] })).filter((x, i) => i !== 0 && i !== amountAt && !blank(x.cell) && !x.col?.smallOnly);
+        return (
+          <li key={r.key} className={cn('px-4 py-2.5', (kind === 'total' || kind === 'subtotal' || kind === 'entry') && 'font-semibold text-slate-900', kind === 'total' && 'border-t-2 border-slate-300 bg-slate-50')}>
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 text-slate-900">{r.cells[0]}</span>
+              {amountAt > 0 && <span className="shrink-0 text-right whitespace-nowrap tabular-nums">{r.cells[amountAt]}</span>}
+            </div>
+            {rest.length > 0 && (
+              <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-normal text-slate-500">
+                {rest.map(({ cell, col }, i) => (
+                  <span key={i}>{col?.label && (typeof cell === 'string' || typeof cell === 'number') ? `${col.label}: ${cell}` : cell}</span>
+                ))}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function FinTable({ cols, rows, label, empty, minWidth }: { cols: Col[]; rows: Row[]; label: string; empty?: string; minWidth?: string }) {
+  const phone = useMediaQuery('(max-width: 639.98px)');
+  if (rows.length === 0) return <EmptyState compact icon={FileSearch} title={empty ?? 'Nothing in this period.'} />;
+  if (phone) return <FinList cols={cols} rows={rows} label={label} />;
+  return (
+    <div className="hidden sm:block relative overflow-x-auto">
+      <table className={cn('w-full border-separate border-spacing-0 text-left text-[13px] sm:text-sm', smMinWidth(minWidth))} aria-label={label}>
         <thead>
           <tr>
             {cols.map((c) => (
