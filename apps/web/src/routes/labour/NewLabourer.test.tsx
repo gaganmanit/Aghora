@@ -93,7 +93,8 @@ describe('New labourer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add anyway' }));
     await waitFor(() => expect(posts).toHaveLength(3));
     expect(posts[2]).toMatchObject({ confirmDuplicate: true });
-    expect(posts[2]!.requestId).not.toBe(posts[1]!.requestId);
+    // Re-review I-4: the same form keeps its id after the 409, so a second tap cannot save twice.
+    expect(posts[2]!.requestId).toBe(posts[1]!.requestId);
   });
 
   it('the office sees new labourers and sets the rate', async () => {

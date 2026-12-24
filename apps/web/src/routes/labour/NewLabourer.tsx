@@ -1,10 +1,11 @@
 import { LABOUR_SKILL_LABEL, LABOUR_SKILLS, type LabourSkill } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { UserPlus } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { useRequestId } from '../../components/useRequestId';
 import { Button, Callout, Dialog, Field, Input, Select, toast } from '../../components/ui';
 
 export interface NewLabourerRow {
@@ -25,8 +26,8 @@ export function NewLabourerDialog({ projectId, onClose, onAdded }: { projectId: 
   const [phone, setPhone] = useState('');
   const [skill, setSkill] = useState<LabourSkill | ''>('');
   const me = useMe().data;
-  // Review I-4: one id per labourer meant, kept while the phone retries; a refusal saved nothing.
-  const requestId = useRef(crypto.randomUUID());
+  // Review I-4: one id per labourer meant, kept across retries and refusals until the form changes.
+  const requestId = useRequestId({ name, phone, skill });
   const add = useMutation({
     retry: false,
     mutationFn: (confirmDuplicate: boolean) =>
@@ -36,14 +37,11 @@ export function NewLabourerDialog({ projectId, onClose, onAdded }: { projectId: 
           name: name.trim(),
           skill,
           ...(phone.trim() ? { phone: phone.trim() } : {}),
-          requestId: requestId.current,
+          requestId,
           ...(me ? { expectedOperatorId: me.id } : {}),
           ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
         },
       }),
-    onError: (error) => {
-      if (error instanceof ApiError && [400, 403, 409, 422].includes(error.status)) requestId.current = crypto.randomUUID();
-    },
     onSuccess: async (row) => {
       await qc.invalidateQueries({ queryKey: ['parties', 'labour'] });
       toast.success(`${row.name} added. Mark his attendance below.`);

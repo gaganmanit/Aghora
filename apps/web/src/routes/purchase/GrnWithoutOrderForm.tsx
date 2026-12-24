@@ -6,6 +6,7 @@ import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { useRequestId } from '../../components/useRequestId';
 import { shrinkPhoto } from '../../components/shrinkPhoto';
 import { BackLink, Button, Callout, Card, Field, IconButton, Input, LoadingState, PageHeader, Select, StickyBar, Textarea } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
@@ -82,7 +83,8 @@ function GrnWithoutOrderForm() {
   const setRow = (key: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   const me = useMe().data;
-  const requestId = useRef(crypto.randomUUID());
+  // Review I-4: one id per delivery meant, kept across retries and refusals until the form changes.
+  const requestId = useRequestId({ projectId, vendorId, grnDate, challanNo, vehicleNo, notes, rows });
   const save = useMutation({
     retry: false,
     mutationFn: async () => {
@@ -92,7 +94,7 @@ function GrnWithoutOrderForm() {
           body: {
             withoutOrder: true,
             // Review I-4: the same id on every retry, so a lost answer does not make two deliveries.
-            requestId: requestId.current,
+            requestId,
             ...(me ? { expectedOperatorId: me.id } : {}),
             projectId,
             vendorId,
@@ -115,10 +117,6 @@ function GrnWithoutOrderForm() {
     onSuccess: async (id) => {
       await refreshProcurement(qc);
       void navigate({ to: '/deliveries/$id', params: { id } });
-    },
-    onError: (error) => {
-      // A refusal saved nothing (before the delivery itself was saved): the next try is a new request.
-      if (!saved.current && error instanceof ApiError && [400, 403, 409, 422].includes(error.status)) requestId.current = crypto.randomUUID();
     },
   });
 

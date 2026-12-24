@@ -111,6 +111,43 @@ describe('return to stock', () => {
     expect(bodies[1]!.requestId).toBe(bodies[0]!.requestId);
   });
 
+  // Re-review I-4: a 409 or an error keeps the id until the form is changed, so a second tap on
+  // the same form can never save twice; a changed quantity is a new request.
+  it('a refusal keeps the request id until the form changes', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post('/api/stock/issues/:id/return', async ({ request }) => {
+        bodies.push((await request.json()) as Record<string, unknown>);
+        if (bodies.length === 1) return HttpResponse.json({ code: 'SERVER_ERROR', message: 'Something went wrong' }, { status: 500 });
+        if (bodies.length === 2) return HttpResponse.json({ code: 'STOCK_RETURN_CHANGED', message: 'This return was already saved with other details.' }, { status: 409 });
+        if (bodies.length === 3) return HttpResponse.json({ code: 'STOCK_RETURN_CHANGED', message: 'This return was already saved with other details.' }, { status: 409 });
+        return HttpResponse.json({ ...todays, id: newId(), type: 'RETURN', qty: '7.000' }, { status: 201 });
+      }),
+    );
+    renderApp('/stock');
+    await userEvent.click(await screen.findByText('Fictional cement OPC 53'));
+    const drawer = await screen.findByRole('dialog', { name: 'Fictional cement OPC 53' });
+    await userEvent.click((await within(drawer).findAllByRole('button', { name: 'Return to stock' }))[0]!);
+    const dialog = await screen.findByRole('dialog', { name: 'Return to stock' });
+    await userEvent.type(within(dialog).getByLabelText('Quantity returned (bag)'), '8');
+    await userEvent.type(within(dialog).getByLabelText('Why is it returned?'), 'Unused after the pour');
+    const tap = () => userEvent.click(within(dialog).getByRole('button', { name: 'Return to stock' }));
+    await tap();
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    await tap();
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    await tap();
+    await waitFor(() => expect(bodies).toHaveLength(3));
+    expect(new Set(bodies.map((b) => b.requestId)).size).toBe(1);
+    const quantity = within(dialog).getByLabelText('Quantity returned (bag)');
+    await userEvent.clear(quantity);
+    await userEvent.type(quantity, '7');
+    await tap();
+    await waitFor(() => expect(bodies).toHaveLength(4));
+    expect(bodies[3]).toMatchObject({ qty: '7' });
+    expect(bodies[3]!.requestId).not.toBe(bodies[2]!.requestId);
+  });
+
   it('an issue keyed in today for an earlier day can be returned on site', async () => {
     server.use(http.get('/api/stock/movements', () => HttpResponse.json([backlog, older])));
     renderApp('/stock');

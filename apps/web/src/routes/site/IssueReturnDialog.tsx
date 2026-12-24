@@ -1,10 +1,11 @@
 import type { Role } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Undo2 } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
-import { api, ApiError } from '../../api';
+import { useId, useState } from 'react';
+import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { useRequestId } from '../../components/useRequestId';
 import { Button, Dialog, Field, formatDate, Input, istDateOf, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { fmtQty, STOCK_KEY, type StockMovement } from '../purchase/types';
@@ -46,8 +47,6 @@ export function IssueReturnDialog({ issue, onClose }: { issue: MovementRow; onCl
   const qc = useQueryClient();
   const me = useMe().data;
   const formId = useId();
-  // Review I-4: one id per return meant, kept while the phone retries; a refusal saved nothing.
-  const requestId = useRef(crypto.randomUUID());
   // Review M-2: on site a return is dated today; the office may date it back to the issue.
   const office = me?.role === 'owner' || me?.role === 'manager';
   const left = returnableMilli(issue);
@@ -56,6 +55,8 @@ export function IssueReturnDialog({ issue, onClose }: { issue: MovementRow; onCl
   const [reason, setReason] = useState('');
   const [date, setDate] = useState(todayIst());
   const [tried, setTried] = useState(false);
+  // Review I-4: one id per return meant, kept across retries and refusals until the form changes.
+  const requestId = useRequestId({ qty, reason, date });
   const errs = {
     qty: !QTY_RE.test(qty.trim()) || Number(qty) <= 0 ? 'Enter the quantity returned' : milli(qty) > left ? `Return ${leftText} or less` : undefined,
     reason: reason.trim().length < 3 ? 'Say why it is returned' : undefined,
@@ -66,11 +67,8 @@ export function IssueReturnDialog({ issue, onClose }: { issue: MovementRow; onCl
     mutationFn: () =>
       api(`/api/stock/issues/${issue.id}/return`, {
         method: 'POST',
-        body: { qty: qty.trim(), reason: reason.trim(), date: office ? date : todayIst(), requestId: requestId.current, ...(me ? { expectedOperatorId: me.id } : {}) },
+        body: { qty: qty.trim(), reason: reason.trim(), date: office ? date : todayIst(), requestId, ...(me ? { expectedOperatorId: me.id } : {}) },
       }),
-    onError: (error) => {
-      if (error instanceof ApiError && [400, 403, 409, 422].includes(error.status)) requestId.current = crypto.randomUUID();
-    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: STOCK_KEY });
       toast.success(`${fmtQty(qty.trim())} ${issue.uom} back in stock`);
