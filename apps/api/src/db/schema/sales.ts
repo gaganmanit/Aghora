@@ -379,6 +379,11 @@ export const bookings = pgTable(
     notes: text('notes'),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelReason: text('cancel_reason'),
+    /** Pass 10, 2.1 (0100): a revised completion date with its note, and the actual dates as recorded. */
+    revisedCompletionOn: date('revised_completion_on'),
+    revisedCompletionNote: text('revised_completion_note'),
+    actualStartOn: date('actual_start_on'),
+    actualCompletionOn: date('actual_completion_on'),
     ...created(),
   },
   (t) => [
@@ -388,6 +393,8 @@ export const bookings = pgTable(
     check('bookings_agreement_check', sql`${t.stage} <> 'booked' or ${t.agreementDate} is not null`),
     check('bookings_cancel_check', sql`(${t.stage} = 'cancelled') = (${t.cancelledAt} is not null)`),
     check('bookings_value_check', sql`${t.agreementValuePaise} > 0`),
+    check('bookings_revised_note_check', sql`(${t.revisedCompletionOn} is null) = (${t.revisedCompletionNote} is null)`),
+    check('bookings_actual_dates_check', sql`${t.actualCompletionOn} is null or ${t.actualStartOn} is null or ${t.actualCompletionOn} >= ${t.actualStartOn}`),
     index('bookings_project_idx').on(t.projectId),
     index('bookings_client_idx').on(t.clientPartyId),
   ],

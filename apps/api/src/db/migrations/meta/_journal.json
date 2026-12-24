@@ -666,6 +666,13 @@
       "when": 1797305400000,
       "tag": "0098_msme_year_end_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797305600000,
+      "tag": "0100_booking_dates",
+      "breakpoints": true
     }
   ]
 }

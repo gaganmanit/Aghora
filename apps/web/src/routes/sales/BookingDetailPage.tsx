@@ -60,6 +60,7 @@ import { SiteVisitPhotos } from './LeadPhotos';
 import { DoneWhen, StageSiteLinkDialog } from './StageSiteLink';
 import { BookingExtras } from './BookingExtras';
 import { BookingChoices } from './BookingChoices';
+import { BookingDates } from './BookingDates';
 import { ReceiptCashWarning } from './ReceiptCashWarning';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
@@ -326,6 +327,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
               onChanged={(notice) => done(notice ?? 'Signed copy withdrawn. The booking waits for the signed agreement.')}
             />
           )}
+          <BookingDates b={b} writable={writable} />
           <Card flush>
             <DetailList
               columns={2}

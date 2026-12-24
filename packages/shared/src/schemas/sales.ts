@@ -528,3 +528,20 @@ export const bookingChoiceChooseSchema = z
   .strict();
 export type BookingChoiceChoose = z.infer<typeof bookingChoiceChooseSchema>;
 export const bookingChoiceWithdrawSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();
+
+// --- Pass 10, Group 2 -------------------------------------------------------------------------
+
+/**
+ * 2.1: the booking's dates as the office records them. A field left out stays as it is; null
+ * clears it. A revised completion date needs a note of 5 to 300 characters (checked by the API,
+ * REVISED_DATE_NEEDS_NOTE), and actual dates cannot be in the future (DATE_IN_FUTURE).
+ */
+export const bookingDatesSchema = z
+  .object({
+    actualStartOn: dateSchema.nullish(),
+    actualCompletionOn: dateSchema.nullish(),
+    revisedCompletionOn: dateSchema.nullish(),
+    revisedNote: z.string().max(1000).nullish(),
+  })
+  .strict();
+export type BookingDatesInput = z.infer<typeof bookingDatesSchema>;

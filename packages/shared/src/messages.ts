@@ -370,4 +370,8 @@ export const ERROR_MESSAGES = {
   DEPRECIATION_CHANGED: 'This journal was made from the depreciation sheet. Keep its lines and date as they were made, or cancel it and make it again.',
   CONFIRMATION_NEEDS_REPLY: "File the party's reply in Documents first, then mark the balance confirmed.",
   DIFFERS_NEEDS_NOTE: 'Say what differs, in at least 3 characters.',
+  // Pass 10, Group 2: quotation, sales and bookings, JV and RERA.
+  DATE_IN_FUTURE: 'An actual date cannot be after today. Record it on the day, or later.',
+  REVISED_DATE_NEEDS_NOTE: 'Say why the completion date moves, in 5 to 300 characters.',
+  ACTUAL_COMPLETION_BEFORE_START: 'The actual completion cannot be before the actual start.',
 } as const;

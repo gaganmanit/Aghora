@@ -57,6 +57,7 @@ import { nextRevision } from '../db/revision.js';
 import { assertNegotiatedBooking } from './agreements.js';
 import { assertDevelopment, unitPrice } from './units.js';
 import { bookingExtrasOf } from './extras.js';
+import { datesOf, watchedCompletionSql } from './bookingDates.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const stageParams = z.object({ id: z.string().uuid(), stageId: z.string().uuid() });
@@ -227,6 +228,8 @@ export async function listBookings(db: DbOrTx, f: z.infer<typeof listQuery>) {
       agreementValuePaise: bookings.agreementValuePaise,
       gstBps: bookings.gstBps,
       registeredOn: bookings.registeredOn,
+      /** Pass 10, 2.1: the revised completion date, or else the agreement's. */
+      watchedCompletionOn: sql<string | null>`(select ${watchedCompletionSql} from bookings b where b.id = "bookings"."id")`,
       demandedPaise: moneySum(sql`(select sum(si.total_paise) from sales_invoices si where si.status = 'posted' and si.id in (
         select s.sales_invoice_id from booking_stages s where s.booking_id = "bookings"."id"
         union all select e.sales_invoice_id from booking_extras e where e.booking_id = "bookings"."id"))`),
@@ -306,9 +309,12 @@ export async function getBooking(db: DbOrTx, id: string) {
       state: !live ? 'pending' : s.invoiceStatus === 'posted' ? 'invoiced' : 'demanded',
     };
   });
+  const signed = b.kind === 'turnkey' && b.quotationId ? await signedAgreementDetails(db, b.id, b.quotationId) : null;
   return {
     ...b,
-    ...(b.kind === 'turnkey' && b.quotationId ? await signedAgreementDetails(db, b.id, b.quotationId) : {}),
+    ...(signed ?? {}),
+    /** Pass 10, 2.1: promised (from the agreement), revised and actual dates. */
+    dates: await datesOf(db, b, signed?.agreementRevision ?? 0),
     client: client!,
     project: project!,
     unit: unit ? { ...unit, areaSqft: areaOut(unit.areaSqft)!, carpetAreaSqft: areaOut(unit.carpetAreaSqft), listPricePaise: unitPrice(unit) } : null,

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { constructionAgreementRoutes } from './agreements.js';
 import { bookingRoutes } from './bookings.js';
+import { bookingDateRoutes } from './bookingDates.js';
 import { commissionRoutes } from './commissions.js';
 import { bookingExtraRoutes } from './extras.js';
 import { followUpQueueRoutes } from './followUpQueue.js';
@@ -26,6 +27,7 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
   await app.register(unitRoutes);
   await app.register(bookingRoutes);
   await app.register(bookingExtraRoutes);
+  await app.register(bookingDateRoutes);
   await app.register(commissionRoutes);
   await app.register(receivableRoutes);
   await app.register(readyToDemandRoutes);

@@ -93,6 +93,11 @@ export function BookingsPage() {
         </div>
       ),
     },
+    {
+      header: 'Completion due',
+      hideOnSmall: true,
+      cell: (b) => <span className="whitespace-nowrap text-slate-700 tabular-nums">{b.watchedCompletionOn ? formatDate(b.watchedCompletionOn) : '—'}</span>,
+    },
     { header: 'Stage', cell: (b) => <BookingStageBadge stage={b.stage} holdUntil={b.holdUntil} registeredOn={b.registeredOn} /> },
   ];
 

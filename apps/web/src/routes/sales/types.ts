@@ -307,7 +307,22 @@ export interface BookingRow {
   registeredOn: string | null;
   demandedPaise: number;
   receivedPaise: number;
+  /** Pass 10, 2.1: the revised completion date, or else the agreement's. */
+  watchedCompletionOn?: string | null;
   createdAt: string;
+}
+
+/** Pass 10, 2.1: the booking's promised (agreement), revised and actual dates. */
+export interface BookingDates {
+  agreementNo: string | null;
+  agreementRevision: number;
+  agreementStartOn: string | null;
+  agreementCompletionOn: string | null;
+  revisedCompletionOn: string | null;
+  revisedNote: string | null;
+  watchedCompletionOn: string | null;
+  actualStartOn: string | null;
+  actualCompletionOn: string | null;
 }
 
 export interface BookingStageRow {
@@ -458,6 +473,8 @@ export interface BookingDetail {
   /** Pass 8, 2.1; left out by older servers. */
   extras?: BookingExtra[];
   extrasAgreedPaise?: number;
+  /** Pass 10, 2.1; left out by older servers. */
+  dates?: BookingDates;
   receipts: BookingReceipt[];
   commission: (Omit<Commission, 'bookingNo' | 'bookingStage' | 'projectCode' | 'unitNo' | 'clientName'> & { tdsBps: number }) | null;
   /** COMMISSION_ALREADY_PAID: the partner was paid, then the last signed copy was withdrawn. */
