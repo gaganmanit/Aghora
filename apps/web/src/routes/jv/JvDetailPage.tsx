@@ -1,7 +1,7 @@
 import { bpsPct, can, formatINR, JV_APPROVAL_KINDS, JV_APPROVAL_LABEL, trancheInputSchema, type JvApprovalKind, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Banknote, CalendarDays, ChevronRight, FileText, FolderKanban, Lock, MapPin, Paperclip, Pencil, Plus, Ruler, Scale, Trash2, UserRound } from 'lucide-react';
+import { Banknote, CalendarDays, CalendarRange, ChevronRight, FileText, FolderKanban, Lock, MapPin, Paperclip, Pencil, Plus, Ruler, Scale, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, fetchMe, type SessionUser } from '../../api';
 import { useMe } from '../../auth';
@@ -9,7 +9,7 @@ import { OfficeDetail } from '../../components/OfficeDetail';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { BackLink, Button, Callout, Card, cn, DetailList, Dialog, DocPageSkeleton, Drawer, Field, formatDate, IconButton, Input, PageHeader, Select, StatusBadge, toast } from '../../components/ui';
+import { BackLink, Button, ButtonContent, buttonClass, Callout, Card, cn, DetailList, Dialog, DocPageSkeleton, Drawer, Field, formatDate, IconButton, Input, PageHeader, Select, StatusBadge, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { CashBankSelect } from '../sales/CashBankSelect';
 import { fieldErrors } from '../sales/form';
@@ -292,7 +292,16 @@ function JvView({ jv }: { jv: JvDetail }) {
           </Card>
           {jv.shareModel === 'area' && jv.totalSaleableSqft != null && <LandownerUnits jv={jv} />}
           {jv.shareModel === 'revenue' && <LandownerStatementCard jvId={jv.id} />}
-          {jv.projectId && <ReraAccountCard projectId={jv.projectId} />}
+          {jv.projectId && (
+            <ReraAccountCard
+              projectId={jv.projectId}
+              footer={
+                <Link to="/projects/$id/rera-year" params={{ id: jv.projectId }} search={{}} className={cn(buttonClass({ variant: 'secondary', size: 'sm' }), 'mt-3')}>
+                  <ButtonContent icon={CalendarRange} size="sm">Statement for the year</ButtonContent>
+                </Link>
+              }
+            />
+          )}
           {jv.projectId && <ReraQuarterCard projectId={jv.projectId} />}
           <Card title="Landowners" bodyClassName="p-0">
             <ul className="divide-y divide-slate-100">

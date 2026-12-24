@@ -152,6 +152,7 @@ const ReraQuarterPrintPage = lazyPage(() => import('./routes/jv/ReraQuarter'), '
 const CreditNoteDetailPage = lazyPage(() => import('./routes/invoices/CreditNoteDetailPage'), 'CreditNoteDetailPage');
 const ClientTdsPage = lazyPage(() => import('./routes/sales/ClientTdsPage'), 'ClientTdsPage');
 const WipWorksheetPage = lazyPage(() => import('./routes/sales/WipWorksheet'), 'WipWorksheetPage');
+const ReraYearPage = lazyPage(() => import('./routes/jv/ReraYear'), 'ReraYearPage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -919,6 +920,18 @@ const creditNoteDetailRoute = detailRoute('/credit-notes/$id', '/invoices', Cred
 const clientTdsRoute = createRoute({ getParentRoute: () => appRoute, path: '/receivables/client-tds', beforeLoad: guardSection('/receivables'), component: ClientTdsPage });
 // Pass 10, 2.5: work in progress at 31 March for a turnkey booking.
 const wipRoute = detailRoute('/bookings/$id/wip', '/bookings', WipWorksheetPage);
+// Pass 10, 2.6: the RERA account for a financial year, for the CA.
+const reraYearRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/projects/$id/rera-year',
+  beforeLoad: guardSection('/jv'),
+  validateSearch: (s: Record<string, unknown>): { fy?: string } => (typeof s.fy === 'string' && /^\d{2}-\d{2}$/.test(s.fy) ? { fy: s.fy } : {}),
+  component: function ReraYearRoute() {
+    const { id } = reraYearRoute.useParams();
+    const { fy } = reraYearRoute.useSearch();
+    return <ReraYearPage key={id} id={id} fy={fy} />;
+  },
+});
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1028,6 +1041,7 @@ const routeTree = rootRoute.addChildren([
     creditNoteDetailRoute,
     clientTdsRoute,
     wipRoute,
+    reraYearRoute,
     notFoundRoute,
   ]),
 ]);

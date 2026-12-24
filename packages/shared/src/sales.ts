@@ -602,6 +602,11 @@ export function clientReminderText(r: { clientName: string; items: ReadonlyArray
 export const RERA_HOLD_BPS = 7000;
 export const RERA_NOTE = "Withdrawals need the engineer's, architect's and CA's certificate. CA to confirm whether GST and TDS count in collections.";
 
+/** Pass 10, 2.6: the yearly RERA account statement is a working paper, not the certificate. */
+export const RERA_YEAR_NOTE = "Working statement for the CA. MP RERA's form: CA to confirm.";
+/** Pass 10, 2.6: the line for money in the account before its designation (owner ruling 11). */
+export const RERA_BEFORE_NOTE = "not counted; CA to confirm";
+
 /** Pass 9, 2.7: the quarterly list of units booked (RERA Act 2016, section 11(1)). */
 export const RERA_QUARTER_NOTE =
   "Units by type for the project's page on the RERA website. Landowners' units are left out; a booking cancelled by the quarter's end is not booked. MP RERA to confirm the form and due date.";

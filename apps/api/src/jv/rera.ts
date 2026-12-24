@@ -1,13 +1,15 @@
 import type { FastifyInstance } from 'fastify';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, RERA_HOLD_BPS, RERA_NOTE, RERA_QUARTER_NOTE, RERA_QUARTER_RE, reraQuarterDates, roundDiv } from '@aghora/shared';
+import { ERROR_MESSAGES, fyOf, fyRange, RERA_BEFORE_NOTE, RERA_HOLD_BPS, RERA_NOTE, RERA_QUARTER_NOTE, RERA_QUARTER_RE, RERA_YEAR_NOTE, reraQuarterDates, roundDiv } from '@aghora/shared';
+import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { projects } from '../db/schema/masters.js';
 import { bookingReceipts, bookings } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
+import { toCsv } from '../reports/routes.js';
 import { officeOnly } from '../sales/common.js';
 
 const notDevelopment = () => new DomainError('NOT_A_DEVELOPMENT_PROJECT', 404, ERROR_MESSAGES.NOT_A_DEVELOPMENT_PROJECT);
@@ -79,6 +81,114 @@ export async function reraAccount(db: DbOrTx, projectId: string) {
 }
 export type ReraAccount = Awaited<ReturnType<typeof reraAccount>>;
 
+export interface ReraWithdrawal {
+  date: string;
+  /** The voucher's number, or the journal entry's when it came from no voucher. */
+  voucherNo: string;
+  narration: string;
+  paise: number;
+}
+
+/**
+ * Pass 10, 2.6 (research J1, owner ruling 11): the RERA account for a financial year, a working
+ * statement for the CA. Counted from the designation date: opening on 1 April or the designation
+ * date, whichever is later; collected in the year (posted booking receipts, token and payment,
+ * dated in the year) and the 70% required; deposited (debits) and each withdrawal (credit) with
+ * its voucher; closing. What the account held from lines before the designation date is shown on
+ * its own, not counted, so closing plus before designation is the ledger's balance on 31 March.
+ */
+export async function reraYear(db: DbOrTx, projectId: string, fy: string) {
+  const p = await developmentProject(db, projectId);
+  if (!p.reraAccountId) throw new DomainError('RERA_ACCOUNT_NOT_CHOSEN', 404, ERROR_MESSAGES.RERA_ACCOUNT_NOT_CHOSEN);
+  const { from, to } = fyRange(fy);
+  const accountFrom = p.reraAccountFrom;
+  const countedFrom = accountFrom && accountFrom > from ? accountFrom : from;
+  const [a] = await db.select({ name: accounts.name, code: accounts.code }).from(accounts).where(eq(accounts.id, p.reraAccountId));
+
+  const [c] = await db
+    .select({ paise: sql<number>`coalesce(sum(${bookingReceipts.amountPaise}), 0)::bigint`.mapWith(Number) })
+    .from(bookingReceipts)
+    .innerJoin(bookings, eq(bookings.id, bookingReceipts.bookingId))
+    .innerJoin(vouchers, eq(vouchers.id, bookingReceipts.voucherId))
+    .where(and(eq(bookings.projectId, projectId), inArray(bookingReceipts.kind, ['token', 'payment']), eq(vouchers.status, 'posted'), gte(vouchers.date, from), lte(vouchers.date, to)));
+  const collectedPaise = c?.paise ?? 0;
+  const requiredPaise = roundDiv(BigInt(collectedPaise) * BigInt(RERA_HOLD_BPS), 10_000n);
+
+  const counted = accountFrom ? sql`${journalEntries.date} >= ${accountFrom}` : sql`true`;
+  const [m] = await db
+    .select({
+      opening: sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}) filter (where ${counted} and ${journalEntries.date} < ${countedFrom}), 0)::bigint`.mapWith(Number),
+      deposited: sql<number>`coalesce(sum(${journalLines.debitPaise}) filter (where ${journalEntries.date} >= ${countedFrom}), 0)::bigint`.mapWith(Number),
+      before: sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}) filter (where not ${counted}), 0)::bigint`.mapWith(Number),
+      ledger: sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::bigint`.mapWith(Number),
+    })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+    .where(and(eq(journalLines.accountId, p.reraAccountId), lte(journalEntries.date, to)));
+
+  const out = await db
+    .select({ date: sql<string>`${journalEntries.date}::text`, entryNo: journalEntries.entryNo, voucherNo: vouchers.docNo, narration: journalEntries.narration, paise: journalLines.creditPaise })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+    .leftJoin(vouchers, and(sql`${journalEntries.sourceType} like '%\_voucher'`, eq(vouchers.id, journalEntries.sourceId)))
+    .where(and(eq(journalLines.accountId, p.reraAccountId), sql`${journalLines.creditPaise} > 0`, gte(journalEntries.date, countedFrom), lte(journalEntries.date, to)))
+    .orderBy(asc(journalEntries.date), asc(journalEntries.entryNo));
+  const withdrawals: ReraWithdrawal[] = out.map((r) => ({ date: r.date, voucherNo: r.voucherNo ?? r.entryNo, narration: r.narration, paise: r.paise }));
+  const withdrawnPaise = withdrawals.reduce((s, x) => s + x.paise, 0);
+  const openingPaise = m?.opening ?? 0;
+  const depositedPaise = m?.deposited ?? 0;
+  return {
+    fy,
+    from,
+    to,
+    projectCode: p.code,
+    projectName: p.name,
+    reraNo: p.reraNo,
+    accountName: a?.name ?? null,
+    accountCode: a?.code ?? null,
+    /** The designation date (ruling 11). */
+    accountFrom,
+    /** 1 April, or the designation date when later. */
+    countedFrom,
+    openingPaise,
+    collectedPaise,
+    requiredPaise,
+    depositedPaise,
+    withdrawals,
+    withdrawnPaise,
+    closingPaise: openingPaise + depositedPaise - withdrawnPaise,
+    /** The account's balance from lines before the designation date: not counted; CA to confirm. */
+    beforeDesignationPaise: m?.before ?? 0,
+    /** The designated bank ledger's balance on 31 March: closing plus before designation. */
+    ledgerPaise: m?.ledger ?? 0,
+    note: RERA_YEAR_NOTE,
+    beforeNote: RERA_BEFORE_NOTE,
+  };
+}
+export type ReraYear = Awaited<ReturnType<typeof reraYear>>;
+
+const csvRupees = (paise: number) => `${paise < 0 ? '-' : ''}${Math.floor(Math.abs(paise) / 100)}.${String(Math.abs(paise) % 100).padStart(2, '0')}`;
+
+/** The year's statement as a CSV for the CA: one row per figure and per withdrawal, rupees. */
+export function reraYearCsv(r: ReraYear): string {
+  const row = (label: string, paise: number, date = '') => [label, date, '', '', csvRupees(paise)];
+  return toCsv(
+    ['Item', 'Date', 'Voucher', 'Narration', 'Amount'],
+    [
+      row(`Opening balance (counted from ${r.countedFrom})`, r.openingPaise, r.countedFrom),
+      row('Collected in the year', r.collectedPaise),
+      row('70% required', r.requiredPaise),
+      row('Deposited', r.depositedPaise),
+      ...r.withdrawals.map((x) => ['Withdrawal', x.date, x.voucherNo, x.narration, csvRupees(x.paise)]),
+      row('Withdrawn', r.withdrawnPaise),
+      row('Closing balance (counted)', r.closingPaise),
+      row(`Before designation (${r.beforeNote})`, r.beforeDesignationPaise),
+      row(`Ledger balance on ${r.to}`, r.ledgerPaise),
+      [r.note, '', '', '', ''],
+    ],
+  );
+}
+
 export interface ReraQuarterRow {
   unitType: string;
   total: number;
@@ -125,9 +235,30 @@ export async function reraQuarter(db: DbOrTx, projectId: string, quarter: string
 export type ReraQuarter = Awaited<ReturnType<typeof reraQuarter>>;
 
 const quarterQuery = z.object({ quarter: z.string().regex(RERA_QUARTER_RE, 'Choose a quarter like 2026-Q3') }).strict();
+const yearQuery = z
+  .object({
+    fy: z
+      .string()
+      .refine((v) => { try { fyRange(v); return true; } catch { return false; } }, 'Choose a financial year such as 26-27')
+      .optional(),
+    format: z.enum(['json', 'csv']).optional(),
+  })
+  .strict();
 
 export async function reraRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/projects/:id/rera-account', { preHandler: officeOnly(app) }, async (req) => reraAccount(app.db, z.object({ id: z.string().uuid() }).parse(req.params).id));
   app.get('/api/projects/:id/rera-quarter', { preHandler: officeOnly(app) }, async (req) =>
     reraQuarter(app.db, z.object({ id: z.string().uuid() }).parse(req.params).id, quarterQuery.parse(req.query).quarter));
+  // Pass 10, 2.6: the RERA account for a financial year, as JSON or a CSV for the CA.
+  app.get('/api/projects/:id/rera-year', { preHandler: officeOnly(app) }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const q = yearQuery.parse(req.query);
+    const r = await reraYear(app.db, id, q.fy ?? fyOf(todayIst()));
+    if (q.format !== 'csv') return r;
+    return reply
+      .header('cache-control', 'no-store')
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="rera-year-${r.projectCode.replace(/[^A-Za-z0-9-]/g, '_')}-${r.fy}.csv"`)
+      .send(reraYearCsv(r));
+  });
 }

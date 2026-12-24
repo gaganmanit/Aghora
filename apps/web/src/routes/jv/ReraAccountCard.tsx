@@ -1,4 +1,5 @@
 import { formatINR } from '@aghora/shared';
+import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -28,7 +29,7 @@ export const reraAccountKey = (projectId: string) => ['projects', projectId, 're
  * paid in and taken out (from the day the account was designated, Pass 9, 2.6), and the shortfall.
  * Shows nothing for a project that is not a development.
  */
-export function ReraAccountCard({ projectId }: { projectId: string }) {
+export function ReraAccountCard({ projectId, footer }: { projectId: string; /** Pass 10, 2.6: the link to the year's statement. */ footer?: ReactNode }) {
   const q = useQuery({
     queryKey: reraAccountKey(projectId),
     queryFn: () => api<ReraAccount>(`/api/projects/${projectId}/rera-account`),
@@ -73,6 +74,7 @@ export function ReraAccountCard({ projectId }: { projectId: string }) {
           <Callout tone="warning" className="mt-3">
             <p>{r.note}</p>
           </Callout>
+          {r.accountName && footer}
         </>
       )}
     </Card>

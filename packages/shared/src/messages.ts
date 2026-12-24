@@ -391,4 +391,5 @@ export const ERROR_MESSAGES = {
   WIP_JOURNAL_EXISTS: 'This booking already has its work-in-progress journal for the year. Cancel both of its journals first to make a new pair.',
   WIP_JOURNAL_CHANGED: 'The work-in-progress journal must keep the lines, date and project it was made with. Cancel it and make it again from the worksheet.',
   WIP_NOTHING_TO_POST: 'Earned and billed are equal, so there is nothing to post.',
+  RERA_ACCOUNT_NOT_CHOSEN: 'Choose the RERA bank account for this project first, under RERA on the project.',
 } as const;
