@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { asc, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  csvCell,
   BANK_LINE_STATUSES,
   BANK_PRESETS,
   bankAutoMatchSchema,
@@ -42,7 +43,7 @@ const bookQuery = z.object({
   from: dateSchema.optional(),
   to: dateSchema.optional(),
 });
-const recoQuery = z.object({ accountId: uuid, asOf: dateSchema.optional() });
+const recoQuery = z.object({ accountId: uuid, asOf: dateSchema.optional(), format: z.enum(['json', 'csv']).optional() });
 const idParams = z.object({ id: uuid });
 const expectedLine = z.object({
   operatorId: uuid, accountId: uuid, status: z.enum(BANK_LINE_STATUSES),
@@ -146,8 +147,38 @@ export async function bankRoutes(app: FastifyInstance): Promise<void> {
     return reply.status(201).send(await app.db.transaction((tx) => voucherFromLine(tx, id, body, actor, audit)));
   });
 
-  app.get('/api/bank/reconciliation', { preHandler: readers }, async (req) => {
+  app.get('/api/bank/reconciliation', { preHandler: readers }, async (req, reply) => {
     const q = recoQuery.parse(req.query);
-    return reconciliationStatement(app.db, q.accountId, q.asOf ?? todayIst());
+    const s = await reconciliationStatement(app.db, q.accountId, q.asOf ?? todayIst());
+    if (q.format !== 'csv') return s;
+    // Pass 10, 1.11: the statement for the CA, section by section (amounts in rupees, positive).
+    reply.header('cache-control', 'no-store');
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="bank-reconciliation-${s.account.code}-${s.asOf}.csv"`)
+      .send(recoCsv(s));
   });
+}
+
+const rupees = (paise: number) => `${paise < 0 ? '-' : ''}${Math.floor(Math.abs(paise) / 100)}.${String(Math.abs(paise) % 100).padStart(2, '0')}`;
+
+/**
+ * Pass 10, 1.11: the reconciliation statement as CSV (`section,date,entry,particulars,amount`): the
+ * balance as per books, each item not yet in the bank, each bank item not in the books, the balance
+ * as per bank (worked out, and as the statement shows it) and the difference.
+ */
+export function recoCsv(s: Awaited<ReturnType<typeof reconciliationStatement>>): string {
+  type Book = (typeof s.unpresentedPayments.items)[number];
+  type Bank = (typeof s.bankDebitsNotInBooks.items)[number];
+  const rows: Array<Array<string | number>> = [['Balance as per books', s.asOf, '', s.account.name, rupees(s.bookBalancePaise)]];
+  const book = (section: string, items: Book[]) => items.forEach((b) => rows.push([section, b.date, b.entryNo ?? '', [b.narration, b.instrumentRef].filter(Boolean).join(' · '), rupees(Math.abs(b.amountPaise))]));
+  const bank = (section: string, items: Bank[]) => items.forEach((l) => rows.push([section, l.date, l.ref ?? '', l.description, rupees(Math.abs(l.amountPaise))]));
+  book('Payments not yet in the bank', s.unpresentedPayments.items);
+  book('Receipts not yet in the bank', s.uncreditedReceipts.items);
+  bank('Bank debits not in the books', s.bankDebitsNotInBooks.items);
+  bank('Bank credits not in the books', s.bankCreditsNotInBooks.items);
+  rows.push(['Balance as per bank (worked out)', s.asOf, '', '', rupees(s.computedBankBalancePaise)]);
+  rows.push(['Balance as per bank statement', s.statementBalanceDate ?? '', '', s.statementBalancePaise === null ? 'No balance in the statement' : '', s.statementBalancePaise === null ? '' : rupees(s.statementBalancePaise)]);
+  rows.push(['Difference', '', '', '', s.differencePaise === null ? '' : rupees(s.differencePaise)]);
+  return [['section', 'date', 'entry', 'particulars', 'amount'], ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }

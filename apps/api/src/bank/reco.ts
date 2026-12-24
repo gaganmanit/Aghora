@@ -69,7 +69,7 @@ export async function bankAccounts(db: DbOrTx) {
 async function assertBankAccount(db: DbOrTx, accountId: string) {
   const parent = aliasedTable(accounts, 'parent');
   const [row] = await db
-    .select({ id: accounts.id, name: accounts.name })
+    .select({ id: accounts.id, code: accounts.code, name: accounts.name })
     .from(accounts)
     .innerJoin(parent, eq(parent.id, accounts.parentId))
     .where(and(eq(accounts.id, accountId), eq(parent.systemKey, BANK_GROUP_CODE), eq(accounts.isGroup, false)));

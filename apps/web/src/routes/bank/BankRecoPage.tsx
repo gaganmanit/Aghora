@@ -38,6 +38,7 @@ import { useRereadAfterRemount } from '../../remount';
 import { bankExpected, bankReadObserver, cancelledLink, lineKey, readBankLine, readBankLines, useBankFocusGuard, useBankLineCheck, type BankPin } from './bankSafety';
 import { ReleaseVoucherDialog } from './ReleaseVoucherDialog';
 import { BANK_KEY, LINE_STATUS, type BankAccount, type BookLine, type Brs, type LineStatus, type Statement, type StatementLine } from './types';
+import { CsvButton } from '../reports/controls';
 
 type Tab = 'lines' | 'brs' | 'imports';
 const MASTERS_PATH: string = '/masters';
@@ -460,9 +461,13 @@ function BrsTab({ accountId }: { accountId: string }) {
         <Field label="As on" className="w-48">
           <Input type="date" value={asOf} onChange={(e) => e.target.value && setAsOf(e.target.value)} />
         </Field>
-        <Button variant="secondary" icon={Printer} disabled={!b || brs.isFetching || !!brs.error} onClick={() => window.print()}>
-          Print
-        </Button>
+        <div className="flex gap-2">
+          {/* Pass 10, 1.11: the statement as a CSV for the CA. */}
+          <CsvButton path={`/api/bank/reconciliation?accountId=${accountId}&asOf=${asOf}&format=csv`} disabled={!b || brs.isFetching || !!brs.error} />
+          <Button variant="secondary" size="sm" icon={Printer} disabled={!b || brs.isFetching || !!brs.error} onClick={() => window.print()}>
+            Print
+          </Button>
+        </div>
       </div>
       <ErrorBanner error={brs.error} />
       {b && (
