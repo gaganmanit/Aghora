@@ -7,10 +7,11 @@ import { api } from '../../api';
 import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, Button, buttonClass, DataTable, formatDate, formatRupees, Money, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, TabLinks, Tabs, type Column } from '../../components/ui';
+import { Badge, Button, buttonClass, cn, DataTable, formatDate, formatRupees, Money, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, TabLinks, Tabs, type Column } from '../../components/ui';
 import { billedText, CorrectHireDialog, HIRES_KEY, HireForm, LinkHireBillDialog, OffHireDialog, type HireRow } from './HireForm';
 import { useSites } from './parts';
 import { ASSETS_PATH, listKey, type AssetRow } from './types';
+import { todayIst } from '../../workflow';
 
 export function AssetTabs() {
   return (
@@ -218,6 +219,7 @@ export function HiredPage() {
       header: 'Off hire',
       cell: (h) => (h.offHire ? <span className="whitespace-nowrap">{formatDate(h.offHire)}</span> : <Badge tone="amber">Still on hire</Badge>),
     },
+    { header: 'Expected back', cell: (h) => <ExpectedBack hire={h} /> },
     { header: 'Days', numeric: true, cell: (h) => days(h.daysOnHire) },
     ...(office
       ? [
@@ -290,6 +292,7 @@ export function HiredPage() {
                 {office && h.chargePaise != null && ` · ${formatRupees(h.chargePaise)}`}
                 {office && h.rateMissing && ' · Rate to enter'}
               </p>
+              {!h.offHire && h.expectedOffHire && <p className="mt-0.5 text-label"><ExpectedBack hire={h} /></p>}
               {office && billedText(h) && <p className={(h.differencePaise ?? 0) > 0 ? 'mt-0.5 text-label font-medium text-amber-800' : 'mt-0.5 text-label text-slate-600'}>{billedText(h)}</p>}
             </div>
             <div className="shrink-0">
@@ -304,5 +307,17 @@ export function HiredPage() {
       {correcting && <CorrectHireDialog hire={correcting} onClose={() => setCorrecting(null)} />}
       {linking && <LinkHireBillDialog hire={linking} onClose={() => setLinking(null)} />}
     </div>
+  );
+}
+
+/** Pass 10, 3.2: "Expected back 15 Feb 2027", and how many days past it a hire still on is. */
+function ExpectedBack({ hire }: { hire: HireRow }) {
+  if (!hire.expectedOffHire) return <span className="text-slate-400">—</span>;
+  const over = !hire.offHire ? Math.round((Date.parse(`${todayIst()}T00:00:00Z`) - Date.parse(`${hire.expectedOffHire}T00:00:00Z`)) / 86_400_000) : 0;
+  return (
+    <span className={cn('whitespace-nowrap', over > 0 ? 'font-medium text-amber-800' : 'text-slate-600')}>
+      Expected back {formatDate(hire.expectedOffHire)}
+      {over > 0 && ` · ${over} ${over === 1 ? 'day' : 'days'} over`}
+    </span>
   );
 }

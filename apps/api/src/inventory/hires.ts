@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { ERROR_MESSAGES, hireBillLinkSchema, hireCreateSchema, hireOffSchema, hirePatchSchema, qtyToMilli, type HireCreate, type HirePatch, type HireRatePer } from '@aghora/shared';
+import { registerEscalationSource } from '../alerts/escalations.js';
 import { rupeesText } from '../alerts/text.js';
 import { todayIst } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
@@ -61,6 +62,8 @@ function view(h: HireRow, asOf: string) {
     ratePer: h.ratePer,
     onHire: h.onHire,
     offHire: h.offHire,
+    /** Pass 10, 3.2: when the hire is expected back. */
+    expectedOffHire: h.expectedOffHire,
     note: h.note,
     daysOnHire: daysInclusive(h.onHire, h.offHire ?? asOf),
     /** No charge until the office enters the rate. */
@@ -152,6 +155,64 @@ async function getHire(db: DbOrTx, id: string) {
   return h;
 }
 
+/** Pass 10, 3.2: the expected return date is never before the hire began (HIRE_EXPECTED_BEFORE_ON). */
+function assertExpectedAfterOn(onHire: string, expected: string | null): void {
+  if (expected !== null && expected < onHire) throw new DomainError('HIRE_EXPECTED_BEFORE_ON', 422, ERROR_MESSAGES.HIRE_EXPECTED_BEFORE_ON(onHire));
+}
+
+/**
+ * Pass 10, 3.2: hires on a site with no off-hire date, oldest first: what, from whom, how many,
+ * since when, when expected back, and the days past that date on `today` (0 when not yet due or
+ * no date is given). No rate or charge, so the site, the close check and the handover page can
+ * all show it.
+ */
+export async function openHires(db: DbOrTx, projectId: string, today: string = todayIst()) {
+  const rows = await db
+    .select({ id: equipmentHires.id, description: equipmentHires.description, partyName: parties.name, qty: equipmentHires.qty, onHire: equipmentHires.onHire, expectedOffHire: equipmentHires.expectedOffHire })
+    .from(equipmentHires)
+    .innerJoin(parties, eq(parties.id, equipmentHires.partyId))
+    .where(and(eq(equipmentHires.projectId, projectId), isNull(equipmentHires.offHire)))
+    .orderBy(asc(equipmentHires.onHire), asc(equipmentHires.description));
+  return rows.map((r) => ({
+    ...r,
+    qty: qtyOut(r.qty)!,
+    daysOver: r.expectedOffHire && r.expectedOffHire < today ? daysInclusive(r.expectedOffHire, today) - 1 : 0,
+  }));
+}
+export type OpenHire = Awaited<ReturnType<typeof openHires>>[number];
+
+/** Midnight IST at the start of a YYYY-MM-DD date. */
+const startOfIstDay = (date: string) => new Date(Date.parse(`${date}T00:00:00+05:30`));
+const nextDay = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+
+/**
+ * Pass 10, 3.2: source hire_overdue. A hire with no off-hire date whose expected return date has
+ * passed, from the start of the next day (IST). It names no rate or money, so it carries the
+ * project and the site's supervisor sees it. Recording off hire, or a later expected date, clears it.
+ */
+registerEscalationSource('hire_overdue', {
+  label: 'Hire past its return date',
+  async list(db, _rule, now) {
+    const today = todayIst(now);
+    const rows = await db
+      .select({ id: equipmentHires.id, description: equipmentHires.description, expected: equipmentHires.expectedOffHire, projectId: equipmentHires.projectId, projectCode: projects.code })
+      .from(equipmentHires)
+      .innerJoin(projects, eq(projects.id, equipmentHires.projectId))
+      .where(and(isNull(equipmentHires.offHire), isNotNull(equipmentHires.expectedOffHire), lt(equipmentHires.expectedOffHire, today)));
+    return rows.map((h) => {
+      const over = daysInclusive(h.expected!, today) - 1;
+      return {
+        entityType: 'equipment_hire',
+        entityId: h.id,
+        title: `Hire past its return date: ${h.description}, ${h.projectCode}, ${over} ${over === 1 ? 'day' : 'days'} over`,
+        link: '/assets/hired',
+        projectId: h.projectId,
+        since: startOfIstDay(nextDay(h.expected!)),
+      };
+    });
+  },
+});
+
 /**
  * Records machinery or shuttering hired for a site: an active project the user is on, an active
  * supplier, dated up to today. A supervisor gives no rate (HIRE_RATE_BY_OFFICE): the office
@@ -168,6 +229,7 @@ export async function createHire(tx: Tx, input: HireCreate, user: AuthUser, audi
   const [party] = await tx.select({ type: parties.type, active: parties.active }).from(parties).where(eq(parties.id, input.partyId));
   if (!party || party.type !== 'vendor' || !party.active) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Choose an active supplier');
   if (input.onHire > todayIst()) throw new DomainError('HIRE_FUTURE_DATE', 422, ERROR_MESSAGES.HIRE_FUTURE_DATE);
+  assertExpectedAfterOn(input.onHire, input.expectedOffHire ?? null);
   const [row] = await tx
     .insert(equipmentHires)
     .values({
@@ -178,6 +240,7 @@ export async function createHire(tx: Tx, input: HireCreate, user: AuthUser, audi
       ratePaise: input.ratePaise ?? null,
       ratePer: input.ratePer ?? null,
       onHire: input.onHire,
+      expectedOffHire: input.expectedOffHire ?? null,
       note: input.note ?? null,
       createdBy: user.id,
     })
@@ -218,6 +281,7 @@ export async function correctHire(tx: Tx, id: string, patch: HirePatch, revision
   if (next.onHire > today || (next.offHire !== null && next.offHire > today)) throw new DomainError('HIRE_FUTURE_DATE', 422, ERROR_MESSAGES.HIRE_FUTURE_DATE);
   if (next.offHire !== null && next.offHire < next.onHire) throw new DomainError('HIRE_OFF_BEFORE_ON', 422, ERROR_MESSAGES.HIRE_OFF_BEFORE_ON(next.onHire));
   if (next.ratePaise !== null && next.ratePer === null) throw new DomainError('HIRE_RATE_BASIS', 422, ERROR_MESSAGES.HIRE_RATE_BASIS);
+  assertExpectedAfterOn(next.onHire, next.expectedOffHire);
   const fields = Object.keys(change) as Array<keyof typeof change>;
   const before = Object.fromEntries(fields.map((k) => [k, locked[k]]));
   await tx.update(equipmentHires).set({ ...change, updatedAt: nextRevision(equipmentHires.updatedAt) }).where(eq(equipmentHires.id, id));

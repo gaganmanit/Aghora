@@ -351,6 +351,8 @@ export const hireCreateSchema = z
     ratePaise: hireRate.nullish(),
     ratePer: z.enum(HIRE_RATE_PER).nullish(),
     onHire: dateSchema,
+    /** Pass 10, 3.2: when the hire is expected back (optional; supervisors may give it). */
+    expectedOffHire: dateSchema.nullish(),
     note: z.string().trim().max(300).nullish(),
   })
   .strict()
@@ -371,6 +373,8 @@ export const hirePatchSchema = z
     description: z.string().trim().min(2).max(200).optional(),
     onHire: dateSchema.optional(),
     offHire: dateSchema.nullable().optional(),
+    /** Pass 10, 3.2: move or clear the expected return date. */
+    expectedOffHire: dateSchema.nullable().optional(),
     reason: z.string().trim().min(5, "Say why the hire is corrected (at least 5 letters)").max(300),
   })
   .strict()

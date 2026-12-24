@@ -23,6 +23,8 @@ export interface HireRow {
   ratePer?: 'day' | 'month' | null;
   onHire: string;
   offHire: string | null;
+  /** Pass 10, 3.2: when the hire is expected back (null when not given). */
+  expectedOffHire?: string | null;
   note: string | null;
   daysOnHire: number;
   /** Null until the rate is entered; absent for supervisors. */
@@ -67,9 +69,11 @@ export function HireForm({ projectId: initialProject, onClose }: { projectId?: s
   const [ratePaise, setRatePaise] = useState<number | null>(null);
   const [ratePer, setRatePer] = useState<'day' | 'month'>('day');
   const [onHire, setOnHire] = useState(todayIst());
+  const [expectedOffHire, setExpectedOffHire] = useState('');
   const [note, setNote] = useState('');
   const [tried, setTried] = useState(false);
   const errs = {
+    expected: !expectedOffHire || expectedOffHire >= onHire ? undefined : 'Not before the hire began',
     site: site ? undefined : 'Choose the site',
     party: partyId ? undefined : 'Choose the supplier',
     description: description.trim().length >= 2 ? undefined : 'Say what is hired',
@@ -84,7 +88,7 @@ export function HireForm({ projectId: initialProject, onClose }: { projectId?: s
         body: {
           projectId: site, partyId, description: description.trim(), qty: qty.trim(),
           ...(office ? { ratePaise, ratePer: ratePaise === null ? null : ratePer } : {}),
-          onHire, note: note.trim() || null,
+          onHire, ...(expectedOffHire ? { expectedOffHire } : {}), note: note.trim() || null,
         },
       }),
     onSuccess: async () => {
@@ -151,6 +155,10 @@ export function HireForm({ projectId: initialProject, onClose }: { projectId?: s
         </Field>
         <Field label="On hire from">
           <Input type="date" inputSize="lg" value={onHire} max={todayIst()} onChange={(e) => setOnHire(e.target.value)} />
+        </Field>
+        {/* Pass 10, 3.2: the office and the manager hear of it the day after this date passes. */}
+        <Field label="Expected back (optional)" error={err('expected')} hint="The day it should go back. Leave empty if not known.">
+          <Input type="date" inputSize="lg" value={expectedOffHire} min={onHire} aria-invalid={!!err('expected')} onChange={(e) => setExpectedOffHire(e.target.value)} />
         </Field>
         {office && (
           <>
@@ -224,6 +232,7 @@ export function CorrectHireDialog({ hire, onClose }: { hire: HireRow; onClose: (
   const [onHire, setOnHire] = useState(hire.onHire);
   const [stillOn, setStillOn] = useState(!hire.offHire);
   const [offHire, setOffHire] = useState(hire.offHire ?? todayIst());
+  const [expected, setExpected] = useState(hire.expectedOffHire ?? '');
   const [reason, setReason] = useState('');
   const [tried, setTried] = useState(false);
   const change: Record<string, unknown> = {};
@@ -231,6 +240,7 @@ export function CorrectHireDialog({ hire, onClose }: { hire: HireRow; onClose: (
   if (onHire !== hire.onHire) change.onHire = onHire;
   const nextOff = stillOn ? null : offHire;
   if (nextOff !== hire.offHire) change.offHire = nextOff;
+  if ((expected || null) !== (hire.expectedOffHire ?? null)) change.expectedOffHire = expected || null;
   const reasonError = reason.trim().length < 5 ? 'Say why (at least 5 letters)' : undefined;
   const save = useMutation({
     mutationFn: () =>
@@ -286,6 +296,9 @@ export function CorrectHireDialog({ hire, onClose }: { hire: HireRow; onClose: (
         </Field>
         <Field label="Went back on">
           <Input type="date" value={stillOn ? '' : offHire} disabled={stillOn} min={onHire} max={todayIst()} onChange={(e) => setOffHire(e.target.value)} />
+        </Field>
+        <Field label="Expected back" hint="Move it when the work runs on. Empty: no date.">
+          <Input type="date" value={expected} min={onHire} onChange={(e) => setExpected(e.target.value)} />
         </Field>
         <div className="sm:col-span-2">
           <Checkbox label="Still on hire" description={hire.offHire ? 'Undo the off-hire if it was marked by mistake.' : undefined} checked={stillOn} onChange={(e) => setStillOn(e.target.checked)} />

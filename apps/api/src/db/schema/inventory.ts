@@ -434,6 +434,8 @@ export const equipmentHires = pgTable(
     ratePer: text('rate_per', { enum: ['day', 'month'] }),
     onHire: date('on_hire').notNull(),
     offHire: date('off_hire'),
+    /** Pass 10, 3.2: when the hire is expected back (0105); the hire_overdue ticket watches it. */
+    expectedOffHire: date('expected_off_hire'),
     note: text('note'),
     createdBy: uuid('created_by')
       .notNull()
@@ -442,6 +444,7 @@ export const equipmentHires = pgTable(
     updatedAt: at('updated_at').notNull().defaultNow(),
   },
   (t) => [
+    check('equipment_hires_expected_off_check', sql`${t.expectedOffHire} is null or ${t.expectedOffHire} >= ${t.onHire}`),
     check('equipment_hires_description_check', sql`length(trim(${t.description})) >= 2`),
     check('equipment_hires_qty_check', sql`${t.qty} > 0`),
     check('equipment_hires_rate_check', sql`${t.ratePaise} is null or ${t.ratePaise} > 0`),

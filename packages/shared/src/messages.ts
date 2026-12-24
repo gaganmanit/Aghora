@@ -392,4 +392,6 @@ export const ERROR_MESSAGES = {
   WIP_JOURNAL_CHANGED: 'The work-in-progress journal must keep the lines, date and project it was made with. Cancel it and make it again from the worksheet.',
   WIP_NOTHING_TO_POST: 'Earned and billed are equal, so there is nothing to post.',
   RERA_ACCOUNT_NOT_CHOSEN: 'Choose the RERA bank account for this project first, under RERA on the project.',
+  // Pass 10, Group 3: stock and assets, contracts, site cash, direct labour, project close.
+  HIRE_EXPECTED_BEFORE_ON: (onHire: string) => `The expected return date cannot be before the hire began, ${onHire}.`,
 } as const;
