@@ -401,4 +401,5 @@ export const ERROR_MESSAGES = {
   PROJECT_HAS_OPEN_ITEMS: (n: number) => `${n} ${n === 1 ? 'thing is' : 'things are'} still open at this project. Clear ${n === 1 ? 'it' : 'them'} first, or the owner can close it giving a reason.`,
   PROJECT_CLOSE_CHECK: 'Use Close, which checks what is still open.',
   PROJECT_CLOSE_REASON: 'Give a reason of 10 to 300 characters for closing with items open.',
+  LABOUR_BALANCE_DUE: (name: string, amount: string) => `${name} is owed ${amount}. Pay within two working days of leaving (Code on Wages 2019, section 17(2); CA to confirm).`,
 } as const;

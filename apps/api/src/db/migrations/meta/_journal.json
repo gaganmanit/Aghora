@@ -722,6 +722,13 @@
       "when": 1797306300000,
       "tag": "0107_site_cash_counts",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797306400000,
+      "tag": "0108_wages_unpaid_rule",
+      "breakpoints": true
     }
   ]
 }

@@ -747,3 +747,18 @@ export async function unpaidWageSheets(db: DbOrTx, f: { projectId?: string } = {
     totalPaise: Number(r.total_paise), labourers: Number(r.labourers),
   }));
 }
+
+const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Pass 10, 3.8 (research L2): the last day to pay a wage sheet, read from its dates (Code on
+ * Wages 2019, section 17; CA to confirm). A sheet of up to 16 days is a weekly or fortnightly
+ * period: two days after it ends. A longer one is monthly: the 7th of the month after it ends.
+ */
+export function wagePaymentDue(sheet: { fromDate: string; toDate: string }): string {
+  const days = Math.round((Date.parse(`${sheet.toDate}T00:00:00Z`) - Date.parse(`${sheet.fromDate}T00:00:00Z`)) / 86_400_000) + 1;
+  if (days <= 16) return addDays(sheet.toDate, 2);
+  const y = Number(sheet.toDate.slice(0, 4));
+  const m = Number(sheet.toDate.slice(5, 7));
+  return m === 12 ? `${y + 1}-01-07` : `${y}-${String(m + 1).padStart(2, '0')}-07`;
+}

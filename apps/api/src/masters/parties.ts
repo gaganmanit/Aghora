@@ -10,6 +10,8 @@ import type { DbOrTx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
 import { parties, type PartyType } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
+import { rupeesText } from '../alerts/text.js';
+import { labourBalance } from '../labour/wages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const listQuery = z.object({
@@ -158,10 +160,24 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch('/api/parties/:id', { preHandler: write }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const patch = partyPatchSchema.parse(req.body);
+    // Pass 10, 3.8: `confirmBalanceDue` is read here, beside the party's own fields.
+    const { confirmBalanceDue: confirmRaw, ...fields } = (req.body ?? {}) as Record<string, unknown>;
+    const confirmBalanceDue = z.boolean().optional().parse(confirmRaw) === true;
+    const patch = partyPatchSchema.parse(fields);
     return app.db.transaction(async (tx) => {
       const [before] = await tx.select().from(parties).where(eq(parties.id, id)).for('update');
       if (!before) throw notFound();
+      // Pass 10, 3.8 (research L2): a labourer leaving with wages owed is paid within two working
+      // days (Code on Wages 2019, section 17(2); CA to confirm). Making him inactive says what he is
+      // owed; repeating with confirmBalanceDue saves, and the figure goes to the audit row.
+      let balanceDueOnLeavingPaise: number | null = null;
+      if (before.type === 'labour' && before.active && patch.active === false) {
+        const { balancePaise } = await labourBalance(tx, id);
+        if (balancePaise > 0) {
+          if (!confirmBalanceDue) throw new DomainError('LABOUR_BALANCE_DUE', 409, ERROR_MESSAGES.LABOUR_BALANCE_DUE(before.name, rupeesText(balancePaise)));
+          balanceDueOnLeavingPaise = balancePaise;
+        }
+      }
       // Re-validate the whole party so cross-field rules (GSTIN state, labour rate, ...) hold.
       // Review I-3: PAN-against-GSTIN only when the edit changes the PAN or the GSTIN.
       const panOrGstinChanged = ('pan' in patch && !same(patch.pan, before.pan)) || ('gstin' in patch && !same(patch.gstin, before.gstin));
@@ -215,7 +231,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
             .where(and(eq(accounts.partyId, id), eq(accounts.parentId, group!.id)));
         }
       }
-      await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'parties', entityId: id, before, after });
+      await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'parties', entityId: id, before, after: balanceDueOnLeavingPaise === null ? after : { ...after, balanceDueOnLeavingPaise } });
       return withWarnings(after!);
     });
   });

@@ -3,7 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { Banknote, HandCoins, Scale, Wallet } from 'lucide-react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Avatar, Badge, DataTable, FootCell, formatRupees, PageHeader, StatCard, type Column } from '../../components/ui';
+import { Avatar, Badge, Callout, DataTable, FootCell, formatRupees, PageHeader, StatCard, type Column } from '../../components/ui';
 import type { Party } from '../masters/types';
 import { LabourTabs } from './LabourTabs';
 import type { LabourBalance } from './types';
@@ -61,6 +61,10 @@ export function BalancesPage() {
     <div className="space-y-4 md:space-y-5">
       <PageHeader title="Labour" description="What each labourer has earned, been paid and is owed." tabs={<LabourTabs className="mb-0" />} flush />
       <ErrorBanner error={labourers.error} />
+      {/* Pass 10, 3.8 (research L2): the time limits the wages_unpaid alert follows. */}
+      <Callout tone="info">
+        Pay a weekly or fortnightly sheet within two days of its last day, a monthly one by the 7th of the next month, and a labourer who leaves within two working days. Code on Wages 2019, section 17. CA to confirm.
+      </Callout>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
         <StatCard label="Wages posted" icon={Banknote} tone="violet" loading={!loaded && rows.length > 0} value={formatRupees(total((b) => b.wagesPostedPaise))} sub="On posted wage sheets" />
         <StatCard label="Paid" icon={Wallet} tone="green" loading={!loaded && rows.length > 0} value={formatRupees(total((b) => b.paidPaise))} sub="Wage payments" />

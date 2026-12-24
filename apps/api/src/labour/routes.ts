@@ -24,6 +24,8 @@ import { labourerRequests } from '../db/schema/labour.js';
 import { DomainError, conflict } from '../errors.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
 import { labourRegister, labourRegisterCsv } from './register.js';
+// Pass 10, 3.8: registers the wages_unpaid escalation source.
+import './wageEscalation.js';
 import { confirmEarlierPayments, createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable, wageSlip } from './wages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
