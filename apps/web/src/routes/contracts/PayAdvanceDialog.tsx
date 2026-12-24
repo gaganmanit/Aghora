@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, Callout, Dialog, Field, formatRupees, Input, Select, toast } from '../../components/ui';
+import { Button, Callout, Dialog, Field, formatDate, formatRupees, Input, Select, toast } from '../../components/ui';
 import { useAccounts, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
 import type { Account } from '../masters/types';
@@ -27,8 +27,17 @@ export interface AdvancePayable {
 
 export const ADVANCE_TDS_NOTE = 'TDS on advances: CA to confirm. TDS is deducted on the running bills.';
 
+/** GET /api/work-orders/:id/unlinked-advances: an advance paid the old way that can be linked (re-review). */
+export interface UnlinkedAdvancePayment {
+  voucherId: string;
+  docNo: string;
+  date: string;
+  narration: string;
+  amountPaise: number;
+}
+
 /** Codes this dialog explains in its body, so the banner stays quiet for them. */
-const EXPLAINED = ['NOTHING_LEFT_TO_PAY'] as const;
+const EXPLAINED = ['NOTHING_LEFT_TO_PAY', 'ADVANCE_UNLINKED'] as const;
 
 /**
  * A cash ledger for the cash limit (Pass 9, 1.2): a cash or bank account that is not under
@@ -94,9 +103,10 @@ export function PayAdvanceDialog({ wo, onClose }: { wo: WoDetail; onClose: () =>
     },
     onError: () => void payable.refetch(),
   });
-  const nothing = pay.error instanceof ApiError && pay.error.code === 'NOTHING_LEFT_TO_PAY' ? pay.error.message : p?.payNowPaise === 0 ? ERROR_MESSAGES.ADVANCE_NOTHING_LEFT : null;
+  const unlinked = p?.unlinkedPaise ?? 0;
+  const nothing = unlinked > 0 ? null : pay.error instanceof ApiError && pay.error.code === 'NOTHING_LEFT_TO_PAY' ? pay.error.message : p?.payNowPaise === 0 ? ERROR_MESSAGES.ADVANCE_NOTHING_LEFT : null;
   const tooMuch = !!p && amount !== null && amount > p.payNowPaise;
-  const blocked = !p || p.payNowPaise === 0 || !account || amount === null || Number.isNaN(amount) || amount <= 0 || tooMuch;
+  const blocked = !p || unlinked > 0 || p.payNowPaise === 0 || !account || amount === null || Number.isNaN(amount) || amount <= 0 || tooMuch;
   const overCash = !!account && amount !== null && amount > limitPaise && isCashLedger(all, account);
   return (
     <Dialog
@@ -129,11 +139,7 @@ export function PayAdvanceDialog({ wo, onClose }: { wo: WoDetail; onClose: () =>
             <dd className="text-right font-medium tabular-nums">{formatINR(p.payNowPaise)}</dd>
           </dl>
         )}
-        {p && (p.unlinkedPaise ?? 0) > 0 && (
-          <Callout tone="warning">
-            {formatRupees(p.unlinkedPaise!)} of advances to this contractor on this site are not linked to any work order. Check that this order's advance was not paid already before you pay it.
-          </Callout>
-        )}
+        {unlinked > 0 && <UnlinkedAdvances wo={wo} unlinkedPaise={unlinked} onLinked={() => setAmount(null)} />}
         {nothing && (
           <Callout tone={pay.error ? 'warning' : 'info'}>
             <p className="recovery">{nothing}</p>
@@ -164,5 +170,49 @@ export function PayAdvanceDialog({ wo, onClose }: { wo: WoDetail; onClose: () =>
         <ErrorBanner error={pay.error} shownBelow={EXPLAINED} />
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Re-review (the owner's ruling on advances paid the old way): while the contractor has advances on
+ * the site paid without naming a work order, Pay advance refuses. The payments that can be linked
+ * are listed here, each with "Link to this order" (owner and accountant; audited; within the
+ * order's agreed advance). An amount that is only in journal entries cannot be linked here.
+ */
+function UnlinkedAdvances({ wo, unlinkedPaise, onLinked }: { wo: WoDetail; unlinkedPaise: number; onLinked: () => void }) {
+  const qc = useQueryClient();
+  const list = useQuery({ queryKey: [...woKey(wo.id), 'unlinked-advances'], queryFn: () => api<UnlinkedAdvancePayment[]>(`/api/work-orders/${wo.id}/unlinked-advances`) });
+  const link = useMutation({
+    mutationFn: (voucherId: string) => api(`/api/vouchers/${voucherId}/link-work-order`, { method: 'POST', body: { workOrderId: wo.id } }),
+    onSuccess: async () => {
+      onLinked();
+      await qc.invalidateQueries({ queryKey: woKey(wo.id) });
+      toast.success(`Payment linked to ${wo.docNo ?? 'this work order'}`);
+    },
+  });
+  const payments = list.data ?? [];
+  return (
+    <Callout tone="warning" title="An advance was paid without naming a work order">
+      <p className="recovery">{ERROR_MESSAGES.ADVANCE_UNLINKED(formatRupees(unlinkedPaise))}</p>
+      <ErrorBanner error={list.error ?? link.error} />
+      {payments.length > 0 && (
+        <ul className="mt-2 divide-y divide-amber-200">
+          {payments.map((v) => (
+            <li key={v.voucherId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0 text-sm">
+                <span className="font-medium tabular-nums">{v.docNo}</span> · {formatDate(v.date)} · <span className="tabular-nums">{formatRupees(v.amountPaise)}</span>
+                <span className="block truncate text-slate-600">{v.narration}</span>
+              </span>
+              <Button size="sm" variant="secondary" loading={link.isPending && link.variables === v.voucherId} disabled={link.isPending} onClick={() => link.mutate(v.voucherId)}>
+                Link to this order
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {list.isSuccess && payments.length === 0 && (
+        <p className="mt-2 text-sm">No payment voucher here can be linked: the amount is in journal entries. Correct those entries in the accounts first.</p>
+      )}
+    </Callout>
   );
 }

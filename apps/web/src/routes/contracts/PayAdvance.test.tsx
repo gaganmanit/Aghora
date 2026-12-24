@@ -82,14 +82,45 @@ describe('pay the agreed advance', () => {
     expect(screen.queryByRole('button', { name: 'Pay advance' })).toBeNull();
   });
 
-  // Review I-1: paid is per order; advances paid the old way, with no order, are named as a warning.
-  it('warns about advances on the site not linked to an order', async () => {
-    serve('accountant', { agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 5_000_000, unlinkedPaise: 2_000_000 });
+  // Re-review (the owner's ruling): with advances on the site paid without naming an order, Pay
+  // advance refuses and offers "Link to this order" for each payment that can be linked.
+  it('refuses while an advance paid the old way is not linked, and links it to this order', async () => {
+    const unlinked = { agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 5_000_000, unlinkedPaise: 5_000_000 };
+    const linked = { agreedPaise: 5_000_000, paidPaise: 5_000_000, waitingPaise: 0, payNowPaise: 0, unlinkedPaise: 0 };
+    let due: Record<string, number> = unlinked;
+    const old = { voucherId: newId(), docNo: 'PV/26-27/00012', date: '2026-11-20', narration: 'Advance to Verma (fictional)', amountPaise: 5_000_000 };
+    const links: unknown[] = [];
+    serve('accountant');
+    server.use(
+      http.get(`/api/work-orders/${wo.id}/advance-payable`, () => HttpResponse.json(due)),
+      http.get(`/api/work-orders/${wo.id}/unlinked-advances`, () => HttpResponse.json(due === unlinked ? [old] : [])),
+      http.post(`/api/vouchers/${old.voucherId}/link-work-order`, async ({ request }) => {
+        links.push(await request.json());
+        due = linked;
+        return HttpResponse.json(linked);
+      }),
+    );
     const { container } = renderApp(`/work-orders/${wo.id}`);
     await userEvent.click(await screen.findByRole('button', { name: 'Pay advance' }));
     const d = within(await screen.findByRole('dialog', { name: 'Pay the agreed advance' }));
-    expect(await d.findByText(/₹20,000 of advances to this contractor on this site are not linked to any work order/)).toBeTruthy();
+    expect(await d.findByText(/₹50,000 of advances to this contractor on this site were paid without naming a work order/)).toBeTruthy();
+    expect(await d.findByText('PV/26-27/00012')).toBeTruthy();
+    await userEvent.selectOptions(d.getByLabelText('Pay from'), ACCOUNTS.bank.id);
+    expect(d.getByRole('button', { name: 'Make payment voucher' })).toHaveProperty('disabled', true);
     expectEachMessageOnce(container);
+    await userEvent.click(d.getByRole('button', { name: 'Link to this order' }));
+    await waitFor(() => expect(links).toEqual([{ workOrderId: wo.id }]));
+    expect(await d.findByText(/Nothing is left to pay of the agreed advance/)).toBeTruthy();
+    expect(d.queryByText(/paid without naming a work order/)).toBeNull();
+  });
+
+  it('says so when the amount is only in journal entries', async () => {
+    serve('accountant', { agreedPaise: 5_000_000, paidPaise: 0, waitingPaise: 0, payNowPaise: 5_000_000, unlinkedPaise: 2_000_000 });
+    server.use(http.get(`/api/work-orders/${wo.id}/unlinked-advances`, () => HttpResponse.json([])));
+    renderApp(`/work-orders/${wo.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Pay advance' }));
+    const d = within(await screen.findByRole('dialog', { name: 'Pay the agreed advance' }));
+    expect(await d.findByText(/No payment voucher here can be linked/)).toBeTruthy();
+    expect(d.queryByRole('button', { name: 'Link to this order' })).toBeNull();
   });
 });
-

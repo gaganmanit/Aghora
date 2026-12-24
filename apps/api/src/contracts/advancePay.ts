@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CONTRACTOR_ADVANCES_ACCOUNT, ERROR_MESSAGES, payablePaySchema, voucherCreateSchema, type PayablePay } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import type { Actor } from '../accounting/posting.js';
 import { rupeesText } from '../alerts/text.js';
 import { docNotFound, withPeople } from '../approvals/workflow.js';
+import { writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
@@ -18,6 +19,7 @@ import type { VoucherLineRow } from '../db/schema/vouchers.js';
 import { actorAndAudit, type AuditInfo } from './common.js';
 
 const idParams = z.object({ id: z.string().uuid() });
+const linkBody = z.object({ workOrderId: z.string().uuid() }).strict();
 
 /** The agreed advance of a work order: what is paid, what waits for approval, and what Pay advance would pay now. */
 export interface AdvancePayable {
@@ -99,13 +101,83 @@ export async function advancePayable(db: DbOrTx, wo: AdvanceOrder): Promise<Adva
   };
 }
 
+/** A posted payment of an advance to the order's contractor on its site that names no work order. */
+export interface UnlinkedAdvancePayment {
+  voucherId: string;
+  docNo: string;
+  date: string;
+  narration: string;
+  amountPaise: number;
+}
+
+/**
+ * Re-review (the owner's ruling on advances paid the old way): the contractor's posted payment
+ * vouchers on the order's site that pay an advance (net Dr 1140) and name no work order. Only a
+ * voucher whose every 1140 line is for this contractor on this site is listed: it can be linked.
+ */
+export async function unlinkedAdvancePayments(db: DbOrTx, wo: AdvanceOrder): Promise<UnlinkedAdvancePayment[]> {
+  const advances = await systemAccount(db, CONTRACTOR_ADVANCES_ACCOUNT);
+  const rows = await db
+    .select({
+      voucherId: vouchers.id,
+      docNo: vouchers.docNo,
+      date: vouchers.date,
+      narration: vouchers.narration,
+      amount: sql<string>`sum(${journalLines.debitPaise} - ${journalLines.creditPaise})::text`,
+    })
+    .from(vouchers)
+    .innerJoin(journalLines, and(eq(journalLines.entryId, vouchers.journalEntryId), eq(journalLines.accountId, advances.id)))
+    .where(and(eq(vouchers.type, 'payment'), eq(vouchers.status, 'posted'), isNull(vouchers.payableKind)))
+    .groupBy(vouchers.id, vouchers.docNo, vouchers.date, vouchers.narration)
+    .having(
+      and(
+        sql`bool_and(${journalLines.partyId} is not distinct from ${wo.contractorId}::uuid and ${journalLines.projectId} is not distinct from ${wo.projectId}::uuid)`,
+        sql`sum(${journalLines.debitPaise} - ${journalLines.creditPaise}) > 0`,
+      ),
+    )
+    .orderBy(asc(vouchers.date), asc(vouchers.docNo));
+  return rows.map((r) => ({ voucherId: r.voucherId, docNo: r.docNo!, date: r.date, narration: r.narration, amountPaise: Number(r.amount) }));
+}
+
+/**
+ * Re-review: the office links an advance paid the old way to the work order it was paid for
+ * (owner or accountant). The order is locked first, as Pay advance does; the payment must be one
+ * `unlinkedAdvancePayments` lists, and must fit in what is left of the order's agreed advance. The
+ * voucher and its ledger entry are not changed, only the voucher's link; it is audited.
+ */
+export async function linkAdvancePayment(tx: Tx, voucherId: string, workOrderId: string, actor: Actor, audit: AuditInfo = {}): Promise<AdvancePayable> {
+  const wo = await loadOrder(tx, workOrderId, true);
+  if (wo.status !== 'posted') throw new DomainError('ADVANCE_NOT_ISSUED', 409, ERROR_MESSAGES.ADVANCE_NOT_ISSUED);
+  const [v] = await tx.select({ id: vouchers.id }).from(vouchers).where(eq(vouchers.id, voucherId)).for('update');
+  if (!v) throw docNotFound();
+  const payment = (await unlinkedAdvancePayments(tx, wo)).find((p) => p.voucherId === v.id);
+  if (!payment) throw new DomainError('ADVANCE_LINK_NOT_ADVANCE', 422, ERROR_MESSAGES.ADVANCE_LINK_NOT_ADVANCE);
+  const due = await advancePayable(tx, wo);
+  const left = Math.max(0, wo.advancePaise - due.paidPaise - due.waitingPaise);
+  if (payment.amountPaise > left) throw new DomainError('ADVANCE_LINK_MORE_THAN_AGREED', 422, ERROR_MESSAGES.ADVANCE_LINK_MORE_THAN_AGREED(rupeesText(left)));
+  await tx.update(vouchers).set({ payableKind: 'work_order_advance', payableId: wo.id }).where(and(eq(vouchers.id, v.id), isNull(vouchers.payableKind)));
+  await writeAudit(tx, {
+    actor, ...audit, action: 'link_work_order_advance', entity: 'vouchers', entityId: v.id,
+    before: { payableKind: null, payableId: null },
+    after: { payableKind: 'work_order_advance', payableId: wo.id, workOrderNo: wo.docNo, amountPaise: payment.amountPaise },
+  });
+  return advancePayable(tx, wo);
+}
+
+/** Re-review: Pay advance refuses while the contractor has advances on the site that name no order. */
+function assertNothingUnlinked(due: AdvancePayable): void {
+  if (due.unlinkedPaise > 0) throw new DomainError('ADVANCE_UNLINKED', 409, ERROR_MESSAGES.ADVANCE_UNLINKED(rupeesText(due.unlinkedPaise)));
+}
+
 /**
  * Pass 9, 3.4: drafts the payment voucher for the order's agreed advance, as Pay does for a bill
  * (Pass 8, 1.2): Dr 1140 Contractor Advances for the contractor and the order's site, Cr the cash
  * or bank account, narration "Advance against {WO no}", linked to the order. The order row is
  * locked first, so a second press waits and then sees the first voucher waiting. No TDS is
  * deducted on the advance (CA to confirm; TDS is deducted on the running bills). 409
- * NOTHING_LEFT_TO_PAY when nothing is left; 422 PAY_MORE_THAN_DUE above what is.
+ * NOTHING_LEFT_TO_PAY when nothing is left; 422 PAY_MORE_THAN_DUE above what is. Re-review: 409
+ * ADVANCE_UNLINKED while the contractor has advances on the site that name no work order, so an
+ * advance paid the old way is never offered again in full.
  */
 export async function payAdvance(tx: Tx, id: string, input: PayablePay, actor: Actor, audit: AuditInfo = {}) {
   const wo = await loadOrder(tx, id, true);
@@ -113,6 +185,7 @@ export async function payAdvance(tx: Tx, id: string, input: PayablePay, actor: A
   const [cash] = await tx.select({ isCashBank: accounts.isCashBank }).from(accounts).where(eq(accounts.id, input.cashBankAccountId));
   if (!cash?.isCashBank) throw new DomainError('PAYMENT_ACCOUNT', 422, ERROR_MESSAGES.WAGE_PAYMENT_ACCOUNT);
   const due = await advancePayable(tx, wo);
+  assertNothingUnlinked(due);
   if (due.payNowPaise === 0) throw new DomainError('NOTHING_LEFT_TO_PAY', 409, ERROR_MESSAGES.ADVANCE_NOTHING_LEFT);
   const amount = input.amountPaise ?? due.payNowPaise;
   if (amount > due.payNowPaise) throw new DomainError('PAY_MORE_THAN_DUE', 422, ERROR_MESSAGES.ADVANCE_MORE_THAN_DUE(rupeesText(due.payNowPaise)));
@@ -149,6 +222,7 @@ async function assertAdvanceWithinAgreed(tx: Tx, doc: VoucherDoc, lines: Voucher
   const own = lines.filter((l) => l.accountId === advances.id && l.partyId === wo.contractorId).reduce((s, l) => s + l.debitPaise - l.creditPaise, 0);
   if (own <= 0) return;
   const due = await advancePayable(tx, wo);
+  assertNothingUnlinked(due);
   const ownWaiting = ['draft', 'submitted', 'verified'].includes(doc.status) ? own : 0;
   const limit = Math.max(0, wo.advancePaise - due.paidPaise - (due.waitingPaise - ownWaiting));
   if (own > limit) throw new DomainError('PAY_MORE_THAN_DUE', 422, ERROR_MESSAGES.ADVANCE_MORE_THAN_DUE(rupeesText(limit)));
@@ -162,6 +236,20 @@ export async function advancePayRoutes(app: FastifyInstance): Promise<void> {
     reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
     return advancePayable(app.db, await loadOrder(app.db, id));
+  });
+
+  app.get('/api/work-orders/:id/unlinked-advances', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { id } = idParams.parse(req.params);
+    return unlinkedAdvancePayments(app.db, await loadOrder(app.db, id));
+  });
+
+  /** Re-review: "Link to work order" on an advance paid the old way (owner and accountant). */
+  app.post('/api/vouchers/:id/link-work-order', { preHandler: [app.authenticate, requireRole('owner', 'accountant')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { workOrderId } = linkBody.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction((tx) => linkAdvancePayment(tx, id, workOrderId, actor, audit));
   });
 
   app.post('/api/work-orders/:id/pay-advance', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {

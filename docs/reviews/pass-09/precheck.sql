@@ -1,5 +1,6 @@
 -- Pass 9 production pre-check (review of 23 Dec 2026: C-1, I-1, I-2, I-3, I-4, I-5 and the Minors;
--- migrations 0077-0092; there is no 0080 or 0084).
+-- re-review of 24 Dec: N-1 to N-3 and advances paid the old way; migrations 0077-0093; there is no
+-- 0080 or 0084).
 -- READ ONLY. Run before deploying, against the database as it is (production is at 0076), e.g.
 --   docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f - < precheck.sql
 -- It can be run again after the deploy: the parts that read a later table or column check first
@@ -227,5 +228,60 @@ from unnest(array['parties', 'projects', 'grns', 'grn_lines', 'purchase_orders',
                   'journal_entries', 'journal_lines', 'bookings', 'booking_stages', 'booking_extras', 'booking_receipts', 'sales_invoices',
                   'handovers', 'compliance_filings', 'site_cash_entries', 'booking_choices', 'project_cess', 'labourer_requests']) as t
 order by t;
+
+-- 13. Re-review, the owner's ruling on advances paid the old way (migration 0093). A posted payment
+--     voucher naming no payable, whose 1140 lines are all for one contractor on one site with a net
+--     debit, is linked by 0093 to that contractor's one issued work order on the site with an agreed
+--     advance, while the agreed advance covers it (older payments first). Every other one stays
+--     unlinked, and Pay advance refuses for that contractor on that site until the office uses
+--     "Link to work order" (owner or accountant). Tell the accountant which ones before the deploy.
+\echo '== 13. Advances paid the old way: what 0093 links, and what stays for the office to link'
+with adv as (
+  select id from accounts where system_key = '1140'
+),
+old_way as (
+  select v.id as voucher_id, v.doc_no, v.date,
+         (array_agg(l.party_id))[1] as contractor_id, (array_agg(l.project_id))[1] as project_id,
+         sum(l.debit_paise - l.credit_paise) as amount_paise
+  from vouchers v
+  join journal_lines l on l.entry_id = v.journal_entry_id and l.account_id in (select id from adv)
+  where v.type = 'payment' and v.status = 'posted' and v.payable_kind is null
+  group by v.id, v.doc_no, v.date
+  having count(distinct l.party_id) = 1 and count(distinct l.project_id) = 1
+     and bool_and(l.party_id is not null and l.project_id is not null)
+     and sum(l.debit_paise - l.credit_paise) > 0
+),
+orders as (
+  select o.voucher_id, count(w.id) as orders, (array_agg(w.id))[1] as work_order_id
+  from old_way o
+  left join work_orders w on w.contractor_id = o.contractor_id and w.project_id = o.project_id and w.status = 'posted' and w.advance_paise > 0
+  group by o.voucher_id
+),
+taken as (
+  select w.id as work_order_id, coalesce(sum(vl.debit_paise - vl.credit_paise), 0) as paise
+  from work_orders w
+  join vouchers v on v.payable_kind = 'work_order_advance' and v.payable_id = w.id and v.status in ('draft', 'submitted', 'verified', 'posted')
+  join voucher_lines vl on vl.voucher_id = v.id and vl.account_id in (select id from adv) and vl.party_id = w.contractor_id
+  group by w.id
+),
+plan as (
+  select o.voucher_id, o.amount_paise, x.orders, w.id as work_order_id, w.doc_no as work_order_no, w.advance_paise as agreed_paise,
+         coalesce(t.paise, 0) + sum(o.amount_paise) over (partition by w.id order by o.date, o.doc_no) as running_paise
+  from old_way o
+  join orders x on x.voucher_id = o.voucher_id
+  left join work_orders w on w.id = x.work_order_id and x.orders = 1
+  left join taken t on t.work_order_id = w.id
+)
+select o.doc_no as voucher, o.date, c.name as contractor, p.code as project, o.amount_paise, plan.orders as orders_with_advance,
+       plan.work_order_no, plan.agreed_paise,
+       case when plan.orders = 1 and plan.running_paise <= plan.agreed_paise then 'links to ' || plan.work_order_no
+            when plan.orders = 0 then 'stays unlinked: no issued work order with an agreed advance'
+            when plan.orders > 1 then 'stays unlinked: ' || plan.orders || ' work orders with an agreed advance, the office links it'
+            else 'stays unlinked: more than is left of the agreed advance, the office links it' end as after_0093
+from old_way o
+join plan on plan.voucher_id = o.voucher_id
+join parties c on c.id = o.contractor_id
+join projects p on p.id = o.project_id
+order by p.code, c.name, o.date, o.doc_no;
 
 rollback;
