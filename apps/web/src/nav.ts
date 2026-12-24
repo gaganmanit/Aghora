@@ -129,7 +129,8 @@ export function groupedNav(role: Role): { group: NavGroup; items: NavItem[] }[] 
 
 /** The phone tab bar's first slots per role (the rest go under "More"). */
 const MOBILE_PRIORITY: Record<Role, string[]> = {
-  owner: ['/', '/approvals', '/vouchers', '/labour'],
+  // Pass 10, 4.9 (research U1): the owner approves from Approvals and reads money in Reports.
+  owner: ['/', '/approvals', '/reports', '/labour'],
   manager: ['/', '/approvals', '/vouchers', '/labour'],
   accountant: ['/', '/vouchers', '/bills', '/invoices'],
   // Pass 9, 3.6: Site cash on a tab; Deliveries is under More and New.

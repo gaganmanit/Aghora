@@ -1,7 +1,9 @@
 import { can } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Eye } from 'lucide-react';
+import { Eye, MessageCircle } from 'lucide-react';
+import { api } from '../api';
+import { whatsappHref } from '../components/share';
 import { useMe } from '../auth';
 import { useSearchParam } from '../components/charts';
 import { Button, buttonClass, Skeleton } from '../components/ui';
@@ -19,6 +21,29 @@ function DashboardSkeleton() {
           <Skeleton key={i} className="h-28 rounded-xl" />
         ))}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Pass 10, 4.9 (research U4): today's escalation summary on WhatsApp, from the dashboard header, the
+ * same text and endpoint as on the Escalations page (a supervisor's text carries no amounts). It is
+ * read ahead so the tap opens WhatsApp at once (a browser blocks a late window).
+ */
+function SummaryShareButton() {
+  const summary = useQuery({ queryKey: ['escalations', 'summary-text'], queryFn: () => api<{ text: string }>('/api/alerts/summary-text'), staleTime: 60_000 });
+  return (
+    <div className="mb-3 flex justify-end">
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={!summary.data || summary.isFetching}
+        title="Opens WhatsApp with today's summary. You choose who gets it and press Send."
+        onClick={() => summary.data && window.open(whatsappHref(null, summary.data.text), '_blank', 'noopener')}
+      >
+        <MessageCircle className="size-4" aria-hidden="true" />
+        Send today's summary on WhatsApp
+      </Button>
     </div>
   );
 }
@@ -59,6 +84,7 @@ export function DashboardPage() {
           </Button>
         </div>
       )}
+      <SummaryShareButton />
       <Design key={design.id} />
     </>
   );
