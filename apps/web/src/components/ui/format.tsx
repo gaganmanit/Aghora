@@ -12,6 +12,17 @@ export function formatDate(iso: string | null | undefined): string {
 }
 
 /**
+ * "2026-12-05" → "05-Dec-2026": the dd-mmm-yyyy the GST offline tool reads, for GSTR-1 CSVs
+ * (review N-4). Anything else is returned as given.
+ */
+export function formatPortalDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  return `${m[3]}-${MONTHS[Number(m[2]) - 1]}-${m[1]}`;
+}
+
+/**
  * The India date (YYYY-MM-DD) of an instant: "2026-12-12T19:00:00Z" (00:30 on 13 Dec in India) →
  * "2026-12-13". A plain date is returned as it is; anything unreadable too. Use it, never
  * `.slice(0, 10)` of a timestamp, which gives the UTC day (wrong before 05:30 in India).

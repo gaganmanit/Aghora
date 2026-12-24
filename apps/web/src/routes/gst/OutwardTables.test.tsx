@@ -92,4 +92,36 @@ describe('GSTR-1 tables 12 and 13', () => {
     await waitFor(() => expect(files).toEqual(['GSTR1-B2B-2026-11.csv', 'GSTR1-CDNR-2026-11.csv', 'hsn-b2b-2026-11.csv', 'hsn-b2c-2026-11.csv']));
     expectEachMessageOnce(container);
   });
+
+  it('review N-4: the GSTR-1 CSVs write dates as dd-Mmm-yyyy, as the offline tool reads them', async () => {
+    const files: Record<string, string> = {};
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
+      blobs.push(b as Blob);
+      return 'blob:preview';
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      files[this.download] = '';
+    });
+    const note = (noteNo: string, date: string, table: 'cdnr' | 'cdnur') => ({
+      noteId: newId(), noteNo, date, invoiceId: newId(), invoiceNo: 'SI/26-27/0004', invoiceDate: '2026-11-10',
+      recipientName: table === 'cdnr' ? 'Verma Developers' : null, gstin: table === 'cdnr' ? '23AAACV1234F1Z5' : null, placeOfSupply: '23',
+      valuePaise: 1_180_000, registered: table === 'cdnr', table, noteType: 'C', rates: [row(1_000_000)],
+    });
+    const b2b = { ...GSTR1.b2b[0]!, date: '2026-11-05' };
+    server.use(
+      http.get('/api/gst/gstr1', () =>
+        HttpResponse.json({ ...GSTR1, b2b: [b2b], creditNotes: [note('CN/26-27/00001', '2026-11-20', 'cdnr'), note('CN/26-27/00002', '2026-11-09', 'cdnur')], totals: { ...GSTR1.totals, creditNotes: row(2_000_000) } }),
+      ),
+    );
+    renderApp('/gst?period=2026-11');
+    await userEvent.click(await screen.findByRole('tab', { name: /Outward supplies/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'CSV for the CA' }));
+    await waitFor(() => expect(Object.keys(files)).toEqual(['GSTR1-B2B-2026-11.csv', 'GSTR1-CDNR-2026-11.csv', 'GSTR1-CDNUR-2026-11.csv', 'hsn-b2b-2026-11.csv', 'hsn-b2c-2026-11.csv']));
+    const [b2bCsv, cdnrCsv, cdnurCsv] = await Promise.all(blobs.slice(0, 3).map((b) => b.text()));
+    expect(b2bCsv!.split('\r\n')[1]).toContain(',SI/26-27/0004,05-Nov-2026,');
+    expect(cdnrCsv!.split('\r\n')[1]).toContain(',CN/26-27/00001,20-Nov-2026,');
+    expect(cdnurCsv!.split('\r\n')[1]).toContain(',CN/26-27/00002,09-Nov-2026,');
+    for (const text of [b2bCsv, cdnrCsv, cdnurCsv]) expect(text).not.toMatch(/\d Nov 2026/);
+  });
 });

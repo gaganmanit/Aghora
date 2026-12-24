@@ -20,7 +20,7 @@ export { Toaster, toast } from './Toast';
 export { Avatar, initials } from './Avatar';
 export { useMediaQuery, useIsMobile } from './useMediaQuery';
 export { useOverlay } from './useOverlay';
-export { formatDate, formatDateShort, formatIstDate, formatRupees, istDateOf, Money } from './format';
+export { formatDate, formatDateShort, formatIstDate, formatPortalDate, formatRupees, istDateOf, Money } from './format';
 export { LogoMark } from './LogoMark';
 export { Callout } from './Callout';
 export { DetailList, type DetailItem } from './DetailList';

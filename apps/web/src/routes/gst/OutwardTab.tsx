@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { api } from '../../api';
 import { csvRupees, downloadCsv } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Card, DataTable, EmptyState, FootCell, formatDate, Money, type Column } from '../../components/ui';
+import { Button, Card, DataTable, EmptyState, FootCell, formatDate, formatPortalDate, Money, type Column } from '../../components/ui';
 import { GST_KEY, GST_STATE, stateName, taxOf, type Gstr1, type Gstr1CreditNote, type RateRow } from './types';
 
 const rate = (bps: number) => `${bps / 100}%`;
@@ -85,20 +85,21 @@ export function OutwardTab({ period }: { period: string }) {
     downloadCsv(
       `GSTR1-B2B-${period}.csv`,
       ['GSTIN of recipient', 'Receiver name', 'Invoice number', 'Invoice date', 'Invoice value', 'Place of supply', 'Reverse charge', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST'],
-      b2bRows.map((r) => [r.gstin, r.recipientName, r.invoiceNo, formatDate(r.date), csvRupees(r.valuePaise), stateName(r.placeOfSupply), r.reverseCharge, r.gstBps / 100, csvRupees(r.taxablePaise), csvRupees(r.igstPaise), csvRupees(r.cgstPaise), csvRupees(r.sgstPaise)]),
+      b2bRows.map((r) => [r.gstin, r.recipientName, r.invoiceNo, formatPortalDate(r.date), csvRupees(r.valuePaise), stateName(r.placeOfSupply), r.reverseCharge, r.gstBps / 100, csvRupees(r.taxablePaise), csvRupees(r.igstPaise), csvRupees(r.cgstPaise), csvRupees(r.sgstPaise)]),
     );
+    // Review N-4: every GSTR-1 CSV writes dates dd-mmm-yyyy (formatPortalDate), as the offline tool reads them.
     // Review I-5: table 9B in the portal's CDNR and CDNUR columns (notes netted into B2C others are in table 7 already).
     if (cdnr.length > 0)
       downloadCsv(
         `GSTR1-CDNR-${period}.csv`,
         ['GSTIN/UIN of Recipient', 'Receiver Name', 'Note Number', 'Note Date', 'Note Type', 'Place Of Supply', 'Reverse Charge', 'Note Supply Type', 'Note Value', 'Applicable % of Tax Rate', 'Rate', 'Taxable Value', 'Cess Amount'],
-        cdnr.map((r) => [r.gstin, r.recipientName, r.noteNo, formatDate(r.date), r.noteType, portalState(r.placeOfSupply), 'N', 'Regular B2B', csvRupees(r.valuePaise), '', r.gstBps / 100, csvRupees(r.taxablePaise), 0]),
+        cdnr.map((r) => [r.gstin, r.recipientName, r.noteNo, formatPortalDate(r.date), r.noteType, portalState(r.placeOfSupply), 'N', 'Regular B2B', csvRupees(r.valuePaise), '', r.gstBps / 100, csvRupees(r.taxablePaise), 0]),
       );
     if (cdnur.length > 0)
       downloadCsv(
         `GSTR1-CDNUR-${period}.csv`,
         ['UR Type', 'Note Number', 'Note Date', 'Note Type', 'Place Of Supply', 'Note Value', 'Applicable % of Tax Rate', 'Rate', 'Taxable Value', 'Cess Amount'],
-        cdnur.map((r) => ['B2CL', r.noteNo, formatDate(r.date), r.noteType, portalState(r.placeOfSupply), csvRupees(r.valuePaise), '', r.gstBps / 100, csvRupees(r.taxablePaise), 0]),
+        cdnur.map((r) => ['B2CL', r.noteNo, formatPortalDate(r.date), r.noteType, portalState(r.placeOfSupply), csvRupees(r.valuePaise), '', r.gstBps / 100, csvRupees(r.taxablePaise), 0]),
       );
     for (const [name, rows] of [['b2b', hsnB2b], ['b2c', hsnB2c]] as const)
       downloadCsv(
