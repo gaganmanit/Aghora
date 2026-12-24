@@ -4,7 +4,7 @@ import { registerEscalationSource } from '../alerts/escalations.js';
 import { dateText } from '../alerts/text.js';
 import { todayIst } from '../approvals/workflow.js';
 import { projects } from '../db/schema/masters.js';
-import { qaInspections, snags } from '../db/schema/quality.js';
+import { dlpTickets, handovers, qaInspections, snags } from '../db/schema/quality.js';
 
 /** Midnight IST at the start of a YYYY-MM-DD date. */
 const startOfIstDay = (date: string) => new Date(Date.parse(`${date}T00:00:00+05:30`));
@@ -52,6 +52,33 @@ registerEscalationSource('qa_failure_open', {
       link: `/quality/${q.id}`,
       projectId: q.projectId,
       since: q.postedAt ?? q.createdAt,
+    }));
+  },
+});
+
+/** Up to 60 characters of a description, cut with "…". */
+const upTo60 = (text: string) => (text.length > 60 ? `${text.slice(0, 59)}…` : text);
+
+/**
+ * Pass 10, 4.4 (research QA1): defect tickets not closed whose due date has passed, timed from
+ * the start (IST) of the day after the due date, as snags are. Names no money; carries the project.
+ */
+registerEscalationSource('dlp_ticket_overdue', {
+  label: 'Defect ticket past due date',
+  async list(db, _rule, now) {
+    const rows = await db
+      .select({ id: dlpTickets.id, docNo: dlpTickets.docNo, description: dlpTickets.description, dueDate: dlpTickets.dueDate, projectId: dlpTickets.projectId, projectCode: projects.code, unit: handovers.unit })
+      .from(dlpTickets)
+      .innerJoin(handovers, eq(handovers.id, dlpTickets.handoverId))
+      .innerJoin(projects, eq(projects.id, dlpTickets.projectId))
+      .where(and(ne(dlpTickets.status, 'closed'), lt(dlpTickets.dueDate, todayIst(now))));
+    return rows.map((t) => ({
+      entityType: 'dlp_ticket',
+      entityId: t.id,
+      title: `Defect ticket past due date: ${t.docNo}, ${t.projectCode} ${t.unit}, ${upTo60(t.description)} (due ${dateText(t.dueDate)})`,
+      link: `/handover/tickets/${t.id}`,
+      projectId: t.projectId,
+      since: startOfIstDay(nextDay(t.dueDate)),
     }));
   },
 });

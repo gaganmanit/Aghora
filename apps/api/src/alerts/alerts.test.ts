@@ -140,7 +140,7 @@ describe('escalation matrix', () => {
 
   it('runs on request for office roles', async () => {
     const r = await ok(await go(w.accountant, 'POST', '/api/escalations/evaluate'));
-    expect(r).toMatchObject({ rules: 22, opened: 0 });
+    expect(r).toMatchObject({ rules: 23, opened: 0 });
     expect((await go(w.supervisor, 'POST', '/api/escalations/evaluate')).statusCode).toBe(403);
   });
 
