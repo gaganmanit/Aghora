@@ -364,7 +364,7 @@ export const ERROR_MESSAGES = {
   GST_PAYMENT_EXISTS: (month: string) => `The GST payment for ${month} is already made. Open it, or cancel it to make it again.`,
   NOTHING_TO_PAY: (month: string) => `No GST is left to pay in cash for ${month}.`,
   GST_PAID_FROM_BANK: 'GST is paid from a bank account. Choose the bank the challan was paid from.',
-  SET_OFF_CHANGED: 'This entry copies the GST portal. Keep its lines and date as they were made, or cancel it and make it again.',
+  SET_OFF_CHANGED: "This entry copies the GST portal. Keep its lines as they were made, dated the month's last day or, if that month is locked, a later open day up to today. Or cancel it and make it again.",
   DEPRECIATION_EXISTS: "This year's depreciation journal is already made. Cancel it first to make it again.",
   DEPRECIATION_WORKING_REQUIRED: "Attach the CA's depreciation working before sending the journal for approval.",
   NOTHING_TO_DEPRECIATE: "No rate gives a figure. Type the CA's rate for at least one asset ledger.",
@@ -389,7 +389,7 @@ export const ERROR_MESSAGES = {
   FINAL_ACCOUNT_NOT_SIGNED: 'Only a signed final account can be reopened.',
   SEEN_MORE_THAN_DEDUCTED: 'The amount seen in Form 168 is more than the TDS on this receipt. Check the figure.',
   NOT_A_TURNKEY_BOOKING: 'Work in progress is worked out only for a turnkey booking, a house built for the client.',
-  WIP_JOURNAL_EXISTS: 'This booking already has its work-in-progress journal for the year. Cancel both of its journals first to make a new pair.',
+  WIP_JOURNAL_EXISTS: 'This booking already has its work-in-progress journal for the year. Cancel its 31 March journal first (its 1 April reversal is cancelled with it) to make a new pair.',
   WIP_JOURNAL_CHANGED: 'The work-in-progress journal must keep the lines, date and project it was made with. Cancel it and make it again from the worksheet.',
   WIP_NOTHING_TO_POST: 'Earned and billed are equal, so there is nothing to post.',
   RERA_ACCOUNT_NOT_CHOSEN: 'Choose the RERA bank account for this project first, under RERA on the project.',
@@ -416,4 +416,10 @@ export const ERROR_MESSAGES = {
   TDS_RETURN_NOT_FILED: "Mark the quarter's TDS statement filed first. The certificate list is made from it.",
   OWN_DATE_NEEDS_NOTE: 'Write a note on how it was done, in 3 to 300 characters.',
   OWN_DATE_ALREADY_DONE: 'This date is already marked done.',
+  // Pass 10 review fixes.
+  SET_OFF_PAYMENT_LIVE: (month: string, posted: boolean) =>
+    `The GST payment for ${month} is ${posted ? 'posted' : 'waiting for approval'}. Cancel it first if the set-off is wrong, then make the set-off and the payment again.`,
+  WIP_MAIN_FIRST: 'Post the 31 March work-in-progress journal first. Its 1 April reversal posts after it.',
+  WIP_PAIR_POSTED: 'The 31 March work-in-progress journal is posted, so its 1 April reversal must stay. Cancel the 31 March journal instead; its reversal is cancelled with it.',
+  WIP_REVERSAL_POSTED: 'The 1 April reversal of the earlier work-in-progress journal is still posted. Cancel it first, then make the pair again.',
 } as const;

@@ -12,6 +12,10 @@ import {
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import type { Actor } from '../accounting/posting.js';
+import { transition } from '../approvals/workflow.js';
+import { writeAudit } from '../audit/audit.js';
+import { nextRevision } from '../db/revision.js';
+import { approvalActions } from '../db/schema/documents.js';
 import type { AuditInfo } from '../procurement/common.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -139,15 +143,34 @@ async function journalLinesOf(db: DbOrTx, c: WipComputed, reversal: boolean) {
 }
 
 /**
+ * Review I-4: cancels a voucher of the pair that never posted (draft, submitted or verified), with
+ * the step and the audit row a discard writes. Nothing was posted, so nothing is reversed.
+ */
+async function cancelUnposted(tx: Tx, voucherId: string, actor: Actor, comment: string) {
+  const [v] = await tx.select({ status: vouchers.status }).from(vouchers).where(eq(vouchers.id, voucherId)).for('update');
+  if (!v || v.status === 'cancelled' || v.status === 'posted') return;
+  await tx.update(vouchers).set({ status: 'cancelled', updatedAt: nextRevision(vouchers.updatedAt) }).where(eq(vouchers.id, voucherId));
+  await tx.insert(approvalActions).values({ docType: 'voucher', docId: voucherId, action: 'discard', fromStatus: v.status, toStatus: 'cancelled', actorId: actor.id, comment });
+  await writeAudit(tx, { actor, action: 'discard', entity: 'vouchers', entityId: voucherId, before: { status: v.status }, after: { status: 'cancelled', comment } });
+}
+
+/**
  * Drafts the journal dated 31 March and its reversal dated 1 April, with the project, as vouchers
- * the owner approves like any other. One pair per year and booking (409 WIP_JOURNAL_EXISTS) while
- * either is not cancelled.
+ * the owner approves like any other. One pair per year and booking: 409 WIP_JOURNAL_EXISTS while
+ * the 31 March journal is not cancelled (review I-4). The pair stands or falls together: the
+ * reversal posts only after its 31 March journal (422 WIP_MAIN_FIRST); cancelling or discarding
+ * the 31 March journal cancels the reversal with it; the reversal of a posted journal cannot be
+ * discarded or cancelled on its own (409 WIP_PAIR_POSTED), and discarding a reversal whose journal
+ * has not posted discards that journal too.
  */
 export async function makeWipJournal(tx: Tx, fy: string, bookingId: string, toFinishPaise: number, actor: Actor, audit: AuditInfo = {}) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`wip:${fy}:${bookingId}`}))`);
   const s = await wipWorksheet(tx, fy, bookingId, toFinishPaise);
-  if (s.journal && (s.journal.status !== 'cancelled' || s.journal.reversalStatus !== 'cancelled')) throw refuse('WIP_JOURNAL_EXISTS', 409);
+  if (s.journal && s.journal.status !== 'cancelled') throw refuse('WIP_JOURNAL_EXISTS', 409);
+  if (s.journal && s.journal.reversalStatus === 'posted') throw refuse('WIP_REVERSAL_POSTED', 409);
   if (!s.differencePaise) throw refuse('WIP_NOTHING_TO_POST', 422);
+  // A reversal left waiting from before this fix goes with its cancelled journal.
+  if (s.journal && s.journal.reversalStatus !== 'cancelled') await cancelUnposted(tx, s.journal.reversalVoucherId, actor, 'Its 31 March journal was cancelled');
   const computed: WipComputed = {
     bookingNo: s.booking.bookingNo,
     projectId: s.booking.projectId,
@@ -205,12 +228,51 @@ async function assertWipJournalAsMade(
   if (made.length !== now.length || made.some((k, i) => k !== now[i])) throw changed();
 }
 
+/** The pair a journal voucher belongs to, with both statuses; null for any other voucher. */
+async function wipPairOf(tx: Tx, voucherId: string) {
+  const [row] = await tx
+    .select({ voucherId: wipWorksheets.voucherId, reversalVoucherId: wipWorksheets.reversalVoucherId })
+    .from(wipWorksheets)
+    .where(or(eq(wipWorksheets.voucherId, voucherId), eq(wipWorksheets.reversalVoucherId, voucherId)));
+  if (!row?.voucherId || !row.reversalVoucherId) return null;
+  const vs = await tx.select({ id: vouchers.id, status: vouchers.status }).from(vouchers).where(inArray(vouchers.id, [row.voucherId, row.reversalVoucherId]));
+  return {
+    isReversal: row.reversalVoucherId === voucherId,
+    mainId: row.voucherId,
+    reversalId: row.reversalVoucherId,
+    mainStatus: vs.find((v) => v.id === row.voucherId)!.status,
+    reversalStatus: vs.find((v) => v.id === row.reversalVoucherId)!.status,
+  };
+}
+
 registerVoucherGuard({
   async beforeSubmit(tx, doc, lines) {
     if (doc.type === 'journal') await assertWipJournalAsMade(tx, doc, lines);
   },
   async beforeApprove(tx, doc, lines) {
-    if (doc.type === 'journal') await assertWipJournalAsMade(tx, doc, lines);
+    if (doc.type !== 'journal') return;
+    await assertWipJournalAsMade(tx, doc, lines);
+    // Review I-4: the 1 April reversal posts only after its 31 March journal.
+    const pair = await wipPairOf(tx, doc.id);
+    if (pair?.isReversal && pair.mainStatus !== 'posted') throw refuse('WIP_MAIN_FIRST', 422);
+  },
+  async beforeCancel(tx, doc) {
+    if (doc.type !== 'journal') return;
+    const pair = await wipPairOf(tx, doc.id);
+    if (pair?.isReversal && pair.mainStatus === 'posted') throw refuse('WIP_PAIR_POSTED', 409);
+  },
+  async onCancelled(tx, doc, actor) {
+    if (doc.type !== 'journal') return;
+    const pair = await wipPairOf(tx, doc.id);
+    if (!pair) return;
+    if (!pair.isReversal) {
+      // The 31 March journal is gone: its reversal goes with it (reversed too if it had posted).
+      if (pair.reversalStatus === 'posted') await transition(tx, 'voucher', pair.reversalId, 'cancel', actor, 'Its 31 March journal was cancelled');
+      else await cancelUnposted(tx, pair.reversalId, actor, 'Its 31 March journal was cancelled');
+      return;
+    }
+    if (pair.mainStatus === 'posted') throw refuse('WIP_PAIR_POSTED', 409);
+    await cancelUnposted(tx, pair.mainId, actor, 'Its 1 April reversal was discarded');
   },
 });
 

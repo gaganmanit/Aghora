@@ -1,4 +1,4 @@
-import { GST_SET_OFF_NOTE } from '@aghora/shared';
+import { ERROR_MESSAGES, GST_SET_OFF_NOTE, GST_SET_OFF_ORDER_NOTE } from '@aghora/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -83,5 +83,32 @@ describe('set off and pay', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make GST payment' }));
     await waitFor(() => expect(posts[1]).toEqual(['payment', { bankAccountId: bankId, cpin: '26122300012345', cin: 'HDFC26122300012345', challanDate: '2026-12-20' }]));
     expectEachMessageOnce(container);
+  });
+
+  it('review I-1 and I-2: shows the posting day of a locked month, and makes a cancelled journal again; a refusal shows once', async () => {
+    const setOff = { journalVoucherId: journalId, journalStatus: 'posted', journalNo: 'JV/26-27/00004', journalDate: '2026-12-01', paymentVoucherId: null, paymentStatus: null, paymentNo: null, cpin: null, cin: null, challanDate: null };
+    let summary: typeof base = { ...base, setOff };
+    server.use(
+      http.get('/api/gst/summary', () => HttpResponse.json(summary)),
+      http.post('/api/gst/set-off', () =>
+        HttpResponse.json({ code: 'SET_OFF_PAYMENT_LIVE', message: ERROR_MESSAGES.SET_OFF_PAYMENT_LIVE('Nov 2026', true) }, { status: 409 }),
+      ),
+    );
+    const { unmount } = renderApp('/gst?period=2026-11');
+    await userEvent.click(await screen.findByRole('button', { name: 'Set off and pay' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Set off and pay for Nov 2026' });
+    expect(within(dialog).getByText(GST_SET_OFF_ORDER_NOTE)).toBeTruthy();
+    expect(within(dialog).getByText('Dated 1 Dec 2026, the first open day: Nov 2026 is locked. Its GST month stays Nov 2026.')).toBeTruthy();
+    unmount();
+
+    summary = { ...base, setOff: { ...setOff, journalStatus: 'cancelled', paymentVoucherId: newId(), paymentStatus: 'posted' } };
+    const again = renderApp('/gst?period=2026-11');
+    await userEvent.click(await screen.findByRole('button', { name: 'Set off and pay' }));
+    dialog = await screen.findByRole('dialog', { name: 'Set off and pay for Nov 2026' });
+    expect(within(dialog).queryByRole('link', { name: 'Open the set-off journal' })).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Make set-off journal again' }));
+    expect(await within(dialog).findByText(ERROR_MESSAGES.SET_OFF_PAYMENT_LIVE('Nov 2026', true))).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Make GST payment' })).toBeNull();
+    expectEachMessageOnce(again.container);
   });
 });

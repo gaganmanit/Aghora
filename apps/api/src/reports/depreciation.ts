@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import { aliasedTable, and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import { DEPRECIATION_NOTE, ERROR_MESSAGES, fyRange, voucherCreateSchema, type DepreciationInput, type VoucherLine } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import type { Actor } from '../accounting/posting.js';
@@ -19,12 +19,17 @@ export interface DepreciationRow {
   openingPaise: number;
   /** The year's debits, each taken at the full rate or, when ticked, half of it. */
   additions: Array<{ lineId: string; date: string; amountPaise: number; halfRate: boolean }>;
-  /** The year's credits (sales and write-offs), depreciation journals aside. */
+  /** The year's credits (sales and write-offs), depreciation journals and reversed entries aside. */
   salesPaise: number;
+  /**
+   * Review I-3: entries from before 1 April reversed in the year (credit less debit). They take the
+   * reversed amount off the opening block, and are neither an addition nor a sale.
+   */
+  earlierReversedPaise: number;
   /** The rate from the CA; null when none is typed, and then there is no figure. */
   rateBps: number | null;
   depreciationPaise: number | null;
-  /** Opening + additions − sales − depreciation. */
+  /** Opening + additions − sales − earlier entries reversed − depreciation. */
   closingPaise: number;
 }
 
@@ -53,9 +58,12 @@ async function assetLedgers(db: DbOrTx) {
 
 /**
  * The year-end depreciation sheet for `fy` ("26-27"), from the books and the CA's rates.
- * Depreciation = max(0, opening − sales) × rate + Σ addition × rate × (half ? ½ : 1), to the paisa.
- * Entries with a line on 5970 are depreciation journals (and their reversals) and count as neither
- * additions nor sales. The rates, blocks and half-rate rule are the CA's: the sheet applies them.
+ * Depreciation = max(0, opening − sales − earlier reversed) × rate + Σ addition × rate × (half ? ½ : 1),
+ * to the paisa. Entries with a line on 5970 are depreciation journals (and their reversals) and
+ * count as neither additions nor sales. Review I-3: an entry of the year reversed by the year end,
+ * and its reversal, count as neither (a cancelled bill or journal never bought or sold anything); a
+ * reversal in the year of an entry from an earlier year takes it off the opening block
+ * (`earlierReversedPaise`). The rates, blocks and half-rate rule are the CA's: the sheet applies them.
  */
 export async function depreciationSheet(db: DbOrTx, fy: string, input: DepreciationInput): Promise<DepreciationSheet> {
   const year = shortFy(fy);
@@ -73,32 +81,54 @@ export async function depreciationSheet(db: DbOrTx, fy: string, input: Depreciat
         .where(and(inArray(journalLines.accountId, ids), lt(journalEntries.date, from)))
         .groupBy(journalLines.accountId)
     : [];
-  const year_lines = ids.length
+  // Review I-3: each line with the date its entry was reversed (if it was), and, for a reversal, the
+  // date of the entry it reverses.
+  const original = aliasedTable(journalEntries, 'original');
+  const reversedOn = sql<string | null>`(select min(r.date)::text from journal_entries r where r.reversal_of = ${journalEntries.id})`;
+  type YearLine = { id: string; accountId: string; date: string; debitPaise: number; creditPaise: number; reversedOn: string | null; originalDate: string | null };
+  const year_lines: YearLine[] = ids.length
     ? await db
-        .select({ id: journalLines.id, accountId: journalLines.accountId, date: journalEntries.date, debitPaise: journalLines.debitPaise, creditPaise: journalLines.creditPaise })
+        .select({
+          id: journalLines.id,
+          accountId: journalLines.accountId,
+          date: journalEntries.date,
+          debitPaise: journalLines.debitPaise,
+          creditPaise: journalLines.creditPaise,
+          reversedOn,
+          originalDate: original.date,
+        })
         .from(journalLines)
         .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+        .leftJoin(original, eq(original.id, journalEntries.reversalOf))
         .where(and(inArray(journalLines.accountId, ids), gte(journalEntries.date, from), lte(journalEntries.date, to), sql`${journalLines.entryId} not in (${depEntries})`))
         .orderBy(asc(journalEntries.date), asc(journalLines.id))
     : [];
+  // A reversed entry of the year, and a reversal of an entry of the year: neither an addition nor a sale.
+  const counted = year_lines.filter((y) => !(y.reversedOn !== null && y.reversedOn <= to) && !(y.originalDate !== null && y.originalDate >= from));
+  // A reversal in the year of an entry from before it: off the opening block.
+  const earlier = year_lines.filter((y) => y.originalDate !== null && y.originalDate < from);
 
   const rateOf = new Map(input.rates.map((r) => [r.accountId, r.rateBps]));
   const half = new Set(input.halfRate);
   const rows = ledgers.map((l): DepreciationRow => {
     const openingPaise = opening.find((o) => o.accountId === l.id)?.paise ?? 0;
-    const mine = year_lines.filter((y) => y.accountId === l.id);
+    const mine = counted.filter((y) => y.accountId === l.id && y.originalDate === null);
     const additions = mine.filter((y) => y.debitPaise > 0).map((y) => ({ lineId: y.id, date: y.date, amountPaise: y.debitPaise, halfRate: half.has(y.id) }));
     const salesPaise = mine.reduce((s, y) => s + y.creditPaise, 0);
+    const earlierReversedPaise = earlier.filter((y) => y.accountId === l.id).reduce((s, y) => s + y.creditPaise - y.debitPaise, 0);
     const rateBps = rateOf.get(l.id) ?? null;
     let depreciationPaise: number | null = null;
     if (rateBps !== null) {
       // In twentieths of a thousandth: base × rate × 2 + each addition × rate × (half ? 1 : 2), over 20,000.
-      let num = BigInt(Math.max(0, openingPaise - salesPaise)) * BigInt(rateBps) * 2n;
+      let num = BigInt(Math.max(0, openingPaise - salesPaise - earlierReversedPaise)) * BigInt(rateBps) * 2n;
       for (const a of additions) num += BigInt(a.amountPaise) * BigInt(rateBps) * (a.halfRate ? 1n : 2n);
       depreciationPaise = Number((num + 10_000n) / 20_000n);
     }
     const added = additions.reduce((s, a) => s + a.amountPaise, 0);
-    return { accountId: l.id, code: l.code, name: l.name, openingPaise, additions, salesPaise, rateBps, depreciationPaise, closingPaise: openingPaise + added - salesPaise - (depreciationPaise ?? 0) };
+    return {
+      accountId: l.id, code: l.code, name: l.name, openingPaise, additions, salesPaise, earlierReversedPaise, rateBps, depreciationPaise,
+      closingPaise: openingPaise + added - salesPaise - earlierReversedPaise - (depreciationPaise ?? 0),
+    };
   });
   return { fy: year, from, to, rows, totalPaise: rows.reduce((s, r) => s + (r.depreciationPaise ?? 0), 0), note: DEPRECIATION_NOTE };
 }

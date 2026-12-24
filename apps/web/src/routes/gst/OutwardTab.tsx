@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { csvRupees, downloadCsv } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, Card, DataTable, EmptyState, FootCell, formatDate, Money, type Column } from '../../components/ui';
-import { GST_KEY, stateName, taxOf, type Gstr1, type RateRow } from './types';
+import { GST_KEY, GST_STATE, stateName, taxOf, type Gstr1, type Gstr1CreditNote, type RateRow } from './types';
 
 const rate = (bps: number) => `${bps / 100}%`;
 const sum = (rows: RateRow[], k: keyof RateRow) => rows.reduce((t, r) => t + (r[k] as number), 0);
@@ -57,6 +57,12 @@ function TaxFoot({ rows, lead }: { rows: RateRow[]; lead: number }) {
 }
 
 type B2bRow = Gstr1['b2b'][number] & RateRow & { key: string };
+type NoteRow = Gstr1CreditNote & RateRow & { key: string };
+
+/** Review I-5: where a credit note goes on the portal. */
+const NOTE_TABLE: Record<Gstr1CreditNote['table'], string> = { cdnr: 'CDNR', cdnur: 'CDNUR', b2cs: 'In B2C others' };
+/** The portal's place of supply, "23-Madhya Pradesh". */
+const portalState = (code: string) => (GST_STATE[code] ? `${code}-${GST_STATE[code]}` : code);
 
 /** GSTR-1 style summary of outward supplies from approved sales invoices, for the CA to file from. */
 export function OutwardTab({ period }: { period: string }) {
@@ -64,19 +70,36 @@ export function OutwardTab({ period }: { period: string }) {
   if (q.error) return <ErrorBanner error={q.error} />;
   const g = q.data;
   if (q.isPending || !g) return <DataTable columns={[{ header: 'Invoice', cell: () => null }]} rows={[]} rowKey={() => ''} loading />;
-  if (g.totals.invoiceCount === 0 && g.advancesReceived.length === 0 && g.advancesAdjusted.length === 0)
+  const creditNotes = g.creditNotes ?? [];
+  if (g.totals.invoiceCount === 0 && g.advancesReceived.length === 0 && g.advancesAdjusted.length === 0 && creditNotes.length === 0)
     return <EmptyState bordered icon={FileText} title={`No tax invoices in ${period}`} description="Approved sales invoices of the month are summarised here the way GSTR-1 asks for them." />;
 
   // Pass 10, 1.6: older servers send only the single map; treat it as all B2C then.
   const hsnB2b = g.hsnB2b ?? [];
   const hsnB2c = g.hsnB2c ?? (g.hsnB2b ? [] : g.hsn);
   const b2bRows: B2bRow[] = g.b2b.flatMap((i) => i.rates.map((r) => ({ ...i, ...r, key: `${i.invoiceId}:${r.gstBps}` })));
+  const noteRows: NoteRow[] = creditNotes.flatMap((n) => n.rates.map((r) => ({ ...n, ...r, key: `${n.noteId}:${r.gstBps}` })));
+  const cdnr = noteRows.filter((r) => r.table === 'cdnr');
+  const cdnur = noteRows.filter((r) => r.table === 'cdnur');
   const exportCsv = () => {
     downloadCsv(
       `GSTR1-B2B-${period}.csv`,
       ['GSTIN of recipient', 'Receiver name', 'Invoice number', 'Invoice date', 'Invoice value', 'Place of supply', 'Reverse charge', 'Rate', 'Taxable value', 'IGST', 'CGST', 'SGST'],
       b2bRows.map((r) => [r.gstin, r.recipientName, r.invoiceNo, formatDate(r.date), csvRupees(r.valuePaise), stateName(r.placeOfSupply), r.reverseCharge, r.gstBps / 100, csvRupees(r.taxablePaise), csvRupees(r.igstPaise), csvRupees(r.cgstPaise), csvRupees(r.sgstPaise)]),
     );
+    // Review I-5: table 9B in the portal's CDNR and CDNUR columns (notes netted into B2C others are in table 7 already).
+    if (cdnr.length > 0)
+      downloadCsv(
+        `GSTR1-CDNR-${period}.csv`,
+        ['GSTIN/UIN of Recipient', 'Receiver Name', 'Note Number', 'Note Date', 'Note Type', 'Place Of Supply', 'Reverse Charge', 'Note Supply Type', 'Note Value', 'Applicable % of Tax Rate', 'Rate', 'Taxable Value', 'Cess Amount'],
+        cdnr.map((r) => [r.gstin, r.recipientName, r.noteNo, formatDate(r.date), r.noteType, portalState(r.placeOfSupply), 'N', 'Regular B2B', csvRupees(r.valuePaise), '', r.gstBps / 100, csvRupees(r.taxablePaise), 0]),
+      );
+    if (cdnur.length > 0)
+      downloadCsv(
+        `GSTR1-CDNUR-${period}.csv`,
+        ['UR Type', 'Note Number', 'Note Date', 'Note Type', 'Place Of Supply', 'Note Value', 'Applicable % of Tax Rate', 'Rate', 'Taxable Value', 'Cess Amount'],
+        cdnur.map((r) => ['B2CL', r.noteNo, formatDate(r.date), r.noteType, portalState(r.placeOfSupply), csvRupees(r.valuePaise), '', r.gstBps / 100, csvRupees(r.taxablePaise), 0]),
+      );
     for (const [name, rows] of [['b2b', hsnB2b], ['b2c', hsnB2c]] as const)
       downloadCsv(
         `hsn-${name}-${period}.csv`,
@@ -166,6 +189,53 @@ export function OutwardTab({ period }: { period: string }) {
               { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
               ...taxCols(),
             ]}
+          />
+        </Section>
+      )}
+
+      {creditNotes.length > 0 && (
+        <Section
+          title="Credit notes (table 9B)"
+          description="Posted credit notes of the month, note-wise and rate-wise. Registered buyers go in CDNR; others in CDNUR, or in B2C others, which is shown net of them. The HSN summary is net of every note."
+          count={creditNotes.length}
+        >
+          <DataTable<NoteRow>
+            bare
+            label="Credit notes"
+            rows={noteRows}
+            rowKey={(r) => r.key}
+            columns={[
+              {
+                header: 'Note',
+                cell: (r) => (
+                  <div className="leading-5">
+                    <span className="font-medium text-slate-900 tabular-nums">{r.noteNo}</span>
+                    <p className="text-label text-slate-500">{formatDate(r.date)}</p>
+                  </div>
+                ),
+              },
+              {
+                header: 'Against invoice',
+                cell: (r) => (
+                  <Link to="/invoices/$id" params={{ id: r.invoiceId }} className="tabular-nums hover:text-blue-700 hover:underline">
+                    {r.invoiceNo}
+                  </Link>
+                ),
+              },
+              {
+                header: 'Recipient',
+                cell: (r) => (
+                  <div className="min-w-[8rem] leading-5">
+                    <p className="truncate font-medium text-slate-900">{r.recipientName ?? 'Unregistered buyer'}</p>
+                    {r.gstin && <p className="text-label text-slate-500 tabular-nums">{r.gstin}</p>}
+                  </div>
+                ),
+              },
+              { header: 'Table', cell: (r) => <span className="whitespace-nowrap">{NOTE_TABLE[r.table]}</span> },
+              { header: 'Rate', numeric: true, cell: (r) => rate(r.gstBps) },
+              ...taxCols<NoteRow>(),
+            ]}
+            foot={<TaxFoot rows={noteRows} lead={5} />}
           />
         </Section>
       )}

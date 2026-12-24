@@ -69,4 +69,27 @@ describe('GSTR-1 tables 12 and 13', () => {
     await waitFor(() => expect(files).toEqual(['GSTR1-B2B-2026-11.csv', 'hsn-b2b-2026-11.csv', 'hsn-b2c-2026-11.csv']));
     expectEachMessageOnce(container);
   });
+
+  it('review I-5: credit notes show as table 9B, with the CDNR CSV', async () => {
+    const files: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      files.push(this.download);
+    });
+    const note = (noteNo: string, registered: boolean) => ({
+      noteId: newId(), noteNo, date: '2026-11-20', invoiceId: newId(), invoiceNo: 'SI/26-27/0004', invoiceDate: '2026-11-10',
+      recipientName: registered ? 'Verma Developers' : null, gstin: registered ? '23AAACV1234F1Z5' : null, placeOfSupply: '23',
+      valuePaise: 1_180_000, registered, table: registered ? 'cdnr' : 'b2cs', noteType: 'C', rates: [row(1_000_000)],
+    });
+    server.use(http.get('/api/gst/gstr1', () => HttpResponse.json({ ...GSTR1, creditNotes: [note('CN/26-27/00001', true), note('CN/26-27/00002', false)], totals: { ...GSTR1.totals, creditNotes: row(2_000_000) } })));
+    const { container } = renderApp('/gst?period=2026-11');
+    await userEvent.click(await screen.findByRole('tab', { name: /Outward supplies/ }));
+    const table = await screen.findByRole('table', { name: 'Credit notes' });
+    expect(table.textContent).toContain('CN/26-27/00001');
+    expect(table.textContent).toContain('CDNR');
+    expect(table.textContent).toContain('In B2C others');
+    expect(table.textContent).toContain('Unregistered buyer');
+    await userEvent.click(screen.getByRole('button', { name: 'CSV for the CA' }));
+    await waitFor(() => expect(files).toEqual(['GSTR1-B2B-2026-11.csv', 'GSTR1-CDNR-2026-11.csv', 'hsn-b2b-2026-11.csv', 'hsn-b2c-2026-11.csv']));
+    expectEachMessageOnce(container);
+  });
 });

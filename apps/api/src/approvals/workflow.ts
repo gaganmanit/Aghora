@@ -105,9 +105,10 @@ export interface DocTypeDef<D extends WorkflowDoc = WorkflowDoc> {
   beforeSubmit?(tx: Tx, doc: D): Promise<void>;
   /**
    * Runs once the document is cancelled: a posted one reversed (cancel) or a draft
-   * discarded (discard). E.g. a wage sheet releases the attendance it held.
+   * discarded (discard). E.g. a wage sheet releases the attendance it held. `actor` is who cancelled
+   * or discarded it.
    */
-  onCancelled?(tx: Tx, doc: D): Promise<void>;
+  onCancelled?(tx: Tx, doc: D, actor: Actor): Promise<void>;
   /** Whether the user may see the document and its attachments (supervisors are also held to their projects). */
   canRead(user: AuthUser, doc: ReadableDoc): boolean;
   /** Documents in any of `statuses`, for the approval inbox. */
@@ -329,7 +330,7 @@ export async function transition(
     .update(def.table)
     .set(set as never)
     .where(eq(def.table.id, doc.id));
-  if (check.to === 'cancelled') await def.onCancelled?.(tx, doc);
+  if (check.to === 'cancelled') await def.onCancelled?.(tx, doc, actor);
   await tx.insert(approvalActions).values({
     docType: type,
     docId: doc.id,

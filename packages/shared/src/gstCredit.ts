@@ -37,3 +37,7 @@ export type GstPayment = z.infer<typeof gstPaymentSchema>;
 
 /** Shown beside Set off and pay. */
 export const GST_SET_OFF_NOTE = "Copy what the portal did. CA to confirm.";
+
+/** Review I-6: the order the set-off uses credit in (Rule 88A), shown with the steps. */
+export const GST_SET_OFF_ORDER_NOTE =
+  "IGST credit is used in full first, against IGST and then CGST and SGST, before any CGST or SGST credit (Rule 88A). The split of IGST credit between CGST and SGST: CA to confirm.";

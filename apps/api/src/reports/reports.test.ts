@@ -386,14 +386,40 @@ describe('GST summary', () => {
     });
   });
 
-  it('utilise (Rule 88A): own-head credit is used before IGST credit crosses over', () => {
+  it('utilise (Rule 88A, review I-6): IGST credit is used in full before CGST or SGST credit', () => {
+    // The reviewer's case: the portal uses the IGST credit and carries the CGST credit.
+    expect(utilise({ cgst: 100, sgst: 0, igst: 0 }, { cgst: 100, sgst: 0, igst: 100 })).toEqual({
+      utilisation: [{ from: 'igst', to: 'cgst', paise: 100 }],
+      netPayable: { cgst: 0, sgst: 0, igst: 0 },
+      carryForward: { cgst: 100, sgst: 0, igst: 0 },
+    });
+    // IGST goes first where the head's own credit falls short, so no cash is paid that credit could pay.
     expect(utilise({ cgst: 100, sgst: 100, igst: 0 }, { cgst: 100, sgst: 0, igst: 100 })).toEqual({
       utilisation: [
-        { from: 'cgst', to: 'cgst', paise: 100 },
         { from: 'igst', to: 'sgst', paise: 100 },
+        { from: 'cgst', to: 'cgst', paise: 100 },
       ],
       netPayable: { cgst: 0, sgst: 0, igst: 0 },
       carryForward: { cgst: 0, sgst: 0, igst: 0 },
+    });
+    // What is left of the IGST credit is split evenly, so the CGST and SGST carried stay level.
+    expect(utilise({ cgst: 100, sgst: 100, igst: 0 }, { cgst: 100, sgst: 100, igst: 100 })).toEqual({
+      utilisation: [
+        { from: 'igst', to: 'cgst', paise: 50 },
+        { from: 'igst', to: 'sgst', paise: 50 },
+        { from: 'cgst', to: 'cgst', paise: 50 },
+        { from: 'sgst', to: 'sgst', paise: 50 },
+      ],
+      netPayable: { cgst: 0, sgst: 0, igst: 0 },
+      carryForward: { cgst: 50, sgst: 50, igst: 0 },
+    });
+  });
+
+  it('utilise (review M-3): credit notes above the month\'s output are carried as credit, not a negative payable', () => {
+    expect(utilise({ cgst: -300, sgst: -300, igst: 0 }, { cgst: 100, sgst: 100, igst: 0 })).toEqual({
+      utilisation: [],
+      netPayable: { cgst: 0, sgst: 0, igst: 0 },
+      carryForward: { cgst: 400, sgst: 400, igst: 0 },
     });
   });
 

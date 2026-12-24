@@ -1,7 +1,9 @@
 import { aliasedTable, and, eq, or, sql } from 'drizzle-orm';
 import { ERROR_MESSAGES, voucherCreateSchema } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
+import { firstOpenDay } from '../accounting/periods.js';
 import type { Actor } from '../accounting/posting.js';
+import { todayIst } from '../approvals/workflow.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
@@ -49,24 +51,42 @@ async function setOffLines(db: DbOrTx, steps: GstUtilisation[]): Promise<Line[]>
   return out;
 }
 
-/** Dr each output head with the cash paid on it, Cr the bank. */
+/** The cash paid by challan: the heads with something to pay (review M-2: a head at or below zero pays nothing). */
+const cashToPay = (cash: HeadAmounts) => (['cgst', 'sgst', 'igst'] as const).reduce((s, h) => s + Math.max(0, cash[h]), 0);
+
+/** Dr each output head with the cash paid on it, Cr the bank with the same total. */
 async function paymentLines(db: DbOrTx, cash: HeadAmounts, bankAccountId: string): Promise<Line[]> {
   const out: Line[] = [];
   for (const h of ['cgst', 'sgst', 'igst'] as const) {
     if (cash[h] > 0) out.push({ accountId: (await systemAccount(db, OUTPUT[h])).id, debitPaise: cash[h] });
   }
-  out.push({ accountId: bankAccountId, creditPaise: cash.cgst + cash.sgst + cash.igst });
+  out.push({ accountId: bankAccountId, creditPaise: cashToPay(cash) });
   return out;
+}
+
+/**
+ * Review I-1: the day the set-off journal posts on. The GST month stays the row's `period`; the
+ * journal is dated the month's last day while that month is open, else the first open day after it,
+ * as a late supplier bill posts on the first open day while its bill date stays in the locked month.
+ */
+export async function setOffPostingDate(db: DbOrTx, period: string): Promise<string> {
+  return firstOpenDay(db, monthRange(period).to);
 }
 
 const lock = (tx: Tx, period: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`gst-set-off:${period}`}))`);
 
 /**
  * Pass 10, 1.5 (research A3): after GSTR-3B is filed (its `gstr3b` filing record, else 409
- * GSTR3B_NOT_FILED), drafts the journal that copies the month's set-off into the books, dated the
- * month's last day: Dr each output ledger, Cr each input ledger, as the Rule 88A steps of
- * `gstSummary` used the credit. One live set-off per month (409 SET_OFF_EXISTS until the earlier
- * journal is cancelled); 422 NOTHING_TO_SET_OFF when no credit was used. The owner approves it.
+ * GSTR3B_NOT_FILED), drafts the journal that copies the month's set-off into the books: Dr each
+ * output ledger, Cr each input ledger, as the Rule 88A steps of `gstSummary` used the credit. It is
+ * dated the month's last day, or the first open day after it when that month is locked (review I-1,
+ * `setOffPostingDate`). One live set-off per month (409 SET_OFF_EXISTS until the earlier journal is
+ * cancelled); 422 NOTHING_TO_SET_OFF when no credit was used. The owner approves it.
+ *
+ * Review I-2: the month's row is never deleted. Making the set-off again after its journal was
+ * cancelled replaces the journal and the figures on the same row, with the earlier ones in the
+ * audit. It is refused (409 SET_OFF_PAYMENT_LIVE) while the month's GST payment is live, so a month
+ * already paid can never be given a second payment.
  */
 export async function makeGstSetOff(tx: Tx, period: string, actor: Actor, audit: AuditInfo = {}): Promise<VoucherDetail> {
   await lock(tx, period);
@@ -75,13 +95,20 @@ export async function makeGstSetOff(tx: Tx, period: string, actor: Actor, audit:
     .from(complianceFilings)
     .where(and(eq(complianceFilings.kind, 'gstr3b'), eq(complianceFilings.period, period)));
   if (!filed) throw new DomainError('GSTR3B_NOT_FILED', 409, ERROR_MESSAGES.GSTR3B_NOT_FILED(monthText(period)));
-  const [existing] = await tx
-    .select({ status: vouchers.status })
+  const journal = aliasedTable(vouchers, 'journal');
+  const payment = aliasedTable(vouchers, 'payment');
+  await tx.select({ period: gstSetOffs.period }).from(gstSetOffs).where(eq(gstSetOffs.period, period)).for('update');
+  const found: Array<{ row: typeof gstSetOffs.$inferSelect; journalStatus: string; paymentStatus: string | null }> = await tx
+    .select({ row: gstSetOffs, journalStatus: journal.status, paymentStatus: payment.status })
     .from(gstSetOffs)
-    .innerJoin(vouchers, eq(vouchers.id, gstSetOffs.journalVoucherId))
+    .innerJoin(journal, eq(journal.id, gstSetOffs.journalVoucherId))
+    .leftJoin(payment, eq(payment.id, gstSetOffs.paymentVoucherId))
     .where(eq(gstSetOffs.period, period));
-  if (existing && existing.status !== 'cancelled') throw new DomainError('SET_OFF_EXISTS', 409, ERROR_MESSAGES.SET_OFF_EXISTS(monthText(period)));
-  if (existing) await tx.delete(gstSetOffs).where(eq(gstSetOffs.period, period));
+  const existing = found[0];
+  if (existing && existing.journalStatus !== 'cancelled') throw new DomainError('SET_OFF_EXISTS', 409, ERROR_MESSAGES.SET_OFF_EXISTS(monthText(period)));
+  if (existing?.paymentStatus && existing.paymentStatus !== 'cancelled') {
+    throw new DomainError('SET_OFF_PAYMENT_LIVE', 409, ERROR_MESSAGES.SET_OFF_PAYMENT_LIVE(monthText(period), existing.paymentStatus === 'posted'));
+  }
 
   const s = await gstSummary(tx, period);
   if (s.utilisation.length === 0) throw new DomainError('NOTHING_TO_SET_OFF', 422, ERROR_MESSAGES.NOTHING_TO_SET_OFF(monthText(period)));
@@ -90,15 +117,25 @@ export async function makeGstSetOff(tx: Tx, period: string, actor: Actor, audit:
     tx,
     voucherCreateSchema.parse({
       type: 'journal',
-      date: monthRange(period).to,
+      date: await setOffPostingDate(tx, period),
       narration: `GST set-off for ${monthText(period)} as filed in GSTR-3B`,
       lines: await setOffLines(tx, s.utilisation),
     }),
     actor,
     audit,
   );
-  await tx.insert(gstSetOffs).values({ period, journalVoucherId: voucher.id, computed, createdBy: actor.id });
-  await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'gst_set_offs', entityId: period, after: { journalVoucherId: voucher.id, computed } });
+  if (existing) {
+    const before = existing.row;
+    await tx.update(gstSetOffs).set({ journalVoucherId: voucher.id, computed }).where(eq(gstSetOffs.period, period));
+    await writeAudit(tx, {
+      actor, ...audit, action: 'remake', entity: 'gst_set_offs', entityId: period,
+      before: { journalVoucherId: before.journalVoucherId, computed: before.computed, paymentVoucherId: before.paymentVoucherId, cpin: before.cpin, cin: before.cin, challanDate: before.challanDate },
+      after: { journalVoucherId: voucher.id, computed },
+    });
+  } else {
+    await tx.insert(gstSetOffs).values({ period, journalVoucherId: voucher.id, computed, createdBy: actor.id });
+    await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'gst_set_offs', entityId: period, after: { journalVoucherId: voucher.id, computed } });
+  }
   return voucher;
 }
 
@@ -137,7 +174,7 @@ export async function makeGstPayment(
     .where(and(eq(accounts.id, input.bankAccountId), eq(parent.systemKey, BANK_GROUP_CODE), eq(accounts.isGroup, false), eq(accounts.isCashBank, true), eq(accounts.active, true)));
   if (!bank) throw new DomainError('GST_PAID_FROM_BANK', 422, ERROR_MESSAGES.GST_PAID_FROM_BANK);
   const cash = (row.computed as SetOffComputed).netPayable;
-  if (cash.cgst + cash.sgst + cash.igst <= 0) throw new DomainError('NOTHING_TO_PAY', 422, ERROR_MESSAGES.NOTHING_TO_PAY(monthText(period)));
+  if (cashToPay(cash) <= 0) throw new DomainError('NOTHING_TO_PAY', 422, ERROR_MESSAGES.NOTHING_TO_PAY(monthText(period)));
 
   const voucher = await createVoucher(
     tx,
@@ -165,6 +202,7 @@ export async function setOffOf(db: DbOrTx, period: string) {
       journalVoucherId: gstSetOffs.journalVoucherId,
       journalStatus: journal.status,
       journalNo: journal.docNo,
+      journalDate: journal.date,
       paymentVoucherId: gstSetOffs.paymentVoucherId,
       paymentStatus: payment.status,
       paymentNo: payment.docNo,
@@ -194,7 +232,9 @@ async function assertAsMade(tx: Tx, doc: { id: string; type: string; date: strin
   let date: string;
   if (isJournal) {
     made = await setOffLines(tx, computed.utilisation);
-    date = monthRange(row.period).to;
+    // Review I-1: the month's last day, or a later day up to today (the first open day when the month is locked).
+    const monthEnd = monthRange(row.period).to;
+    date = doc.date > monthEnd && doc.date <= todayIst() ? doc.date : monthEnd;
   } else {
     const bank = lines.find((l) => l.creditPaise > 0);
     made = await paymentLines(tx, computed.netPayable, bank?.accountId ?? '');

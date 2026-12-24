@@ -1,10 +1,10 @@
-import { formatINR, GST_SET_OFF_NOTE } from '@aghora/shared';
+import { formatINR, GST_SET_OFF_NOTE, GST_SET_OFF_ORDER_NOTE } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, buttonClass, Dialog, Field, Input, Select } from '../../components/ui';
+import { Button, buttonClass, Dialog, Field, formatDate, Input, Select } from '../../components/ui';
 import { GST_KEY, type GstMonth } from './types';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -22,13 +22,16 @@ export function SetOffDialog({ s, onClose }: { s: GstMonth; onClose: () => void 
   const qc = useQueryClient();
   const period = s.period;
   const setOff = s.setOff ?? null;
+  // Review I-2: a cancelled journal or payment can be made again (the API refuses while the month's payment is live).
+  const journalLive = !!setOff && setOff.journalStatus !== 'cancelled';
+  const paymentLive = !!setOff?.paymentVoucherId && setOff.paymentStatus !== 'cancelled';
   const steps = (s.books.utilisation ?? []).filter((u) => u.paise > 0);
   const cash = s.books.netPayable;
   const [bankAccountId, setBank] = useState('');
   const [cpin, setCpin] = useState('');
   const [cin, setCin] = useState('');
   const [challanDate, setChallanDate] = useState('');
-  const banks = useQuery({ queryKey: ['bank', 'accounts', 'gst-payment'], queryFn: () => api<Array<{ id: string; code: string; name: string; active: boolean }>>('/api/bank/accounts'), enabled: !!setOff && !setOff.paymentVoucherId });
+  const banks = useQuery({ queryKey: ['bank', 'accounts', 'gst-payment'], queryFn: () => api<Array<{ id: string; code: string; name: string; active: boolean }>>('/api/bank/accounts'), enabled: journalLive && !paymentLive });
   const refresh = () => qc.invalidateQueries({ queryKey: GST_KEY });
   const journal = useMutation({ mutationFn: () => api<{ id: string }>('/api/gst/set-off', { method: 'POST', body: { period } }), onSuccess: refresh });
   const payment = useMutation({
@@ -42,6 +45,7 @@ export function SetOffDialog({ s, onClose }: { s: GstMonth; onClose: () => void 
         <p className="text-xs text-amber-800">{GST_SET_OFF_NOTE}</p>
         <div>
           <h3 className="font-semibold text-slate-900">1. Set-off journal</h3>
+          <p className="mt-1 text-xs text-amber-800">{GST_SET_OFF_ORDER_NOTE}</p>
           {steps.length === 0 ? (
             <p className="mt-1 text-slate-600">No credit used this month.</p>
           ) : (
@@ -55,13 +59,18 @@ export function SetOffDialog({ s, onClose }: { s: GstMonth; onClose: () => void 
             </ul>
           )}
           <ErrorBanner error={journal.error} />
-          {setOff ? (
-            <Link to="/vouchers/$id" params={{ id: setOff.journalVoucherId }} className="mt-2 inline-block text-blue-700 hover:underline">
-              Open the set-off journal
-            </Link>
+          {setOff && journalLive ? (
+            <>
+              {setOff.journalDate && setOff.journalDate.slice(0, 7) !== period && (
+                <p className="mt-1 text-slate-600">{`Dated ${formatDate(setOff.journalDate)}, the first open day: ${fullMonth(period)} is locked. Its GST month stays ${fullMonth(period)}.`}</p>
+              )}
+              <Link to="/vouchers/$id" params={{ id: setOff.journalVoucherId }} className="mt-2 inline-block text-blue-700 hover:underline">
+                Open the set-off journal
+              </Link>
+            </>
           ) : (
             <Button className="mt-2" size="sm" loading={journal.isPending} disabled={steps.length === 0} onClick={() => journal.mutate()}>
-              Make set-off journal
+              {setOff ? 'Make set-off journal again' : 'Make set-off journal'}
             </Button>
           )}
         </div>
@@ -70,11 +79,11 @@ export function SetOffDialog({ s, onClose }: { s: GstMonth; onClose: () => void 
           <p className="mt-1 text-slate-600">
             Cash to pay: {(Object.keys(HEAD) as Head[]).filter((h) => cash[h] > 0).map((h) => `${HEAD[h]} ${formatINR(cash[h])}`).join(' · ') || formatINR(0)}
           </p>
-          {setOff?.paymentVoucherId ? (
+          {setOff?.paymentVoucherId && paymentLive ? (
             <Link to="/vouchers/$id" params={{ id: setOff.paymentVoucherId }} className={buttonClass({ variant: 'secondary', size: 'sm', className: 'mt-2' })}>
               Open the GST payment
             </Link>
-          ) : setOff ? (
+          ) : journalLive ? (
             <form
               className="mt-2 grid gap-3 sm:grid-cols-2"
               onSubmit={(e) => {

@@ -351,6 +351,8 @@ export interface VoucherGuard {
   beforeSubmit?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
   beforeApprove?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[]): Promise<void>;
   beforeCancel?(tx: Tx, doc: VoucherDoc, lines: VoucherLineRow[], actor: Actor): Promise<void>;
+  /** Once the voucher is cancelled (a posted one reversed) or discarded (a draft); may throw to refuse. */
+  onCancelled?(tx: Tx, doc: VoucherDoc, actor: Actor): Promise<void>;
 }
 const voucherGuards: VoucherGuard[] = [];
 export function registerVoucherGuard(guard: VoucherGuard): void {
@@ -402,6 +404,10 @@ registerDocType<VoucherDoc>(DOC_TYPE, {
   async beforeCancel(tx, doc, actor) {
     const lines = await linesOf(tx, doc.id);
     for (const g of voucherGuards) await g.beforeCancel?.(tx, doc, lines, actor);
+  },
+
+  async onCancelled(tx, doc, actor) {
+    for (const g of voucherGuards) await g.onCancelled?.(tx, doc, actor);
   },
 
   async post(tx, doc, actor) {

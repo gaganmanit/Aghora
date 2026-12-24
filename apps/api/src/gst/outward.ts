@@ -1,6 +1,6 @@
 import { and, asc, between, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
-import { salesCreditNotes, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
+import { salesCreditNoteLines, salesCreditNotes, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
 import { gstAdvanceAdjustments, gstAdvances } from '../db/schema/gst.js';
 import { bookingReceipts } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
@@ -33,6 +33,11 @@ const addTo = (rows: RateRow[], l: RateRow) => {
  * of supply and rate (7), HSN/SAC summary (12, B2B and B2C apart), documents issued (13: invoices
  * and receipt vouchers), and tax on advances
  * received (11A) and adjusted (11B) from the GST-on-advances register (approved entries only).
+ *
+ * Review I-5: posted credit notes of the month (by note date) are table 9B, note-wise and
+ * rate-wise: CDNR for a buyer with a GSTIN; for others, CDNUR when the invoice was B2C large, else
+ * netted into B2C others by place of supply and rate, as the portal asks. Every note is also netted
+ * into the HSN summary by service code and rate, so the totals agree with the GSTR-3B working.
  */
 export async function gstr1Summary(db: DbOrTx, period: string) {
   const { from, to } = monthRange(period);
@@ -102,14 +107,49 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
   };
   // Pass 10, 2.2: sales credit notes issued in the month (table 9B), numbered once approved.
   const notes = await db
-    .select({ id: salesCreditNotes.id, docNo: salesCreditNotes.docNo, status: salesCreditNotes.status, date: salesCreditNotes.noteDate, invoiceNo: salesInvoices.docNo, invoiceDate: salesInvoices.invoiceDate, recipientName: salesInvoices.recipientName, gstin: salesInvoices.recipientGstin, placeOfSupply: salesCreditNotes.placeOfSupply, valuePaise: salesCreditNotes.totalPaise, taxablePaise: salesCreditNotes.taxablePaise, igstPaise: salesCreditNotes.igstPaise, cgstPaise: salesCreditNotes.cgstPaise, sgstPaise: salesCreditNotes.sgstPaise })
+    .select({ id: salesCreditNotes.id, docNo: salesCreditNotes.docNo, status: salesCreditNotes.status, date: salesCreditNotes.noteDate, invoiceId: salesCreditNotes.invoiceId, invoiceInterState: salesInvoices.interState, invoiceTotalPaise: salesInvoices.totalPaise, interState: salesCreditNotes.interState, invoiceNo: salesInvoices.docNo, invoiceDate: salesInvoices.invoiceDate, recipientName: salesInvoices.recipientName, gstin: salesInvoices.recipientGstin, placeOfSupply: salesCreditNotes.placeOfSupply, valuePaise: salesCreditNotes.totalPaise, taxablePaise: salesCreditNotes.taxablePaise, igstPaise: salesCreditNotes.igstPaise, cgstPaise: salesCreditNotes.cgstPaise, sgstPaise: salesCreditNotes.sgstPaise })
     .from(salesCreditNotes)
     .innerJoin(salesInvoices, eq(salesInvoices.id, salesCreditNotes.invoiceId))
     .where(and(isNotNull(salesCreditNotes.docNo), between(salesCreditNotes.noteDate, from, to)))
     .orderBy(asc(salesCreditNotes.docNo));
-  const creditNotes = notes
-    .filter((n) => n.status === 'posted')
-    .map(({ id, docNo, status: _s, ...n }) => ({ noteId: id, noteNo: docNo!, ...n, registered: !!n.gstin }));
+  // Review I-5: table 9B. A note's table follows its invoice: CDNR (buyer with a GSTIN), CDNUR (the
+  // invoice was B2C large), else it is netted into B2C others.
+  const postedNotes = notes.filter((n) => n.status === 'posted');
+  const noteLines = postedNotes.length
+    ? await db.select().from(salesCreditNoteLines).where(inArray(salesCreditNoteLines.creditNoteId, postedNotes.map((n) => n.id)))
+    : [];
+  const creditNotes = postedNotes.map(({ id, docNo, status: _s, invoiceId, ...n }) => {
+    const rates: RateRow[] = [];
+    const registered = !!n.gstin;
+    const table: 'cdnr' | 'cdnur' | 'b2cs' = registered ? 'cdnr' : n.invoiceInterState && n.invoiceTotalPaise > B2CL_THRESHOLD_PAISE ? 'cdnur' : 'b2cs';
+    for (const l of noteLines.filter((x) => x.creditNoteId === id)) {
+      const row = { gstBps: l.gstBps, taxablePaise: l.taxablePaise, igstPaise: l.igstPaise, cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise };
+      addTo(rates, row);
+      // Table 12 net of the note, on the buyer's side.
+      const hsnMap = registered ? hsnB2bMap : hsnB2cMap;
+      const hk = `${l.sac}|${l.gstBps}`;
+      const h = hsnMap.get(hk) ?? { sac: l.sac, gstBps: l.gstBps, count: 0, taxablePaise: 0, igstPaise: 0, cgstPaise: 0, sgstPaise: 0 };
+      h.taxablePaise -= l.taxablePaise;
+      h.igstPaise -= l.igstPaise;
+      h.cgstPaise -= l.cgstPaise;
+      h.sgstPaise -= l.sgstPaise;
+      hsnMap.set(hk, h);
+    }
+    rates.sort((a, b) => a.gstBps - b.gstBps);
+    if (table === 'b2cs') {
+      for (const r of rates) {
+        const k = `${n.placeOfSupply}|${r.gstBps}`;
+        const e = b2csMap.get(k) ?? { placeOfSupply: n.placeOfSupply, type: n.interState ? 'inter' : 'intra', gstBps: r.gstBps, taxablePaise: 0, igstPaise: 0, cgstPaise: 0, sgstPaise: 0 };
+        e.taxablePaise -= r.taxablePaise;
+        e.igstPaise -= r.igstPaise;
+        e.cgstPaise -= r.cgstPaise;
+        e.sgstPaise -= r.sgstPaise;
+        b2csMap.set(k, e);
+      }
+    }
+    const { invoiceInterState: _i, invoiceTotalPaise: _t, ...rest } = n;
+    return { noteId: id, noteNo: docNo!, invoiceId, ...rest, registered, table, noteType: 'C' as const, rates };
+  });
   const documents = [...series('Invoices for outward supply', invoices), ...series('Receipt voucher', receipts), ...series('Credit note', notes)];
 
   // Table 11: advances received (tax booked in the month) and adjusted against invoices.
@@ -166,7 +206,7 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
     hsnB2b,
     hsnB2c,
     documents,
-    /** Table 9B: posted credit notes of the month, registered buyers (with a GSTIN) and others. */
+    /** Table 9B: posted credit notes of the month, note-wise and rate-wise, with the table each goes in. */
     creditNotes,
     advancesReceived: byPosRate(adv),
     advancesAdjusted: byPosRate(adj),
@@ -174,7 +214,9 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
       b2b: total(b2b.flatMap((i) => i.rates)),
       b2cl: total(b2cl.flatMap((i) => i.rates)),
       b2cs: total(b2cs),
+      /** Review I-5: net of the month's credit notes, so it agrees with the GSTR-3B working's output tax. */
       all: total(hsn.map((h) => ({ ...h }))),
+      creditNotes: total(creditNotes.flatMap((n) => n.rates)),
       invoiceCount: posted.length,
     },
   };

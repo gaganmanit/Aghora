@@ -21,6 +21,8 @@ export interface DepreciationReport {
     openingPaise: number;
     additions: Array<{ lineId: string; date: string; amountPaise: number; halfRate: boolean }>;
     salesPaise: number;
+    /** Review I-3: entries from before 1 April reversed in the year, off the opening block. */
+    earlierReversedPaise?: number;
     rateBps: number | null;
     depreciationPaise: number | null;
     closingPaise: number;
@@ -132,6 +134,9 @@ export function DepreciationPanel({ fy }: { fy: string }) {
                       </div>
                     ))}
                   </dl>
+                  {(r.earlierReversedPaise ?? 0) !== 0 && (
+                    <p className="text-xs text-slate-600">{`Earlier entries reversed this year: ${formatINR(r.earlierReversedPaise!)}, taken off the opening. Reversed entries count as neither an addition nor a sale.`}</p>
+                  )}
                   {r.additions.length > 0 && (
                     <div className="space-y-1">
                       {r.additions.map((a) => (

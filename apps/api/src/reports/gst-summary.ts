@@ -116,17 +116,24 @@ function side(lines: LineRow[]): GstSide {
 }
 
 /**
- * Sets input credit against output liability in the order of Rule 88A: (1) IGST credit
- * against IGST liability; (2) CGST credit against CGST and SGST credit against SGST;
- * (3) remaining IGST credit against the CGST then SGST shortfall; (4) remaining CGST and
- * SGST credit against the remaining IGST liability. CGST and SGST never cross. Returns
- * what is still payable and the unused credit.
+ * Sets input credit against output liability in the order of Rule 88A (review I-6; CA to confirm
+ * the split): IGST credit is used in full first, against IGST liability, then against CGST and SGST
+ * liability. Only then is CGST credit used (against CGST, then IGST) and SGST credit (against SGST,
+ * then IGST). CGST and SGST never cross. Rule 88A lets the IGST credit go to CGST and SGST "in any
+ * order and in any amount": it goes first to the part of each that the head's own credit cannot
+ * cover (so no cash is paid that credit could have paid), and what is left is split evenly between
+ * the two, so the CGST and SGST credit carried forward stay level. Returns what is still payable and
+ * the unused credit, by head.
  *
  * A head's credit is negative when the month's debit notes give back more input tax than the
  * month's bills took (goods returned in a later month than the bill). That shortfall is a
  * reversal of credit already used: it is added to the head's liability and the credit is taken
  * as 0, so it is paid (or covered by other credit in the order above) and never carried
  * forward as a negative amount (re-review N-3).
+ *
+ * A head's liability is negative when the month's credit notes take back more output tax than the
+ * month's invoices charged. That excess is taken as 0 payable and added to the head's credit
+ * carried forward, as the portal does (review M-3).
  */
 export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
   const payable = { ...liability };
@@ -137,21 +144,40 @@ export function utilise(liability: HeadAmounts, credit: HeadAmounts) {
       left[h] = 0;
     }
   }
+  for (const h of GST_HEADS) {
+    if (payable[h] < 0) {
+      left[h] += -payable[h];
+      payable[h] = 0;
+    }
+  }
   const steps: GstUtilisation[] = [];
-  const apply = (from: GstHead, to: GstHead) => {
-    const used = Math.min(left[from], payable[to]);
+  const apply = (from: GstHead, to: GstHead, cap = Number.MAX_SAFE_INTEGER) => {
+    const used = Math.min(left[from], payable[to], cap);
     if (used > 0) {
       left[from] -= used;
       payable[to] -= used;
-      steps.push({ from, to, paise: used });
+      const step = steps.find((s) => s.from === from && s.to === to);
+      if (step) step.paise += used;
+      else steps.push({ from, to, paise: used });
     }
   };
+  // 1. IGST credit against IGST.
   apply('igst', 'igst');
+  // 2. IGST credit against what CGST and SGST credit cannot cover ...
+  apply('igst', 'cgst', Math.max(0, payable.cgst - left.cgst));
+  apply('igst', 'sgst', Math.max(0, payable.sgst - left.sgst));
+  // ... and the rest of it, half to each, before any CGST or SGST credit is used.
+  if (left.igst > 0) {
+    const rest = left.igst;
+    const toSgst = Math.min(payable.sgst, Math.floor(rest / 2));
+    const toCgst = Math.min(payable.cgst, rest - toSgst);
+    apply('igst', 'cgst', toCgst);
+    apply('igst', 'sgst', rest - toCgst);
+  }
+  // 3. CGST credit against CGST, then IGST; SGST credit against SGST, then IGST.
   apply('cgst', 'cgst');
-  apply('sgst', 'sgst');
-  apply('igst', 'cgst');
-  apply('igst', 'sgst');
   apply('cgst', 'igst');
+  apply('sgst', 'sgst');
   apply('sgst', 'igst');
   return { utilisation: steps, netPayable: payable, carryForward: left };
 }

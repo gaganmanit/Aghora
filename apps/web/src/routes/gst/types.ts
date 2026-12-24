@@ -80,6 +80,8 @@ export interface GstMonth {
     journalVoucherId: string;
     journalStatus: string;
     journalNo: string | null;
+    /** Review I-1: the day the journal posts on (the first open day when the month is locked). */
+    journalDate?: string;
     paymentVoucherId: string | null;
     paymentStatus: string | null;
     paymentNo: string | null;
@@ -113,7 +115,26 @@ export interface Gstr1 {
   documents: Array<{ nature: string; from: string; to: string; total: number; cancelled: number }>;
   advancesReceived: Array<{ placeOfSupply: string } & RateRow>;
   advancesAdjusted: Array<{ placeOfSupply: string } & RateRow>;
-  totals: { b2b: Omit<RateRow, 'gstBps'>; b2cl: Omit<RateRow, 'gstBps'>; b2cs: Omit<RateRow, 'gstBps'>; all: Omit<RateRow, 'gstBps'>; invoiceCount: number };
+  /** Review I-5: table 9B, posted credit notes of the month. `table` is where each goes on the portal. */
+  creditNotes?: Gstr1CreditNote[];
+  totals: { b2b: Omit<RateRow, 'gstBps'>; b2cl: Omit<RateRow, 'gstBps'>; b2cs: Omit<RateRow, 'gstBps'>; all: Omit<RateRow, 'gstBps'>; creditNotes?: Omit<RateRow, 'gstBps'>; invoiceCount: number };
+}
+
+export interface Gstr1CreditNote {
+  noteId: string;
+  noteNo: string;
+  date: string;
+  invoiceId: string;
+  invoiceNo: string | null;
+  invoiceDate: string;
+  recipientName: string | null;
+  gstin: string | null;
+  placeOfSupply: string;
+  valuePaise: number;
+  registered: boolean;
+  table: 'cdnr' | 'cdnur' | 'b2cs';
+  noteType: 'C';
+  rates: RateRow[];
 }
 
 export interface Advance {
