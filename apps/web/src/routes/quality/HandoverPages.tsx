@@ -470,6 +470,23 @@ function HandoverView({ h }: { h: HandoverDetail }) {
         <div className="min-w-0 space-y-5">
           <ClientBalanceCard h={h} />
           <HandoverPapersCard h={h} />
+          {(h.openHires?.length ?? 0) > 0 && (
+            <Card title={`Still on hire: ${h.openHires!.length}`} description="Equipment on this site with no off-hire date. Send it back before the keys.">
+              <ul className="space-y-1.5 text-sm">
+                {h.openHires!.map((x) => (
+                  <li key={x.id}>
+                    <span className="font-medium text-slate-900">{x.description}</span>
+                    <span className="text-slate-500">
+                      {' '}
+                      · {x.partyName}
+                      {x.expectedOffHire ? ` · due back ${formatDate(x.expectedOffHire)}` : ''}
+                      {x.daysOver > 0 ? ` · ${x.daysOver} days late` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <Link to="/projects/$id/file" params={{ id: h.projectId }} className="block text-sm font-medium text-blue-700 hover:underline">
             Project file: every record of this site
           </Link>

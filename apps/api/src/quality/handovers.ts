@@ -58,6 +58,7 @@ import { registerVoucherGuard, type VoucherDoc } from '../vouchers/service.js';
 import { dateText } from '../alerts/text.js';
 import { getSetting } from '../masters/settings.js';
 import { retentionHeld } from '../contracts/retentionDue.js';
+import { openHires } from '../inventory/hires.js';
 
 import { checkDlpMonths, handoverDlpDefault } from './dlpDefault.js';
 import { lockHandover, lockHandoverUnits } from './handoverLock.js';
@@ -303,6 +304,10 @@ export interface HandoverClientBalance {
   inApprovalPaise: number;
   /** Demanded and not yet received. */
   duePaise: number;
+  /** Pass 10, 4.12: agreed credits waiting for the last demand, with GST (already taken off what is not demanded). */
+  creditsWaitingPaise?: number;
+  /** Pass 10, 4.12: posted credit notes on the booking's demands, with GST (counted against what is due). */
+  creditedPaise?: number;
 }
 
 /** A live booking of the handover's project, offered when the handover matches no single booking. */
@@ -379,19 +384,30 @@ export async function handoverBookingChoices(db: DbOrTx, h: HandoverRef): Promis
  */
 export async function handoverClientBalance(db: DbOrTx, h: HandoverRef): Promise<HandoverClientBalance | null> {
   const { id } = await bookingOfHandover(db, h);
-  if (!id) return null;
-  const b = await getBooking(db, id);
+  return id ? clientBalanceOfBooking(db, id) : null;
+}
+
+/**
+ * Pass 10, 4.11 and 4.12: what a booking's client still owes, by booking id (the handover gate and
+ * the Handover readiness dashboard read the same figures). Group 2's agreed credits (2.2) that wait
+ * for the last demand lower what is not yet demanded, with their GST; posted credit notes count as
+ * received against what is due.
+ */
+export async function clientBalanceOfBooking(db: DbOrTx, bookingId: string): Promise<HandoverClientBalance> {
+  const b = await getBooking(db, bookingId);
   const withGst = (paise: number) => paise + gstOn(paise, b.gstBps).gstPaise;
   const openStages = b.stages.filter((s) => s.state !== 'invoiced');
   const agreedExtras = b.extras.filter((e) => e.status === 'agreed');
   const openExtras = agreedExtras.filter((e) => e.invoiceStatus !== 'posted');
-  const left = openStages.reduce((sum, s) => sum + s.amountPaise + s.gstPaise, 0) + openExtras.reduce((sum, e) => sum + withGst(e.amountPaise), 0);
+  const waiting = b.money.creditsWaitingPaise > 0 ? withGst(b.money.creditsWaitingPaise) : 0;
+  const left = Math.max(0, openStages.reduce((sum, s) => sum + s.amountPaise + s.gstPaise, 0) + openExtras.reduce((sum, e) => sum + withGst(e.amountPaise), 0) - waiting);
   const live = (status: string | null, invoiceId: string | null) => !!invoiceId && status !== 'cancelled';
   const inApproval =
     openStages.filter((s) => s.state === 'demanded').reduce((sum, s) => sum + s.amountPaise + s.gstPaise, 0) +
     openExtras.filter((e) => live(e.invoiceStatus, e.invoiceId)).reduce((sum, e) => sum + withGst(e.amountPaise), 0);
   const received = b.money.collectedPaise;
-  const ahead = Math.max(0, received - b.money.demandedPaise);
+  const settled = received + b.money.creditedPaise;
+  const ahead = Math.max(0, settled - b.money.demandedPaise);
   const notDemanded = Math.max(0, left - ahead);
   return {
     bookingId: b.id,
@@ -402,7 +418,9 @@ export async function handoverClientBalance(db: DbOrTx, h: HandoverRef): Promise
     receivedPaise: received,
     notDemandedPaise: notDemanded,
     inApprovalPaise: Math.min(inApproval, notDemanded),
-    duePaise: Math.max(0, b.money.demandedPaise - received),
+    duePaise: Math.max(0, b.money.demandedPaise - settled),
+    creditsWaitingPaise: waiting,
+    creditedPaise: b.money.creditedPaise,
   };
 }
 
@@ -664,10 +682,12 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
     const h = await getHandover(db, id);
     const [row] = await db.select({ signedCertificateDocumentId: handovers.signedCertificateDocumentId, testRecordsDocumentId: handovers.testRecordsDocumentId }).from(handovers).where(eq(handovers.id, id));
     const papers = await papersOf(db, row!, user);
-    if (user.role === 'supervisor') return { ...h, papers, bookingId: null, noBookingReason: null, clientBalance: null, duesAck: null, bookingChoices: [] };
+    // Pass 10, 4.12: equipment still on hire on the site (3.2), named without rate or charge.
+    const hires = (await openHires(db, h.projectId)).map((x) => ({ id: x.id, description: x.description, partyName: x.partyName, expectedOffHire: x.expectedOffHire, daysOver: x.daysOver }));
+    if (user.role === 'supervisor') return { ...h, papers, openHires: hires, bookingId: null, noBookingReason: null, clientBalance: null, duesAck: null, bookingChoices: [] };
     // Pass 10, 4.5: the retention still held on the site, for the office at the end of the period.
     const retention = (await retentionHeld(db)).filter((r) => r.projectId === h.projectId);
-    return withPeople(db, { ...h, papers, retentionHeld: retention, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id), bookingChoices: await handoverBookingChoices(db, h) });
+    return withPeople(db, { ...h, papers, openHires: hires, retentionHeld: retention, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id), bookingChoices: await handoverBookingChoices(db, h) });
   };
 
   app.get('/api/handovers', { preHandler: app.authenticate }, async (req) => {

@@ -235,6 +235,8 @@ export interface HandoverDetail extends HandoverRow, DocCreator {
   papers?: import('./HandoverPapers').HandoverPapersData;
   /** Pass 10, 4.5: retention still held on the site (office roles only). */
   retentionHeld?: Array<{ partyId: string; partyName: string; heldPaise: number; dueOn: string | null }>;
+  /** Pass 10, 4.12: equipment still on hire on the site (3.2), without rate or charge. */
+  openHires?: Array<{ id: string; description: string; partyName: string; expectedOffHire: string | null; daysOver: number }>;
   bookingChoices?: Array<{ id: string; bookingNo: string; unitNo: string | null; clientName: string; managerMay?: boolean; linkedTo?: string | null }>;
 }
 
@@ -249,6 +251,10 @@ export interface HandoverClientBalance {
   /** Review C-1: of the not-yet-demanded, what has a demand raised and waiting for approval. */
   inApprovalPaise?: number;
   duePaise: number;
+  /** Pass 10, 4.12: agreed credits waiting for the last demand, with GST (already off what is not demanded). */
+  creditsWaitingPaise?: number;
+  /** Pass 10, 4.12: posted credit notes, counted against what is due. */
+  creditedPaise?: number;
 }
 
 export interface WarrantyRow {

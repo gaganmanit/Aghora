@@ -35,6 +35,13 @@ const refLabel = (kind: ComplianceKind) => (paidKind(kind) ? 'Challan (CIN)' : k
 /** Pass 9, 4.5: what each kind needs the CA to confirm, under its name. */
 const kindNote = (kind: ComplianceKind) =>
   kind === 'tds_deposit' ? TDS_SECTION_393_NOTE : kind === 'tds_return' ? TDS_STATEMENT_FORM_NOTE : kind === 'tds_certificate' ? TDS_CERTIFICATE_FORM_NOTE : kind === 'advance_tax' ? COMPLIANCE_KIND_LABEL.advance_tax : null;
+/** Pass 10, 4.12: the GST page's month for a GSTR-3B period (a quarter's last month). */
+export const setOffMonth = (period: string) => {
+  const q = /^(\d{4})-Q([1-4])$/.exec(period);
+  if (!q) return period;
+  const fy = Number(q[1]);
+  return { '1': `${fy}-06`, '2': `${fy}-09`, '3': `${fy}-12`, '4': `${fy + 1}-03` }[q[2] as '1']!;
+};
 const addMonths = (ym: string, n: number) => {
   const [y, m] = ym.split('-').map(Number) as [number, number];
   const t = y * 12 + (m - 1) + n;
@@ -189,6 +196,11 @@ export function DueDatesCard() {
                   {state.text}
                 </Badge>
               </div>
+              {d.kind === 'gstr3b' && d.filed && (
+                <Link to="/gst" search={{ period: setOffMonth(d.period) } as never} className="text-sm font-medium text-blue-700 hover:underline" aria-label={`Set off and pay for ${itemName(d)}`}>
+                  Set off and pay
+                </Link>
+              )}
               {d.kind === 'tds_certificate' && (
                 <Link to="/escalations/tds-certificates" search={{ quarter: d.period } as never} className="text-sm font-medium text-blue-700 hover:underline">
                   {d.certificates ? `${d.certificates.open} of ${d.certificates.total} to give` : 'Certificates'}

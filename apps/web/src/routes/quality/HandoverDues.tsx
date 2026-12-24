@@ -48,6 +48,18 @@ export function ClientBalanceCard({ h }: { h: HandoverDetail }) {
           <dd className="text-right font-medium tabular-nums">{rupees(b.duePaise)}</dd>
           <dt className="text-slate-500">Not yet demanded</dt>
           <dd className="text-right font-medium tabular-nums">{rupees(b.notDemandedPaise)}</dd>
+          {(b.creditsWaitingPaise ?? 0) > 0 && (
+            <>
+              <dt className="pl-3 text-slate-500">Agreed credit taken off the last demand</dt>
+              <dd className="text-right tabular-nums">{rupees(b.creditsWaitingPaise!)}</dd>
+            </>
+          )}
+          {(b.creditedPaise ?? 0) > 0 && (
+            <>
+              <dt className="text-slate-500">Credit notes given</dt>
+              <dd className="text-right tabular-nums">{rupees(b.creditedPaise!)}</dd>
+            </>
+          )}
           {(b.inApprovalPaise ?? 0) > 0 && (
             <>
               <dt className="pl-3 text-slate-500">Of which demand raised, waiting for approval</dt>
