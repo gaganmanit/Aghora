@@ -8,6 +8,8 @@ import { measurementRoutes } from './measurements.js';
 import { raBillRoutes } from './ra-bills.js';
 import { rateCardRoutes } from './rate-cards.js';
 import { retentionDueRoutes } from './retentionDue.js';
+// Pass 10, 3.4: registers the retention_due escalation source.
+import './retentionEscalation.js';
 import { contractSummaryRoutes } from './summary.js';
 import { variationRoutes } from './variations.js';
 import { workOrderRoutes } from './work-orders.js';
