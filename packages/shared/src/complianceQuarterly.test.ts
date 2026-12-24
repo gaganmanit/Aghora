@@ -49,7 +49,7 @@ describe("quarterly due dates", () => {
   });
 
   it("the new kinds have labels and filings take a quarter", () => {
-    expect(COMPLIANCE_KIND_LABEL.tds_return).toBe("TDS statement (26Q). CA to confirm the form under the 2025 Act.");
+    expect(COMPLIANCE_KIND_LABEL.tds_return).toBe("TDS statement: Form 26Q (may now be Form 140 under the Income-tax Act 2025). CA to confirm.");
     expect(COMPLIANCE_KIND_LABEL.iff).toBe("Invoice furnishing (IFF)");
     expect(complianceFilingSchema.safeParse({ kind: "tds_return", period: "2026-Q3", filedOn: "2027-01-20", reference: "TOKEN123456" }).success).toBe(true);
     expect(complianceFilingSchema.safeParse({ kind: "tds_return", period: "2026-Q5", filedOn: "2027-01-20", reference: "TOKEN123456" }).success).toBe(false);

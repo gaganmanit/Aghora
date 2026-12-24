@@ -161,7 +161,7 @@ export function tdsCorrectionNote(date: string, cancelledOn: string): string {
   return `Cancelled on ${cancelledOn}: correction statement needed for ${String(fyStart).slice(2)}-${String(fyStart + 1).slice(2)} Q${quarter}`;
 }
 
-export const TDS_QUARTER_NOTE = 'Form 26Q under the 1961 Act. CA to confirm the form under the 2025 Act.';
+export const TDS_QUARTER_NOTE = 'Form 26Q under the 1961 Act (may now be Form 140 under the Income-tax Act 2025). CA to confirm.';
 
 export interface TdsDeduction {
   section: string;

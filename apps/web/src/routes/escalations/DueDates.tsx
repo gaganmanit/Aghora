@@ -1,4 +1,4 @@
-import { can, COMPLIANCE_KIND_SHORT, COMPLIANCE_NOTE, periodLabel, TDS_SECTION_393_NOTE, type ComplianceKind } from '@aghora/shared';
+import { can, COMPLIANCE_KIND_SHORT, COMPLIANCE_NOTE, periodLabel, TDS_CERTIFICATE_FORM_NOTE, TDS_SECTION_393_NOTE, TDS_STATEMENT_FORM_NOTE, type ComplianceKind } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarClock, CircleCheckBig, FileWarning } from 'lucide-react';
@@ -17,6 +17,8 @@ export interface DueWithFiling {
   dueOn: string | null;
   note?: string;
   filed: { filedOn: string; reference: string; filedByName: string | null } | null;
+  /** Pass 10, 4.6: a quarter's TDS certificates, given one by one. */
+  certificates?: { total: number; open: number; statementFiled: boolean };
 }
 
 export const COMPLIANCE_KEY = ['compliance'] as const;
@@ -27,7 +29,8 @@ const refName = (kind: ComplianceKind) => (kind === 'tds_deposit' ? 'challan' : 
 /** The reference a filing takes: a deposit's challan, a TDS statement's token number, a return's ARN. */
 const refLabel = (kind: ComplianceKind) => (kind === 'tds_deposit' ? 'Challan (CIN)' : kind === 'tds_return' ? 'Token number' : 'ARN');
 /** Pass 9, 4.5: what each kind needs the CA to confirm, under its name. */
-const kindNote = (kind: ComplianceKind) => (kind === 'tds_deposit' ? TDS_SECTION_393_NOTE : kind === 'tds_return' ? 'CA to confirm the form under the 2025 Act.' : null);
+const kindNote = (kind: ComplianceKind) =>
+  kind === 'tds_deposit' ? TDS_SECTION_393_NOTE : kind === 'tds_return' ? TDS_STATEMENT_FORM_NOTE : kind === 'tds_certificate' ? TDS_CERTIFICATE_FORM_NOTE : null;
 const addMonths = (ym: string, n: number) => {
   const [y, m] = ym.split('-').map(Number) as [number, number];
   const t = y * 12 + (m - 1) + n;
@@ -40,6 +43,7 @@ const addMonths = (ym: string, n: number) => {
  */
 export function dueState(d: DueWithFiling, today: string): { text: string; tone: BadgeTone } {
   if (!d.filed && d.dueOn === null) return { text: d.note ?? 'Enter the quarterly days in Settings', tone: 'amber' };
+  if (d.filed && d.kind === 'tds_certificate') return { text: `All given, last on ${formatDate(d.filed.filedOn)}: ${d.filed.reference}`, tone: 'green' };
   if (d.filed) return { text: `${d.kind === 'tds_deposit' ? 'Deposited' : 'Filed'} ${formatDate(d.filed.filedOn)}, ${refName(d.kind)} ${d.filed.reference}`, tone: 'green' };
   const dueOn = d.dueOn ?? '';
   if (dueOn < today) return { text: `Due ${formatDate(dueOn)}: date passed, check the portal`, tone: 'red' };
@@ -178,12 +182,17 @@ export function DueDatesCard() {
                   {state.text}
                 </Badge>
               </div>
-              {!d.filed && canMark && d.dueOn !== null && (
+              {d.kind === 'tds_certificate' && (
+                <Link to="/escalations/tds-certificates" search={{ quarter: d.period } as never} className="text-sm font-medium text-blue-700 hover:underline">
+                  {d.certificates ? `${d.certificates.open} of ${d.certificates.total} to give` : 'Certificates'}
+                </Link>
+              )}
+              {!d.filed && canMark && d.dueOn !== null && d.kind !== 'tds_certificate' && (
                 <Button size="sm" variant="secondary" aria-label={`Mark ${itemName(d)} ${d.kind === 'tds_deposit' ? 'deposited' : 'filed'}`} onClick={() => setMarking(d)}>
                   {d.kind === 'tds_deposit' ? 'Mark deposited' : 'Mark filed'}
                 </Button>
               )}
-              {d.filed && canCorrect && (
+              {d.filed && canCorrect && d.kind !== 'tds_certificate' && (
                 <Button size="sm" variant="ghost" aria-label={`Correct ${itemName(d)}`} onClick={() => setCorrecting({ ...d, filed: d.filed! })}>
                   Correct
                 </Button>

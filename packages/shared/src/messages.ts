@@ -411,4 +411,7 @@ export const ERROR_MESSAGES = {
   PAPER_UNLINK_REASON: 'Say why the paper is taken off the handover, in 5 to 300 characters.',
   PAPER_UNLINK_OWNER: 'Only the owner can take a filed paper off a handover.',
   END_INSPECTION_BEFORE_ISSUE: 'The end-of-period inspection is recorded on an issued handover.',
+  CERTIFICATES_MARKED_EACH: 'Mark each certificate as given.',
+  CERTIFICATE_NEEDS_FILE: 'File the certificate in Documents first, then mark it given.',
+  TDS_RETURN_NOT_FILED: "Mark the quarter's TDS statement filed first. The certificate list is made from it.",
 } as const;

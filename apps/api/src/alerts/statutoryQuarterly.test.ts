@@ -34,7 +34,7 @@ describe('quarterly due dates', () => {
     await evaluateEscalations(w.db, new Date('2027-01-29T06:00:00Z'));
     const [open] = await ticket('tds_return:2026-Q3');
     expect(open).toMatchObject({ status: 'open', projectId: null, entityType: 'compliance_due' });
-    expect(open!.title).toBe('TDS statement (26Q) for Oct to Dec 2026 (Q3) due 31 Jan 2027, not marked filed');
+    expect(open!.title).toBe('TDS statement (26Q / 140) for Oct to Dec 2026 (Q3) due 31 Jan 2027, not marked filed');
 
     const filed = ok(await go(w.accountant, 'POST', '/api/compliance/filings', { kind: 'tds_return', period: '2026-Q3', filedOn: '2027-01-29', reference: 'TOKEN-0012345' }), 201);
     expect(filed).toMatchObject({ kind: 'tds_return', period: '2026-Q3', reference: 'TOKEN-0012345' });

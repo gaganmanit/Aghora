@@ -1,3 +1,4 @@
+import { TDS_STATEMENT_FORM_NOTE } from '@aghora/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -49,8 +50,8 @@ it('lists the 26Q statement and asks for the quarterly days', async () => {
   me = user('accountant');
   const { container } = renderApp('/escalations');
   const card = within(await screen.findByRole('region', { name: 'Due dates' }));
-  const statement = within(await card.findByRole('listitem', { name: 'TDS statement (26Q) for Oct to Dec 2026 (Q3)' }));
-  expect(statement.getByText('CA to confirm the form under the 2025 Act.')).toBeTruthy();
+  const statement = within(await card.findByRole('listitem', { name: 'TDS statement (26Q / 140) for Oct to Dec 2026 (Q3)' }));
+  expect(statement.getByText(TDS_STATEMENT_FORM_NOTE)).toBeTruthy();
   expect(statement.getByText('Due 31 Jan 2027')).toBeTruthy();
   const gstr1 = within(card.getByRole('listitem', { name: 'GSTR-1 for Oct to Dec 2026 (Q3)' }));
   expect(gstr1.getByText('Enter the quarterly days in Settings')).toBeTruthy();

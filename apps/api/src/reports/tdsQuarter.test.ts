@@ -61,7 +61,7 @@ describe('quarterly TDS statement working', () => {
   it('Q3 lists the RA bill and the November challan', async () => {
     const r = ok(await call(w.app, w.accountant, 'GET', '/api/reports/tds-quarter?fy=2026-27&quarter=3'));
     expect(r.dueOn).toBe('2027-01-31');
-    expect(r.note).toBe('Form 26Q under the 1961 Act. CA to confirm the form under the 2025 Act.');
+    expect(r.note).toBe('Form 26Q under the 1961 Act (may now be Form 140 under the Income-tax Act 2025). CA to confirm.');
     const ra = r.deductions.filter((d: { document: string }) => d.document === raDocNo);
     expect(ra).toHaveLength(1);
     expect(ra[0]).toMatchObject({ section: '194C-IND', deductee: 'Mohan Masonry (fictional)', pan: 'ABCPM1234K', date: '2026-11-15', amountCreditedPaise: 10_000_000, tdsPaise: 100_000, rateBps: 100 });

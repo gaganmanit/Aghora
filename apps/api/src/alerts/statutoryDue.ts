@@ -3,7 +3,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   COMPLIANCE_KIND_SHORT,
-  COMPLIANCE_KINDS,
+  FILING_KINDS,
   filingPeriodSchema,
   periodLabel,
   type DueOptions,
@@ -28,6 +28,9 @@ import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { registerEscalationSource } from './escalations.js';
 import { dateText } from './text.js';
+import { certificateState, makeCertificates, tdsCertificateRoutes } from './tdsCertificates.js';
+
+type FilingKind = (typeof FILING_KINDS)[number];
 
 /**
  * Pass 8, 4.6 (research D2): monthly GSTR-1, GSTR-3B and TDS deposit due dates, and the record that
@@ -42,6 +45,8 @@ export const periodText = periodLabel;
 
 export interface DueWithFiling extends DueItem {
   filed: { filedOn: string; reference: string; filedByName: string | null } | null;
+  /** Pass 10, 4.6: for the quarter's TDS certificates, how many are listed and still to give. */
+  certificates?: { total: number; open: number; statementFiled: boolean };
 }
 
 /** Pass 9, 4.5: GST filing monthly or quarterly (QRMP), with the quarterly days from Settings. */
@@ -64,10 +69,18 @@ export async function complianceDue(db: DbOrTx, from: string, to: string): Promi
         .where(inArray(complianceFilings.period, periods))
     : [];
   const byKey = new Map(filings.map((f) => [`${f.kind}:${f.period}`, f]));
-  return items.map((i) => {
+  const out: DueWithFiling[] = [];
+  for (const i of items) {
+    if (i.kind === 'tds_certificate') {
+      // Pass 10, 4.6: done once the statement is filed and every certificate is given.
+      const { doneOn, ...certificates } = await certificateState(db, i.period);
+      out.push({ ...i, certificates, filed: doneOn ? { filedOn: doneOn, reference: `${certificates.total} ${certificates.total === 1 ? 'certificate' : 'certificates'} given`, filedByName: null } : null });
+      continue;
+    }
     const f = byKey.get(`${i.kind}:${i.period}`);
-    return { ...i, filed: f ? { filedOn: f.filedOn, reference: f.reference, filedByName: f.filedByName } : null };
-  });
+    out.push({ ...i, filed: f ? { filedOn: f.filedOn, reference: f.reference, filedByName: f.filedByName } : null });
+  }
+  return out;
 }
 
 /**
@@ -92,8 +105,10 @@ registerEscalationSource('statutory_due', {
       .map((i) => ({
         entityType: 'compliance_due',
         entityId: `${i.kind}:${i.period}`,
-        title: `${COMPLIANCE_KIND_SHORT[i.kind]} for ${periodText(i.period)} due ${dateText(i.dueOn)}, not marked filed`,
-        link: '/escalations#due-dates',
+        title: i.kind === 'tds_certificate'
+          ? `${COMPLIANCE_KIND_SHORT[i.kind]} for ${periodText(i.period)} due ${dateText(i.dueOn)}, ${i.certificates?.statementFiled ? `${i.certificates.open} not given` : 'statement not marked filed'}`
+          : `${COMPLIANCE_KIND_SHORT[i.kind]} for ${periodText(i.period)} due ${dateText(i.dueOn)}, not marked filed`,
+        link: i.kind === 'tds_certificate' ? `/escalations/tds-certificates?quarter=${i.period}` : '/escalations#due-dates',
         projectId: null,
         since: new Date(Date.parse(`${plusDays(i.dueOn, -WARN_DAYS)}T00:00:00+05:30`)),
       }));
@@ -103,6 +118,7 @@ registerEscalationSource('statutory_due', {
 const dueQuery = z.object({ from: monthSchema, to: monthSchema }).strict().refine((q) => q.from <= q.to, { message: 'From must be before to', path: ['to'] });
 
 export async function statutoryDueRoutes(app: FastifyInstance): Promise<void> {
+  await app.register(tdsCertificateRoutes);
   app.get('/api/compliance/due', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async (req, reply) => {
     const q = dueQuery.parse(req.query);
     reply.header('cache-control', 'no-store');
@@ -111,11 +127,15 @@ export async function statutoryDueRoutes(app: FastifyInstance): Promise<void> {
 
   /** Marks a return filed or a deposit made (accountant or owner); 409 ALREADY_FILED on a repeat. */
   app.post('/api/compliance/filings', { preHandler: [app.authenticate, requirePermission('gst.manage')] }, async (req, reply) => {
+    // Pass 10, 4.6: certificates are marked given one by one, never as one filing.
+    if ((req.body as { kind?: unknown } | null)?.kind === 'tds_certificate') throw new DomainError('CERTIFICATES_MARKED_EACH', 422, ERROR_MESSAGES.CERTIFICATES_MARKED_EACH);
     const body = complianceFilingSchema.parse(req.body);
     if (body.filedOn > todayIst()) throw new DomainError('FUTURE_DATE', 422, ERROR_MESSAGES.FILED_IN_FUTURE);
     try {
       const row = await app.db.transaction(async (tx) => {
-        const [r] = await tx.insert(complianceFilings).values({ ...body, filedBy: req.user.id }).returning();
+        const [r] = await tx.insert(complianceFilings).values({ ...body, kind: body.kind as FilingKind, filedBy: req.user.id }).returning();
+        // Pass 10, 4.6: the quarter's statement lists the certificates to give, in the same transaction.
+        if (body.kind === 'tds_return') await makeCertificates(tx, body.period);
         await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'compliance_filings', entityId: `${body.kind}:${body.period}`, after: r });
         return r!;
       });
@@ -127,7 +147,7 @@ export async function statutoryDueRoutes(app: FastifyInstance): Promise<void> {
   });
 
   const owner = [app.authenticate, requireRole('owner')];
-  const filingParams = z.object({ kind: z.enum(COMPLIANCE_KINDS), period: filingPeriodSchema });
+  const filingParams = z.object({ kind: z.enum(FILING_KINDS), period: filingPeriodSchema });
   const filingKey = (p: z.infer<typeof filingParams>) => and(eq(complianceFilings.kind, p.kind), eq(complianceFilings.period, p.period));
 
   /** The owner corrects a wrong ARN, challan or date; the reason and the old row go to the audit log (review M-14). */

@@ -159,6 +159,8 @@ const StockAsOnPage = lazyPage(() => import('./routes/purchase/StockAsOn'), 'Sto
 const WoFinalAccountPrintPage = lazyPage(() => import('./routes/contracts/WoFinalAccountPrint'), 'WoFinalAccountPrintPage');
 const LabourRegisterPage = lazyPage(() => import('./routes/labour/LabourRegister'), 'LabourRegisterPage');
 const LabourRegisterPrint = lazyPage(() => import('./routes/labour/LabourRegisterPrint'), 'LabourRegisterPrint');
+// Pass 10, Group 4.
+const TdsCertificatesPage = lazyPage(() => import('./routes/escalations/TdsCertificates'), 'TdsCertificatesPage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -970,6 +972,18 @@ const labourRegisterPrintRoute = createRoute({
   },
 });
 
+// Pass 10, 4.6: the TDS certificates to give for a quarter.
+const tdsCertificatesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/escalations/tds-certificates',
+  beforeLoad: guardSection('/escalations'),
+  validateSearch: (s: Record<string, unknown>): { quarter?: string } => (typeof s.quarter === 'string' && /^\d{4}-Q[1-4]$/.test(s.quarter) ? { quarter: s.quarter } : {}),
+  component: function TdsCertificatesRoute() {
+    const { quarter } = tdsCertificatesRoute.useSearch();
+    return <TdsCertificatesPage key={quarter ?? ''} {...(quarter ? { quarter } : {})} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   ssoRoute,
@@ -1083,6 +1097,7 @@ const routeTree = rootRoute.addChildren([
     woFinalAccountRoute,
     labourRegisterRoute,
     labourRegisterPrintRoute,
+    tdsCertificatesRoute,
     notFoundRoute,
   ]),
 ]);

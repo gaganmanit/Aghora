@@ -7,22 +7,33 @@ import { dateSchema } from "./schemas/accounting";
  * unless the setting `gst.filing_frequency` says quarterly (QRMP); the quarterly GSTR-1 and GSTR-3B
  * days come from Settings (`gst.qrmp_days`), entered by the owner from the CA, never built in.
  */
-export const COMPLIANCE_KINDS = ["tds_deposit", "gstr1", "gstr3b", "tds_return", "iff"] as const;
+/**
+ * Pass 10, 4.6 (research A5): the quarterly TDS statement and the certificate under both names. The
+ * labels change to the 2025 Act numbers only once the CA confirms them.
+ */
+export const TDS_STATEMENT_FORM_NOTE = "Form 26Q (may now be Form 140 under the Income-tax Act 2025). CA to confirm.";
+export const TDS_CERTIFICATE_FORM_NOTE = "Form 16A (may now be Form 131 under the Income-tax Act 2025). CA to confirm.";
+
+export const COMPLIANCE_KINDS = ["tds_deposit", "gstr1", "gstr3b", "tds_return", "iff", "tds_certificate"] as const;
 export type ComplianceKind = (typeof COMPLIANCE_KINDS)[number];
+/** Kinds marked with a filing record (a TDS certificate is marked given one by one instead). */
+export const FILING_KINDS = ["tds_deposit", "gstr1", "gstr3b", "tds_return", "iff"] as const satisfies readonly ComplianceKind[];
 export const COMPLIANCE_KIND_LABEL: Record<ComplianceKind, string> = {
   tds_deposit: "TDS deposit",
   gstr1: "GSTR-1",
   gstr3b: "GSTR-3B",
-  tds_return: "TDS statement (26Q). CA to confirm the form under the 2025 Act.",
+  tds_return: "TDS statement: " + TDS_STATEMENT_FORM_NOTE,
   iff: "Invoice furnishing (IFF)",
+  tds_certificate: "TDS certificates: " + TDS_CERTIFICATE_FORM_NOTE,
 };
 /** A short name for lists, without the note that the long label carries. */
 export const COMPLIANCE_KIND_SHORT: Record<ComplianceKind, string> = {
   tds_deposit: "TDS deposit",
   gstr1: "GSTR-1",
   gstr3b: "GSTR-3B",
-  tds_return: "TDS statement (26Q)",
+  tds_return: "TDS statement (26Q / 140)",
   iff: "IFF",
+  tds_certificate: "TDS certificates (16A / 131)",
 };
 export const COMPLIANCE_NOTE = "GST filing monthly or quarterly as set in Settings. CA to confirm.";
 /** Every TDS label carries this until the CA maps the 1961 sections to the 2025 Act. */
@@ -78,6 +89,12 @@ function tdsReturnDue(quarter: string): string {
   return { Q1: `${fy}-07-31`, Q2: `${fy}-10-31`, Q3: `${fy + 1}-01-31`, Q4: `${fy + 1}-05-31` }[quarter.slice(5) as "Q1"]!;
 }
 
+/** TDS certificates to the deductees: Q1 15 August, Q2 15 November, Q3 15 February, Q4 15 June. */
+export function tdsCertificateDue(quarter: string): string {
+  const fy = Number(quarter.slice(0, 4));
+  return { Q1: `${fy}-08-15`, Q2: `${fy}-11-15`, Q3: `${fy + 1}-02-15`, Q4: `${fy + 1}-06-15` }[quarter.slice(5) as "Q1"]!;
+}
+
 /**
  * Due dates for a month's returns and deposits, by date where known:
  * - TDS deposit on the 7th of the next month (30 April for March, as the TDS register has it);
@@ -103,7 +120,11 @@ export function dueDates(period: string, opts: DueOptions = {}): DueItem[] {
   } else {
     out.push({ kind: "gstr1", period, dueOn: `${next}-11` }, { kind: "gstr3b", period, dueOn: `${next}-20` });
   }
-  if (place === 3) out.push({ kind: "tds_return", period: quarter, dueOn: tdsReturnDue(quarter) });
+  if (place === 3) {
+    out.push({ kind: "tds_return", period: quarter, dueOn: tdsReturnDue(quarter) });
+    // Pass 10, 4.6: the quarter's certificates, given once the statement is filed.
+    out.push({ kind: "tds_certificate", period: quarter, dueOn: tdsCertificateDue(quarter) });
+  }
   return out;
 }
 
@@ -130,7 +151,7 @@ export function monthsBetween(from: string, to: string): string[] {
 
 export const complianceFilingSchema = z
   .object({
-    kind: z.enum(COMPLIANCE_KINDS),
+    kind: z.enum(COMPLIANCE_KINDS).refine((k) => k !== "tds_certificate", "Mark each certificate as given"),
     period: filingPeriodSchema,
     filedOn: dateSchema,
     /** The ARN of a return, the challan (CIN) of a deposit, or the token number of a TDS statement. */
@@ -152,3 +173,12 @@ export type ComplianceFilingCorrectInput = z.infer<typeof complianceFilingCorrec
 /** The owner removes a filing marked by mistake, so it can be marked again (review M-14). */
 export const complianceFilingRemoveSchema = z.object({ reason: z.string().trim().min(3, 'Say why it is being removed').max(300) }).strict();
 
+
+// --- Pass 10, 4.6 (research A5): TDS certificates given to deductees ----------------------------
+
+export const tdsCertificateQuarterSchema = z.object({ quarter: z.string().regex(/^[0-9]{4}-Q[1-4]$/, "Enter a quarter as YYYY-Q1 to Q4") }).strict();
+/** A certificate given: the date and the file in Documents (the API checks the file). */
+export const tdsCertificateGivenSchema = z
+  .object({ givenOn: dateSchema, documentId: z.string().uuid().nullish() })
+  .strict();
+export type TdsCertificateGiven = z.infer<typeof tdsCertificateGivenSchema>;

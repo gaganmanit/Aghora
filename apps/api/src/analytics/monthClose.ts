@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { sitesNotCounted } from '../site/cashCount.js';
-import { can, COMPLIANCE_KIND_SHORT, DOC_TYPES, dueDates, fyOf, fyQuarterOf, periodLabel, monthSchema, RETENTION_PAYABLE_ACCOUNT, TDS_SECTION_393_NOTE, type ComplianceKind, type DocStatus, type DocType } from '@aghora/shared';
+import { can, COMPLIANCE_KIND_SHORT, DOC_TYPES, dueDates, fyOf, fyQuarterOf, periodLabel, monthSchema, RETENTION_PAYABLE_ACCOUNT, TDS_SECTION_393_NOTE, TDS_STATEMENT_FORM_NOTE, type ComplianceKind, type DocStatus, type DocType } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { untaggedRetention } from '../accounting/retention.js';
 import { getDocType, isRegisteredDocType, mayRead, todayIst } from '../approvals/workflow.js';
@@ -235,7 +235,7 @@ export async function monthClose(db: DbOrTx, user: AuthUser, q: { month?: string
     const base = { kind: d.kind, label: `${COMPLIANCE_KIND_SHORT[d.kind]} for ${periodLabel(d.period)}`, period: d.period, dueOn: d.dueOn, filed };
     if (d.dueOn === null) return { ...base, amountPaise: null, state: 'none', text: d.note ?? 'Date not set', note: 'CA to confirm the quarterly days.' };
     if (d.kind === 'tds_return') {
-      const note = 'CA to confirm the form under the 2025 Act.';
+      const note = TDS_STATEMENT_FORM_NOTE;
       if (filed) return { ...base, amountPaise: null, state: 'filed', text: `Filed ${dateText(filed.filedOn)}, token ${filed.reference}`, note };
       if (q.today > d.dueOn) return { ...base, amountPaise: null, state: 'date_passed', text: 'Date passed, check the portal', note };
       return { ...base, amountPaise: null, state: 'due', text: `Due ${dateText(d.dueOn)}`, note };
