@@ -1,8 +1,9 @@
-import { and, asc, eq, inArray, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { milliToQty, qtyToMilli, qtyValuePaise } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
 import { materialNorms, measurementBooks, measurementLines, raBillDeductions, raBills, workOrderItems, workOrders } from '../db/schema/contracts.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
+import { dailyReports, dprMaterials } from '../db/schema/site.js';
 
 export interface MaterialCheckRow {
   itemId: string;
@@ -34,13 +35,56 @@ export interface MaterialCheckRow {
 }
 
 const roundDiv = (n: bigint, d: bigint) => (2n * n + d) / (2n * d);
+const least = (a: bigint, b: bigint) => (a < b ? a : b);
+
+interface ReportedRow {
+  woId: string | null;
+  date: string;
+  milli: bigint;
+}
+
+/**
+ * Re-review N-3 (the owner's ruling): what posted daily reports gave the contractor of one material
+ * from issues that named no contractor, so that no bag is counted twice. The daily report is filled
+ * from the day's issues, so a report row may simply repeat an issue tagged to the contractor:
+ * - the contractor's tagged issues (gross, before returns) first cover the report rows of their own
+ *   order, latest first, then any other report rows;
+ * - what is left of the reports came from untagged issues, and is counted up to what untagged
+ *   issues (less their returns) put on the site, the earliest rows first.
+ * A return to stock of a tagged issue therefore comes off the tagged part only.
+ */
+export function reportedFromUntagged(reports: ReportedRow[], taggedIssued: Map<string | null, bigint>, untaggedOnSite: bigint): ReportedRow[] {
+  const left = reports.map((r) => ({ ...r })).sort((a, b) => b.date.localeCompare(a.date));
+  const cover = new Map(taggedIssued);
+  for (const r of left) {
+    const use = least(cover.get(r.woId) ?? 0n, r.milli);
+    r.milli -= use;
+    cover.set(r.woId, (cover.get(r.woId) ?? 0n) - use);
+  }
+  let rest = [...cover.values()].reduce((a, b) => a + (b > 0n ? b : 0n), 0n);
+  for (const r of left) {
+    const use = least(rest, r.milli);
+    r.milli -= use;
+    rest -= use;
+  }
+  let room = untaggedOnSite > 0n ? untaggedOnSite : 0n;
+  const out: ReportedRow[] = [];
+  for (const r of left.reverse()) {
+    const use = least(room, r.milli);
+    if (use > 0n) out.push({ ...r, milli: use });
+    room -= use;
+  }
+  return out;
+}
 
 /**
  * Material against the norm for a running bill on `wo`, one row per material that a norm on the
  * order's items names. Expected = measured to date (verified sheets up to the bill date) × the
  * norm; allowed adds the norm's tolerance. Issued = what the stock record gave the contractor for
  * this order up to the bill date: issues less returns to stock (Pass 9 review I-5, the owner's
- * ruling that the stock record is the true count). The excess is valued at the site's average issue cost;
+ * ruling that the stock record is the true count), plus what posted daily reports gave the
+ * contractor from issues that named no contractor (re-review N-3, see `reportedFromUntagged`).
+ * The excess is valued at the site's average issue cost;
  * excess-material deductions on earlier posted bills of the order come off the suggestion, so
  * nothing is taken twice.
  *
@@ -116,6 +160,46 @@ export async function materialCheck(db: DbOrTx, wo: { id: string; projectId: str
     )
     .groupBy(stockMovements.itemId, stockMovements.workOrderId, stockMovements.date);
   const issuedRows = given.map((r) => ({ ...r, milli: qtyToMilli(r.qty) }));
+
+  // Re-review N-3 (the owner's ruling): where the stock record names no contractor (every issue
+  // before 0051, and "direct work" issues since), the posted daily report says who was given it.
+  const reports = await db
+    .select({
+      itemId: dprMaterials.itemId,
+      woId: dprMaterials.workOrderId,
+      date: dailyReports.reportDate,
+      qty: sql<string>`sum(${dprMaterials.qty})::numeric(14,3)::text`,
+    })
+    .from(dprMaterials)
+    .innerJoin(dailyReports, eq(dailyReports.id, dprMaterials.dprId))
+    .where(
+      and(
+        inArray(dprMaterials.itemId, itemIds),
+        eq(dprMaterials.contractorId, wo.contractorId),
+        eq(dailyReports.projectId, wo.projectId),
+        eq(dailyReports.status, 'posted'),
+        lte(dailyReports.reportDate, billDate),
+      ),
+    )
+    .groupBy(dprMaterials.itemId, dprMaterials.workOrderId, dailyReports.reportDate);
+  const tagged = await db
+    .select({ itemId: stockMovements.itemId, woId: stockMovements.workOrderId, qty: sql<string>`(-sum(${stockMovements.qty}))::numeric(14,3)::text` })
+    .from(stockMovements)
+    .where(and(inArray(stockMovements.itemId, itemIds), eq(stockMovements.type, 'ISSUE'), eq(stockMovements.contractorId, wo.contractorId), eq(stockMovements.projectId, wo.projectId), lte(stockMovements.date, billDate)))
+    .groupBy(stockMovements.itemId, stockMovements.workOrderId);
+  const untagged = await db
+    .select({ itemId: stockMovements.itemId, qty: sql<string>`(-sum(${stockMovements.qty}))::numeric(14,3)::text` })
+    .from(stockMovements)
+    .where(and(inArray(stockMovements.itemId, itemIds), inArray(stockMovements.type, ['ISSUE', 'RETURN']), isNull(stockMovements.contractorId), eq(stockMovements.projectId, wo.projectId), lte(stockMovements.date, billDate)))
+    .groupBy(stockMovements.itemId);
+  for (const itemId of itemIds) {
+    const extra = reportedFromUntagged(
+      reports.filter((r) => r.itemId === itemId).map((r) => ({ woId: r.woId, date: r.date, milli: qtyToMilli(r.qty) })),
+      new Map(tagged.filter((t) => t.itemId === itemId).map((t) => [t.woId, qtyToMilli(t.qty)])),
+      qtyToMilli(untagged.find((u) => u.itemId === itemId)?.qty ?? '0'),
+    );
+    for (const r of extra) issuedRows.push({ itemId, woId: r.woId, date: r.date, qty: milliToQty(r.milli), milli: r.milli });
+  }
 
   // When each of the orders closed (IST date); open orders are absent.
   const closings = await db

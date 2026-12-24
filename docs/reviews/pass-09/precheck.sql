@@ -166,6 +166,28 @@ from stock_movements m join projects p on p.id = m.project_id
 where m.type = 'ISSUE' and m.contractor_id is not null
 group by p.code order by p.code;
 
+-- 7b. Re-review N-3. The owner's ruling: the stock record is the truth where it exists, and material
+--     from issues that named no contractor (every issue before 0051, and "direct work" issues) that a
+--     posted daily report gave to a contractor still counts. The material check is the tagged issues
+--     less their returns, plus what the reports gave beyond the tagged issues, up to what untagged
+--     issues put on the site. Rows here are contractors (with an open issued order on the site) whose
+--     posted reports give more than their tagged issues: that difference is counted from the
+--     untagged issues. Before the re-review fix the next RA bill would have left it out.
+\echo '== 7b. Daily reports giving a contractor more than the issues tagged to them (counted from untagged issues after the deploy)'
+with dpr as (
+  select d.project_id, m.contractor_id, m.item_id, sum(m.qty) qty
+  from dpr_materials m join daily_reports d on d.id = m.dpr_id
+  where d.status = 'posted' and m.contractor_id is not null group by 1,2,3),
+stk as (
+  select project_id, contractor_id, item_id, -sum(qty) qty
+  from stock_movements where type in ('ISSUE','RETURN') and contractor_id is not null group by 1,2,3)
+select p.code, c.name, i.name item, dpr.qty dpr_qty, coalesce(stk.qty,0) stock_qty
+from dpr join projects p on p.id = dpr.project_id join parties c on c.id = dpr.contractor_id join items i on i.id = dpr.item_id
+left join stk using (project_id, contractor_id, item_id)
+where exists (select 1 from work_orders w where w.contractor_id = dpr.contractor_id and w.project_id = dpr.project_id and w.status = 'posted' and w.work_status = 'open')
+  and dpr.qty > coalesce(stk.qty,0)
+order by 1,2,3;
+
 -- 8. 0090 re-adds the compliance_filings checks. Every existing row must pass.
 \echo '== 8. Filings that would fail the 0090 kind or period checks (expect 0)'
 select count(*) filter (where kind not in ('gstr1', 'gstr3b', 'tds_deposit', 'tds_return', 'iff')) as bad_kind,
