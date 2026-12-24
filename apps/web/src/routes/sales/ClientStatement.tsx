@@ -1,4 +1,4 @@
-import { ERROR_MESSAGES, formatINR, rupeesText } from '@aghora/shared';
+import { CREDIT_NOTE_GST_NOTE, ERROR_MESSAGES, formatINR, rupeesText } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { MessageCircle, Printer, Send } from 'lucide-react';
 import { api, ApiError } from '../../api';
@@ -9,6 +9,7 @@ import { docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { whatsappHref } from '../../components/share';
 import { statementWhatsAppHref, usePartyStatement } from '../reports/PartyStatementPage';
+import type { BookingCredit } from './types';
 
 /** GET /api/bookings/:id/stage-payments (Pass 8, 2.4). */
 export interface DemandPayments {
@@ -78,6 +79,9 @@ export function ClientStatementPage({ bookingId, clientId, projectId }: { bookin
   // Only an overdue stage has a reminder; with none the page says so without asking.
   const overdue = !!p?.rows.some((r) => r.overdue);
   const remind = useReminder(bookingId, overdue);
+  // Pass 10, 2.2: the credits the client agreed, and how each was given.
+  const credits = useQuery({ queryKey: ['sales', 'booking-credits', bookingId], queryFn: () => api<{ credits: BookingCredit[] }>(`/api/bookings/${bookingId}/credits`) });
+  const agreed = (credits.data?.credits ?? []).filter((c) => c.status === 'agreed');
   const settings = useSettings();
   const company = settings.data ? docSettings(settings.data) : null;
   const quiet = (!!p && !overdue) || nothingOverdue(remind.error);
@@ -164,6 +168,33 @@ export function ClientStatementPage({ bookingId, clientId, projectId }: { bookin
               </tbody>
             </table>
           </div>
+
+          {agreed.length > 0 && (
+            <>
+              <h2 className="mt-5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Agreed credits</h2>
+              <div className="mt-1 overflow-x-auto print:overflow-visible">
+                <table className="w-full min-w-[30rem] border-collapse print:min-w-0" aria-label="Agreed credits">
+                  <thead>
+                    <tr>
+                      <th scope="col" className={head}>Credit</th>
+                      <th scope="col" className={`${head} text-right`}>Before GST</th>
+                      <th scope="col" className={head}>Given by</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {agreed.map((c) => (
+                      <tr key={c.id}>
+                        <td className={cell}>CR-{c.creditNo}: {c.description}</td>
+                        <td className={num}>{formatINR(c.amountPaise)}</td>
+                        <td className={cell}>{c.state === 'credit_note' ? `Credit note ${c.creditNoteNo ?? '(in approval)'}` : c.state === 'on_demand' ? `Less on the ${c.stageName ?? 'last'} demand` : 'To come off the last demand'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">{CREDIT_NOTE_GST_NOTE}</p>
+            </>
+          )}
 
           <h2 className="mt-5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Account</h2>
           <div className="mt-1 overflow-x-auto print:overflow-visible">

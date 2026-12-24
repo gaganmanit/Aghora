@@ -1,6 +1,6 @@
 import { and, asc, between, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.js';
-import { salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
+import { salesCreditNotes, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
 import { gstAdvanceAdjustments, gstAdvances } from '../db/schema/gst.js';
 import { bookingReceipts } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
@@ -100,7 +100,17 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
     const numbers = docs.map((d) => d.docNo!).sort((a, b) => seq(a) - seq(b));
     return numbers.length ? [{ nature, from: numbers[0]!, to: numbers[numbers.length - 1]!, total: docs.length, cancelled: docs.filter((d) => d.status === 'cancelled').length }] : [];
   };
-  const documents = [...series('Invoices for outward supply', invoices), ...series('Receipt voucher', receipts)];
+  // Pass 10, 2.2: sales credit notes issued in the month (table 9B), numbered once approved.
+  const notes = await db
+    .select({ id: salesCreditNotes.id, docNo: salesCreditNotes.docNo, status: salesCreditNotes.status, date: salesCreditNotes.noteDate, invoiceNo: salesInvoices.docNo, invoiceDate: salesInvoices.invoiceDate, recipientName: salesInvoices.recipientName, gstin: salesInvoices.recipientGstin, placeOfSupply: salesCreditNotes.placeOfSupply, valuePaise: salesCreditNotes.totalPaise, taxablePaise: salesCreditNotes.taxablePaise, igstPaise: salesCreditNotes.igstPaise, cgstPaise: salesCreditNotes.cgstPaise, sgstPaise: salesCreditNotes.sgstPaise })
+    .from(salesCreditNotes)
+    .innerJoin(salesInvoices, eq(salesInvoices.id, salesCreditNotes.invoiceId))
+    .where(and(isNotNull(salesCreditNotes.docNo), between(salesCreditNotes.noteDate, from, to)))
+    .orderBy(asc(salesCreditNotes.docNo));
+  const creditNotes = notes
+    .filter((n) => n.status === 'posted')
+    .map(({ id, docNo, status: _s, ...n }) => ({ noteId: id, noteNo: docNo!, ...n, registered: !!n.gstin }));
+  const documents = [...series('Invoices for outward supply', invoices), ...series('Receipt voucher', receipts), ...series('Credit note', notes)];
 
   // Table 11: advances received (tax booked in the month) and adjusted against invoices.
   const adv = await db
@@ -156,6 +166,8 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
     hsnB2b,
     hsnB2c,
     documents,
+    /** Table 9B: posted credit notes of the month, registered buyers (with a GSTIN) and others. */
+    creditNotes,
     advancesReceived: byPosRate(adv),
     advancesAdjusted: byPosRate(adj),
     totals: {

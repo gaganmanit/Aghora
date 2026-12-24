@@ -552,6 +552,15 @@ export function extraShareText(e: { clientName: string; description: string; amo
   return text.length <= WHATSAPP_TEXT_LIMIT ? text : `${text.slice(0, WHATSAPP_TEXT_LIMIT - 1)}…`;
 }
 
+/** Pass 10, 2.2: the text asking the client to sign an agreed credit (no cost or margin). */
+export function creditShareText(c: { clientName: string; creditNo: number; description: string; amountPaise: number }): string {
+  const text = `Dear ${c.clientName}, as discussed: ${c.description}. You get a credit of ${rupeesText(c.amountPaise)} + GST (credit CR-${c.creditNo}). Please sign the change and send it back to us. – Aghora Buildcon`;
+  return text.length <= WHATSAPP_TEXT_LIMIT ? text : `${text.slice(0, WHATSAPP_TEXT_LIMIT - 1)}…`;
+}
+
+/** Pass 10, 2.2: the GST note shown with every agreed credit and credit note. */
+export const CREDIT_NOTE_GST_NOTE = "Credit note under section 34 of the CGST Act. CA to confirm.";
+
 /** Pass 8, 2.3: the text sent with a client's receipt. */
 export function receiptShareText(r: { amountPaise: number; instrumentRef: string | null; cashOrBank: "cash" | "bank"; date: string; bookingNo: string; rvNo: string }): string {
   const by = r.instrumentRef ? ` by ${/^\d{6}$/.test(r.instrumentRef) ? "cheque" : "UTR"} ${r.instrumentRef}` : r.cashOrBank === "cash" ? " in cash" : "";

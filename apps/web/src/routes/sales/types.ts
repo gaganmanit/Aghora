@@ -388,6 +388,32 @@ export interface BookingExtra {
   updatedAt: string;
 }
 
+/** Pass 10, 2.2: a credit the client earns for work left out or downgraded, and how it stands. */
+export interface BookingCredit {
+  id: string;
+  bookingId: string;
+  creditNo: number;
+  description: string;
+  /** Before GST. */
+  amountPaise: number;
+  status: ExtraStatus;
+  /** waiting: agreed, to come off the last demand; on_demand: taken off it; credit_note: given by a credit note. */
+  state: 'proposed' | 'withdrawn' | 'waiting' | 'on_demand' | 'credit_note';
+  agreedDocumentId: string | null;
+  agreedDocumentTitle: string | null;
+  agreedBy: string | null;
+  agreedAt: string | null;
+  stageId: string | null;
+  stageName: string | null;
+  stageInvoiceStatus: DocStatus | null;
+  creditNoteId: string | null;
+  creditNoteNo: string | null;
+  creditNoteStatus: DocStatus | null;
+  creditNoteTotalPaise: number | null;
+  withdrawnReason: string | null;
+  createdAt: string;
+}
+
 export interface BookingReceipt {
   id: string;
   kind: BookingReceiptKind;
@@ -475,6 +501,8 @@ export interface BookingDetail {
   extrasAgreedPaise?: number;
   /** Pass 10, 2.1; left out by older servers. */
   dates?: BookingDates;
+  /** Pass 10, 2.2; left out by older servers. */
+  credits?: BookingCredit[];
   receipts: BookingReceipt[];
   commission: (Omit<Commission, 'bookingNo' | 'bookingStage' | 'projectCode' | 'unitNo' | 'clientName'> & { tdsBps: number }) | null;
   /** COMMISSION_ALREADY_PAID: the partner was paid, then the last signed copy was withdrawn. */
@@ -491,6 +519,10 @@ export interface BookingDetail {
     adjustedPaise: number;
     outstandingPaise: number;
     collectedPaise: number;
+    /** Pass 10, 2.2: agreed credits (before GST), those still waiting, and posted credit notes (with GST). */
+    creditsAgreedPaise?: number;
+    creditsWaitingPaise?: number;
+    creditedPaise?: number;
   };
 }
 

@@ -374,4 +374,11 @@ export const ERROR_MESSAGES = {
   DATE_IN_FUTURE: 'An actual date cannot be after today. Record it on the day, or later.',
   REVISED_DATE_NEEDS_NOTE: 'Say why the completion date moves, in 5 to 300 characters.',
   ACTUAL_COMPLETION_BEFORE_START: 'The actual completion cannot be before the actual start.',
+  CREDIT_NEEDS_SIGNED_CHANGE: "File the client's signed change in Documents first, under the client or the project, then mark the credit agreed.",
+  CREDIT_MORE_THAN_LAST_STAGE: (amount: string) => `Agreed credits waiting for the last stage would leave nothing of it to demand (${amount}). Lower the credit, or agree it after the last demand.`,
+  CREDIT_NOTE_MORE_THAN_INVOICE: (amount: string) => `A credit note on this invoice can be ${amount} at most, after earlier credit notes. Lower the credit.`,
+  CREDIT_NO_POSTED_INVOICE: 'The last stage is demanded but no demand of this booking is approved yet. Approve the demand first, then agree the credit.',
+  CREDIT_NOT_PROPOSED: 'Only a credit waiting for the client can be agreed.',
+  CREDIT_ALREADY_APPLIED: 'This credit is already taken off a demand or given by a credit note. Cancel that first.',
+  CREDIT_WITHDRAWN: 'This credit was withdrawn.',
 } as const;

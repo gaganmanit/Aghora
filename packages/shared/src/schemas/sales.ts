@@ -545,3 +545,19 @@ export const bookingDatesSchema = z
   })
   .strict();
 export type BookingDatesInput = z.infer<typeof bookingDatesSchema>;
+
+/** 2.2: the sales credit note series (CN/26-27/00001), numbered on approval. */
+export const SALES_CREDIT_NOTE_PREFIX = "CN";
+
+/** 2.2: a credit the client earns for omitted or downgraded work, before GST. */
+export const bookingCreditCreateSchema = z
+  .object({
+    description: z.string().trim().min(3, "Describe the work left out or changed, in a few words").max(300),
+    amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+  })
+  .strict();
+export type BookingCreditCreate = z.infer<typeof bookingCreditCreateSchema>;
+/** 2.2: the client's signed change, filed in Documents (the client's or the project's). */
+export const bookingCreditAgreeSchema = z.object({ agreedDocumentId: uuid.nullish() }).strict();
+export const bookingCreditWithdrawSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();
+

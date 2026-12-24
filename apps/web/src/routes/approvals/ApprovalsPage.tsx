@@ -113,6 +113,7 @@ const TYPE_TAB: Record<DocType, string> = {
   jv_approval: 'JV approvals',
   channel_partner: 'Channel partners',
   debit_note: 'Debit notes',
+  sales_credit_note: 'Credit notes',
   wo_variation: 'Work order variations',
   site_cash: 'Site cash',
   lead: 'Leads',

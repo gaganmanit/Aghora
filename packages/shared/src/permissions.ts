@@ -129,6 +129,8 @@ export const DOC_TYPES = [
   "site_cash",
   // Pass 9, 2.2: photos and files of a lead (no workflow).
   "lead",
+  // Pass 10, 2.2: a sales credit note on an agreed credit.
+  "sales_credit_note",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -165,6 +167,7 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   wo_variation: "contracts.manage",
   site_cash: "site_cash.record",
   lead: "crm.manage",
+  sales_credit_note: "bills.create",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */

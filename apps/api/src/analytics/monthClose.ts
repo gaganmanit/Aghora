@@ -45,6 +45,7 @@ export const POSTING_DOC_PATHS: Partial<Record<DocType, string>> = {
   grn: '/deliveries/',
   ra_bill: '/ra-bills/',
   debit_note: '/debit-notes/',
+  sales_credit_note: '/credit-notes/',
   wastage: '/stock-control/wastage/',
   stock_audit: '/stock-control/audits/',
   stock_transfer: '/stock-control/transfers/',

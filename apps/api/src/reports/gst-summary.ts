@@ -2,7 +2,7 @@ import { and, asc, between, eq, sql, type SQLWrapper } from 'drizzle-orm';
 import type { GstItcOpening } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
 import { getSetting } from '../masters/settings.js';
-import { debitNoteLines, debitNotes, purchaseBillLines, purchaseBills, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
+import { debitNoteLines, debitNotes, purchaseBillLines, purchaseBills, salesCreditNoteLines, salesCreditNotes, salesInvoiceLines, salesInvoices } from '../db/schema/bills.js';
 import { raBillLines, raBills } from '../db/schema/contracts.js';
 import { gstAdvanceAdjustments, gstAdvances } from '../db/schema/gst.js';
 import { vouchers } from '../db/schema/vouchers.js';
@@ -240,9 +240,23 @@ async function monthBooks(db: DbOrTx, month: string): Promise<MonthBooks> {
     .innerJoin(purchaseBillLines, eq(purchaseBillLines.id, debitNoteLines.billLineId))
     .where(and(eq(debitNotes.status, 'posted'), eq(purchaseBillLines.itcEligible, true), between(debitNotes.date, from, to)))
     .groupBy(purchaseBillLines.gstBps, debitNotes.interState);
+  // Pass 10, 2.2: posted sales credit notes take back output tax, by note date.
+  const cn = await db
+    .select({
+      gstBps: salesCreditNoteLines.gstBps,
+      interState: salesCreditNotes.interState,
+      taxable: sum(salesCreditNoteLines.taxablePaise),
+      cgst: sum(salesCreditNoteLines.cgstPaise),
+      sgst: sum(salesCreditNoteLines.sgstPaise),
+      igst: sum(salesCreditNoteLines.igstPaise),
+    })
+    .from(salesCreditNoteLines)
+    .innerJoin(salesCreditNotes, eq(salesCreditNotes.id, salesCreditNoteLines.creditNoteId))
+    .where(and(eq(salesCreditNotes.status, 'posted'), between(salesCreditNotes.noteDate, from, to)))
+    .groupBy(salesCreditNoteLines.gstBps, salesCreditNotes.interState);
   const negate = (l: LineRow): LineRow => ({ ...l, taxable: -l.taxable, cgst: -l.cgst, sgst: -l.sgst, igst: -l.igst });
 
-  const output = side(out);
+  const output = side([...out, ...cn.map(negate)]);
   const input = side([...inn, ...ra, ...dn.map(negate)]);
 
   // Pass 10, 1.4: tax on advances received in the month, and set off against invoices in it.

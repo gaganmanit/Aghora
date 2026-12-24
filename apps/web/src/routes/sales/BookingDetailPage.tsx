@@ -61,6 +61,7 @@ import { DoneWhen, StageSiteLinkDialog } from './StageSiteLink';
 import { BookingExtras } from './BookingExtras';
 import { BookingChoices } from './BookingChoices';
 import { BookingDates } from './BookingDates';
+import { BookingCredits } from './BookingCredits';
 import { ReceiptCashWarning } from './ReceiptCashWarning';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
@@ -279,6 +280,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           </Card>
 
           <BookingExtras b={b} writable={writable} />
+          <BookingCredits b={b} writable={writable} />
           <BookingChoices b={b} writable={writable} />
 
           <Card flush aria-label="Receipts" title="Receipts" description="Each becomes a voucher for the accountant to check and post.">

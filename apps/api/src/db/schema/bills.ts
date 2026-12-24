@@ -259,3 +259,65 @@ export const debitNoteLines = pgTable(
     index('debit_note_lines_bill_line_idx').on(t.billLineId),
   ],
 );
+
+/**
+ * Pass 10, 2.2 (0101): a sales credit note against a posted invoice, raised by an agreed credit on a
+ * booking once the last stage is demanded. Approved like an invoice; posting numbers it in the CN
+ * series. No round-off: the total is the taxable value plus the tax.
+ */
+export const salesCreditNotes = pgTable(
+  'sales_credit_notes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => salesInvoices.id),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    noteDate: date('note_date').notNull(),
+    reason: text('reason').notNull(),
+    placeOfSupply: text('place_of_supply').notNull(),
+    interState: boolean('inter_state').notNull(),
+    taxablePaise: money('taxable_paise'),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+    totalPaise: money('total_paise'),
+    postedAt: timestamp('posted_at', { withTimezone: true }),
+    ...workflowColumns(),
+  },
+  (t) => [
+    check('sales_credit_notes_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
+    check('sales_credit_notes_posted_check', postedCheckSql(t)),
+    check('sales_credit_notes_reason_check', sql`length(trim(${t.reason})) >= 3`),
+    index('sales_credit_notes_invoice_idx').on(t.invoiceId),
+    index('sales_credit_notes_status_idx').on(t.status),
+    index('sales_credit_notes_date_idx').on(t.noteDate),
+  ],
+);
+
+export const salesCreditNoteLines = pgTable(
+  'sales_credit_note_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    creditNoteId: uuid('credit_note_id')
+      .notNull()
+      .references(() => salesCreditNotes.id),
+    lineNo: integer('line_no').notNull(),
+    description: text('description').notNull(),
+    sac: text('sac').notNull(),
+    taxablePaise: money('taxable_paise'),
+    gstBps: integer('gst_bps').notNull(),
+    cgstPaise: money('cgst_paise'),
+    sgstPaise: money('sgst_paise'),
+    igstPaise: money('igst_paise'),
+  },
+  (t) => [
+    unique('sales_credit_note_lines_note_line_unique').on(t.creditNoteId, t.lineNo),
+    check('sales_credit_note_lines_amounts_check', sql`${t.taxablePaise} > 0 and ${t.gstBps} >= 0`),
+  ],
+);

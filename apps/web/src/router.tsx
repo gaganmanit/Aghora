@@ -147,6 +147,8 @@ const PartyStatementPage = lazyPage(() => import('./routes/reports/PartyStatemen
 const ReceiptPrintPage = lazyPage(() => import('./routes/sales/ReceiptPrintPage'), 'ReceiptPrintPage');
 const ClientStatementPage = lazyPage(() => import('./routes/sales/ClientStatement'), 'ClientStatementPage');
 const ReraQuarterPrintPage = lazyPage(() => import('./routes/jv/ReraQuarter'), 'ReraQuarterPrintPage');
+// Pass 10, Group 2.
+const CreditNoteDetailPage = lazyPage(() => import('./routes/invoices/CreditNoteDetailPage'), 'CreditNoteDetailPage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -906,6 +908,9 @@ const reraQuarterPrintRoute = createRoute({
   },
 });
 
+// Pass 10, Group 2: the sales credit note.
+const creditNoteDetailRoute = detailRoute('/credit-notes/$id', '/invoices', CreditNoteDetailPage);
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   ssoRoute,
@@ -1010,6 +1015,7 @@ const routeTree = rootRoute.addChildren([
     poFromDeliveryRoute,
     reraQuarterPrintRoute,
     issueSlipRoute,
+    creditNoteDetailRoute,
     notFoundRoute,
   ]),
 ]);

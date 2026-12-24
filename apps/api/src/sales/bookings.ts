@@ -58,6 +58,7 @@ import { assertNegotiatedBooking } from './agreements.js';
 import { assertDevelopment, unitPrice } from './units.js';
 import { bookingExtrasOf } from './extras.js';
 import { datesOf, watchedCompletionSql } from './bookingDates.js';
+import { applyCreditsToStage, bookingCreditsOf, creditsForLastDemand } from './credits.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const stageParams = z.object({ id: z.string().uuid(), stageId: z.string().uuid() });
@@ -296,6 +297,8 @@ export async function getBooking(db: DbOrTx, id: string) {
   const tokenPaise = posted('token');
   const adjustedPaise = posted('advance_adjustment');
   const gst = gstOn(b.agreementValuePaise, b.gstBps);
+  // Pass 10, 2.2: agreed credits lower the contract; posted credit notes lower what is due.
+  const { credits, creditsAgreedPaise, creditsWaitingPaise, creditedPaise } = await bookingCreditsOf(db, id);
   const doneOnSite = await siteEvidence(db, b.projectId);
   const stageRows = stages.map((s) => {
     const live = s.invoiceId && s.invoiceStatus !== 'cancelled';
@@ -326,6 +329,8 @@ export async function getBooking(db: DbOrTx, id: string) {
     stages: stageRows,
     extras,
     extrasAgreedPaise,
+    /** Pass 10, 2.2: agreed credits and how each stands. */
+    credits,
     receipts,
     commission: commission ?? null,
     /** Codes the booking page explains. COMMISSION_ALREADY_PAID: paid, then the last signed copy was withdrawn. */
@@ -333,13 +338,19 @@ export async function getBooking(db: DbOrTx, id: string) {
     money: {
       agreementValuePaise: b.agreementValuePaise,
       gstPaise: gst.gstPaise,
-      contractTotalPaise: b.agreementValuePaise + gst.gstPaise,
+      /** Less agreed credits with their GST (Pass 10, 2.2). */
+      contractTotalPaise: b.agreementValuePaise + gst.gstPaise - creditsAgreedPaise - gstOn(creditsAgreedPaise, b.gstBps).gstPaise,
       demandedPaise,
       receivedPaise,
       advanceHeldPaise: tokenPaise - adjustedPaise,
       adjustedPaise,
-      /** Demanded and not yet received or adjusted. */
-      outstandingPaise: demandedPaise - receivedPaise - adjustedPaise,
+      /** Demanded and not yet received, adjusted or credited (Pass 10, 2.2: posted credit notes). */
+      outstandingPaise: demandedPaise - receivedPaise - adjustedPaise - creditedPaise,
+      /** Pass 10, 2.2: agreed credits before GST; of them, those not yet taken off a demand or credited. */
+      creditsAgreedPaise,
+      creditsWaitingPaise,
+      /** Pass 10, 2.2: posted credit notes on the booking's demands, with GST. */
+      creditedPaise,
       /** Everything received so far, token included. */
       collectedPaise: receivedPaise + tokenPaise,
     },
@@ -740,6 +751,11 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       const early = (await siteEvidence(tx, b.projectId))(s) ? null : (body.earlyReason?.trim() ?? '');
       if (early !== null && early.length < 5) throw new DomainError('STAGE_NOT_DONE_ON_SITE', 422, ERROR_MESSAGES.STAGE_NOT_DONE_ON_SITE);
       const earlyNote = early ? `Raised before site completion: ${early}` : null;
+      // Pass 10, 2.2: the last stage's demand is raised less the agreed credits waiting for it.
+      const credits = await creditsForLastDemand(tx, id, s.id);
+      const creditPaise = credits.reduce((sum, c) => sum + c.amountPaise, 0);
+      if (creditPaise >= s.amountPaise) throw new DomainError('CREDIT_MORE_THAN_LAST_STAGE', 422, ERROR_MESSAGES.CREDIT_MORE_THAN_LAST_STAGE(formatINR(s.amountPaise)));
+      const less = credits.length ? ` less agreed credit ${credits.map((c) => `CR-${c.creditNo}`).join(', ')} (${formatINR(creditPaise)})` : '';
       const [project] = await tx.select({ stateCode: projects.stateCode }).from(projects).where(eq(projects.id, b.projectId));
       const [unit] = b.unitId ? await tx.select({ unitNo: units.unitNo }).from(units).where(eq(units.id, b.unitId)) : [];
       const invoice = await createSalesInvoice(
@@ -751,12 +767,13 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
           // Construction services are supplied where the property is.
           placeOfSupply: project!.stateCode,
           notes: `Demand under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}: stage ${s.lineNo} of the payment schedule${body.dueDate ? `, due ${body.dueDate}` : ''}${earlyNote ? `. ${earlyNote}` : ''}`,
-          lines: [{ description: `${s.name} stage (${s.bps / 100}% of the agreement value) under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}`, sac: DEFAULT_SAC, taxablePaise: s.amountPaise, gstBps: b.gstBps }],
+          lines: [{ description: `${s.name} stage${less} (${s.bps / 100}% of the agreement value) under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}`, sac: DEFAULT_SAC, taxablePaise: s.amountPaise - creditPaise, gstBps: b.gstBps }],
         },
         actor,
         audit,
       );
       await tx.update(bookingStages).set({ salesInvoiceId: invoice.id, demandedAt: new Date(), dueDate: body.dueDate ?? null }).where(eq(bookingStages.id, stageId));
+      await applyCreditsToStage(tx, credits.map((c) => c.id), s.id);
       if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Demand raised for the ${s.name} stage of ${b.bookingNo}${earlyNote ? `. ${earlyNote}` : ''}`, actor.id, { type: 'booking', id });
       return { invoiceId: invoice.id };
     });

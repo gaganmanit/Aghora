@@ -2,10 +2,11 @@ import type { AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
-import { salesInvoices } from './bills.js';
+import { salesCreditNotes, salesInvoices } from './bills.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { DOC_STATUSES, vouchers } from './vouchers.js';
+import { dmsDocuments } from './dms.js';
 
 const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
 const area = (name: string) => numeric(name, { precision: 14, scale: 3 });
@@ -592,6 +593,38 @@ export const bookingExtras = pgTable(
     check('booking_extras_agreed_check', sql`(${t.status} = 'agreed') = (${t.agreedAt} is not null)`),
     check('booking_extras_invoice_check', sql`${t.salesInvoiceId} is null or ${t.status} = 'agreed'`),
     index('booking_extras_booking_idx').on(t.bookingId),
+  ],
+);
+
+/**
+ * Pass 10, 2.2 (0101): a credit the client earns for omitted or downgraded work, before GST. Agreed
+ * only with the client's signed change filed in Documents; applied either to the last stage's
+ * demand (`stageId`) or by a sales credit note (`creditNoteId`).
+ */
+export const bookingCredits = pgTable(
+  'booking_credits',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    creditNo: integer('credit_no').notNull(),
+    description: text('description').notNull(),
+    amountPaise: money('amount_paise'),
+    status: text('status', { enum: EXTRA_STATUSES }).notNull().default('proposed'),
+    agreedDocumentId: uuid('agreed_document_id').references(() => dmsDocuments.id),
+    agreedBy: uuid('agreed_by').references(() => users.id),
+    agreedAt: timestamp('agreed_at', { withTimezone: true }),
+    stageId: uuid('stage_id').references(() => bookingStages.id),
+    creditNoteId: uuid('credit_note_id').references(() => salesCreditNotes.id),
+    withdrawnReason: text('withdrawn_reason'),
+    createdBy: uuid('created_by').notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('booking_credits_amount_check', sql`${t.amountPaise} > 0`),
+    check('booking_credits_status_check', sql`${t.status} in ('proposed','agreed','withdrawn')`),
+    check('booking_credits_agreed_check', sql`${t.status} <> 'agreed' or (${t.agreedDocumentId} is not null and ${t.agreedAt} is not null)`),
+    unique('booking_credits_no_unique').on(t.bookingId, t.creditNo),
+    index('booking_credits_booking_idx').on(t.bookingId),
   ],
 );
 
