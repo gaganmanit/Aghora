@@ -14,7 +14,8 @@ import { notificationScope as documentScope, ticketScope } from '../dms/visibili
  * left out by name, in case one is ever tagged with a site (Pass 8, 4.9).
  */
 // Pass 9, 4.7: stages ready to demand are client money too.
-const MONEY_SOURCES = ['demand_overdue', 'itc_180_days', 'jv_tranche_due', 'statutory_due', 'demand_not_raised'];
+// Pass 10, 4.10: MSME bills before 31 March and retention falling due are money too.
+const MONEY_SOURCES = ['demand_overdue', 'itc_180_days', 'jv_tranche_due', 'statutory_due', 'demand_not_raised', 'msme_year_end', 'retention_due'];
 
 /** A ticket a supervisor may see: a document they can open, or one of their sites, never money. */
 function supervisorTicket(assigned: SQL) {

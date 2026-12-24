@@ -42,11 +42,26 @@ const SUMMARY_LABEL: Array<[source: string, label: string]> = [
   ['tds_statement_due', 'TDS statement due'],
   ['demand_not_raised', 'Stages ready to demand'],
   ['choice_due', 'Client choices due'],
+  // Pass 10 sources (4.10). MSME bills and retention are money (office only); the rest reach the
+  // site. TDS certificates are statutory_due tickets counted on their own line (TDS_CERTIFICATE_LINE).
+  ['msme_year_end', 'MSME bills to pay before 31 March'],
+  ['retention_due', 'Retention falling due'],
+  ['tds_certificate_due', 'TDS certificates to give'],
+  ['dlp_ticket_overdue', 'Defect tickets past due'],
+  ['hire_overdue', 'Hires past return date'],
+  ['wages_unpaid', 'Wages not paid on time'],
+  ['completion_near', 'Completion date near'],
 ];
 /** The summary line a statutory_due ticket for a quarterly TDS statement (entity "tds_return:2026-Q3") counts on. */
 export const TDS_STATEMENT_LINE = 'tds_statement_due';
+/** Pass 10, 4.10: the line a statutory_due ticket for a quarter's TDS certificates (entity "tds_certificate:2026-Q3") counts on. */
+export const TDS_CERTIFICATE_LINE = 'tds_certificate_due';
 export const summaryLineOf = (source: string, entityId: string): string =>
-  source === 'statutory_due' && entityId.startsWith('tds_return:') ? TDS_STATEMENT_LINE : source;
+  source === 'statutory_due' && entityId.startsWith('tds_return:')
+    ? TDS_STATEMENT_LINE
+    : source === 'statutory_due' && entityId.startsWith('tds_certificate:')
+      ? TDS_CERTIFICATE_LINE
+      : source;
 export const SUMMARY_LIMIT = 1000;
 const MORE = '…and more in the app';
 
