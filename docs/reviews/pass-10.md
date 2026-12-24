@@ -96,6 +96,7 @@ These show in the app as "CA to confirm". Check them before filing any return fr
 - **Work in progress at 31 March:** whether to post the worksheet's journal at all, and how the CA wants it valued. The journal is optional and moves no profit until the owner approves it.
 - **Advance tax:** the yearly estimate is the CA's. The app works out no tax, only the cumulative share by instalment.
 - **A late bill's month:** input tax and TDS by posting month (decision 1), and a bill that posts in a later financial year (M-6).
+- **B2C others below zero (re-review N-4):** a credit note netted into "B2C others" in a month with no matching B2C sale at that place of supply and rate makes a negative B2CS row in GSTR-1 and its CSV. The CA confirms that the portal accepts it, or how the firm wants it amended instead.
 - Carried: the Rule 37 month, the 40(b) slabs, GST and TDS in RERA collections, the minimum wage rates, the construction cess, TDS on contractor advances, and the 2025 Act sections for the cash limits.
 
 ## Review and fixes
@@ -104,7 +105,7 @@ The [review](../../.superpowers/review-pass-10.md) read 78f627a..e09314c, ran th
 
 | Finding | Fix | Commit |
 | --- | --- | --- |
-| **I-1** The GST set-off journal could not post once its month was locked | **Posting date, as for late bills.** The journal is dated the month's last day, or the first open day after it when the month is locked. The GST month stays on the set-off (`gst_set_offs.period`), and the GST working is by document month, so no figure moves. The guard accepts a later open day up to today, so a journal made before the lock can be re-dated and posted. The dialog says "Dated 1 Sep 2026, the first open day: Jul 2026 is locked. Its GST month stays Jul 2026." The other option, refusing the lock, would have tied month close to a filing that comes three weeks later. | 605c49d |
+| **I-1** The GST set-off journal could not post once its month was locked | **Posting date, as for late bills.** The journal is dated the month's last day, or the first open day after it when the month is locked. The GST month stays on the set-off (`gst_set_offs.period`), and the GST working is by document month, so no figure moves. A journal made before the lock can be re-dated to the first open day and posted (the re-review's N-2 narrowed the guard from "any later day up to today" to that day only). The dialog says "Dated 1 Sep 2026, the first open day: Jul 2026 is locked. Its GST month stays Jul 2026." The other option, refusing the lock, would have tied month close to a filing that comes three weeks later. | 605c49d |
 | **I-2** Re-making a cancelled set-off dropped the payment link | The set-off row is kept and updated on re-make, with an audit row `remake` that keeps the old journal, payment, CPIN, CIN and challan date. A re-make is refused (409 SET_OFF_PAYMENT_LIVE) while the month's GST payment is not cancelled, and a second payment for a month already paid is refused (GST_PAYMENT_EXISTS). | 605c49d |
 | **I-3** The depreciation sheet counted a reversed addition as an addition and its reversal as a sale | Entries reversed by the year end, and the reversals of entries in the year, count as neither. A reversal of an earlier year's entry lowers the opening, shown on its own line. The reviewer's ₹1,00,000 case gives ₹15,000. | 605c49d |
 | **I-4** The WIP reversal could post without its 31 March journal, and the pair then blocked a fresh one | The 1 April reversal cannot be approved until its journal is posted (WIP_MAIN_FIRST). Cancelling or discarding the journal cancels or discards its reversal. The reversal cannot be cancelled while its journal is posted (WIP_PAIR_POSTED). After both are cancelled the pair can be made again. | 605c49d |
@@ -128,6 +129,19 @@ The [review](../../.superpowers/review-pass-10.md) read 78f627a..e09314c, ran th
 **Minor findings kept:**
 - **M-8** (an unlinked old advance blocks closing every order of that contractor on the site). Owner ruling 9 says closing refuses until the office links the payment. An owner override would undo that ruling, so it waits for the owner. Production has 0 old advances.
 - **M-11** (goods not billed counts waiting deliveries only in draft). Not a defect: a delivery with no order can only be draft or cancelled (`grns_order_needed_check`, 0077), so `status = 'draft'` already lists every waiting delivery.
+
+## Re-review
+
+The [re-review](../../.superpowers/review-pass-10.md#re-review-of-fixes-e09314cd3ecbe1-migrations-00940112) read e09314c..d3ecbe1, ran the three suites, the upgrade from 0093 to 0112 on a live-like database, each of 0094 to 0112 again by hand, and Pass 9's own bill code against 0112. **Verdict: ready to deploy.** All six Important findings are closed, with no new Critical or Important one. It found four Minor ones. Each fix below was first reproduced as a failing test.
+
+| Finding | Fix | Commit |
+| --- | --- | --- |
+| **N-1** The WIP pair could still split when the owner approved the 1 April reversal while the 31 March journal was cancelled in another session | Every step on a reversal locks its 31 March journal before its own row (a `lockBefore` hook on voucher guards, run by `loadForUpdate`), and the reversal's approval reads the journal's status under that lock. A cancel or discard of the journal locks the journal, then the reversal. The pair is always locked in the same order, so the two steps queue and cannot deadlock. When the journal is cancelled, the reversal is locked and read again: a posted one is cancelled through `transition` (so it is reversed), an unposted one is discarded. Tested with two concurrent transactions in both orders, and with an approve queued behind a cancel (the naive lock deadlocks there). | 8f365af |
+| **N-2** The set-off guard accepted any later day up to today, and the dialog said "is locked" whenever the date was in a later month | The journal is dated the month's last day, or the first open day after it while that month is locked, and no other day. This is checked when it is made, submitted and approved (422 SET_OFF_DATE names the day). A month locked or unlocked in between moves the day. The GST summary sends `postingDate` and `monthLocked`, and the dialog words the date from the lock state. | 44c389d |
+| **N-3** A roll-back to the Pass 9 image could leave a bill's posting date behind its journal (rollback window only) | Covered by the pre-check: section 11 of [precheck.sql](pass-10/precheck.sql) counts and lists posted purchase bills whose journal is not dated their posting date (expect 0). Run it after any roll-forward from a Pass 9 image. It is tested as written in the file (`db/precheckRollForward.test.ts`). | 45d2cf0 |
+| **N-4** GSTR-1 CSV dates were "20 Dec 2026"; the offline tool reads dd-mmm-yyyy | The B2B, CDNR and CDNUR CSVs write "20-Dec-2026" (`formatPortalDate`, next to `formatDate`). The B2B CSV had the same old format, so there was no helper to reuse; on-screen dates are unchanged. The negative B2C others row is under [CA to confirm](#ca-to-confirm). | 048c605 |
+
+No migration was added (the next would be 0113).
 
 ## Bundle size
 
@@ -192,22 +206,36 @@ It lists:
 - the parent groups and any account already using 5970, 1196 or 2180;
 - the escalation rules for the Pass 10 sources;
 - bookings, hires, work orders and handovers that get new columns, and hires that would fail the 0105 check (expect 0);
-- after the deploy: bills with no posting date or one before the bill date (expect 0), late bills and late bills into another financial year; set-offs with their journal date and payment, and any whose journal is cancelled while the payment is not (expect 0); WIP reversals posted without their journal (expect 0); certificates listed per filed quarter; and the 0112 trigger.
+- after the deploy: bills with no posting date or one before the bill date (expect 0), late bills and late bills into another financial year; set-offs with their journal date and payment, and any whose journal is cancelled while the payment is not (expect 0); WIP reversals posted without their journal (expect 0); certificates listed per filed quarter; the 0112 trigger; and posted purchase bills whose journal is not dated their posting date (N-3, expect 0).
 
 It was run on a database built from 78f627a's migrations and seed (90 entries, 0093), seeded with three fictional draft bills (one in a locked month), three locked months, three GSTR-3B filings (two in locked months) and one TDS statement. It exited 0 and ended in ROLLBACK, and showed the two locked months' set-offs dated 1 Sep 2026. This branch's migrator then took the database from 90 to 107 entries with no error. A Pass 9 style insert with no posting date then saved, dated on its bill date. The pre-check run again exited 0 and ended in ROLLBACK, with every "expect 0" at 0, one row each for 5970, 1196 and 2180, one rule for each of the 7 sources, and the trigger present.
 
 ### Deploy notes
 
-1. Take the usual encrypted backup, and tag the running images (`pre-<sha>`) for rollback.
-2. Run `precheck.sql` on production first, and keep the output. Every "expect 0" must be 0.
-3. **Stop the app while 0094 to 0112 run.** 0094 updates every purchase bill and adds a NOT NULL and a CHECK (ACCESS EXCLUSIVE on `purchase_bills`). 0111 re-adds the `compliance_filings` kind check, 0106 and 0110 add foreign keys, and 0112 adds a trigger on `purchase_bills`. All tables are small; the review's run took about 1.4 s.
-4. **Rollback:** after 0112 the Pass 9 image can still save and edit purchase bills: a bill with no posting date is posted on its bill date. Restoring the database is still the clean rollback, because Pass 9 does not read the new tables. If the image is rolled back to one without 0112 (for example after 0094 to 0111 only), run `ALTER TABLE purchase_bills ALTER COLUMN posting_date DROP NOT NULL;` before it takes bills.
-5. After the deploy, press "Make list" on TDS certificates for each quarter section 5a lists (M-7).
-6. Months that section 3a shows as filed and locked: their set-off journal takes the first open day. Nothing needs to be unlocked.
+From the re-review, which replace the review's notes:
+
+1. Take the usual encrypted backup, and tag the running images `pre-<sha>` (the live SHA) for rollback.
+2. Run `precheck.sql` on production **before** the deploy, and keep the output. Every "expect 0" must be 0. Note the months section 3a marks locked: their set-off journals take the date shown.
+3. **Stop the app while 0094 to 0112 run.** 0094 updates every purchase bill and adds a NOT NULL and a CHECK (ACCESS EXCLUSIVE on `purchase_bills`). 0111 re-adds the `compliance_filings` kind check, 0106 and 0110 add foreign keys, and 0112 adds a trigger on `purchase_bills`. All tables are small; the re-review's full run took under 0.4 s.
+4. Run `precheck.sql` again **after** the deploy, and keep the output: every "expect 0" at 0, and the trigger true.
+5. Press **"Make list"** on TDS certificates for each quarter section 5a lists (M-7). The due list shows "List not made yet" until then.
+6. **Rollback:** restoring the database is the clean rollback, because Pass 9 does not read the new tables. If only the image is rolled back, Pass 9 can still save, edit and post purchase bills (0112). Before rolling forward again, run section 11 of `precheck.sql` (N-3, expect 0) and correct any bill it lists. If the image is rolled back to one without 0112 (for example after 0094 to 0111 only), run `ALTER TABLE purchase_bills ALTER COLUMN posting_date DROP NOT NULL;` before it takes bills.
+
+The re-review's office notes for N-1 and N-2 (approve the WIP pair one voucher at a time, do not re-date the set-off journal) are no longer needed: both are fixed. The first review's deploy notes 3 to 6 were already dropped.
 
 ## Verification
 
-As one full run after the last code change:
+After the re-review fixes, as one full run after the last change:
+- `pnpm typecheck`: green.
+- `pnpm -r test`: 4,301 tests, all green. API 300 files and 2,275 tests, web 218 files and 1,585 tests, shared 31 files and 441 tests.
+- `pnpm build`: green. The web entry is 121,855 bytes.
+- `docs/reviews/pass-10/precheck.sql` on a database migrated to 0112 and seeded: exit 0, ends in ROLLBACK, section 11 gives 0.
+
+New tests for the re-review: `sales/wipPair.test.ts` (N-1: three concurrency cases), `gst/setOffDate.test.ts` (N-2), `db/precheckRollForward.test.ts` (N-3, the pre-check's section 11 as written), and `gst/setOffReview.test.ts` updated for SET_OFF_DATE. On the web: `SetOff.test.tsx` (N-2, the date note for each lock state) and `OutwardTables.test.tsx` (N-4, the three CSVs).
+
+`e2e/pass-10.spec.ts` after the re-review fixes, on a production build (`vite preview` on 5997, the built API on 3997 with a fresh database, `company.gstin` set, `E2E_P4_RECORDS=disposable-company` and the other fixture variables): **7 of 7 passed**.
+
+Before the re-review fixes, as one full run after the last code change:
 - `pnpm typecheck`: green.
 - `pnpm -r test`: 4,293 tests, all green. API 298 files and 2,269 tests, web 218 files and 1,583 tests, shared 31 files and 441 tests.
 - `pnpm build`: green. The web entry is 121,847 bytes.
