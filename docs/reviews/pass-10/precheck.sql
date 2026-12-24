@@ -1,5 +1,5 @@
--- Pass 10 production pre-check (review of 24 Dec 2026: I-1 to I-6 and M-1 to M-14; migrations
--- 0094-0112; there is no 0099 or 0109).
+-- Pass 10 production pre-check (review of 24 Dec 2026: I-1 to I-6 and M-1 to M-14, and the
+-- re-review's N-3; migrations 0094-0112; there is no 0099 or 0109).
 -- READ ONLY. Run before deploying, against the database as it is (production is at 0093), e.g.
 --   docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f - < precheck.sql
 -- It can be run again after the deploy: the parts that read a later table or column check first
@@ -167,5 +167,20 @@ where r.status = 'posted' and m.status <> 'posted';
 --     posted on its bill date. Before 0112 a rollback of the image needs the database restored.
 \echo '== 10. The posting date fill trigger (expect false before the deploy, true after)'
 select :'has_0112' as posting_date_fill_trigger;
+
+-- 11. Re-review N-3 (rollback window only). With the Pass 9 image, moving a draft bill's date earlier
+--     leaves its posting date behind, and Pass 9 then posts the journal on the bill date. Run this
+--     after any roll-forward from a Pass 9 image: a posted bill whose journal is not dated its posting
+--     date counts its input tax and TDS in the wrong month. Correct any row listed before going on.
+\if :has_0094
+\echo '== 11. After the deploy: posted purchase bills whose journal date is not their posting date (N-3; expect 0)'
+select count(*) as journal_not_on_posting_date_expect_0
+from purchase_bills b join journal_entries e on e.id = b.journal_entry_id
+where b.status = 'posted' and e.date <> b.posting_date;
+select b.id, b.bill_no, b.bill_date, b.posting_date, e.entry_no, e.date as journal_date
+from purchase_bills b join journal_entries e on e.id = b.journal_entry_id
+where b.status = 'posted' and e.date <> b.posting_date
+order by b.bill_date, b.bill_no;
+\endif
 
 rollback;
