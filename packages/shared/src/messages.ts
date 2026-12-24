@@ -405,4 +405,9 @@ export const ERROR_MESSAGES = {
   // Pass 10, Group 4: quality and handover, documents and escalation, dashboards.
   DLP_SHORTER_REASON: (months: number, agreementNo: string) => `The signed agreement${agreementNo ? ` ${agreementNo}` : ''} promises ${months} months of defect repair. Say why this handover gives fewer, in 5 to 300 characters.`,
   DLP_DEVELOPMENT_MIN: (months: number) => `A unit in a development gets at least ${months} months of defect repair (RERA Act section 14(3)). CA or lawyer to confirm which units it covers.`,
+  HANDOVER_CHECKLIST_OPEN: (lines: string) => `Tick each thing handed over with the keys, or write why it was not given: ${lines}.`,
+  PAPER_NOT_ON_PROJECT: "Choose a document filed in Documents under this handover's project, and not archived.",
+  SIGNED_CERTIFICATE_BEFORE_ISSUE: 'Issue the certificate first, then file the copy the client signed.',
+  PAPER_UNLINK_REASON: 'Say why the paper is taken off the handover, in 5 to 300 characters.',
+  PAPER_UNLINK_OWNER: 'Only the owner can take a filed paper off a handover.',
 } as const;

@@ -41,7 +41,7 @@ async function newBooking(projectId: string, unitNo: string | null, owedPaise = 
   return b!.id;
 }
 async function draftHandover(projectId: string, unit: string, by: Signed = w.manager2) {
-  const h = ok(await go(by, 'POST', '/api/handovers', { projectId, unit, handoverDate: '2026-12-22', receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 12, checklist: [] }), 201);
+  const h = ok(await go(by, 'POST', '/api/handovers', { projectId, unit, handoverDate: '2026-12-22', receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 60, checklist: [] }), 201);
   return h.id as string;
 }
 async function preparedHandover(projectId: string, unit: string) {

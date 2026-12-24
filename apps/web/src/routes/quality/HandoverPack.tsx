@@ -20,6 +20,8 @@ export interface HandoverPackData {
   dlpEndsOn: string;
   receivedBy: string;
   warranties: Array<{ item: string; vendorName: string | null; endsOn: string }>;
+  /** Pass 10, 4.3: the papers filed with the handover, by name. */
+  papers?: string[];
   company: { name: string; address: string; gstin: string | null };
   officeWhatsapp: string | null;
 }
@@ -88,6 +90,12 @@ export function HandoverPackPage({ id }: { id: string }) {
           <dt className="text-slate-500">Defects</dt>
           <dd className="font-medium">Defect repair period till {formatDate(p.dlpEndsOn)} (defects repaired free)</dd>
         </dl>
+        {!!p.papers?.length && (
+          <p className="mt-4 text-sm">
+            <span className="font-semibold text-slate-900">Papers given: </span>
+            {p.papers.join(', ')}
+          </p>
+        )}
         <h2 className="mt-5 text-sm font-semibold text-slate-900">Warranties</h2>
         {p.warranties.length === 0 ? (
           <p className="mt-1 text-sm text-slate-500">None on the register.</p>

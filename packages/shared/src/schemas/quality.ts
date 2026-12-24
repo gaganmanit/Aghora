@@ -412,3 +412,20 @@ export const handoverBookingSchema = z
   })
   .strict()
   .refine((b) => (b.bookingId ? 1 : 0) + (b.noBookingReason ? 1 : 0) === 1, "Choose the booking, or say why there is none");
+
+/** Pass 10, 4.3 (research QA2): the two papers a handover files in Documents. */
+export const HANDOVER_PAPER_KINDS = ["signed_certificate", "test_records"] as const;
+export type HandoverPaperKind = (typeof HANDOVER_PAPER_KINDS)[number];
+export const HANDOVER_PAPER_LABEL: Record<HandoverPaperKind, string> = {
+  signed_certificate: "Signed handover certificate",
+  test_records: "Test records",
+};
+/** Link a filed document (`documentId`), or take it off (`documentId: null`, the owner, with a reason). */
+export const handoverPaperSchema = z
+  .object({
+    kind: z.enum(HANDOVER_PAPER_KINDS),
+    documentId: z.string().uuid().nullable(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+export type HandoverPaperInput = z.infer<typeof handoverPaperSchema>;

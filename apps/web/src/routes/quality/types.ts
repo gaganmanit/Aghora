@@ -228,6 +228,8 @@ export interface HandoverDetail extends HandoverRow, DocCreator {
    * Re-review N-1: `managerMay` (same unit, or no unit: a manager may choose it; else the owner)
    * and `linkedTo` (the unit of another live handover already on it: nobody may choose it).
    */
+  /** Pass 10, 4.3: the signed certificate and the test records, filed in Documents. */
+  papers?: import('./HandoverPapers').HandoverPapersData;
   bookingChoices?: Array<{ id: string; bookingNo: string; unitNo: string | null; clientName: string; managerMay?: boolean; linkedTo?: string | null }>;
 }
 

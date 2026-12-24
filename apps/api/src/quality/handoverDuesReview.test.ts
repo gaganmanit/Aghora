@@ -48,7 +48,7 @@ async function receive(bookingId: string, amountPaise: number, date: string) {
   await approve('vouchers', voucherId);
 }
 async function preparedHandover(projectId: string, unit: string, by: Signed = w.manager2) {
-  const h = ok(await go(by, 'POST', '/api/handovers', { projectId, unit, handoverDate: '2026-12-22', receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 12, checklist: [] }), 201);
+  const h = ok(await go(by, 'POST', '/api/handovers', { projectId, unit, handoverDate: '2026-12-22', receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 60, checklist: [] }), 201);
   ok(await go(by, 'POST', `/api/handovers/${h.id}/submit`, {}));
   return h.id as string;
 }

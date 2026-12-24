@@ -64,6 +64,7 @@ import { BookingChoices } from './BookingChoices';
 import { BookingDates } from './BookingDates';
 import { BookingCredits } from './BookingCredits';
 import { FinalAccount } from './FinalAccount';
+import { BookingHandoverPapers } from '../quality/HandoverPapers';
 import { ReceiptCashWarning } from './ReceiptCashWarning';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
@@ -290,6 +291,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           <BookingExtras b={b} writable={writable} />
           <BookingCredits b={b} writable={writable} />
           <FinalAccount b={b} writable={writable} />
+          <BookingHandoverPapers bookingId={b.id} />
           <BookingChoices b={b} writable={writable} />
 
           <Card flush aria-label="Receipts" title="Receipts" description="Each becomes a voucher for the accountant to check and post.">

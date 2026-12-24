@@ -136,7 +136,7 @@ test('C-1: a handover waits while the last demand is still in approval', async (
     // Handover day: the last demand is raised and still a draft.
     await call('bookings/' + booking.id + '/stages/' + stage('On handover') + '/demand', { invoiceDate: today, earlyReason: 'Fictional handover today' });
 
-    const handover = await call('handovers', { projectId: project.id, unit: 'H-101', handoverDate: today, receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 12, checklist: [] });
+    const handover = await call('handovers', { projectId: project.id, unit: 'H-101', handoverDate: today, receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 60, checklist: [] });
     await call('handovers/' + handover.id + '/submit', {});
     const detail = await call<{ clientBalance: Record<string, number> }>('handovers/' + handover.id);
     expect(detail.clientBalance).toMatchObject({ duePaise: 0, notDemandedPaise: 40_000_000, inApprovalPaise: 40_000_000 });
@@ -182,7 +182,7 @@ test('N-1: a manager cannot move a handover to another unit\'s booking', async (
     };
     const h201 = await book('H-201');
     const h202 = await book('H-202');
-    const handover = (unit: string) => call<Row>('handovers', { projectId: project.id, unit, handoverDate: today, receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 12, checklist: [] });
+    const handover = (unit: string) => call<Row>('handovers', { projectId: project.id, unit, handoverDate: today, receivedBy: 'Mr A. Verma (fictional)', dlpMonths: 60, checklist: [] });
     const exact = await handover('H-201');
     const unclear = await handover('H 201 (2BHK)');
     for (const h of [exact, unclear]) await call('handovers/' + h.id + '/submit', {});

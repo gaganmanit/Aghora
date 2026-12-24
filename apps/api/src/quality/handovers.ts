@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, gte, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
@@ -15,6 +15,9 @@ import {
   HANDOVER_PREFIX,
   handoverCreateSchema,
   handoverPatchSchema,
+  handoverPaperSchema,
+  HANDOVER_PAPER_LABEL,
+  type HandoverPaperKind,
   normalizeMilestone as normalizeKey,
   RETENTION_PAYABLE_ACCOUNT,
   type DocStatus,
@@ -44,6 +47,8 @@ import { getBooking } from '../sales/bookings.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { parties, projects, settings } from '../db/schema/masters.js';
 import { dlpTickets, handovers, snags, warranties, type CertificateSnapshot } from '../db/schema/quality.js';
+import { dmsDocuments } from '../db/schema/dms.js';
+import { canView } from '../dms/routes.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { activeProject, idParams, workflowActionRoute } from '../inventory/common.js';
 import { actorAndAudit, type AuditInfo } from '../procurement/common.js';
@@ -160,6 +165,62 @@ export async function getHandover(db: DbOrTx, id: string) {
   };
 }
 export type HandoverDetail = Awaited<ReturnType<typeof getHandover>>;
+
+// --- Pass 10, 4.3 (research QA2): the signed certificate and the test records -------------------
+
+export interface HandoverPaper {
+  documentId: string | null;
+  /** The document's title, or null when the reader may not open it. */
+  title: string | null;
+  fileId: string | null;
+  archived: boolean;
+}
+export interface HandoverPapers {
+  signedCertificate: HandoverPaper | null;
+  testRecords: HandoverPaper | null;
+}
+const PAPER_COLUMN = { signed_certificate: 'signedCertificateDocumentId', test_records: 'testRecordsDocumentId' } as const;
+
+/** The papers linked to a handover, each named only to a reader who may open the document. */
+export async function papersOf(db: DbOrTx, h: { signedCertificateDocumentId: string | null; testRecordsDocumentId: string | null }, user: AuthUser | null): Promise<HandoverPapers> {
+  const one = async (id: string | null): Promise<HandoverPaper | null> => {
+    if (!id) return null;
+    const [d] = await db
+      .select({
+        allowedRoles: dmsDocuments.allowedRoles, projectId: dmsDocuments.projectId, title: dmsDocuments.title, archivedAt: dmsDocuments.archivedAt,
+        fileId: sql<string | null>`(select v.id from dms_versions v where v.document_id = ${dmsDocuments.id} order by v.version desc limit 1)`,
+      })
+      .from(dmsDocuments)
+      .where(eq(dmsDocuments.id, id));
+    if (!d) return null;
+    const open = !user || canView(user, d);
+    return { documentId: open ? id : null, title: open ? d.title : null, fileId: open ? d.fileId : null, archived: !!d.archivedAt };
+  };
+  return { signedCertificate: await one(h.signedCertificateDocumentId), testRecords: await one(h.testRecordsDocumentId) };
+}
+
+/** Names of the papers filed on a handover, for the pack (no file, no link). */
+const paperNames = (h: { signedCertificateDocumentId: string | null; testRecordsDocumentId: string | null }) =>
+  (['signed_certificate', 'test_records'] as const).filter((k) => h[PAPER_COLUMN[k]]).map((k) => HANDOVER_PAPER_LABEL[k]);
+
+/** Every checklist line handed over or explained (422 HANDOVER_CHECKLIST_OPEN names the rest). */
+function assertChecklistClosed(checklist: Array<{ label: string; handed: boolean; note?: string | null }>) {
+  const open = checklist.filter((c) => !c.handed && !c.note?.trim());
+  if (open.length > 0) throw new DomainError('HANDOVER_CHECKLIST_OPEN', 422, ERROR_MESSAGES.HANDOVER_CHECKLIST_OPEN(open.map((c) => c.label).join(', ')));
+}
+
+/**
+ * The live handover of a booking: the one linked to it, else one whose unit matches it (as the dues
+ * gate reads it), an issued one first.
+ */
+export async function handoverOfBooking(db: DbOrTx, bookingId: string) {
+  const [b] = await db.select({ projectId: bookings.projectId }).from(bookings).where(eq(bookings.id, bookingId));
+  if (!b) return null;
+  const rows = await db.select().from(handovers).where(and(eq(handovers.projectId, b.projectId), ne(handovers.status, 'cancelled'))).orderBy(desc(handovers.createdAt));
+  const mine = [];
+  for (const h of rows) if ((await bookingOfHandover(db, h)).id === bookingId) mine.push(h);
+  return mine.find((h) => h.status === 'posted') ?? mine[0] ?? null;
+}
 
 export async function listHandovers(db: DbOrTx, f: { status?: DocStatus; projectId?: string; projectIds?: string[] }) {
   if (f.projectIds?.length === 0) return [];
@@ -408,6 +469,9 @@ export async function handoverPack(db: DbOrTx, id: string) {
     `Defect repair period till ${dateText(h.dlpEndsOn)} (defects repaired free)`,
     ...(list.length ? ['Warranties:', ...list.map((x) => `- ${x.item}${x.vendorName ? `, ${x.vendorName}` : ''}, until ${dateText(x.endsOn)}`)] : ['Warranties: none on the register']),
   ];
+  const [row] = await db.select({ signedCertificateDocumentId: handovers.signedCertificateDocumentId, testRecordsDocumentId: handovers.testRecordsDocumentId }).from(handovers).where(eq(handovers.id, id));
+  const papers = paperNames(row!);
+  if (papers.length) lines.splice(4, 0, `Papers given: ${papers.join(', ')}`);
   const last = office ? `To report a defect, WhatsApp ${office} with a photo.` : null;
   const body = clipLines(lines.join('\n'), PACK_LIMIT - (last ? last.length + 1 : 0));
   return {
@@ -421,6 +485,7 @@ export async function handoverPack(db: DbOrTx, id: string) {
     warranties: list.map((x) => ({ item: x.item, vendorName: x.vendorName, endsOn: x.endsOn })),
     company: h.certificateSnapshot?.company ?? h.company,
     officeWhatsapp: office,
+    papers,
   };
 }
 
@@ -445,11 +510,13 @@ registerDocType<HandoverDoc>(DOC_TYPE, {
     if (s.pending.length > 0) {
       throw new DomainError('SNAGS_OPEN', 409, `${s.pending.length} ${s.pending.length === 1 ? 'snag' : 'snags'} of ${h!.unit} ${s.pending.length === 1 ? 'is' : 'are'} not closed yet (${s.pending.map((x) => x.docNo).join(', ')})`);
     }
-    const missing = h!.checklist.filter((c) => !c.handed && !c.note);
-    if (missing.length > 0) throw new DomainError('CHECKLIST_INCOMPLETE', 422, `Tick or explain: ${missing.map((c) => c.label).join(', ')}`);
+    assertChecklistClosed(h!.checklist);
   },
   /** Pass 9, 4.3: money due from the client needs the owner's recorded decision. */
   async beforeApprove(tx, doc, _comment, actor) {
+    // Pass 10, 4.3: a handover sent for issue before this pass may still carry an open line.
+    const [h] = await tx.select({ checklist: handovers.checklist }).from(handovers).where(eq(handovers.id, doc.id));
+    assertChecklistClosed(h!.checklist);
     await assertDuesAcknowledged(tx, doc.id, actor);
   },
   /** Issue: the certificate takes its HC number; the DLP runs from the handover date. Snags are checked again. */
@@ -591,8 +658,10 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
   // Pass 9, 4.3: office roles see the client's balance and the owner's acknowledgement; a supervisor neither.
   const view = async (db: DbOrTx, id: string, user: AuthUser) => {
     const h = await getHandover(db, id);
-    if (user.role === 'supervisor') return { ...h, bookingId: null, noBookingReason: null, clientBalance: null, duesAck: null, bookingChoices: [] };
-    return withPeople(db, { ...h, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id), bookingChoices: await handoverBookingChoices(db, h) });
+    const [row] = await db.select({ signedCertificateDocumentId: handovers.signedCertificateDocumentId, testRecordsDocumentId: handovers.testRecordsDocumentId }).from(handovers).where(eq(handovers.id, id));
+    const papers = await papersOf(db, row!, user);
+    if (user.role === 'supervisor') return { ...h, papers, bookingId: null, noBookingReason: null, clientBalance: null, duesAck: null, bookingChoices: [] };
+    return withPeople(db, { ...h, papers, clientBalance: await handoverClientBalance(db, h), duesAck: await duesAckOf(db, id), bookingChoices: await handoverBookingChoices(db, h) });
   };
 
   app.get('/api/handovers', { preHandler: app.authenticate }, async (req) => {
@@ -735,6 +804,47 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
       await transition(tx, DOC_TYPE, id, 'approve', actor as Actor, body.comment, { audit });
       return view(tx, id, req.user);
     });
+  });
+
+  /**
+   * Pass 10, 4.3 (research QA2): link a document filed in Documents on the handover's project as
+   * its signed certificate (only once issued) or its test records (any time). Taking one off is the
+   * owner's, with a reason. Both are audited.
+   */
+  app.put('/api/handovers/:id/papers', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = handoverPaperSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction(async (tx) => {
+      const h = await lockHandover(tx, id);
+      if (!h) throw docNotFound();
+      const column = PAPER_COLUMN[body.kind as HandoverPaperKind];
+      const before = h[column];
+      if (body.documentId === null) {
+        if (req.user.role !== 'owner') throw new DomainError('FORBIDDEN', 403, ERROR_MESSAGES.PAPER_UNLINK_OWNER);
+        const reason = body.reason?.trim() ?? '';
+        if (reason.length < 5) throw new DomainError('PAPER_UNLINK_REASON', 422, ERROR_MESSAGES.PAPER_UNLINK_REASON);
+        await tx.update(handovers).set({ [column]: null }).where(eq(handovers.id, id));
+        await writeAudit(tx, { actor, ...audit, action: 'unlink_paper', entity: 'handovers', entityId: id, before: { kind: body.kind, documentId: before }, after: { kind: body.kind, documentId: null, reason } });
+        return;
+      }
+      if (h.status === 'cancelled') throw new DomainError('NOT_EDITABLE', 409, 'A cancelled handover cannot be changed');
+      if (body.kind === 'signed_certificate' && h.status !== 'posted') throw new DomainError('HANDOVER_NOT_ISSUED', 409, ERROR_MESSAGES.SIGNED_CERTIFICATE_BEFORE_ISSUE);
+      const [d] = await tx.select({ id: dmsDocuments.id }).from(dmsDocuments).where(and(eq(dmsDocuments.id, body.documentId), eq(dmsDocuments.projectId, h.projectId), isNull(dmsDocuments.archivedAt)));
+      if (!d) throw new DomainError('PAPER_NOT_ON_PROJECT', 422, ERROR_MESSAGES.PAPER_NOT_ON_PROJECT);
+      await tx.update(handovers).set({ [column]: body.documentId }).where(eq(handovers.id, id));
+      await writeAudit(tx, { actor, ...audit, action: 'link_paper', entity: 'handovers', entityId: id, before: { kind: body.kind, documentId: before }, after: { kind: body.kind, documentId: body.documentId } });
+    });
+    return view(app.db, id, req.user);
+  });
+
+  /** Pass 10, 4.3: the papers of a booking's live handover, for the booking page (office roles). */
+  app.get('/api/bookings/:id/handover-papers', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { id } = idParams.parse(req.params);
+    const h = await handoverOfBooking(app.db, id);
+    if (!h) return null;
+    return { handoverId: h.id, unit: h.unit, status: h.status, docNo: h.docNo, papers: await papersOf(app.db, h, req.user) };
   });
 
   /** Pass 9, 4.4: the handover pack text (anyone who can read the handover; it carries no money). */

@@ -17,6 +17,7 @@ import { todayIst } from '../../workflow';
 import { SiteSelect } from '../site/parts';
 import { HandoverTabs, QualityFigures } from './parts';
 import { NewTicketDialog } from './TicketPages';
+import { HandoverPapersCard } from './HandoverPapers';
 import { bookingUnclear, ClientBalanceCard, owedOf } from './HandoverDues';
 import { docKey, HANDOVER_PATH, listKey, type ChecklistLine, type HandoverDetail, type HandoverRow } from './types';
 
@@ -211,7 +212,16 @@ function HandoverFields({ f, set, tried, dlp }: { f: Form; set: (p: Partial<Form
           </Field>
         </div>
       </Card>
-      <Card flush title="Handed over with the keys" description="Tick what is given. Anything not given needs a note (it is printed on the certificate).">
+      <Card
+        flush
+        title="Handed over with the keys"
+        description="Tick what is given. Anything not given needs a note (it is printed on the certificate)."
+        actions={
+          <Button size="sm" variant="secondary" disabled={f.checklist.every((l) => l.handed)} onClick={() => set({ checklist: f.checklist.map((l) => ({ ...l, handed: true })) })}>
+            Tick all
+          </Button>
+        }
+      >
         <ul className="divide-y divide-slate-100">
           {f.checklist.map((l, i) => (
             <li key={i} className="grid gap-2 px-4 py-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,18rem)_auto] md:items-center md:px-5">
@@ -264,7 +274,7 @@ export function NewHandoverPage() {
   const [projectId, setProjectId] = useState('');
   const [tried, setTried] = useState(false);
   const [f, setF] = useState<Form | null>(null);
-  const form: Form = f ?? { unit: '', handoverDate: todayIst(), receivedBy: '', dlpMonths: settings.data ? String(settings.data.get('dlp.default_months') ?? 12) : '12', dlpReason: '', checklist: DEFAULT_HANDOVER_CHECKLIST.map((label) => ({ label, handed: true, note: null })), notes: '' };
+  const form: Form = f ?? { unit: '', handoverDate: todayIst(), receivedBy: '', dlpMonths: settings.data ? String(settings.data.get('dlp.default_months') ?? 12) : '12', dlpReason: '', checklist: DEFAULT_HANDOVER_CHECKLIST.map((label) => ({ label, handed: false, note: null })), notes: '' };
   const formRef = useRef(form);
   formRef.current = form;
   const fill = useCallback((months: number) => setF({ ...formRef.current, dlpMonths: String(months) }), []);
@@ -458,6 +468,7 @@ function HandoverView({ h }: { h: HandoverDetail }) {
         </div>
         <div className="min-w-0 space-y-5">
           <ClientBalanceCard h={h} />
+          <HandoverPapersCard h={h} />
           <Card title="Warranties" description="Handed to the buyer with this unit." actions={<Link to="/handover/warranties" className="text-sm font-medium text-blue-700 hover:underline">Register</Link>}>
             {h.warranties.length === 0 ? (
               <p className="text-sm text-slate-500">None on the register for this unit or the project.</p>
