@@ -125,13 +125,13 @@ async function topUp(call: Call, account: (code: string) => string, projectId: s
 }
 
 /** A development project with one unit booked by a new fictional client: 90% at structure, 10% on handover. */
-async function bookedHouse(call: Call, id: string, today: string) {
+async function bookedHouse(call: Call, id: string, today: string, gstBps = 0) {
   const project = await call<Row & { code: string }>('projects', { code: 'PT-' + id, name: 'Fictional towers ' + id, type: 'development', siteAddress: 'Bhopal', stateCode: '23' });
   await call('units/bulk', { projectId: project.id, units: [{ unitNo: 'H-101', unitType: '2BHK', areaSqft: '1000', ratePaise: 400000 }] });
   const [unit] = await call<Row[]>('units?projectId=' + project.id);
   const client = await call<Row>('parties', { type: 'client', name: 'Fictional buyer ' + id, stateCode: '23' });
   const booking = await call<Row & { bookingNo: string }>('bookings', {
-    unitId: unit!.id, client: { partyId: client.id }, bookingDate: today, agreementValuePaise: 400_000_000, gstBps: 0,
+    unitId: unit!.id, client: { partyId: client.id }, bookingDate: today, agreementValuePaise: 400_000_000, gstBps,
     stages: [{ name: 'Structure', bps: 9000 }, { name: 'On handover', bps: 1000 }],
   });
   await call('bookings/' + booking.id + '/agreement', { agreementDate: today });
@@ -167,10 +167,22 @@ test('a late supplier bill is posted on the first open day, and shows both dates
     await expect(page.getByLabel('Posting date')).toHaveValue(firstOpen);
     await expect(page.getByText(`Bill date ${shown(billDate)} · posted ${shown(firstOpen)}`)).toBeVisible();
 
+    type Gst = { books: { input: { totals: { cgst: number; sgst: number; igst: number } } } };
+    const inputOf = async (month: string) => (await call<Gst>('gst/summary?period=' + month)).books.input.totals;
+    const [lockedBefore3b, openBefore3b] = [await inputOf(lockedMonth), await inputOf(firstOpen.slice(0, 7))];
     const made = await call<Row>('purchase-bills', { ...bill, postingDate: firstOpen });
     await attach('purchase_bill', made.id);
     await approveAll(call, 'purchase-bills/' + made.id);
-    expect(await call('purchase-bills/' + made.id)).toMatchObject({ billDate, postingDate: firstOpen, status: 'posted' });
+    const posted = await call<{ docNo: string }>('purchase-bills/' + made.id);
+    expect(posted).toMatchObject({ billDate, postingDate: firstOpen, status: 'posted' });
+    // Review: the journal is dated the posting date, and the GST working counts the input tax in
+    // the posting month (₹4,500 CGST and ₹4,500 SGST), not in the locked bill month.
+    const materials = await call<{ rows: { date: string; entryNo: string; debitPaise: number }[] }>(
+      'reports/ledger?' + new URLSearchParams({ accountId: account('5100'), projectId: project.id, from: lockedMonth + '-01', to: today }),
+    );
+    expect(materials.rows).toEqual([expect.objectContaining({ date: firstOpen, entryNo: posted.docNo, debitPaise: 5_000_000 })]);
+    expect(await inputOf(lockedMonth)).toEqual(lockedBefore3b);
+    expect(await inputOf(firstOpen.slice(0, 7))).toEqual({ cgst: openBefore3b.cgst + 450_000, sgst: openBefore3b.sgst + 450_000, igst: openBefore3b.igst });
     await page.goto('/bills/' + made.id);
     await expect(page.getByText(`Bill date ${shown(billDate)} · posted ${shown(firstOpen)}`).first()).toBeVisible();
     await expect(page.getByText(/CA to confirm which month the input tax and TDS fall in/)).toBeVisible();
@@ -241,11 +253,44 @@ test('Set off and pay drafts the GST set-off journal and the payment from a file
     await dialog.getByRole('button', { name: 'Make GST payment' }).click();
     await expect(dialog.getByRole('link', { name: 'Open the GST payment' })).toBeVisible();
 
-    const after = await call<{ setOff: { journalVoucherId: string; journalStatus: string; paymentVoucherId: string } }>('gst/summary?period=' + period);
+    type Heads = { cgst: number; sgst: number; igst: number };
+    type Summary = {
+      books: { output: { totals: Heads }; utilisation: { from: keyof Heads; to: keyof Heads; paise: number }[]; netPayable: Heads };
+      setOff: { journalVoucherId: string; journalStatus: string; paymentVoucherId: string; paymentStatus?: string };
+    };
+    const after = await call<Summary>('gst/summary?period=' + period);
+    const books = after.books;
     expect(after.setOff).toMatchObject({ journalStatus: 'draft', paymentVoucherId: expect.any(String) });
+    // This test's invoice and bill are in the working: ₹18,000 output and ₹4,500 input on each of CGST and SGST.
+    expect(books.output.totals.cgst).toBeGreaterThanOrEqual(1_800_000);
+    expect(books.netPayable.cgst).toBeGreaterThan(0);
     // Both wait as drafts for the owner: nothing posts by itself.
-    expect(await call('vouchers/' + after.setOff.journalVoucherId)).toMatchObject({ type: 'journal', status: 'draft' });
-    expect(await call('vouchers/' + after.setOff.paymentVoucherId)).toMatchObject({ type: 'payment', status: 'draft', date: today });
+    type Voucher = { type: string; status: string; date: string; lines: { accountId: string; debitPaise: number; creditPaise: number }[] };
+    const journal = await call<Voucher>('vouchers/' + after.setOff.journalVoucherId);
+    const payment = await call<Voucher>('vouchers/' + after.setOff.paymentVoucherId);
+    expect(journal).toMatchObject({ type: 'journal', status: 'draft' });
+    expect(payment).toMatchObject({ type: 'payment', status: 'draft', date: today });
+    // Review: the journal's lines are the 3B working's credit used, head by head (Dr output, Cr input),
+    // and the payment's are its cash to pay (Dr output, Cr the bank).
+    const OUT = { cgst: '2130', sgst: '2131', igst: '2132' } as const;
+    const IN = { cgst: '1170', sgst: '1171', igst: '1172' } as const;
+    const net = (v: Voucher, code: string) => v.lines.filter((l) => l.accountId === account(code)).reduce((t, l) => t + (l.debitPaise ?? 0) - (l.creditPaise ?? 0), 0);
+    const credit = (v: Voucher, code: string) => v.lines.filter((l) => l.accountId === account(code)).reduce((t, l) => t + (l.creditPaise ?? 0) - (l.debitPaise ?? 0), 0);
+    for (const h of ['cgst', 'sgst', 'igst'] as const) {
+      const used = books.utilisation.filter((u) => u.to === h).reduce((t, u) => t + u.paise, 0);
+      const taken = books.utilisation.filter((u) => u.from === h).reduce((t, u) => t + u.paise, 0);
+      expect(net(journal, OUT[h]), 'journal Dr ' + OUT[h]).toBe(used);
+      expect(credit(journal, IN[h]), 'journal Cr ' + IN[h]).toBe(taken);
+      expect(net(payment, OUT[h]), 'payment Dr ' + OUT[h]).toBe(Math.max(0, books.netPayable[h]));
+    }
+    expect(net(payment, '2130') + net(payment, '2131') + net(payment, '2132'), 'the bank is credited the cash paid').toBe(payment.lines.filter((l) => l.accountId === bankId).reduce((t, l) => t + (l.creditPaise ?? 0) - (l.debitPaise ?? 0), 0));
+    // The owner approves both; the month shows them posted.
+    await approveAll(call, 'vouchers/' + after.setOff.journalVoucherId);
+    // The payment carries the challan, as any payment voucher carries its receipt.
+    await attach('voucher', after.setOff.paymentVoucherId);
+    await approveAll(call, 'vouchers/' + after.setOff.paymentVoucherId);
+    expect((await call<Summary>('gst/summary?period=' + period)).setOff).toMatchObject({ journalStatus: 'posted' });
+    expect(await call('vouchers/' + after.setOff.paymentVoucherId)).toMatchObject({ status: 'posted' });
   } finally {
     await api.dispose();
   }
@@ -256,7 +301,8 @@ test("a client's final account takes off the agreed credit, and is signed with i
   try {
     const id = run();
     const today = istToday();
-    const { project, client, booking } = await bookedHouse(call, id, today);
+    // Review: at 5% GST, so the final account's GST line is exercised.
+    const { project, client, booking } = await bookedHouse(call, id, today, 500);
     // A ₹30,000 credit (flush doors for teak), agreed with the client's signed change in Documents.
     const signedChange = await file({ category: 'client', partyId: client.id, title: 'Fictional signed change: flush doors' });
     const credit = await call<Row>('bookings/' + booking.id + '/credits', { description: 'Flush doors instead of teak (fictional)', amountPaise: 3_000_000 });
@@ -274,7 +320,10 @@ test("a client's final account takes off the agreed credit, and is signed with i
     await expect(card.getByText('Less: agreed credits')).toBeVisible();
     await expect(card.getByText('₹30,000.00').or(card.getByText('₹30,000')).first()).toBeVisible();
     const fa = await call<{ current: Record<string, number> }>('bookings/' + booking.id + '/final-account');
-    expect(fa.current).toMatchObject({ measuredValuePaise: 400_000_000, creditsPaise: 3_000_000, beforeGstPaise: 397_000_000, totalPaise: 397_000_000, receivedPaise: 0, balancePaise: 397_000_000 });
+    // ₹39,70,000 before GST; 5% GST ₹1,98,500; ₹41,68,500 in all.
+    expect(fa.current).toMatchObject({ measuredValuePaise: 400_000_000, creditsPaise: 3_000_000, beforeGstPaise: 397_000_000, gstBps: 500, gstPaise: 19_850_000, totalPaise: 416_850_000, receivedPaise: 0, balancePaise: 416_850_000 });
+    await expect(card.getByText('GST at 5%: CA to confirm')).toBeVisible();
+    await expect(card.getByText('₹1,98,500.00').or(card.getByText('₹1,98,500')).first()).toBeVisible();
     await page.screenshot({ path: info.outputPath('final-account-credit.png'), animations: 'disabled', fullPage: true });
 
     await card.getByRole('button', { name: 'Mark signed' }).click();
@@ -285,7 +334,7 @@ test("a client's final account takes off the agreed credit, and is signed with i
     await expect(card.getByText('Balance due by', { exact: false })).toBeVisible();
     const signed = await call<{ saved: { status: string }; snapshot: Record<string, number> }>('bookings/' + booking.id + '/final-account');
     expect(signed.saved.status).toBe('signed');
-    expect(signed.snapshot).toMatchObject({ creditsPaise: 3_000_000, totalPaise: 397_000_000 });
+    expect(signed.snapshot).toMatchObject({ creditsPaise: 3_000_000, gstPaise: 19_850_000, totalPaise: 416_850_000 });
     expect(project.id).toBeTruthy();
   } finally {
     await api.dispose();
