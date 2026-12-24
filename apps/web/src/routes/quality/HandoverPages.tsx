@@ -470,6 +470,9 @@ function HandoverView({ h }: { h: HandoverDetail }) {
         <div className="min-w-0 space-y-5">
           <ClientBalanceCard h={h} />
           <HandoverPapersCard h={h} />
+          <Link to="/projects/$id/file" params={{ id: h.projectId }} className="block text-sm font-medium text-blue-700 hover:underline">
+            Project file: every record of this site
+          </Link>
           <HandoverEndCard h={h} />
           <Card title="Warranties" description="Handed to the buyer with this unit." actions={<Link to="/handover/warranties" className="text-sm font-medium text-blue-700 hover:underline">Register</Link>}>
             {h.warranties.length === 0 ? (

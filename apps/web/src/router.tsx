@@ -161,6 +161,7 @@ const LabourRegisterPage = lazyPage(() => import('./routes/labour/LabourRegister
 const LabourRegisterPrint = lazyPage(() => import('./routes/labour/LabourRegisterPrint'), 'LabourRegisterPrint');
 // Pass 10, Group 4.
 const TdsCertificatesPage = lazyPage(() => import('./routes/escalations/TdsCertificates'), 'TdsCertificatesPage');
+const ProjectFilePage = lazyPage(() => import('./routes/documents/ProjectFile'), 'ProjectFilePage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -972,6 +973,16 @@ const labourRegisterPrintRoute = createRoute({
   },
 });
 
+// Pass 10, 4.8: the project file, every record of a finished house.
+const projectFileRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/projects/$id/file',
+  beforeLoad: guardSection('/documents'),
+  component: function ProjectFileRoute() {
+    const { id } = projectFileRoute.useParams();
+    return <ProjectFilePage key={id} id={id} />;
+  },
+});
 // Pass 10, 4.6: the TDS certificates to give for a quarter.
 const tdsCertificatesRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -1098,6 +1109,7 @@ const routeTree = rootRoute.addChildren([
     labourRegisterRoute,
     labourRegisterPrintRoute,
     tdsCertificatesRoute,
+    projectFileRoute,
     notFoundRoute,
   ]),
 ]);

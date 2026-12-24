@@ -26,6 +26,7 @@ import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, conflict } from '../errors.js';
 import { DiskStorage, detectFileType, newStorageKey, type Storage } from '../files/storage.js';
 import { documentViewers } from './visibility.js';
+import { projectFile } from './projectFile.js';
 import { assertDocumentOperator, documentRequestFields, documentRequestMissing, findDocumentRequest, publicDocument } from './createRequest.js';
 import { activeUsersWithRoles, notify } from '../alerts/notifications.js';
 import { registerEscalationSource, registerEvaluatorStep, resolveEscalation } from '../alerts/escalations.js';
@@ -438,6 +439,16 @@ export async function dmsRoutes(app: FastifyInstance, opts: { storage?: Storage 
     await app.db.insert(dmsAcknowledgements).values({ versionId: id, userId: req.user.id }).onConflictDoNothing();
     const [row] = await app.db.select({ at: dmsAcknowledgements.at }).from(dmsAcknowledgements).where(and(eq(dmsAcknowledgements.versionId, id), eq(dmsAcknowledgements.userId, req.user.id)));
     return { versionId: id, seenAt: row!.at };
+  });
+
+  /** Pass 10, 4.8: the project file, every record of a finished house, Filed or Missing (office, and supervisors on their sites). */
+  app.get('/api/projects/:id/file', signedIn, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { id } = idParams.parse(req.params);
+    if (req.user.role === 'supervisor' && !req.user.projectIds.includes(id)) throw new DomainError('PROJECT_FORBIDDEN', 403, 'You do not have access to this project');
+    const [p] = await app.db.select({ id: projects.id }).from(projects).where(eq(projects.id, id));
+    if (!p) throw new DomainError('NOT_FOUND', 404, 'Project not found');
+    return app.db.transaction((tx) => projectFile(tx, id, req.user), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   /** Pass 8, 4.5: documents sent to site whose current version someone on the site has not seen after 24 hours (office). */
