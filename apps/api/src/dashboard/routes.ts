@@ -10,6 +10,7 @@ import { getSetting, setSetting } from '../masters/settings.js';
 import { dashboardSummary } from './summary.js';
 import { supplierReview } from './supplierReview.js';
 import { collections } from './collections.js';
+import { handoverReadiness } from './handoverReadiness.js';
 
 /** Today's date in India (IST, UTC+5:30) as YYYY-MM-DD. */
 const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -64,6 +65,13 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
     reply.header('Cache-Control', 'no-store');
     const q = z.object({ projectId: z.string().uuid().optional() }).strict().parse(req.query);
     return app.db.transaction((tx) => collections(tx, { projectId: q.projectId, today: todayIst(), role: req.user.role }), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  /** Pass 10, 4.11: design 10 "Handover readiness" (owner, manager, accountant; supervisors 403). */
+  app.get('/api/dashboard/handover-readiness', guard, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const q = z.object({ projectId: z.string().uuid().optional() }).strict().parse(req.query);
+    return app.db.transaction((tx) => handoverReadiness(tx, { projectId: q.projectId, today: todayIst(), user: req.user }), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   app.get('/api/dashboard/design', { preHandler: app.authenticate }, async (req) => designState(app, req.user));

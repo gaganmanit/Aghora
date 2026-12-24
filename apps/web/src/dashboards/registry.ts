@@ -9,6 +9,7 @@ import { ProjectPerformance } from './ProjectPerformance';
 import { SiteDay } from './SiteDay';
 import { MonthClose } from './MonthClose';
 import { Collections } from './Collections';
+import { HandoverReadiness } from './HandoverReadiness';
 
 /**
  * Every dashboard design the app can show. Each pass may add one; none is ever removed, so
@@ -118,6 +119,15 @@ export const DESIGNS: readonly DashboardDesign[] = [
     thumbnail: '/dashboard-designs/collections.svg',
     roles: DESIGN_ROLES['collections']!,
     component: Collections,
+  },
+  {
+    id: 'handover-readiness', name: 'Handover readiness', pass: 10,
+    description: 'What still stands between each house and the keys, who must act, and what stays open after handover. Every state from the books: Done, Open or Cannot check. For the office.',
+    highlights: ['Eight gates per house: site work, snags, client money, contractors, site cleared, papers, handover, after', 'Do first: overdue snags, tickets and hires', 'Defect period days left; TDS, advance tax and year-end dates ahead'],
+    sources: 'docs/research/dashboards/pass-10.md',
+    thumbnail: '/dashboard-designs/handover-readiness.svg',
+    roles: DESIGN_ROLES['handover-readiness']!,
+    component: HandoverReadiness,
   },
 ];
 

@@ -177,6 +177,8 @@ export const DESIGN_ROLES: Readonly<Record<string, readonly Role[]>> = {
   "site-day": ALL_ROLES,
   "month-close": OFFICE_ROLES,
   collections: OFFICE_ROLES,
+  // Pass 10, 4.11: design 10, for the office (the read returns 403 to a supervisor).
+  "handover-readiness": OFFICE_ROLES,
 };
 
 /** Whether `role` may use the design (an unknown id: yes). */

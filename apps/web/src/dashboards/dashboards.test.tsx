@@ -291,7 +291,7 @@ describe('Supervisor sites', () => {
 describe('Design 7', () => {
   it('design 7 is listed and renders', async () => {
     expect(designById('site-day')).toMatchObject({ id: 'site-day', name: 'Site day', pass: 7, sources: 'docs/research/dashboards/pass-07.md' });
-    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8, 9]);
+    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8, 9, 10]);
     renderApp('/settings');
     const card = await screen.findByRole('listitem', { name: 'Site day design' });
     expect(within(card).getByText('Pass 7')).toBeTruthy();
@@ -347,7 +347,7 @@ describe('Design 9', () => {
     expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=collections');
     // Every earlier design and Classic stay selectable.
     for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
-    expect(DESIGNS).toHaveLength(9);
+    expect(DESIGNS.length).toBeGreaterThanOrEqual(9);
   });
 
   it('renders Collections as the chosen design', async () => {
@@ -360,5 +360,31 @@ describe('Design 9', () => {
     renderApp('/');
     expect(await screen.findByRole('heading', { name: 'Collections' })).toBeTruthy();
     expect(await screen.findByText('No bookings yet')).toBeTruthy();
+  });
+});
+
+describe('Design 10', () => {
+  it('design 10 is listed and renders', async () => {
+    expect(designById('handover-readiness')).toMatchObject({ id: 'handover-readiness', name: 'Handover readiness', pass: 10, sources: 'docs/research/dashboards/pass-10.md', thumbnail: '/dashboard-designs/handover-readiness.svg' });
+    expect(designById('handover-readiness').roles).toEqual(['owner', 'manager', 'accountant']);
+    renderApp('/settings');
+    const card = await screen.findByRole('listitem', { name: 'Handover readiness design' });
+    expect(within(card).getByText('Pass 10')).toBeTruthy();
+    expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=handover-readiness');
+    // Every earlier design and Classic stay selectable.
+    for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
+    expect(DESIGNS).toHaveLength(10);
+  });
+
+  it('renders Handover readiness as the chosen design', async () => {
+    design = { userDesign: 'handover-readiness', companyDefault: 'classic', effective: 'handover-readiness' };
+    server.use(
+      http.get('/api/dashboard/handover-readiness', () =>
+        HttpResponse.json({ asOf: '2026-12-24', projectId: null, canAct: true, hasBookings: false, projects: [], doFirst: [], afterHandover: [], datesAhead: [] }),
+      ),
+    );
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Handover readiness' })).toBeTruthy();
+    expect(await screen.findByText('No house to hand over yet.')).toBeTruthy();
   });
 });
