@@ -41,7 +41,9 @@ export interface WoFinalAccountData {
   openRecoveries: Array<{ id: string; description: string; sourceNo: string | null; amountPaise: number }>;
   openRecoveriesPaise: number;
   openSnags: Array<{ id: string; docNo: string; unit: string; location: string }>;
-  materialOverNorm: Array<{ itemId: string; itemName: string; uom: string; allowedQty: string; issuedQty: string; excessQty: string; excessValuePaise: number }>;
+  materialOverNorm: Array<{ itemId: string; itemName: string; uom: string; allowedQty: string; issuedQty: string; excessQty: string; excessValuePaise: number; unrecoveredPaise?: number }>;
+  /** Review M-9: material over the norm not yet deducted on an RA bill; part of the figure to tick. */
+  materialUnrecoveredPaise?: number;
   ledger: { payablePaise: number; retentionPaise: number; advancePaise: number; netPaise: number; differencePaise: number };
   toAcknowledgePaise: number;
   closeReason: string | null;
@@ -132,7 +134,13 @@ export function CloseAcknowledge({ woId, role, ack, onAck }: { woId: string; rol
   if (f.unlinkedAdvance) return <Callout tone="warning">{f.advanceNote}</Callout>;
   if (f.toAcknowledgePaise <= 0) return null;
   const figure = formatINR(f.toAcknowledgePaise);
-  const parts = [f.advanceOutstandingPaise > 0 && `advance ${formatINR(f.advanceOutstandingPaise)}`, f.openRecoveriesPaise > 0 && `recoveries ${formatINR(f.openRecoveriesPaise)}`].filter(Boolean).join(', ');
+  const parts = [
+    f.advanceOutstandingPaise > 0 && `advance ${formatINR(f.advanceOutstandingPaise)}`,
+    f.openRecoveriesPaise > 0 && `recoveries ${formatINR(f.openRecoveriesPaise)}`,
+    (f.materialUnrecoveredPaise ?? 0) > 0 && `material over the norm ${formatINR(f.materialUnrecoveredPaise!)}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
   if (role !== 'owner') return <Callout tone="warning">{figure} is still outstanding ({parts}). Only the owner can close this order.</Callout>;
   return (
     <Checkbox

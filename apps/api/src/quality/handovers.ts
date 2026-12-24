@@ -533,6 +533,9 @@ registerDocType<HandoverDoc>(DOC_TYPE, {
       throw new DomainError('SNAGS_OPEN', 409, `${s.pending.length} ${s.pending.length === 1 ? 'snag' : 'snags'} of ${h!.unit} ${s.pending.length === 1 ? 'is' : 'are'} not closed yet (${s.pending.map((x) => x.docNo).join(', ')})`);
     }
     assertChecklistClosed(h!.checklist);
+    // Review M-10: a draft made before Pass 10 may give a development unit fewer than its minimum months.
+    const dlp = await handoverDlpDefault(tx, { projectId: h!.projectId, unit: h!.unit, bookingId: h!.bookingId, noBookingReason: h!.noBookingReason });
+    if (dlp.minimum !== null && h!.dlpMonths < dlp.minimum) throw new DomainError('DLP_DEVELOPMENT_MIN', 422, ERROR_MESSAGES.DLP_DEVELOPMENT_MIN(dlp.minimum));
   },
   /** Pass 9, 4.3: money due from the client needs the owner's recorded decision. */
   async beforeApprove(tx, doc, _comment, actor) {
@@ -735,7 +738,11 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
       const unitChanging = patch.unit !== undefined && patch.unit !== h.unit;
       const ref = { projectId: h.projectId, unit: patch.unit ?? h.unit, bookingId: unitChanging ? null : h.bookingId, noBookingReason: unitChanging ? null : h.noBookingReason };
       const dlpReason = patch.dlpReason !== undefined ? patch.dlpReason : h.dlpReason;
-      Object.assign(set, checkDlpMonths(await handoverDlpDefault(tx, ref), patch.dlpMonths ?? h.dlpMonths, dlpReason));
+      // Review M-10: only when the period, its reason or the unit changes, so an older draft below a
+      // development unit's floor can still be edited; sending it for issue checks the floor.
+      if (patch.dlpMonths !== undefined || patch.dlpReason !== undefined || unitChanging) {
+        Object.assign(set, checkDlpMonths(await handoverDlpDefault(tx, ref), patch.dlpMonths ?? h.dlpMonths, dlpReason));
+      }
       if (patch.unit) set.unitKey = normalizeKey(patch.unit);
       if (patch.checklist) set.checklist = checklistOf({ checklist: patch.checklist });
       set.dlpEndsOn = coverEndsOn(patch.handoverDate ?? h.handoverDate, patch.dlpMonths ?? h.dlpMonths);

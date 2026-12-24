@@ -1,4 +1,4 @@
-import { can, formatINR, TDS_SECTION_393_NOTE, TDS_SECTION_LABEL, type TdsSection } from '@aghora/shared';
+import { can, formatINR, lateBillYearNote, TDS_SECTION_393_NOTE, TDS_SECTION_LABEL, type TdsSection } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CalendarDays, FileMinus, FolderKanban, Hash, IndianRupee, MapPin, Pencil, Percent, ShoppingCart, Truck, UserRound } from 'lucide-react';
@@ -213,7 +213,7 @@ function BillView({ b }: { b: BillDetail }) {
                   icon: CalendarDays,
                   value: formatDate(b.billDate),
                   // Pass 10, 1.1: a bill dated in a locked month is posted on the first open day.
-                  sub: latePosted ? `Posted ${formatDate(b.postingDate)}. CA to confirm which month the input tax and TDS fall in.` : undefined,
+                  sub: latePosted ? `Posted ${formatDate(b.postingDate)}. CA to confirm which month the input tax and TDS fall in.${lateBillYearNote(b.billDate, b.postingDate) ? ` ${lateBillYearNote(b.billDate, b.postingDate)}` : ''}` : undefined,
                 },
                 b.purchaseOrderId && {
                   label: 'Purchase order',

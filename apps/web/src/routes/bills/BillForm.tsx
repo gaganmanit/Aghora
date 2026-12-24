@@ -1,4 +1,4 @@
-import { formatINR, normalizeBillNo, TDS_SECTION_LABEL, TDS_SECTIONS, TDS_SECTIONS_CA_TO_CONFIRM, TDS_2025_NOTE, type TdsSection, RECOVERY } from '@aghora/shared';
+import { formatINR, lateBillYearNote, normalizeBillNo, TDS_SECTION_LABEL, TDS_SECTIONS, TDS_SECTIONS_CA_TO_CONFIRM, TDS_2025_NOTE, type TdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors } from 'react-hook-form';
@@ -455,6 +455,7 @@ function BillFormInner({
               <p className="mt-1 text-xs text-amber-800">
                 {lockedMonth ? `${lockedMonth} is locked. ` : ''}CA to confirm which month the input tax and TDS fall in.
               </p>
+              {lateBillYearNote(values.billDate, postingDate) && <p className="mt-1 text-xs text-amber-800">{lateBillYearNote(values.billDate, postingDate)}</p>}
             </div>
           )}
           <FormField label="Project" error={errors.projectId?.message} hint={values.purchaseOrderId ? 'Order-linked rows post to the order project. Other rows can choose their own project.' : 'Lines can name another project'}>

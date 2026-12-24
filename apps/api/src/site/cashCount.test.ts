@@ -81,3 +81,18 @@ describe('count site cash', () => {
     expect((await count({ countedPaise: 1, requestId: randomUUID() }, w.accountant)).statusCode).toBe(403);
   });
 });
+
+describe('review M-1: a count dated in the past', () => {
+  it('is checked against the books on its own date', async () => {
+    // ₹2,000 more sent to the site later; a count dated before it compares with ₹8,450.
+    const imprest = (await systemAccount(w.db, '1160')).id;
+    await w.db.transaction((tx) => postEntry(tx, {
+      date: '2026-12-10', prefix: 'JV', sourceType: 'test', sourceId: randomUUID(), narration: 'Fictional imprest to site',
+      lines: [{ accountId: imprest, projectId: w.projectId, debitPaise: 200_000 }, { accountId: w.A['1110']!, creditPaise: 200_000 }],
+    }, w.owner));
+    const saved = ok(await count({ countedOn: '2026-12-05', countedPaise: 845_000, requestId: randomUUID() }, w.manager), 201);
+    expect(saved).toMatchObject({ countedOn: '2026-12-05', bookPaise: 845_000, differencePaise: 0 });
+    const now = ok(await count({ countedPaise: 1_045_000, requestId: randomUUID() }, w.manager), 201);
+    expect(now).toMatchObject({ bookPaise: 1_045_000, differencePaise: 0 });
+  });
+});

@@ -323,7 +323,7 @@ describe('project cost', () => {
 });
 
 describe('GST summary', () => {
-  it('output - input per head with utilisation: own-head credit first, CGST and SGST never cross', async () => {
+  it('output - input per head with utilisation: IGST credit first, CGST and SGST never cross', async () => {
     const res = await go(w.accountant, '/api/reports/gst-summary?month=2026-12');
     expect(res.statusCode, res.body).toBe(200);
     const g = res.json();
@@ -340,10 +340,11 @@ describe('GST summary', () => {
       { gstBps: 1800, head: 'igst', taxablePaise: 350_000, taxPaise: 63_000 },
     ]);
     expect(g.input.totals).toEqual({ cgst: 31_500, sgst: 31_500, igst: 63_000 });
+    // Review I-6 (Rule 88A): IGST credit is used first, here all against CGST, then each head's own.
     expect(g.utilisation).toEqual([
+      { from: 'igst', to: 'cgst', paise: 63_000 },
       { from: 'cgst', to: 'cgst', paise: 31_500 },
       { from: 'sgst', to: 'sgst', paise: 31_500 },
-      { from: 'igst', to: 'cgst', paise: 63_000 },
     ]);
     expect(g.netPayable).toEqual({ cgst: 9_000_000 - 63_000 - 31_500, sgst: 9_000_000 - 31_500, igst: 0 });
     expect(g.carryForward).toEqual({ cgst: 0, sgst: 0, igst: 0 });

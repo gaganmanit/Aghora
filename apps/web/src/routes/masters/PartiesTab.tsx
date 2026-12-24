@@ -2,9 +2,9 @@ import { formatINR, gstinPanMismatch, PARTY_TYPES, type PartyType } from '@aghor
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Contact, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Avatar, Button, DataTable, Drawer, SearchInput, SegmentedTabs, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
+import { Avatar, Button, ConfirmDialog, DataTable, Drawer, SearchInput, SegmentedTabs, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
 import { PartyForm } from './PartyForm';
 import type { Party } from './types';
 
@@ -19,13 +19,21 @@ export function PartiesTab() {
   const [q, setQ] = useState('');
   const list = useQuery({ queryKey: ['parties', type], queryFn: () => api<Party[]>(`/api/parties?type=${type}`) });
 
+  // Review: a labourer who is still owed wages is made inactive only after a second, confirmed step.
+  const [owed, setOwed] = useState<{ party: Party; message: string } | null>(null);
   const setActive = useMutation({
-    mutationFn: (p: Party) => api<Party>(`/api/parties/${p.id}`, { method: 'PATCH', body: { active: !p.active } }),
-    onSuccess: (_r, p) => {
+    mutationFn: ({ p, confirm }: { p: Party; confirm?: boolean }) =>
+      api<Party>(`/api/parties/${p.id}`, { method: 'PATCH', body: confirm ? { active: !p.active, confirmBalanceDue: true } : { active: !p.active } }),
+    onSuccess: (_r, { p }) => {
+      setOwed(null);
       toast.success(p.active ? `${p.name} deactivated` : `${p.name} activated`);
       return qc.invalidateQueries({ queryKey: ['parties'] });
     },
+    onError: (e, { p, confirm }) => {
+      if (!confirm && e instanceof ApiError && e.code === 'LABOUR_BALANCE_DUE') setOwed({ party: p, message: e.message });
+    },
   });
+  const activeError = setActive.error instanceof ApiError && setActive.error.code === 'LABOUR_BALANCE_DUE' && owed ? null : setActive.error;
 
   const needle = q.trim().toLowerCase();
   const rows = (list.data ?? []).filter((p) => !needle || [p.name, p.gstin, p.phone, p.trade].some((t) => t?.toLowerCase().includes(needle)));
@@ -72,7 +80,7 @@ export function PartiesTab() {
           <Button size="sm" variant="secondary" onClick={() => setEditing(p)}>
             Edit
           </Button>
-          <Button size="sm" variant="ghost" disabled={setActive.isPending} onClick={() => setActive.mutate(p)}>
+          <Button size="sm" variant="ghost" disabled={setActive.isPending} onClick={() => setActive.mutate({ p })}>
             {p.active ? 'Deactivate' : 'Activate'}
           </Button>
         </div>
@@ -83,7 +91,7 @@ export function PartiesTab() {
   return (
     <div className="space-y-4">
       <SegmentedTabs label="Party type" tabs={TABS} value={type} onChange={(t) => (setType(t), setQ(''))} />
-      <ErrorBanner error={list.error ?? setActive.error} />
+      <ErrorBanner error={list.error ?? activeError} />
       <DataTable
         label={PLURAL[type]}
         columns={columns}
@@ -104,6 +112,17 @@ export function PartiesTab() {
           description: q ? 'Try a different search.' : undefined,
         }}
       />
+      {owed && (
+        <ConfirmDialog
+          title={`Make ${owed.party.name} inactive?`}
+          description={owed.message}
+          confirmLabel="Make inactive anyway"
+          danger
+          pending={setActive.isPending}
+          onConfirm={() => setActive.mutate({ p: owed.party, confirm: true })}
+          onClose={() => setOwed(null)}
+        />
+      )}
       {editing && (
         <Drawer title={editing === 'new' ? `New ${label}` : `Edit ${editing.name}`} onClose={() => setEditing(null)}>
           <PartyForm key={editing === 'new' ? `new-${type}` : editing.id} type={type} party={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />

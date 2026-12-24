@@ -71,6 +71,8 @@ describe('posting date on a bill', () => {
     expect((screen.getByLabelText('Posting date') as HTMLInputElement).value).toBe('2027-01-01');
     expect(screen.getByText(/December 2026 is locked/)).toBeTruthy();
     expect(screen.getByText(/CA to confirm which month/)).toBeTruthy();
+    // Review M-6: within one financial year there is no year note.
+    expect(screen.queryByText(/and posts in/)).toBeNull();
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), PROJECT.id);
     await userEvent.type(screen.getByLabelText('Line 1 description'), 'Shuttering material');
     await userEvent.selectOptions(screen.getByLabelText('Line 1 account'), ACCOUNTS.materials.id);
@@ -100,5 +102,26 @@ describe('posting date on a bill', () => {
     expect(screen.getAllByText('Bill date 20 Dec 2026 · posted 1 Jan 2027').length).toBeGreaterThan(0);
     expect(screen.getByText(/CA to confirm which month the input tax and TDS fall in/)).toBeTruthy();
     expectEachMessageOnce(container);
+  });
+
+  it('review M-6: a bill dated in one financial year and posted in the next says so', async () => {
+    server.use(
+      http.get('/api/periods/first-open', ({ request }) => {
+        const date = new URL(request.url).searchParams.get('date')!;
+        return HttpResponse.json({ date: date.startsWith('2026-03') ? '2026-04-01' : date });
+      }),
+    );
+    renderWithQuery(<BillForm onSaved={vi.fn()} />);
+    const date = await screen.findByLabelText('Bill date');
+    await userEvent.clear(date);
+    await userEvent.type(date, '2026-03-28');
+    expect(await screen.findByText('This bill is dated in 25-26 and posts in 26-27. CA to confirm.')).toBeTruthy();
+  });
+
+  it('review M-6: the bill page says when the year changes', async () => {
+    const b = { ...bill(), billDate: '2026-03-28', postingDate: '2026-04-01', fy: '25-26' };
+    server.use(http.get(`/api/purchase-bills/${b.id}`, () => HttpResponse.json(b)));
+    renderApp(`/bills/${b.id}`);
+    expect(await screen.findByText(/This bill is dated in 25-26 and posts in 26-27\. CA to confirm\./)).toBeTruthy();
   });
 });

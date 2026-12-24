@@ -161,7 +161,8 @@ describe('the sales credit note', () => {
   });
 
   it('a credit note cannot exceed its invoice', async () => {
-    const credit = ok(await propose(b.id, { amountPaise: 47_500_000, description: 'Whole terrace left out (fictional)' }), 201);
+    // Review M-4: more than any one demand of the booking can take (the slab's ₹7,08,000 is the largest).
+    const credit = ok(await propose(b.id, { amountPaise: 65_000_000, description: 'Whole terrace left out (fictional)' }), 201);
     fails(await agree(credit.id, signedChange), 422, 'CREDIT_NOTE_MORE_THAN_INVOICE');
   });
 

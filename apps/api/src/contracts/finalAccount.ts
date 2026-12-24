@@ -35,8 +35,8 @@ export const RETENTION_RELEASE_NOTE = 'Retention release follows its own check.'
  *   material used over the norm (`materialCheck`, ruling 8).
  * - The contractor's ledger on the site: 2110 and 2150 (credit) less 1140 (debit), and its
  *   difference from payable + retention − advance outstanding.
- * `toAcknowledgePaise` is the advance outstanding plus the open recoveries: above zero, only the
- * owner closes the order, ticking that figure.
+ * `toAcknowledgePaise` is the advance outstanding plus the open recoveries plus the material over the
+ * norm not yet deducted (review M-9): above zero, only the owner closes the order, ticking that figure.
  */
 export async function workOrderFinalAccount(db: DbOrTx, woId: string, today: string = todayIst()) {
   const [wo] = await db
@@ -89,7 +89,9 @@ export async function workOrderFinalAccount(db: DbOrTx, woId: string, today: str
     select id, doc_no, unit, location from snags where project_id = ${wo.projectId} and assignee_contractor_id = ${wo.contractorId} and status in ('open', 'fixed') order by doc_no`);
   const material = (await materialCheck(db, { id: wo.id, projectId: wo.projectId, contractorId: wo.contractorId }, today))
     .filter((m) => qtyToMilli(m.excessQty) > 0n)
-    .map((m) => ({ itemId: m.itemId, itemName: m.itemName, uom: m.uom, allowedQty: m.allowedQty, issuedQty: m.issuedQtyToDate, excessQty: m.excessQty, excessValuePaise: m.excessValuePaise }));
+    .map((m) => ({ itemId: m.itemId, itemName: m.itemName, uom: m.uom, allowedQty: m.allowedQty, issuedQty: m.issuedQtyToDate, excessQty: m.excessQty, excessValuePaise: m.excessValuePaise, unrecoveredPaise: m.suggestedPaise }));
+  // Review M-9: the excess not yet deducted on an RA bill, as the bill would suggest it for this order.
+  const materialUnrecoveredPaise = material.reduce((s, m) => s + m.unrecoveredPaise, 0);
 
   const ledgerRows = await db.execute<{ code: string; net: string }>(sql`
     select a.system_key as code, coalesce(sum(l.credit_paise - l.debit_paise), 0)::text as net
@@ -138,6 +140,7 @@ export async function workOrderFinalAccount(db: DbOrTx, woId: string, today: str
     openRecoveriesPaise,
     openSnags: snags.rows.map((s) => ({ id: s.id, docNo: s.doc_no, unit: s.unit, location: s.location })),
     materialOverNorm: material,
+    materialUnrecoveredPaise,
     ledger: {
       payablePaise: payable2110,
       retentionPaise: retention2150,
@@ -146,7 +149,7 @@ export async function workOrderFinalAccount(db: DbOrTx, woId: string, today: str
       /** Ledger less the sheet (payable + retention − advance outstanding); 0 when they tie. */
       differencePaise: ledgerNet - (payablePaise + retentionHeldPaise - advanceOutstandingPaise),
     },
-    toAcknowledgePaise: advanceOutstandingPaise + openRecoveriesPaise,
+    toAcknowledgePaise: advanceOutstandingPaise + openRecoveriesPaise + materialUnrecoveredPaise,
     closeReason: wo.closeReason,
     closedAt: wo.closedAt,
     closeAckPaise: wo.closeAckPaise,

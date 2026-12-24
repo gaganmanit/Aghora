@@ -19,7 +19,7 @@ export interface DueWithFiling {
   note?: string;
   filed: { filedOn: string; reference: string; filedByName: string | null } | null;
   /** Pass 10, 4.6: a quarter's TDS certificates, given one by one. */
-  certificates?: { total: number; open: number; statementFiled: boolean };
+  certificates?: { total: number; open: number; statementFiled: boolean; listNotMade?: boolean };
   /** Pass 10, 4.7: advance tax due by this instalment, from the CA's estimate. */
   amountPaise?: number | null;
 }
@@ -203,7 +203,7 @@ export function DueDatesCard() {
               )}
               {d.kind === 'tds_certificate' && (
                 <Link to="/escalations/tds-certificates" search={{ quarter: d.period } as never} className="text-sm font-medium text-blue-700 hover:underline">
-                  {d.certificates ? `${d.certificates.open} of ${d.certificates.total} to give` : 'Certificates'}
+                  {d.certificates?.listNotMade ? 'List not made yet' : d.certificates ? `${d.certificates.open} of ${d.certificates.total} to give` : 'Certificates'}
                 </Link>
               )}
               {!d.filed && canMark && d.dueOn !== null && d.kind !== 'tds_certificate' && (

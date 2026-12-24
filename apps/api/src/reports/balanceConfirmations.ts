@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { ERROR_MESSAGES, type BalanceConfirmationInput } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import type { Actor } from '../accounting/posting.js';
@@ -137,7 +137,7 @@ export async function confirmationShareText(db: DbOrTx, partyId: string, asOf: s
 
 /**
  * Records a party's reply as on `asOf` with the books' figure at this moment (one per party and
- * date; recording again replaces it). Confirmed needs the reply filed in Documents (422
+ * date; recording again replaces it). Confirmed needs the reply filed in Documents under the same party, not archived (422
  * CONFIRMATION_NEEDS_REPLY); differs needs a note of 3 characters (422 DIFFERS_NEEDS_NOTE). Audited.
  */
 export async function recordConfirmation(tx: Tx, input: BalanceConfirmationInput, actor: Actor, audit: AuditInfo = {}) {
@@ -146,7 +146,7 @@ export async function recordConfirmation(tx: Tx, input: BalanceConfirmationInput
   if (!TYPES.includes(party.type as PartyType)) throw new DomainError('STATEMENT_PARTY_TYPE', 422, ERROR_MESSAGES.STATEMENT_PARTY_TYPE);
   const note = input.note?.trim() || null;
   if (input.status === 'confirmed') {
-    const [doc] = input.replyDocumentId ? await tx.select({ id: dmsDocuments.id }).from(dmsDocuments).where(eq(dmsDocuments.id, input.replyDocumentId)) : [];
+    const [doc] = input.replyDocumentId ? await tx.select({ id: dmsDocuments.id }).from(dmsDocuments).where(and(eq(dmsDocuments.id, input.replyDocumentId), eq(dmsDocuments.partyId, input.partyId), isNull(dmsDocuments.archivedAt))) : [];
     if (!doc) throw new DomainError('CONFIRMATION_NEEDS_REPLY', 422, ERROR_MESSAGES.CONFIRMATION_NEEDS_REPLY);
   } else if (!note || note.length < 3) {
     throw new DomainError('DIFFERS_NEEDS_NOTE', 422, ERROR_MESSAGES.DIFFERS_NEEDS_NOTE);

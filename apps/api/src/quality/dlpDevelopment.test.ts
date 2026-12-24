@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
+import { eq } from 'drizzle-orm';
 import { projects } from '../db/schema/masters.js';
+import { handovers } from '../db/schema/quality.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
 import { dlpTicketDue } from './defects.js';
 
@@ -64,5 +66,17 @@ describe('five years for a development unit', () => {
     const t = ok(await ticket(w.projectId, id), 201);
     expect(t.dueDate).toBe(plus(todayIst(), 7));
     expect(dlpTicketDue({ development: false, reportedOn: '2027-05-01', slaDays: 7, developmentDays: 30 })).toBe('2027-05-08');
+  });
+
+  it('review M-10: a draft made before Pass 10 with twelve months can be edited, and is held at the floor when sent for issue', async () => {
+    const h = ok(await handover(devProjectId, 'Flat 501', 60), 201);
+    await w.db.update(handovers).set({ dlpMonths: 12 }).where(eq(handovers.id, h.id));
+    ok(await call(w.app, w.manager, 'PATCH', `/api/handovers/${h.id}`, { receivedBy: 'Mrs A. Sharma (fictional)' }));
+    const sent = await call(w.app, w.manager, 'POST', `/api/handovers/${h.id}/submit`, {});
+    expect(sent.statusCode, sent.body).toBe(422);
+    expect(sent.json().code).toBe('DLP_DEVELOPMENT_MIN');
+    expect((await call(w.app, w.manager, 'PATCH', `/api/handovers/${h.id}`, { dlpMonths: 24 })).json().code).toBe('DLP_DEVELOPMENT_MIN');
+    ok(await call(w.app, w.manager, 'PATCH', `/api/handovers/${h.id}`, { dlpMonths: 60 }));
+    ok(await call(w.app, w.manager, 'POST', `/api/handovers/${h.id}/submit`, {}));
   });
 });

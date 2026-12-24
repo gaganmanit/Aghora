@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  lateBillYearNote,
   normalizeBillNo,
   purchaseBillAmounts,
   purchaseBillCreateSchema,
@@ -54,5 +55,15 @@ describe("schemas", () => {
     expect(purchaseBillCreateSchema.safeParse({ ...bill, lines: [{ ...line, qty: "1.2345" }] }).success).toBe(false);
     const huge = { ...line, qty: "100000", ratePaise: 1_000_000_000_000 };
     expect(purchaseBillCreateSchema.safeParse({ ...bill, lines: [huge] }).success).toBe(false);
+  });
+});
+
+describe("review M-6: a late bill that crosses the financial year", () => {
+  it("names both years when they differ", () => {
+    expect(lateBillYearNote("2026-03-28", "2026-04-03")).toBe("This bill is dated in 25-26 and posts in 26-27. CA to confirm.");
+    expect(lateBillYearNote("2026-12-28", "2027-01-03")).toBeNull();
+    expect(lateBillYearNote("2026-03-28", null)).toBeNull();
+    expect(lateBillYearNote("2026-03-28", "2026-03-28")).toBeNull();
+    expect(lateBillYearNote("", "2026-04-01")).toBeNull();
   });
 });

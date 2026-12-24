@@ -90,6 +90,13 @@ describe('TDS certificates to give', () => {
     expect(item).toMatchObject({ certificates: { total: 2, open: 0 } });
   });
 
+  it('review M-7: a quarter filed before the list was made is not done', async () => {
+    expect(await rows('2026-Q2')).toHaveLength(0);
+    const due = await complianceDue(w.db, '2026-09', '2026-11');
+    const item = due.find((d) => d.kind === 'tds_certificate' && d.period === '2026-Q2');
+    expect(item).toMatchObject({ filed: null, certificates: { total: 0, open: 0, statementFiled: true, listNotMade: true } });
+  });
+
   it('make certificate list for an earlier filing, once', async () => {
     expect(await rows('2026-Q2')).toHaveLength(0);
     const first = ok(await call(w.app, w.accountant, 'POST', '/api/tds-certificates/make', { quarter: '2026-Q2' }));

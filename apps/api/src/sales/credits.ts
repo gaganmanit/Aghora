@@ -9,6 +9,7 @@ import {
   creditShareText,
   ERROR_MESSAGES,
   formatINR,
+  gstOn,
 } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
@@ -20,7 +21,7 @@ import { parties } from '../db/schema/masters.js';
 import { bookingCredits, bookings, bookingStages } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
-import { createSalesCreditNote } from './creditNotes.js';
+import { creditableOn, createSalesCreditNote } from './creditNotes.js';
 import { logActivity } from './leads.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -102,7 +103,12 @@ const bookingInvoiceIds = (bookingId: string) => sql`(
  */
 export async function bookingCreditsOf(db: DbOrTx, bookingId: string) {
   const rows = await creditsQuery(db).where(eq(bookingCredits.bookingId, bookingId)).orderBy(asc(bookingCredits.creditNo));
-  const credits = rows.map((c) => ({ ...c, state: creditState(c) }));
+  // Review M-5: a credit waiting after the last stage is demanded (its credit note was cancelled) can have its note made again.
+  const lastDemanded = !!(await lastStage(db, bookingId))?.demanded;
+  const credits = rows.map((c) => {
+    const state = creditState(c);
+    return { ...c, state, noteAgain: state === 'waiting' && lastDemanded };
+  });
   const [credited] = await db
     .select({ paise: sql<number>`coalesce(sum(${salesCreditNotes.totalPaise}), 0)::bigint`.mapWith(Number) })
     .from(salesCreditNotes)
@@ -140,6 +146,46 @@ export async function creditsForLastDemand(tx: Tx, bookingId: string, stageId: s
 /** Marks credits as taken off the stage's demand. */
 export async function applyCreditsToStage(tx: Tx, creditIds: string[], stageId: string): Promise<void> {
   if (creditIds.length) await tx.update(bookingCredits).set({ stageId }).where(inArray(bookingCredits.id, creditIds));
+}
+
+/**
+ * Review M-4: the posted invoice a credit note for `amountPaise` (before GST) is drafted against: the
+ * latest stage demand with enough left on it (its total less live credit notes), else the latest
+ * extras invoice with enough left. When none has enough, 422 CREDIT_NOTE_MORE_THAN_INVOICE names the
+ * most any one has left.
+ */
+async function invoiceForCredit(tx: Tx, bookingId: string, amountPaise: number, gstBps: number): Promise<string> {
+  const stageIds = sql`(select s.sales_invoice_id from booking_stages s where s.booking_id = ${bookingId} and s.sales_invoice_id is not null)`;
+  const invoices = await tx
+    .select({ id: salesInvoices.id, interState: salesInvoices.interState, stage: sql<boolean>`${salesInvoices.id} in ${stageIds}` })
+    .from(salesInvoices)
+    .where(and(eq(salesInvoices.status, 'posted'), sql`${salesInvoices.id} in ${bookingInvoiceIds(bookingId)}`))
+    .orderBy(desc(salesInvoices.invoiceDate), desc(salesInvoices.createdAt));
+  if (invoices.length === 0) throw refuse('CREDIT_NO_POSTED_INVOICE');
+  let most = 0;
+  for (const inv of [...invoices.filter((i) => i.stage), ...invoices.filter((i) => !i.stage)]) {
+    const left = await creditableOn(tx, inv.id);
+    if (amountPaise + gstOn(amountPaise, gstBps, inv.interState).gstPaise <= left) return inv.id;
+    most = Math.max(most, left);
+  }
+  throw refuse('CREDIT_NOTE_MORE_THAN_INVOICE', 422, ERROR_MESSAGES.CREDIT_NOTE_MORE_THAN_INVOICE(formatINR(most)));
+}
+
+/** Drafts the credit note of an agreed credit (after the last demand), dated today. */
+async function draftCreditNote(tx: Tx, b: { id: string; bookingNo: string; gstBps: number }, c: { creditNo: number; description: string; amountPaise: number }, actor: Parameters<typeof createSalesCreditNote>[2], audit: Parameters<typeof createSalesCreditNote>[3]) {
+  return createSalesCreditNote(
+    tx,
+    {
+      invoiceId: await invoiceForCredit(tx, b.id, c.amountPaise, b.gstBps),
+      noteDate: todayIst(),
+      reason: `Agreed credit CR-${c.creditNo} under ${b.bookingNo}: ${c.description}`,
+      description: `Agreed credit CR-${c.creditNo}: ${c.description}`,
+      taxablePaise: c.amountPaise,
+      gstBps: b.gstBps,
+    },
+    actor,
+    audit,
+  );
 }
 
 async function creditRow(db: DbOrTx, id: string) {
@@ -184,6 +230,12 @@ export async function bookingCreditRoutes(app: FastifyInstance): Promise<void> {
       const [b] = await tx.select().from(bookings).where(eq(bookings.id, id)).for('update');
       if (!b) throw notFound('Booking');
       if (b.stage !== 'booked') throw refuse('BOOKING_NOT_EXECUTED');
+      // Review M-12: a second tap (or a second entry) of the same credit while the first is still proposed.
+      const [same] = await tx
+        .select({ creditNo: bookingCredits.creditNo })
+        .from(bookingCredits)
+        .where(and(eq(bookingCredits.bookingId, id), eq(bookingCredits.status, 'proposed'), eq(bookingCredits.amountPaise, body.amountPaise), sql`lower(trim(${bookingCredits.description})) = lower(trim(${body.description}))`));
+      if (same) throw refuse('CREDIT_SAME_OPEN', 409, ERROR_MESSAGES.CREDIT_SAME_OPEN(same.creditNo));
       const [last] = await tx.select({ n: sql<number>`coalesce(max(${bookingCredits.creditNo}), 0)::int` }).from(bookingCredits).where(eq(bookingCredits.bookingId, id));
       const [row] = await tx
         .insert(bookingCredits)
@@ -214,26 +266,7 @@ export async function bookingCreditRoutes(app: FastifyInstance): Promise<void> {
         const total = waiting.reduce((s, x) => s + x.amountPaise, 0) + c.amountPaise;
         if (total >= last.amountPaise) throw refuse('CREDIT_MORE_THAN_LAST_STAGE', 422, ERROR_MESSAGES.CREDIT_MORE_THAN_LAST_STAGE(formatINR(last.amountPaise)));
       } else {
-        const [invoice] = await tx
-          .select({ id: salesInvoices.id })
-          .from(salesInvoices)
-          .where(and(eq(salesInvoices.status, 'posted'), sql`${salesInvoices.id} in ${bookingInvoiceIds(b.id)}`))
-          .orderBy(desc(salesInvoices.invoiceDate), desc(salesInvoices.createdAt))
-          .limit(1);
-        if (!invoice) throw refuse('CREDIT_NO_POSTED_INVOICE');
-        creditNoteId = await createSalesCreditNote(
-          tx,
-          {
-            invoiceId: invoice.id,
-            noteDate: todayIst(),
-            reason: `Agreed credit CR-${c.creditNo} under ${b.bookingNo}: ${c.description}`,
-            description: `Agreed credit CR-${c.creditNo}: ${c.description}`,
-            taxablePaise: c.amountPaise,
-            gstBps: b.gstBps,
-          },
-          actor,
-          audit,
-        );
+        creditNoteId = await draftCreditNote(tx, b, c, actor, audit);
       }
       const now = new Date();
       await tx
@@ -242,6 +275,26 @@ export async function bookingCreditRoutes(app: FastifyInstance): Promise<void> {
         .where(eq(bookingCredits.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'agree', entity: 'booking_credits', entityId: id, before: { status: c.status }, after: { status: 'agreed', documentId: body.agreedDocumentId, creditNoteId } });
       if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Client agreed to credit CR-${c.creditNo} on ${b.bookingNo}: ${c.description}`, actor.id, { type: 'booking', id: b.id });
+    });
+    return creditRow(app.db, id);
+  });
+
+  /**
+   * Review M-5: an agreed credit whose credit note was cancelled after the last stage was demanded
+   * waits with nothing to take it off; this drafts its credit note again for the owner's approval.
+   */
+  app.post('/api/booking-credits/:id/credit-note', { preHandler: approvers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction(async (tx) => {
+      const { b, c } = await lockCredit(tx, id);
+      const row = await creditRow(tx, id);
+      if (b.stage !== 'booked') throw refuse('BOOKING_NOT_EXECUTED');
+      if (row.state !== 'waiting') throw refuse('CREDIT_NOT_WAITING');
+      if (!(await lastStage(tx, b.id))?.demanded) throw refuse('CREDIT_WAITS_FOR_LAST_DEMAND');
+      const creditNoteId = await draftCreditNote(tx, b, c, actor, audit);
+      await tx.update(bookingCredits).set({ creditNoteId, stageId: null }).where(eq(bookingCredits.id, id));
+      await writeAudit(tx, { actor, ...audit, action: 'credit_note_again', entity: 'booking_credits', entityId: id, before: { creditNoteId: c.creditNoteId, stageId: c.stageId }, after: { creditNoteId } });
     });
     return creditRow(app.db, id);
   });

@@ -1,3 +1,4 @@
+import { fyOf } from "../fy";
 import { z } from "zod";
 import { computeDocTotals, computeLine, type DocTotals, type LineTax } from "../gst";
 import { dateSchema } from "./accounting";
@@ -199,4 +200,21 @@ export function salesInvoiceAmounts(
     computeLine({ qty: "1", ratePaise: l.taxablePaise, gstBps: l.gstBps, interState: opts.interState }),
   );
   return { lines: lineTax, totals: computeDocTotals(lineTax, { roundToRupee: true }) };
+}
+
+/**
+ * Pass 10 review M-6: a late bill whose posting date falls in a later financial year than its bill
+ * date (its number series is the bill date's year; its journal, input tax and expense the posting
+ * date's). Null when both dates are in one year.
+ */
+export function lateBillYearNote(billDate: string, postingDate: string | null | undefined): string | null {
+  if (!postingDate || postingDate === billDate) return null;
+  let billFy: string, postFy: string;
+  try {
+    billFy = fyOf(billDate);
+    postFy = fyOf(postingDate);
+  } catch {
+    return null; // a date still being typed
+  }
+  return billFy === postFy ? null : `This bill is dated in ${billFy} and posts in ${postFy}. CA to confirm.`;
 }

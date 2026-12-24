@@ -66,13 +66,18 @@ export async function makeCertificates(db: DbOrTx, quarter: string): Promise<num
   return added;
 }
 
-/** Whether the quarter's certificates are all given, for the due list. */
+/**
+ * Whether the quarter's certificates are all given, for the due list. Review M-7: a quarter filed
+ * with TDS deducted but no certificate list made yet (filed before Pass 10, or "Make list" not run)
+ * is not done: `listNotMade` is true and the item stays open.
+ */
 export async function certificateState(db: DbOrTx, quarter: string) {
   const [filing] = await db.select({ filedOn: complianceFilings.filedOn }).from(complianceFilings).where(and(eq(complianceFilings.kind, 'tds_return'), eq(complianceFilings.period, quarter)));
   const rows = await db.select({ givenOn: tdsCertificates.givenOn }).from(tdsCertificates).where(eq(tdsCertificates.quarter, quarter));
   const open = rows.filter((r) => !r.givenOn).length;
   const lastGiven = rows.reduce<string | null>((m, r) => (r.givenOn && (!m || r.givenOn > m) ? r.givenOn : m), null);
-  return { total: rows.length, open, statementFiled: !!filing, doneOn: filing && open === 0 ? (lastGiven ?? filing.filedOn) : null };
+  const listNotMade = !!filing && rows.length === 0 && (await deducteesOf(db, quarter).catch(() => [])).some((d) => d.tdsPaise > 0);
+  return { total: rows.length, open, statementFiled: !!filing, listNotMade, doneOn: filing && open === 0 && !listNotMade ? (lastGiven ?? filing.filedOn) : null };
 }
 
 export async function tdsCertificateRoutes(app: FastifyInstance): Promise<void> {

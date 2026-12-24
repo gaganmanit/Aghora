@@ -49,3 +49,13 @@ it('a quarter goes to its last month', () => {
   expect(setOffMonth('2026-Q4')).toBe('2027-03');
   expect(setOffMonth('2026-11')).toBe('2026-11');
 });
+
+it('review M-7: a filed quarter with no certificate list says the list is not made', async () => {
+  server.use(
+    http.get('/api/compliance/due', () =>
+      HttpResponse.json([{ kind: 'tds_certificate', period: '2026-Q2', dueOn: '2026-11-15', filed: null, certificates: { total: 0, open: 0, statementFiled: true, listNotMade: true } }]),
+    ),
+  );
+  renderApp('/escalations');
+  expect(await screen.findByRole('link', { name: 'List not made yet' })).toBeTruthy();
+});

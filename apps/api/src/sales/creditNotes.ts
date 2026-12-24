@@ -81,7 +81,7 @@ export async function listSalesCreditNotes(db: DbOrTx, status?: (typeof DOC_STAT
  * What a credit note may still take from an invoice: its total less every live (not cancelled)
  * credit note on it, leaving out `selfId`.
  */
-async function creditableOn(db: DbOrTx, invoiceId: string, selfId?: string): Promise<number> {
+export async function creditableOn(db: DbOrTx, invoiceId: string, selfId?: string): Promise<number> {
   const [inv] = await db.select({ totalPaise: salesInvoices.totalPaise }).from(salesInvoices).where(eq(salesInvoices.id, invoiceId));
   const [taken] = await db
     .select({ paise: sql<number>`coalesce(sum(${salesCreditNotes.totalPaise}), 0)::bigint`.mapWith(Number) })

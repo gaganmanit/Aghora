@@ -1,7 +1,7 @@
 import { can, CREDIT_NOTE_GST_NOTE, creditShareText, gstOn, rupeesText } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CircleCheck, FileText, MessageCircle, Plus, Undo2 } from 'lucide-react';
+import { CircleCheck, FilePlus2, FileText, MessageCircle, Plus, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -47,6 +47,11 @@ export function BookingCredits({ b, writable }: { b: BookingDetail; writable: bo
     toast.success(msg);
     setModal(null);
   };
+  // Review M-5: the credit note of a credit whose earlier note was cancelled after the last demand.
+  const noteAgain = useMutation({
+    mutationFn: (c: BookingCredit) => api(`/api/booking-credits/${c.id}/credit-note`, { method: 'POST', body: {} }),
+    onSuccess: () => done('Credit note drafted again for approval'),
+  });
   if (!b.credits || (b.stage !== 'booked' && credits.length === 0)) return null;
   const agreed = b.money.creditsAgreedPaise ?? 0;
   return (
@@ -57,6 +62,11 @@ export function BookingCredits({ b, writable }: { b: BookingDetail; writable: bo
       description={agreed > 0 ? `Credits agreed ${rupeesText(agreed)} + GST. ${CREDIT_NOTE_GST_NOTE}` : `Work left out or downgraded, credited before GST. ${CREDIT_NOTE_GST_NOTE}`}
       actions={canAdd ? <Button size="sm" variant="secondary" icon={Plus} onClick={() => setModal('add')}>Add credit</Button> : undefined}
     >
+      {noteAgain.error ? (
+        <div className="px-4 pt-3 md:px-5">
+          <ErrorBanner error={noteAgain.error} />
+        </div>
+      ) : null}
       {credits.length === 0 ? (
         <p className="px-4 py-6 text-center text-sm text-slate-500 md:px-5">No credits yet.</p>
       ) : (
@@ -89,6 +99,11 @@ export function BookingCredits({ b, writable }: { b: BookingDetail; writable: bo
                   </a>
                 )}
                 {c.status === 'proposed' && canAgree && <Button size="sm" icon={CircleCheck} onClick={() => setModal({ agree: c })}>Client agreed</Button>}
+                {c.noteAgain && canAgree && (
+                  <Button size="sm" variant="secondary" icon={FilePlus2} loading={noteAgain.isPending && noteAgain.variables?.id === c.id} onClick={() => noteAgain.mutate(c)}>
+                    Make credit note again
+                  </Button>
+                )}
                 {c.creditNoteId && (
                   <Link to="/credit-notes/$id" params={{ id: c.creditNoteId }} className="flex items-center gap-1.5 text-sm font-medium text-blue-700 hover:underline">
                     <FileText className="size-4" aria-hidden="true" />

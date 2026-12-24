@@ -52,7 +52,7 @@ export type CashCountView = Awaited<ReturnType<typeof countView>>;
 
 /**
  * Pass 10, 3.5 (research R2, ruling 4): the cash counted at a site, against the books. The book
- * figure is the site's 1160 balance (`cashHeld`) read now, under a lock on the site's counts; the
+ * figure is the site's 1160 balance (`cashHeld`) on the count date, read under a lock on the site's counts; the
  * count, the book figure and the difference (counted − book) are stored. A difference needs a
  * reason (422 CASH_COUNT_REASON). It records and never posts: the accountant books a shortage or
  * an excess with an ordinary voucher that the owner approves. A retry with the same request id
@@ -79,7 +79,8 @@ export async function recordCashCount(tx: Tx, input: CashCount, user: AuthUser, 
   if (input.countedOn > todayIst()) throw new DomainError('BAD_DATE', 422, 'A count cannot be dated after today');
   // The site's cash ledger is read once, with the site's counts serialised.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`site_cash_count:${input.projectId}`}))`);
-  const book = await cashHeld(tx, input.projectId);
+  // Review M-1: the books on the count's own date, not today's.
+  const book = await cashHeld(tx, input.projectId, input.countedOn);
   const difference = input.countedPaise - book;
   if (difference !== 0 && (!reason || reason.length < 5)) throw new DomainError('CASH_COUNT_REASON', 422, ERROR_MESSAGES.CASH_COUNT_REASON);
   const [row] = await tx

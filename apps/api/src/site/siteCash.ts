@@ -66,13 +66,18 @@ export async function siteCashHeads(db: DbOrTx) {
     .orderBy(accounts.code);
 }
 
-/** Cash at the site: the balance of the Site Imprest (1160) lines tagged with the project. Every 1160 line names a site (I-1). */
-export async function cashHeld(db: DbOrTx, projectId: string): Promise<number> {
+/**
+ * Cash at the site: the balance of the Site Imprest (1160) lines tagged with the project. Every 1160
+ * line names a site (I-1). With `asOf`, only entries dated on or before it (Pass 10 review M-1: a
+ * count dated in the past is checked against the books on its own date).
+ */
+export async function cashHeld(db: DbOrTx, projectId: string, asOf?: string): Promise<number> {
   const imprest = await systemAccount(db, SITE_IMPREST_ACCOUNT);
+  const dated = asOf ? sql`${journalLines.entryId} in (select e.id from journal_entries e where e.date <= ${asOf}::date)` : undefined;
   const [row] = await db
     .select({ paise: sql<string>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::text` })
     .from(journalLines)
-    .where(and(eq(journalLines.accountId, imprest.id), eq(journalLines.projectId, projectId)));
+    .where(and(eq(journalLines.accountId, imprest.id), eq(journalLines.projectId, projectId), dated));
   return Number(row?.paise ?? 0);
 }
 

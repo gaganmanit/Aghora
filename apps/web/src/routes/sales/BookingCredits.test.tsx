@@ -69,3 +69,21 @@ it('a credit given by a credit note links to it', async () => {
   expect(within(c).getByRole('link', { name: 'CN/26-27/00001' })).toBeTruthy();
   expect(within(c).getByText('Given by a credit note')).toBeTruthy();
 });
+
+it('review M-5: a credit whose note was cancelled can have its note made again', async () => {
+  const posts: string[] = [];
+  b = { ...b, credits: [credit({ bookingId: b.id, status: 'agreed', state: 'waiting', noteAgain: true, agreedAt: '2026-12-23T05:00:00.000Z', creditNoteId: newId(), creditNoteNo: null, creditNoteStatus: 'cancelled' })] };
+  server.use(
+    http.get(`/api/bookings/${b.id}`, () => HttpResponse.json(b)),
+    http.post('/api/booking-credits/:id/credit-note', ({ params }) => {
+      posts.push(params.id as string);
+      return HttpResponse.json({ code: 'CREDIT_NOTE_MORE_THAN_INVOICE', message: ERROR_MESSAGES.CREDIT_NOTE_MORE_THAN_INVOICE('₹10,000') }, { status: 422 });
+    }),
+  );
+  const { container } = renderApp(`/bookings/${b.id}`);
+  const c = await card();
+  await userEvent.click(within(c).getByRole('button', { name: 'Make credit note again' }));
+  expect(await within(c).findByText(ERROR_MESSAGES.CREDIT_NOTE_MORE_THAN_INVOICE('₹10,000'))).toBeTruthy();
+  expect(posts).toEqual([b.credits![0]!.id]);
+  expectEachMessageOnce(container);
+});

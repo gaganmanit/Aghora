@@ -369,7 +369,7 @@ export const ERROR_MESSAGES = {
   DEPRECIATION_WORKING_REQUIRED: "Attach the CA's depreciation working before sending the journal for approval.",
   NOTHING_TO_DEPRECIATE: "No rate gives a figure. Type the CA's rate for at least one asset ledger.",
   DEPRECIATION_CHANGED: 'This journal was made from the depreciation sheet. Keep its lines and date as they were made, or cancel it and make it again.',
-  CONFIRMATION_NEEDS_REPLY: "File the party's reply in Documents first, then mark the balance confirmed.",
+  CONFIRMATION_NEEDS_REPLY: "File the party's reply in Documents under this party first, then mark the balance confirmed.",
   DIFFERS_NEEDS_NOTE: 'Say what differs, in at least 3 characters.',
   // Pass 10, Group 2: quotation, sales and bookings, JV and RERA.
   DATE_IN_FUTURE: 'An actual date cannot be after today. Record it on the day, or later.',
@@ -395,7 +395,7 @@ export const ERROR_MESSAGES = {
   RERA_ACCOUNT_NOT_CHOSEN: 'Choose the RERA bank account for this project first, under RERA on the project.',
   // Pass 10, Group 3: stock and assets, contracts, site cash, direct labour, project close.
   HIRE_EXPECTED_BEFORE_ON: (onHire: string) => `The expected return date cannot be before the hire began, ${onHire}.`,
-  WO_FINAL_OWNER: (amount: string) => `${amount} of advance or recoveries is still outstanding on this order. Only the owner can close it, ticking that figure.`,
+  WO_FINAL_OWNER: (amount: string) => `${amount} of advance, recoveries or material over the norm is still outstanding on this order. Only the owner can close it, ticking that figure.`,
   WO_FINAL_ACK: (amount: string) => `Tick the figure outstanding, ${amount}, to close the order with it.`,
   CASH_COUNT_REASON: 'The count differs from the books. Say why, in 5 to 300 characters, so the accountant can book the difference.',
   PROJECT_HAS_OPEN_ITEMS: (n: number) => `${n} ${n === 1 ? 'thing is' : 'things are'} still open at this project. Clear ${n === 1 ? 'it' : 'them'} first, or the owner can close it giving a reason.`,
@@ -421,5 +421,8 @@ export const ERROR_MESSAGES = {
     `The GST payment for ${month} is ${posted ? 'posted' : 'waiting for approval'}. Cancel it first if the set-off is wrong, then make the set-off and the payment again.`,
   WIP_MAIN_FIRST: 'Post the 31 March work-in-progress journal first. Its 1 April reversal posts after it.',
   WIP_PAIR_POSTED: 'The 31 March work-in-progress journal is posted, so its 1 April reversal must stay. Cancel the 31 March journal instead; its reversal is cancelled with it.',
+  CREDIT_SAME_OPEN: (creditNo: number) => `Credit CR-${creditNo} with the same work and amount is already waiting for the client. Open it, or change the description if this is another credit.`,
+  CREDIT_NOT_WAITING: 'This credit is not waiting: it is on a demand or a live credit note, or it is not agreed.',
+  CREDIT_WAITS_FOR_LAST_DEMAND: 'The last stage has no live demand, so this credit comes off that demand when it is raised.',
   WIP_REVERSAL_POSTED: 'The 1 April reversal of the earlier work-in-progress journal is still posted. Cancel it first, then make the pair again.',
 } as const;

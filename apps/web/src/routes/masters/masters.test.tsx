@@ -90,4 +90,29 @@ describe('PartiesTab', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
     await waitFor(() => expect(patch).toEqual({ url: 'p1', body: { active: false } }));
   });
+
+  it('review: making an owed labourer inactive asks first, then sends confirmBalanceDue', async () => {
+    const bodies: unknown[] = [];
+    const message = 'Ramesh is owed ₹4,500. Pay within two working days of leaving (Code on Wages 2019, section 17(2); CA to confirm).';
+    server.use(
+      http.get('/api/parties', () =>
+        HttpResponse.json([{ id: 'l1', type: 'labour', name: 'Ramesh', gstin: null, pan: null, stateCode: null, phone: null, address: null, bank: null, trade: 'Mason', dailyRatePaise: 80000, profitShareBps: null, active: true }]),
+      ),
+      http.patch('/api/parties/:id', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        if (!body.confirmBalanceDue) return HttpResponse.json({ code: 'LABOUR_BALANCE_DUE', message }, { status: 409 });
+        return HttpResponse.json({});
+      }),
+    );
+    wrap(<PartiesTab />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Labour' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain(message);
+    expect(bodies).toEqual([{ active: false }]);
+    await userEvent.click(screen.getByRole('button', { name: 'Make inactive anyway' }));
+    await waitFor(() => expect(bodies).toEqual([{ active: false }, { active: false, confirmBalanceDue: true }]));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
 });

@@ -82,6 +82,14 @@ describe('balance confirmations', () => {
     expect(rows.find((r) => r.partyId === w.contractorId)).toMatchObject({ state: 'differs' });
   });
 
+  it('review M-13: the reply must be filed under the same party', async () => {
+    const body = multipart({ meta: JSON.stringify({ title: 'Fictional contractor letter', category: 'contractor', partyId: w.contractorId }) }, { filename: 'other.jpg', content: SAMPLE.jpeg, contentType: 'image/jpeg' });
+    const otherId = ok(await w.app.inject({ method: 'POST', url: '/api/dms/documents', headers: { authorization: `Bearer ${w.manager.token}`, ...body.headers }, payload: body.payload }), 201).id;
+    const wrong = await call(w.app, w.accountant, 'POST', '/api/balance-confirmations', { partyId: w.mhVendorId, asOf: AS_OF, status: 'confirmed', replyDocumentId: otherId });
+    expect(wrong.statusCode).toBe(422);
+    expect(wrong.json()).toMatchObject({ code: 'CONFIRMATION_NEEDS_REPLY', message: ERROR_MESSAGES.CONFIRMATION_NEEDS_REPLY });
+  });
+
   it('a back-dated entry marks it changed', async () => {
     await postedBill(w, w.vendorId, 'SCT-5', '2027-03-30', 500_000);
     const { rows } = await list();
