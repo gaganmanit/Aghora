@@ -82,7 +82,9 @@ where not ((payable_kind is null and payable_id is null)
 --    "Hand over with ₹x due" with a note. Owed is everything agreed (stages and agreed extras, with
 --    GST) not yet received, including a demand raised and still in approval. A handover that does
 --    not match exactly one live booking of its project is refused until the office picks the
---    booking (or the owner records that it is for no booking, with a reason).
+--    booking (or the owner records that it is for no booking, with a reason). After 0091 the
+--    booking the office chose, or the owner's "no booking", is used as the app uses it. Owed is
+--    blank where no booking is read.
 \echo '== 4. Open handovers: the booking they match, and what the client still owes on it'
 with live as (
   select b.id, b.booking_no, b.project_id, b.agreement_value_paise, b.gst_bps,
@@ -91,8 +93,11 @@ with live as (
   where b.stage <> 'cancelled'
 ),
 h as (
+  -- booking_id and no_booking_reason exist from 0091; read through to_jsonb so this runs before it too.
   select h.id, h.doc_no, h.status, h.unit, h.project_id,
-         lower(regexp_replace(btrim(h.unit), '\s+', ' ', 'g')) as unit_key
+         lower(regexp_replace(btrim(h.unit), '\s+', ' ', 'g')) as unit_key,
+         (to_jsonb(h) ->> 'booking_id')::uuid as linked_booking_id,
+         to_jsonb(h) ->> 'no_booking_reason' as no_booking_reason
   from handovers h where h.status in ('draft', 'submitted', 'verified')
 ),
 matched as (
@@ -100,11 +105,13 @@ matched as (
          (select count(*) from live where live.project_id = h.project_id) as live_bookings,
          (select count(*) from live where live.project_id = h.project_id and live.unit_key = h.unit_key) as by_unit,
          (select count(*) from live where live.project_id = h.project_id and live.unit_key is null) as without_unit,
-         coalesce((select live.id from live where live.project_id = h.project_id and live.unit_key = h.unit_key
-                   and (select count(*) from live l2 where l2.project_id = h.project_id and l2.unit_key = h.unit_key) = 1),
-                  (select live.id from live where live.project_id = h.project_id and live.unit_key is null
-                   and (select count(*) from live l2 where l2.project_id = h.project_id and l2.unit_key = h.unit_key) = 0
-                   and (select count(*) from live l2 where l2.project_id = h.project_id and l2.unit_key is null) = 1)) as booking_id
+         case when h.linked_booking_id is not null then h.linked_booking_id
+              when h.no_booking_reason is not null then null
+              else coalesce((select live.id from live where live.project_id = h.project_id and live.unit_key = h.unit_key
+                             and (select count(*) from live l2 where l2.project_id = h.project_id and l2.unit_key = h.unit_key) = 1),
+                            (select live.id from live where live.project_id = h.project_id and live.unit_key is null
+                             and (select count(*) from live l2 where l2.project_id = h.project_id and l2.unit_key = h.unit_key) = 0
+                             and (select count(*) from live l2 where l2.project_id = h.project_id and l2.unit_key is null) = 1)) end as booking_id
   from h
 ),
 money as (
@@ -119,11 +126,15 @@ money as (
   from matched m join bookings b on b.id = m.booking_id
 )
 select m.doc_no, m.status, p.code as project, m.unit, m.live_bookings, m.by_unit, m.without_unit,
-       case when m.booking_id is not null then 'one booking'
+       case when m.linked_booking_id is not null then 'booking chosen by the office'
+            when m.no_booking_reason is not null then 'no booking (owner): ' || m.no_booking_reason
+            when m.booking_id is not null then 'one booking'
             when m.live_bookings = 0 then 'no live booking: owner records "no booking" with a reason'
             else 'unclear: the office picks the booking' end as after_deploy,
        money.booking_no, money.agreed_with_gst_paise, money.extras_with_gst_paise, money.received_paise,
-       greatest(0, money.agreed_with_gst_paise + money.extras_with_gst_paise - money.received_paise) as owed_paise,
+       -- Blank, not 0, where no booking is read (unclear, or none): nothing is known to be owed or not.
+       case when money.id is null then null
+            else greatest(0, money.agreed_with_gst_paise + money.extras_with_gst_paise - money.received_paise) end as owed_paise,
        money.stage_demands_in_approval
 from matched m
 join projects p on p.id = m.project_id
