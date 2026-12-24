@@ -311,5 +311,20 @@ const siteCashFields = {
 };
 export const siteCashCreateSchema = z.object(siteCashFields).strict();
 export type SiteCashCreate = z.infer<typeof siteCashCreateSchema>;
+
+/**
+ * POST /api/site-cash/counts (Pass 10, 3.5): the cash counted at a site, one total. The server
+ * reads the book figure; a difference needs a reason of 5 to 300 characters (CASH_COUNT_REASON).
+ */
+export const cashCountSchema = z
+  .object({
+    projectId: z.string().uuid().transform((id) => id.toLowerCase()),
+    countedOn: dateSchema,
+    countedPaise: z.number().int().min(0).max(10_000_000_00),
+    reason: z.string().trim().max(300).nullish(),
+    requestId: z.string().uuid().transform((id) => id.toLowerCase()),
+  })
+  .strict();
+export type CashCount = z.infer<typeof cashCountSchema>;
 export const siteCashPatchSchema = z.object(siteCashFields).partial().strict();
 export type SiteCashPatch = z.infer<typeof siteCashPatchSchema>;

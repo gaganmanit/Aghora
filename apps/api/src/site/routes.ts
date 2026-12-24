@@ -4,6 +4,7 @@ import { dprSummaryRoutes } from './summary.js';
 import { taskRoutes } from './tasks.js';
 import { progressUpdateRoutes } from './progressUpdate.js';
 import { siteCashRoutes } from './siteCash.js';
+import { cashCountRoutes } from './cashCount.js';
 import { stagePlanRoutes } from './stagePlan.js';
 
 /** Site work: project tasks and attendance day records, daily progress reports and their summary. */
@@ -14,5 +15,6 @@ export async function siteRoutes(app: FastifyInstance): Promise<void> {
   await app.register(dprRoutes);
   await app.register(progressUpdateRoutes);
   await app.register(siteCashRoutes);
+  await app.register(cashCountRoutes);
   await app.register(stagePlanRoutes);
 }

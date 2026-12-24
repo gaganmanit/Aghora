@@ -273,3 +273,36 @@ export const siteCashEntries = pgTable(
     index('site_cash_entries_project_idx').on(t.projectId, t.date),
   ],
 );
+
+/**
+ * Pass 10, 3.5 (0107): a count of the cash at a site. The book figure (1160 for the site) is read
+ * by the server when the count is saved; the difference is counted less book. It never posts.
+ */
+export const siteCashCounts = pgTable(
+  'site_cash_counts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    countedOn: date('counted_on').notNull(),
+    bookPaise: bigint('book_paise', { mode: 'number' }).notNull(),
+    countedPaise: bigint('counted_paise', { mode: 'number' }).notNull(),
+    differencePaise: bigint('difference_paise', { mode: 'number' }).notNull(),
+    reason: text('reason'),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
+    countedBy: uuid('counted_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('site_cash_counts_counted_check', sql`${t.countedPaise} >= 0`),
+    check('site_cash_counts_difference_check', sql`${t.differencePaise} = ${t.countedPaise} - ${t.bookPaise}`),
+    check('site_cash_counts_reason_check', sql`${t.differencePaise} = 0 or length(btrim(coalesce(${t.reason}, ''))) >= 5`),
+    check('site_cash_counts_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+    uniqueIndex('site_cash_counts_request_unique').on(t.countedBy, t.requestId).where(sql`${t.requestId} is not null`),
+    index('site_cash_counts_project_idx').on(t.projectId, t.countedOn),
+  ],
+);

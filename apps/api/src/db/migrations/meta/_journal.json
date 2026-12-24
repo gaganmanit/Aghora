@@ -715,6 +715,13 @@
       "when": 1797306200000,
       "tag": "0106_work_order_close_ack",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797306300000,
+      "tag": "0107_site_cash_counts",
+      "breakpoints": true
     }
   ]
 }

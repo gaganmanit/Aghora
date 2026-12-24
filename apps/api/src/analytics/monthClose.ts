@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { sitesNotCounted } from '../site/cashCount.js';
 import { can, COMPLIANCE_KIND_SHORT, DOC_TYPES, dueDates, fyOf, fyQuarterOf, periodLabel, monthSchema, RETENTION_PAYABLE_ACCOUNT, TDS_SECTION_393_NOTE, type ComplianceKind, type DocStatus, type DocType } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { untaggedRetention } from '../accounting/retention.js';
@@ -80,7 +81,7 @@ export async function openDocuments(db: DbOrTx, from: string, to: string, user?:
 
 export type CheckState = 'open' | 'clear' | 'info' | 'error';
 export interface CloseCheck {
-  id: 'open_documents' | 'attendance' | 'bank_lines' | 'bank_balance' | 'goods_not_billed' | 'gstr2b' | 'retention';
+  id: 'open_documents' | 'attendance' | 'bank_lines' | 'bank_balance' | 'goods_not_billed' | 'gstr2b' | 'retention' | 'site_cash_counted';
   area: string;
   title: string;
   state: CheckState;
@@ -215,6 +216,11 @@ export async function monthClose(db: DbOrTx, user: AuthUser, q: { month?: string
       const account = await systemAccount(db, RETENTION_PAYABLE_ACCOUNT);
       const rows = await untaggedRetention(db, account.id);
       return { state: rows.length ? 'open' : 'clear', count: rows.length, detail: rows.length ? `Retention without a project or contractor: ${rows.length}` : 'Retention without a contractor: none' };
+    }),
+    // Pass 10, 3.5 (Group 3): an active site with cash in the books at the month end and no count in the month.
+    await guarded({ id: 'site_cash_counted', area: 'Site', title: 'Site cash counted', link: '/site-cash' }, async () => {
+      const rows = await sitesNotCounted(db, from, to);
+      return { state: rows.length ? 'open' : 'clear', count: rows.length, detail: rows.length ? `Site cash not counted in ${monthText(month)}: ${rows.map((r) => r.code).join(', ')}` : 'Every site with cash was counted in the month' };
     }),
   ];
 

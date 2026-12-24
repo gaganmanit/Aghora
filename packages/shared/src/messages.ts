@@ -131,6 +131,7 @@ export const CONFLICT_MESSAGES = {
   TRANSFER_REQUEST_CHANGED: RECOVERY.savedDifferently('transfer'),
   UPLOAD_OPERATOR_CHANGED: RECOVERY.otherLogin('file upload'),
   UPLOAD_REQUEST_CHANGED: RECOVERY.savedDifferently('file upload'),
+  CASH_COUNT_REQUEST_CHANGED: RECOVERY.savedDifferently('cash count'),
   VENDOR_RATE_CHANGED: RECOVERY.changed('supplier rate'),
   VENDOR_RATE_OPERATOR_CHANGED: RECOVERY.otherLogin('supplier rate'),
   VENDOR_VERIFICATION_STALE:
@@ -396,4 +397,5 @@ export const ERROR_MESSAGES = {
   HIRE_EXPECTED_BEFORE_ON: (onHire: string) => `The expected return date cannot be before the hire began, ${onHire}.`,
   WO_FINAL_OWNER: (amount: string) => `${amount} of advance or recoveries is still outstanding on this order. Only the owner can close it, ticking that figure.`,
   WO_FINAL_ACK: (amount: string) => `Tick the figure outstanding, ${amount}, to close the order with it.`,
+  CASH_COUNT_REASON: 'The count differs from the books. Say why, in 5 to 300 characters, so the accountant can book the difference.',
 } as const;

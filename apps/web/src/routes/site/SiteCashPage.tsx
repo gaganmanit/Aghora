@@ -1,17 +1,18 @@
 import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL, siteCashDayWarning } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarDays, FolderKanban, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
+import { Calculator, CalendarDays, FolderKanban, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { BackLink, buttonClass, Callout, Card, DataTable, DetailList, DocPageSkeleton, Field, formatDate, Money, PageHeader, StatCard, StatusBadge, type Column } from '../../components/ui';
+import { BackLink, Button, buttonClass, Callout, Card, DataTable, DetailList, DocPageSkeleton, Field, formatDate, Money, PageHeader, StatCard, StatusBadge, type Column } from '../../components/ui';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { useSettings } from '../../masterData';
 import { PhotosCard, SiteSelect } from './parts';
+import { CashCountDialog, differenceText, useCashCounts } from './CashCountDialog';
 import { rupees, SITE_CASH_PATH, siteCashDocKey, useSiteCash, type SiteCashDetail, type SiteCashEntry } from './SiteCashForm';
 
 /** What an entry was for: the head of a spend, or the labourer given kharchi. */
@@ -29,6 +30,10 @@ export function SiteCashPage() {
   const [projectId, setProjectId] = useState('');
   const site = useSiteCash(projectId);
   const mayRecord = !!me && can(me.role, 'site_cash.record');
+  // Pass 10, 3.5: count the cash in the box against the books.
+  const [counting, setCounting] = useState(false);
+  const counts = useCashCounts(projectId);
+  const lastCount = counts.data?.rows[0];
   const columns: Column<SiteCashEntry>[] = [
     { header: 'Date', width: '104px', cell: (e) => <span className="whitespace-nowrap tabular-nums">{formatDate(e.date)}</span> },
     {
@@ -66,7 +71,23 @@ export function SiteCashPage() {
         <>
           <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <StatCard label="Cash at site" icon={Wallet} tone="green" loading={site.isPending} value={site.data ? rupees(site.data.cashHeldPaise) : '—'} sub="Approved entries only" />
+            <StatCard
+              label="Last count"
+              icon={Calculator}
+              tone={lastCount && lastCount.differencePaise !== 0 ? 'amber' : 'blue'}
+              loading={counts.isPending}
+              value={lastCount ? rupees(lastCount.countedPaise) : 'Not counted'}
+              sub={lastCount ? `${formatDate(lastCount.countedOn)} · ${differenceText(lastCount.differencePaise)}` : 'Count the cash in the box each month'}
+            />
           </div>
+          {mayRecord && site.data && (
+            <div className="mb-4">
+              <Button variant="secondary" icon={Calculator} onClick={() => setCounting(true)}>
+                Count cash
+              </Button>
+            </div>
+          )}
+          {counting && site.data && <CashCountDialog projectId={projectId} bookPaise={site.data.cashHeldPaise} onClose={() => setCounting(false)} />}
           {!!site.data?.unassignedPaise && site.data.siteCashAccountId && (
             <p className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">
               <span className="font-medium tabular-nums">{`Site cash not assigned to a site: ${rupees(site.data.unassignedPaise)}`}</span>
