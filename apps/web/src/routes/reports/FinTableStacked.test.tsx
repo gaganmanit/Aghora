@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { expectEachMessageOnce } from '../../test-utils';
 import { FinTable } from './panels';
 
 /** Pass 10, 1.10: report tables read as a list on a phone. */
@@ -25,7 +26,7 @@ const table = (
 describe('FinTable on a phone', () => {
   it('phone list puts name and amount first', () => {
     phone(true);
-    render(table);
+    const { container } = render(table);
     const list = screen.getByRole('list', { name: 'Expenses' });
     const items = within(list).getAllByRole('listitem');
     const materials = items.find((i) => i.textContent?.startsWith('Materials'))!;
@@ -33,6 +34,7 @@ describe('FinTable on a phone', () => {
     expect(within(materials).getByText('Code: 5100')).toBeTruthy();
     expect(within(list).getByText('Direct expenses')).toBeTruthy();
     expect(items.at(-1)!.textContent).toMatch(/^Total₹1,20,000$/);
+    expectEachMessageOnce(container);
   });
 
   it('no fixed width on a phone', () => {
