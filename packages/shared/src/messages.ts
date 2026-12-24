@@ -368,4 +368,6 @@ export const ERROR_MESSAGES = {
   DEPRECIATION_WORKING_REQUIRED: "Attach the CA's depreciation working before sending the journal for approval.",
   NOTHING_TO_DEPRECIATE: "No rate gives a figure. Type the CA's rate for at least one asset ledger.",
   DEPRECIATION_CHANGED: 'This journal was made from the depreciation sheet. Keep its lines and date as they were made, or cancel it and make it again.',
+  CONFIRMATION_NEEDS_REPLY: "File the party's reply in Documents first, then mark the balance confirmed.",
+  DIFFERS_NEEDS_NOTE: 'Say what differs, in at least 3 characters.',
 } as const;

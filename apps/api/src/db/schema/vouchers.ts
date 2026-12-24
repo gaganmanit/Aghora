@@ -2,6 +2,7 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { bigint, check, date, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { accounts, journalEntries } from './accounting.js';
 import { users } from './identity.js';
+import { dmsDocuments } from './dms.js';
 import { parties, projects } from './masters.js';
 
 export const VOUCHER_TYPES = ['payment', 'receipt', 'contra', 'journal'] as const;
@@ -118,3 +119,34 @@ export const depreciationRuns = pgTable('depreciation_runs', {
     .references(() => users.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Pass 10, 1.8: a party's reply to the balance confirmation as on a date. `balancePaise` is the
+ * books' figure when it was recorded (signed as on the statement: what we owe a supplier or
+ * contractor, what a client owes us). Confirmed needs the reply filed; differs needs a note.
+ */
+export const balanceConfirmations = pgTable(
+  'balance_confirmations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    asOf: date('as_of').notNull(),
+    balancePaise: bigint('balance_paise', { mode: 'number' }).notNull(),
+    retentionPaise: bigint('retention_paise', { mode: 'number' }).notNull().default(0),
+    status: text('status', { enum: ['confirmed', 'differs'] }).notNull(),
+    replyDocumentId: uuid('reply_document_id').references(() => dmsDocuments.id),
+    note: text('note'),
+    recordedBy: uuid('recorded_by')
+      .notNull()
+      .references(() => users.id),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('balance_confirmations_status_check', sql`${t.status} in ('confirmed','differs')`),
+    check('balance_confirmations_reply_check', sql`${t.status} <> 'confirmed' or ${t.replyDocumentId} is not null`),
+    check('balance_confirmations_note_check', sql`${t.status} <> 'differs' or length(btrim(coalesce(${t.note}, ''))) >= 3`),
+    unique('balance_confirmations_unique').on(t.partyId, t.asOf),
+  ],
+);

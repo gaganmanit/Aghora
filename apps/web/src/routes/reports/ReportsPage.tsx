@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { fyOf } from '@aghora/shared';
-import { ArrowRightLeft, BookOpen, BookText, Banknote, Building2, FileCheck2, Handshake, Landmark, PackageOpen, Percent, Receipt, Scale, Store, TrendingDown, TrendingUp } from 'lucide-react';
+import { fyOf, fyRange } from '@aghora/shared';
+import { ArrowRightLeft, BookOpen, BookText, Banknote, Building2, FileCheck2, Handshake, Landmark, MailCheck, PackageOpen, Percent, Receipt, Scale, Store, TrendingDown, TrendingUp } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Card, PageHeader, Tabs } from '../../components/ui';
 import { todayIst } from '../../workflow';
@@ -15,6 +15,7 @@ import { BalanceSheetPanel, MsmeDuesPanel, ProfitLossPanel, TdsRegisterPanel } f
 import { REPORT_TABS, type ReportSearch, type ReportTab } from './types';
 import { GoodsNotBilledPanel } from './GoodsNotBilled';
 import { DepreciationPanel } from './Depreciation';
+import { BalanceConfirmationsPanel } from './BalanceConfirmations';
 
 const ICONS: Record<ReportTab, LucideIcon> = {
   daybook: BookOpen,
@@ -32,6 +33,7 @@ const ICONS: Record<ReportTab, LucideIcon> = {
   cashlimits: Banknote,
   'goods-not-billed': PackageOpen,
   depreciation: TrendingDown,
+  'balance-confirmations': MailCheck,
 };
 const TABS = REPORT_TABS.map((t) => ({ ...t, icon: ICONS[t.id] }));
 
@@ -59,6 +61,8 @@ export function ReportsPage() {
   const dated = tab === 'daybook' || tab === 'ledger' || tab === 'cashbank' || tab === 'trial' || tab === 'project' || tab === 'pl';
   const asOf = search.asOf ?? todayIst();
   const fy = search.fy ?? fyOf(todayIst());
+  // Pass 10, 1.8: confirmations are asked as on 31 March of the year.
+  const yearEnd = search.asOf ?? fyRange(fyOf(todayIst())).to;
 
   const projectOptions = (projects.data ?? []).map((p) => ({ id: p.id, label: projectLabel(p) }));
 
@@ -71,6 +75,7 @@ export function ReportsPage() {
         {dated && <RangePicker value={range} onChange={(r) => set(r)} />}
         {(tab === 'gst' || tab === 'cashlimits') && <MonthPicker value={monthOf(search)} onChange={(month) => set({ month })} />}
         {(tab === 'bs' || tab === 'goods-not-billed') && <AsOfPicker value={asOf} onChange={(d) => set({ asOf: d })} />}
+        {tab === 'balance-confirmations' && <AsOfPicker value={yearEnd} onChange={(d) => set({ asOf: d })} />}
         {(tab === 'tds' || tab === 'partners' || tab === 'depreciation') && <FyPicker value={fy} onChange={(v) => set({ fy: v })} />}
         {tab === 'tds' && (
           <OptionSelect label="Quarter" any="Whole year" value={search.quarter ?? ''} onChange={(q) => set({ quarter: q || undefined })} options={[...QUARTERS]} />
@@ -115,6 +120,7 @@ export function ReportsPage() {
       {tab === 'msme' && <MsmeDuesPanel />}
       {tab === 'partners' && <PartnersYearEndPanel fy={fy} />}
       {tab === 'depreciation' && <DepreciationPanel fy={fy} />}
+      {tab === 'balance-confirmations' && <BalanceConfirmationsPanel asOf={yearEnd} />}
       {tab === 'goods-not-billed' && <GoodsNotBilledPanel asOf={asOf} projectId={search.projectId ?? ''} />}
     </div>
   );

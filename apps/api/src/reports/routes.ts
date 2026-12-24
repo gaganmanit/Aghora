@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import {
   can,
   csvCell,
+  balanceConfirmationSchema,
   dateSchema,
   depreciationInputSchema,
   ERROR_MESSAGES,
@@ -37,6 +38,8 @@ import { ledger, type LedgerReport } from './ledger.js';
 import { projectCost, type ProjectCostReport } from './project-cost.js';
 import { trialBalance, type TrialBalanceReport } from './trial-balance.js';
 import { goodsNotBilled } from '../bills/goodsNotBilled.js';
+import { balanceConfirmations, confirmationShareText, recordConfirmation } from './balanceConfirmations.js';
+import { todayIst } from '../approvals/workflow.js';
 import { depreciationJournalOf, depreciationSheet, makeDepreciationJournal } from './depreciation.js';
 
 const MAX_DAYBOOK_DAYS = 366;
@@ -89,6 +92,7 @@ const tdsQuarterQuery = z
 const msmeQuery = z.object({ format }).strict();
 const goodsNotBilledQuery = z.object({ asOf: dateSchema, projectId: uuid.optional(), format }).strict();
 const cashLimitsQuery = z.object({ month: monthSchema, format }).strict();
+const confirmationsQuery = z.object({ asOf: dateSchema, format }).strict();
 
 /** First day of the Indian financial year (1 April) containing `date`. */
 function fyStart(date: string): string {
@@ -127,6 +131,7 @@ export const CSV_HEADERS = {
   tdsQuarterChallans: ['month', 'deposited', 'challan_date', 'challan'],
   msmeDues: ['Supplier', 'MSME', 'Udyam number', 'Bill', 'Bill date', 'Unpaid', 'Pay by', 'Days left', 'Status'],
   goodsNotBilled: ['supplier', 'delivery', 'date', 'age_days', 'site', 'order', 'value'],
+  balanceConfirmations: ['party', 'type', 'balance', 'retention_held', 'state', 'confirmed_balance', 'recorded_on', 'note'],
 };
 
 /** Statement rows with the amount in rupees. */
@@ -474,5 +479,40 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       return sendCsv(reply, `goods-not-billed-${q.asOf}.csv`, toCsv(CSV_HEADERS.goodsNotBilled, rows));
     }
     return report;
+  });
+
+  /** Pass 10, 1.8: balance confirmations as on a date, with the control ledgers to tie them to. */
+  app.get('/api/reports/balance-confirmations', guard, async (req, reply) => {
+    const q = confirmationsQuery.parse(req.query);
+    reply.header('cache-control', 'no-store');
+    const report = await app.db.transaction((tx) => balanceConfirmations(tx, q.asOf), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    if (q.format === 'csv') {
+      const rows = report.rows.map((r) => [
+        r.name,
+        r.type,
+        rupees(r.balancePaise),
+        rupees(r.retentionPaise),
+        r.state,
+        r.confirmation ? rupees(r.confirmation.balancePaise) : '',
+        r.confirmation ? todayIst(r.confirmation.recordedAt) : '',
+        r.confirmation?.note ?? '',
+      ]);
+      return sendCsv(reply, `balance-confirmations-${q.asOf}.csv`, toCsv(CSV_HEADERS.balanceConfirmations, rows));
+    }
+    return report;
+  });
+
+  /** The text to send on WhatsApp; the screen opens it, nothing is sent by itself. */
+  app.get('/api/reports/balance-confirmations/share-text', guard, async (req, reply) => {
+    const q = z.object({ partyId: uuid, asOf: dateSchema }).strict().parse(req.query);
+    reply.header('cache-control', 'no-store');
+    return confirmationShareText(app.db, q.partyId, q.asOf);
+  });
+
+  app.post('/api/balance-confirmations', { preHandler: [app.authenticate, requirePermission('vouchers.create')] }, async (req, reply) => {
+    const body = balanceConfirmationSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const row = await app.db.transaction((tx) => recordConfirmation(tx, body, actor, audit));
+    return reply.code(201).send(row);
   });
 }

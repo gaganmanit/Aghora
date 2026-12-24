@@ -652,6 +652,13 @@
       "when": 1797305200000,
       "tag": "0096_depreciation",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797305300000,
+      "tag": "0097_balance_confirmations",
+      "breakpoints": true
     }
   ]
 }

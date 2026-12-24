@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dateSchema } from "./accounting";
 import { gstItcOpeningSchema } from "../gstCredit";
 import { tdsSectionsSchema } from "./bills";
 import { paymentStagesSchema } from "./stages";
@@ -283,3 +284,18 @@ export const SETTING_SCHEMAS = {
   /** Pass 10, 1.3: the portal's credit when the books start, and its month (null: start from the first GST document). */
   "gst.itc_opening": gstItcOpeningSchema.nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;
+
+/**
+ * Pass 10, 1.8: a party's reply to the balance confirmation as on a date. Confirmed needs the
+ * reply filed in Documents; differs needs a note (the API answers with the messages).
+ */
+export const balanceConfirmationSchema = z
+  .object({
+    partyId: z.string().uuid(),
+    asOf: dateSchema,
+    status: z.enum(["confirmed", "differs"]),
+    replyDocumentId: z.string().uuid().nullish(),
+    note: z.string().trim().max(500).nullish(),
+  })
+  .strict();
+export type BalanceConfirmationInput = z.infer<typeof balanceConfirmationSchema>;
