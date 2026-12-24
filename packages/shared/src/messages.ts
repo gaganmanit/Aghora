@@ -394,4 +394,6 @@ export const ERROR_MESSAGES = {
   RERA_ACCOUNT_NOT_CHOSEN: 'Choose the RERA bank account for this project first, under RERA on the project.',
   // Pass 10, Group 3: stock and assets, contracts, site cash, direct labour, project close.
   HIRE_EXPECTED_BEFORE_ON: (onHire: string) => `The expected return date cannot be before the hire began, ${onHire}.`,
+  WO_FINAL_OWNER: (amount: string) => `${amount} of advance or recoveries is still outstanding on this order. Only the owner can close it, ticking that figure.`,
+  WO_FINAL_ACK: (amount: string) => `Tick the figure outstanding, ${amount}, to close the order with it.`,
 } as const;

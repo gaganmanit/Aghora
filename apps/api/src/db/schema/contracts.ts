@@ -164,6 +164,9 @@ export const workOrders = pgTable(
     workStatus: text('work_status', { enum: ['open', 'closed'] }).notNull().default('open'),
     closeReason: text('close_reason'),
     closedAt: timestamp('closed_at', { withTimezone: true }),
+    /** Pass 10, 3.3 (0106): the advance and recoveries outstanding that the owner ticked when closing, and who. */
+    closeAckPaise: bigint('close_ack_paise', { mode: 'number' }),
+    closeAckBy: uuid('close_ack_by').references(() => users.id),
     issuedAt: timestamp('issued_at', { withTimezone: true }),
     createdBy: uuid('created_by')
       .notNull()
@@ -177,6 +180,7 @@ export const workOrders = pgTable(
     check('work_orders_work_status_check', sql`${t.workStatus} in ('open', 'closed')`),
     check('work_orders_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
     check('work_orders_closed_check', sql`(${t.workStatus} = 'closed') = (${t.closeReason} is not null)`),
+    check('work_orders_close_ack_check', sql`(${t.closeAckPaise} is null) = (${t.closeAckBy} is null) and (${t.closeAckPaise} is null or ${t.closeAckPaise} > 0)`),
     check('work_orders_rates_check', sql`${t.retentionBps} between 0 and 10000 and ${t.advanceRecoveryBps} between 0 and 10000 and ${t.advancePaise} >= 0`),
     check('work_orders_tds_check', TDS_CHECK(t.tdsSection)),
     check('work_orders_dates_check', sql`${t.endDate} is null or ${t.startDate} is null or ${t.endDate} >= ${t.startDate}`),

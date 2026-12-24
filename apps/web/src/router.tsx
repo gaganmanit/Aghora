@@ -155,6 +155,7 @@ const WipWorksheetPage = lazyPage(() => import('./routes/sales/WipWorksheet'), '
 const ReraYearPage = lazyPage(() => import('./routes/jv/ReraYear'), 'ReraYearPage');
 // Pass 10, Group 3.
 const StockAsOnPage = lazyPage(() => import('./routes/purchase/StockAsOn'), 'StockAsOnPage');
+const WoFinalAccountPrintPage = lazyPage(() => import('./routes/contracts/WoFinalAccountPrint'), 'WoFinalAccountPrintPage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -937,6 +938,16 @@ const reraYearRoute = createRoute({
 
 // Pass 10, 3.1: stock as on a date.
 const stockAsOnRoute = createRoute({ getParentRoute: () => appRoute, path: '/stock/as-on', beforeLoad: guardSection('/stock'), component: StockAsOnPage });
+// Pass 10, 3.3: the contractor's final account, to print and sign (the office only).
+const woFinalAccountRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/work-orders/$id/final-account',
+  beforeLoad: guardSection('/work-orders'),
+  component: function WoFinalAccountRoute() {
+    const { id } = woFinalAccountRoute.useParams();
+    return <WoFinalAccountPrintPage key={id} id={id} />;
+  },
+});
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1048,6 +1059,7 @@ const routeTree = rootRoute.addChildren([
     wipRoute,
     reraYearRoute,
     stockAsOnRoute,
+    woFinalAccountRoute,
     notFoundRoute,
   ]),
 ]);

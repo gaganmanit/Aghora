@@ -58,6 +58,7 @@ import { CONTRACT_KEYS, WORK_ORDERS_PATH, woKey, type Milestone, type WoDetail, 
 import { WoForm } from './WoForm';
 import { WoShareButton } from './ContractorShare';
 import { PayAdvanceButton } from './PayAdvanceDialog';
+import { CloseAcknowledge, FinalAccountCard, finalAccountKey } from './WoFinalAccount';
 import { openVariation, VariationsCard, VaryOrderButton } from './WoVariation';
 
 const WO_STEPS = { approve: 'Approved and issued', cancel: 'Cancelled' };
@@ -123,6 +124,8 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
   const qc = useQueryClient();
   const reviewHeaders = { 'if-match': JSON.stringify(wo.updatedAt), 'x-expected-operator-id': me.id };
   const [closing, setClosing] = useState(false);
+  /** Pass 10, 3.3: the figure outstanding the owner ticked in the Close dialog. */
+  const [ack, setAck] = useState<number | null>(null);
   const [achieving, setAchieving] = useState<Milestone | null>(null);
   const office = me.role !== 'supervisor';
   const hasMoney = wo.valuePaise !== undefined;
@@ -163,11 +166,14 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
     mutationFn: (reason: string) =>
       api<WoDetail>(`/api/work-orders/${wo.id}/close`, {
         method: 'POST', headers: reviewHeaders,
-        body: { reason },
+        body: { reason, ...(ack !== null ? { acknowledgePaise: ack } : {}) },
       }),
     onError: (error) => {
       if (error instanceof ApiError && error.code === 'UNBILLED_MEASUREMENTS') {
         void qc.invalidateQueries({ queryKey: woKey(wo.id) });
+      } else if (error instanceof ApiError && ['WO_FINAL_OWNER', 'WO_FINAL_ACK', 'ADVANCE_UNLINKED'].includes(error.code)) {
+        setAck(null);
+        void qc.invalidateQueries({ queryKey: finalAccountKey(wo.id) });
       } else onConflict(error);
     },
     onSuccess: async (saved) => {
@@ -592,6 +598,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
               )}
             </Card>
           )}
+          {issued && office && <FinalAccountCard woId={wo.id} />}
           <DocHistory title="Timeline" history={wo.history} created={{ at: wo.createdAt, by: wo.createdByName }} stepLabels={WO_STEPS} statusOf={woStatusOf} />
         </div>
       </div>
@@ -604,9 +611,10 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
           confirmLabel="Close order"
           required
           pending={close.isPending}
-          onClose={() => setClosing(false)}
+          onClose={() => { setClosing(false); setAck(null); }}
           onConfirm={(reason) => close.mutate(reason)}
         >
+          <CloseAcknowledge woId={wo.id} role={me.role} ack={ack} onAck={setAck} />
           <ErrorBanner error={close.error} />
         </CommentDialog>
       )}

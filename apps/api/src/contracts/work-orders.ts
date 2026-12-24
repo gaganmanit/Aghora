@@ -55,6 +55,7 @@ import { approvalActions } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { users } from '../db/schema/identity.js';
 import { dailyReports, dprWork } from '../db/schema/site.js';
+import { assertFinalAccountClosable } from './finalAccount.js';
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, forbidden, loadContractor, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
@@ -486,7 +487,7 @@ export async function updateWorkOrder(tx: Tx, id: string, patch: WoPatch, actor:
  * Closes an issued work order (owner or manager): no more measurements or bills. Refused while a
  * measurement waits (draft or submitted), verified work remains unbilled, or an RA bill is open.
  */
-export async function closeWorkOrder(tx: Tx, id: string, reason: string, actor: Actor, audit: AuditInfo = {}) {
+export async function closeWorkOrder(tx: Tx, id: string, reason: string, actor: Actor, audit: AuditInfo = {}, acknowledgePaise?: number) {
   const [wo] = await tx.select().from(workOrders).where(eq(workOrders.id, id)).for('update');
   if (!wo) throw docNotFound();
   if (wo.status !== 'posted' || wo.workStatus !== 'open') throw new DomainError('INVALID_TRANSITION', 409, 'Only an issued, open work order can be closed');
@@ -508,9 +509,15 @@ export async function closeWorkOrder(tx: Tx, id: string, reason: string, actor: 
     .where(and(eq(measurementBooks.workOrderId, id), eq(measurementBooks.status, 'posted'), isNull(measurementBooks.raBillId)))
     .limit(1);
   if (unbilled) throw new DomainError('UNBILLED_MEASUREMENTS', 409, 'Review the verified measurements before closing. Include valid work on an RA bill.');
-  await tx.update(workOrders).set({ workStatus: 'closed', closeReason: reason, closedAt: new Date(), updatedAt: nextRevision(workOrders.updatedAt) }).where(eq(workOrders.id, id));
+  // Pass 10, 3.3: the contractor's final account. An advance on the site naming no order refuses
+  // (ruling 9); an advance or a recovery outstanding is closed by the owner, ticking the figure.
+  const acknowledged = await assertFinalAccountClosable(tx, id, actor.role, acknowledgePaise);
+  await tx
+    .update(workOrders)
+    .set({ workStatus: 'closed', closeReason: reason, closedAt: new Date(), ...(acknowledged ? { closeAckPaise: acknowledged, closeAckBy: actor.id } : {}), updatedAt: nextRevision(workOrders.updatedAt) })
+    .where(eq(workOrders.id, id));
   await tx.insert(approvalActions).values({ docType: DOC_TYPE, docId: id, action: 'close', fromStatus: 'posted', toStatus: 'posted', actorId: actor.id, comment: reason });
-  await writeAudit(tx, { actor, ...audit, action: 'close', entity: 'work_orders', entityId: id, before: { workStatus: 'open' }, after: { workStatus: 'closed', reason } });
+  await writeAudit(tx, { actor, ...audit, action: 'close', entity: 'work_orders', entityId: id, before: { workStatus: 'open' }, after: { workStatus: 'closed', reason, ...(acknowledged ? { acknowledgedPaise: acknowledged } : {}) } });
 }
 
 /** Marks a milestone of an issued work order achieved (owner or manager). */
@@ -694,12 +701,12 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/work-orders/:id/close', { preHandler: approvers }, async (req) => {
     const { id } = idParams.parse(req.params);
-    const { reason } = woCloseSchema.parse(req.body);
+    const { reason, acknowledgePaise } = woCloseSchema.parse(req.body);
     const expected = writeExpectation(req.headers),
       { audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {
       const actor = await lockedWoActor(tx, id, req.user, expected, 'approve');
-      await closeWorkOrder(tx, id, reason, actor, audit);
+      await closeWorkOrder(tx, id, reason, actor, audit, acknowledgePaise);
       return withPeople(tx, await getWorkOrder(tx, id));
     });
   });

@@ -3,6 +3,7 @@ import { advancePayRoutes } from './advancePay.js';
 import { cessRoutes } from './cess.js';
 import { contractorRoutes } from './contractors.js';
 import { contractorShareRoutes } from './contractorShare.js';
+import { finalAccountRoutes } from './finalAccount.js';
 import { measurementRoutes } from './measurements.js';
 import { raBillRoutes } from './ra-bills.js';
 import { rateCardRoutes } from './rate-cards.js';
@@ -24,4 +25,5 @@ export async function contractRoutes(app: FastifyInstance): Promise<void> {
   await app.register(contractorShareRoutes);
   await app.register(advancePayRoutes);
   await app.register(cessRoutes);
+  await app.register(finalAccountRoutes);
 }

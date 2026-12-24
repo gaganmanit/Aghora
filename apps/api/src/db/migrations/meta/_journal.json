@@ -708,6 +708,13 @@
       "when": 1797306100000,
       "tag": "0105_hire_expected_off",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797306200000,
+      "tag": "0106_work_order_close_ack",
+      "breakpoints": true
     }
   ]
 }

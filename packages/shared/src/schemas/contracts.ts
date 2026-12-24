@@ -253,7 +253,11 @@ export const woPatchSchema = z
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");
 export type WoPatch = z.infer<typeof woPatchSchema>;
 
-export const woCloseSchema = z.object({ reason: text(500) }).strict();
+/**
+ * POST /api/work-orders/:id/close. Pass 10, 3.3: with an advance or a recovery outstanding, the
+ * owner gives the exact figure outstanding as `acknowledgePaise`.
+ */
+export const woCloseSchema = z.object({ reason: text(500), acknowledgePaise: z.number().int().min(0).max(100_000_000_000).optional() }).strict();
 export const milestoneAchieveSchema = z.object({ achievedOn: dateSchema, note: text(500).nullish() }).strict();
 
 // --- measurement book -----------------------------------------------------------------------------
