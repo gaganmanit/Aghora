@@ -23,6 +23,7 @@ import { parties, projects } from '../db/schema/masters.js';
 import { labourerRequests } from '../db/schema/labour.js';
 import { DomainError, conflict } from '../errors.js';
 import { attendanceGrid, markAttendance } from './attendance.js';
+import { labourRegister, labourRegisterCsv } from './register.js';
 import { confirmEarlierPayments, createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable, wageSlip } from './wages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -36,6 +37,9 @@ const actionBody = z
     date: dateSchema.optional(),
   })
   .strict();
+const registerQuery = z
+  .object({ from: dateSchema, to: dateSchema, projectId: z.string().uuid().optional(), format: z.enum(['json', 'csv']).optional() })
+  .refine((q) => q.from <= q.to, { message: 'The start date must be on or before the end date', path: ['to'] });
 const listQuery = z.object({ status: z.enum(DOC_STATUSES).optional(), projectId: z.string().uuid().optional() });
 
 function actorAndAudit(req: FastifyRequest) {
@@ -217,6 +221,23 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
       await transition(tx, 'wage_sheet', id, action, actor, body.comment, { date: body.date, audit });
       return withPeople(tx, await getWageSheet(tx, id));
     });
+  });
+
+  /**
+   * Pass 10, 3.7 (research L1): the register of wages and attendance per labourer, from posted wage
+   * sheets ending in the range, with advances, kharchi, payments and the balance on `to`. Money, so
+   * the office only (reports.view); `format=csv` for the CA.
+   */
+  app.get('/api/labour/register', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async (req, reply) => {
+    const q = registerQuery.parse(req.query);
+    const register = await labourRegister(app.db, q);
+    if (q.format === 'csv') {
+      return reply
+        .header('content-type', 'text/csv; charset=utf-8')
+        .header('content-disposition', `attachment; filename="labour-register-${q.from}-to-${q.to}.csv"`)
+        .send(labourRegisterCsv(register));
+    }
+    return register;
   });
 
   app.get('/api/labour/:partyId/balance', { preHandler: office }, async (req) => {

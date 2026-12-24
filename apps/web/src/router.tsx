@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, createRoute, createRouter, Outlet, redirect, type RouterHistory } from '@tanstack/react-router';
 import { getTokens } from './api';
 import { isAuthError, meQuery } from './auth';
+import { todayIst } from './workflow';
 import { Layout } from './components/Layout';
 import { NAV_ITEMS } from './nav';
 import { LABOUR_PATH } from './routes/labour/types';
@@ -156,6 +157,8 @@ const ReraYearPage = lazyPage(() => import('./routes/jv/ReraYear'), 'ReraYearPag
 // Pass 10, Group 3.
 const StockAsOnPage = lazyPage(() => import('./routes/purchase/StockAsOn'), 'StockAsOnPage');
 const WoFinalAccountPrintPage = lazyPage(() => import('./routes/contracts/WoFinalAccountPrint'), 'WoFinalAccountPrintPage');
+const LabourRegisterPage = lazyPage(() => import('./routes/labour/LabourRegister'), 'LabourRegisterPage');
+const LabourRegisterPrint = lazyPage(() => import('./routes/labour/LabourRegisterPrint'), 'LabourRegisterPrint');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -948,6 +951,24 @@ const woFinalAccountRoute = createRoute({
     return <WoFinalAccountPrintPage key={id} id={id} />;
   },
 });
+// Pass 10, 3.7: the register of wages and attendance per labourer (the office only), and its print.
+const labourRegisterRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/register', beforeLoad: guardOffice, component: LabourRegisterPage });
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const labourRegisterPrintRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/labour/register/print',
+  beforeLoad: guardOffice,
+  validateSearch: (s: Record<string, unknown>): { from?: string; to?: string; projectId?: string } => ({
+    ...(isDate(s.from) ? { from: s.from } : {}),
+    ...(isDate(s.to) ? { to: s.to } : {}),
+    ...(typeof s.projectId === 'string' && /^[0-9a-f-]{36}$/i.test(s.projectId) ? { projectId: s.projectId } : {}),
+  }),
+  component: function LabourRegisterPrintRoute() {
+    const { from, to, projectId } = labourRegisterPrintRoute.useSearch();
+    const today = todayIst();
+    return <LabourRegisterPrint from={from ?? `${today.slice(0, 7)}-01`} to={to ?? today} {...(projectId ? { projectId } : {})} />;
+  },
+});
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1060,6 +1081,8 @@ const routeTree = rootRoute.addChildren([
     reraYearRoute,
     stockAsOnRoute,
     woFinalAccountRoute,
+    labourRegisterRoute,
+    labourRegisterPrintRoute,
     notFoundRoute,
   ]),
 ]);

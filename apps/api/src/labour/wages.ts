@@ -296,7 +296,7 @@ export interface LabourBalance {
  * against the side it undoes, so a cancelled wage sheet lowers wages rather than raising
  * payments. 404 PARTY_NOT_FOUND; 422 BAD_PARTY if not a labour party.
  */
-export async function labourBalance(db: DbOrTx, partyId: string): Promise<LabourBalance> {
+export async function labourBalance(db: DbOrTx, partyId: string, asOf?: string): Promise<LabourBalance> {
   const [party] = await db.select({ name: parties.name, type: parties.type }).from(parties).where(eq(parties.id, partyId));
   if (!party) throw new DomainError('PARTY_NOT_FOUND', 404, 'Party not found');
   if (party.type !== 'labour') throw new DomainError('BAD_PARTY', 422, `${party.name} is not a labour party`);
@@ -314,7 +314,8 @@ export async function labourBalance(db: DbOrTx, partyId: string): Promise<Labour
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(and(eq(journalLines.partyId, partyId), inArray(accounts.systemKey, ['2120', '1150'])))
+    // Pass 10, 3.7: `asOf` gives the position at the end of that day (the labour register).
+    .where(and(eq(journalLines.partyId, partyId), inArray(accounts.systemKey, ['2120', '1150']), asOf ? sql`${journalEntries.date} <= ${asOf}` : undefined))
     .groupBy(accounts.systemKey);
   const zero = { debit: 0, credit: 0, reversedDebit: 0, reversedCredit: 0 };
   const payable = rows.find((r) => r.code === '2120') ?? zero;
