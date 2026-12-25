@@ -37,6 +37,7 @@ import { todayIst } from '../workflow';
 import { inboxQuery } from './WorkflowActions';
 import { useWaitingCount } from './WaitingBadge';
 import { SearchBox, SearchButton } from './Search';
+import { PageHelp } from './PageHelp';
 import { Avatar } from './ui/Avatar';
 import { CountBadge } from './ui/Badge';
 import { Button, buttonClass } from './ui/Button';
@@ -136,6 +137,7 @@ function useCrumbs(): { label: string; to?: string }[] {
   const item = navItemFor(pathname);
   if (pathname === '/account') return [{ label: 'My account' }];
   if (pathname === '/notifications') return [{ label: 'Notifications' }];
+  if (pathname === '/help/words') return [{ label: 'Word list' }];
   if (!item) return [];
   const crumbs: { label: string; to?: string }[] = [{ label: item.label, to: item.path }];
   const rest = pathname.slice(item.path.length).split('/').filter(Boolean);
@@ -498,6 +500,8 @@ function Shell({ me }: { me: SessionUser }) {
           <UpdateNotice />
         </header>
         <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-6 md:pt-7 md:pb-12 print:max-w-none print:p-0">
+          {/* Pass 11, 4.12: one line of help on every screen. */}
+          <PageHelp />
           <Outlet />
         </main>
       </div>

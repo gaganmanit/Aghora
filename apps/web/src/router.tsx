@@ -16,6 +16,7 @@ import { validateNewIndentSearch, validateQuarterSearch } from './routes/searchP
 import { lazyPage } from './lazyPage';
 
 // Pages load on first use (route-level code splitting); see lazyPage.tsx.
+const WordsPage = lazyPage(() => import('./routes/help/WordsPage'), 'WordsPage');
 const AuditPage = lazyPage(() => import('./routes/audit/AuditPage'), 'AuditPage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
 const NotificationsPage = lazyPage(() => import('./routes/alerts/notifications'), 'NotificationsPage');
@@ -288,6 +289,8 @@ const escalationsRoute = createRoute({ getParentRoute: () => appRoute, path: '/e
 const analyticsRoute = createRoute({ getParentRoute: () => appRoute, path: '/analytics', beforeLoad: guardSection('/analytics'), component: AnalyticsPage });
 /** Every signed-in user has notifications; opened from the bell. */
 const notificationsRoute = createRoute({ getParentRoute: () => appRoute, path: '/notifications', component: NotificationsPage });
+// Pass 11, 4.12: the word list, open to everyone signed in.
+const wordsRoute = createRoute({ getParentRoute: () => appRoute, path: '/help/words', component: WordsPage });
 
 const voucherDetailRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -1049,6 +1052,7 @@ const routeTree = rootRoute.addChildren([
     escalationsRoute,
     analyticsRoute,
     notificationsRoute,
+    wordsRoute,
     voucherDetailRoute,
     newBillRoute,
     billDetailRoute,
