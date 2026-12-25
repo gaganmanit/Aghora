@@ -51,6 +51,8 @@ const SUMMARY_LABEL: Array<[source: string, label: string]> = [
   ['hire_overdue', 'Hires past return date'],
   ['wages_unpaid', 'Wages not paid on time'],
   ['completion_near', 'Completion date near'],
+  // Pass 11, 4.14: sites whose headcount reached the watch (3.6); for the site too, and not money.
+  ['headcount_reached', 'Workers to ask about registration'],
 ];
 /** The summary line a statutory_due ticket for a quarterly TDS statement (entity "tds_return:2026-Q3") counts on. */
 export const TDS_STATEMENT_LINE = 'tds_statement_due';
