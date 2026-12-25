@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Badge, Button, DataTable, Drawer, SearchInput, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
+import { Badge, Button, Checkbox, DataTable, Drawer, SearchInput, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
 import { setupText } from '../sales/ProjectSetup';
 import { stateLabel } from '../../states';
 import { ProjectCloseDialog } from './ProjectCloseDialog';
@@ -17,7 +17,9 @@ export function ProjectsTab() {
   const [q, setQ] = useState('');
   // Pass 10, 3.6 (U7): Close opens the check first; nothing acts on the first tap. Reopen is unchanged.
   const [closing, setClosing] = useState<Project | null>(null);
-  const list = useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('/api/projects') });
+  // Pass 12, 4.8: live projects by default; closed ones with Show closed.
+  const [showClosed, setShowClosed] = useState(false);
+  const list = useQuery({ queryKey: ['projects', 'list', showClosed ? 'all' : 'active'], queryFn: () => api<Project[]>(showClosed ? '/api/projects' : '/api/projects?status=active') });
   // Pass 11, 2.4: "Set up: x of y" beside a project until every step is done.
   const setup = useQuery({
     queryKey: ['projects', 'setup'],
@@ -100,6 +102,7 @@ export function ProjectsTab() {
         toolbar={
           <TableToolbar className="justify-between">
             <SearchInput value={q} onChange={setQ} placeholder="Search code, name or site" label="Search projects" className="sm:max-w-sm" />
+            <Checkbox label="Show closed" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />
             <Button icon={Plus} onClick={() => setEditing('new')}>
               Add project
             </Button>

@@ -370,6 +370,8 @@ export interface BookingRow {
   watchedCompletionOn?: string | null;
   /** Review M-12: the kind of the quotation it was booked on ('works' for trade works). */
   quotationKind?: QuotationKind | null;
+  /** Pass 12, 4.8: a trade works booking. */
+  works?: boolean;
   createdAt: string;
 }
 

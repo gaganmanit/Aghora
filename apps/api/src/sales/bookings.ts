@@ -247,6 +247,8 @@ export async function listBookings(db: DbOrTx, f: z.infer<typeof listQuery>) {
       watchedCompletionOn: sql<string | null>`(select ${watchedCompletionSql} from bookings b where b.id = "bookings"."id")`,
       /** Review M-12: 'works' for a trade works booking, so the list names it as the booking page does. */
       quotationKind: sql<'turnkey' | 'works' | null>`(select q.kind from quotations q where q.id = "bookings"."quotation_id")`,
+      /** Pass 12, 4.8: a trade works booking (its phone card says "Trade works", not "Turnkey"). */
+      works: sql<boolean>`coalesce((select q.kind = 'works' from quotations q where q.id = "bookings"."quotation_id"), false)`,
       demandedPaise: moneySum(sql`(select sum(si.total_paise) from sales_invoices si where si.status = 'posted' and si.id in (
         select s.sales_invoice_id from booking_stages s where s.booking_id = "bookings"."id"
         union all select e.sales_invoice_id from booking_extras e where e.booking_id = "bookings"."id"

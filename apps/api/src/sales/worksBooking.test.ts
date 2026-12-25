@@ -144,7 +144,7 @@ describe('accepting and booking a works quotation (Pass 11, 2b.6)', () => {
     refused(await go(w.owner, 'POST', `/api/bookings/${b.id}/final-account/sign`, { signedOn: today }), 409, 'FINAL_ACCOUNT_BY_TRADE_LATER');
     // Review M-12: the bookings list says it is trade works.
     const listed = ok(await go(w.accountant, 'GET', '/api/bookings')).find((r: { id: string }) => r.id === b.id);
-    expect(listed).toMatchObject({ kind: 'turnkey', tier: null, quotationKind: 'works' });
+    expect(listed).toMatchObject({ kind: 'turnkey', tier: null, quotationKind: 'works', works: true });
     // Pass 12, 2.4: handover readiness asks for the final account by trade.
     const read = ok(await go(w.owner, 'GET', `/api/dashboard/handover-readiness?projectId=${b.projectId}`));
     const house = read.projects.flatMap((p: { houses: Array<{ bookingId: string; gates: Array<{ id: string; detail: string }> }> }) => p.houses).find((h: { bookingId: string }) => h.bookingId === b.id);

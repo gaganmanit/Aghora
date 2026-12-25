@@ -1,4 +1,4 @@
-import { formatINR } from '@aghora/shared';
+import { formatINR, JOB_STATUS_LABEL, JOB_STATUSES } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Building2, CalendarClock, ClipboardSignature, Home, IndianRupee, ScrollText } from 'lucide-react';
@@ -8,6 +8,7 @@ import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { DataTable, formatDate, PageHeader, SearchInput, Select, StatCard, TableToolbar, Tabs, type Column } from '../../components/ui';
 import { todayIst } from '../../workflow';
+import { WorksJobsList, type JobStatusFilter } from '../works/WorksJobsList';
 import { BookingStageBadge, Meter, useSalesSummary } from './parts';
 import { BOOKINGS_KEY, compactINR, type BookingRow } from './types';
 
@@ -35,7 +36,10 @@ export function BookingsPage() {
             : t === 'booked'
               ? b.stage === 'booked'
               : b.stage === 'cancelled';
-  const filtered = (list.data ?? []).filter((b) => (!kind || b.kind === kind) && matches(q, b.bookingNo, b.clientName, b.clientPhone, b.unitNo, b.projectCode, b.projectName, b.channelPartnerName));
+  // Pass 12, 4.8: "Trade works" is the works jobs list by status; "Turnkey houses" leaves them out.
+  const kindOf = (b: BookingRow) => (b.works || b.quotationKind === 'works' ? 'works' : b.kind);
+  const [jobStatus, setJobStatus] = useState<JobStatusFilter>('');
+  const filtered = (list.data ?? []).filter((b) => (!kind || kindOf(b) === kind) && matches(q, b.bookingNo, b.clientName, b.clientPhone, b.unitNo, b.projectCode, b.projectName, b.channelPartnerName));
   const rows = filtered.filter((b) => inTab(b, tab));
   const count = (t: Tab) => (list.data ? filtered.filter((b) => inTab(b, t)).length : undefined);
   const active = (list.data ?? []).filter((b) => b.stage !== 'cancelled');
@@ -136,6 +140,29 @@ export function BookingsPage() {
         ]}
       />
       <ErrorBanner error={list.error} />
+      {kind === 'works' ? (
+        <div className="space-y-3">
+          <TableToolbar>
+            <SearchInput value={q} onChange={setQ} placeholder="Search client, booking or site" label="Search trade works jobs" />
+            <Select aria-label="Kind" wrapperClassName="sm:w-48" value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">Turnkey and units</option>
+              <option value="turnkey">Turnkey houses</option>
+              <option value="works">Trade works</option>
+              <option value="unit">Unit sales</option>
+            </Select>
+            <Select aria-label="Job status" wrapperClassName="sm:w-52" value={jobStatus} onChange={(e) => setJobStatus(e.target.value as JobStatusFilter)}>
+              <option value="">All but closed</option>
+              {JOB_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {JOB_STATUS_LABEL[s]}
+                </option>
+              ))}
+              <option value="all">All, closed too</option>
+            </Select>
+          </TableToolbar>
+          <WorksJobsList status={jobStatus} q={q} />
+        </div>
+      ) : (
       <DataTable
         label="Bookings"
         columns={columns}
@@ -150,6 +177,7 @@ export function BookingsPage() {
             <Select aria-label="Kind" wrapperClassName="sm:w-48" value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="">Turnkey and units</option>
               <option value="turnkey">Turnkey houses</option>
+              <option value="works">Trade works</option>
               <option value="unit">Unit sales</option>
             </Select>
           </TableToolbar>
@@ -165,7 +193,7 @@ export function BookingsPage() {
               <div className="min-w-0">
                 <p className="truncate text-[15px] font-medium text-slate-900">{b.clientName}</p>
                 <p className="mt-0.5 text-label text-slate-500 tabular-nums">
-                  {b.bookingNo} · {b.kind === 'turnkey' ? 'Turnkey' : `Unit ${b.unitNo}`}
+                  {b.bookingNo} · {kindOf(b) === 'works' ? 'Trade works' : b.kind === 'turnkey' ? 'Turnkey' : `Unit ${b.unitNo}`}
                 </p>
               </div>
               <BookingStageBadge stage={b.stage} holdUntil={b.holdUntil} registeredOn={b.registeredOn} size="sm" />
@@ -180,6 +208,7 @@ export function BookingsPage() {
           </div>
         )}
       />
+      )}
     </div>
   );
 }

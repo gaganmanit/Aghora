@@ -40,7 +40,9 @@ beforeEach(() => {
 
 it('a works booking reads Trade works, a house reads Turnkey house', async () => {
   renderApp('/bookings');
-  const works = await screen.findByText('Trade works');
+  // Pass 12, 4.8: the Kind filter offers "Trade works" too; the row's own label is the one in the table.
+  await screen.findByText('Turnkey house, Premium');
+  const works = screen.getAllByText('Trade works').find((el) => el.closest('tr, li'))!;
   expect(works.closest('tr, li')!.textContent).toContain('Mrs N. Saxena (fictional)');
   expect(works.closest('tr, li')!.textContent).not.toContain('Turnkey house');
   expect(screen.getByText('Turnkey house, Premium')).toBeTruthy();

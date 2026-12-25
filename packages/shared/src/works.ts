@@ -520,3 +520,19 @@ export const JOB_MONEY_TEXT = {
   soFar: "actual so far",
   notAssigned: "Not assigned",
 } as const;
+
+/**
+ * Pass 12, 4.8: a works job's status, read from records and never set by hand (the first that
+ * applies): Closed (its project is closed), Settled (final account signed, its bill or credit notes
+ * posted, nothing left to pay), Awaiting payment (signed, a balance left), Finished, not billed
+ * (every line measured to its agreed quantity, the final account not signed), else Running.
+ */
+export const JOB_STATUSES = ["running", "finished_not_billed", "awaiting_payment", "settled", "closed"] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
+  running: "Running",
+  finished_not_billed: "Finished, not billed",
+  awaiting_payment: "Awaiting payment",
+  settled: "Settled",
+  closed: "Closed",
+};

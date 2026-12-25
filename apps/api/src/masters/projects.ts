@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, geofenceRule, projectCreateSchema, projectPatchSchema, projectReraSchema } from '@aghora/shared';
+import { ERROR_MESSAGES, geofenceRule, PROJECT_STATUSES, projectCreateSchema, projectPatchSchema, projectReraSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
@@ -36,13 +36,16 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
   await projectCloseRoutes(app);
 
   /** All projects, or only the assigned ones for a supervisor. */
+  // Pass 12, 4.8: ?status=active|closed; with no parameter every project, as before.
+  const listQuery = z.object({ status: z.enum(PROJECT_STATUSES).optional() });
   app.get('/api/projects', { preHandler: app.authenticate }, async (req) => {
     const { role, projectIds } = req.user;
+    const { status } = listQuery.parse(req.query);
     if (role === 'supervisor' && projectIds.length === 0) return [];
     return app.db
       .select()
       .from(projects)
-      .where(role === 'supervisor' ? inArray(projects.id, projectIds) : undefined)
+      .where(and(role === 'supervisor' ? inArray(projects.id, projectIds) : undefined, status ? eq(projects.status, status) : undefined))
       .orderBy(projects.code);
   });
 

@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { copyJobMeasurementSchema, woFromJobSchema } from '@aghora/shared';
+import { copyJobMeasurementSchema, JOB_STATUSES, TRADES, woFromJobSchema } from '@aghora/shared';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import { withPeople } from '../approvals/workflow.js';
 import { actorAndAudit } from '../sales/common.js';
 import { payBillsRoutes } from '../contracts/payBills.js';
 import { officeOnly } from '../sales/common.js';
 import { jobMoney } from './jobMoney.js';
+import { worksJobs } from './list.js';
 import { copyableJobMeasurements, copyJobMeasurement, workOrderFromJob } from './workOrderFromJob.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -49,5 +50,19 @@ export async function worksGroup4Routes(app: FastifyInstance): Promise<void> {
     reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
     return app.db.transaction((tx) => jobMoney(tx, req.user, id), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  // --- 4.8: the list of trade works jobs, by status (office roles) -------------------------------
+
+  const worksJobsQuery = z.object({
+    status: z.enum([...JOB_STATUSES, 'all']).optional(),
+    trade: z.enum(TRADES).optional(),
+    supervisorId: z.string().uuid().optional(),
+    q: z.string().trim().max(100).optional(),
+  });
+  app.get('/api/works-jobs', { preHandler: officeOnly(app) }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const f = worksJobsQuery.parse(req.query);
+    return app.db.transaction((tx) => worksJobs(tx, req.user, f), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 }
