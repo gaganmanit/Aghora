@@ -36,6 +36,7 @@ import {
 import { bpsLabel, docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { ContractorDrawer, tradeText } from './ContractorsPage';
+import { PayBillsDialog } from './PayBillsDialog';
 import { RateCardDrawer } from './RateCardDrawer';
 import { ModelBadge, raBillName, useNorms, WoStatusBadge } from './parts';
 import { CONTRACTORS_KEY, CONTRACTORS_PATH, contractorKey, RATE_CARDS_KEY, type ContractorDetail, type RateCard, type RateItem } from './types';
@@ -55,7 +56,10 @@ function ContractorView({ c }: { c: ContractorDetail }) {
   const me = useMe().data!;
   const [editing, setEditing] = useState(false);
   const [card, setCard] = useState<RateCard | 'new' | null>(null);
+  const [paying, setPaying] = useState(false);
   const canManage = can(me.role, 'contracts.manage');
+  // Pass 12, 4.4: one payment for his bills on several jobs (owner and accountant).
+  const canPay = can(me.role, 'vouchers.create');
   // Pass 8, 3.5: "We owe ₹x" and the statement, as on a supplier's page (1.8).
   const seesBalance = can(me.role, 'reports.view') || can(me.role, 'vouchers.create');
   const p = c.profile;
@@ -135,6 +139,11 @@ function ContractorView({ c }: { c: ContractorDetail }) {
           (canManage || seesBalance) && (
             <>
               {seesBalance && <PartyBalance partyId={c.id} />}
+              {canPay && (
+                <Button variant="secondary" icon={Wallet} onClick={() => setPaying(true)}>
+                  Pay
+                </Button>
+              )}
               {canManage && (
                 <Button variant="secondary" icon={Pencil} onClick={() => setEditing(true)}>
                   {p ? 'Edit profile' : 'Set up profile'}
@@ -241,6 +250,7 @@ function ContractorView({ c }: { c: ContractorDetail }) {
         </Card>
       </div>
 
+      {paying && <PayBillsDialog partyId={c.id} partyName={c.name} onClose={() => setPaying(false)} />}
       {editing && <ContractorDrawer contractor={c} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
       {card && <RateCardDrawer contractorId={c.id} card={card === 'new' ? undefined : card} onClose={() => setCard(null)} />}
     </div>

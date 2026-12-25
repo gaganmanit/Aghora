@@ -102,6 +102,7 @@ export const CONFLICT_MESSAGES = {
   JV_OPERATOR_CHANGED: RECOVERY.otherLogin('approval'),
   JV_PAYMENT_OPERATOR_CHANGED: RECOVERY.otherLogin('payment'),
   JV_PAYMENT_REQUEST_CHANGED: RECOVERY.savedDifferently('payment'),
+  PAY_BILLS_REQUEST_CHANGED: RECOVERY.savedDifferently('payment'),
   LEAD_CHANGED: RECOVERY.changed('lead'),
   LEAD_OPERATOR_CHANGED: RECOVERY.otherLogin('lead'),
   NOTIFICATION_OPERATOR_CHANGED: RECOVERY.otherLogin('list of notifications'),
@@ -635,6 +636,9 @@ export const ERROR_MESSAGES = {
   JOB_MEASUREMENT_COPIED: "This client measurement is already copied into the contractor's book for this order. Open that copy instead.",
   /** 4.3: `left` is "₹4,000". */
   OPENING_ADVANCE_MORE_THAN_LEFT: (left: string) => `Only ${left} of this advance from before the ERP is left to apply. Apply ${left} or less.`,
+  PAY_BILL_MORE_THAN_DUE: (bill: string, amount: string) => `${bill}: this is more than can be paid on this bill now. Pay ${amount} or less.`,
+  PAY_BILL_NOT_OPEN: 'A bill ticked is not a posted bill of this party. Reload the list and tick again.',
+  JOB_LINE_NOT_ON_SITE: "A line ticked is not a line of this site's job. Reload the job and tick again.",
   OPENING_ADVANCE_RECOVERED: "Part of this advance is already recovered on an RA bill, so it cannot be taken off the order. It is recovered on the order's next bills.",
   NOTHING_TO_COPY: "Nothing on this client measurement can be copied: none of its lines is on this order in the same kind of unit. Link the job's lines to this order first.",
 } as const;

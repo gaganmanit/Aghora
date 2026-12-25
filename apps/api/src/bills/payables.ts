@@ -12,7 +12,7 @@ import { accounts, journalEntries } from '../db/schema/accounting.js';
 import { purchaseBills } from '../db/schema/bills.js';
 import { raBills } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { voucherLines, vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
+import { voucherLines, voucherPayables, vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { createVoucher, registerVoucherGuard, waitingPayments, type VoucherDetail, type VoucherDoc } from '../vouchers/service.js';
 
@@ -257,6 +257,14 @@ export async function assertNoPaymentWaiting(tx: Tx, kind: PayableKind, id: stri
     .where(and(eq(vouchers.payableKind, kind), eq(vouchers.payableId, id), inArray(vouchers.status, ['draft', 'submitted', 'verified'])))
     .limit(1);
   if (v) throw new DomainError('BILL_PAYMENT_WAITING', 409, ERROR_MESSAGES.BILL_PAYMENT_WAITING);
+  // Pass 12, 4.4: nor while a payment for several bills, this one among them, waits.
+  const [many] = await tx
+    .select({ id: vouchers.id })
+    .from(voucherPayables)
+    .innerJoin(vouchers, eq(vouchers.id, voucherPayables.voucherId))
+    .where(and(eq(voucherPayables.payableKind, kind), eq(voucherPayables.payableId, id), inArray(vouchers.status, ['draft', 'submitted', 'verified'])))
+    .limit(1);
+  if (many) throw new DomainError('BILL_PAYMENT_WAITING', 409, ERROR_MESSAGES.BILL_PAYMENT_WAITING);
 }
 
 /** Pay status of each posted purchase bill in `rows` (bills list badges); others are left out. */

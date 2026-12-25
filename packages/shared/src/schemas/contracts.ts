@@ -671,3 +671,21 @@ export const openingAdvanceApplySchema = z
 export type OpeningAdvanceApply = z.infer<typeof openingAdvanceApplySchema>;
 /** The recovery share offered when the order has none of its own. */
 export const OPENING_ADVANCE_DEFAULT_RECOVERY_BPS = 1000;
+
+/** Pass 12, 4.4: POST /api/parties/:id/pay-bills, one payment for several of the party's bills. */
+export const payBillsSchema = z
+  .object({
+    date: dateSchema,
+    cashBankAccountId: uuid,
+    instrumentRef: z.string().trim().min(1).max(40).nullish(),
+    bills: z
+      .array(z.object({ kind: z.enum(["ra_bill", "purchase_bill"]), id: uuid, amountPaise: z.number().int().min(1).max(MAX_LINE_PAISE) }).strict())
+      .min(1)
+      .max(50)
+      .refine((b) => new Set(b.map((x) => `${x.kind}:${x.id}`)).size === b.length, { message: "Each bill once" }),
+    requestId: uuid,
+  })
+  .strict();
+export type PayBills = z.infer<typeof payBillsSchema>;
+/** What the pay dialog says when the ticked bills skip an older open bill. */
+export const PAY_BILLS_OLDER_FIRST_NOTE = "Older bills stay first in the books: this payment settles the oldest open bill first.";

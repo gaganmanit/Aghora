@@ -4,6 +4,7 @@ import { copyJobMeasurementSchema, woFromJobSchema } from '@aghora/shared';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import { withPeople } from '../approvals/workflow.js';
 import { actorAndAudit } from '../sales/common.js';
+import { payBillsRoutes } from '../contracts/payBills.js';
 import { copyableJobMeasurements, copyJobMeasurement, workOrderFromJob } from './workOrderFromJob.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -14,6 +15,9 @@ const idParams = z.object({ id: z.string().uuid() });
  * and the budget here.
  */
 export async function worksGroup4Routes(app: FastifyInstance): Promise<void> {
+  // --- 4.4: one payment for a party's bills on several jobs ------------------------------------
+  await payBillsRoutes(app);
+
   // --- 4.2: a work order from the job's lines (owner and manager: it shows our cost) ------------
 
   app.post('/api/bookings/:id/work-order', { preHandler: [app.authenticate, requireRole('owner', 'manager'), requirePermission('contracts.manage')] }, async (req, reply) => {

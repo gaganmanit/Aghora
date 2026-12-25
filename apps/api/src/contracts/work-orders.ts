@@ -164,7 +164,7 @@ async function linkedJobLines(db: DbOrTx, input: WoCreate) {
     .innerJoin(bookings, eq(bookings.id, jobLines.bookingId))
     .where(inArray(jobLines.id, ids));
   const out = new Map(rows.filter((r) => r.projectId === input.projectId && r.stage !== 'cancelled').map((r) => [r.line.id, r.line]));
-  if (ids.some((id) => !out.has(id))) throw new DomainError('UNKNOWN_REFERENCE', 422, "A line ticked is not a line of this site's job");
+  if (ids.some((id) => !out.has(id))) throw new DomainError('UNKNOWN_REFERENCE', 422, ERROR_MESSAGES.JOB_LINE_NOT_ON_SITE);
   return out;
 }
 

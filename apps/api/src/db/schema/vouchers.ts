@@ -1,5 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
-import { bigint, check, date, index, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { accounts, journalEntries } from './accounting.js';
 import { users } from './identity.js';
 import { dmsDocuments } from './dms.js';
@@ -88,6 +88,51 @@ export const voucherLines = pgTable(
 );
 
 export type VoucherLineRow = typeof voucherLines.$inferSelect;
+
+/**
+ * Pass 12, 4.4: the bills one payment voucher is for, when it pays several (the voucher's own
+ * `payable_kind` stays null). Settlement stays oldest first over the party's bills; these rows
+ * keep each bill's amount checked on submit and approve, and stop a bill being cancelled while
+ * the payment waits.
+ */
+export const voucherPayables = pgTable(
+  'voucher_payables',
+  {
+    voucherId: uuid('voucher_id')
+      .notNull()
+      .references(() => vouchers.id),
+    payableKind: text('payable_kind', { enum: ['purchase_bill', 'ra_bill'] }).notNull(),
+    payableId: uuid('payable_id').notNull(),
+    amountPaise: bigint('amount_paise', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.voucherId, t.payableKind, t.payableId] }),
+    check('voucher_payables_kind_check', sql`${t.payableKind} in ('purchase_bill','ra_bill')`),
+    check('voucher_payables_amount_check', sql`${t.amountPaise} > 0`),
+    index('voucher_payables_payable_idx').on(t.payableKind, t.payableId),
+  ],
+);
+
+/** Pass 12, 4.4: the request id of a several-bill payment; a retry returns the first voucher. */
+export const partyPaymentRequests = pgTable(
+  'party_payment_requests',
+  {
+    requestId: uuid('request_id').primaryKey(),
+    partyId: uuid('party_id')
+      .notNull()
+      .references(() => parties.id),
+    requestFingerprint: text('request_fingerprint').notNull(),
+    voucherId: uuid('voucher_id')
+      .notNull()
+      .unique()
+      .references(() => vouchers.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('party_payment_requests_fingerprint_check', sql`${t.requestFingerprint} ~ '^[0-9a-f]{64}$'`)],
+);
 
 /**
  * Pass 8, 1.4: the partners' year-end journal of a financial year ("26-27"), one per year,
