@@ -1,4 +1,4 @@
-import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL, siteCashDayWarning } from '@aghora/shared';
+import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, ERROR_MESSAGES, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL, siteCashDayWarning } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Calculator, CalendarDays, FolderKanban, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
@@ -13,6 +13,7 @@ import { useWorkflowActions } from '../../components/WorkflowActions';
 import { useSettings } from '../../masterData';
 import { PhotosCard, SiteSelect } from './parts';
 import { CashCountDialog, differenceText, useCashCounts } from './CashCountDialog';
+import { SiteFloatDialog } from './SiteFloatDialog';
 import { rupees, SITE_CASH_PATH, siteCashDocKey, useSiteCash, type SiteCashDetail, type SiteCashEntry } from './SiteCashForm';
 
 /** What an entry was for: the head of a spend, or the labourer given kharchi. */
@@ -32,6 +33,9 @@ export function SiteCashPage() {
   const mayRecord = !!me && can(me.role, 'site_cash.record');
   // Pass 10, 3.5: count the cash in the box against the books.
   const [counting, setCounting] = useState(false);
+  // Pass 11, 3.7: the office gives the site its cash from here.
+  const [floating, setFloating] = useState(false);
+  const mayGiveFloat = !!me && can(me.role, 'vouchers.create');
   const counts = useCashCounts(projectId);
   const lastCount = counts.data?.rows[0];
   const columns: Column<SiteCashEntry>[] = [
@@ -80,13 +84,32 @@ export function SiteCashPage() {
               sub={lastCount ? `${formatDate(lastCount.countedOn)} · ${differenceText(lastCount.differencePaise)}` : 'Count the cash in the box each month'}
             />
           </div>
-          {mayRecord && site.data && (
-            <div className="mb-4">
-              <Button variant="secondary" icon={Calculator} onClick={() => setCounting(true)}>
-                Count cash
-              </Button>
+          {/* Pass 11, 3.7: a site with no cash yet, or short once the entries waiting are approved. */}
+          {site.data && site.data.floatGiven === false && (
+            <Callout tone="info" className="mb-4">
+              {ERROR_MESSAGES.SITE_NO_FLOAT}
+            </Callout>
+          )}
+          {!!site.data?.cashShortPaise && (
+            <Callout tone="warning" role="status" className="mb-4">
+              {ERROR_MESSAGES.SITE_CASH_SHORT(rupees(site.data.cashShortPaise))}
+            </Callout>
+          )}
+          {site.data && (mayRecord || mayGiveFloat) && (
+            <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+              {mayRecord && (
+                <Button variant="secondary" icon={Calculator} onClick={() => setCounting(true)}>
+                  Count cash
+                </Button>
+              )}
+              {mayGiveFloat && (
+                <Button variant="secondary" icon={Wallet} onClick={() => setFloating(true)}>
+                  Give site float
+                </Button>
+              )}
             </div>
           )}
+          {floating && site.data && <SiteFloatDialog project={site.data.project} cashShortPaise={site.data.cashShortPaise ?? 0} onClose={() => setFloating(false)} />}
           {counting && site.data && <CashCountDialog projectId={projectId} bookPaise={site.data.cashHeldPaise} onClose={() => setCounting(false)} />}
           {!!site.data?.unassignedPaise && site.data.siteCashAccountId && (
             <p className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">

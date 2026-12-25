@@ -81,6 +81,29 @@ export async function cashHeld(db: DbOrTx, projectId: string, asOf?: string): Pr
   return Number(row?.paise ?? 0);
 }
 
+/**
+ * Pass 11, 3.7: how far the site's cash falls below zero once the spends and kharchi not yet
+ * approved are taken from it (`cashHeld` less every entry still draft, submitted or verified), or 0.
+ * The spend still saves; the form and the site cash page say "Cash short ₹x. The office gives a float."
+ */
+export async function cashShortPaise(db: DbOrTx, projectId: string): Promise<number> {
+  const [waiting] = await db
+    .select({ paise: sql<string>`coalesce(sum(${siteCashEntries.amountPaise}), 0)::text` })
+    .from(siteCashEntries)
+    .where(and(eq(siteCashEntries.projectId, projectId), inArray(siteCashEntries.status, ['draft', 'submitted', 'verified'])));
+  return Math.max(0, Number(waiting?.paise ?? 0) - (await cashHeld(db, projectId)));
+}
+
+/** Pass 11, 3.7: whether the site has ever been given cash (any debit on Site Imprest for it). */
+export async function floatGiven(db: DbOrTx, projectId: string): Promise<boolean> {
+  const imprest = await systemAccount(db, SITE_IMPREST_ACCOUNT);
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(journalLines)
+    .where(and(eq(journalLines.accountId, imprest.id), eq(journalLines.projectId, projectId), sql`${journalLines.debitPaise} > 0`));
+  return (row?.n ?? 0) > 0;
+}
+
 async function checkEntry(db: DbOrTx, input: SiteCashCreate, user: AuthUser) {
   assertProjectAccess(user, input.projectId);
   const [p] = await db.select({ status: projects.status, code: projects.code }).from(projects).where(eq(projects.id, input.projectId));
@@ -184,7 +207,8 @@ export async function createSiteCash(tx: Tx, input: SiteCashCreate, user: AuthUs
     .returning({ id: siteCashEntries.id });
   const after = await getSiteCash(tx, row!.id);
   await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'site_cash_entries', entityId: row!.id, after });
-  return after;
+  // Pass 11, 3.7: the spend saves as before; the answer says how short the site's cash is now.
+  return { ...after, cashShortPaise: await cashShortPaise(tx, input.projectId) };
 }
 
 export async function updateSiteCash(tx: Tx, id: string, patch: SiteCashPatch, user: AuthUser, audit: AuditInfo = {}, expectedRevision?: string) {
@@ -330,7 +354,15 @@ export async function siteCashRoutes(app: FastifyInstance): Promise<void> {
     assertSeesSite(req.user, id);
     const [project] = await app.db.select({ id: projects.id, code: projects.code, name: projects.name }).from(projects).where(eq(projects.id, id));
     if (!project) throw docNotFound();
-    const body = { project, cashHeldPaise: await cashHeld(app.db, id), heads: await siteCashHeads(app.db), entries: await listSiteCash(app.db, { projectId: id }) };
+    const body = {
+      project,
+      cashHeldPaise: await cashHeld(app.db, id),
+      // Pass 11, 3.7: cash short once the entries waiting are approved, and whether the site has ever had a float.
+      cashShortPaise: await cashShortPaise(app.db, id),
+      floatGiven: await floatGiven(app.db, id),
+      heads: await siteCashHeads(app.db),
+      entries: await listSiteCash(app.db, { projectId: id }),
+    };
     if (req.user.role === 'supervisor') return body;
     // Review I-1: the office also sees cash on 1160 that names no site, to assign it with a journal.
     const imprest = await systemAccount(app.db, SITE_IMPREST_ACCOUNT);
@@ -351,7 +383,7 @@ export async function siteCashRoutes(app: FastifyInstance): Promise<void> {
     const body = siteCashCreateSchema.parse(req.body);
     const created = await app.db.transaction(async (tx) => {
       const saved = await createSiteCash(tx, body, req.user, actorAndAudit(req).audit);
-      return view(tx, saved.id);
+      return { ...(await view(tx, saved.id)), cashShortPaise: saved.cashShortPaise };
     });
     return reply.status(201).send(created);
   });

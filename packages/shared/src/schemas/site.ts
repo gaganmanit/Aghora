@@ -337,3 +337,19 @@ export const projectCloseSchema = z
   .object({ reason: z.string().trim().max(300).nullish().transform((r) => r || null) })
   .strict();
 export type ProjectClose = z.infer<typeof projectCloseSchema>;
+
+/**
+ * POST /api/site-cash/float (Pass 11, 3.7): the office gives a site its cash. Drafts a contra
+ * voucher (Dr Site Imprest 1160 for the site, Cr the chosen cash or bank ledger) that goes through
+ * the voucher workflow. One request id per float meant: a retry returns the first voucher.
+ */
+export const siteFloatSchema = z
+  .object({
+    projectId: z.string().uuid().transform((id) => id.toLowerCase()),
+    fromAccountId: z.string().uuid().transform((id) => id.toLowerCase()),
+    amountPaise: z.number().int().positive("Enter an amount above zero").max(10_000_000_00),
+    date: dateSchema,
+    requestId: z.string().uuid().transform((id) => id.toLowerCase()),
+  })
+  .strict();
+export type SiteFloat = z.infer<typeof siteFloatSchema>;

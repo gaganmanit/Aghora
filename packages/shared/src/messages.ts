@@ -149,6 +149,8 @@ export const CONFLICT_MESSAGES = {
   IMPORT_REQUEST_CHANGED: RECOVERY.savedDifferently('list'),
   // Pass 11, Group 2b.
   TRADE_RATE_CHANGED: RECOVERY.changed('trade rate') + ' Check its rates first.',
+  // Pass 11, Group 3.
+  SITE_FLOAT_REQUEST_CHANGED: RECOVERY.savedDifferently('site float'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -542,4 +544,7 @@ export const ERROR_MESSAGES = {
   HEADCOUNT_ANSWERED: 'The answer for this site is already recorded.',
   HEADCOUNT_ANSWER_BEFORE: (reached: string) => `The answer date cannot be before the day the headcount was reached (${reached}).`,
   HEADCOUNT_ANSWER_FUTURE: 'The answer date cannot be after today.',
+  SITE_FLOAT_FROM: 'Give the float from the office cash or a bank account, not from site cash.',
+  SITE_CASH_SHORT: (amount: string) => `Cash short ${amount}. The office gives a float.`,
+  SITE_NO_FLOAT: 'No cash given to this site yet.',
 } as const;

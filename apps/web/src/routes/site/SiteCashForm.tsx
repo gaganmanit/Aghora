@@ -1,4 +1,4 @@
-import { formatINR, type SiteCashKind } from '@aghora/shared';
+import { ERROR_MESSAGES, formatINR, type SiteCashKind } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Send } from 'lucide-react';
@@ -43,6 +43,10 @@ export interface SiteCashDetail extends SiteCashEntry, DocCreator {
 export interface SiteCashSite {
   project: { id: string; code: string; name: string };
   cashHeldPaise: number;
+  /** Pass 11, 3.7: how far the cash falls below zero once the entries waiting are approved (0 when it does not). */
+  cashShortPaise?: number;
+  /** Pass 11, 3.7: whether the site has ever been given cash. */
+  floatGiven?: boolean;
   /** Office only (I-1): cash on 1160 that names no site, and the 1160 ledger to move it with. */
   unassignedPaise?: number;
   siteCashAccountId?: string;
@@ -98,6 +102,9 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
     photos: kind === 'spend' && photos.length === 0 ? 'photo' : undefined,
   };
   const valid = Object.values(errors).every((e) => !e);
+  // Pass 11, 3.7: the site's cash after the entries waiting and this one, below zero.
+  const waitingPaise = (site.data?.entries ?? []).filter((e) => e.status === 'draft' || e.status === 'submitted' || e.status === 'verified').reduce((t, e) => t + e.amountPaise, 0);
+  const shortAfter = site.data && !saved.current && amount && amount > 0 ? Math.max(0, waitingPaise + amount - site.data.cashHeldPaise) : 0;
   const show = (k: keyof typeof errors) => (tried ? errors[k] : undefined);
 
   const send = useMutation({
@@ -164,6 +171,12 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
           </Field>
           {site.data && (
             <p className="-mt-2 text-sm font-medium text-slate-700 tabular-nums">{`Cash at site: ${rupees(site.data.cashHeldPaise)}`}</p>
+          )}
+          {/* Pass 11, 3.7: the entry still saves; the supervisor and the office are told the site is short. */}
+          {shortAfter > 0 && (
+            <p role="status" className="-mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {ERROR_MESSAGES.SITE_CASH_SHORT(rupees(shortAfter))}
+            </p>
           )}
           {kind === 'spend' ? (
             <Field label="What for" error={show('accountId') ?? serverSays('SITE_CASH_HEAD')}>

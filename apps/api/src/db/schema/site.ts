@@ -9,6 +9,7 @@ import {
   integer,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -19,7 +20,7 @@ import { materialNorms, workOrderItems } from './contracts.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { items } from './procurement.js';
-import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
+import { DOC_STATUSES, postedCheckSql, vouchers } from './vouchers.js';
 import { accounts, journalEntries } from './accounting.js';
 
 /**
@@ -304,5 +305,29 @@ export const siteCashCounts = pgTable(
     check('site_cash_counts_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
     uniqueIndex('site_cash_counts_request_unique').on(t.countedBy, t.requestId).where(sql`${t.requestId} is not null`),
     index('site_cash_counts_project_idx').on(t.projectId, t.countedOn),
+  ],
+);
+
+/**
+ * Pass 11, 3.7 (research R4, U11): a site float drafted under a request id (a contra voucher, Dr Site
+ * Imprest 1160 for the site, Cr cash or bank). A retry returns the first voucher.
+ */
+export const siteFloatRequests = pgTable(
+  'site_float_requests',
+  {
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    requestId: uuid('request_id').notNull(),
+    requestFingerprint: text('request_fingerprint').notNull(),
+    voucherId: uuid('voucher_id')
+      .notNull()
+      .unique()
+      .references(() => vouchers.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'site_float_requests_pkey', columns: [t.createdBy, t.requestId] }),
+    check('site_float_requests_fingerprint_check', sql`${t.requestFingerprint} ~ '^[0-9a-f]{64}$'`),
   ],
 );
