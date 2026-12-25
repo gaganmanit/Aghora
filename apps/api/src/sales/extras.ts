@@ -24,6 +24,7 @@ import { agreeExtraLines, assertExtraWithdrawable, extraCostPaise, extraLinesOf,
 import { isWorksBooking } from '../works/jobLines.js';
 import { seesCost } from './tiers.js';
 import { linkChoiceExtra } from './choices.js';
+import { bookingDocument } from './credits.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 import { logActivity } from './leads.js';
 
@@ -43,6 +44,9 @@ const extraColumns = {
   agreedDocumentId: bookingExtras.agreedDocumentId,
   agreedDocumentTitle: dmsDocuments.title,
   withdrawnReason: bookingExtras.withdrawnReason,
+  planChange: bookingExtras.planChange,
+  consentDocumentId: bookingExtras.consentDocumentId,
+  architectNoteDocumentId: bookingExtras.architectNoteDocumentId,
   demandedAt: bookingExtras.demandedAt,
   dueDate: bookingExtras.dueDate,
   invoiceId: bookingExtras.salesInvoiceId,
@@ -148,14 +152,24 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
           .where(and(eq(dmsDocuments.id, body.documentId), eq(dmsDocuments.category, 'client'), eq(dmsDocuments.partyId, b.clientPartyId), isNull(dmsDocuments.archivedAt)));
         if (!doc) throw refuse('EXTRA_DOCUMENT', 422);
       }
+      // Pass 12, 3.2: on a project with a RERA number, say whether the extra changes the sanctioned
+      // plan; a change needs the allottee's signed consent and the architect's or engineer's note.
+      const [project] = await tx.select({ reraNo: projects.reraNo }).from(projects).where(eq(projects.id, b.projectId));
+      const registered = !!project?.reraNo;
+      if (registered && (body.planChange === undefined || body.planChange === null)) throw refuse('EXTRA_PLAN_CHANGE_ANSWER', 422);
+      const planChange = registered ? body.planChange! : null;
+      if (planChange && !((await bookingDocument(tx, body.consentDocumentId, b)) && (await bookingDocument(tx, body.architectNoteDocumentId, b)))) {
+        throw refuse('EXTRA_PLAN_CHANGE_PAPERS', 422);
+      }
+      const papers = planChange ? { consentDocumentId: body.consentDocumentId!, architectNoteDocumentId: body.architectNoteDocumentId! } : {};
       const now = new Date();
       await tx
         .update(bookingExtras)
-        .set({ status: 'agreed', agreedNote: body.note, agreedBy: actor.id, agreedAt: now, agreedDocumentId: body.documentId!, updatedAt: now })
+        .set({ status: 'agreed', agreedNote: body.note, agreedBy: actor.id, agreedAt: now, agreedDocumentId: body.documentId!, planChange, ...papers, updatedAt: now })
         .where(eq(bookingExtras.id, id));
       // Pass 12, 3.1: the extra's lines join the job's lines; its reductions lower theirs.
       const jobLineIds = await agreeExtraLines(tx, b.id, id);
-      await writeAudit(tx, { actor, ...audit, action: 'agree', entity: 'booking_extras', entityId: id, before: { status: e.status }, after: { status: 'agreed', note: body.note, documentId: body.documentId, ...(jobLineIds.length ? { jobLineIds } : {}) } });
+      await writeAudit(tx, { actor, ...audit, action: 'agree', entity: 'booking_extras', entityId: id, before: { status: e.status }, after: { status: 'agreed', note: body.note, documentId: body.documentId, planChange, ...papers, ...(jobLineIds.length ? { jobLineIds } : {}) } });
       if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Client agreed to extra ${e.extraNo} on ${b.bookingNo}: ${e.description}`, actor.id, { type: 'booking', id: b.id });
     });
     return extraRow(app.db, id);
@@ -237,7 +251,11 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const withCost = seesCost(req.user.role);
     const { extras, extrasAgreedPaise } = await bookingExtrasOf(app.db, id, withCost);
+    // 3.2: agreeing an extra on a project with a RERA number asks whether it changes the sanctioned plan.
+    const [p] = await app.db.select({ reraNo: projects.reraNo }).from(bookings).innerJoin(projects, eq(projects.id, bookings.projectId)).where(eq(bookings.id, id));
+    if (!p) throw notFound('Booking');
     return {
+      asksPlanChange: !!p.reraNo,
       extrasAgreedPaise,
       extras: extras.map((e) => {
         if (!withCost || e.lines.length === 0) return e;

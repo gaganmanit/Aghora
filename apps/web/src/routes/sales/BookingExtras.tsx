@@ -202,7 +202,19 @@ function AgreeDialog({ b, e, onClose, onDone }: { b: BookingDetail; e: BookingEx
     queryKey: ['dms-client-docs', b.client.id],
     queryFn: () => api<ClientDoc[]>(`/api/dms/documents?${new URLSearchParams({ category: 'client', partyId: b.client.id })}`),
   });
-  const ok = note.trim().length >= 5 && (!!file || !!existing);
+  // Pass 12, 3.2: on a project with a RERA number, whether the extra changes the sanctioned plan, and its two papers.
+  const info = useQuery({ queryKey: [...SALES_ROOT, 'extras', b.id], queryFn: () => api<{ asksPlanChange?: boolean }>(`/api/bookings/${b.id}/extras`) });
+  const asks = !!info.data?.asksPlanChange;
+  const [planChange, setPlanChange] = useState<boolean | null>(null);
+  const [consent, setConsent] = useState('');
+  const [architect, setArchitect] = useState('');
+  const projectDocs = useQuery({
+    queryKey: ['dms-project-docs', b.projectId],
+    queryFn: () => api<ClientDoc[]>(`/api/dms/documents?${new URLSearchParams({ category: 'project', projectId: b.projectId })}`),
+    enabled: asks && planChange === true,
+  });
+  const papers = [...(docs.data ?? []).filter((d) => d.partyId === b.client.id), ...(projectDocs.data ?? [])];
+  const ok = note.trim().length >= 5 && (!!file || !!existing) && (!asks || planChange !== null);
   const save = useMutation({
     mutationFn: async () => {
       let documentId = existing;
@@ -217,7 +229,8 @@ function AgreeDialog({ b, e, onClose, onDone }: { b: BookingDetail; e: BookingEx
           documentId = doc.id;
         }
       }
-      return api(`/api/booking-extras/${e.id}/agree`, { method: 'POST', body: { note: note.trim(), documentId } });
+      const plan = asks ? { planChange, ...(planChange ? { consentDocumentId: consent || null, architectNoteDocumentId: architect || null } : {}) } : {};
+      return api(`/api/booking-extras/${e.id}/agree`, { method: 'POST', body: { note: note.trim(), documentId, ...plan } });
     },
     onSuccess: onDone,
   });
@@ -251,6 +264,32 @@ function AgreeDialog({ b, e, onClose, onDone }: { b: BookingDetail; e: BookingEx
               {choices.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
             </Select>
           </Field>
+        )}
+        {asks && (
+          <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-medium text-slate-900">Does this change the sanctioned plan or specification?</legend>
+            <div role="radiogroup" aria-label="Does this change the sanctioned plan or specification?" className="flex gap-2">
+              <Button size="sm" role="radio" aria-checked={planChange === true} variant={planChange === true ? 'primary' : 'secondary'} onClick={() => setPlanChange(true)}>Yes</Button>
+              <Button size="sm" role="radio" aria-checked={planChange === false} variant={planChange === false ? 'primary' : 'secondary'} onClick={() => setPlanChange(false)}>No</Button>
+            </div>
+            {planChange && (
+              <>
+                <Field label="Allottee's signed consent" hint="Filed in Documents under the client or this site.">
+                  <Select aria-label="Allottee's signed consent" value={consent} onChange={(ev) => setConsent(ev.target.value)}>
+                    <option value="">Not filed yet</option>
+                    {papers.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Architect's or engineer's note" hint="Filed in Documents under the client or this site.">
+                  <Select aria-label="Architect's or engineer's note" value={architect} onChange={(ev) => setArchitect(ev.target.value)}>
+                    <option value="">Not filed yet</option>
+                    {papers.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                  </Select>
+                </Field>
+                <p className="text-label text-slate-500">Section 14(2) of RERA: RERA consultant to confirm.</p>
+              </>
+            )}
+          </fieldset>
         )}
       </div>
     </Dialog>
