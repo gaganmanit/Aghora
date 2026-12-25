@@ -430,3 +430,20 @@ export const stockIssueReturnSchema = z
   })
   .strict();
 export type StockIssueReturn = z.infer<typeof stockIssueReturnSchema>;
+
+// --- Pass 11, 3.1 and 3.2: stock and tools owned before the ERP ---------------------------------
+
+/** The list header of opening stock for one site: an item code, the quantity and the rate in rupees. */
+export const OPENING_STOCK_IMPORT_HEADER = ["item_code", "qty", "rate"] as const;
+
+/** A row of the opening's site stock section: the item, its quantity on the start date and its rate. */
+export const openingStockRefSchema = z
+  .object({
+    itemId: z.string().uuid(),
+    qty: z.string().trim().regex(/^\d{1,11}(\.\d{1,3})?$/, "Enter the quantity, like 50 or 12.5"),
+    ratePaise: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+export type OpeningStockRef = z.infer<typeof openingStockRefSchema>;
+
+export const OPENING_STOCK_NOTE = "Material already charged to a client or expensed is not brought back into stock. CA to confirm.";

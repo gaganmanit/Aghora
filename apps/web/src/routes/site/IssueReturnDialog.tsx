@@ -12,7 +12,7 @@ import { fmtQty, STOCK_KEY, type StockMovement } from '../purchase/types';
 
 /** A movement row with what Pass 9 adds: its slip, and on an issue what came back to stock. */
 export type MovementRow = Omit<StockMovement, 'type'> & {
-  type: StockMovement['type'] | 'RETURN';
+  type: StockMovement['type'] | 'RETURN' | 'OPENING';
   slipId?: string | null;
   returnedQty?: string | null;
   workOrderNo?: string | null;

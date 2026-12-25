@@ -16,10 +16,12 @@ type Bucket = (typeof BUCKETS)[number];
 
 /**
  * Which bucket a movement falls in; issues into the asset register are shown apart from issues to
- * work. Returns to stock (Pass 9, 3.2) net off the issues they give back.
+ * work. Returns to stock (Pass 9, 3.2) net off the issues they give back. Opening stock (Pass 11,
+ * 3.1) is a receipt.
  */
 const bucketSql = sql<Bucket>`case ${stockMovements.type}
   when 'GRN_IN' then 'receipts'
+  when 'OPENING' then 'receipts'
   when 'ISSUE' then case when ${stockMovements.sourceType} = 'site_asset' then 'toAssets' else 'issues' end
   when 'RETURN' then 'issues'
   when 'WASTAGE' then 'wastage'

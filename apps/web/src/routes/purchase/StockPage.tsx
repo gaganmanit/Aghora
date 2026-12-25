@@ -46,6 +46,7 @@ const MOVE_LABEL: Record<MovementRow['type'], string> = {
   TRANSFER_OUT: 'Transfer out',
   ADJUSTMENT: 'Adjustment',
   RETURN: 'Returned to stock',
+  OPENING: 'Opening stock',
 };
 
 type Tab = '' | 'low';

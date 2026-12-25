@@ -806,6 +806,13 @@
       "when": 1797307800000,
       "tag": "0122_works_quotations",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1797307900000,
+      "tag": "0123_opening_stock_and_assets",
+      "breakpoints": true
     }
   ]
 }

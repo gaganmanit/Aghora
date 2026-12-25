@@ -507,4 +507,13 @@ export const ERROR_MESSAGES = {
   QUOTE_TIER_REQUIRED: "Choose the tier the client accepted.",
   QUOTE_WORKS_NO_TIER: "A trade works quotation has no tiers. The client accepts the whole priced list.",
   AGREEMENT_TURNKEY_ONLY: "The agreement drafted in the app is for whole-house quotations. For trade works, the client signs the priced quotation. Record that signed copy on the booking.",
+  // Pass 11, Group 3: stock and assets, contracts, site and site cash, direct labour.
+  OPENING_STOCK_ROW: (row: number) => `Row ${row}: choose the site and the item, and enter a quantity and a rate above zero. The value is the quantity times the rate.`,
+  OPENING_ITEM_TWICE: (row: number) => `Row ${row}: this item is already on an earlier row for this site. Enter each item once for a site.`,
+  OPENING_STOCK_AFTER_MOVEMENTS: (site: string) => `${site} already has stock movements, so opening stock cannot go in there. Count the site with a stock audit instead.`,
+  OPENING_STOCK_UNKNOWN_ITEM: (code: string) => `Item code ${code} is not in the item list. Add the item first, or correct the code.`,
+  OPENING_STOCK_QTY: 'Enter the quantity above zero, with up to 3 decimals, like 50 or 12.5.',
+  OPENING_STOCK_RATE: 'Enter the rate in rupees above zero, like 350 or 350.50.',
+  OPENING_STOCK_SAME_IN_LIST: (row: number) => `Row ${row} of this list has the same item. Keep one of them.`,
+  OPENING_STOCK_ALREADY_THERE: 'Already in the opening stock of this site.',
 } as const;

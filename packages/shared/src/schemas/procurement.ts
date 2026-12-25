@@ -17,7 +17,7 @@ export const VERIFICATION_STATUSES = ["unverified", "verified", "rejected"] as c
 export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
 export const VERIFICATION_OUTCOMES = ["verified", "rejected"] as const;
 
-export const STOCK_MOVEMENT_TYPES = ["GRN_IN", "ISSUE", "WASTAGE", "TRANSFER_IN", "TRANSFER_OUT", "ADJUSTMENT"] as const;
+export const STOCK_MOVEMENT_TYPES = ["GRN_IN", "ISSUE", "WASTAGE", "TRANSFER_IN", "TRANSFER_OUT", "ADJUSTMENT", "OPENING"] as const;
 export type StockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
 
 /** A purchase order's receiving state once issued (status `posted`). */

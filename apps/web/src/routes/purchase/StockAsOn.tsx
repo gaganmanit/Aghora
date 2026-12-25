@@ -124,7 +124,7 @@ export function StockAsOnPage() {
                       <th className={`${head} text-left`}>Site</th>
                       <th className={`${head} text-left`}>Item</th>
                       <th className={`${head} text-right`}>Opening</th>
-                      <th className={`${head} text-right`}>Received</th>
+                      <th className={`${head} text-right`}>Received (with opening stock)</th>
                       <th className={`${head} text-right`}>Issued</th>
                       <th className={`${head} text-right`}>Wasted</th>
                       <th className={`${head} text-right`}>Adjusted</th>

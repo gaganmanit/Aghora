@@ -6,6 +6,7 @@ import { JvTranchesSection } from './JvTranchesSection';
 import { LedgersSection } from './LedgersSection';
 import { PartnersSection } from './PartnersSection';
 import { PartyDuesSection } from './PartyDuesSection';
+import { SiteStockSection } from './SiteStockSection';
 import type { SectionProps } from './types';
 
 /**
@@ -20,4 +21,5 @@ export const OPENING_SECTION_VIEWS: ReadonlyArray<{ key: OpeningSection; Compone
   { key: 'ledgers', Component: LedgersSection },
   { key: 'client_stages', Component: ClientStagesSection },
   { key: 'jv_tranches', Component: JvTranchesSection },
+  { key: 'site_stock', Component: SiteStockSection },
 ];

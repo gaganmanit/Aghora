@@ -27,7 +27,7 @@ const qty = (name: string) => numeric(name, { precision: 14, scale: 3 });
 
 export const ITEM_CATEGORIES = ['material', 'tool', 'machinery', 'consumable'] as const;
 export const PO_RECEIPT_STATUSES = ['open', 'partial', 'received', 'short_closed'] as const;
-export const STOCK_MOVEMENT_TYPES = ['GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT', 'RETURN'] as const;
+export const STOCK_MOVEMENT_TYPES = ['GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT', 'RETURN', 'OPENING'] as const;
 const statusCheck = (name: string, col: unknown) =>
   check(name, sql`${col} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`);
 
@@ -415,7 +415,7 @@ export const stockMovements = pgTable(
   (t) => [
     check('stock_movements_contractor_check', sql`${t.contractorId} is null or ${t.type} in ('ISSUE', 'RETURN')`),
     check('stock_movements_work_order_check', sql`${t.workOrderId} is null or ${t.contractorId} is not null`),
-    check('stock_movements_type_check', sql`${t.type} in ('GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT', 'RETURN')`),
+    check('stock_movements_type_check', sql`${t.type} in ('GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT', 'RETURN', 'OPENING')`),
     check('stock_movements_return_check', sql`(${t.type} = 'RETURN') = (${t.returnsMovementId} is not null)`),
     check('stock_movements_qty_check', sql`${t.qty} <> 0`),
     check('stock_movements_unit_cost_check', sql`${t.unitCostPaise} >= 0`),

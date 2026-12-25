@@ -15,7 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { journalEntries } from './accounting.js';
+import { journalEntries, openingBalances } from './accounting.js';
 import { purchaseBills } from './bills.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
@@ -292,6 +292,8 @@ export const siteAssets = pgTable(
       .references(() => users.id),
     createdAt: at('created_at').notNull().defaultNow(),
     updatedAt: at('updated_at').notNull().defaultNow(),
+    /** Pass 11, 3.2 (migration 0123): the opening that registered it (a tool or machine owned before the ERP). */
+    openingId: uuid('opening_id').references(() => openingBalances.id),
   },
   (t) => [
     check('site_assets_category_check', sql`${t.category} in ('tool', 'machinery')`),
@@ -305,6 +307,7 @@ export const siteAssets = pgTable(
     check('site_assets_cost_check', sql`${t.costPaise} >= 0 and ${t.costPaise} <= ${t.originalCostPaise}`),
     check('site_assets_written_off_check', sql`(${t.condition} = 'written_off') = (${t.qty} = 0)`),
     index('site_assets_project_idx').on(t.projectId),
+    index('site_assets_opening_idx').on(t.openingId).where(sql`${t.openingId} is not null`),
   ],
 );
 

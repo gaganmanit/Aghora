@@ -416,8 +416,9 @@ export async function stockSummary(db: DbOrTx, q: { from: string; to: string; pr
       select project_id, item_id,
         coalesce(sum(qty) filter (where before), 0) as opening_qty,
         coalesce(sum(value_paise) filter (where before), 0) as opening_value,
-        coalesce(sum(qty) filter (where not before and type in ('GRN_IN', 'TRANSFER_IN')), 0) as received_qty,
-        coalesce(sum(value_paise) filter (where not before and type in ('GRN_IN', 'TRANSFER_IN')), 0) as received_value,
+        -- Pass 11, 3.1: opening stock counts with received ("Received (with opening stock)").
+        coalesce(sum(qty) filter (where not before and type in ('GRN_IN', 'TRANSFER_IN', 'OPENING')), 0) as received_qty,
+        coalesce(sum(value_paise) filter (where not before and type in ('GRN_IN', 'TRANSFER_IN', 'OPENING')), 0) as received_value,
         coalesce(-sum(qty) filter (where not before and type in ('ISSUE', 'RETURN', 'TRANSFER_OUT')), 0) as issued_qty,
         coalesce(-sum(value_paise) filter (where not before and type in ('ISSUE', 'RETURN', 'TRANSFER_OUT')), 0) as issued_value,
         coalesce(-sum(qty) filter (where not before and type = 'WASTAGE'), 0) as wasted_qty,
