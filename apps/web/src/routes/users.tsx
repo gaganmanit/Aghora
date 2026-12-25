@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ROLES } from '@aghora/shared';
+import { normaliseIndianMobile, ROLES } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -18,6 +18,7 @@ import {
   Field as FormField,
   FormActions,
   FormSection,
+  formatIstDate,
   Input,
   PageHeader,
   SearchInput,
@@ -42,6 +43,8 @@ interface UserRow {
   role: (typeof ROLES)[number];
   active: boolean;
   projectIds: string[];
+  /** Pass 11, 4.2: the latest sign-in, or null if never. */
+  lastSignInAt?: string | null;
 }
 
 const ROLE_HELP: Record<UserRow['role'], string> = {
@@ -53,15 +56,55 @@ const ROLE_HELP: Record<UserRow['role'], string> = {
 
 const createSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(100),
-  phone: z.string().trim().regex(/^\+?\d{10,15}$/, 'Phone must be 10 to 15 digits'),
+  // Pass 11, 4.1: "+91 98000 00050" is saved as its ten digits.
+  phone: z.string().trim().transform(normaliseIndianMobile).pipe(z.string().regex(/^\+?\d{10,15}$/, 'Phone must be 10 to 15 digits')),
   email: z.string().trim().email('Invalid email').nullish().or(z.literal('').transform(() => null)),
   password: z.string().min(8, 'Password must be at least 8 characters').max(200),
   role: z.enum(ROLES),
 });
 type CreateValues = z.input<typeof createSchema>;
 
-function CreateUserForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+/** Pass 11, 4.2: the sites a supervisor works on, ticked in the New user form and on Assign projects. */
+function SitePicker({ projects, selected, onToggle }: { projects: Project[]; selected: Set<string>; onToggle: (id: string) => void }) {
+  if (projects.length === 0) return <p className="text-sm text-slate-500">No projects yet.</p>;
+  return (
+    <fieldset>
+      <legend className="mb-2 flex w-full items-center justify-between text-sm font-semibold text-slate-900">
+        Sites
+        <span className="text-label font-normal text-slate-500 tabular-nums">
+          {selected.size} of {projects.length} selected
+        </span>
+      </legend>
+      <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+        {projects.map((p) => (
+          <Checkbox
+            key={p.id}
+            className="px-3.5 py-2.5 hover:bg-slate-50"
+            checked={selected.has(p.id)}
+            onChange={() => onToggle(p.id)}
+            label={
+              <>
+                <span className="tabular-nums">{p.code}</span> <span className="font-normal text-slate-600">{p.name}</span>
+              </>
+            }
+            description={p.siteAddress || undefined}
+          />
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+const toggled = (s: Set<string>, id: string) => {
+  const n = new Set(s);
+  if (n.has(id)) n.delete(id);
+  else n.add(id);
+  return n;
+};
+
+function CreateUserForm({ projects, onDone, onCancel }: { projects: Project[]; onDone: () => void; onCancel: () => void }) {
   const qc = useQueryClient();
+  const [sites, setSites] = useState(new Set<string>());
   const {
     register,
     handleSubmit,
@@ -81,7 +124,11 @@ function CreateUserForm({ onDone, onCancel }: { onDone: () => void; onCancel: ()
   });
   const role = watch('role');
   return (
-    <form onSubmit={handleSubmit((d) => save.mutate(d))} noValidate className="flex flex-col gap-6">
+    <form
+      onSubmit={handleSubmit((d) => save.mutate({ ...d, ...(d.role === 'supervisor' && sites.size > 0 ? { projectIds: [...sites] } : {}) }))}
+      noValidate
+      className="flex flex-col gap-6"
+    >
       <ErrorBanner error={save.error} setError={setError as never} />
       <FormSection title="Person" icon={UserRound} columns={1}>
         <FormField label="Name" error={errors.name?.message}>
@@ -100,8 +147,13 @@ function CreateUserForm({ onDone, onCancel }: { onDone: () => void; onCancel: ()
           </Select>
         </FormField>
       </FormSection>
+      {role === 'supervisor' && (
+        <FormSection title="Sites" description="The supervisor sees these sites on first sign-in." icon={FolderKanban} columns={1}>
+          <SitePicker projects={projects.filter((p) => p.status === 'active')} selected={sites} onToggle={(id) => setSites((s) => toggled(s, id))} />
+        </FormSection>
+      )}
       <FormSection title="Sign-in" description="Share the phone number and password with them; they can change the password later." icon={KeyRound}>
-        <FormField label="Phone (login)" error={errors.phone?.message}>
+        <FormField label="Phone (login)" hint="10-digit mobile number. +91 is not needed." error={errors.phone?.message}>
           <Input inputMode="tel" autoComplete="off" aria-invalid={!!errors.phone} {...register('phone')} />
         </FormField>
         <FormField label="Password" hint="At least 8 characters" error={errors.password?.message}>
@@ -130,44 +182,10 @@ function ProjectsForm({ user, projects, onDone, onCancel }: { user: UserRow; pro
       onDone();
     },
   });
-  const toggle = (id: string) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
   return (
     <div className="flex flex-1 flex-col gap-4">
       <ErrorBanner error={save.error} />
-      {projects.length === 0 ? (
-        <p className="text-sm text-slate-500">No projects yet.</p>
-      ) : (
-        <fieldset>
-          <legend className="mb-2 flex w-full items-center justify-between text-sm font-semibold text-slate-900">
-            Sites
-            <span className="text-label font-normal text-slate-500 tabular-nums">
-              {selected.size} of {projects.length} selected
-            </span>
-          </legend>
-          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-            {projects.map((p) => (
-              <Checkbox
-                key={p.id}
-                className="px-3.5 py-2.5 hover:bg-slate-50"
-                checked={selected.has(p.id)}
-                onChange={() => toggle(p.id)}
-                label={
-                  <>
-                    <span className="tabular-nums">{p.code}</span> <span className="font-normal text-slate-600">{p.name}</span>
-                  </>
-                }
-                description={p.siteAddress || undefined}
-              />
-            ))}
-          </div>
-        </fieldset>
-      )}
+      <SitePicker projects={projects} selected={selected} onToggle={(id) => setSelected((s) => toggled(s, id))} />
       <FormActions>
         <Button type="button" variant="secondary" onClick={onCancel}>
           Cancel
@@ -235,6 +253,17 @@ export function UsersPage() {
       header: 'Projects',
       cell: (u) => (u.role === 'supervisor' ? <span className="tabular-nums">{u.projectIds.length}</span> : <span className="text-slate-500">All</span>),
     },
+    {
+      header: 'Last sign-in',
+      cell: (u) =>
+        u.lastSignInAt ? (
+          <span className="text-slate-600">Last signed in {formatIstDate(u.lastSignInAt)}</span>
+        ) : u.ssoUsername ? (
+          ''
+        ) : (
+          <span className="text-amber-700">Never signed in</span>
+        ),
+    },
     { header: 'Status', cell: (u) => <StatusBadge status={u.active ? 'active' : 'inactive'} /> },
     {
       header: 'Actions',
@@ -286,6 +315,7 @@ export function UsersPage() {
       {panel === 'new' && (
         <Drawer title="New user" description="They sign in with their phone number and this password." onClose={() => setPanel(null)}>
           <CreateUserForm
+            projects={projects.data ?? []}
             onCancel={() => setPanel(null)}
             onDone={() => {
               setPanel(null);

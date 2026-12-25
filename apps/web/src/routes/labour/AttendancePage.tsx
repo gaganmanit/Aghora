@@ -19,6 +19,7 @@ import { shiftDays, todayIst } from '../../workflow';
 import type { Party } from '../masters/types';
 import { LabourTabs } from './LabourTabs';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { LocationHelp } from './LocationHelp';
 import type { AttendanceGrid, MarkResult } from './types';
 import { useGroupPhotoWork } from '../site/GroupPhoto';
 import { useSearchParam } from '../../components/charts';
@@ -280,6 +281,7 @@ function AttendanceDay({
   return (
     <div className="space-y-4 md:space-y-5">
       <PageHeader title="Labour" description="Daily attendance by site. Overtime in half hours." tabs={<LabourTabs className="mb-0" />} flush />
+      {canMark && <LocationHelp />}
 
       <SegmentedTabs
         label="Attendance view"
@@ -527,6 +529,7 @@ function AttendanceDay({
                     const s = stateOf(r.id);
                     const locked = isLocked(r.id);
                     const outside = saved.get(r.id)?.outsideGeofence;
+                    const noLocation = saved.get(r.id)?.locationMissing;
                     const changed = !!edits[r.id] && !review.has(r.id);
                     const disabled = sessionChanged || save.isPending || unavailable || locked || review.has(r.id) || !activeIds.has(r.id);
                     return (
@@ -556,6 +559,12 @@ function AttendanceDay({
                                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-px text-micro font-semibold text-amber-900">
                                   <MapPinOff className="size-3" aria-hidden="true" />
                                   Outside site
+                                </span>
+                              )}
+                              {!locked && noLocation && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-px text-micro font-semibold text-slate-700">
+                                  <MapPinOff className="size-3" aria-hidden="true" />
+                                  No location
                                 </span>
                               )}
                             </div>

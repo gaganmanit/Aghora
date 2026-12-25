@@ -549,4 +549,6 @@ export const ERROR_MESSAGES = {
   SITE_NO_FLOAT: 'No cash given to this site yet.',
   NOT_SAVED_NO_CONNECTION: 'Not saved: the phone has no connection. Your entry is still on this screen. Press Save again when there is signal.',
   NO_CONNECTION: "No connection. Check the phone's signal and try again.",
+  // Pass 11, Group 4: users and sign-in, quality and handover, documents and escalation, dashboards.
+  USER_PROJECT_UNKNOWN: 'Choose sites that are open. One of the chosen sites is closed or no longer exists.',
 } as const;

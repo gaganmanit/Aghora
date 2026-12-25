@@ -154,6 +154,8 @@ export async function markAttendance(
   const hasPosition = input.lat !== undefined && input.lng !== undefined;
   const distanceM = hasFence && hasPosition ? Math.round(distanceMetres(project.lat!, project.lng!, input.lat!, input.lng!)) : null;
   const outside = distanceM !== null && distanceM > project.radiusM!;
+  // Pass 11, 4.2: a fenced site with no position from the phone saves, marked "No location".
+  const locationMissing = hasFence && !hasPosition;
 
   // Sorted by labourer so concurrent markings and wage sheets take row locks in one order.
   const values = [...input.entries]
@@ -168,6 +170,7 @@ export async function markAttendance(
     lat: input.lat ?? null,
     lng: input.lng ?? null,
     outsideGeofence: outside,
+    locationMissing,
     markedBy: currentActor.id,
     markedAt: new Date(),
   }));
@@ -185,6 +188,7 @@ export async function markAttendance(
         lat: sql`excluded.lat`,
         lng: sql`excluded.lng`,
         outsideGeofence: sql`excluded.outside_geofence`,
+        locationMissing: sql`excluded.location_missing`,
         markedBy: sql`excluded.marked_by`,
         markedAt: sql`excluded.marked_at`,
       },
@@ -235,6 +239,8 @@ interface GridCell {
   otHours: string;
   taskId: string | null;
   outsideGeofence: boolean;
+  /** Pass 11, 4.2: saved at a fenced site with no position. */
+  locationMissing: boolean;
   /** Held by a wage sheet: no longer editable. */
   locked: boolean;
   markedBy: string;
@@ -267,6 +273,7 @@ export async function attendanceGrid(db: DbOrTx, projectId: string, from: string
       otHours: attendance.otHours,
       taskId: attendance.taskId,
       outsideGeofence: attendance.outsideGeofence,
+      locationMissing: attendance.locationMissing,
       markedBy: attendance.markedBy,
       markedAt: attendance.markedAt,
       wageSheetId: attendance.wageSheetId,
@@ -288,6 +295,7 @@ export async function attendanceGrid(db: DbOrTx, projectId: string, from: string
       otHours: r.otHours,
       taskId: r.taskId,
       outsideGeofence: r.outsideGeofence,
+      locationMissing: r.locationMissing,
       locked: r.wageSheetId !== null,
       markedBy: r.markedBy,
       markedAt: r.markedAt,

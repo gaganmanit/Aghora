@@ -11,6 +11,8 @@ export interface AttendanceCell {
   status: AttendanceStatus;
   otHours: string;
   outsideGeofence: boolean;
+  /** Pass 11, 4.2: saved at a fenced site with no position from the phone. */
+  locationMissing?: boolean;
   /** The site task the day is booked to. */
   taskId?: string | null;
   /** Held by a wage sheet: no longer editable. */

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, max } from 'drizzle-orm';
 import { z } from 'zod';
-import { normaliseIndianMobile } from '@aghora/shared';
+import { ERROR_MESSAGES, normaliseIndianMobile } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { projectIdsOf, requirePermission } from '../auth/guard.js';
 import { hashPassword } from '../auth/password.js';
@@ -59,6 +59,8 @@ const createBody = z
     email: emailSchema.nullish(),
     password: passwordSchema,
     role: z.enum(ROLES),
+    /** Pass 11, 4.2: the sites a new supervisor works on, written with the user. */
+    projectIds: z.array(z.string().uuid()).max(500).optional(),
   })
   .strict();
 
@@ -97,9 +99,16 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/users', { preHandler }, async () => {
     const rows = await app.db.select().from(users).orderBy(users.name);
     const links = await app.db.select().from(userProjects);
+    // Pass 11, 4.2: sessions are never deleted, so the latest one is the last sign-in.
+    const signIns = await app.db
+      .select({ userId: sessions.userId, at: max(sessions.createdAt) })
+      .from(sessions)
+      .groupBy(sessions.userId);
+    const lastSignIn = new Map(signIns.map((s) => [s.userId, s.at]));
     return rows.map((u) => ({
       ...publicUser(u),
       projectIds: links.filter((l) => l.userId === u.id).map((l) => l.projectId),
+      lastSignInAt: lastSignIn.get(u.id) ?? null,
     }));
   });
 
@@ -108,13 +117,27 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const passwordHash = await hashPassword(body.password);
     try {
       const created = await app.db.transaction(async (tx) => {
+        const projectIds = [...new Set(body.projectIds ?? [])];
+        if (projectIds.length > 0) {
+          const found = await tx
+            .select({ id: projects.id })
+            .from(projects)
+            .where(and(inArray(projects.id, projectIds), eq(projects.status, 'active')));
+          if (found.length !== projectIds.length) {
+            throw new DomainError('UNKNOWN_REFERENCE', 422, ERROR_MESSAGES.USER_PROJECT_UNKNOWN);
+          }
+        }
         const [row] = await tx
           .insert(users)
           .values({ name: body.name, phone: body.phone, email: body.email ?? null, role: body.role, passwordHash })
           .returning();
         const user = publicUser(row!);
-        await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'users', entityId: user.id, after: user });
-        return user;
+        if (projectIds.length > 0) {
+          await tx.insert(userProjects).values(projectIds.map((projectId) => ({ userId: user.id, projectId })));
+        }
+        const saved = { ...user, projectIds: await projectIdsOf(tx, user.id) };
+        await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'users', entityId: user.id, after: saved });
+        return saved;
       });
       return reply.status(201).send(created);
     } catch (err) {

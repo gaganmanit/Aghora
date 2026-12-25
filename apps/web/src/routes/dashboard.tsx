@@ -24,6 +24,7 @@ import {
 import { api } from '../api';
 import { useMe, type SessionUser } from '../auth';
 import { DocIcon, DOC_TONE } from '../components/DocIcon';
+import { whatsappHref } from '../components/share';
 import { inboxAmountPaise, inboxQuery, type InboxItem } from '../components/WorkflowActions';
 import { Badge } from '../components/ui/Badge';
 import { buttonClass } from '../components/ui/Button';
@@ -431,6 +432,23 @@ function OfficeDashboard({ me }: { me: SessionUser }) {
 }
 
 /** Supervisor: today's attendance on each assigned project, and one big action. */
+/**
+ * Pass 11, 4.2: a supervisor with no site asks the office on WhatsApp. WhatsApp asks whom to
+ * send it to; nothing is sent by itself.
+ */
+export function AskForSite({ name }: { name: string }) {
+  return (
+    <a
+      href={whatsappHref(null, `Please add me to a site in Aghora ERP. – ${name}`)}
+      target="_blank"
+      rel="noreferrer"
+      className={buttonClass({ variant: 'secondary', className: 'w-full sm:w-auto' })}
+    >
+      Ask the office on WhatsApp
+    </a>
+  );
+}
+
 export function SupervisorDashboard({ me }: { me: SessionUser }) {
   const today = todayIst();
   const projects = useProjects();
@@ -487,7 +505,13 @@ export function SupervisorDashboard({ me }: { me: SessionUser }) {
           {loading ? (
             <ListSkeleton rows={2} />
           ) : mine.length === 0 ? (
-            <EmptyState compact icon={HardHat} title="No sites assigned" description="Ask the office to assign you to a project." />
+            <EmptyState
+              compact
+              icon={HardHat}
+              title="No sites assigned"
+              description="Ask the office to assign you to a project."
+              action={<AskForSite name={me.name} />}
+            />
           ) : (
             <ul className="divide-y divide-slate-100">
               {mine.map((p, i) => {
