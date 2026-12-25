@@ -471,4 +471,10 @@ export const ERROR_MESSAGES = {
   PARTY_IMPORT_SAME_IN_LIST: (row: number) => `Row ${row} of this list has the same name.`,
   PARTY_ALREADY_THERE: 'Already in the books with this name and phone, or this GSTIN.',
   PARTY_SAME_NAME_OR_PHONE: (names: string) => `${names} has the same name or phone. Check it is not the same party before you create another.`,
+  // Pass 11, Group 2: quotation, sales and bookings, JV and RERA.
+  COMPANY_ADDRESS_MISSING: "Enter the firm's address in Settings before a quotation goes out.",
+  COMPANY_GSTIN_MISSING:
+    "The firm's GSTIN is not in Settings. A quotation that adds GST then goes out only when its approver confirms it. Whether a firm without a GSTIN may show GST on a quotation: CA to confirm.",
+  QUOTE_GSTIN_UNCONFIRMED:
+    "This quotation adds GST, and the firm's GSTIN is not in Settings. Enter the GSTIN in Settings, or confirm that it goes out without one. CA to confirm.",
 } as const;

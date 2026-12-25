@@ -221,10 +221,14 @@ export const quotations = pgTable(
     outcomeNote: text('outcome_note'),
     /** Pass 8, 2.2: why the client declined, from the short list. */
     declineReasonCode: text('decline_reason_code', { enum: LOST_REASONS }),
+    /** Pass 11, 2.1: the approver confirmed sending GST while the firm has no GSTIN (0118). */
+    gstinMissingOkBy: uuid('gstin_missing_ok_by').references(() => users.id),
+    gstinMissingOkAt: timestamp('gstin_missing_ok_at', { withTimezone: true }),
     ...created(),
   },
   (t) => [
     statusCheck('quotations_status_check', t.status),
+    check('quotations_gstin_missing_ok_check', sql`(${t.gstinMissingOkBy} is null) = (${t.gstinMissingOkAt} is null)`),
     unique('quotations_doc_version_unique').on(t.docNo, t.version),
     check('quotations_posted_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
     check('quotations_accepted_check', sql`(${t.outcome} = 'accepted') = (${t.acceptedTier} is not null)`),

@@ -8,14 +8,19 @@ import { auditLog } from '../db/schema/documents.js';
 import { bookings, channelPartners, commissions, signedConstructionAgreements } from '../db/schema/sales.js';
 import { createVoucher } from '../vouchers/service.js';
 import { addDays } from './common.js';
-import { call, SAMPLE, upload, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { setSetting } from '../masters/settings.js';
+import { COMPANY_GSTIN, call, SAMPLE, upload, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 import { agreementPdfFixture, uploadSignedAgreement } from './agreementFixture.js';
 
 // Pass 7, 2.1 (research B1): withdrawing the last signed copy undoes the execution.
 let w: VoucherWorld;
 let sequence = 0;
 const today = todayIst();
-beforeAll(async () => { w = await voucherWorld(); });
+beforeAll(async () => {
+  w = await voucherWorld();
+  // Pass 11, 2.1: a quotation adding GST goes out with the firm's GSTIN (or the approver's confirmation).
+  await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
+});
 afterAll(async () => { await w?.ctx.close(); });
 const go = (actor: Signed, method: 'GET' | 'POST', path: string, body?: unknown) => call(w.app, actor, method, path, body);
 async function ok(res: Awaited<ReturnType<typeof go>>, status = 200) { expect(res.statusCode, res.body).toBe(status); return res.json(); }

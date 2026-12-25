@@ -28,6 +28,8 @@ export async function voucherWorld() {
   const ctx = await testApp();
   const { app, db } = ctx;
   await seed(db, { ownerPhone: '9800000001', ownerPassword: 'owner-pass-1' });
+  // Pass 11, 2.1: a quotation goes out only with the firm's address in Settings.
+  await setSetting(db, 'company.address', '1 Fictional Office Road, Bhopal');
   const [ownerRow] = await db.select().from(users);
   const owner: Signed = { id: ownerRow!.id, role: 'owner', token: await login(app, '9800000001', 'owner-pass-1') };
 

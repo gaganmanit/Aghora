@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { DEFAULT_PAYMENT_STAGES } from '@aghora/shared';
-import { call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { setSetting } from '../masters/settings.js';
+import { COMPANY_GSTIN, call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 
 // Pass 9, 2.1 (research Q1): the text that goes with the quotation PDF on WhatsApp.
 // The clock is 23 Dec 2026, 10:30 IST for the whole file.
@@ -11,6 +12,8 @@ const ok = (res: { statusCode: number; body: string; json(): any }, status = 200
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T05:00:00Z') });
   w = await voucherWorld();
+  // Pass 11, 2.1: a quotation adding GST goes out with the firm's GSTIN (or the approver's confirmation).
+  await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
 });
 afterAll(async () => { vi.useRealTimers(); await w?.ctx.close(); });
 

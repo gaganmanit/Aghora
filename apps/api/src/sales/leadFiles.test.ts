@@ -3,7 +3,8 @@ import { eq } from 'drizzle-orm';
 import { DEFAULT_PAYMENT_STAGES } from '@aghora/shared';
 import { auditLog } from '../db/schema/documents.js';
 import { leads } from '../db/schema/sales.js';
-import { call, SAMPLE, upload, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { setSetting } from '../masters/settings.js';
+import { COMPANY_GSTIN, call, SAMPLE, upload, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 
 // Pass 9, 2.2 (research Q2): photos of the plot on the lead, read again from the booking.
 let w: VoucherWorld;
@@ -16,6 +17,8 @@ const photo = (user: Signed, id: string, name: string) =>
 
 beforeAll(async () => {
   w = await voucherWorld();
+  // Pass 11, 2.1: a quotation adding GST goes out with the firm's GSTIN (or the approver's confirmation).
+  await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
   leadId = ok(await go(w.accountant, 'POST', '/api/leads', { name: 'Mrs A. Sharma', phone: '9826077701', source: 'walk_in', location: 'Kolar Road' }), 201).id;
 });
 afterAll(async () => { await w?.ctx.close(); });

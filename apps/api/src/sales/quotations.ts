@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   ACTIONS,
   bpsPct,
+  checkDocTransition,
   DOC_STATUSES,
   ERROR_MESSAGES,
   LOST_REASON_LABEL,
@@ -52,6 +53,7 @@ import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quota
 import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { settings } from '../db/schema/masters.js';
+import { users } from '../db/schema/identity.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
 import { addFollowUp, advanceLead, logActivity } from './leads.js';
 import { revisionChanged } from '../db/revision.js';
@@ -200,6 +202,27 @@ export async function getQuotation(db: DbOrTx, id: string) {
 }
 export type QuotationDetail = Awaited<ReturnType<typeof getQuotation>>;
 
+/**
+ * Pass 11, 2.1: what Settings lack for a quotation to go out: the firm's address (blank after
+ * trimming) and its GSTIN (null). `lock` holds the two settings until the approval commits.
+ */
+export async function companyGaps(db: DbOrTx, lock = false): Promise<{ address: boolean; gstin: boolean }> {
+  const query = db.select({ key: settings.key, value: settings.value }).from(settings)
+    .where(inArray(settings.key, ['company.address', 'company.gstin'])).orderBy(asc(settings.key));
+  const values = new Map((lock ? await query.for('share') : await query).map((r) => [r.key, r.value]));
+  const address = values.get('company.address');
+  return { address: typeof address !== 'string' || address.trim() === '', gstin: !values.get('company.gstin') };
+}
+
+export type CompanyGap = 'COMPANY_ADDRESS_MISSING' | 'COMPANY_GSTIN_MISSING';
+
+/** The gaps a quotation still in approval would go out with: the GSTIN only when it adds GST. None once approved. */
+async function companyMissing(db: DbOrTx, q: { status: DocStatus; gstBps: number }): Promise<CompanyGap[]> {
+  if (q.status !== 'draft' && q.status !== 'submitted' && q.status !== 'verified') return [];
+  const gaps = await companyGaps(db);
+  return [...(gaps.address ? ['COMPANY_ADDRESS_MISSING' as const] : []), ...(gaps.gstin && q.gstBps > 0 ? ['COMPANY_GSTIN_MISSING' as const] : [])];
+}
+
 /** The cost per sq ft each tier of a quotation was made with. */
 async function quotationCosts(db: DbOrTx, id: string): Promise<Map<QuoteTier, number | null>> {
   const rows = await db.select({ tier: quotationTiers.tier, cost: quotationTiers.costRatePaise }).from(quotationTiers).where(eq(quotationTiers.quotationId, id));
@@ -211,7 +234,7 @@ async function quotationCosts(db: DbOrTx, id: string): Promise<Map<QuoteTier, nu
  * only; it never blocks approval). Print and PDF never do (Pass 7, 2.2).
  */
 async function presentQuotation(db: DbOrTx, q: QuotationDetail, role: Role, print = false) {
-  const withNames = await withPeople(db, q);
+  const withNames = { ...(await withPeople(db, q)), companyMissing: await companyMissing(db, q) };
   if (print || !seesCost(role)) return withNames;
   const costs = await quotationCosts(db, q.id);
   return {
@@ -462,6 +485,17 @@ registerDocType<QuoteDoc>(DOC_TYPE, {
     await saveChildren(tx, doc.id, p);
     doc.rules = { ...doc.rules, discountBps: p.header.discountBps };
   },
+  /**
+   * Pass 11, 2.1: an empty firm address stops approval; GST without the firm's GSTIN needs the
+   * approver's recorded confirmation (confirm-no-gstin). The snapshot then keeps the GSTIN null.
+   */
+  async beforeApprove(tx, doc) {
+    const gaps = await companyGaps(tx, true);
+    if (gaps.address) throw new DomainError('COMPANY_ADDRESS_MISSING', 422, ERROR_MESSAGES.COMPANY_ADDRESS_MISSING);
+    if (!gaps.gstin) return;
+    const [q] = await tx.select({ gstBps: quotations.gstBps, okBy: quotations.gstinMissingOkBy }).from(quotations).where(eq(quotations.id, doc.id));
+    if (q!.gstBps > 0 && !q!.okBy) throw new DomainError('QUOTE_GSTIN_UNCONFIRMED', 422, ERROR_MESSAGES.QUOTE_GSTIN_UNCONFIRMED);
+  },
   /** Approval clears the quotation to send: v1 takes the next QT number, a revision keeps its own and supersedes the one before. */
   async post(tx, doc, actor) {
     const entryNo = doc.docNo ?? (await nextNumber(tx, QUOTATION_PREFIX, fyOf(doc.quoteDate)));
@@ -630,6 +664,32 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
+  /**
+   * Pass 11, 2.1: whoever may approve the quotation confirms that it goes out adding GST while the
+   * firm has no GSTIN. Recorded on the quotation and audited; approval then goes through.
+   */
+  app.post('/api/quotations/:id/confirm-no-gstin', { preHandler: readers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      const doc = await loadDoc(tx, id, true);
+      if (!doc) throw docNotFound();
+      const check = checkDocTransition(DOC_TYPE, actor.role, 'approve', {
+        status: doc.status,
+        isCreator: doc.createdBy === actor.id,
+        creatorRole: (await tx.select({ role: users.role }).from(users).where(eq(users.id, doc.createdBy)))[0]?.role ?? 'accountant',
+        ownerSelfApprove: (await getSetting<boolean>(tx, 'approval.owner_self_approve')) === true,
+        ...doc.rules,
+      });
+      if (doc.status !== 'submitted') throw new DomainError('INVALID_TRANSITION', 409, 'Only a quotation waiting for approval is confirmed');
+      if (!check.ok) throw new DomainError(check.code, check.status, check.message ?? 'Only someone who may approve this quotation confirms it');
+      const at = new Date();
+      await tx.update(quotations).set({ gstinMissingOkBy: actor.id, gstinMissingOkAt: at, updatedAt: at }).where(eq(quotations.id, id));
+      await writeAudit(tx, { actor, ...audit, action: 'confirm_no_gstin', entity: 'quotations', entityId: id, after: { gstinMissingOkBy: actor.id, gstinMissingOkAt: at.toISOString() } });
+      return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
+    });
+  });
+
   app.post('/api/quotations/:id/:action', { preHandler: readers }, async (req) => {
     const { id, action } = actionParams.parse(req.params);
     const body = actionBody.parse(req.body ?? {});
@@ -638,7 +698,9 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
     if (!current) throw docNotFound();
     return app.db.transaction(async (tx) => {
       await transition(tx, DOC_TYPE, id, action, actor, body.comment, { audit });
-      return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
+      const out = await presentQuotation(tx, await getQuotation(tx, id), req.user.role);
+      // Pass 11, 2.1: submit saves, and says what Settings still lack for it to go out.
+      return action === 'submit' ? { ...out, warnings: out.companyMissing } : out;
     });
   });
 }

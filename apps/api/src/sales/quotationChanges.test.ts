@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
-import { call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { setSetting } from '../masters/settings.js';
+import { COMPANY_GSTIN, call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 import { addDays } from './common.js';
 import { quotationChanges, type QuotationSnapshot } from './quotations.js';
 
@@ -44,7 +45,11 @@ let w: VoucherWorld;
 const today = todayIst();
 const go = (user: Signed, method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown) => call(w.app, user, method, path, body);
 const ok = (res: { statusCode: number; body: string; json(): any }, status = 200) => { expect(res.statusCode, res.body).toBe(status); return res.json(); };
-beforeAll(async () => { w = await voucherWorld(); });
+beforeAll(async () => {
+  w = await voucherWorld();
+  // Pass 11, 2.1: a quotation adding GST goes out with the firm's GSTIN (or the approver's confirmation).
+  await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
+});
 afterAll(async () => { await w?.ctx.close(); });
 
 it('lists a rate change and an added extra', async () => {

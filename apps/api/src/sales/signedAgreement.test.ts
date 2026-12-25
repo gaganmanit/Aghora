@@ -7,7 +7,8 @@ import { auditLog } from '../db/schema/documents.js';
 import { projects } from '../db/schema/masters.js';
 import { signedConstructionAgreements } from '../db/schema/sales.js';
 import { addDays } from './common.js';
-import { call, multipart, SAMPLE, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { setSetting } from '../masters/settings.js';
+import { COMPANY_GSTIN, call, multipart, SAMPLE, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 import { agreementPdfFixture, uploadSignedAgreement } from './agreementFixture.js';
 
 let w: VoucherWorld;
@@ -15,6 +16,8 @@ let sequence = 0;
 const today = todayIst();
 beforeAll(async () => {
   w = await voucherWorld();
+  // Pass 11, 2.1: a quotation adding GST goes out with the firm's GSTIN (or the approver's confirmation).
+  await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
 });
 afterAll(async () => {
   await w?.ctx.close();

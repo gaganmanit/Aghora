@@ -3,7 +3,8 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { DEFAULT_PAYMENT_STAGES } from '@aghora/shared';
 import { leads, quotations } from '../db/schema/sales.js';
-import { call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { setSetting } from '../masters/settings.js';
+import { COMPANY_GSTIN, call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 
 // Pass 8, 2.2 (research Q2): why we lose, from a short list. The clock is 22 Dec 2026, 10:30 IST.
 let w: VoucherWorld;
@@ -35,6 +36,8 @@ async function sentQuotation() {
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T05:00:00Z') });
   w = await voucherWorld();
+  // Pass 11, 2.1: a quotation adding GST goes out with the firm's GSTIN (or the approver's confirmation).
+  await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
 });
 afterAll(async () => { vi.useRealTimers(); await w?.ctx.close(); });
 

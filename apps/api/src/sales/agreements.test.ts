@@ -6,11 +6,16 @@ import { defaultAgreement } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { addDays } from './common.js';
 import { uploadSignedAgreement } from './agreementFixture.js';
-import { call, voucherWorld, type VoucherWorld, type Signed } from '../test/fixtures.js';
+import { setSetting } from '../masters/settings.js';
+import { COMPANY_GSTIN, call, voucherWorld, type VoucherWorld, type Signed } from '../test/fixtures.js';
 
 let w: VoucherWorld;
 const today = todayIst();
-beforeAll(async () => { w = await voucherWorld(); });
+beforeAll(async () => {
+  w = await voucherWorld();
+  // Pass 11, 2.1: a quotation adding GST goes out with the firm's GSTIN (or the approver's confirmation).
+  await setSetting(w.db, 'company.gstin', COMPANY_GSTIN);
+});
 afterAll(async () => { await w?.ctx.close(); });
 const go = (user: Signed, method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, body?: unknown) => call(w.app, user, method, url, body);
 async function ok(res: Awaited<ReturnType<typeof go>>, status = 200) {

@@ -217,6 +217,11 @@ export interface QuotationDocumentContacts {
 export interface QuoteDetail extends DocCreator {
   /** Approved version contacts. Earlier quotations and drafts have no saved contacts. */
   documentContacts?: QuotationDocumentContacts | null;
+  /** Pass 11, 2.1: what Settings > Company lacks while the quotation is in approval (none once approved). */
+  companyMissing?: Array<'COMPANY_ADDRESS_MISSING' | 'COMPANY_GSTIN_MISSING'>;
+  /** Pass 11, 2.1: the approver confirmed it goes out adding GST without the firm's GSTIN. */
+  gstinMissingOkBy?: string | null;
+  gstinMissingOkAt?: string | null;
   updatedAt?: string;
   id: string;
   docNo: string | null;

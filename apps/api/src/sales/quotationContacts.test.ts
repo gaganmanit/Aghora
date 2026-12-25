@@ -212,11 +212,14 @@ describe('Approved quotation contact details', () => {
   });
 
   it('uses the same defaults as the document renderer when company settings are absent', async () => {
-    await w.db.delete(settings).where(inArray(settings.key, ['company.name', 'company.address', 'company.gstin']));
+    // Pass 11, 2.1: the address must be there for approval, and a missing GSTIN with GST is confirmed by the approver.
+    await w.db.delete(settings).where(inArray(settings.key, ['company.name', 'company.gstin']));
     const q = await make();
-    const approved = await approve(q.id);
-    expect(approved.documentContacts).toEqual({ client, company: { companyName: 'Aghora Buildcon', companyAddress: '', companyGstin: null } });
-    for (const [key, value] of [['company.name', company.companyName], ['company.address', company.companyAddress], ['company.gstin', company.companyGstin]])
+    result(await go(w.accountant, 'POST', `/api/quotations/${q.id}/submit`, {}));
+    result(await go(w.owner, 'POST', `/api/quotations/${q.id}/confirm-no-gstin`, {}));
+    const approved = result(await go(w.owner, 'POST', `/api/quotations/${q.id}/approve`, {}));
+    expect(approved.documentContacts).toEqual({ client, company: { companyName: 'Aghora Buildcon', companyAddress: company.companyAddress, companyGstin: null } });
+    for (const [key, value] of [['company.name', company.companyName], ['company.gstin', company.companyGstin]])
       await w.db.insert(settings).values({ key: key!, value });
   });
 });
