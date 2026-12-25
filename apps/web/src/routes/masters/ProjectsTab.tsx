@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Building2, Plus } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, DataTable, Drawer, SearchInput, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
+import { setupText } from '../sales/ProjectSetup';
 import { stateLabel } from '../../states';
 import { ProjectCloseDialog } from './ProjectCloseDialog';
 import { ProjectForm } from './ProjectForm';
@@ -16,6 +18,12 @@ export function ProjectsTab() {
   // Pass 10, 3.6 (U7): Close opens the check first; nothing acts on the first tap. Reopen is unchanged.
   const [closing, setClosing] = useState<Project | null>(null);
   const list = useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('/api/projects') });
+  // Pass 11, 2.4: "Set up: x of y" beside a project until every step is done.
+  const setup = useQuery({
+    queryKey: ['projects', 'setup'],
+    queryFn: () => api<Array<{ projectId: string; done: number; total: number }>>('/api/project-setup'),
+  });
+  const setupOf = new Map((setup.data ?? []).map((s) => [s.projectId, s]));
   const reopen = useMutation({
     mutationFn: (p: Project) => api<Project>(`/api/projects/${p.id}`, { method: 'PATCH', body: { status: 'active' } }),
     onSuccess: (_r, p) => {
@@ -46,7 +54,23 @@ export function ProjectsTab() {
     },
     { header: 'Type', cell: (p) => <Badge tone={p.type === 'turnkey' ? 'blue' : 'violet'}>{p.type === 'turnkey' ? 'Turnkey' : 'Development'}</Badge> },
     { header: 'State', hideOnSmall: true, cell: (p) => <span className="whitespace-nowrap">{stateLabel(p.stateCode)}</span> },
-    { header: 'Status', cell: (p) => <StatusBadge status={p.status} /> },
+    {
+      header: 'Status',
+      cell: (p) => {
+        const s = setupOf.get(p.id);
+        const to: string = `/projects/${p.id}/setup`;
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <StatusBadge status={p.status} />
+            {s && s.done < s.total && (
+              <Link to={to} className="whitespace-nowrap text-label font-medium text-blue-700 hover:underline">
+                {setupText(s)}
+              </Link>
+            )}
+          </div>
+        );
+      },
+    },
     {
       header: 'Actions',
       srOnlyHeader: true,

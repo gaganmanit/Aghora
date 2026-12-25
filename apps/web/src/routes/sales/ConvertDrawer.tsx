@@ -13,6 +13,7 @@ import { todayIst } from '../../workflow';
 import { clientBody, clientDraft, ClientFields, type ClientDraft } from './ClientFields';
 import { fieldErrors } from './form';
 import { usePartners } from './parts';
+import { ProjectSetupPanel } from './ProjectSetup';
 import { bookingBlockReason, leadKey, quoteKey, SALES_ROOT, type BookingDetail, type LeadDetail, type QuoteDetail } from './types';
 
 /** Suggests a project code from the client's name: "Dinesh Gupta" → "TK-GUPTA". */
@@ -69,6 +70,7 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
   const contactLine = (contact: Pick<QuoteDetail['lead'], 'name' | 'phone' | 'email' | 'location'>) =>
     [contact.name, contact.phone, contact.email ?? 'Email not recorded', contact.location ?? 'Location not recorded'].join(' · ');
   const [client, setClient] = useState<ClientDraft>(clientDraft({ mode: replacing ? 'existing' : 'new', name: acceptedClient.name, phone: acceptedClient.phone, address: negotiated?.details.clientAddress || acceptedClient.location || '' }));
+  const [created, setCreated] = useState<BookingDetail | null>(null);
   const [code, setCode] = useState(replacing ? '' : codeFor(acceptedClient.name));
   const [projectName, setProjectName] = useState(`${acceptedClient.name.trim().split(/\s+/).at(-1)} Residence`);
   const [siteAddress, setSite] = useState(negotiated?.details.site || quote.siteLocation || acceptedClient.location || '');
@@ -135,7 +137,8 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
       await qc.invalidateQueries({ queryKey: SALES_ROOT });
       await qc.invalidateQueries({ queryKey: ['projects'] });
       await qc.invalidateQueries({ queryKey: ['parties'] });
-      void navigate({ to: '/bookings/$id', params: { id: b.id } });
+      // Pass 11, 2.4: the drawer ends on the new project's setup list.
+      setCreated(b);
     },
   });
 
@@ -145,6 +148,32 @@ function ConversionForm({ lead, quote, agreement, onClose }: { lead: LeadDetail;
       result.current?.scrollIntoView?.({ block: 'start' });
     }
   }, [check.status]);
+
+  if (created) {
+    return (
+      <Drawer
+        width="lg"
+        title={`Booking ${created.bookingNo} created`}
+        description="The new project still needs these. Each ticks itself once it is done."
+        onClose={close}
+        footer={
+          <>
+            <Button variant="secondary" onClick={close}>
+              Done
+            </Button>
+            <Button onClick={() => void navigate({ to: '/bookings/$id', params: { id: created.id } })}>Go to the booking</Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <ProjectSetupPanel projectId={created.projectId} />
+          <Link to="/bookings/$id" params={{ id: created.id }} className="text-sm font-medium text-blue-700 hover:underline">
+            Open booking {created.bookingNo}
+          </Link>
+        </div>
+      </Drawer>
+    );
+  }
 
   return (
     <Drawer

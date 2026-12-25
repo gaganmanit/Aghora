@@ -67,6 +67,7 @@ import { FinalAccount } from './FinalAccount';
 import { BookingHandoverPapers } from '../quality/HandoverPapers';
 import { ReceiptCashWarning } from './ReceiptCashWarning';
 import { BeforeErpAdvances, BeforeErpStageNote } from './BeforeErp';
+import { ProjectSetupCard } from './ProjectSetup';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
@@ -219,6 +220,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
+          {b.stage !== 'cancelled' && <ProjectSetupCard projectId={b.projectId} />}
           <Card
             flush
             title="Payment schedule"

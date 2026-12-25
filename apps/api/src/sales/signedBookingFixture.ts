@@ -12,11 +12,10 @@ const ok = (res: { statusCode: number; body: string }, status = 200) => {
 };
 
 /**
- * Pass 10, Group 2 tests: a booked turnkey booking for the GST client of a bill world, from a
- * quotation of 1,000 sq ft (Premium, ₹1,700 a sq ft: ₹17,00,000 before GST at 18%; Advance 10%,
- * Handover 90%) whose agreement revision 1 promises 2027-01-15 to 2027-06-30, signed by both sides.
+ * Pass 11, 2.4: the turnkey booking of `signedBooking` as conversion leaves it, before the signed
+ * copy is recorded (a pre-booking on a new project).
  */
-export async function signedBooking(w: BillWorld) {
+export async function convertedBooking(w: BillWorld) {
   const today = todayIst();
   const n = ++sequence;
   const lead = ok(await call(w.app, w.accountant, 'POST', '/api/leads', { name: 'Mrs A. Sharma (fictional)', phone: '9826000071', source: 'referral', location: 'Bhopal' }), 201);
@@ -60,6 +59,17 @@ export async function signedBooking(w: BillWorld) {
     }),
     201,
   );
+  return { b, q, accepted, projectCode };
+}
+
+/**
+ * Pass 10, Group 2 tests: a booked turnkey booking for the GST client of a bill world, from a
+ * quotation of 1,000 sq ft (Premium, ₹1,700 a sq ft: ₹17,00,000 before GST at 18%; Advance 10%,
+ * Handover 90%) whose agreement revision 1 promises 2027-01-15 to 2027-06-30, signed by both sides.
+ */
+export async function signedBooking(w: BillWorld) {
+  const today = todayIst();
+  const { b, q, accepted, projectCode } = await convertedBooking(w);
   const booked = ok(
     await uploadSignedAgreement(w.app, w.owner, b.id, {
       clientSigner: 'Mrs A. Sharma (fictional)',

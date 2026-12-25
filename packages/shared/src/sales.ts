@@ -656,3 +656,28 @@ export const RERA_RECEIPT_NOTICE = "70% of this belongs in the RERA account.";
 export const COLLECTIONS_MATCH_NOTE =
   "Matched by stage name across the project: a stage recorded done on one block lists every booking with that stage. Check the unit before raising a demand.";
 export const COLLECTIONS_RERA_NOTE = "RERA collections are gross receipts and refunds are not subtracted. CA to confirm before treating short as final.";
+
+// --- Pass 11, 2.4: the project's setup list after conversion ---------------------------------------
+
+/** The things a new project needs, in the order they are usually done. Money steps are never shown to a supervisor. */
+export const PROJECT_SETUP_KEYS = ["supervisor", "location", "budget", "signed_agreement", "site_float"] as const;
+export type ProjectSetupKey = (typeof PROJECT_SETUP_KEYS)[number];
+
+/** One step of the setup list. `done` is read from the records, never ticked by hand. */
+export interface ProjectSetupStep {
+  key: ProjectSetupKey;
+  label: string;
+  done: boolean;
+  /** What the record says (who is assigned, the budget's total); null when there is nothing to say. */
+  detail: string | null;
+  /** Where the step is done. */
+  link: string;
+  /** Names money: left out for a supervisor. */
+  money: boolean;
+}
+
+export interface ProjectSetup {
+  steps: ProjectSetupStep[];
+  done: number;
+  total: number;
+}

@@ -125,6 +125,7 @@ const TasksPage = lazyPage(() => import('./routes/site/TasksPage'), 'TasksPage')
 const JvApprovalPage = lazyPage(() => import('./routes/jv/JvApprovalPage'), 'JvApprovalPage');
 const JvDetailPage = lazyPage(() => import('./routes/jv/JvDetailPage'), 'JvDetailPage');
 const JvListPage = lazyPage(() => import('./routes/jv/JvListPage'), 'JvListPage');
+const ProjectSetupPage = lazyPage(() => import('./routes/projects/ProjectSetupPage'), 'ProjectSetupPage');
 const BookingDetailPage = lazyPage(() => import('./routes/sales/BookingDetailPage'), 'BookingDetailPage');
 const BookingPrintPage = lazyPage(() => import('./routes/sales/BookingPrintPage'), 'BookingPrintPage');
 const BookingsPage = lazyPage(() => import('./routes/sales/BookingsPage'), 'BookingsPage');
@@ -798,6 +799,15 @@ const quotationDetailRoute = detailRoute('/quotations/$id', '/quotations', Quota
 const agreementRoute = detailRoute('/quotations/$id/agreement', '/agreements', AgreementPage);
 const quotationPrintRoute = detailRoute('/quotations/$id/print', '/quotations', QuotationPrintPage);
 const bookingDetailRoute = detailRoute('/bookings/$id', '/bookings', BookingDetailPage);
+/** Pass 11, 2.4: open to a supervisor too; the API checks project access and hides the money steps. */
+const projectSetupRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/projects/$id/setup',
+  component: function ProjectSetupRoute() {
+    const { id } = projectSetupRoute.useParams();
+    return <ProjectSetupPage key={id} id={id} />;
+  },
+});
 const bookingPrintRoute = detailRoute('/bookings/$id/print', '/bookings', BookingPrintPage);
 // Pass 10, 2.3: the client's final account on A4.
 const finalAccountPrintRoute = detailRoute('/bookings/$id/final-account/print', '/bookings', FinalAccountPrintPage);
@@ -1087,6 +1097,7 @@ const routeTree = rootRoute.addChildren([
     quotationPrintRoute,
     agreementRoute,
     bookingDetailRoute,
+    projectSetupRoute,
     bookingPrintRoute,
     finalAccountPrintRoute,
     unitsRoute,
