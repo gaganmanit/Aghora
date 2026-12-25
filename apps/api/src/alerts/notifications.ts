@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { checkDocTransition, pendingAction, type DocStatus, type DocType, type Role, type TransitionContext } from '@aghora/shared';
-import { getDocType, onTransition, type TransitionEvent } from '../approvals/workflow.js';
+import { getDocType, inboxFor, onTransition, type TransitionEvent } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { escalationTickets, notifications } from '../db/schema/alerts.js';
 import { projects } from '../db/schema/masters.js';
@@ -281,6 +281,22 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
       demands.amountPaise = (await openInvoices(app.db)).filter((o) => ids.has(o.id)).reduce((s, o) => s + o.outstandingPaise, 0);
     }
     return { text: summaryText([...lines.values()]) };
+  });
+
+  /**
+   * Pass 11, 4.7 (research D2): how many approvals and open tickets wait for this person, for the
+   * tab title and the installed app's icon. Counts only: no names, no amounts. A supervisor
+   * approves nothing and counts the tickets of his own sites.
+   */
+  app.get('/api/alerts/waiting-count', signedIn, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const approvals = req.user.role === 'supervisor' ? 0 : (await inboxFor(app.db, req.user)).length;
+    const [t] = await app.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(escalationTickets)
+      .where(and(eq(escalationTickets.status, 'open'), ticketVisibility(req.user.id)));
+    const tickets = t?.n ?? 0;
+    return { approvals, tickets, total: approvals + tickets };
   });
 
   app.get('/api/notifications/unread-count', signedIn, async (req) => ({ count: await unreadCount(app.db, req.user.id) }));

@@ -1,12 +1,13 @@
 import { can, RECOVERY } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CalendarClock, FolderKanban, Pencil, ShoppingCart, StickyNote, UserRound } from 'lucide-react';
+import { CalendarClock, FolderKanban, MessageCircle, Pencil, ShoppingCart, StickyNote, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { DocHistory } from '../../components/DocHistory';
 import { DocLoadError } from '../../components/DocLoadError';
+import { whatsappHref } from '../../components/share';
 import { BackLink, Button, buttonClass, Callout, Card, DataTable, DetailList, DocPageSkeleton, formatDate, formatIstDate, PageHeader, type Column } from '../../components/ui';
 import { useWorkflowActions } from '../../components/WorkflowActions';
 import { todayIst } from '../../workflow';
@@ -141,6 +142,20 @@ function IndentView({ i, unavailable }: { i: IndentDetail; unavailable: boolean 
         }
       />
       {workflow.feedback && <div className="-mt-2 mb-5">{workflow.feedback}</div>}
+      {/* Pass 11, 4.7: the supervisor tells the office himself; nothing is sent by the app. */}
+      {i.status === 'submitted' && me.role === 'supervisor' && i.docNo && (
+        <div className="-mt-2 mb-5">
+          <a
+            href={whatsappHref(null, `Indent ${i.docNo} for ${i.projectCode} is waiting for approval: ${window.location.origin}${INDENTS_PATH}/${i.id}`)}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonClass({ variant: 'secondary', className: 'w-full sm:w-auto' })}
+          >
+            <MessageCircle className="size-4" aria-hidden="true" />
+            Tell the office on WhatsApp
+          </a>
+        </div>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">

@@ -35,6 +35,7 @@ import { groupItems, groupedNav, mobileNav, navItemFor, type NavItem } from '../
 import { NotificationBell } from '../routes/alerts/notifications';
 import { todayIst } from '../workflow';
 import { inboxQuery } from './WorkflowActions';
+import { useWaitingCount } from './WaitingBadge';
 import { Avatar } from './ui/Avatar';
 import { CountBadge } from './ui/Badge';
 import { Button, buttonClass } from './ui/Button';
@@ -124,6 +125,8 @@ const SEGMENT_LABEL: Record<string, string> = {
   norms: 'Material norms',
   'follow-ups': 'Follow-ups',
   approvals: 'Approvals',
+  // Pass 11: Group 3's gang grid (3.5) read "Details".
+  gang: 'New gang',
 };
 
 /** Breadcrumb trail for the top bar: section, then any sub-page. */
@@ -455,6 +458,8 @@ export function Layout() {
 
 function Shell({ me }: { me: SessionUser }) {
   const pending = usePendingCount(me.role);
+  // Pass 11, 4.7: the waiting count in the tab title and on the installed app's icon.
+  useWaitingCount();
   const onLogout = () => void logout();
   return (
     <div className="min-h-dvh">
