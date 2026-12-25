@@ -126,6 +126,8 @@ export interface JobSheet extends DocCreator {
   lines: SheetLine[];
   attachments: Attachment[];
   history: HistoryStep[];
+  /** 1.5: the firm's name, address and GSTIN for the printed sheet (GET only). */
+  company?: { companyName: string; companyAddress: string; companyGstin: string | null };
 }
 
 export const jobsKey = ['works', 'jobs'] as const;

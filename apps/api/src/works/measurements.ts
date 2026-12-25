@@ -23,11 +23,12 @@ import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { dmsDocuments } from '../db/schema/dms.js';
-import { parties, projects } from '../db/schema/masters.js';
+import { parties, projects, settings } from '../db/schema/masters.js';
 import { bookings, jobLines, jobMeasurementRows, jobMeasurements, quotationLineMeasures } from '../db/schema/sales.js';
 import { conflict, DomainError } from '../errors.js';
 import { qtyOut } from '../procurement/common.js';
 import type { AuditInfo } from '../sales/common.js';
+import { bookingDocument } from '../sales/credits.js';
 import { jobLinesOf, worksBooking } from './jobLines.js';
 
 /**
@@ -386,3 +387,43 @@ registerDocType<JmDoc>(DOC_TYPE, {
       .where(inArray(jobMeasurements.status, statuses));
   },
 });
+
+// --- 1.5: the client's signed copy ---------------------------------------------------------------
+
+/**
+ * Files the client's signed sheet (a document in Documents, on the client or the job's site) against
+ * a verified sheet. A second copy replaces the first; the audit keeps both.
+ */
+export async function fileSignedCopy(tx: Tx, id: string, documentId: string, user: AuthUser, audit: AuditInfo = {}) {
+  const [locked] = await tx.select().from(jobMeasurements).where(eq(jobMeasurements.id, id)).for('update');
+  if (!locked) throw docNotFound();
+  assertProjectAccess(user, locked.projectId);
+  if (locked.status !== 'posted') throw new DomainError('NOT_VERIFIED', 409, ERROR_MESSAGES.NOT_VERIFIED);
+  const b = await worksBooking(tx, locked.bookingId);
+  if (!(await bookingDocument(tx, documentId, b))) throw new DomainError('SIGNED_COPY_NOT_FILED', 422, ERROR_MESSAGES.SIGNED_COPY_NOT_FILED);
+  await tx
+    .update(jobMeasurements)
+    .set({ signedDocumentId: documentId, signedBy: user.id, signedAt: sql`now()`, updatedAt: sql`greatest(clock_timestamp(), ${jobMeasurements.updatedAt} + interval '1 millisecond')` })
+    .where(eq(jobMeasurements.id, id));
+  await writeAudit(tx, {
+    actor: { id: user.id, role: user.role },
+    ...audit,
+    action: 'signed_copy',
+    entity: 'job_measurements',
+    entityId: id,
+    before: { signedDocumentId: locked.signedDocumentId, signedBy: locked.signedBy, signedAt: locked.signedAt },
+    after: { signedDocumentId: documentId, signedBy: user.id },
+  });
+  return getJobMeasurement(tx, id);
+}
+
+/** The firm's name, address and GSTIN for the printed sheet, as the quotation's footer has them. */
+export async function sheetCompany(db: DbOrTx) {
+  const rows = await db.select({ key: settings.key, value: settings.value }).from(settings).where(inArray(settings.key, ['company.name', 'company.address', 'company.gstin']));
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  return {
+    companyName: (map.get('company.name') as string | undefined) ?? 'Aghora Buildcon',
+    companyAddress: (map.get('company.address') as string | undefined) ?? '',
+    companyGstin: (map.get('company.gstin') as string | null | undefined) ?? null,
+  };
+}

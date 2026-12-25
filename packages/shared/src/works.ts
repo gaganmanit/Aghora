@@ -106,3 +106,9 @@ export const jobMeasurementPatchSchema = z
   .strict()
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");
 export type JobMeasurementPatch = z.infer<typeof jobMeasurementPatchSchema>;
+
+// --- 1.5: the measurement sheet the client signs -----------------------------------------------
+
+/** POST /api/job-measurements/:id/signed-copy: the client's signed sheet, filed in Documents. */
+export const jobMeasurementSignedCopySchema = z.object({ documentId: uuid }).strict();
+export type JobMeasurementSignedCopy = z.infer<typeof jobMeasurementSignedCopySchema>;

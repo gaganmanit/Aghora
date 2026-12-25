@@ -577,4 +577,6 @@ export const ERROR_MESSAGES = {
   /** `lines`: "Interior paint: 1,520 of 1,450 sq ft", one per line, joined with "; ". */
   JOB_MEASURE_OVER_QUOTED: (lines: string) => `${lines}. Say why it is accepted, and add an extra for the excess.`,
   LINE_ROWS_NOT_ABOVE_ZERO: (line: number) => `Line ${line}: the rows come to zero or less. Check the deductions, or remove the rows and type the quantity.`,
+  NOT_VERIFIED: 'Only a verified measurement can take the client\'s signed copy. Have the sheet verified first.',
+  SIGNED_COPY_NOT_FILED: "File the client's signed sheet in Documents, under this client or this job's site, then choose it here.",
 } as const;

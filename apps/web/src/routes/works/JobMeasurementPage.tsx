@@ -13,7 +13,8 @@ import { useWorkflowActions } from '../../components/WorkflowActions';
 import { formatIstDateTime } from '../../workflow';
 import { dimsText } from '../contracts/parts';
 import { JobMeasurementForm } from './JobMeasurementForm';
-import { OVER_NOTE, qtyText, qtyUnitText, SignedBadge } from './parts';
+import { OVER_NOTE, qtyText, qtyUnitText } from './parts';
+import { SignedCopy } from './SignedCopy';
 import { scopeKey, sheetKey, type JobScope, type JobSheet } from './types';
 
 const STEPS = { approve: 'Verified and locked' };
@@ -191,8 +192,8 @@ function SheetView({ sheet: s }: { sheet: JobSheet }) {
 
         <div className="min-w-0 space-y-5">
           {s.status === 'posted' && (
-            <Card title="Client's signed copy" bodyClassName="space-y-3 p-4 md:p-5">
-              <SignedBadge signed={!!s.signedDocumentId} />
+            <Card title="Client's signed copy" bodyClassName="p-4 md:p-5">
+              <SignedCopy sheet={s} office={me.role !== 'supervisor'} />
             </Card>
           )}
           <Card title="Site photos" bodyClassName="space-y-4 p-4 md:p-5">

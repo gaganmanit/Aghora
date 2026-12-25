@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ACTIONS, jobMeasurementCreateSchema, jobMeasurementPatchSchema, marginBps } from '@aghora/shared';
+import { ACTIONS, jobMeasurementCreateSchema, jobMeasurementPatchSchema, jobMeasurementSignedCopySchema, marginBps } from '@aghora/shared';
 import type { Actor } from '../accounting/posting.js';
 import { assertCanRead, docNotFound, getDocType, transition, withPeople } from '../approvals/workflow.js';
 import { assertProjectAccess, requirePermission } from '../auth/guard.js';
@@ -8,7 +8,7 @@ import { actorAndAudit, officeOnly } from '../sales/common.js';
 import { seesCost } from '../sales/tiers.js';
 import { jobLinesOf, worksBooking } from './jobLines.js';
 import { jobScope, listJobs } from './scope.js';
-import { createJobMeasurement, DOC_TYPE, getJobMeasurement, listJobMeasurements, startRows, updateJobMeasurement } from './measurements.js';
+import { createJobMeasurement, DOC_TYPE, fileSignedCopy, getJobMeasurement, sheetCompany, listJobMeasurements, startRows, updateJobMeasurement } from './measurements.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const actionParams = z.object({ id: z.string().uuid(), action: z.enum(ACTIONS) });
@@ -58,7 +58,7 @@ export async function worksRoutes(app: FastifyInstance): Promise<void> {
     const doc = await def.load(app.db, id);
     if (!doc) throw docNotFound();
     assertCanRead(def, req.user, doc);
-    const sheet = await getJobMeasurement(app.db, id);
+    const sheet = { ...(await getJobMeasurement(app.db, id)), company: await sheetCompany(app.db) };
     return req.user.role === 'supervisor' ? sheet : withPeople(app.db, sheet);
   });
 
@@ -77,6 +77,15 @@ export async function worksRoutes(app: FastifyInstance): Promise<void> {
     const patch = jobMeasurementPatchSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
     const saved = await app.db.transaction((tx) => updateJobMeasurement(tx, id, patch, req.user, audit));
+    return req.user.role === 'supervisor' ? saved : withPeople(app.db, saved);
+  });
+
+  /** 1.5: the client's signed sheet, filed in Documents, against a verified sheet (anyone on the site, or the office). */
+  app.post('/api/job-measurements/:id/signed-copy', { preHandler: app.authenticate }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { documentId } = jobMeasurementSignedCopySchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    const saved = await app.db.transaction((tx) => fileSignedCopy(tx, id, documentId, req.user, audit));
     return req.user.role === 'supervisor' ? saved : withPeople(app.db, saved);
   });
 
