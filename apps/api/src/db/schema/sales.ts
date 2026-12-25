@@ -787,6 +787,41 @@ export const tradeRateNorms = pgTable(
   (t) => [primaryKey({ columns: [t.tradeRateId, t.normId] }), index('trade_rate_norms_norm_idx').on(t.normId)],
 );
 
+/** Pass 12, 3.9 (0149): material the client supplies, by quantity only (no value, nothing posts). */
+export const clientMaterialMoves = pgTable(
+  'client_material_moves',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id')
+      .notNull()
+      .references(() => bookings.id),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    material: text('material').notNull(),
+    unit: text('unit').notNull(),
+    movedOn: date('moved_on').notNull(),
+    kind: text('kind', { enum: ['received', 'used', 'returned', 'broken'] }).notNull(),
+    qty: numeric('qty', { precision: 14, scale: 3 }).notNull(),
+    photoDocumentId: uuid('photo_document_id').references(() => dmsDocuments.id),
+    note: text('note'),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('client_material_moves_kind_check', sql`${t.kind} in ('received','used','returned','broken')`),
+    check('client_material_moves_qty_check', sql`${t.qty} > 0`),
+    check('client_material_moves_photo_check', sql`${t.kind} not in ('received','broken') or ${t.photoDocumentId} is not null`),
+    check('client_material_moves_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+    uniqueIndex('client_material_moves_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
+    index('client_material_moves_booking_idx').on(t.bookingId, t.movedOn),
+  ],
+);
+
 /**
  * Pass 10, 2.2 (0101): a credit the client earns for omitted or downgraded work, before GST. Agreed
  * only with the client's signed change filed in Documents; applied either to the last stage's

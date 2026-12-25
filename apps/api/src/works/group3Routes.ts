@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { materialListIndentSchema, tradeRateNormsSchema } from '@aghora/shared';
+import { clientMaterialMoveSchema, materialListIndentSchema, tradeRateNormsSchema } from '@aghora/shared';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import { actorAndAudit, officeOnly } from '../sales/common.js';
+import { clientMaterialOf, recordClientMaterial } from './clientMaterial.js';
 import { draftIndentFromList, materialList, setTradeRateNorms, tradeRateNormsOf } from './materialList.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -35,5 +36,19 @@ export async function worksGroup3Routes(app: FastifyInstance): Promise<void> {
     const { audit } = actorAndAudit(req);
     const { indent, replayed } = await app.db.transaction((tx) => draftIndentFromList(tx, id, body, req.user, audit));
     return reply.status(replayed ? 200 : 201).send(indent);
+  });
+
+  // --- 3.9: material the client supplies ---------------------------------------------------------
+
+  /** The job's client material (anyone with access to the site). No value, for anyone. */
+  app.get('/api/bookings/:id/client-material', { preHandler: app.authenticate }, async (req) => clientMaterialOf(app.db, idParams.parse(req.params).id, req.user));
+
+  /** A move (grn.create, with access to the site). The same request id again returns the first (200). */
+  app.post('/api/bookings/:id/client-material', { preHandler: [app.authenticate, requirePermission('grn.create')] }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const body = clientMaterialMoveSchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    const { move, replayed } = await app.db.transaction((tx) => recordClientMaterial(tx, id, body, req.user, audit));
+    return reply.status(replayed ? 200 : 201).send(move);
   });
 }

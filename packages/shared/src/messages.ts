@@ -156,6 +156,8 @@ export const CONFLICT_MESSAGES = {
   // Pass 12, Group 2.
   WORKS_BILL_REQUEST_CHANGED: RECOVERY.savedDifferently('running bill'),
   WORKS_FINAL_ACCOUNT_CHANGED: RECOVERY.changed('final account') + ' Check the final quantities first.',
+  // Pass 12, Group 3.
+  CLIENT_MATERIAL_REQUEST_CHANGED: RECOVERY.savedDifferently("client's material entry"),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -619,5 +621,8 @@ export const ERROR_MESSAGES = {
   TRADE_NOT_ON_JOB: "That trade is not on this site's job. Choose one of the job's trades, or Not assigned.",
   SITE_CASH_ITEM_QTY: 'Give the item and the quantity bought together, or leave both empty.',
   SITE_CASH_KHARCHI_ITEM: 'Kharchi is cash given to a labourer, so it buys no item. Record what was bought as a spend.',
+  /** Pass 12, 3.9: `held` is "30 boxes". */
+  CLIENT_MATERIAL_MORE_THAN_HELD: (held: string) => `Only ${held} of the client's material is with us. Record what was received first, or lower the quantity.`,
+  CLIENT_MATERIAL_PHOTO: "Received and broken material need a photo. Take one and file it in this site's Documents.",
   MATERIAL_LIST_EMPTY: 'Nothing on this list has a norm, so there is nothing to put on an indent. Add norms to the list lines first.',
 } as const;

@@ -404,3 +404,35 @@ export function normTradeUnit(activityUom: string): TradeUnit | null {
 
 /** The material list's note on the indent it drafts. */
 export const MATERIAL_LIST_INDENT_NOTE = (bookingNo: string) => `Drafted from the material list of job ${bookingNo}. Check the quantities before submitting.`;
+
+// --- Pass 12, 3.9: material the client supplies ---------------------------------------------------
+
+export const CLIENT_MATERIAL_KINDS = ["received", "used", "returned", "broken"] as const;
+export type ClientMaterialKind = (typeof CLIENT_MATERIAL_KINDS)[number];
+export const CLIENT_MATERIAL_KIND_LABEL: Record<ClientMaterialKind, string> = {
+  received: "Received",
+  used: "Used",
+  returned: "Returned to the client",
+  broken: "Broken",
+};
+/** Shown beside the client's material: it carries no value here. */
+export const CLIENT_MATERIAL_TAX_NOTE = "The value of the client's material in the tax value of the work: CA to confirm.";
+
+/** One move of the client's material (grn.create, with access to the site). Retry-safe by request id. */
+export const clientMaterialMoveSchema = z
+  .object({
+    material: z.string().trim().min(2, "Name the material").max(120),
+    unit: z.string().trim().min(1, "Give the unit").max(20),
+    movedOn: dateSchema,
+    kind: z.enum(CLIENT_MATERIAL_KINDS),
+    qty: z
+      .string()
+      .trim()
+      .regex(/^\d{1,11}(\.\d{1,3})?$/, "Enter the quantity")
+      .refine((q) => Number(q) > 0, "Enter the quantity"),
+    photoDocumentId: z.string().uuid().nullish(),
+    note: z.string().trim().max(300).nullish(),
+    requestId: z.string().uuid().optional(),
+  })
+  .strict();
+export type ClientMaterialMove = z.infer<typeof clientMaterialMoveSchema>;

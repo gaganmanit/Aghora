@@ -1,7 +1,7 @@
 import { can, TRADE_LABEL, TRADE_UNIT_LABEL } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { HardHat, MapPin, NotebookPen, Ruler, TriangleAlert } from 'lucide-react';
+import { HardHat, MapPin, NotebookPen, PackageOpen, Ruler, TriangleAlert } from 'lucide-react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -63,6 +63,11 @@ export function JobPage({ id }: { id: string }) {
             Daily report
           </Link>
         )}
+        {/* Pass 12, 3.9: material the client supplies. */}
+        <Link to="/jobs/$id/client-material" params={{ id }} className={buttonClass({ variant: 'secondary', className: big })}>
+          <PackageOpen className="size-4" aria-hidden="true" />
+          Client's material
+        </Link>
       </div>
 
       <section aria-labelledby="job-lines-h" className="space-y-3">

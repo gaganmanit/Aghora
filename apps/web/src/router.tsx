@@ -27,6 +27,7 @@ const RunningBillPage = lazyPage(() => import('./routes/works/RunningBill'), 'Ru
 const WorksFinalAccountPrintPage = lazyPage(() => import('./routes/works/WorksFinalAccountPrint'), 'WorksFinalAccountPrintPage');
 // Pass 12, Group 3: the job's material list (3.6) and the client's material (3.9).
 const MaterialListPage = lazyPage(() => import('./routes/works/MaterialList'), 'MaterialListPage');
+const ClientMaterialPage = lazyPage(() => import('./routes/works/ClientMaterial'), 'ClientMaterialPage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
 const NotificationsPage = lazyPage(() => import('./routes/alerts/notifications'), 'NotificationsPage');
 const AnalyticsPage = lazyPage(() => import('./routes/analytics/AnalyticsPage'), 'AnalyticsPage');
@@ -1093,6 +1094,8 @@ const runningBillRoute = createRoute({
 const worksFinalAccountPrintRoute = detailRoute('/bookings/$id/works-final-account/print', '/bookings', WorksFinalAccountPrintPage);
 // Pass 12, 3.6: the job's material list and its draft indent (office).
 const materialListRoute = detailRoute('/bookings/$id/material-list', '/bookings', MaterialListPage);
+// Pass 12, 3.9: material the client supplies, from the Job screen.
+const clientMaterialRoute = detailRoute('/jobs/$id/client-material', '/jobs', ClientMaterialPage);
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1142,6 +1145,7 @@ const routeTree = rootRoute.addChildren([
     runningBillRoute,
     worksFinalAccountPrintRoute,
     materialListRoute,
+    clientMaterialRoute,
     newRaRoute,
     raDetailRoute,
     raPrintRoute,
