@@ -47,6 +47,7 @@ import { actionBody, actionParams, activeProject, idParams } from '../inventory/
 import { actorAndAudit } from '../procurement/common.js';
 
 import { lockHandoverUnits } from './handoverLock.js';
+import { placeOnSite } from './places.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const assigneeUser = alias(users, 'assignee_user');
@@ -57,6 +58,8 @@ const snagQuery = z.object({
   unit: z.string().trim().min(1).max(60).optional(),
   status: z.enum(DEFECT_STATUSES).optional(),
   severity: z.enum(SEVERITIES).optional(),
+  /** Pass 11, 4.4: snags on one place of the site. */
+  placeId: z.string().uuid().optional(),
 });
 const ticketQuery = z.object({
   projectId: z.string().uuid().optional(),
@@ -143,6 +146,7 @@ const snagColumns = {
   projectName: projects.name,
   unit: snags.unit,
   location: snags.location,
+  placeId: snags.placeId,
   description: snags.description,
   category: snags.category,
   severity: snags.severity,
@@ -225,6 +229,7 @@ export async function listSnags(db: DbOrTx, f: z.infer<typeof snagQuery> & { pro
     f.unit ? eq(snags.unitKey, normalizeKey(f.unit)) : undefined,
     f.status ? eq(snags.status, f.status) : undefined,
     f.severity ? eq(snags.severity, f.severity) : undefined,
+    f.placeId ? eq(snags.placeId, f.placeId) : undefined,
     f.projectIds ? inArray(snags.projectId, f.projectIds) : undefined,
   ];
   const today = todayIst();
@@ -475,6 +480,8 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       await activeProject(tx, body.projectId, req.user);
       await lockHandoverUnits(tx, body.projectId, [body.unit]);
       await checkAssignee(tx, body.assigneeType, body.assigneeUserId, body.assigneeContractorId);
+      // Pass 11, 4.4: a picked place gives the location its name; Other keeps the typed text.
+      const place = body.placeId ? await placeOnSite(tx, body.projectId, body.placeId) : null;
       const docNo = await nextNumber(tx, SNAG_PREFIX, fyOf(todayIst()));
       const [row] = await tx
         .insert(snags)
@@ -483,7 +490,8 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
           projectId: body.projectId,
           unit: body.unit,
           unitKey: normalizeKey(body.unit),
-          location: body.location,
+          location: place?.name ?? body.location,
+          placeId: place?.id ?? null,
           description: body.description,
           category: body.category,
           severity: body.severity,
@@ -520,6 +528,7 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
       if (patch.assigneeType) await checkAssignee(tx, type, patch.assigneeUserId, patch.assigneeContractorId);
       const set: Record<string, unknown> = { ...patch, updatedAt: nextRevision(snags.updatedAt) };
       if (patch.unit) set.unitKey = normalizeKey(patch.unit);
+      if (patch.placeId) set.location = (await placeOnSite(tx, s.projectId, patch.placeId)).name;
       if (patch.assigneeType) {
         set.assigneeUserId = type === 'user' ? patch.assigneeUserId : null;
         set.assigneeContractorId = type === 'contractor' ? patch.assigneeContractorId : null;

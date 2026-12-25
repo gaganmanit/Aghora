@@ -43,6 +43,8 @@ export interface InspectionRow {
   stage: QaStage;
   inspectionDate: string;
   location: string;
+  /** Pass 11, 4.4: the place picked from the site's list, or null for typed text. */
+  placeId?: string | null;
   milestone: string | null;
   /** Whose work was checked; null on older inspections and site-wide checks. */
   workOrderId?: string | null;
@@ -131,6 +133,8 @@ interface DefectBase {
 export interface SnagRow extends DefectBase {
   unit: string;
   location: string;
+  /** Pass 11, 4.4: the place picked from the site's list, or null for typed text. */
+  placeId?: string | null;
   assigneeType: AssigneeType;
   assigneeUserId: string | null;
   assigneeContractorId: string | null;

@@ -15,6 +15,7 @@ import { ContractorSelect, PersonSelect, PhotoPicker, PhotosCard, SiteSelect, us
 import { FixesCard } from './FixesCard';
 import { QualityFigures, SeverityBadge, severityOptions } from './parts';
 import { docKey, listKey, SNAGS_PATH, type SnagDetail, type SnagRow } from './types';
+import { PlacePicker, usePlaces } from './PlacesCard';
 import { whatsappHref } from '../../components/share';
 
 type Tab = 'open' | 'fixed' | 'closed' | '';
@@ -27,14 +28,18 @@ export function SnagsPage() {
   const [projectId, setProjectId] = useState('');
   const [severity, setSeverity] = useState<Severity | ''>('');
   const [contractorId, setContractorId] = useState('');
+  const [placeId, setPlaceId] = useState('');
   const [q, setQ] = useState('');
   const list = useQuery({ queryKey: listKey('snag'), queryFn: () => api<SnagRow[]>('/api/snags') });
   const sites = useSites().data ?? [];
+  // Pass 11, 4.4: snags on one place of the chosen site filter together.
+  const placeSite = projectId || (sites.length === 1 ? sites[0]!.id : '');
+  const places = usePlaces(placeSite).data ?? [];
   const canLog = !!me && can(me.role, 'snags.manage');
   // Contractors who have snags in the list, for "Send to contractor on WhatsApp" (Pass 8, 4.4).
   const contractors = [...new Map((list.data ?? []).filter((s) => s.assigneeContractorId).map((s) => [s.assigneeContractorId!, s.assigneeName])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const filtered = (list.data ?? []).filter(
-    (s) => (!projectId || s.projectId === projectId) && (!severity || s.severity === severity) && (!contractorId || s.assigneeContractorId === contractorId) && matches(q, s.docNo, s.unit, s.location, s.description, s.assigneeName),
+    (s) => (!projectId || s.projectId === projectId) && (!severity || s.severity === severity) && (!contractorId || s.assigneeContractorId === contractorId) && (!placeId || s.placeId === placeId) && matches(q, s.docNo, s.unit, s.location, s.description, s.assigneeName),
   );
   const shareSite = projectId || (sites.length === 1 ? sites[0]!.id : '');
   const rows = filtered.filter((s) => !tab || s.status === tab).sort((a, b) => (tab === 'open' ? Number(b.overdue) - Number(a.overdue) || rank(b.severity) - rank(a.severity) : 0));
@@ -115,11 +120,21 @@ export function SnagsPage() {
           <TableToolbar>
             <SearchInput value={q} onChange={setQ} placeholder="Search unit, room, defect or person" label="Search snags" />
             {sites.length > 1 && (
-              <Select aria-label="Site" value={projectId} onChange={(e) => setProjectId(e.target.value)} wrapperClassName="sm:w-52">
+              <Select aria-label="Site" value={projectId} onChange={(e) => { setProjectId(e.target.value); setPlaceId(''); }} wrapperClassName="sm:w-52">
                 <option value="">All sites</option>
                 {sites.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} · {p.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+            {places.length > 0 && (
+              <Select aria-label="Place" value={placeId} onChange={(e) => setPlaceId(e.target.value)} wrapperClassName="sm:w-52">
+                <option value="">Any place</option>
+                {places.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
                   </option>
                 ))}
               </Select>
@@ -214,6 +229,8 @@ const rank = (s: Severity) => ({ minor: 0, major: 1, critical: 2 })[s];
 interface SnagFields {
   unit: string;
   location: string;
+  /** Pass 11, 4.4: a place from the site's list, or null for Other. */
+  placeId: string | null;
   description: string;
   category: SnagCategory;
   severity: Severity;
@@ -229,9 +246,15 @@ function SnagFieldset({ projectId, v, set, tried }: { projectId: string; v: Snag
       <Field label="Unit" hint="Flat, villa or block" error={tried && !v.unit.trim() ? 'Which unit?' : undefined}>
         <Input value={v.unit} maxLength={60} placeholder="e.g. Flat 302" onChange={(e) => set({ unit: e.target.value })} />
       </Field>
-      <Field label="Room or area" error={tried && !v.location.trim() ? 'Where in the unit?' : undefined}>
-        <Input value={v.location} maxLength={120} placeholder="e.g. Master bathroom" onChange={(e) => set({ location: e.target.value })} />
-      </Field>
+      <PlacePicker
+        projectId={projectId}
+        placeId={v.placeId}
+        location={v.location}
+        onChange={set}
+        label="Room or area"
+        placeholder="e.g. Master bathroom"
+        error={tried && !v.location.trim() ? 'Where in the unit?' : undefined}
+      />
       <Field label="What is wrong" className="md:col-span-2" error={tried && !v.description.trim() ? 'Describe the defect' : undefined}>
         <Textarea rows={3} maxLength={500} value={v.description} placeholder="e.g. Hairline crack along the window sill; tile hollow near the drain" onChange={(e) => set({ description: e.target.value })} />
       </Field>
@@ -279,6 +302,7 @@ const fieldsReady = (v: SnagFields) => v.unit.trim() && v.location.trim() && v.d
 const fieldsBody = (v: SnagFields) => ({
   unit: v.unit.trim(),
   location: v.location.trim(),
+  placeId: v.placeId,
   description: v.description.trim(),
   category: v.category,
   severity: v.severity,
@@ -293,7 +317,7 @@ export function NewSnagPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [projectId, setProjectId] = useState('');
-  const [v, setV] = useState<SnagFields>({ unit: '', location: '', description: '', category: 'civil', severity: 'minor', assigneeType: 'contractor', assigneeUserId: '', assigneeContractorId: '', dueDate: '' });
+  const [v, setV] = useState<SnagFields>({ unit: '', location: '', placeId: null, description: '', category: 'civil', severity: 'minor', assigneeType: 'contractor', assigneeUserId: '', assigneeContractorId: '', dueDate: '' });
   const [photos, setPhotos] = useState<File[]>([]);
   const [tried, setTried] = useState(false);
   const save = useMutation({
@@ -413,6 +437,7 @@ function EditSnagDialog({ s, onClose }: { s: SnagDetail; onClose: () => void }) 
   const [v, setV] = useState<SnagFields>({
     unit: s.unit,
     location: s.location,
+    placeId: s.placeId ?? null,
     description: s.description,
     category: s.category,
     severity: s.severity,

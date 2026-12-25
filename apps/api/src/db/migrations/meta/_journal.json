@@ -848,6 +848,13 @@
       "when": 1797308400000,
       "tag": "0128_phone_and_attendance_location",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1797308500000,
+      "tag": "0129_project_places",
+      "breakpoints": true
     }
   ]
 }

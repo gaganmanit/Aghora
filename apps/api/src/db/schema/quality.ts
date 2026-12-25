@@ -84,6 +84,32 @@ export const qaTemplateItems = pgTable(
   (t) => [unique('qa_template_items_line_unique').on(t.templateId, t.lineNo)],
 );
 
+
+/**
+ * Pass 11, 4.4 (0129): one name for each place on a site ("Ground floor, Kitchen"), picked on
+ * snags and inspections. A picked place also fills the typed location with its name.
+ */
+export const projectPlaces = pgTable(
+  'project_places',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    name: text('name').notNull(),
+    floor: text('floor'),
+    sort: integer('sort').notNull().default(0),
+    active: boolean('active').notNull().default(true),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('project_places_name_check', sql`length(btrim(${t.name})) between 2 and 80`),
+    uniqueIndex('project_places_name_unique').on(t.projectId, sql`lower(btrim(${t.name}))`),
+  ],
+);
 /**
  * A QA/QC inspection of a stage at a place on site, from a checklist. Filled at site (draft,
  * photos), submitted (QI number, outcome), signed off by an owner or manager (posted). A
@@ -104,6 +130,8 @@ export const qaInspections = pgTable(
     stage: text('stage', { enum: QA_STAGES }).notNull(),
     inspectionDate: date('inspection_date').notNull(),
     location: text('location').notNull(),
+    /** Pass 11, 4.4 (0129): the place picked from the site's list; null for typed text (Other). */
+    placeId: uuid('place_id').references(() => projectPlaces.id),
     milestone: text('milestone'),
     /** `milestone` normalised (lower case, single spaces) for matching billing milestones. */
     milestoneKey: text('milestone_key'),
@@ -172,6 +200,8 @@ export const snags = pgTable(
     unit: text('unit').notNull(),
     unitKey: text('unit_key').notNull(),
     location: text('location').notNull(),
+    /** Pass 11, 4.4 (0129): the place picked from the site's list; null for typed text (Other). */
+    placeId: uuid('place_id').references(() => projectPlaces.id),
     description: text('description').notNull(),
     category: text('category', { enum: SNAG_CATEGORIES }).notNull(),
     severity: text('severity', { enum: SEVERITIES }).notNull(),

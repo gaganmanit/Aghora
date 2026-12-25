@@ -551,4 +551,7 @@ export const ERROR_MESSAGES = {
   NO_CONNECTION: "No connection. Check the phone's signal and try again.",
   // Pass 11, Group 4: users and sign-in, quality and handover, documents and escalation, dashboards.
   USER_PROJECT_UNKNOWN: 'Choose sites that are open. One of the chosen sites is closed or no longer exists.',
+  PLACE_EXISTS: 'This site already has a place with that name. Pick it from the list.',
+  PLACE_NOT_ON_SITE: 'Pick a place from this site\'s list, or choose Other and type where it is.',
+  PLACE_NOT_FOUND: 'This place is no longer on the list. Reload the page.',
 } as const;

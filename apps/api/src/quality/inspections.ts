@@ -40,6 +40,7 @@ import { DomainError } from '../errors.js';
 import { activeProject, idParams, workflowActionRoute } from '../inventory/common.js';
 import { actorAndAudit, type AuditInfo } from '../procurement/common.js';
 import { lockQualityProject } from './gate.js';
+import { placeOnSite } from './places.js';
 
 const DOC_TYPE = 'qa_inspection';
 const listQuery = z.object({
@@ -64,6 +65,7 @@ const headerColumns = {
   stage: qaInspections.stage,
   inspectionDate: qaInspections.inspectionDate,
   location: qaInspections.location,
+  placeId: qaInspections.placeId,
   milestone: qaInspections.milestone,
   workOrderId: qaInspections.workOrderId,
   workOrderNo: workOrders.docNo,
@@ -192,6 +194,8 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
   } else if (workOrderId) {
     await assertWorkOrderLink(tx, workOrderId, input.projectId, milestone);
   }
+  // Pass 11, 4.4: a picked place gives the location its name; Other keeps the typed text.
+  const place = input.placeId ? await placeOnSite(tx, input.projectId, input.placeId) : null;
   const checks = source ? await recordedChecks(tx, source.id)
     : await tx.select().from(qaTemplateItems).where(eq(qaTemplateItems.templateId, t.id)).orderBy(asc(qaTemplateItems.lineNo));
   if (source && !checks.length) throw new DomainError('BAD_REINSPECTION', 422, 'The original inspection has no recorded checks to repeat');
@@ -203,7 +207,8 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
       templateName: source?.templateName ?? t.name,
       stage: source?.stage ?? t.stage,
       inspectionDate: input.inspectionDate,
-      location: input.location,
+      location: place?.name ?? input.location,
+      placeId: place?.id ?? null,
       milestone,
       milestoneKey: milestone ? normalizeMilestone(milestone) : null,
       workOrderId,
@@ -248,6 +253,7 @@ export async function updateInspection(tx: Tx, id: string, patch: QaInspectionPa
   const { items, ...head } = patch;
   const set: Record<string, unknown> = { ...head, updatedAt: new Date() };
   if (head.milestone !== undefined) set.milestoneKey = head.milestone ? normalizeMilestone(head.milestone) : null;
+  if (head.placeId) set.location = (await placeOnSite(tx, q.projectId, head.placeId)).name;
   await tx.update(qaInspections).set(set).where(eq(qaInspections.id, id));
   if (items) {
     const lines = new Set((await tx.select({ lineNo: qaInspectionItems.lineNo }).from(qaInspectionItems).where(eq(qaInspectionItems.inspectionId, id))).map((l) => l.lineNo));

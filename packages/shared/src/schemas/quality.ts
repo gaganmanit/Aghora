@@ -146,6 +146,8 @@ export const qaInspectionCreateSchema = z
     inspectionDate: dateSchema,
     /** Where on site: "Block A, 2nd floor slab", "Villa 4 footings". */
     location: text(120),
+    /** Pass 11, 4.4: a place from the site's list; its name becomes the location. Null for Other. */
+    placeId: uuid.nullish(),
     /** The billing milestone this check gates (e.g. "Plinth", "Slab 1"); a failed check holds it. */
     milestone: text(100).nullish(),
     /** The failed inspection this one re-checks after rework. */
@@ -164,6 +166,7 @@ export const qaInspectionPatchSchema = z
   .object({
     inspectionDate: dateSchema,
     location: text(120),
+    placeId: uuid.nullable(),
     milestone: text(100).nullable(),
     note: text(500).nullable(),
     items: z
@@ -199,6 +202,8 @@ const snagFields = {
   unit: text(60),
   /** Room or area within it: "Master bathroom". */
   location: text(120),
+  /** Pass 11, 4.4: a place from the site's list; its name becomes the location. Null for Other. */
+  placeId: uuid.nullish(),
   description: text(500),
   category: z.enum(SNAG_CATEGORIES),
   severity: z.enum(SEVERITIES),
@@ -438,3 +443,22 @@ export const handoverEndInspectionSchema = z
   })
   .strict();
 export type HandoverEndInspection = z.infer<typeof handoverEndInspectionSchema>;
+
+// --- Pass 11, 4.4: one name for each place on a site ---------------------------------------------
+
+/** The rooms filled under each floor of a project's booked quotation. */
+export const COMMON_ROOMS = ["Living", "Kitchen", "Bedroom 1", "Bedroom 2", "Bath", "Staircase", "Balcony"] as const;
+/** Places filled once for the whole site, after the floors. */
+export const SITE_PLACES = ["Terrace", "Parking", "Outside"] as const;
+
+const placeName = z.string().trim().min(2, "A place name needs at least 2 letters").max(80);
+export const placeCreateSchema = z
+  .object({ name: placeName, floor: z.string().trim().min(1).max(60).nullish(), sort: z.number().int().min(0).max(100_000).optional() })
+  .strict();
+export type PlaceCreate = z.infer<typeof placeCreateSchema>;
+export const placePatchSchema = z
+  .object({ name: placeName, floor: z.string().trim().min(1).max(60).nullable(), sort: z.number().int().min(0).max(100_000), active: z.boolean() })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type PlacePatch = z.infer<typeof placePatchSchema>;

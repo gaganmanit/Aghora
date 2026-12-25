@@ -11,6 +11,7 @@ import { Badge, Button, DataTable, Dialog, Field, formatDate, Input, PageHeader,
 import { todayIst } from '../../workflow';
 import { SiteSelect, useSites } from '../site/parts';
 import { BillingStagesCard } from './BillingStagesCard';
+import { PlacePicker, PlacesCard } from './PlacesCard';
 import { QualityFigures, QualityTabs } from './parts';
 import { docKey, listKey, type InspectionDetail, type InspectionRow, type TemplateRow } from './types';
 
@@ -91,6 +92,7 @@ export function InspectionsPage() {
     <div>
       <PageHeader title="Quality" description="Check each stage against its checklist before the next one starts. A failed check holds its billing milestone." actions={newButton} tabs={<QualityTabs />} />
       <QualityFigures focus="inspections" />
+      {site && (me?.role === 'owner' || me?.role === 'manager') && <PlacesCard key={`places-${site}`} projectId={site} />}
       {site ? <BillingStagesCard key={site} projectId={site} /> : sites.length > 1 && <p className="mb-4 text-sm text-slate-500">Choose a site below to see the stages that need a passed inspection before billing.</p>}
       <Tabs label="Status" tabs={tabs} value={tab} onChange={setTab} className="mb-4" />
       <ErrorBanner error={list.error} />
@@ -166,6 +168,7 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
   const [templateId, setTemplateId] = useState(reinspect?.templateId ?? '');
   const [date, setDate] = useState(todayIst());
   const [location, setLocation] = useState(reinspect?.location ?? '');
+  const [placeId, setPlaceId] = useState<string | null>(reinspect?.placeId ?? null);
   const [milestone, setMilestone] = useState(reinspect?.milestone ?? '');
   const [note, setNote] = useState('');
   // Whose work: a work order id, SITE_WIDE, or '' (not chosen yet).
@@ -189,7 +192,7 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
     mutationFn: () =>
       api<InspectionDetail>('/api/qa-inspections', {
         method: 'POST',
-        body: { projectId: reinspect?.projectId ?? projectId, templateId: reinspect?.templateId ?? templateId, inspectionDate: date, location: location.trim(), milestone: reinspect ? reinspect.milestone : milestone.trim() || null, note: note.trim() || null, reinspectionOf: reinspect?.id ?? null,
+        body: { projectId: reinspect?.projectId ?? projectId, templateId: reinspect?.templateId ?? templateId, inspectionDate: date, location: location.trim(), placeId, milestone: reinspect ? reinspect.milestone : milestone.trim() || null, note: note.trim() || null, reinspectionOf: reinspect?.id ?? null,
           ...(!reinspect && chosen ? { workOrderId: chosen } : {}), ...(!reinspect && scope === SITE_WIDE ? { projectWide: true } : {}) },
       }),
     onSuccess: async (r) => {
@@ -219,7 +222,7 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
         {!reinspect && (
           <>
             <Field label="Site">
-              <SiteSelect value={projectId} onChange={(id) => { setProjectId(id); setScope(''); }} />
+              <SiteSelect value={projectId} onChange={(id) => { setProjectId(id); setScope(''); setPlaceId(null); }} />
             </Field>
             <Field label="Checklist">
               <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
@@ -241,9 +244,17 @@ export function NewInspectionDialog({ onClose, reinspect }: { onClose: () => voi
           </div>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Where" hint="Block, floor, villa or grid">
-            <Input value={location} maxLength={120} placeholder="e.g. Block A, 2nd floor slab" onChange={(e) => setLocation(e.target.value)} />
-          </Field>
+          <PlacePicker
+            projectId={reinspect?.projectId ?? projectId}
+            placeId={placeId}
+            location={location}
+            onChange={(v) => {
+              setPlaceId(v.placeId);
+              setLocation(v.location);
+            }}
+            label="Where"
+            placeholder="e.g. Block A, 2nd floor slab"
+          />
           <Field label="Date">
             <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
           </Field>
