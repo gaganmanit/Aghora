@@ -778,6 +778,13 @@
       "when": 1797307400000,
       "tag": "0118_quotation_gstin_confirm",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1797307500000,
+      "tag": "0119_quote_tiers_checked",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
-import { can, DEFAULT_PAYMENT_STAGES, formatINR, tierUpdateSchema, type PaymentStage, type QuoteTier } from '@aghora/shared';
+import { BUDGET_HEAD_LABEL, BUDGET_HEADS, budgetSplitSchema, can, DEFAULT_PAYMENT_STAGES, formatINR, tierUpdateSchema, type BudgetSplit, type PaymentStage, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Save, Trash2 } from 'lucide-react';
+import { BadgeCheck, Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -49,8 +49,14 @@ export function RateCardPage() {
                 {t.costRatePaise !== undefined && (
                   <p className="mt-2 text-label text-slate-600">
                     Our cost: {t.costRatePaise == null ? 'not entered' : `${formatINR(t.costRatePaise).replace(/\.00$/, '')} per sq ft`} · never printed
+                    {t.costRatePaise == null && canEdit && (
+                      <button type="button" className="ml-2 font-medium text-blue-700 hover:underline" onClick={() => setEditing(t)}>
+                        Enter our cost
+                      </button>
+                    )}
                   </p>
                 )}
+                <TierCheck tier={t} canCheck={canEdit} />
               </header>
               <dl className="flex-1 divide-y divide-slate-100 text-sm">
                 {t.specs.map((s, i) => (
@@ -66,6 +72,14 @@ export function RateCardPage() {
         </div>
       )}
 
+      {settings.data && me && (me.role === 'owner' || me.role === 'manager') && (
+        <BudgetSplitCard
+          key={JSON.stringify(settings.data.get('budget.split_bps') ?? null)}
+          stored={(settings.data.get('budget.split_bps') as BudgetSplit | null | undefined) ?? null}
+          canEdit={canStages}
+        />
+      )}
+
       {settings.data && (
         <DefaultStages
           key={JSON.stringify(settings.data.get('sales.payment_stages') ?? null)}
@@ -76,6 +90,98 @@ export function RateCardPage() {
 
       {editing && <TierDrawer tier={editing} onClose={() => setEditing(null)} />}
     </div>
+  );
+}
+
+/**
+ * Pass 11, 2.2: "Checked by the owner on {date}", or a first draft the owner has not yet checked
+ * (with **Mark checked** for the owner). An owner's edit keeps it checked; anyone else's clears it.
+ */
+function TierCheck({ tier, canCheck }: { tier: RateTier; canCheck: boolean }) {
+  const qc = useQueryClient();
+  const check = useMutation({
+    mutationFn: () => api<RateTier>(`/api/quote-tiers/${tier.tier}/checked`, { method: 'POST', body: {} }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: TIERS_KEY });
+      toast.success(`${tier.label} marked checked`);
+    },
+  });
+  if (tier.checkedAt) {
+    return (
+      <p className="mt-2 flex items-center gap-1 text-label font-medium text-emerald-700">
+        <BadgeCheck className="size-3.5" aria-hidden="true" />
+        Checked by the owner on {formatIstDate(tier.checkedAt)}
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-1.5">
+      <p className="text-label font-medium text-amber-700">Not yet checked by the owner: the wording is a first draft.</p>
+      {canCheck && (
+        <Button size="sm" variant="secondary" icon={BadgeCheck} loading={check.isPending} onClick={() => check.mutate()}>
+          Mark {tier.label} checked
+        </Button>
+      )}
+      <ErrorBanner error={check.error} />
+    </div>
+  );
+}
+
+/**
+ * Pass 11, 2.2: how our cost fills a new project's budget heads (`budget.split_bps`), asked for
+ * beside the rate card. Skippable: "not entered" until the owner sets it. Must add up to 100%.
+ */
+function BudgetSplitCard({ stored, canEdit }: { stored: BudgetSplit | null; canEdit: boolean }) {
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState<Record<string, string>>(() =>
+    Object.fromEntries(BUDGET_HEADS.map((h) => [h, stored?.[h] != null ? String(stored[h]! / 100) : ''])),
+  );
+  const filled = Object.entries(draft).filter(([, v]) => v.trim() !== '');
+  const value = filled.length === 0 ? null : Object.fromEntries(filled.map(([h, v]) => [h, Math.round(Number(v) * 100)]));
+  const parsed = value === null ? { success: true as const } : budgetSplitSchema.safeParse(value);
+  const total = filled.reduce((s, [, v]) => s + (Number(v) || 0), 0);
+  const dirty = JSON.stringify(value) !== JSON.stringify(stored && Object.fromEntries(Object.entries(stored).filter(([, v]) => v != null)));
+  const save = useMutation({
+    mutationFn: () => api('/api/settings/budget.split_bps', { method: 'PUT', body: { value } }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['settings'] });
+      toast.success('Budget split saved');
+    },
+  });
+  return (
+    <Card
+      className="mt-6"
+      title="Budget split"
+      description="How our cost fills a new project's budget heads. Skip it if not known; the project's budget is then typed by hand."
+      actions={
+        canEdit ? (
+          <Button icon={Save} size="sm" disabled={!dirty || !parsed.success} loading={save.isPending} onClick={() => save.mutate()}>
+            Save split
+          </Button>
+        ) : undefined
+      }
+    >
+      <ErrorBanner error={save.error} />
+      {!canEdit ? (
+        <p className="text-sm text-slate-600">
+          {stored ? BUDGET_HEADS.filter((h) => stored[h] != null).map((h) => `${BUDGET_HEAD_LABEL[h]} ${stored[h]! / 100}%`).join(' · ') : 'Budget split: not entered'}
+        </p>
+      ) : (
+        <>
+          {!stored && <p className="mb-3 text-sm text-slate-600">Budget split: not entered</p>}
+          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {BUDGET_HEADS.map((h) => (
+              <Field key={h} label={`${BUDGET_HEAD_LABEL[h]} (%)`}>
+                <Input inputMode="decimal" value={draft[h] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [h]: e.target.value }))} />
+              </Field>
+            ))}
+          </div>
+          <p className={cn('mt-2 text-label', filled.length > 0 && !parsed.success ? 'text-red-600' : 'text-slate-500')}>
+            {filled.length === 0 ? 'Blank everywhere: not entered.' : `Adds up to ${total}%. It must be 100%.`}
+          </p>
+        </>
+      )}
+    </Card>
   );
 }
 

@@ -25,10 +25,11 @@ afterAll(() => server.close());
 const NOW = '2026-12-12T06:00:00.000Z';
 const SALES_SETTINGS = [...SETTINGS, { key: 'sales.manager_discount_limit_bps', value: 300 }, { key: 'sales.commission_bps', value: 100 }];
 
+// Pass 11, 2.2: checked by the owner, so the form shows no first-draft notice (TierNotice.test.tsx covers it).
 const TIERS: RateTier[] = [
-  { tier: 'essential', label: 'Essential', tagline: null, ratePaise: 145_000, specs: [], updatedBy: null, updatedAt: NOW },
-  { tier: 'smart', label: 'Smart', tagline: null, ratePaise: 155_000, specs: [], updatedBy: null, updatedAt: NOW },
-  { tier: 'premium', label: 'Premium', tagline: null, ratePaise: 170_000, specs: [], updatedBy: null, updatedAt: NOW },
+  { tier: 'essential', label: 'Essential', tagline: null, ratePaise: 145_000, specs: [], updatedBy: null, updatedAt: NOW, checkedBy: newId(), checkedAt: NOW },
+  { tier: 'smart', label: 'Smart', tagline: null, ratePaise: 155_000, specs: [], updatedBy: null, updatedAt: NOW, checkedBy: newId(), checkedAt: NOW },
+  { tier: 'premium', label: 'Premium', tagline: null, ratePaise: 170_000, specs: [], updatedBy: null, updatedAt: NOW, checkedBy: newId(), checkedAt: NOW },
 ];
 
 function lead(extra: Partial<LeadRow> = {}): LeadRow {

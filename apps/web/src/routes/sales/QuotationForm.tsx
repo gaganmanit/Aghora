@@ -29,6 +29,7 @@ import { useSettings } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
 import { areaText, fieldErrors, orNull } from './form';
 import { tierStyle, useTiers } from './parts';
+import { TierNotice } from './TierNotice';
 import { readPreview, rememberPreview, TierChoice } from './TierChoice';
 import { fromDrafts, StagesEditor, stagesProblem, toDrafts } from './StagesEditor';
 import { LEADS_KEY, quoteKey, QUOTES_KEY, SALES_ROOT, sqft, type LeadRow, type QuoteDetail, type RateTier } from './types';
@@ -215,6 +216,7 @@ function Inner({
         if (parsed.success && !stageProblem) save.mutate();
       }}
     >
+      {!quote && <TierNotice tiers={rateCard} />}
       {(needsReview || save.isError) && (
         <div ref={notice} tabIndex={-1} className="scroll-mt-20 space-y-3 outline-none">
           {conflict && quote ? (

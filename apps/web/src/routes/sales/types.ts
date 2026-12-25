@@ -158,6 +158,9 @@ export interface RateTier {
   specs: SpecRow[];
   updatedBy: string | null;
   updatedAt: string;
+  /** Pass 11, 2.2: the owner checked this tier's rate and wording (null: not yet). */
+  checkedBy?: string | null;
+  checkedAt?: string | null;
 }
 
 export interface QuoteRow {

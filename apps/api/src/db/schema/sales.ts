@@ -46,9 +46,13 @@ export const quoteTiers = pgTable(
     specs: jsonb('specs').$type<SpecRow[]>().notNull(),
     updatedBy: uuid('updated_by').references(() => users.id),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Pass 11, 2.2: the owner checked this tier's rates and wording (0119). */
+    checkedBy: uuid('checked_by').references(() => users.id),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
   },
   (t) => [
     check('quote_tiers_tier_check', sql`${t.tier} in ('essential', 'smart', 'premium')`),
+    check('quote_tiers_checked_check', sql`(${t.checkedBy} is null) = (${t.checkedAt} is null)`),
     check('quote_tiers_rate_check', sql`${t.ratePaise} > 0`),
     check('quote_tiers_cost_rate_check', sql`${t.costRatePaise} is null or ${t.costRatePaise} >= 0`),
   ],
