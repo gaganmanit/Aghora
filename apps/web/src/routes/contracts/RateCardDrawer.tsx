@@ -1,4 +1,4 @@
-import { formatINR, MEASURE_TYPE_LABEL, MEASURE_TYPES, RATE_CARD_IMPORT_HEADER, type MeasureType } from '@aghora/shared';
+import { formatINR, MEASURE_TYPE_LABEL, MEASURE_TYPES, RATE_CARD_IMPORT_HEADER, suggestTrade, TRADE_LABEL, TRADES, type MeasureType, type Trade } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, FileUp, ListPlus, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -26,6 +26,8 @@ interface ItemState {
   normId: string;
   active: boolean;
   savedRate: number | null;
+  /** Pass 12, 4.1: the trade of the work; '' when not named. */
+  trade: Trade | '';
 }
 let k = 1;
 const blankItem = (): ItemState => ({
@@ -40,6 +42,7 @@ const blankItem = (): ItemState => ({
   normId: '',
   active: true,
   savedRate: null,
+  trade: '',
 });
 const UOM_HINT: Record<MeasureType, string> = {
   area: 'sqft',
@@ -95,6 +98,7 @@ export function RateCardDrawer({ contractorId, card, onClose, onSaved }: { contr
           normId: i.normId ?? '',
           active: i.active,
           savedRate: i.ratePaise,
+          trade: i.trade ?? '',
         }))
       : [blankItem()],
   );
@@ -125,6 +129,7 @@ export function RateCardDrawer({ contractorId, card, onClose, onSaved }: { contr
           sac: i.sac.trim() || null,
           normId: i.normId || null,
           active: i.active,
+          trade: i.trade || null,
         })),
       };
       return card
@@ -273,6 +278,7 @@ export function RateCardDrawer({ contractorId, card, onClose, onSaved }: { contr
                       </Select>
                     </Field>
                   </div>
+                  <TradePick n={n + 1} item={i} onPick={(trade) => set(i.key, { trade })} />
                 </fieldset>
               </li>
             );
@@ -378,5 +384,32 @@ export function MakeRateCardButton({ contractorId, onSaved }: { contractorId: st
       </Button>
       {open && <RateCardDrawer contractorId={contractorId} onClose={() => setOpen(false)} onSaved={onSaved} />}
     </>
+  );
+}
+
+/**
+ * Pass 12, 4.1: the trade of a rate card item. A trade read from the description is offered as a
+ * suggestion only; it is set when the user takes it.
+ */
+function TradePick({ n, item, onPick }: { n: number; item: ItemState; onPick: (t: Trade | '') => void }) {
+  const hint = item.trade ? null : suggestTrade(item.description);
+  return (
+    <div className="flex flex-wrap items-end gap-3 pl-8">
+      <Field compact label="Trade" className="w-56">
+        <Select aria-label={`Item ${n} trade`} value={item.trade} onChange={(ev) => onPick(ev.target.value as Trade | '')}>
+          <option value="">Not named</option>
+          {TRADES.map((t) => (
+            <option key={t} value={t}>
+              {TRADE_LABEL[t]}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {hint && (
+        <Button size="sm" variant="ghost" className="text-blue-700" onClick={() => onPick(hint)}>
+          {`Looks like ${TRADE_LABEL[hint]}: use it`}
+        </Button>
+      )}
+    </div>
   );
 }

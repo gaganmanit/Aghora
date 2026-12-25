@@ -438,3 +438,36 @@ export const clientMaterialMoveSchema = z
   })
   .strict();
 export type ClientMaterialMove = z.infer<typeof clientMaterialMoveSchema>;
+
+// --- Group 4, 4.1: contractors by trade -----------------------------------------------------------
+
+/** Words in a rate card item's description that suggest its trade, first match wins. A suggestion only: the user confirms it. */
+const TRADE_WORDS: ReadonlyArray<[RegExp, Trade]> = [
+  [/anti[- ]?termite/i, "anti_termite"],
+  [/water ?proof/i, "waterproofing"],
+  [/false ceiling|gypsum|cornice/i, "false_ceiling"],
+  [/putty|\bpop\b|punning/i, "putty_pop"],
+  [/paint|emulsion|enamel|primer|distemper/i, "painting"],
+  [/plaster/i, "plaster"],
+  [/brick|block masonry|aac/i, "brickwork"],
+  [/tile|tiling|flooring|dado|skirting/i, "flooring_tiling"],
+  [/granite|marble|kota|stone/i, "stone_work"],
+  [/excavat|backfill|earth|murrum/i, "earthwork"],
+  [/\bpcc\b/i, "pcc"],
+  [/\brcc\b|concrete|slab/i, "rcc"],
+  [/steel|reinforcement|bar bending/i, "steel"],
+  [/shutter|formwork/i, "shuttering"],
+  [/door|window|upvc/i, "doors_windows"],
+  [/plumb|cpvc|drainage|pipe/i, "plumbing"],
+  [/sanitary|wc\b|wash ?basin/i, "sanitary"],
+  [/electric|wiring|switch|mcb/i, "electrical"],
+  [/grill|gate|railing|fabricat/i, "fabrication"],
+  [/kitchen|platform/i, "kitchen"],
+  [/demoli|dismantl|removing/i, "demolition"],
+];
+
+/** The trade a description suggests, or null. */
+export function suggestTrade(description: string): Trade | null {
+  for (const [re, trade] of TRADE_WORDS) if (re.test(description)) return trade;
+  return null;
+}

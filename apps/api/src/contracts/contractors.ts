@@ -2,6 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  can,
+  MEASURE_TYPE_OF_UNIT,
+  TRADES,
+  type Trade,
   CONTRACTOR_ADVANCES_ACCOUNT,
   contractorCreateSchema,
   contractorProfileSchema,
@@ -15,9 +19,12 @@ import type { DbOrTx } from '../db/client.js';
 import { contractorProfiles, rateCardItems, rateCards, raBills, workOrders } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
+import { tradeRates } from '../db/schema/sales.js';
+import { seesCost } from '../sales/tiers.js';
 import { actorAndAudit, loadContractor, partyBalances } from './common.js';
 
 const idParams = z.object({ id: z.string().uuid() });
+const tradeQuery = z.object({ trade: z.enum(TRADES).optional() });
 
 const notFound = () => new DomainError('PARTY_NOT_FOUND', 404, 'Contractor not found');
 
@@ -62,6 +69,7 @@ export async function listContractors(db: DbOrTx, withMoney: boolean) {
       active: parties.active,
       model: contractorProfiles.model,
       trades: contractorProfiles.trades,
+      tradeKeys: contractorProfiles.tradeKeys,
       defaultRetentionBps: contractorProfiles.defaultRetentionBps,
       tdsSection: contractorProfiles.tdsSection,
     })
@@ -69,7 +77,7 @@ export async function listContractors(db: DbOrTx, withMoney: boolean) {
     .leftJoin(contractorProfiles, eq(contractorProfiles.partyId, parties.id))
     .where(eq(parties.type, 'contractor'))
     .orderBy(asc(parties.name));
-  if (!withMoney) return rows.map((r) => ({ id: r.id, name: r.name, trade: r.trade, trades: r.trades, model: r.model, active: r.active }));
+  if (!withMoney) return rows.map((r) => ({ id: r.id, name: r.name, trade: r.trade, trades: r.trades, tradeKeys: r.tradeKeys ?? [], model: r.model, active: r.active }));
   const ids = rows.map((r) => r.id);
   const stats = await contractorStats(db, ids);
   const payable = await partyBalances(db, '2110', ids);
@@ -77,11 +85,68 @@ export async function listContractors(db: DbOrTx, withMoney: boolean) {
   const advance = await partyBalances(db, CONTRACTOR_ADVANCES_ACCOUNT, ids);
   return rows.map((r) => ({
     ...r,
+    tradeKeys: r.tradeKeys ?? [],
     ...stats.get(r.id)!,
     payablePaise: 0 - (payable.get(r.id) ?? 0),
     retentionHeldPaise: 0 - (retention.get(r.id) ?? 0),
     advanceOutstandingPaise: advance.get(r.id) ?? 0,
   }));
+}
+
+/**
+ * Pass 12, 4.1: contractors who take `trade` (named on the profile, or an item of that trade on a
+ * live rate card), each with the items of that trade on his live cards. With `withCost` (owner and
+ * manager), beside each item our cost: the lowest and highest cost rate of the active trade list
+ * lines of the same trade measured the same way, and "above our cost" when his rate is above the
+ * highest. Without it, no cost key at all.
+ */
+export async function contractorsByTrade(db: DbOrTx, trade: Trade, withCost: boolean) {
+  const items = await db
+    .select({
+      contractorId: rateCards.contractorId,
+      rateItemId: rateCardItems.id,
+      rateCardId: rateCards.id,
+      cardTitle: rateCards.title,
+      description: rateCardItems.description,
+      uom: rateCardItems.uom,
+      measureType: rateCardItems.measureType,
+      ratePaise: rateCardItems.ratePaise,
+    })
+    .from(rateCardItems)
+    .innerJoin(rateCards, eq(rateCards.id, rateCardItems.rateCardId))
+    .where(and(eq(rateCardItems.trade, trade), eq(rateCardItems.active, true), eq(rateCards.active, true)))
+    .orderBy(desc(rateCards.validFrom), asc(rateCardItems.lineNo));
+  const named = await db
+    .select({ id: contractorProfiles.partyId })
+    .from(contractorProfiles)
+    .where(sql`${trade} = any(${contractorProfiles.tradeKeys})`);
+  const ids = new Set([...named.map((r) => r.id), ...items.map((i) => i.contractorId)]);
+  const costs = new Map<string, number[]>();
+  if (withCost) {
+    const lines = await db
+      .select({ unit: tradeRates.unit, cost: tradeRates.costRatePaise })
+      .from(tradeRates)
+      .where(and(eq(tradeRates.trade, trade), eq(tradeRates.active, true), sql`${tradeRates.costRatePaise} is not null`));
+    for (const l of lines) {
+      const m = MEASURE_TYPE_OF_UNIT[l.unit];
+      costs.set(m, [...(costs.get(m) ?? []), l.cost!]);
+    }
+  }
+  const all = await listContractors(db, true);
+  return all
+    .filter((c) => ids.has(c.id) && c.active)
+    .map((c) => ({
+      ...c,
+      tradeItems: items
+        .filter((i) => i.contractorId === c.id)
+        .map(({ contractorId: _c, ...i }) => {
+          if (!withCost) return i;
+          const ours = costs.get(i.measureType) ?? [];
+          if (ours.length === 0) return { ...i, ourCostLowPaise: null, ourCostHighPaise: null, aboveCost: false };
+          const high = Math.max(...ours);
+          return { ...i, ourCostLowPaise: Math.min(...ours), ourCostHighPaise: high, aboveCost: i.ratePaise > high };
+        }),
+    }));
 }
 
 /** One contractor: party, profile, rate cards with items, work orders, RA bills and balances. */
@@ -151,6 +216,8 @@ function profileValues(input: ContractorProfileInput, pan: string | null) {
   return {
     model: input.model,
     trades: input.trades ?? null,
+    // Pass 12, 4.1: left out, the trades already picked are kept.
+    ...(input.tradeKeys !== undefined ? { tradeKeys: [...new Set(input.tradeKeys)] } : {}),
     defaultRetentionBps: input.defaultRetentionBps,
     tdsSection: input.tdsSection ?? tdsSectionForPan(pan),
     notes: input.notes ?? null,
@@ -165,7 +232,13 @@ function profileValues(input: ContractorProfileInput, pan: string | null) {
 export async function contractorRoutes(app: FastifyInstance): Promise<void> {
   const writers = [app.authenticate, requirePermission('contracts.manage')];
 
-  app.get('/api/contractors', { preHandler: app.authenticate }, async (req) => listContractors(app.db, req.user.role !== 'supervisor'));
+  app.get('/api/contractors', { preHandler: app.authenticate }, async (req) => {
+    const { trade } = tradeQuery.parse(req.query);
+    if (!trade) return listContractors(app.db, req.user.role !== 'supervisor');
+    // Pass 12, 4.1: by trade, with their rates (contracts.manage); our cost to owners and managers only.
+    if (!can(req.user.role, 'contracts.manage')) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+    return contractorsByTrade(app.db, trade, seesCost(req.user.role));
+  });
 
   app.get('/api/contractors/:id', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req) => {
     const { id } = idParams.parse(req.params);

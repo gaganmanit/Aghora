@@ -22,6 +22,7 @@ import { contractorRecoveries } from './inventory.js';
 import { dmsDocuments } from './dms.js';
 import { items } from './procurement.js';
 import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
+import { TRADES } from '@aghora/shared';
 
 /**
  * Contractors (M8): the contract profile of a contractor party, material norms, rate cards,
@@ -45,6 +46,8 @@ export const contractorProfiles = pgTable(
     /** sqft_rate (billed on measured work), labour_only (labour supply), or both. */
     model: text('model', { enum: ['sqft_rate', 'labour_only', 'both'] }).notNull(),
     trades: text('trades'),
+    /** Pass 12, 4.1 (0154): the trades of the trade list this contractor takes. */
+    tradeKeys: text('trade_keys').array().notNull().default(sql`'{}'::text[]`),
     defaultRetentionBps: integer('default_retention_bps').notNull().default(500),
     tdsSection: text('tds_section'),
     notes: text('notes'),
@@ -55,6 +58,8 @@ export const contractorProfiles = pgTable(
     check('contractor_profiles_model_check', sql`${t.model} in ('sqft_rate', 'labour_only', 'both')`),
     check('contractor_profiles_retention_check', sql`${t.defaultRetentionBps} between 0 and 10000`),
     check('contractor_profiles_tds_check', TDS_CHECK(t.tdsSection)),
+    check('contractor_profiles_trade_keys_check', sql.raw(`"trade_keys" <@ ARRAY[${TRADES.map((x) => `'${x}'`).join(',')}]::text[]`)),
+    index('contractor_profiles_trade_keys_idx').using('gin', t.tradeKeys),
   ],
 );
 
@@ -121,8 +126,11 @@ export const rateCardItems = pgTable(
     sac: text('sac'),
     normId: uuid('norm_id').references(() => materialNorms.id),
     active: boolean('active').notNull().default(true),
+    /** Pass 12, 4.1 (0154): the trade of the work, from the trade list. */
+    trade: text('trade', { enum: TRADES }),
   },
   (t) => [
+    check('rate_card_items_trade_check', sql.raw(`"trade" is null or "trade" in (${TRADES.map((x) => `'${x}'`).join(',')})`)),
     check('rate_card_items_measure_check', sql`${t.measureType} in ('area', 'volume', 'length', 'count', 'direct')`),
     check('rate_card_items_rate_check', sql`${t.ratePaise} > 0 and ${t.gstBps} between 0 and 10000`),
     index('rate_card_items_card_idx').on(t.rateCardId),

@@ -35,7 +35,7 @@ import {
 } from '../../components/ui';
 import { bpsLabel, docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
-import { ContractorDrawer } from './ContractorsPage';
+import { ContractorDrawer, tradeText } from './ContractorsPage';
 import { RateCardDrawer } from './RateCardDrawer';
 import { ModelBadge, raBillName, useNorms, WoStatusBadge } from './parts';
 import { CONTRACTORS_KEY, CONTRACTORS_PATH, contractorKey, RATE_CARDS_KEY, type ContractorDetail, type RateCard, type RateItem } from './types';
@@ -120,7 +120,7 @@ function ContractorView({ c }: { c: ContractorDetail }) {
         badge={<ModelBadge model={p?.model} size="md" />}
         meta={
           <>
-            <span>{p?.trades ?? c.trade ?? 'Contractor'}</span>
+            <span>{(p && tradeText(p)) ?? p?.trades ?? c.trade ?? 'Contractor'}</span>
             <span aria-hidden="true">·</span>
             <span>{c.gstin ? `GSTIN ${c.gstin}` : 'Not GST registered'}</span>
             {!c.active && (

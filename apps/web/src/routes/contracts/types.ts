@@ -1,4 +1,4 @@
-import type { ContractModel, ContractorModel, DocStatus, MeasureType, RaDeductionKind, TdsSection, PayStatus, ProjectCess } from '@aghora/shared';
+import type { ContractModel, ContractorModel, DocStatus, MeasureType, RaDeductionKind, TdsSection, PayStatus, ProjectCess, Trade } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 export const CONTRACTORS_PATH: string = '/contractors';
@@ -27,6 +27,8 @@ export interface ContractorRow {
   name: string;
   trade: string | null;
   trades: string | null;
+  /** Pass 12, 4.1: the trades of the trade list this contractor takes. */
+  tradeKeys?: Trade[];
   model: ContractorModel | null;
   active: boolean;
   // Office only:
@@ -49,6 +51,7 @@ export interface ContractorProfile {
   partyId: string;
   model: ContractorModel;
   trades: string | null;
+  tradeKeys?: Trade[];
   defaultRetentionBps: number;
   tdsSection: TdsSection | null;
   notes: string | null;
@@ -66,6 +69,8 @@ export interface RateItem {
   sac: string | null;
   normId: string | null;
   active: boolean;
+  /** Pass 12, 4.1: the trade of the work, from the trade list. */
+  trade?: Trade | null;
 }
 
 export interface RateCard {
@@ -566,3 +571,18 @@ export interface WoVariationDetail extends WoVariation {
   contractorName: string;
   history: HistoryStep[];
 }
+
+/** Pass 12, 4.1: an item of the trade asked for, with our cost beside it for owners and managers. */
+export interface TradeItem {
+  rateItemId: string;
+  rateCardId: string;
+  cardTitle: string;
+  description: string;
+  uom: string;
+  measureType: MeasureType;
+  ratePaise: number;
+  ourCostLowPaise?: number | null;
+  ourCostHighPaise?: number | null;
+  aboveCost?: boolean;
+}
+export type ContractorByTrade = ContractorRow & { tradeItems: TradeItem[] };

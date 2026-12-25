@@ -7,6 +7,7 @@ import { CONTRACT_TDS_SECTIONS, MAX_LINE_PAISE } from "./bills";
 import { gstinSchema, panSchema } from "./masters";
 import { milliToQty, positiveQtySchema, qtyToMilli } from "./procurement";
 import { ERROR_MESSAGES } from "../messages";
+import { TRADES } from "../trades";
 
 /**
  * Contractors (M8): sq-ft rate and labour-only contracts, rate cards, work orders, the digital
@@ -94,6 +95,11 @@ export const contractorProfileSchema = z
     model: z.enum(CONTRACTOR_MODELS),
     /** Trades the contractor takes, e.g. "Masonry, Plaster". */
     trades: text(200).nullish(),
+    /**
+     * Pass 12, 4.1: the trades of the trade list this contractor takes. Left out: the saved trades
+     * are kept. The typed `trades` text above is kept as it is and never read for these.
+     */
+    tradeKeys: z.array(z.enum(TRADES)).max(TRADES.length).optional(),
     /** Defaults for new work orders. */
     defaultRetentionBps: bps.default(500),
     tdsSection: z.enum(CONTRACT_TDS_SECTIONS).nullish(),
@@ -169,6 +175,8 @@ export const rateItemSchema = z
     /** Default material norm for this kind of work. */
     normId: uuid.nullish(),
     active: z.boolean().default(true),
+    /** Pass 12, 4.1: the trade of the work, from the trade list. */
+    trade: z.enum(TRADES).nullish(),
   })
   .strict();
 export type RateItemInput = z.infer<typeof rateItemSchema>;

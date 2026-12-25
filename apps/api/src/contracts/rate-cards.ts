@@ -162,6 +162,7 @@ function itemRow(rateCardId: string, lineNo: number, i: RateItemInput) {
     sac: i.sac ?? null,
     normId: i.normId ?? null,
     active: i.active,
+    trade: i.trade ?? null,
   };
 }
 
@@ -245,7 +246,7 @@ export async function copyRateCard(tx: Tx, sourceId: string, input: z.infer<type
       .returning({ id: rateCards.id });
     if (lines.length > 0) {
       await tx.insert(rateCardItems).values(
-        lines.map((l, n) => ({ rateCardId: card!.id, lineNo: n + 1, description: l.description, uom: l.uom, measureType: l.measureType, ratePaise: l.ratePaise, gstBps: l.gstBps, sac: l.sac, normId: l.normId, active: true })),
+        lines.map((l, n) => ({ rateCardId: card!.id, lineNo: n + 1, description: l.description, uom: l.uom, measureType: l.measureType, ratePaise: l.ratePaise, gstBps: l.gstBps, sac: l.sac, normId: l.normId, active: true, trade: l.trade })),
       );
     }
     const after = await getRateCard(tx, card!.id);

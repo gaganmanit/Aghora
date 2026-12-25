@@ -1,5 +1,5 @@
-import { can, CONTRACT_MODEL_LABEL, CONTRACTOR_MODELS, formatINR, TDS_SECTION_LABEL, TDS_SECTIONS, tdsSectionForPan, tdsSectionLabel, type ContractorModel, type TdsSection } from '@aghora/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { can, CONTRACT_MODEL_LABEL, CONTRACTOR_MODELS, formatINR, TDS_SECTION_LABEL, TDS_SECTIONS, TRADE_LABEL, TRADES, tdsSectionForPan, tdsSectionLabel, type ContractorModel, type TdsSection, type Trade } from '@aghora/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Handshake, Landmark, Plus, Scale, ShieldCheck, Wallet } from 'lucide-react';
 import { useState } from 'react';
@@ -8,11 +8,11 @@ import { useMe } from '../../auth';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { PercentInput } from '../../components/PercentInput';
-import { Button, DataTable, Drawer, Field, Input, Money, PageHeader, SearchInput, SegmentedTabs, Select, StatCard, TableToolbar, TabLinks, Textarea, toast, type Column } from '../../components/ui';
+import { Badge, Button, Checkbox, DataTable, Drawer, Field, Input, Money, PageHeader, SearchInput, SegmentedTabs, Select, StatCard, TableToolbar, TabLinks, Textarea, toast, type Column } from '../../components/ui';
 import { bpsLabel, docSettings, useSettings } from '../../masterData';
 import { CessCard } from './CessCard';
 import { ModelBadge, useContractors, useContractsSummary } from './parts';
-import { CONTRACTORS_KEY, CONTRACTORS_PATH, contractorKey, NORMS_PATH, type ContractorDetail, type ContractorProfile, type ContractorRow } from './types';
+import { CONTRACTORS_KEY, CONTRACTORS_PATH, contractorKey, NORMS_PATH, type ContractorByTrade, type ContractorDetail, type ContractorProfile, type ContractorRow } from './types';
 
 /** Contractors / Material norms, for the office. */
 export function ContractorTabs() {
@@ -32,6 +32,9 @@ export function ContractorTabs() {
   );
 }
 
+/** Pass 12, 4.1: the trades picked from the trade list, or null when none is picked. */
+export const tradeText = (c: { tradeKeys?: Trade[] }) => (c.tradeKeys?.length ? c.tradeKeys.map((t) => TRADE_LABEL[t]).join(', ') : null);
+
 /** Contractors with what is open with each: work orders, billed value, payable, retention and advance. */
 export function ContractorsPage() {
   const me = useMe().data;
@@ -40,9 +43,12 @@ export function ContractorsPage() {
   const summary = useContractsSummary();
   const [q, setQ] = useState('');
   const [model, setModel] = useState<'' | ContractorModel>('');
+  const [trade, setTrade] = useState<'' | Trade>('');
   const [creating, setCreating] = useState(false);
   const canManage = !!me && can(me.role, 'contracts.manage');
-  const rows = (list.data ?? []).filter((c) => (!model || c.model === model) && matches(q, c.name, c.trades, c.trade, c.gstin));
+  // Pass 12, 4.1: contractors who take a trade, with their rates (our cost beside them for owners and managers).
+  const byTrade = useQuery({ queryKey: [...CONTRACTORS_KEY, 'trade', trade], queryFn: () => api<ContractorByTrade[]>(`/api/contractors?trade=${trade}`), enabled: canManage && !!trade });
+  const rows = (list.data ?? []).filter((c) => (!model || c.model === model) && matches(q, c.name, c.trades, c.trade, c.gstin, tradeText(c)));
   const s = summary.data;
 
   const columns: Column<ContractorRow>[] = [
@@ -51,7 +57,7 @@ export function ContractorsPage() {
       cell: (c) => (
         <div className="min-w-48">
           <p className="font-medium text-slate-900">{c.name}</p>
-          <p className="mt-0.5 truncate text-label text-slate-500">{[c.trades ?? c.trade, c.gstin ? `GSTIN ${c.gstin}` : 'Unregistered'].filter(Boolean).join(' · ')}</p>
+          <p className="mt-0.5 truncate text-label text-slate-500">{[tradeText(c) ?? c.trades ?? c.trade, c.gstin ? `GSTIN ${c.gstin}` : 'Unregistered'].filter(Boolean).join(' · ')}</p>
         </div>
       ),
     },
@@ -115,6 +121,9 @@ export function ContractorsPage() {
       </div>
       <CessCard rows={s?.cess} canChange={me?.role === 'owner'} />
       <ErrorBanner error={list.error} />
+      {trade ? (
+        <TradeContractors trade={trade} onTrade={setTrade} rows={byTrade.data} loading={byTrade.isPending} error={byTrade.error} onOpen={(id) => void navigate({ to: '/contractors/$id', params: { id } })} />
+      ) : (
       <DataTable
         label="Contractors"
         columns={columns}
@@ -134,6 +143,7 @@ export function ContractorsPage() {
                 </option>
               ))}
             </Select>
+            {canManage && <TradeSelect value={trade} onChange={setTrade} />}
           </TableToolbar>
         }
         empty={
@@ -154,7 +164,7 @@ export function ContractorsPage() {
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="truncate text-[15px] font-medium text-slate-900">{c.name}</p>
-              <p className="mt-0.5 truncate text-label text-slate-500">{c.trades ?? c.trade ?? 'No trade set'}</p>
+              <p className="mt-0.5 truncate text-label text-slate-500">{tradeText(c) ?? c.trades ?? c.trade ?? 'No trade set'}</p>
               <div className="mt-1.5">
                 <ModelBadge model={c.model} />
               </div>
@@ -166,6 +176,7 @@ export function ContractorsPage() {
           </div>
         )}
       />
+      )}
       {creating && (
         <ContractorDrawer
           onClose={() => setCreating(false)}
@@ -199,6 +210,7 @@ export function ContractorDrawer({ contractor, onClose, onSaved }: { contractor?
   const [trade, setTrade] = useState(contractor?.trade ?? '');
   const [model, setModel] = useState<ContractorModel>(p.model ?? 'sqft_rate');
   const [trades, setTrades] = useState(p.trades ?? '');
+  const [tradeKeys, setTradeKeys] = useState<Trade[]>(p.tradeKeys ?? []);
   const [retention, setRetention] = useState<number | null>(p.defaultRetentionBps ?? 500);
   const [tds, setTds] = useState<TdsSection | ''>(p.tdsSection ?? '');
   const [notes, setNotes] = useState(p.notes ?? '');
@@ -221,6 +233,8 @@ export function ContractorDrawer({ contractor, onClose, onSaved }: { contractor?
       const profile = {
         model,
         trades: trades.trim() || null,
+        // In the trade list's order.
+        tradeKeys: TRADES.filter((t) => tradeKeys.includes(t)),
         defaultRetentionBps: retention!,
         tdsSection: tds || null,
         notes: notes.trim() || null,
@@ -315,9 +329,28 @@ export function ContractorDrawer({ contractor, onClose, onSaved }: { contractor?
                   : 'Takes both kinds of order.'}
             </p>
           </div>
-          <Field label="Trades they take">
-            <Input value={trades} maxLength={200} placeholder="e.g. Brickwork, Plaster, RCC" onChange={(e) => setTrades(e.target.value)} />
-          </Field>
+          <fieldset>
+            <legend className="mb-1.5 text-sm font-medium text-slate-700">Trades they take</legend>
+            <div className="grid grid-cols-2 gap-x-3 sm:grid-cols-3">
+              {TRADES.map((t) => (
+                <Checkbox
+                  key={t}
+                  label={TRADE_LABEL[t]}
+                  checked={tradeKeys.includes(t)}
+                  onChange={(e) => setTradeKeys((xs) => (e.target.checked ? [...xs, t] : xs.filter((x) => x !== t)))}
+                />
+              ))}
+            </div>
+            {/* Pass 12, 4.1: text typed before the trade list is shown, not converted, until the office clears it. */}
+            {trades.trim() && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <span>Typed before: {trades.trim()}. Pick the trades above.</span>
+                <Button size="sm" variant="ghost" onClick={() => setTrades('')}>
+                  Clear the typed text
+                </Button>
+              </div>
+            )}
+          </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Default retention (%)" hint="Held from each RA bill" error={tried ? err.retention : undefined}>
               <PercentInput value={retention} invalid={tried && !!err.retention} onChange={setRetention} />
@@ -340,5 +373,75 @@ export function ContractorDrawer({ contractor, onClose, onSaved }: { contractor?
         </section>
       </div>
     </Drawer>
+  );
+}
+
+/** Pass 12, 4.1: the trade filter, from the trade list. */
+function TradeSelect({ value, onChange }: { value: '' | Trade; onChange: (t: '' | Trade) => void }) {
+  return (
+    <Select aria-label="Trade" wrapperClassName="min-w-0 flex-1 sm:w-56 sm:flex-none" value={value} onChange={(e) => onChange(e.target.value as '' | Trade)}>
+      <option value="">Any trade</option>
+      {TRADES.map((t) => (
+        <option key={t} value={t}>
+          {TRADE_LABEL[t]}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+/**
+ * Pass 12, 4.1: contractors who take a trade, one card each, with the items of that trade on their
+ * live rate cards. Owners and managers see our cost beside each rate (the server leaves it out for
+ * others) and "Above our cost" when his rate is above our highest cost rate measured the same way.
+ */
+function TradeContractors({ trade, onTrade, rows, loading, error, onOpen }: { trade: Trade; onTrade: (t: '' | Trade) => void; rows?: ContractorByTrade[]; loading: boolean; error: unknown; onOpen: (id: string) => void }) {
+  const label = TRADE_LABEL[trade];
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-3 md:p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <TradeSelect value={trade} onChange={onTrade} />
+        <Button size="sm" variant="ghost" onClick={() => onTrade('')} aria-label={`Remove the ${label} filter`}>
+          {label} ×
+        </Button>
+      </div>
+      <ErrorBanner error={error} />
+      {loading ? (
+        <p className="text-sm text-slate-500">Loading…</p>
+      ) : !rows || rows.length === 0 ? (
+        <p className="text-sm text-slate-600">No contractor takes {label} yet. Pick the trade on a contractor&apos;s profile, or name it on an item of their rate card.</p>
+      ) : (
+        <ul aria-label={`Contractors who take ${label}`} className="space-y-3">
+          {rows.map((c) => (
+            <li key={c.id} className="rounded-xl border border-slate-200 p-3">
+              <button type="button" className="text-left font-medium text-blue-700 hover:underline" onClick={() => onOpen(c.id)}>
+                {c.name}
+              </button>
+              {c.tradeItems.length === 0 ? (
+                <p className="mt-1 text-sm text-slate-500">Takes {label}. No rate card item of this trade yet.</p>
+              ) : (
+                <ul className="mt-2 divide-y divide-slate-100">
+                  {c.tradeItems.map((i) => (
+                    <li key={i.rateItemId} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 text-sm">
+                      <span className="min-w-0 text-slate-800">{i.description}</span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium tabular-nums text-slate-900">{`${formatINR(i.ratePaise)} / ${i.uom}`}</span>
+                        {i.ourCostHighPaise != null && i.ourCostLowPaise != null && (
+                          <span className="text-label text-slate-500">
+                            {i.ourCostLowPaise === i.ourCostHighPaise ? `Our cost ${formatINR(i.ourCostLowPaise)}` : `Our cost ${formatINR(i.ourCostLowPaise)} to ${formatINR(i.ourCostHighPaise)}`}
+                          </span>
+                        )}
+                        {i.ourCostHighPaise === null && 'ourCostHighPaise' in i && <span className="text-label text-slate-500">No cost of ours measured this way</span>}
+                        {i.aboveCost && <Badge tone="amber">Above our cost</Badge>}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
