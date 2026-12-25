@@ -358,3 +358,14 @@ export const GST_STATE_CODES: ReadonlyArray<{ code: string; name: string }> = [
 
 /** Unregistered purchases and the state of supply (Pass 11, 1.5). */
 export const PARTY_STATE_NOTE = "Unregistered purchases and the state of supply: CA to confirm.";
+
+/** Pass 11, 1.8: a party's name for the duplicate check: lower case, runs of spaces and punctuation as one space. */
+export function normalisePartyName(name: string): string {
+  return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/** Pass 11, 1.8: the last ten digits of a phone with at least ten (so +91 98000 00001 is 9800000001). */
+export function phoneTail(phone: string | null | undefined): string | null {
+  const digits = (phone ?? "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : null;
+}

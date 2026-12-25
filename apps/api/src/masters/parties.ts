@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, eq, or, sql } from 'drizzle-orm';
 import { z, ZodError } from 'zod';
-import { ERROR_MESSAGES, gstinCheckCharacterOk, gstinPanMismatch, PARTY_TYPES, partyCreateSchema, partyEditSchema, partyPatchSchema } from '@aghora/shared';
+import { ERROR_MESSAGES, gstinCheckCharacterOk, gstinPanMismatch, normalisePartyName, PARTY_TYPES, phoneTail, partyCreateSchema, partyEditSchema, partyPatchSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
@@ -93,22 +93,38 @@ const panOf = (p: { pan?: string | null; gstin?: string | null }) => p.pan ?? p.
 
 /**
  * Parties that are likely the same as a new one: the same GSTIN, or the same PAN (given, or
- * inside the GSTIN) under a different GSTIN, such as a branch in another state.
+ * inside the GSTIN) under a different GSTIN, such as a branch in another state. Pass 11, 1.8:
+ * also, within the same type, the same name (normalisePartyName) or the same phone (phoneTail),
+ * for the vendor without a GSTIN entered twice. The same GSTIN first, then the same PAN.
  */
-async function possibleDuplicates(db: DbOrTx, p: { gstin?: string | null; pan?: string | null }) {
+export async function partyDuplicates(
+  db: DbOrTx,
+  p: { type: PartyType; name: string; phone?: string | null; gstin?: string | null; pan?: string | null; excludeId?: string },
+) {
   const pan = panOf(p);
-  if (!p.gstin && !pan) return [];
-  return db
-    .select({ id: parties.id, name: parties.name, type: parties.type, gstin: parties.gstin, pan: parties.pan })
+  const name = normalisePartyName(p.name);
+  const tail = phoneTail(p.phone);
+  const rows = await db
+    .select({ id: parties.id, name: parties.name, type: parties.type, gstin: parties.gstin, pan: parties.pan, phone: parties.phone })
     .from(parties)
     .where(
       or(
         p.gstin ? eq(parties.gstin, p.gstin) : undefined,
         pan ? or(eq(parties.pan, pan), sql`substr(${parties.gstin}, 3, 10) = ${pan}`) : undefined,
+        eq(parties.type, p.type),
       ),
     )
-    // The same GSTIN first, then the same PAN.
     .orderBy(sql`${parties.gstin} is not distinct from ${p.gstin ?? null} desc`, parties.name);
+  const rank = (r: (typeof rows)[number]) => (p.gstin && r.gstin === p.gstin ? 0 : pan && panOf(r) === pan ? 1 : 2);
+  return rows
+    .filter((r) => r.id !== p.excludeId)
+    .filter(
+      (r) =>
+        rank(r) < 2 ||
+        (r.type === p.type && ((name !== '' && normalisePartyName(r.name) === name) || (tail !== null && phoneTail(r.phone) === tail))),
+    )
+    .sort((a, b) => rank(a) - rank(b))
+    .map(({ phone: _phone, ...r }) => r);
 }
 
 /** Pass 11, 1.5: the parties a GST state matters for. */
@@ -154,7 +170,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/parties', { preHandler: write }, async (req, reply) => {
     const { confirmDuplicate, ...parsed } = parseParty(() => partyCreateSchema.parse(req.body));
     const body = await withDefaultState(app.db, parsed);
-    const matches = await possibleDuplicates(app.db, body);
+    const matches = await partyDuplicates(app.db, body);
     if (matches.length > 0 && confirmDuplicate !== true) {
       // A warning, not a refusal: branches can share a PAN. The screen asks "Create anyway?".
       return reply.status(409).send({
