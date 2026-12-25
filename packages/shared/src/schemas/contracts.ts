@@ -6,6 +6,7 @@ import { dateSchema } from "./accounting";
 import { CONTRACT_TDS_SECTIONS, MAX_LINE_PAISE } from "./bills";
 import { gstinSchema, panSchema } from "./masters";
 import { milliToQty, positiveQtySchema, qtyToMilli } from "./procurement";
+import { ERROR_MESSAGES } from "../messages";
 
 /**
  * Contractors (M8): sq-ft rate and labour-only contracts, rate cards, work orders, the digital
@@ -574,3 +575,32 @@ export const rateCardImportSchema = z
   })
   .strict();
 export type RateCardImport = z.infer<typeof rateCardImportSchema>;
+
+// --- Pass 11, 3.4: work done and settled before the ERP ------------------------------------------
+
+export const workBeforeErpSchema = z
+  .object({
+    lines: z
+      .array(
+        z
+          .object({
+            woItemId: uuid,
+            qty: positiveQtySchema,
+            /** Paid for it before the ERP (for the record; nothing posts). */
+            settledPaise: paise,
+            /** TDS already deducted on it, for the year's total. CA to confirm. */
+            tdsPaise: paise.optional(),
+          })
+          .strict()
+          .refine((l) => (l.tdsPaise ?? 0) <= l.settledPaise, { message: ERROR_MESSAGES.BEFORE_ERP_TDS_MORE, path: ["tdsPaise"] }),
+      )
+      .min(1, "Enter at least one line")
+      .max(300),
+    statementDocumentId: uuid,
+    note: text(500).nullish(),
+  })
+  .strict();
+export type WorkBeforeErp = z.infer<typeof workBeforeErpSchema>;
+
+/** Shown with the TDS of work settled before the ERP. */
+export const WORK_BEFORE_ERP_NOTE = "Work settled before the ERP is never billed, and nothing posts for it: the money is in the opening balances. Its TDS counts in the year's total only. CA to confirm.";

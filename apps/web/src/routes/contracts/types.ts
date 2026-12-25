@@ -193,6 +193,8 @@ export interface WoItem {
   reportedQty: string;
   unbilledQty: string;
   verifiedValuePaise?: number;
+  /** Pass 11, 3.4: done and settled before the ERP; counts towards the quantity, never billed. */
+  beforeErpQty?: string;
   exceeds: boolean;
 }
 

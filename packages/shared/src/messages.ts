@@ -527,4 +527,10 @@ export const ERROR_MESSAGES = {
   RATE_CARD_IMPORT_GST: 'Enter GST as a percentage, like 18 or 0.',
   RATE_CARD_IMPORT_SAC: 'SAC: 4 to 8 digits, or leave it blank.',
   RATE_CARD_IMPORT_SAME_IN_LIST: (row: number) => `Row ${row} of this list is the same line. Keep one of them.`,
+  BEFORE_ERP_WO_NOT_ISSUED: 'Work before the ERP goes on an issued work order. Approve the order first.',
+  BEFORE_ERP_NEEDS_STATEMENT: "Choose the contractor's signed statement of the work, filed in Documents on this site.",
+  BEFORE_ERP_NOT_ON_ORDER: 'Choose a line of this work order.',
+  BEFORE_ERP_EXISTS: (item: string) => `${item} already has work entered as before the ERP. Enter each line once.`,
+  BEFORE_ERP_MORE_THAN_ORDER: (item: string, qty: string, uom: string) => `${item}: more than the ${qty} ${uom} ordered. Enter at most the order's quantity.`,
+  BEFORE_ERP_TDS_MORE: 'The TDS deducted cannot be more than the amount settled.',
 } as const;

@@ -19,6 +19,7 @@ import { journalEntries } from './accounting.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { contractorRecoveries } from './inventory.js';
+import { dmsDocuments } from './dms.js';
 import { items } from './procurement.js';
 import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
 
@@ -217,6 +218,35 @@ export const workOrderItems = pgTable(
   (t) => [
     unique('work_order_items_line_unique').on(t.workOrderId, t.lineNo),
     check('work_order_items_qty_check', sql`${t.qty} > 0 and ${t.ratePaise} > 0 and ${t.amountPaise} >= 0`),
+  ],
+);
+
+/**
+ * Pass 11, 3.4 (migration 0124): work on an item done and settled with the contractor before the ERP,
+ * once per item, with the signed statement filed in Documents. It counts towards the quantity and
+ * progress and is never billed; nothing posts. The TDS deducted on it is kept for the year's total.
+ */
+export const workOrderItemsBeforeErp = pgTable(
+  'work_order_items_before_erp',
+  {
+    woItemId: uuid('wo_item_id')
+      .primaryKey()
+      .references(() => workOrderItems.id),
+    qty: numeric('qty', { precision: 14, scale: 3 }).notNull(),
+    settledPaise: bigint('settled_paise', { mode: 'number' }).notNull(),
+    tdsPaise: bigint('tds_paise', { mode: 'number' }).notNull().default(0),
+    statementDocumentId: uuid('statement_document_id')
+      .notNull()
+      .references(() => dmsDocuments.id),
+    note: text('note'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('work_order_items_before_erp_qty_check', sql`${t.qty} > 0`),
+    check('work_order_items_before_erp_paise_check', sql`${t.settledPaise} >= 0 and ${t.tdsPaise} >= 0 and ${t.tdsPaise} <= ${t.settledPaise}`),
   ],
 );
 

@@ -58,6 +58,7 @@ import { CONTRACT_KEYS, WORK_ORDERS_PATH, woKey, type Milestone, type WoDetail, 
 import { WoForm } from './WoForm';
 import { WoShareButton } from './ContractorShare';
 import { PayAdvanceButton } from './PayAdvanceDialog';
+import { WoBeforeErp } from './WoBeforeErp';
 import { CloseAcknowledge, FinalAccountCard, finalAccountKey } from './WoFinalAccount';
 import { openVariation, VariationsCard, VaryOrderButton } from './WoVariation';
 
@@ -249,6 +250,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
                 <ScopeBar billed={i.billedQty} verified={i.verifiedQty} pending={i.pendingQty} whole={i.qty} label={i.description} />
                 {Number(i.pendingQty) > 0 && <p className="text-label text-amber-800 tabular-nums">{qtyUnit(i.pendingQty, i.uom)} awaiting verification</p>}
                 {Number(i.reportedQty) > 0 && <p className="text-label text-slate-500 tabular-nums">{qtyUnit(i.reportedQty, i.uom)} on daily reports</p>}
+                {Number(i.beforeErpQty ?? 0) > 0 && <p className="text-label text-slate-500 tabular-nums">{qtyUnit(i.beforeErpQty!, i.uom)} before the ERP</p>}
               </div>
             ),
           },
@@ -598,6 +600,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
               )}
             </Card>
           )}
+          {issued && office && <WoBeforeErp wo={wo} canEnter={wo.workStatus === 'open' && can(me.role, 'contracts.manage')} />}
           {issued && office && <FinalAccountCard woId={wo.id} />}
           <DocHistory title="Timeline" history={wo.history} created={{ at: wo.createdAt, by: wo.createdByName }} stepLabels={WO_STEPS} statusOf={woStatusOf} />
         </div>

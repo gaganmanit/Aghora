@@ -49,6 +49,8 @@ export interface WoFinalAccountData {
   closeReason: string | null;
   closedAt: string | null;
   closeAckPaise: number | null;
+  /** Pass 11, 3.4: work settled before the ERP and the TDS deducted then (not in the quarter's TDS). */
+  beforeErp?: { settledPaise: number; tdsPaise: number; text: string; tdsLabel: string };
 }
 
 export const finalAccountKey = (id: string) => ['work-orders', id, 'final-account'] as const;
@@ -108,6 +110,11 @@ export function FinalAccountCard({ woId }: { woId: string }) {
             ))}
           </dl>
           <p className="text-label text-slate-500">TDS: {f.tdsLabel}</p>
+          {f.beforeErp?.text && (
+            <p className="text-label text-slate-600">
+              {f.beforeErp.text}. TDS then: {f.beforeErp.tdsLabel}
+            </p>
+          )}
           {f.advanceNote && <Callout tone="warning">{f.advanceNote}</Callout>}
           {f.openSnags.length > 0 && <p className="text-amber-800">{f.openSnags.length} open {f.openSnags.length === 1 ? 'snag' : 'snags'} assigned to the contractor here.</p>}
           {f.materialOverNorm.length > 0 && (

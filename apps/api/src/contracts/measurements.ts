@@ -40,6 +40,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { measurementBooks, measurementLines, raBills, workOrderItems, workOrders } from '../db/schema/contracts.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
+import { beforeErpQtyByItem } from './beforeErp.js';
 import { actorAndAudit, omit, qtyOut, type AuditInfo } from './common.js';
 
 const DOC_TYPE = 'measurement';
@@ -199,6 +200,8 @@ export async function getMeasurement(db: DbOrTx, id: string) {
     .where(and(eq(measurementBooks.workOrderId, h.workOrderId), eq(measurementBooks.status, 'posted'), ne(measurementBooks.id, id)))
     .groupBy(measurementLines.woItemId);
   const beforeBy = new Map(before.map((b) => [b.id, qtyToMilli(b.qty)]));
+  // Pass 11, 3.4: work settled before the ERP is earlier quantity too, so the over-quantity rule sees it.
+  for (const [itemId, qty] of await beforeErpQtyByItem(db, woItems.map((i) => i.id))) beforeBy.set(itemId, (beforeBy.get(itemId) ?? 0n) + qty);
   const thisBy = new Map<string, bigint>();
   for (const l of lines) thisBy.set(l.woItemId, (thisBy.get(l.woItemId) ?? 0n) + qtyToMilli(l.qty));
   const abstract = woItems

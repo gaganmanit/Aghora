@@ -57,6 +57,7 @@ import { users } from '../db/schema/identity.js';
 import { dailyReports, dprWork } from '../db/schema/site.js';
 import { assertFinalAccountClosable } from './finalAccount.js';
 import { DomainError, conflict } from '../errors.js';
+import { beforeErpQtyByItem } from './beforeErp.js';
 import { actorAndAudit, forbidden, loadContractor, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 import { variationsOf } from './variations.js';
@@ -213,9 +214,12 @@ async function saveWo(tx: Tx, id: string, p: PreparedWo) {
   if (p.milestones.length) await tx.insert(workOrderMilestones).values(p.milestones.map((m) => ({ ...m, workOrderId: id })));
 }
 
-/** Quantities per work-order item: verified, awaiting verification (submitted/draft), billed (posted RA), reported in DPRs. */
+/**
+ * Quantities per work-order item: verified, awaiting verification (submitted/draft), billed (posted RA),
+ * reported in DPRs, and settled before the ERP (Pass 11, 3.4; never billed).
+ */
 export async function itemProgress(db: DbOrTx, woItemIds: string[]) {
-  const empty = () => ({ verifiedQty: 0n, pendingQty: 0n, billedQty: 0n, reportedQty: 0n });
+  const empty = () => ({ verifiedQty: 0n, pendingQty: 0n, billedQty: 0n, reportedQty: 0n, beforeErpQty: 0n });
   const out = new Map(woItemIds.map((id) => [id, empty()]));
   if (woItemIds.length === 0) return out;
   const mb = await db
@@ -243,6 +247,8 @@ export async function itemProgress(db: DbOrTx, woItemIds: string[]) {
   for (const r of mb) Object.assign(out.get(r.id)!, { verifiedQty: qtyToMilli(r.verified), pendingQty: qtyToMilli(r.pending) });
   for (const r of ra) out.get(r.id)!.billedQty = qtyToMilli(r.billed);
   for (const r of dpr) out.get(r.id!)!.reportedQty = qtyToMilli(r.qty);
+  // Pass 11, 3.4: work settled before the ERP counts in progress, apart from what was measured here.
+  for (const [id, qty] of await beforeErpQtyByItem(db, woItemIds)) out.get(id)!.beforeErpQty = qty;
   return out;
 }
 
@@ -336,7 +342,9 @@ export async function getWorkOrder(db: DbOrTx, id: string) {
       reportedQty: milliToQty(p.reportedQty),
       unbilledQty: milliToQty(p.verifiedQty - p.billedQty),
       verifiedValuePaise: qtyValuePaise(p.verifiedQty, r.ratePaise),
-      exceeds: p.verifiedQty > qtyToMilli(r.qty),
+      /** Pass 11, 3.4: done and settled before the ERP; counts towards the quantity, never billed. */
+      beforeErpQty: milliToQty(p.beforeErpQty),
+      exceeds: p.verifiedQty + p.beforeErpQty > qtyToMilli(r.qty),
     };
   });
   const milestones = await db.select().from(workOrderMilestones).where(eq(workOrderMilestones.workOrderId, id)).orderBy(asc(workOrderMilestones.lineNo));

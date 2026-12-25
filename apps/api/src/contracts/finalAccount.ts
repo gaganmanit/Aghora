@@ -16,6 +16,7 @@ import { payableFor } from '../bills/payables.js';
 import { advancePayable, unlinkedAdvancePayments } from './advancePay.js';
 import { materialCheck } from './materialCheck.js';
 import { advanceRecovered } from './work-orders.js';
+import { workBeforeErp } from './beforeErp.js';
 
 /** Ruling 9: what the advance lines say while an advance on the site names no work order. */
 export const ADVANCE_CANNOT_CHECK = 'Cannot check: an advance was paid without naming a work order. Link it from Pay advance first.';
@@ -125,6 +126,11 @@ export async function workOrderFinalAccount(db: DbOrTx, woId: string, today: str
     tdsPaise,
     /** The TDS sections deducted, each with the section 393 note (CA to confirm). */
     tdsLabel: [...sections].map(tdsSectionLabel).join('; ') || `TDS (${TDS_SECTION_393_NOTE})`,
+    /** Pass 11, 3.4: work settled before the ERP, with the TDS deducted then (not in tdsQuarter, which reads journals). */
+    beforeErp: await (async () => {
+      const b = await workBeforeErp(db, woId);
+      return { settledPaise: b.settledPaise, tdsPaise: b.tdsPaise, text: b.text, tdsLabel: b.tdsLabel };
+    })(),
     paidPaise,
     payablePaise,
     retentionHeldPaise,
