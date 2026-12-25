@@ -67,6 +67,8 @@ export interface DesignState {
   userDesign: string | null;
   companyDefault: string;
   effective: string;
+  /** Pass 11, 4.13: no posted voucher names a project yet, so Getting started is the starting design. */
+  setupRunning?: boolean;
 }
 
 export const DESIGN_KEY = ['dashboard', 'design'] as const;

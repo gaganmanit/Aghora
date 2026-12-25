@@ -4,13 +4,14 @@ import { z } from 'zod';
 import { dashboardDesignSchema, dashboardRoleDefaultSchema, dateSchema, designServesRole, ERROR_MESSAGES, type DashboardRoleDefaults, type Role } from '@aghora/shared';
 import { DomainError } from '../errors.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
-import { requirePermission } from '../auth/guard.js';
+import { requirePermission, requireRole } from '../auth/guard.js';
 import { userPreferences } from '../db/schema/analytics.js';
 import { getSetting, setSetting } from '../masters/settings.js';
 import { dashboardSummary } from './summary.js';
 import { supplierReview } from './supplierReview.js';
 import { collections } from './collections.js';
 import { handoverReadiness } from './handoverReadiness.js';
+import { assertOptional, gettingStarted, NOT_NEEDED_KEY, notNeededSchema, setupRunning, type NotNeeded } from './gettingStarted.js';
 
 /** Today's date in India (IST, UTC+5:30) as YYYY-MM-DD. */
 const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -36,8 +37,13 @@ async function designState(app: FastifyInstance, user: { id: string; role: Role 
   const companyDefault = (await getSetting<string>(app.db, 'dashboard.default_design').catch(() => 'classic')) ?? 'classic';
   const roleDefaults = (await getSetting<DashboardRoleDefaults>(app.db, ROLE_DEFAULTS_KEY).catch(() => null)) ?? {};
   const userDesign = typeof pref?.value === 'string' ? pref.value : null;
-  const effective = [userDesign, roleDefaults[user.role], companyDefault].find((d): d is string => !!d && designServesRole(d, user.role)) ?? 'classic';
-  return { userDesign, companyDefault, effective };
+  // Pass 11, 4.13: until a posted voucher names a project, a user who has not chosen starts on Getting started.
+  const running = await setupRunning(app.db).catch(() => false);
+  const effective =
+    (!userDesign && running ? 'getting-started' : null) ??
+    [userDesign, roleDefaults[user.role], companyDefault].find((d): d is string => !!d && designServesRole(d, user.role)) ??
+    'classic';
+  return { userDesign, companyDefault, effective, setupRunning: running };
 }
 
 /**
@@ -72,6 +78,29 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
     reply.header('Cache-Control', 'no-store');
     const q = z.object({ projectId: z.string().uuid().optional() }).strict().parse(req.query);
     return app.db.transaction((tx) => handoverReadiness(tx, { projectId: q.projectId, today: todayIst(), user: req.user }), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  /** Pass 11, 4.13: design 11 "Getting started", for every role (a supervisor sees only his first day). */
+  app.get('/api/dashboard/getting-started', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    z.object({}).strict().parse(req.query);
+    return app.db.transaction((tx) => gettingStarted(tx, req.user, todayIst()), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  /** The owner marks an optional step not needed, with a reason (or takes the mark off with `reason: null`). */
+  app.put('/api/dashboard/getting-started/not-needed', { preHandler: [app.authenticate, requireRole('owner')] }, async (req) => {
+    const body = notNeededSchema.parse(req.body);
+    assertOptional(body.step);
+    const step = body.step;
+    await app.db.transaction(async (tx) => {
+      const before = (await getSetting<NotNeeded>(tx, NOT_NEEDED_KEY).catch(() => null)) ?? {};
+      const after: NotNeeded = { ...before };
+      if (body.reason === null) delete after[step];
+      else after[step] = { by: req.user.id, at: new Date().toISOString(), reason: body.reason };
+      await setSetting(tx, NOT_NEEDED_KEY, after);
+      await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'settings', entityId: NOT_NEEDED_KEY, before: { value: before }, after: { value: after } });
+    });
+    return app.db.transaction((tx) => gettingStarted(tx, req.user, todayIst()), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   app.get('/api/dashboard/design', { preHandler: app.authenticate }, async (req) => designState(app, req.user));

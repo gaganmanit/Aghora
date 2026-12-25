@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { auditLog } from '../db/schema/documents.js';
 import { call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { endSetup } from '../test/endSetup.js';
 
 // Pass 9, 4.8 (research AN1, U4): a default dashboard per role, so nobody lands on a design they cannot use.
 let w: VoucherWorld;
@@ -14,6 +15,8 @@ const effective = async (user: Signed) => (await ok(await go(user, 'GET', '/api/
 
 beforeAll(async () => {
   w = await voucherWorld();
+  // Pass 11, 4.13: past Getting started, so the role and company defaults apply.
+  await endSetup(w);
 }, 60_000);
 afterAll(async () => {
   await w?.ctx.close();

@@ -291,7 +291,7 @@ describe('Supervisor sites', () => {
 describe('Design 7', () => {
   it('design 7 is listed and renders', async () => {
     expect(designById('site-day')).toMatchObject({ id: 'site-day', name: 'Site day', pass: 7, sources: 'docs/research/dashboards/pass-07.md' });
-    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8, 9, 10]);
+    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11]);
     renderApp('/settings');
     const card = await screen.findByRole('listitem', { name: 'Site day design' });
     expect(within(card).getByText('Pass 7')).toBeTruthy();
@@ -373,7 +373,7 @@ describe('Design 10', () => {
     expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=handover-readiness');
     // Every earlier design and Classic stay selectable.
     for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
-    expect(DESIGNS).toHaveLength(10);
+    expect(DESIGNS).toHaveLength(11);
   });
 
   it('renders Handover readiness as the chosen design', async () => {
@@ -386,5 +386,36 @@ describe('Design 10', () => {
     renderApp('/');
     expect(await screen.findByRole('heading', { name: 'Handover readiness' })).toBeTruthy();
     expect(await screen.findByText('No house to hand over yet.')).toBeTruthy();
+  });
+});
+
+describe('Design 11', () => {
+  it('design 11 is listed and renders', async () => {
+    expect(designById('getting-started')).toMatchObject({ id: 'getting-started', name: 'Getting started', pass: 11, sources: 'docs/research/dashboards/pass-11.md', thumbnail: '/dashboard-designs/getting-started.svg' });
+    expect(designById('getting-started').roles).toEqual(['owner', 'manager', 'accountant', 'supervisor']);
+    renderApp('/settings');
+    const card = await screen.findByRole('listitem', { name: 'Getting started design' });
+    expect(within(card).getByText('Pass 11')).toBeTruthy();
+    expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=getting-started');
+    // Every earlier design and Classic stay selectable.
+    for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
+    await userEvent.click(await within(card).findByRole('button', { name: 'Use this design' }));
+    await waitFor(() => expect(puts).toContainEqual({ url: '/api/dashboard/design', body: { designId: 'getting-started' } }));
+  });
+
+  it('renders Getting started as the chosen design', async () => {
+    design = { userDesign: 'getting-started', companyDefault: 'classic', effective: 'getting-started', setupRunning: true };
+    server.use(
+      http.get('/api/dashboard/getting-started', () =>
+        HttpResponse.json({
+          view: 'office', today: '2026-12-25', done: 0, total: 17, allDone: false, canMarkNotNeeded: true, limits: ['Done means the record exists, not that it is right.'],
+          next: { id: 'firm', n: 1, title: 'Name, address, GSTIN', who: 'Owner', link: '/settings#company', action: 'Open Settings', askOwner: false, stateText: 'To do: address and GSTIN' },
+          groups: [{ id: 'firm', title: 'Firm', done: 0, total: 1, steps: [{ id: 'firm', n: 1, group: 'firm', title: 'Name, address, GSTIN', who: 'Owner', state: 'todo', stateText: 'To do: address and GSTIN', optional: false, link: '/settings#company', action: 'Open Settings', askOwner: false, notNeeded: null, optionalKeys: [], caNote: null }] }],
+        }),
+      ),
+    );
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Getting started' })).toBeTruthy();
+    expect(await screen.findByText('0 of 17 done')).toBeTruthy();
   });
 });

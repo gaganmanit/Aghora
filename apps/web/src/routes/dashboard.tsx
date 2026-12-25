@@ -37,6 +37,7 @@ import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { byId, useProjects } from '../masterData';
 import { DOC_DETAIL_ROUTE, DOC_LABEL, showsAmount, todayIst } from '../workflow';
+import { designStateQuery, gettingStartedQuery } from '../dashboards/setup';
 import { LABOUR_PATH, type AttendanceGrid } from './labour/types';
 import type { Party } from './masters/types';
 
@@ -131,8 +132,22 @@ export type ActionRow = {
   pendingChange?: boolean;
 };
 
-export function ActionList({ items, loading, projectCode, emptyText }: { items: ActionRow[]; loading: boolean; projectCode: (id: string | null) => string; emptyText: string }) {
+export function ActionList({ items, loading, projectCode, emptyText, setupRunning }: { items: ActionRow[]; loading: boolean; projectCode: (id: string | null) => string; emptyText: string; setupRunning?: boolean }) {
   if (loading) return <ListSkeleton />;
+  // Pass 11, 4.13 (research AN1): before the first project runs, an empty list is not "all caught up".
+  if (items.length === 0 && setupRunning)
+    return (
+      <EmptyState
+        compact
+        icon={CircleCheckBig}
+        title="Nothing waiting yet."
+        description={
+          <Link to={'/' as never} search={{ design: 'getting-started' } as never} className="font-medium text-blue-700 hover:underline">
+            See Getting started.
+          </Link>
+        }
+      />
+    );
   if (items.length === 0)
     return <EmptyState compact icon={CircleCheckBig} title="You're all caught up" description={emptyText} />;
   return (
@@ -324,7 +339,29 @@ export function QuickActions({ role, className }: { role: Role; className?: stri
 }
 
 /** Owner, manager and accountant: money position, work waiting, recent postings, project costs. */
+/**
+ * Pass 11, 4.13 (research AN1): while no posted voucher names a project, a one-line link to
+ * design 11 with its count. After a first voucher it goes.
+ */
+export function useSetupRunning(): boolean {
+  const design = useQuery({ ...designStateQuery, retry: false });
+  return design.data?.setupRunning === true;
+}
+export function SetupLink() {
+  const running = useSetupRunning();
+  const steps = useQuery({ ...gettingStartedQuery, enabled: running, retry: false });
+  if (!running) return null;
+  return (
+    <p className="mb-4 text-sm">
+      <Link to={'/' as never} search={{ design: 'getting-started' } as never} className="font-medium text-blue-700 hover:underline">
+        Getting started{steps.data ? `: ${steps.data.done} of ${steps.data.total} done` : ''}
+      </Link>
+    </p>
+  );
+}
+
 function OfficeDashboard({ me }: { me: SessionUser }) {
+  const setupRunning = useSetupRunning();
   const approver = me.role === 'owner' || me.role === 'manager';
   const summary = useQuery({ queryKey: ['dashboard', 'summary'], queryFn: () => api<Summary>('/api/dashboard/summary') });
   const inbox = useQuery({ ...inboxQuery, enabled: approver });
@@ -341,6 +378,7 @@ function OfficeDashboard({ me }: { me: SessionUser }) {
   return (
     <div>
       <Greeting me={me} />
+      <SetupLink />
       <div className="flex flex-col gap-6">
         <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
           <StatCard
@@ -401,6 +439,7 @@ function OfficeDashboard({ me }: { me: SessionUser }) {
               loading={approver ? inbox.isPending : loading}
               projectCode={projectCode}
               emptyText={approver ? 'Nothing is waiting for your approval.' : 'No drafts or documents awaiting approval.'}
+              setupRunning={setupRunning}
             />
           </Card>
           <Card title="Recent activity" description="Latest entries posted to the books" flush actions={can(me.role, 'reports.view') ? viewAll('/reports', 'Day book') : undefined}>
@@ -477,6 +516,7 @@ export function SupervisorDashboard({ me }: { me: SessionUser }) {
   return (
     <div>
       <Greeting me={me} sub={`${partOfDay()}. ${marked > 0 ? `${marked} marked so far today.` : 'Attendance for today is not marked yet.'}`} />
+      <SetupLink />
       <div className="flex flex-col gap-6">
         <div className="relative overflow-hidden rounded-2xl bg-slate-950 p-5 text-white shadow-card md:p-7">
           <div className="pointer-events-none absolute -top-16 -right-16 size-56 rounded-full bg-blue-600/25 blur-3xl" aria-hidden="true" />

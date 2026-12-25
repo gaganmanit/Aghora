@@ -10,6 +10,7 @@ import { SiteDay } from './SiteDay';
 import { MonthClose } from './MonthClose';
 import { Collections } from './Collections';
 import { HandoverReadiness } from './HandoverReadiness';
+import { GettingStarted } from './GettingStarted';
 
 /**
  * Every dashboard design the app can show. Each pass may add one; none is ever removed, so
@@ -128,6 +129,15 @@ export const DESIGNS: readonly DashboardDesign[] = [
     thumbnail: '/dashboard-designs/handover-readiness.svg',
     roles: DESIGN_ROLES['handover-readiness']!,
     component: HandoverReadiness,
+  },
+  {
+    id: 'getting-started', name: 'Getting started', pass: 11,
+    description: 'What must be done before the first project runs here, what is next, and who does it. Every step read from the records: Done, To do, Waiting or Cannot check. For every role; a supervisor sees his first day.',
+    highlights: ['Next step, with who does it', 'Firm, books, people, lists (with our trade rates), first project, backup', 'Owner marks optional steps not needed, with a reason'],
+    sources: 'docs/research/dashboards/pass-11.md',
+    thumbnail: '/dashboard-designs/getting-started.svg',
+    roles: DESIGN_ROLES['getting-started']!,
+    component: GettingStarted,
   },
 ];
 

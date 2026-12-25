@@ -125,15 +125,15 @@ describe('GET /api/analytics', () => {
 
 describe('dashboard design choice', () => {
   it('each user picks a design; the owner sets the company default; null goes back to it', async () => {
-    expect(await ok(await go(w.supervisor, 'GET', '/api/dashboard/design'))).toEqual({ userDesign: null, companyDefault: 'classic', effective: 'classic' });
-    expect(await ok(await go(w.supervisor, 'PUT', '/api/dashboard/design', { designId: 'pass-01' }))).toEqual({ userDesign: 'pass-01', companyDefault: 'classic', effective: 'pass-01' });
+    expect(await ok(await go(w.supervisor, 'GET', '/api/dashboard/design'))).toEqual({ userDesign: null, companyDefault: 'classic', effective: 'classic', setupRunning: false });
+    expect(await ok(await go(w.supervisor, 'PUT', '/api/dashboard/design', { designId: 'pass-01' }))).toEqual({ userDesign: 'pass-01', companyDefault: 'classic', effective: 'pass-01', setupRunning: false });
     expect((await go(w.supervisor, 'PUT', '/api/dashboard/design', { designId: 'Bad Id!' })).statusCode).toBe(400);
     expect((await go(w.manager, 'PUT', '/api/dashboard/design/default', { designId: 'pass-01' })).statusCode).toBe(403);
     await ok(await go(w.owner, 'PUT', '/api/dashboard/design/default', { designId: 'pass-01' }));
     expect((await ok(await go(w.accountant, 'GET', '/api/dashboard/design'))).effective).toBe('pass-01');
     await ok(await go(w.accountant, 'PUT', '/api/dashboard/design', { designId: 'classic' }));
     expect((await ok(await go(w.accountant, 'GET', '/api/dashboard/design'))).effective).toBe('classic');
-    expect(await ok(await go(w.accountant, 'PUT', '/api/dashboard/design', { designId: null }))).toEqual({ userDesign: null, companyDefault: 'pass-01', effective: 'pass-01' });
+    expect(await ok(await go(w.accountant, 'PUT', '/api/dashboard/design', { designId: null }))).toEqual({ userDesign: null, companyDefault: 'pass-01', effective: 'pass-01', setupRunning: false });
     const audit = await w.db.select().from(auditLog).where(eq(auditLog.entityId, 'dashboard.default_design'));
     expect(audit[0]!.after).toEqual({ value: 'pass-01' });
   });

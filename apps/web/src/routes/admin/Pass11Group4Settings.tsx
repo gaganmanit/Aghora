@@ -24,6 +24,8 @@ export const PASS11_GROUP4_SETTING_DEFS = {
     hint: 'YYYY-MM-DD, from the TAN letter. TDS deposits and statements are tracked from this month. Filing frequency and registration: CA to confirm.',
     ...dateOrNull,
   },
+  // 4.13: written by Getting started's Not needed (owner); not shown as a field.
+  'setup.not_needed': { label: 'Getting started: steps not needed', toDraft: (v: unknown) => JSON.stringify(v ?? {}), toValue: (d: unknown) => JSON.parse(String(d) || '{}') as unknown },
 } as const;
 
 /** Pass 11, Group 4's settings cards: the backup and the owner's own copy, for the owner only. */

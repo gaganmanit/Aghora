@@ -556,4 +556,5 @@ export const ERROR_MESSAGES = {
   PLACE_NOT_FOUND: 'This place is no longer on the list. Reload the page.',
   PLAN_HAS_INSPECTION: (name: string) => `${name} has an inspection started, so it stays in the plan.`,
   PLAN_ROW_NOT_FOUND: 'This check is no longer in the plan. Reload the page.',
+  STEP_NOT_OPTIONAL: 'This step is needed for every firm, so it cannot be marked not needed.',
 } as const;

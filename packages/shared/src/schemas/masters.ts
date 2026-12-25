@@ -299,6 +299,8 @@ export const SETTING_SCHEMAS = {
   /** Pass 11, 4.10: the GST registration date and the TAN allotment date (owner); null when not recorded. */
   "company.gst_registered_on": dateSchema.nullable(),
   "company.tan_allotted_on": dateSchema.nullable(),
+  /** Pass 11, 4.13: Getting started steps marked not needed (written by its own route, owner). */
+  "setup.not_needed": z.record(z.string(), z.object({ by: z.string().uuid(), at: z.string(), reason: z.string().min(3).max(200) }).strict()),
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**

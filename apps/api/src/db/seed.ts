@@ -190,6 +190,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   // Pass 11, 4.10: tax dates are watched from the registration month when it is earlier than the upgrade.
   'company.gst_registered_on': null,
   'company.tan_allotted_on': null,
+  // Pass 11, 4.13: Getting started steps the owner marked not needed, each with who, when and why.
+  'setup.not_needed': {},
 };
 
 export interface SeedOptions {
