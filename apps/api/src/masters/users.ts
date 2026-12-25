@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
+import { normaliseIndianMobile } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { projectIdsOf, requirePermission } from '../auth/guard.js';
 import { hashPassword } from '../auth/password.js';
@@ -37,10 +38,15 @@ export async function revokeUserSessions(db: DbOrTx, userId: string): Promise<nu
   return rows.length;
 }
 
+/**
+ * Pass 11, 4.1: an Indian mobile is stored as its ten digits (normaliseIndianMobile), so
+ * "+91 98000 00000" and "9800000000" are one user. A foreign number keeps its + and digits.
+ */
 export const phoneSchema = z
   .string()
   .trim()
-  .regex(/^\+?\d{10,15}$/, 'Phone must be 10 to 15 digits');
+  .transform(normaliseIndianMobile)
+  .pipe(z.string().regex(/^\+?\d{10,15}$/, 'Phone must be 10 to 15 digits'));
 export const passwordSchema = z.string().min(8, 'Password must be at least 8 characters').max(200);
 
 /** Lower-cased: email sign-in ignores case, so two users must not differ only in it. */

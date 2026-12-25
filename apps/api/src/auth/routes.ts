@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
+import { normaliseIndianMobile } from '@aghora/shared';
 import { sessions, users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { publicUser } from '../masters/users.js';
@@ -45,15 +46,28 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       .where(and(eq(sessions.id, id), isNull(sessions.revokedAt)));
   }
 
+  /**
+   * The user with the ten digits, else one saved exactly as typed (a pair that clashed when
+   * 0128 moved phones to ten digits was left as it was, and still signs in as saved).
+   */
+  async function userByPhone(phone: string, typed: string) {
+    const [user] = await app.db.select().from(users).where(eq(users.phone, phone));
+    if (user || typed.trim() === phone) return user;
+    const [asTyped] = await app.db.select().from(users).where(eq(users.phone, typed.trim()));
+    return asTyped;
+  }
+
   app.post('/api/auth/login', async (req) => {
     const body = loginBody.parse(req.body);
-    const limitKey = `${body.phone}|${req.ip}`;
+    // Pass 11, 4.1: "+91 98000 00000", "09800000000" and "9800000000" are the same phone.
+    const phone = normaliseIndianMobile(body.phone);
+    const limitKey = `${phone}|${req.ip}`;
     // Reserved before any await; the slot is released only if the login succeeds.
     if (!limiter.tryReserve(limitKey)) {
       throw new DomainError('RATE_LIMITED', 429, 'Too many login attempts; try again in 15 minutes');
     }
 
-    const [user] = await app.db.select().from(users).where(eq(users.phone, body.phone));
+    const user = await userByPhone(phone, body.phone);
     const passwordOk = await verifyPassword(user?.passwordHash ?? (await dummyHash), body.password);
     // An owner linked to the urjaai SSO has no usable password: it is the SSO or an email code.
     if (!user || !passwordOk || !user.active || user.ssoUsername !== null) throw invalidCredentials();

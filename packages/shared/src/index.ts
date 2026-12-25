@@ -37,3 +37,4 @@ export * from "./schemas/companyTax";
 export * from "./imports";
 export * from "./schemas/partyImport";
 export * from "./trades";
+export * from "./phone";

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
+import { normaliseIndianMobile } from '@aghora/shared';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import { hashPassword } from '../auth/password.js';
 import type { Db } from '../db/client.js';
@@ -23,9 +24,11 @@ const createOwnerInput = z.object({
 const userNotFound = (phone: string) => new DomainError('USER_NOT_FOUND', 404, `No user has the phone ${phone}`);
 
 async function userIdByPhone(db: Db, phone: string): Promise<string> {
-  const [u] = await db.select({ id: users.id }).from(users).where(eq(users.phone, phone.trim()));
-  if (!u) throw userNotFound(phone);
-  return u.id;
+  const [u] = await db.select({ id: users.id }).from(users).where(eq(users.phone, normaliseIndianMobile(phone)));
+  if (u) return u.id;
+  const [asTyped] = await db.select({ id: users.id }).from(users).where(eq(users.phone, phone.trim()));
+  if (!asTyped) throw userNotFound(phone);
+  return asTyped.id;
 }
 
 /** Adds an owner (the first one on a fresh server, or another one later). */

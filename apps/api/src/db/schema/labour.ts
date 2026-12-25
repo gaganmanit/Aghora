@@ -132,6 +132,8 @@ export const attendance = pgTable(
     lat: doublePrecision('lat'),
     lng: doublePrecision('lng'),
     outsideGeofence: boolean('outside_geofence').notNull().default(false),
+    /** Pass 11, 4.2 (0128): saved at a fenced site with no position from the phone. */
+    locationMissing: boolean('location_missing').notNull().default(false),
     markedBy: uuid('marked_by')
       .notNull()
       .references(() => users.id),

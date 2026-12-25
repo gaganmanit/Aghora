@@ -841,6 +841,13 @@
       "when": 1797308300000,
       "tag": "0127_site_float_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1797308400000,
+      "tag": "0128_phone_and_attendance_location",
+      "breakpoints": true
     }
   ]
 }
