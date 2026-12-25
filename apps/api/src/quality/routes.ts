@@ -5,6 +5,7 @@ import { defectRoutes } from './defects.js';
 import './escalationSources.js';
 import { qualityGateRoutes } from './gate.js';
 import { handoverRoutes } from './handovers.js';
+import { worksHandoverRoutes } from './worksHandover.js';
 import { inspectionPlanRoutes } from './inspectionPlan.js';
 import { placeRoutes } from './places.js';
 import { qaInspectionRoutes } from './inspections.js';
@@ -19,6 +20,8 @@ export async function qualityRoutes(app: FastifyInstance): Promise<void> {
   await app.register(qualityGateRoutes);
   await app.register(defectRoutes);
   await app.register(handoverRoutes);
+  // Pass 12, 3.11: a works job's completion note.
+  await app.register(worksHandoverRoutes);
   await app.register(warrantyRoutes);
   await app.register(qualitySummaryRoutes);
   await app.register(billingStageRoutes);

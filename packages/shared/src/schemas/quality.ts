@@ -472,3 +472,31 @@ export type PlacePatch = z.infer<typeof placePatchSchema>;
 
 /** Shown on the checklist page: the starter checks are a first draft. */
 export const STARTER_CHECKLIST_NOTE = "The starter checks are a first draft for the firm's engineer to edit.";
+
+// --- Pass 12, 3.11: a works completion note ----------------------------------------------------
+
+/** What a works job's completion note checks; no keys or meter readings. */
+export const DEFAULT_WORKS_HANDOVER_CHECKLIST = [
+  "Work areas cleaned and debris removed",
+  "Snags agreed with the client closed",
+  "Client's leftover material returned (see Client material)",
+  "Final measurement signed by the client",
+] as const;
+
+/** Hand over the job: a works booking's completion note. The unit is the booking number. */
+export const worksHandoverCreateSchema = z
+  .object({
+    handoverDate: dateSchema,
+    /** Who signs for the client. */
+    receivedBy: z.string().trim().min(1).max(120),
+    dlpMonths: z.number().int().min(0).max(120),
+    /** Why fewer months than the quotation offered (5 to 300 characters; the API checks). */
+    dlpReason: z.string().trim().max(300).nullish(),
+    checklist: z.array(z.object({ label: z.string().trim().min(1).max(150), handed: z.boolean(), note: z.string().trim().min(1).max(150).nullish() }).strict()).max(30),
+    notes: z.string().trim().min(1).max(1000).nullish(),
+  })
+  .strict();
+export type WorksHandoverCreate = z.infer<typeof worksHandoverCreateSchema>;
+
+/** The completion note's line for its defect repair months. */
+export const worksDefectText = (months: number) => (months === 0 ? "No defect repair period." : `Defect repair: ${months} ${months === 1 ? "month" : "months"} from the completion date.`);

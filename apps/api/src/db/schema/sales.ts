@@ -273,11 +273,14 @@ export const quotations = pgTable(
     worksTotalPaise: bigint('works_total_paise', { mode: 'number' }),
     /** Pass 12, 3.3 (0145): a works quotation for a land owner's own unit (share 'landowner'). */
     forUnitId: uuid('for_unit_id').references((): AnyPgColumn => units.id),
+    /** Pass 12, 3.11 (0151): a works quotation's defect repair months; null on turnkey and on works quotations made before. */
+    defectMonths: integer('defect_months'),
     ...created(),
   },
   (t) => [
     statusCheck('quotations_status_check', t.status),
     check('quotations_for_unit_check', sql`${t.forUnitId} is null or ${t.kind} = 'works'`),
+    check('quotations_defect_months_check', sql`${t.defectMonths} is null or (${t.kind} = 'works' and ${t.defectMonths} between 0 and 120)`),
     check('quotations_kind_check', sql`${t.kind} in ('turnkey','works')`),
     check('quotations_works_total_check', sql`(${t.kind} = 'works') = (${t.worksTotalPaise} is not null) and (${t.worksTotalPaise} is null) = (${t.worksTaxablePaise} is null)`),
     check('quotations_gstin_missing_ok_check', sql`(${t.gstinMissingOkBy} is null) = (${t.gstinMissingOkAt} is null)`),

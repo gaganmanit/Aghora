@@ -1,7 +1,7 @@
 import { proposalTerms, specification } from '../proposal';
 import { quotationDocumentContacts, quotationDocumentStatus } from '../quotationDocument';
 import { ApiError } from '../../../api';
-import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL, TRADE_LABEL, TRADE_UNIT_LABEL, tradesOf, worksByTrade } from '@aghora/shared';
+import { amountInWords, bpsPct, defectTermsLine, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL, TRADE_LABEL, TRADE_UNIT_LABEL, tradesOf, worksByTrade } from '@aghora/shared';
 import { jsPDF } from 'jspdf';
 import { autoTable, type UserOptions } from 'jspdf-autotable';
 import { bold, regular } from '../../../assets/pdf-fonts/fonts';
@@ -231,7 +231,9 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   }
   newPage();
   heading('Terms', works ? 'Please read these terms with the bill of quantities and payment schedule.' : 'Please read these terms with the package specifications and payment schedule.');
-  const terms = proposalTerms(quote.terms, !!works).map(clean);
+  // Pass 12, 3.11: a works quotation prints its defect repair period (one made before Pass 12 prints none).
+  const defect = works ? defectTermsLine((quote as { defectMonths?: number | null }).defectMonths) : null;
+  const terms = [...proposalTerms(quote.terms, !!works), ...(defect ? [defect] : [])].map(clean);
   table({
     body: terms.map((line, i) => [`${i + 1}.`, line]),
     columnStyles: { 0: { cellWidth: 9, textColor: MUTED }, 1: { cellWidth: WIDTH - 9 } },

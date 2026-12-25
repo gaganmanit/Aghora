@@ -323,7 +323,7 @@ export const handovers = pgTable(
     /** Pass 9 review I-2 (migration 0091): the owner's reason when the handover is for no booking. */
     noBookingReason: text('no_booking_reason'),
     /** Pass 10, 4.1 (migration 0110): where the defect repair months came from, and the reason for fewer. */
-    dlpSource: text('dlp_source', { enum: ['agreement', 'development', 'setting'] }),
+    dlpSource: text('dlp_source', { enum: ['agreement', 'development', 'setting', 'quotation'] }),
     dlpReason: text('dlp_reason'),
     dlpAgreementNo: text('dlp_agreement_no'),
     /** Pass 10, 4.3 (migration 0110): the signed certificate and the test records, filed in Documents. */
@@ -332,10 +332,13 @@ export const handovers = pgTable(
     /** Pass 10, 4.5 (migration 0110): the joint inspection at the end of the defect repair period. */
     dlpEndInspectedOn: date('dlp_end_inspected_on'),
     dlpEndNote: text('dlp_end_note'),
+    /** Pass 12, 3.11 (0151): 'unit' (as before) or 'works', a works job's completion note. */
+    kind: text('kind', { enum: ['unit', 'works'] }).notNull().default('unit'),
   },
   (t) => [
     siteStatusCheck('handovers_status_check', t.status),
-    check('handovers_dlp_source_check', sql`${t.dlpSource} is null or ${t.dlpSource} in ('agreement','development','setting')`),
+    check('handovers_dlp_source_check', sql`${t.dlpSource} is null or ${t.dlpSource} in ('agreement','development','setting','quotation')`),
+    check('handovers_kind_check', sql`${t.kind} in ('unit','works')`),
     check('handovers_dues_ack_check', sql`(${t.duesAckPaise} is null and ${t.duesAckNote} is null and ${t.duesAckBy} is null) or (${t.duesAckPaise} > 0 and length(btrim(coalesce(${t.duesAckNote}, ''))) > 0 and ${t.duesAckBy} is not null)`),
     check('handovers_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
     check('handovers_dlp_check', sql`${t.dlpMonths} >= 0 and ${t.dlpEndsOn} >= ${t.handoverDate} - 1`),

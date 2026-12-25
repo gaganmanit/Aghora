@@ -217,9 +217,11 @@ const quotationFields = {
   notes: text(1000).nullish(),
   /** Pass 12, 3.3: a works quotation for a land owner's own unit (a unit of the land owner's share). */
   forUnitId: uuid.nullish(),
+  /** Pass 12, 3.11: a works quotation's defect repair months after completion (0 by default); none on turnkey. */
+  defectMonths: z.number().int().min(0, "0 to 120 months").max(120, "0 to 120 months").nullish(),
 };
 
-function quoteRules(q: { quoteDate?: string; validUntil?: string; kind?: string; floors?: unknown[]; tiers?: unknown[]; lines?: unknown[]; forUnitId?: string | null }, ctx: z.RefinementCtx): void {
+function quoteRules(q: { quoteDate?: string; validUntil?: string; kind?: string; floors?: unknown[]; tiers?: unknown[]; lines?: unknown[]; forUnitId?: string | null; defectMonths?: number | null }, ctx: z.RefinementCtx): void {
   if (q.quoteDate && q.validUntil && q.validUntil < q.quoteDate) {
     ctx.addIssue({ code: "custom", path: ["validUntil"], message: "Valid-until cannot be before the quotation date" });
   }
@@ -233,6 +235,7 @@ function quoteRules(q: { quoteDate?: string; validUntil?: string; kind?: string;
     if (tiers !== 3) ctx.addIssue({ code: "custom", path: ["tiers"], message: "Price all three tiers" });
     if (lines > 0) ctx.addIssue({ code: "custom", path: ["lines"], message: "A whole-house quotation has no trade lines; add them as extras" });
     if (q.forUnitId) ctx.addIssue({ code: "custom", path: ["forUnitId"], message: "Only a trade works quotation is for a land owner's unit" });
+    if (q.defectMonths !== undefined && q.defectMonths !== null) ctx.addIssue({ code: "custom", path: ["defectMonths"], message: "The defect repair period of a house is in its agreement" });
   }
 }
 
@@ -713,3 +716,11 @@ export const PAID_BEFORE_ERP_NOTE = "Paid before the ERP; approvals not checked"
 
 export const quoteCopySchema = z.object({ leadId: uuid }).strict();
 export type QuoteCopy = z.infer<typeof quoteCopySchema>;
+
+// --- Pass 12, 3.11: the defect repair period on a works quotation ------------------------------
+
+/** The terms line a works quotation prints for its defect repair months (null: made before, prints nothing). */
+export function defectTermsLine(months: number | null | undefined): string | null {
+  if (months === null || months === undefined) return null;
+  return months === 0 ? "No defect repair period is offered." : `Defect repair: ${months} ${months === 1 ? "month" : "months"} after completion.`;
+}

@@ -63,3 +63,20 @@ describe('a works quotation PDF (Pass 11, 2b.7)', () => {
     expect(text).toContain('₹1,48,798.00');
   });
 });
+
+describe('the defect repair period on a works quotation (Pass 12, 3.11)', () => {
+  const totals = { taxablePaise: 3_360_000, cgstPaise: 302_400, sgstPaise: 302_400, roundOffPaise: 0, totalPaise: 3_964_800 };
+  it('0 months prints No defect repair period is offered', async () => {
+    const text = await readText({ ...worksQuote([line({})], totals), defectMonths: 0 } as QuoteDetail);
+    expect(text).toContain('No defect repair period is offered.');
+    expect(text).not.toContain('Defect repair:');
+  });
+  it('6 months prints the line', async () => {
+    const text = await readText({ ...worksQuote([line({})], totals), defectMonths: 6 } as QuoteDetail);
+    expect(text).toContain('Defect repair: 6 months after completion.');
+  });
+  it('a quotation made before prints nothing new', async () => {
+    const text = await readText(worksQuote([line({})], totals));
+    expect(text).not.toMatch(/defect repair/i);
+  });
+});

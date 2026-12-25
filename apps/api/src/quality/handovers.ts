@@ -95,6 +95,8 @@ const headerColumns = {
   dlpAgreementNo: handovers.dlpAgreementNo,
   dlpEndInspectedOn: handovers.dlpEndInspectedOn,
   dlpEndNote: handovers.dlpEndNote,
+  /** Pass 12, 3.11: 'unit', or 'works' for a works job's completion note. */
+  kind: handovers.kind,
 };
 
 function base(db: DbOrTx) {
@@ -736,6 +738,8 @@ export async function handoverRoutes(app: FastifyInstance): Promise<void> {
       const set: Record<string, unknown> = { ...patch, updatedAt: new Date() };
       // Pass 10, 4.1 and 4.2: the months are checked again against the unit as it will be saved.
       const unitChanging = patch.unit !== undefined && patch.unit !== h.unit;
+      // Pass 12, 3.11: a job's completion note keeps the booking number as its unit.
+      if (unitChanging && h.kind === 'works') throw new DomainError('WORKS_HANDOVER_UNIT', 422, ERROR_MESSAGES.WORKS_HANDOVER_UNIT);
       const ref = { projectId: h.projectId, unit: patch.unit ?? h.unit, bookingId: unitChanging ? null : h.bookingId, noBookingReason: unitChanging ? null : h.noBookingReason };
       const dlpReason = patch.dlpReason !== undefined ? patch.dlpReason : h.dlpReason;
       // Review M-10: only when the period, its reason or the unit changes, so an older draft below a

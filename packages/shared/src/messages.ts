@@ -625,5 +625,8 @@ export const ERROR_MESSAGES = {
   CLIENT_MATERIAL_MORE_THAN_HELD: (held: string) => `Only ${held} of the client's material is with us. Record what was received first, or lower the quantity.`,
   CLIENT_MATERIAL_PHOTO: "Received and broken material need a photo. Take one and file it in this site's Documents.",
   UNKNOWN_TRADE: 'Choose a trade from the list, or leave it empty for a whole-house check.',
+  /** Pass 12, 3.11: the same check as DLP_SHORTER_REASON, against the works quotation. */
+  DLP_SHORTER_THAN_QUOTED: (months: number, quoteNo: string) => `The quotation${quoteNo ? ` ${quoteNo}` : ''} offers ${months} months of defect repair. Say why this note gives fewer, in 5 to 300 characters.`,
+  WORKS_HANDOVER_UNIT: "A job's completion note keeps the booking number in place of a unit, so the unit cannot be changed.",
   MATERIAL_LIST_EMPTY: 'Nothing on this list has a norm, so there is nothing to put on an indent. Add norms to the list lines first.',
 } as const;

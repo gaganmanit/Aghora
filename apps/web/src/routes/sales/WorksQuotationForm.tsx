@@ -132,6 +132,8 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
   const ownerUnits = useQuery({ queryKey: ['units', 'landowner'], queryFn: () => api<LandownerUnit[]>('/api/units') });
   const landownerUnits = (ownerUnits.data ?? []).filter((u) => u.share === 'landowner');
   const forUnit = landownerUnits.find((u) => u.id === forUnitId);
+  // Pass 12, 3.11: the defect repair period the quotation offers, 0 by default.
+  const [defectMonths, setDefectMonths] = useState(String((quote as { defectMonths?: number | null } | undefined)?.defectMonths ?? 0));
   const [picking, setPicking] = useState(false);
   const [tried, setTried] = useState(false);
 
@@ -166,6 +168,7 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
     terms: orNull(terms),
     notes: orNull(notes),
     forUnitId: forUnitId || null,
+    defectMonths: /^\d{1,3}$/.test(defectMonths.trim()) ? Number(defectMonths.trim()) : -1,
   };
   const parsed = quotationCreateSchema.safeParse(body);
   const errors = tried ? fieldErrors(parsed.error) : {};
@@ -323,6 +326,14 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
       <div className="grid gap-5 md:grid-cols-2">
         <Card title={<span className="flex items-center gap-2"><ScrollText className="size-4 text-slate-400" aria-hidden="true" />Terms</span>} description="Printed on the quotation, one per line.">
           <Textarea aria-label="Terms" rows={7} maxLength={4000} value={terms} onChange={(e) => setTerms(e.target.value)} />
+          <Field
+            className="mt-3"
+            label="Defect repair period (months)"
+            error={errors.defectMonths}
+            hint={defectMonths.trim() === '0' ? 'Prints "No defect repair period is offered."' : /^\d{1,3}$/.test(defectMonths.trim()) ? `Prints "Defect repair: ${Number(defectMonths)} months after completion."` : '0 to 120 months'}
+          >
+            <Input aria-label="Defect repair period (months)" inputMode="numeric" className="w-28" value={defectMonths} onChange={(e) => setDefectMonths(e.target.value)} />
+          </Field>
         </Card>
         <Card title="Note for the approver" description="Why the rates, what the client asked. Not printed.">
           <Textarea aria-label="Note for the approver" rows={7} maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} />

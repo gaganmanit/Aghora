@@ -163,7 +163,7 @@ async function prepare(db: Tx, leadId: string, input: Input, held: Held = {}): P
   };
 }
 
-const NO_WORKS_TOTALS = { worksTaxablePaise: null, worksCgstPaise: null, worksSgstPaise: null, worksRoundOffPaise: null, worksTotalPaise: null, forUnitId: null };
+const NO_WORKS_TOTALS = { worksTaxablePaise: null, worksCgstPaise: null, worksSgstPaise: null, worksRoundOffPaise: null, worksTotalPaise: null, forUnitId: null, defectMonths: null };
 
 /**
  * Pass 11, 2b.3: a works quotation: priced lines, GST at `sales.gst_bps` on the total, no floors,
@@ -197,6 +197,8 @@ async function prepareWorksQuotation(db: Tx, input: Input, gstBps: number, snaps
       worksRoundOffPaise: w.roundOffPaise,
       worksTotalPaise: w.totalPaise,
       forUnitId: input.forUnitId ?? null,
+      // Pass 12, 3.11: 0 months unless the quotation offers some.
+      defectMonths: input.defectMonths ?? 0,
     },
     floors: [],
     tiers: [],
@@ -390,6 +392,7 @@ function asInput(q: QuotationDetail): Input {
     terms: q.terms,
     notes: q.notes,
     forUnitId: q.forUnitId,
+    defectMonths: q.defectMonths,
   };
 }
 
@@ -576,7 +579,7 @@ export async function copyQuotation(tx: Tx, sourceId: string, leadId: string, ac
   const created = await createQuotation(
     tx,
     // The site is the new lead's, never the source client's.
-    quotationCreateSchema.parse({ leadId, kind: 'works', quoteDate: today, validUntil: addDays(today, days), siteLocation: lead.location ?? null, lines, stages: source.stages, terms: source.terms, notes: source.notes }),
+    quotationCreateSchema.parse({ leadId, kind: 'works', quoteDate: today, validUntil: addDays(today, days), siteLocation: lead.location ?? null, lines, stages: source.stages, terms: source.terms, notes: source.notes, defectMonths: source.defectMonths ?? 0 }),
     actor,
     audit,
   );

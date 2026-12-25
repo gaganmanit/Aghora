@@ -28,6 +28,8 @@ const WorksFinalAccountPrintPage = lazyPage(() => import('./routes/works/WorksFi
 // Pass 12, Group 3: the job's material list (3.6) and the client's material (3.9).
 const MaterialListPage = lazyPage(() => import('./routes/works/MaterialList'), 'MaterialListPage');
 const ClientMaterialPage = lazyPage(() => import('./routes/works/ClientMaterial'), 'ClientMaterialPage');
+const WorksHandoverPage = lazyPage(() => import('./routes/quality/WorksHandover'), 'WorksHandoverPage');
+const WorksNotePage = lazyPage(() => import('./routes/quality/WorksHandover'), 'WorksNotePage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
 const NotificationsPage = lazyPage(() => import('./routes/alerts/notifications'), 'NotificationsPage');
 const AnalyticsPage = lazyPage(() => import('./routes/analytics/AnalyticsPage'), 'AnalyticsPage');
@@ -1096,6 +1098,17 @@ const worksFinalAccountPrintRoute = detailRoute('/bookings/$id/works-final-accou
 const materialListRoute = detailRoute('/bookings/$id/material-list', '/bookings', MaterialListPage);
 // Pass 12, 3.9: material the client supplies, from the Job screen.
 const clientMaterialRoute = detailRoute('/jobs/$id/client-material', '/jobs', ClientMaterialPage);
+// Pass 12, 3.11: Hand over the job (a works booking's completion note) and its print.
+const worksHandoverRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/bookings/$id/works-handover',
+  beforeLoad: guardCreate('/handover', 'handover.manage'),
+  component: function WorksHandoverRoute() {
+    const { id } = worksHandoverRoute.useParams();
+    return <WorksHandoverPage key={id} id={id} />;
+  },
+});
+const worksNoteRoute = detailRoute('/handover/$id/works-note', '/handover', WorksNotePage);
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1146,6 +1159,8 @@ const routeTree = rootRoute.addChildren([
     worksFinalAccountPrintRoute,
     materialListRoute,
     clientMaterialRoute,
+    worksHandoverRoute,
+    worksNoteRoute,
     newRaRoute,
     raDetailRoute,
     raPrintRoute,

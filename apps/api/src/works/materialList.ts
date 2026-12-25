@@ -19,7 +19,7 @@ import { materialNorms } from '../db/schema/contracts.js';
 import { items } from '../db/schema/procurement.js';
 import { bookingExtraLines, jobLines, quotationLines, tradeRateNorms, tradeRates } from '../db/schema/sales.js';
 import { assertNorms } from '../contracts/rate-cards.js';
-import { DomainError } from '../errors.js';
+import { conflict, DomainError } from '../errors.js';
 import { createIndent, getIndent } from '../procurement/indents.js';
 import { findIndentRequest, indentRequestFields } from '../procurement/indentRequest.js';
 import type { AuditInfo } from '../procurement/common.js';
@@ -157,7 +157,7 @@ export async function draftIndentFromList(tx: Tx, bookingId: string, body: Mater
   if (body.requestId) {
     const saved = await findIndentRequest(tx, user.id, body.requestId);
     if (saved) {
-      if (saved.projectId !== list.projectId) throw new DomainError('INDENT_REQUEST_CHANGED', 409, 'This request id was used for another indent');
+      if (saved.projectId !== list.projectId) throw conflict('INDENT_REQUEST_CHANGED');
       return { indent: await getIndent(tx, saved.id), replayed: true };
     }
   }

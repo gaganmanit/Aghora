@@ -144,7 +144,8 @@ interface Form {
 /** Pass 10, 4.1 and 4.2: the months a handover starts with, and where they come from. */
 export interface DlpDefault {
   months: number;
-  source: 'agreement' | 'development' | 'setting';
+  /** Pass 12, 3.11: 'quotation' for a works job's completion note. */
+  source: 'agreement' | 'development' | 'setting' | 'quotation';
   agreementNo: string | null;
   minimum: number | null;
 }
@@ -171,24 +172,29 @@ function useDlpDefault(projectId: string, unit: string, handoverId: string | und
 function dlpHint(d: DlpDefault | null) {
   if (!d) return null;
   if (d.source === 'agreement') return `From agreement ${d.agreementNo ?? ''}`.trim();
+  if (d.source === 'quotation') return `From quotation ${d.agreementNo ?? ''}`.trim();
   if (d.source === 'development') return RERA_DLP_NOTE;
   return 'From Settings';
 }
 
-function HandoverFields({ f, set, tried, dlp }: { f: Form; set: (p: Partial<Form>) => void; tried: boolean; dlp: DlpDefault | null }) {
+function HandoverFields({ f, set, tried, dlp, works = false }: { f: Form; set: (p: Partial<Form>) => void; tried: boolean; dlp: DlpDefault | null; works?: boolean }) {
   const months = Number(f.dlpMonths);
-  const shorter = !!dlp && dlp.source === 'agreement' && /^\d{1,3}$/.test(f.dlpMonths) && months < dlp.months;
+  const quoted = dlp?.source === 'quotation';
+  const shorter = !!dlp && (dlp.source === 'agreement' || quoted) && /^\d{1,3}$/.test(f.dlpMonths) && months < dlp.months;
   const belowFloor = !!dlp && dlp.minimum !== null && /^\d{1,3}$/.test(f.dlpMonths) && months < dlp.minimum;
   const setLine = (i: number, p: Partial<ChecklistLine>) => set({ checklist: f.checklist.map((l, j) => (j === i ? { ...l, ...p } : l)) });
   return (
     <>
-      <Card title="Unit and buyer">
+      <Card title={works ? 'Job and client' : 'Unit and buyer'}>
         <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Unit" hint="Flat, villa or block, as in the snag list" error={tried && !f.unit.trim() ? 'Which unit?' : undefined}>
-            <Input value={f.unit} maxLength={60} placeholder="e.g. Flat 302" onChange={(e) => set({ unit: e.target.value })} />
-          </Field>
-          <Field label="Keys received by" error={tried && !f.receivedBy.trim() ? 'Who takes the keys?' : undefined}>
-            <Input value={f.receivedBy} maxLength={120} placeholder="The buyer or their representative" onChange={(e) => set({ receivedBy: e.target.value })} />
+          {/* Pass 12, 3.11: a job's completion note keeps the booking number; no unit or keys. */}
+          {!works && (
+            <Field label="Unit" hint="Flat, villa or block, as in the snag list" error={tried && !f.unit.trim() ? 'Which unit?' : undefined}>
+              <Input value={f.unit} maxLength={60} placeholder="e.g. Flat 302" onChange={(e) => set({ unit: e.target.value })} />
+            </Field>
+          )}
+          <Field label={works ? 'Received by (for the client)' : 'Keys received by'} error={tried && !f.receivedBy.trim() ? (works ? 'Who signs for the client?' : 'Who takes the keys?') : undefined}>
+            <Input value={f.receivedBy} maxLength={120} placeholder={works ? 'The client or their representative' : 'The buyer or their representative'} onChange={(e) => set({ receivedBy: e.target.value })} />
           </Field>
           <Field label="Handover date">
             <Input type="date" value={f.handoverDate} onChange={(e) => set({ handoverDate: e.target.value })} />
@@ -204,7 +210,7 @@ function HandoverFields({ f, set, tried, dlp }: { f: Form; set: (p: Partial<Form
             <p className={`text-label md:col-span-2 ${dlp.source === 'setting' ? 'text-slate-500' : 'font-medium text-slate-700'}`}>{dlpHint(dlp)}</p>
           )}
           {shorter && (
-            <Field label="Why fewer months than the agreement?" className="md:col-span-2" hint={`The agreement promises ${dlp!.months} months. 5 to 300 characters.`} error={tried && f.dlpReason.trim().length < 5 ? 'Say why, in at least 5 characters' : undefined}>
+            <Field label={quoted ? 'Why fewer months than the quotation?' : 'Why fewer months than the agreement?'} className="md:col-span-2" hint={quoted ? `The quotation offers ${dlp!.months} months. 5 to 300 characters.` : `The agreement promises ${dlp!.months} months. 5 to 300 characters.`} error={tried && f.dlpReason.trim().length < 5 ? 'Say why, in at least 5 characters' : undefined}>
               <Textarea rows={2} maxLength={300} value={f.dlpReason} onChange={(e) => set({ dlpReason: e.target.value })} />
             </Field>
           )}
@@ -215,8 +221,8 @@ function HandoverFields({ f, set, tried, dlp }: { f: Form; set: (p: Partial<Form
       </Card>
       <Card
         flush
-        title="Handed over with the keys"
-        description="Tick what is given. Anything not given needs a note (it is printed on the certificate)."
+        title={works ? 'Before handing over' : 'Handed over with the keys'}
+        description={works ? 'Tick what is done. Anything not done needs a note (it is printed on the note).' : 'Tick what is given. Anything not given needs a note (it is printed on the certificate).'}
         actions={
           <Button size="sm" variant="secondary" disabled={f.checklist.every((l) => l.handed)} onClick={() => set({ checklist: f.checklist.map((l) => ({ ...l, handed: true })) })}>
             Tick all
@@ -379,10 +385,18 @@ function HandoverView({ h }: { h: HandoverDetail }) {
                 Log defect
               </Button>
             )}
-            <Link to="/handover/$id/certificate" params={{ id: h.id }} className={buttonClass({ variant: h.status === 'posted' && !buttons ? 'primary' : 'secondary' })}>
-              <Printer className="size-4" aria-hidden="true" />
-              Certificate
-            </Link>
+            {/* Pass 12, 3.11: a works job prints its completion note in place of the unit certificate. */}
+            {h.kind === 'works' ? (
+              <Link to="/handover/$id/works-note" params={{ id: h.id }} className={buttonClass({ variant: h.status === 'posted' && !buttons ? 'primary' : 'secondary' })}>
+                <Printer className="size-4" aria-hidden="true" />
+                Completion note
+              </Link>
+            ) : (
+              <Link to="/handover/$id/certificate" params={{ id: h.id }} className={buttonClass({ variant: h.status === 'posted' && !buttons ? 'primary' : 'secondary' })}>
+                <Printer className="size-4" aria-hidden="true" />
+                Certificate
+              </Link>
+            )}
             {h.status === 'posted' && (
               <Link to="/handover/$id/pack" params={{ id: h.id }} className={buttonClass({ variant: 'secondary' })}>
                 <PackageOpen className="size-4" aria-hidden="true" />
@@ -536,7 +550,7 @@ function EditHandover({ h, onDone }: { h: HandoverDetail; onDone: () => void }) 
     <div className="mx-auto max-w-4xl pb-4">
       <PageHeader eyebrow={<BackLink to={`${HANDOVER_PATH}/${h.id}`}>{`Handover of ${h.unit}`}</BackLink>} title="Edit handover" />
       <div className="space-y-5">
-        <HandoverFields f={f} set={(p) => setF((x) => ({ ...x, ...p }))} tried={tried} dlp={dlp} />
+        <HandoverFields f={f} set={(p) => setF((x) => ({ ...x, ...p }))} tried={tried} dlp={dlp} works={h.kind === 'works'} />
         <ErrorBanner error={save.error} />
         <div className="flex justify-end gap-3">
           <Button variant="secondary" onClick={onDone}>

@@ -76,6 +76,12 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
                 Material list
               </Link>
             )}
+            {/* Pass 12, 3.11: the job's completion note. */}
+            {works && b.stage === 'booked' && can(me.role, 'handover.manage') && (
+              <Link to="/bookings/$id/works-handover" params={{ id: b.id }} className={buttonClass({ size: 'sm', variant: 'secondary' })}>
+                Hand over the job
+              </Link>
+            )}
             {canAdd && <Button size="sm" variant="secondary" icon={Plus} onClick={() => setModal('add')}>Add extra</Button>}
           </div>
         ) : undefined

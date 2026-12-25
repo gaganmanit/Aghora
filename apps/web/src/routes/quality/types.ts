@@ -232,6 +232,8 @@ export interface HandoverDetail extends HandoverRow, DocCreator {
   /** Review I-2: the booking chosen for the handover, or the owner's reason that there is none. */
   bookingId?: string | null;
   noBookingReason?: string | null;
+  /** Pass 12, 3.11: 'works' for a works job's completion note; 'unit' otherwise. */
+  kind?: 'unit' | 'works';
   /** Review I-2: the project's live bookings, when the handover matches none of them (office roles). */
   /**
    * Re-review N-1: `managerMay` (same unit, or no unit: a manager may choose it; else the owner)
