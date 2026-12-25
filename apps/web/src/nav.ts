@@ -32,6 +32,7 @@ import {
   ReceiptIndianRupee,
   ReceiptText,
   Ruler,
+  Scale,
   Settings,
   ShoppingCart,
   Siren,
@@ -108,6 +109,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Rate card', path: '/rate-card', group: 'Setup', icon: Tags, allowed: office },
   { label: 'Users', path: '/users', group: 'Setup', icon: Users, allowed: (r) => can(r, 'users.manage') },
   { label: 'Settings', path: '/settings', group: 'Setup', icon: Settings, allowed: (r) => can(r, 'settings.write') },
+  // Pass 11, 1.1: balances on the day the books start (the owner and the accountant edit; the manager reads).
+  { label: 'Opening balances', path: '/opening-balances', group: 'Setup', icon: Scale, allowed: office },
 ];
 
 export const visibleNav = (role: Role): NavItem[] => NAV_ITEMS.filter((i) => i.allowed(role));

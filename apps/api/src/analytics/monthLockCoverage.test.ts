@@ -45,7 +45,7 @@ describe('posting document types come from the registry', () => {
       // A new type that posts on approval but keeps no journal entry on its table fails here.
       if (/\bpostEntry\)?\(/.test(getDocType(t).post.toString())) expect(posting, t).toContain(t);
     }
-    expect(posting).toEqual(expect.arrayContaining(['voucher', 'purchase_bill', 'sales_invoice', 'wage_sheet', 'grn', 'ra_bill', 'debit_note', 'wastage', 'stock_audit', 'asset_writeoff', 'site_cash', 'stock_transfer']));
+    expect(posting).toEqual(expect.arrayContaining(['voucher', 'purchase_bill', 'sales_invoice', 'wage_sheet', 'grn', 'ra_bill', 'debit_note', 'wastage', 'stock_audit', 'asset_writeoff', 'site_cash', 'stock_transfer', 'opening_balance']));
   });
 
   it('every posting type links to its own page', () => {

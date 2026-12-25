@@ -36,6 +36,7 @@ import { gstRoutes } from './gst/routes.js';
 import { bankRoutes } from './bank/routes.js';
 import { dmsRoutes } from './dms/routes.js';
 import { analyticsRoutes } from './analytics/routes.js';
+import { openingRoutes } from './opening/routes.js';
 
 export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -85,6 +86,7 @@ export async function buildApp(opts: { db: Db; config: Config }): Promise<Fastif
   await app.register(bankRoutes);
   await app.register(dmsRoutes, {});
   await app.register(analyticsRoutes);
+  await app.register(openingRoutes);
 
   return app;
 }

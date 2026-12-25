@@ -32,3 +32,4 @@ export * from "./compliance";
 export * from "./cashLimits";
 export * from "./gstin";
 export * from "./gstCredit";
+export * from "./schemas/opening";

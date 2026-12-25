@@ -750,6 +750,13 @@
       "when": 1797306800000,
       "tag": "0112_purchase_bill_posting_date_fill",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797306900000,
+      "tag": "0113_opening_balances",
+      "breakpoints": true
     }
   ]
 }

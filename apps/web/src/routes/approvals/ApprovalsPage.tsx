@@ -117,6 +117,7 @@ const TYPE_TAB: Record<DocType, string> = {
   wo_variation: 'Work order variations',
   site_cash: 'Site cash',
   lead: 'Leads',
+  opening_balance: 'Opening balances',
 };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */

@@ -4,6 +4,7 @@ import type { Actor } from '../accounting/posting.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { rupeesText } from '../alerts/text.js';
 import { allocateOpen, plusDays, type OpenDocument } from '../analytics/outstanding.js';
+import { openingDocuments } from '../opening/documents.js';
 import { docNotFound } from '../approvals/workflow.js';
 import type { AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -17,8 +18,11 @@ import { createVoucher, registerVoucherGuard, waitingPayments, type VoucherDetai
 
 type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 
-/** An open purchase bill or RA bill: what is still unpaid on it after first-in-first-out allocation. */
-export type OpenPayable = OpenDocument & { kind: PayableKind };
+/** Pass 11, 1.1: an old bill of the opening balances, listed beside the app's own bills. */
+export type OpenPayableKind = PayableKind | 'opening';
+
+/** An open purchase bill or RA bill (or an old bill of the opening): what is still unpaid on it after first-in-first-out allocation. */
+export type OpenPayable = OpenDocument & { kind: OpenPayableKind };
 
 /**
  * Open payables (Pass 8, 1.2; Group 3 reuses it for RA bills): the party's credit balance on
@@ -59,9 +63,10 @@ export async function openPayables(
     .leftJoin(journalEntries, eq(journalEntries.reversalOf, raBills.journalEntryId))
     .leftJoin(projects, eq(projects.id, raBills.projectId))
     .where(and(raEligible, f.partyId ? eq(raBills.contractorId, f.partyId) : undefined, f.asOf ? lte(raBills.billDate, f.asOf) : undefined));
-  const kind = new Map<string, PayableKind>([...pbs.map((d) => [d.id, 'purchase_bill'] as const), ...ras.map((d) => [d.id, 'ra_bill'] as const)]);
+  const old = await openingDocuments(db, 'payable', { asOf: f.asOf, partyId: f.partyId });
+  const kind = new Map<string, OpenPayableKind>([...pbs.map((d) => [d.id, 'purchase_bill'] as const), ...ras.map((d) => [d.id, 'ra_bill'] as const), ...old.map((d) => [d.id, 'opening'] as const)]);
   const upTo = f.upTo;
-  const docs = [...pbs, ...ras.filter((r) => r.amountPaise > 0)].filter((d) => !upTo || !f.asOf || d.date !== f.asOf || d.createdAt <= upTo.createdAt);
+  const docs = [...pbs, ...ras.filter((r) => r.amountPaise > 0), ...old].filter((d) => !upTo || !f.asOf || d.date !== f.asOf || d.createdAt <= upTo.createdAt);
   if (f.docs) f.docs.push(...docs.map((d) => ({ ...d, kind: kind.get(d.id)! })));
   const ledgerFilter =
     upTo && f.asOf
@@ -72,12 +77,12 @@ export async function openPayables(
 }
 
 /** A posted bill the allocation runs over. */
-export interface PayableDocRow { id: string; kind: PayableKind; docNo: string | null; date: string; createdAt: Date; amountPaise: number }
+export interface PayableDocRow { id: string; kind: OpenPayableKind; docNo: string | null; date: string; createdAt: Date; amountPaise: number }
 
 /** One bill a payment settled, in full or in part. */
 export interface SettledBill {
   id: string;
-  kind: PayableKind;
+  kind: OpenPayableKind;
   docNo: string | null;
   date: string;
   docPaise: number;

@@ -52,6 +52,8 @@ export const POSTING_DOC_PATHS: Partial<Record<DocType, string>> = {
   stock_transfer: '/stock-control/transfers/',
   asset_writeoff: '/assets/write-offs/',
   site_cash: '/site-cash/',
+  // Pass 11, 1.1: the one opening document.
+  opening_balance: '/opening-balances/',
 };
 
 export interface OpenDocument {

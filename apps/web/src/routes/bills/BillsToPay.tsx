@@ -11,7 +11,8 @@ import { todayIst } from '../../workflow';
 /** One row of GET /api/payables/due: an open bill (purchase or RA) and what is still unpaid on it. */
 export interface DuePayable {
   id: string;
-  kind: PayableKind;
+  /** Pass 11, 1.1: `opening` is an old bill of the opening balances. */
+  kind: PayableKind | 'opening';
   docNo: string | null;
   partyId: string;
   partyName: string;
@@ -23,16 +24,17 @@ export interface DuePayable {
   msmeType: 'micro' | 'small' | 'medium' | null;
 }
 
-const KIND_LABEL: Record<PayableKind, string> = {
+const KIND_LABEL: Record<DuePayable['kind'], string> = {
   purchase_bill: 'Bill',
   ra_bill: 'RA bill',
+  opening: 'Old bill',
 };
 
 /**
  * Pass 8, 1.2 "Bills to pay": open bills due within the next days, MSME micro and small
  * suppliers first. Exported for Group 3 (RA bills share the list). `kinds` narrows the rows.
  */
-export function BillsToPay({ kinds }: { kinds?: readonly PayableKind[] }) {
+export function BillsToPay({ kinds }: { kinds?: readonly DuePayable['kind'][] }) {
   const navigate = useNavigate();
   const [days, setDays] = useState(7);
   const q = useQuery({
@@ -44,7 +46,9 @@ export function BillsToPay({ kinds }: { kinds?: readonly PayableKind[] }) {
   const open = (r: DuePayable) =>
     r.kind === 'purchase_bill'
       ? navigate({ to: '/bills/$id', params: { id: r.id } })
-      : navigate({ to: '/ra-bills/$id', params: { id: r.id } });
+      : r.kind === 'opening'
+        ? navigate({ to: '/opening-balances' })
+        : navigate({ to: '/ra-bills/$id', params: { id: r.id } });
   const columns: Column<DuePayable>[] = [
     {
       header: 'Due',
@@ -75,6 +79,10 @@ export function BillsToPay({ kinds }: { kinds?: readonly PayableKind[] }) {
         r.kind === 'purchase_bill' ? (
           <Link to="/bills/$id" params={{ id: r.id }} className="whitespace-nowrap hover:text-blue-700 hover:underline">
             {r.docNo ?? 'Bill'}
+          </Link>
+        ) : r.kind === 'opening' ? (
+          <Link to="/opening-balances" className="whitespace-nowrap hover:text-blue-700 hover:underline">
+            {KIND_LABEL[r.kind]} {r.docNo}
           </Link>
         ) : (
           <Link to="/ra-bills/$id" params={{ id: r.id }} className="whitespace-nowrap hover:text-blue-700 hover:underline">

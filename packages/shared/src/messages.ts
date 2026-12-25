@@ -143,6 +143,9 @@ export const CONFLICT_MESSAGES = {
   WO_OPERATOR_CHANGED: RECOVERY.otherLogin('work order'),
   // Pass 8, Group 3.
   SITE_CASH_CHANGED: RECOVERY.changed('site cash entry'),
+  // Pass 11, Group 1.
+  OPENING_REQUEST_CHANGED: RECOVERY.savedDifferently('opening balances'),
+  OPENING_CHANGED: RECOVERY.changed('opening balances') + ' Check the rows and totals first.',
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -429,4 +432,23 @@ export const ERROR_MESSAGES = {
   CREDIT_NOT_WAITING: 'This credit is not waiting: it is on a demand or a live credit note, or it is not agreed.',
   CREDIT_WAITS_FOR_LAST_DEMAND: 'The last stage has no live demand, so this credit comes off that demand when it is raised.',
   WIP_REVERSAL_POSTED: 'The 1 April reversal of the earlier work-in-progress journal is still posted. Cancel it first, then make the pair again.',
+  // Pass 11, Group 1: accounts and tax, procurement, vendors and items, opening balances and imports.
+  OPENING_EXISTS: 'The firm already has an opening. Open it and correct it there; there is only one.',
+  OPENING_DATE_IN_FUTURE: 'The start date cannot be after today.',
+  OPENING_PERIOD_LOCKED: (month: string, firstOpen: string) => `${month} is locked. Start the books on ${firstOpen} or later, or ask the owner to open the month.`,
+  OPENING_AFTER_ENTRIES: (date: string) => `Entries are already posted from ${date}. The books must start on or before that day.`,
+  OPENING_DUE_NEEDS_DOCUMENT: (row: number) => `Row ${row}: an old bill or invoice needs its number and its date, on or before the start date.`,
+  OPENING_DUE_SIDE: (row: number, side: string) => `Row ${row}: this kind of due is a ${side}. Enter the amount on that side.`,
+  OPENING_ROW_PARTY: (row: number, parties: string) => `Row ${row}: choose the ${parties}.`,
+  OPENING_ROW_CASH_BANK: (row: number) => `Row ${row}: choose a cash or bank ledger that is in use.`,
+  OPENING_ROW_SITE: (row: number) => `Row ${row}: site cash needs the site it is held at.`,
+  OPENING_ROW_PARTNER: (row: number) => `Row ${row}: choose a partner, and whether it is the capital or the current account.`,
+  OPENING_ROW_LEDGER: (row: number) => `Row ${row}: choose a ledger that is in use and is not a group.`,
+  OPENING_ROW_PROJECT: (row: number, ledger: string) => `Row ${row}: ${ledger} needs a project.`,
+  OPENING_USE_SECTION: (row: number, ledger: string, section: string) => `Row ${row}: ${ledger} is entered under ${section}, not here.`,
+  OPENING_EMPTY: 'The opening has no amounts yet. Enter the bank and cash balances first.',
+  OPENING_NOT_BALANCED: (difference: string) =>
+    `Debits and credits differ by ${difference}. The opening posts only when they agree. Check the rows, or the partners' capital. Nothing is parked in a difference account.`,
+  OPENING_IN_USE: 'Entries have been posted since the opening. Correct it with a voucher instead.',
+  OPENING_SECTION_UNKNOWN: 'This part of the opening is not ready yet.',
 } as const;

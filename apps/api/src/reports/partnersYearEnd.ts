@@ -81,8 +81,8 @@ function prorate(total: number, weights: readonly number[]): number[] {
 
 const days = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
 
-/** Partners with their capital and current ledgers (3100 and 3200 children), by name. */
-async function partnerLedgers(db: DbOrTx) {
+/** Partners with their capital and current ledgers (3100 and 3200 children), by name. Pass 11, 1.1: exported for the opening. */
+export async function partnerLedgers(db: DbOrTx) {
   const capitalGroup = await systemAccount(db, '3100');
   const currentGroup = await systemAccount(db, '3200');
   const rows = await db

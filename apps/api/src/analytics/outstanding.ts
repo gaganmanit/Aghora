@@ -4,6 +4,7 @@ import { accounts, journalEntries, journalLines } from '../db/schema/accounting.
 import { purchaseBills, salesInvoices } from '../db/schema/bills.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { cashPaise } from './cashLedger.js';
+import { openingDocuments } from '../opening/documents.js';
 
 /** Adds days to a YYYY-MM-DD date. */
 export function plusDays(date: string, days: number): string {
@@ -101,7 +102,9 @@ export async function openBills(db: DbOrTx, projectId?: string, options: OpenBil
     .leftJoin(journalEntries, eq(journalEntries.reversalOf,purchaseBills.journalEntryId))
     .leftJoin(projects, eq(projects.id, purchaseBills.projectId))
     .where(and(eligible, options.asOf ? lte(purchaseBills.billDate, options.asOf) : undefined, options.vendorsOnly ? eq(parties.type, 'vendor') : undefined));
-  const open = await allocate(db, 'payable', rows, options.asOf);
+  // Pass 11, 1.1: old bills of the opening, each from its own date.
+  const old = await openingDocuments(db, 'payable', { asOf: options.asOf, vendorsOnly: options.vendorsOnly });
+  const open = await allocate(db, 'payable', [...rows, ...old], options.asOf);
   return projectId ? open.filter((o) => o.projectId === projectId) : open;
 }
 
@@ -112,7 +115,8 @@ export async function openInvoices(db: DbOrTx, projectId?: string): Promise<Open
     .from(salesInvoices)
     .leftJoin(projects, eq(projects.id, salesInvoices.projectId))
     .where(eq(salesInvoices.status, 'posted'));
-  const open = await allocate(db, 'receivable', rows);
+  // Pass 11, 1.1: old invoices of the opening, each from its own date.
+  const open = await allocate(db, 'receivable', [...rows, ...(await openingDocuments(db, 'receivable'))]);
   return projectId ? open.filter((o) => o.projectId === projectId) : open;
 }
 

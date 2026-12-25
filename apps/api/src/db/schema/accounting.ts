@@ -6,6 +6,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -124,4 +125,54 @@ export const journalLines = pgTable(
     index('journal_lines_party_idx').on(t.partyId),
     index('journal_lines_project_idx').on(t.projectId),
   ],
+);
+
+/** Pass 11, 1.1: the firm's one opening document (0113). Posts once, as OB/{fy}/{seq}, on approval. */
+export const openingBalances = pgTable(
+  'opening_balances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').unique(),
+    asOf: date('as_of').notNull(),
+    status: text('status', { enum: ['draft', 'submitted', 'verified', 'posted', 'cancelled'] }).notNull().default('draft'),
+    journalEntryId: uuid('journal_entry_id')
+      .unique()
+      .references(() => journalEntries.id),
+    note: text('note'),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    postedAt: timestamp('posted_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('opening_balances_status_check', sql`${t.status} in ('draft','submitted','verified','posted','cancelled')`),
+    check('opening_balances_posted_check', sql`${t.status} <> 'posted' or (${t.journalEntryId} is not null and ${t.docNo} is not null)`),
+  ],
+);
+
+/** Pass 11, 1.1: one amount of the opening, in one section (0113). Both sides may be zero. */
+export const openingBalanceRows = pgTable(
+  'opening_balance_rows',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    openingId: uuid('opening_id')
+      .notNull()
+      .references(() => openingBalances.id),
+    section: text('section').notNull(),
+    lineNo: integer('line_no').notNull(),
+    accountId: uuid('account_id').references(() => accounts.id),
+    partyId: uuid('party_id').references(() => parties.id),
+    projectId: uuid('project_id').references(() => projects.id),
+    debitPaise: bigint('debit_paise', { mode: 'number' }).notNull().default(0),
+    creditPaise: bigint('credit_paise', { mode: 'number' }).notNull().default(0),
+    docNo: text('doc_no'),
+    docDate: date('doc_date'),
+    ref: jsonb('ref').$type<Record<string, unknown>>().notNull().default({}),
+    note: text('note'),
+  },
+  (t) => [index('opening_balance_rows_opening_idx').on(t.openingId, t.section)],
 );

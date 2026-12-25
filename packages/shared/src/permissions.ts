@@ -131,6 +131,8 @@ export const DOC_TYPES = [
   "lead",
   // Pass 10, 2.2: a sales credit note on an agreed credit.
   "sales_credit_note",
+  // Pass 11, 1.1: the firm's one opening document (balances on the day the books start).
+  "opening_balance",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -168,6 +170,7 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   site_cash: "site_cash.record",
   lead: "crm.manage",
   sales_credit_note: "bills.create",
+  opening_balance: "vouchers.create",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */

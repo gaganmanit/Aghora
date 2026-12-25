@@ -162,6 +162,8 @@ const LabourRegisterPrint = lazyPage(() => import('./routes/labour/LabourRegiste
 // Pass 10, Group 4.
 const TdsCertificatesPage = lazyPage(() => import('./routes/escalations/TdsCertificates'), 'TdsCertificatesPage');
 const ProjectFilePage = lazyPage(() => import('./routes/documents/ProjectFile'), 'ProjectFilePage');
+// Pass 11, Group 1.
+const OpeningBalancesPage = lazyPage(() => import('./routes/opening/OpeningBalancesPage'), 'OpeningBalancesPage');
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({ component: Outlet });
 
@@ -254,7 +256,7 @@ function guardCreate(sectionPath: string, permission: Permission, back: string =
 }
 
 /** Sections with their own route below, so links to them type-check. */
-const OWN_ROUTES = new Set(['/reports', '/units', '/gst', '/bank-reco', '/documents', '/escalations', '/analytics']);
+const OWN_ROUTES = new Set(['/reports', '/units', '/gst', '/bank-reco', '/documents', '/escalations', '/analytics', '/opening-balances']);
 
 const sectionRoutes = NAV_ITEMS.filter((item) => !OWN_ROUTES.has(item.path)).map((item) =>
   createRoute({
@@ -983,6 +985,14 @@ const projectFileRoute = createRoute({
     return <ProjectFilePage key={id} id={id} />;
   },
 });
+// Pass 11, 1.1: the firm's one opening, and its own link (month close); there is one opening, so both show it.
+const openingRoute = createRoute({ getParentRoute: () => appRoute, path: '/opening-balances', beforeLoad: guardSection('/opening-balances'), component: OpeningBalancesPage });
+const openingDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/opening-balances/$id',
+  beforeLoad: guardSection('/opening-balances'),
+  component: OpeningBalancesPage,
+});
 // Pass 10, 4.6: the TDS certificates to give for a quarter.
 const tdsCertificatesRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -1110,6 +1120,8 @@ const routeTree = rootRoute.addChildren([
     labourRegisterPrintRoute,
     tdsCertificatesRoute,
     projectFileRoute,
+    openingRoute,
+    openingDetailRoute,
     notFoundRoute,
   ]),
 ]);
