@@ -366,7 +366,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                       {b.quotation.version > 1 ? ` v${b.quotation.version}` : ''}
                     </Link>
                   ),
-                  sub: sqft(b.quotation.builtUpSqft),
+                  sub: b.quotation.kind === 'works' ? 'Trade works' : sqft(b.quotation.builtUpSqft),
                 },
                 b.notes && { label: 'Notes', value: <span className="font-normal whitespace-pre-wrap">{b.notes}</span> },
               ]}

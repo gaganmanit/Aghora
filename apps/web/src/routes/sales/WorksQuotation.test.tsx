@@ -193,7 +193,7 @@ describe('a works quotation page (Pass 11, 2b.3 and 2b.4)', () => {
     const first = renderApp(`/quotations/${withCost.id}`);
     expect(await screen.findByText('Our cost ₹18 · Margin 35.7%')).toBeTruthy();
     // ₹33,600 sold, ₹21,600 cost: ₹12,000 (35.7%); the typed line has no cost.
-    expect(screen.getByText(/Margin on our cost:/).textContent).toContain('₹12,000 (35.7%)');
+    expect(screen.getByText(/Margin on our cost:/).textContent).toContain('₹12,000 (35.7% of the price)');
     expect(screen.getByText(/Margin on our cost:/).textContent).toContain('cost not entered for 1 line');
     expect(screen.getByText('Not printed')).toBeTruthy();
     first.unmount();

@@ -26,7 +26,7 @@ export function WorksLineMargin({ ratePaise, costRatePaise, show }: { ratePaise:
   );
 }
 
-/** "Margin on our cost: ₹x (y%) · cost not entered for n lines", marked Not printed. Never blocks. */
+/** "Margin on our cost: ₹x (y% of the price) · cost not entered for n lines", marked Not printed. Never blocks. */
 export function WorksMarginSummary({ lines, show }: { lines: ReadonlyArray<{ qty: string; amountPaise: number; costRatePaise?: number | null }>; show?: boolean }) {
   const sees = useSeesCost();
   if (!(show ?? sees) || lines.length === 0 || lines.every((l) => l.costRatePaise === undefined)) return null;
@@ -37,7 +37,7 @@ export function WorksMarginSummary({ lines, show }: { lines: ReadonlyArray<{ qty
         'Margin not known: no line has our cost'
       ) : (
         <>
-          Margin on our cost: <span className={cn('font-semibold tabular-nums', m.marginPaise < 0 ? 'text-red-700' : 'text-slate-900')}>{rupees(m.marginPaise)} ({bpsPct(Math.round(m.marginBps / 10) * 10)})</span>
+          Margin on our cost: <span className={cn('font-semibold tabular-nums', m.marginPaise < 0 ? 'text-red-700' : 'text-slate-900')}>{rupees(m.marginPaise)} ({bpsPct(Math.round(m.marginBps / 10) * 10)} of the price)</span>
         </>
       )}
       {m.linesWithoutCost > 0 && m.marginBps != null && ` · cost not entered for ${m.linesWithoutCost} ${m.linesWithoutCost === 1 ? 'line' : 'lines'}`}
