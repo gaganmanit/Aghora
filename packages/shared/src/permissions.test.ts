@@ -188,8 +188,10 @@ describe("Pass 12, 1.4: the client's measurement book", () => {
         for (const status of DOC_STATUSES) {
           for (const isCreator of [true, false]) {
             for (const ownerSelfApprove of [true, false]) {
-              const c = { status, isCreator, ownerSelfApprove };
-              expect(checkDocTransition("job_measurement", role, action, c), `${role} ${action} ${status}`).toEqual(checkDocTransition("measurement", role, action, c));
+              for (const creatorRole of ROLES) {
+                const c = { status, isCreator, creatorRole, ownerSelfApprove };
+                expect(checkDocTransition("job_measurement", role, action, c), `${role} ${action} ${status}`).toEqual(checkDocTransition("measurement", role, action, c));
+              }
             }
           }
         }

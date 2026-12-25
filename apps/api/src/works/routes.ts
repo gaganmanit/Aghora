@@ -7,6 +7,7 @@ import { assertProjectAccess, requirePermission } from '../auth/guard.js';
 import { actorAndAudit, officeOnly } from '../sales/common.js';
 import { seesCost } from '../sales/tiers.js';
 import { jobLinesOf, worksBooking } from './jobLines.js';
+import { jobScope, listJobs } from './scope.js';
 import { createJobMeasurement, DOC_TYPE, getJobMeasurement, listJobMeasurements, startRows, updateJobMeasurement } from './measurements.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -26,6 +27,12 @@ export async function worksRoutes(app: FastifyInstance): Promise<void> {
     if (seesCost(req.user.role)) return lines.map((l) => ({ ...l, marginBps: marginBps(l.ratePaise, l.costRatePaise) }));
     return lines.map(({ costRatePaise: _cost, ...l }) => l);
   });
+
+  // --- 1.6: the Job screen: what the job includes, with no money, for every role. ---
+
+  app.get('/api/jobs', { preHandler: app.authenticate }, async (req) => listJobs(app.db, req.user));
+
+  app.get('/api/jobs/:id/scope', { preHandler: app.authenticate }, async (req) => jobScope(app.db, idParams.parse(req.params).id, req.user));
 
   // --- 1.4: the client's measurement book. Every body is built with no money, for every role. ---
 
