@@ -359,6 +359,8 @@ export const leadConvertSchema = z
     /** The construction agreement is signed now (else the booking starts as a pre-booking). */
     agreementDate: dateSchema.nullish(),
     notes: text(1000).nullish(),
+    /** Pass 12, 2.6: the owner (users.manage) assigns the project's supervisor at conversion. */
+    supervisorUserId: uuid.nullish(),
   })
   .strict();
 export type LeadConvert = z.infer<typeof leadConvertSchema>;

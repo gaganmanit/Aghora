@@ -111,3 +111,69 @@ describe('converting a trade works quotation (Pass 11, 2b.6)', () => {
     expect(sent).toEqual({ note: null });
   });
 });
+
+describe('converting a works job (Pass 12, 2.6)', () => {
+  const SUP = { ...user('supervisor'), name: 'Ramesh (fictional supervisor)' };
+  const OTHER = { ...user('supervisor'), name: 'Suresh (fictional supervisor)' };
+  const sharmaQuote = () =>
+    worksQuote({
+      lead: { id: LEAD_ID, leadNo: LEAD.leadNo, name: 'Mrs A. Sharma', phone: LEAD.phone, email: null, location: LEAD.location, stage: 'negotiation', channelPartnerId: null },
+      lines: [
+        { lineNo: 1, tradeRateId: null, trade: 'painting', description: 'Interior paint', unit: 'sqft', qty: '1000.000', ratePaise: 1_200, listRatePaise: null, sac: null, gstBps: null, amountPaise: 1_200_000 },
+        { lineNo: 2, tradeRateId: null, trade: 'flooring_tiling', description: 'Floor tiles, laying only', unit: 'sqft', qty: '600.000', ratePaise: 4_500, listRatePaise: null, sac: null, gstBps: null, amountPaise: 2_700_000 },
+      ],
+      works: { taxablePaise: 3_900_000, cgstPaise: 351_000, sgstPaise: 351_000, roundOffPaise: 0, totalPaise: 4_602_000 },
+    });
+  function serveCodes(quote: QuoteDetail, role: 'owner' | 'manager') {
+    serve(role, quote);
+    let asked: string | null = null;
+    let sent: Record<string, unknown> | null = null;
+    server.use(
+      http.get(`/api/leads/${LEAD_ID}`, () => HttpResponse.json({ ...LEAD, name: 'Mrs A. Sharma', followUps: [], activities: [], quotations: [], bookings: [] })),
+      http.get('/api/project-codes/next', ({ request }) => {
+        asked = new URL(request.url).searchParams.get('base');
+        return HttpResponse.json({ code: 'TK-SHARMA-2', usualSupervisorId: SUP.id });
+      }),
+      http.get('/api/users', () => HttpResponse.json([{ ...OTHER, projectIds: [] }, { ...SUP, projectIds: [] }, { ...user('accountant'), projectIds: [] }])),
+      http.post(`/api/leads/${LEAD_ID}/convert`, async ({ request }) => {
+        sent = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ code: 'VALIDATION', message: 'Stop here' }, { status: 422 });
+      }),
+    );
+    return { asked: () => asked, sent: () => sent };
+  }
+  const openDrawer = async (quote: QuoteDetail) => {
+    renderApp(`/quotations/${quote.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Convert to booking' }));
+    return screen.findByRole('dialog');
+  };
+
+  it('the drawer proposes TK-SHARMA-2 and the trade name', async () => {
+    const quote = sharmaQuote();
+    const io = serveCodes(quote, 'owner');
+    const drawer = await openDrawer(quote);
+    const code = within(drawer).getByLabelText(/Project code/) as HTMLInputElement;
+    await waitFor(() => expect(code.value).toBe('TK-SHARMA-2'));
+    expect(io.asked()).toBe('TK-SHARMA');
+    expect((within(drawer).getByLabelText(/Project name/) as HTMLInputElement).value).toBe('Sharma: painting, flooring');
+    const sup = within(drawer).getByLabelText('Assign supervisor') as HTMLSelectElement;
+    await waitFor(() => expect(sup.value).toBe(SUP.id));
+    expect(within(sup).getAllByRole('option').map((o) => o.textContent)).toEqual(['None for now', 'Ramesh (fictional supervisor)', 'Suresh (fictional supervisor)']);
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Create booking' }));
+    await waitFor(() => expect(io.sent()).not.toBeNull());
+    expect(io.sent()).toMatchObject({ project: { code: 'TK-SHARMA-2', name: 'Sharma: painting, flooring' }, supervisorUserId: SUP.id });
+    expectEachMessageOnce(drawer);
+  });
+
+  it('only the owner assigns the supervisor', async () => {
+    const quote = sharmaQuote();
+    const io = serveCodes(quote, 'manager');
+    const drawer = await openDrawer(quote);
+    await waitFor(() => expect((within(drawer).getByLabelText(/Project code/) as HTMLInputElement).value).toBe('TK-SHARMA-2'));
+    expect(within(drawer).queryByLabelText('Assign supervisor')).toBeNull();
+    expect(within(drawer).getByText('Ask the owner to assign a supervisor. The project’s setup list shows it until then.')).toBeTruthy();
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Create booking' }));
+    await waitFor(() => expect(io.sent()).not.toBeNull());
+    expect(io.sent()!).not.toHaveProperty('supervisorUserId');
+  });
+});

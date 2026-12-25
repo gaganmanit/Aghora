@@ -598,5 +598,7 @@ export const ERROR_MESSAGES = {
   /** `line`: "Line 1 (Interior paint)". */
   FINAL_QTY_ABOVE_AGREED: (line: string) => `${line}: the final quantity is above the agreed one. Add an extra for the excess first.`,
   /** `docs`: "Running bill 2 (draft)". */
+  /** Pass 12, 2.6: `next` is the first free code with a suffix, "TK-SHARMA-2". */
+  DUPLICATE_CODE: (code: string, next: string) => `Project code ${code} is taken. ${next} is free.`,
   WORKS_FINAL_ACCOUNT_DRAFTS_OPEN: (docs: string) => `Approve or discard ${docs} first. The final account counts only approved bills and credit notes.`,
 } as const;

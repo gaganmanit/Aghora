@@ -1,4 +1,4 @@
-import { agreementAmounts, bpsPct, formatINR, leadConvertSchema, splitByStages, TIER_LABEL, type AgreementState, type QuoteTier } from '@aghora/shared';
+import { agreementAmounts, bpsPct, can, formatINR, leadConvertSchema, splitByStages, TIER_LABEL, worksProjectName, type AgreementState, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, FolderKanban, Handshake, UserRound } from 'lucide-react';
@@ -109,12 +109,29 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
   const contactLine = (contact: Pick<QuoteDetail['lead'], 'name' | 'phone' | 'email' | 'location'>) =>
     [contact.name, contact.phone, contact.email ?? 'Email not recorded', contact.location ?? 'Location not recorded'].join(' · ');
   const [client, setClient] = useState<ClientDraft>(clientDraft({ mode: replacing ? 'existing' : 'new', name: acceptedClient.name, phone: acceptedClient.phone, address: negotiated?.details.clientAddress || acceptedClient.location || '' }));
-  const [code, setCode] = useState(replacing ? '' : codeFor(acceptedClient.name));
-  const [projectName, setProjectName] = useState(`${acceptedClient.name.trim().split(/\s+/).at(-1)} Residence`);
+  const me = useMe().data;
+  // Pass 12, 2.6: the first free code from the client's surname (TK-SHARMA-2 when TK-SHARMA is taken),
+  // proposed and never changed silently; and the supervisor of the last works project, for the owner.
+  const base = replacing ? null : codeFor(acceptedClient.name);
+  const nextCode = useQuery({
+    queryKey: ['project-codes', 'next', base],
+    queryFn: () => api<{ code: string; usualSupervisorId: string | null }>(`/api/project-codes/next?${new URLSearchParams({ base: base! })}`),
+    enabled: !!base,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const [typedCode, setCode] = useState<string | null>(null);
+  const code = typedCode ?? (base ? (nextCode.data?.code ?? base) : '');
+  const [projectName, setProjectName] = useState(isWorksQuote(quote) ? worksProjectName(acceptedClient.name, (quote.lines ?? []).map((l) => l.trade)) : `${acceptedClient.name.trim().split(/\s+/).at(-1)} Residence`);
+  const assigns = !!me && can(me.role, 'users.manage');
+  const people = useQuery({ queryKey: ['users'], queryFn: () => api<Array<{ id: string; name: string; role: string; active: boolean }>>('/api/users'), enabled: assigns, retry: false });
+  const supervisors = (people.data ?? []).filter((u) => u.role === 'supervisor' && u.active).sort((a, b) => a.name.localeCompare(b.name));
+  const [pickedSupervisor, setSupervisor] = useState<string | null>(null);
+  const usual = isWorksQuote(quote) ? nextCode.data?.usualSupervisorId : null;
+  const supervisorId = pickedSupervisor ?? (usual && supervisors.some((u) => u.id === usual) ? usual : '');
   const [siteAddress, setSite] = useState(negotiated?.details.site || quote.siteLocation || acceptedClient.location || '');
   const [stateCode, setState] = useState('23');
   const [bookingDate, setBookingDate] = useState(todayIst());
-  const me = useMe().data;
   const [quotedValue, setValue] = useState<number | null>(tier.taxablePaise);
   const value = negotiated ? agreedValue : quotedValue;
   const [token, setToken] = useState<number | null>(null);
@@ -132,6 +149,7 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
     agreementRevision: negotiated ? agreement.revision : undefined,
     tokenAmountPaise: token,
     agreementDate: null,
+    ...(assigns && supervisorId ? { supervisorUserId: supervisorId } : {}),
   };
   const parsed = leadConvertSchema.safeParse(body);
   const errors = tried ? fieldErrors(parsed.error) : {};
@@ -292,6 +310,20 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
                   ))}
                 </Select>
               </Field>
+              {assigns ? (
+                <Field label="Assign supervisor" hint="They see this site in the app from the start">
+                  <Select aria-label="Assign supervisor" value={supervisorId} onChange={(e) => setSupervisor(e.target.value)}>
+                    <option value="">None for now</option>
+                    {supervisors.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : (
+                <p className="text-sm text-slate-600 sm:col-span-2">Ask the owner to assign a supervisor. The project’s setup list shows it until then.</p>
+              )}
               <Field label="Channel partner" hint="1% commission accrues on the contract value">
                 <Select value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
                   <option value="">None</option>

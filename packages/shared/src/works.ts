@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { dateSchema } from "./schemas/accounting";
 import { mbLineSchema, type MeasureType } from "./schemas/contracts";
-import type { Trade, TradeUnit } from "./trades";
+import { TRADE_LABEL, type Trade, type TradeUnit } from "./trades";
 import { areaValuePaise, gstOn } from "./sales";
 
 /**
@@ -300,4 +300,17 @@ export function worksFinalFigures(input: {
     receivedPaise: input.receivedPaise,
     balancePaise: totalPaise - input.receivedPaise,
   };
+}
+
+/**
+ * Pass 12, 2.6: a works project's name from the client's surname and its trades: "Sharma: painting,
+ * flooring". Each trade's label up to " and ", in lower case (acronyms kept), up to three, then
+ * "and n more". Text in brackets after the name is left out.
+ */
+export function worksProjectName(clientName: string, trades: readonly Trade[]): string {
+  const surname = clientName.replace(/\([^)]*\)/g, " ").trim().split(/\s+/).at(-1) || clientName.trim();
+  const word = (t: Trade) => TRADE_LABEL[t].split(" and ")[0]!.split(" ").map((w) => (/^[A-Z]{2,}$/.test(w) ? w : w.toLowerCase())).join(" ");
+  const names = [...new Set(trades)].map(word);
+  const shown = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+  return shown ? `${surname}: ${shown}` : surname;
 }

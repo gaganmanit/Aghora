@@ -64,6 +64,8 @@ import { applyCreditsToStage, bookingCreditsOf, creditsForLastDemand } from './c
 import { assertNotBeforeErp, beforeErpOf } from './beforeErp.js';
 import { createJobLines, isWorksBooking, notWorks } from '../works/jobLines.js';
 import { worksBillsOf } from '../works/bills.js';
+import { activeSupervisor, nextFreeProjectCode } from './projectCode.js';
+import { userProjects } from '../db/schema/identity.js';
 import { billedByMeasurement, billingModeLock, billingModeLocked, billingOf, evidenceFor, isAdvanceStage, triggerForStageName } from '../works/stages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -538,6 +540,8 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     const { id: leadId } = idParams.parse(req.params);
     const body = leadConvertSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
+    // Pass 12, 2.6: assigning people is the owner's permission (users.manage).
+    if (body.supervisorUserId && !can(req.user.role, 'users.manage')) throw new DomainError('FORBIDDEN', 403, 'Only the owner assigns a supervisor. Leave it empty and ask the owner.');
     const id = await app.db.transaction(async (tx) => {
       const [lead] = await tx.select().from(leads).where(eq(leads.id, leadId)).for('update');
       if (!lead) throw notFound('Lead');
@@ -565,19 +569,29 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier ?? null, unitId: null, agreementValuePaise, gstBps: q.gstBps }, actor);
         throw signedCopyRequired();
       }
+      if (body.supervisorUserId && !(await activeSupervisor(tx, body.supervisorUserId))) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Choose an active supervisor');
       const clientPartyId = await resolveClient(tx, body.client, actor, audit);
       let projectId: string;
+      // Pass 12, 2.6: a taken code is refused, naming the next free one. The insert runs in a savepoint
+      // so the free code can still be read after a clash.
+      const taken = () => nextFreeProjectCode(tx, body.project.code).then((next) => new DomainError('DUPLICATE_CODE', 409, ERROR_MESSAGES.DUPLICATE_CODE(body.project.code, next)));
       try {
-        const [p] = await tx
-          .insert(projects)
-          .values({ code: body.project.code, name: body.project.name, type: 'turnkey', clientPartyId, siteAddress: body.project.siteAddress, stateCode: body.project.stateCode })
-          .returning({ id: projects.id });
+        const [p] = await tx.transaction((sp) =>
+          sp
+            .insert(projects)
+            .values({ code: body.project.code, name: body.project.name, type: 'turnkey', clientPartyId, siteAddress: body.project.siteAddress, stateCode: body.project.stateCode })
+            .returning({ id: projects.id }),
+        );
         projectId = p!.id;
       } catch (err) {
-        if (isUniqueViolation(err, 'projects_code_unique')) throw new DomainError('DUPLICATE_CODE', 409, `Project code ${body.project.code} is taken`);
+        if (isUniqueViolation(err, 'projects_code_unique')) throw await taken();
         throw err;
       }
       await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'projects', entityId: projectId, after: { ...body.project, type: 'turnkey', clientPartyId } });
+      if (body.supervisorUserId) {
+        await tx.insert(userProjects).values({ userId: body.supervisorUserId, projectId });
+        await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'user_projects', entityId: body.supervisorUserId, before: null, after: { projectIds: [projectId], atConversion: true } });
+      }
       const bookingId = await insertBooking(
         tx,
         {
