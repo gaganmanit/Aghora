@@ -137,6 +137,14 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
  * date is not after today (POSTING_AFTER_TODAY); and its month is open, else 422 PERIOD_LOCKED
  * naming the first open day. Approval still checks the lock inside postEntry.
  */
+/**
+ * Review M-14 (0132): this code sets an RA bill's posting date itself, so the table's trigger must
+ * not move it with the bill date (it does that only for older code that knows nothing of it).
+ */
+async function postingDateAware(tx: Tx): Promise<void> {
+  await tx.execute(sql`select set_config('aghora.ra_posting_date_aware', 'on', true)`);
+}
+
 async function checkPostingDate(db: DbOrTx, input: RaBillCreate): Promise<string> {
   const postingDate = input.postingDate ?? input.billDate;
   if (postingDate < input.billDate) throw new DomainError('POSTING_BEFORE_BILL', 422, ERROR_MESSAGES.POSTING_BEFORE_BILL);
@@ -481,6 +489,7 @@ export async function updateRaBill(tx: Tx, id: string, patch: RaBillPatch, actor
   await lockRecoveryReservations(tx, merged.deductions);
   const p = await prepareRa(tx, merged, { billId: id });
   assertRevision(locked.updatedAt, expectedRevision);
+  await postingDateAware(tx);
   await tx.update(raBills).set({ ...p.header, updatedAt: nextRevision(raBills.updatedAt) }).where(eq(raBills.id, id));
   await writeChildren(tx, id, p);
   const after = await getRaBill(tx, id);
@@ -577,6 +586,7 @@ registerDocType<RaDoc>(DOC_TYPE, {
     const b = await getRaBill(tx, doc.id);
     await lockRecoveryReservations(tx, b.deductions);
     const p = await prepareRa(tx, asInput(b), { billId: doc.id, held: true });
+    await postingDateAware(tx);
     await tx.update(raBills).set({ ...p.header, updatedAt: nextRevision(raBills.updatedAt) }).where(eq(raBills.id, doc.id));
     await writeChildren(tx, doc.id, p);
     // A registered contractor's tax invoice number is how its GSTR-1 (and our GSTR-2B) report it.
