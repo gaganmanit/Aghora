@@ -463,4 +463,11 @@ export const ERROR_MESSAGES = {
   IMPORT_TOO_MANY: (max: number) => `Up to ${max} rows at a time. Split the list.`,
   IMPORT_FORMULA: 'A cell starts like a spreadsheet formula (=, +, - or @). Remove that character.',
   IMPORT_LIST_HAS_ERRORS: 'Some rows of the list have mistakes. Correct them, then add the list again.',
+  PARTY_IMPORT_LABOUR: 'Add labourers with the labour list (Labour > Add a gang).',
+  PARTY_IMPORT_PARTNER: "Add a partner on its own in Masters, with the profit share, so the partner's ledgers are made with it.",
+  PARTY_IMPORT_TYPE: 'Type must be vendor, contractor or client.',
+  PARTY_IMPORT_CREDIT_DAYS: 'Credit days: a whole number of days, like 30.',
+  PARTY_IMPORT_GSTIN: (gstin: string, reason: string) => `GSTIN ${gstin}: ${reason}. A GSTIN has 15 characters, like 23ABCDE1234F1Z5.`,
+  PARTY_IMPORT_SAME_IN_LIST: (row: number) => `Row ${row} of this list has the same name.`,
+  PARTY_ALREADY_THERE: 'Already in the books with this name and phone, or this GSTIN.',
 } as const;

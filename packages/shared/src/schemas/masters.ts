@@ -369,3 +369,9 @@ export function phoneTail(phone: string | null | undefined): string | null {
   const digits = (phone ?? "").replace(/\D/g, "");
   return digits.length >= 10 ? digits.slice(-10) : null;
 }
+
+/** Pass 11, 1.7: the party list's columns, in this order (the export adds the bank columns after them). */
+export const PARTY_IMPORT_HEADER = ["type", "name", "gstin", "pan", "phone", "state_code", "address", "credit_days", "msme_type"] as const;
+/** The export only: bank details leave the app for the owner and the accountant, and never come in by a list. */
+export const PARTY_EXPORT_HEADER = [...PARTY_IMPORT_HEADER, "bank_account_name", "bank_account_no", "bank_ifsc"] as const;
+export const PARTY_IMPORT_MAX_ROWS = 500;

@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setTokens } from '../../api';
+import { SETTINGS, user } from '../../test-fixtures';
 import { PartiesTab } from './PartiesTab';
 import { PartyForm } from './PartyForm';
 
@@ -15,6 +16,11 @@ afterAll(() => server.close());
 beforeEach(() => {
   localStorage.clear();
   setTokens({ accessToken: 't', refreshToken: 'r' });
+  // Pass 11: the party form reads the firm's state, and the parties tab who may download the list.
+  server.use(
+    http.get('/api/me', () => HttpResponse.json(user('owner'))),
+    http.get('/api/settings', () => HttpResponse.json(SETTINGS)),
+  );
 });
 
 const wrap = (ui: React.ReactNode) =>

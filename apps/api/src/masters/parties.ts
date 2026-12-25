@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, eq, or, sql } from 'drizzle-orm';
 import { z, ZodError } from 'zod';
-import { ERROR_MESSAGES, gstinCheckCharacterOk, gstinPanMismatch, normalisePartyName, PARTY_TYPES, phoneTail, partyCreateSchema, partyEditSchema, partyPatchSchema } from '@aghora/shared';
+import { csvCell, ERROR_MESSAGES, gstinCheckCharacterOk, importRequestSchema, PARTY_EXPORT_HEADER, readPartyList, type ImportRowResult, gstinPanMismatch, normalisePartyName, PARTY_TYPES, phoneTail, partyCreateSchema, partyEditSchema, partyPatchSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
-import { requirePermission } from '../auth/guard.js';
+import { requirePermission, requireRole } from '../auth/guard.js';
+import { importFingerprint, ImportHasErrors, runImport, sendImportErrors } from '../imports/importRuns.js';
 import type { DbOrTx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
 import { parties, type PartyType } from '../db/schema/masters.js';
@@ -123,8 +124,7 @@ export async function partyDuplicates(
         rank(r) < 2 ||
         (r.type === p.type && ((name !== '' && normalisePartyName(r.name) === name) || (tail !== null && phoneTail(r.phone) === tail))),
     )
-    .sort((a, b) => rank(a) - rank(b))
-    .map(({ phone: _phone, ...r }) => r);
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 /** Pass 11, 1.5: the parties a GST state matters for. */
@@ -157,6 +157,57 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
       .where(and(...conds))
       .orderBy(parties.name);
     return rows.map(withWarnings);
+  });
+
+  // Pass 11, 1.7: parties in by a checked list (through the import runner), and out as a CSV.
+  const importers = [app.authenticate, requirePermission('masters.write')];
+  app.post('/api/parties/import/preview', { preHandler: importers }, async (req) => {
+    const { csv } = z.object({ csv: z.string().min(1).max(500_000) }).strict().parse(req.body);
+    return { rows: (await checkPartyList(app.db, csv)).map(shownPartyRow) };
+  });
+
+  app.post('/api/parties/import', { preHandler: importers }, async (req, reply) => {
+    const { csv, createAnyway = [], requestId } = importRequestSchema.parse(req.body);
+    const anyway = new Set(createAnyway);
+    const fingerprint = importFingerprint({ kind: 'parties', scope: null, csv, createAnyway });
+    try {
+      const result = await app.db.transaction(async (tx) =>
+        runImport(tx, { kind: 'parties', scope: null, requestId, fingerprint, actor: { id: req.user.id, role: req.user.role } }, async () => {
+          const rows = await checkPartyList(tx, csv);
+          const shown = rows.map(shownPartyRow);
+          if (rows.some((r) => r.status === 'error')) throw new ImportHasErrors(shown, ERROR_MESSAGES.IMPORT_LIST_HAS_ERRORS);
+          let added = 0;
+          for (const r of rows) {
+            if (r.status === 'already_there' || (r.status === 'possible_duplicate' && !anyway.has(r.row))) continue;
+            const [row] = await tx.insert(parties).values(r.party!).returning();
+            await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'parties', entityId: row!.id, after: { ...row, importedFromList: true, row: r.row } });
+            added += 1;
+          }
+          return { rows: shown, added, skipped: rows.length - added };
+        }),
+      );
+      return reply.status(result.replayed ? 200 : 201).send(result);
+    } catch (err) {
+      if (err instanceof ImportHasErrors) return sendImportErrors(reply, err);
+      throw err;
+    }
+  });
+
+  app.get('/api/parties/export', { preHandler: [app.authenticate, requireRole('owner', 'accountant')] }, async (req, reply) => {
+    const { type } = z.object({ type: z.enum(PARTY_TYPES).optional() }).parse(req.query);
+    const rows = await app.db.select().from(parties).where(type ? eq(parties.type, type) : undefined).orderBy(parties.type, parties.name);
+    const lines = [
+      PARTY_EXPORT_HEADER.join(','),
+      ...rows.map((p) => {
+        const bank = p.bank as { accountName?: string; accountNo?: string; ifsc?: string } | null;
+        return [p.type, p.name, p.gstin, p.pan, p.phone, p.stateCode, p.address, p.creditDays, p.msmeType, bank?.accountName, bank?.accountNo, bank?.ifsc].map(csvCell).join(',');
+      }),
+    ];
+    return reply
+      .header('cache-control', 'no-store')
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="parties${type ? `-${type}` : ''}.csv"`)
+      .send(lines.join('\r\n') + '\r\n');
   });
 
   app.get('/api/parties/:id', { preHandler: app.authenticate }, async (req) => {
@@ -280,3 +331,43 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 }
+
+type PartyRowStatus = ImportRowResult['status'];
+
+/**
+ * Pass 11, 1.7: each row of a party list as new, already there (the same type with the same
+ * GSTIN, or the same name and phone), a possible duplicate (1.8's check, or the same name
+ * earlier in the list) or a mistake. Parties without a GSTIN start in the firm's state (1.5).
+ */
+async function checkPartyList(db: DbOrTx, csv: string) {
+  const read = readPartyList(csv);
+  if (read.error) throw new DomainError('IMPORT_BAD_LIST', 422, read.error);
+  const out: Array<{ row: number; type: string; name: string; status: PartyRowStatus; message?: string; party?: NonNullable<(typeof read.rows)[number]['party']> }> = [];
+  for (const r of read.rows) {
+    const base = { row: r.row, type: r.type, name: r.name };
+    if (r.error || !r.party) {
+      out.push({ ...base, status: 'error' as PartyRowStatus, message: r.error });
+      continue;
+    }
+    const party = await withDefaultState(db, r.party);
+    const matches = await partyDuplicates(db, party);
+    const there = matches.find(
+      (m) =>
+        m.type === party.type &&
+        ((!!party.gstin && m.gstin === party.gstin) || (normalisePartyName(m.name) === normalisePartyName(party.name) && phoneTail(m.phone) === phoneTail(party.phone))),
+    );
+    if (there) out.push({ ...base, party, status: 'already_there' as PartyRowStatus, message: ERROR_MESSAGES.PARTY_ALREADY_THERE });
+    else if (matches.length > 0) out.push({ ...base, party, status: 'possible_duplicate' as PartyRowStatus, message: ERROR_MESSAGES.PARTY_POSSIBLE_DUPLICATE(matches.map((m) => m.name).join(', ')) });
+    else if (r.sameAsRow !== undefined) out.push({ ...base, party, status: 'possible_duplicate' as PartyRowStatus, message: ERROR_MESSAGES.PARTY_IMPORT_SAME_IN_LIST(r.sameAsRow) });
+    else out.push({ ...base, party, status: 'new' as PartyRowStatus });
+  }
+  return out;
+}
+
+const shownPartyRow = (r: { row: number; type: string; name: string; status: PartyRowStatus; message?: string }): ImportRowResult & { name: string } => ({
+  row: r.row,
+  name: r.name,
+  label: r.type,
+  status: r.status,
+  ...(r.message !== undefined && { message: r.message }),
+});

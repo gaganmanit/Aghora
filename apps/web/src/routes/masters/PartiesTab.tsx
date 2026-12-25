@@ -6,6 +6,7 @@ import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Avatar, Button, ConfirmDialog, DataTable, Drawer, SearchInput, SegmentedTabs, StatusBadge, TableToolbar, toast, type Column } from '../../components/ui';
 import { PartyForm } from './PartyForm';
+import { PartyExportButton, PartyImportButton } from './PartyImport';
 import type { Party } from './types';
 
 const LABELS: Record<PartyType, string> = { client: 'Client', vendor: 'Vendor', contractor: 'Contractor', labour: 'Labour', partner: 'Partner' };
@@ -101,9 +102,13 @@ export function PartiesTab() {
         toolbar={
           <TableToolbar className="justify-between">
             <SearchInput value={q} onChange={setQ} placeholder={`Search ${PLURAL[type].toLowerCase()}`} label={`Search ${PLURAL[type].toLowerCase()}`} className="sm:max-w-sm" />
-            <Button icon={Plus} onClick={() => setEditing('new')}>
-              Add {label}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {type !== 'labour' && type !== 'partner' && <PartyExportButton type={type} />}
+              {type !== 'labour' && type !== 'partner' && <PartyImportButton />}
+              <Button icon={Plus} onClick={() => setEditing('new')}>
+                Add {label}
+              </Button>
+            </div>
           </TableToolbar>
         }
         empty={{
