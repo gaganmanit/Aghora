@@ -503,4 +503,8 @@ export const ERROR_MESSAGES = {
   TRADE_IMPORT_SAME_IN_LIST: (row: number) => `Row ${row} of this list is the same line. Keep one of them.`,
   TRADE_RATE_ALREADY_THERE: 'Already in the trade rate list.',
   TRADE_RATE_INACTIVE: (line: number) => `Line ${line}: this line of the trade rate list is no longer in use. Choose another line, or type the work.`,
+  /** Pass 11, 2b.6: accepting and booking by kind. */
+  QUOTE_TIER_REQUIRED: "Choose the tier the client accepted.",
+  QUOTE_WORKS_NO_TIER: "A trade works quotation has no tiers. The client accepts the whole priced list.",
+  AGREEMENT_TURNKEY_ONLY: "The agreement drafted in the app is for whole-house quotations. For trade works, the client signs the priced quotation. Record that signed copy on the booking.",
 } as const;

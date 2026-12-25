@@ -209,7 +209,6 @@ export function SignedAgreementDialog({
   const ready =
     !!booking.quotationId &&
     !!booking.quotation &&
-    !!booking.tier &&
     datesValid &&
     clientSigner.trim().length > 0 &&
     aghoraSigner.trim().length > 0 &&
@@ -219,7 +218,7 @@ export function SignedAgreementDialog({
     !fileError;
   const save = useMutation({
     mutationFn: async () => {
-      if (!ready || !file || !booking.quotation || !booking.quotationId || !booking.tier)
+      if (!ready || !file || !booking.quotation || !booking.quotationId)
         throw new ApiError(422, 'SIGNATURE_REQUIRED', 'Check the signatories, dates and signed PDF');
       const form = new FormData();
       const fields = {
@@ -232,7 +231,8 @@ export function SignedAgreementDialog({
         quotationId: booking.quotationId,
         quotationVersion: String(booking.quotation.version),
         agreementRevision: String(booking.agreementRevision ?? 0),
-        tier: booking.tier,
+        // Pass 11, 2b.6: a works booking has no tier.
+        ...(booking.tier ? { tier: booking.tier } : {}),
         taxablePaise: String(booking.agreementValuePaise),
       };
       for (const [name, value] of Object.entries(fields)) form.append(name, value);

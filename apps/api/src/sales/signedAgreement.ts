@@ -37,7 +37,8 @@ const confirmation = z
     quotationId: z.string().uuid(),
     quotationVersion: numeric,
     agreementRevision: numeric,
-    tier: z.enum(QUOTE_TIERS),
+    /** Absent for a works booking (Pass 11, 2b.6). */
+    tier: z.enum(QUOTE_TIERS).optional(),
     taxablePaise: numeric,
   })
   .strict();
@@ -184,7 +185,7 @@ export async function retainSignedCopy(
     b.kind !== 'turnkey' ||
     !b.quotationId ||
     b.quotationId !== data.quotationId ||
-    b.tier !== data.tier ||
+    b.tier !== (data.tier ?? null) ||
     b.agreementValuePaise !== data.taxablePaise
   )
     throw mismatch();
@@ -195,7 +196,7 @@ export async function retainSignedCopy(
     q.version !== data.quotationVersion ||
     q.status !== 'posted' ||
     q.outcome !== 'accepted' ||
-    q.acceptedTier !== data.tier ||
+    q.acceptedTier !== (data.tier ?? null) ||
     b.gstBps !== q.gstBps ||
     (revision?.revision ?? 0) !== data.agreementRevision ||
     (revision && revision.taxablePaise !== data.taxablePaise)

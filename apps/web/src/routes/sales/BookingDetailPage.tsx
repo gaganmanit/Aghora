@@ -140,7 +140,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           <>
             <span className="font-medium text-slate-700">{b.client.name}</span>
             <span aria-hidden="true">·</span>
-            <span>{b.kind === 'turnkey' ? `Turnkey house${b.tier ? `, ${TIER_LABEL[b.tier]}` : ''}` : `Unit ${b.unit?.unitNo} · ${b.unit?.unitType}`}</span>
+            <span>{b.kind === 'turnkey' ? (b.quotation?.kind === 'works' ? 'Trade works' : `Turnkey house${b.tier ? `, ${TIER_LABEL[b.tier]}` : ''}`) : `Unit ${b.unit?.unitNo} · ${b.unit?.unitType}`}</span>
             <span aria-hidden="true">·</span>
             <span>
               {b.project.code} {b.project.name}

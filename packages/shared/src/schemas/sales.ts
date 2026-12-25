@@ -243,7 +243,8 @@ export const quotationPatchSchema = z
   .refine((p) => Object.keys(p).some((k) => k !== "expectedUpdatedAt" && k !== "pricingBasis"), "Nothing to update");
 export type QuotationPatch = z.infer<typeof quotationPatchSchema>;
 
-export const quoteAcceptSchema = z.object({ tier: z.enum(QUOTE_TIERS), note: text(500).nullish() }).strict();
+/** Pass 11, 2b.6: a turnkey quotation is accepted in one tier; a works quotation in whole, with no tier. */
+export const quoteAcceptSchema = z.object({ tier: z.enum(QUOTE_TIERS).optional(), note: text(500).nullish() }).strict();
 export const quoteDeclineSchema = z
   .object({ reason: text(500).nullish(), reasonCode: z.enum(LOST_REASONS).nullish() })
   .strict()
@@ -342,13 +343,14 @@ export type UnitBookingCreate = z.infer<typeof unitBookingCreateSchema>;
 export const leadConvertSchema = z
   .object({
     quotationId: uuid,
-    tier: z.enum(QUOTE_TIERS),
+    /** The accepted tier; none for a trade works quotation (Pass 11, 2b.6). */
+    tier: z.enum(QUOTE_TIERS).optional(),
     client: bookingClientSchema,
     project: z.object({ code: text(30), name: text(150), siteAddress: text(500), stateCode }).strict(),
     channelPartnerId: uuid.nullish(),
     bookingDate: dateSchema,
     agreementRevision: z.number().int().positive().optional(),
-    /** Default: the accepted tier's value before GST. */
+    /** Default: the accepted tier's value before GST, or a works quotation's total before GST. */
     agreementValuePaise: paise.refine((p) => p > 0, "Enter the contract value").nullish(),
     tokenAmountPaise: paise.nullish(),
     /** The construction agreement is signed now (else the booking starts as a pre-booking). */

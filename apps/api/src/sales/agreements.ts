@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { agreementAmounts, agreementSaveSchema, type AgreementDraft, type AgreementState, type QuoteTier } from '@aghora/shared';
+import { agreementAmounts, agreementSaveSchema, ERROR_MESSAGES, type AgreementDraft, type AgreementState, type QuoteTier } from '@aghora/shared';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -70,7 +70,7 @@ export async function getAgreement(db: DbOrTx, quotationId: string, revision?: n
   if (revision !== undefined && !saved) throw notFound('Agreement revision');
   const a = saved?.agreement;
   return {
-    basis, editable: revision === undefined && !closed(q) && !q.booking,
+    basis, editable: revision === undefined && !closed(q) && !q.booking && q.kind !== 'works',
     signedCopyOnFile: !!q.booking && !!(await db.select({id:copies.bookingId}).from(copies).where(and(eq(copies.bookingId,q.booking.id),notWithdrawn)).limit(1))[0],
     stale: !!a && (a.basis !== basis || (!!q.acceptedTier && a.draft.tier !== q.acceptedTier)),
     revision: a?.revision ?? 0, draft: a?.draft ?? null,
@@ -157,6 +157,8 @@ export async function constructionAgreementRoutes(app: FastifyInstance): Promise
       // Serialize negotiation revisions with quotation edits and booking conversion.
       await tx.select({ id: quotations.id }).from(quotations).where(eq(quotations.id, id)).for('update');
       const q = await getQuotation(tx, id);
+      // Pass 11, 2b.6: a works quotation is signed as quoted; its signed copy goes on the booking.
+      if (q.kind === 'works') throw new DomainError('AGREEMENT_TURNKEY_ONLY', 422, ERROR_MESSAGES.AGREEMENT_TURNKEY_ONLY);
       if (closed(q) || q.booking) throw new DomainError('AGREEMENT_CLOSED', 409, 'This quotation is closed for negotiation');
       const previous = await latestAgreement(tx, id);
       if ((previous?.revision ?? 0) !== body.revision) throw new DomainError('AGREEMENT_CONFLICT', 409, 'Another revision was saved. Reload the agreement before saving');

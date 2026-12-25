@@ -265,7 +265,7 @@ export async function getBooking(db: DbOrTx, id: string) {
   const [project] = await db.select({ id: projects.id, code: projects.code, name: projects.name, type: projects.type, siteAddress: projects.siteAddress, stateCode: projects.stateCode, reraAccountId: projects.reraAccountId }).from(projects).where(eq(projects.id, b.projectId));
   const [unit] = b.unitId ? await db.select().from(units).where(eq(units.id, b.unitId)) : [];
   const [lead] = b.leadId ? await db.select({ id: leads.id, leadNo: leads.leadNo, name: leads.name }).from(leads).where(eq(leads.id, b.leadId)) : [];
-  const [quote] = b.quotationId ? await db.select({ id: quotations.id, docNo: quotations.docNo, version: quotations.version, builtUpSqft: quotations.builtUpSqft }).from(quotations).where(eq(quotations.id, b.quotationId)) : [];
+  const [quote] = b.quotationId ? await db.select({ id: quotations.id, docNo: quotations.docNo, version: quotations.version, builtUpSqft: quotations.builtUpSqft, kind: quotations.kind }).from(quotations).where(eq(quotations.id, b.quotationId)) : [];
   const [partner] = b.channelPartnerId ? await db.select({ id: channelPartners.id, name: channelPartners.name, firmName: channelPartners.firmName, phone: channelPartners.phone }).from(channelPartners).where(eq(channelPartners.id, b.channelPartnerId)) : [];
   const stages = await db
     .select({
@@ -438,6 +438,12 @@ async function assertAgreementApproval(
     if (t && t.taxablePaise !== b.agreementValuePaise) {
       throw ownerNeeded(`The contract value ${formatINR(b.agreementValuePaise)} differs from the accepted quotation (${formatINR(t.taxablePaise)})`);
     }
+  } else if (b.kind === 'turnkey' && b.quotationId) {
+    // Pass 11, 2b.6: a works booking is compared with the works total before GST.
+    const [q] = await tx.select({ taxablePaise: quotations.worksTaxablePaise }).from(quotations).where(eq(quotations.id, b.quotationId));
+    if (q?.taxablePaise != null && q.taxablePaise !== b.agreementValuePaise) {
+      throw ownerNeeded(`The contract value ${formatINR(b.agreementValuePaise)} differs from the accepted quotation (${formatINR(q.taxablePaise)})`);
+    }
   }
   if (b.unitId) {
     const [unit] = await tx.select().from(units).where(eq(units.id, b.unitId));
@@ -520,20 +526,24 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       if (lead.stage === 'lost') throw new DomainError('LEAD_CLOSED', 409, 'The lead is lost; reopen it first');
       const [q] = await tx.select().from(quotations).where(eq(quotations.id, body.quotationId)).for('update');
       if (!q || q.leadId !== leadId) throw new DomainError('UNKNOWN_REFERENCE', 422, 'The quotation is not this lead’s');
-      if (q.status !== 'posted' || q.outcome !== 'accepted' || q.acceptedTier !== body.tier) {
-        throw new DomainError('QUOTE_NOT_ACCEPTED', 422, `Record the client's acceptance of the ${TIER_LABEL[body.tier]} tier on the quotation first`);
+      // Pass 11, 2b.6: a works quotation converts with no tier; a turnkey one in its accepted tier.
+      const works = q.kind === 'works';
+      if (works && body.tier) throw new DomainError('QUOTE_WORKS_NO_TIER', 422, ERROR_MESSAGES.QUOTE_WORKS_NO_TIER);
+      if (!works && !body.tier) throw new DomainError('QUOTE_TIER_REQUIRED', 422, ERROR_MESSAGES.QUOTE_TIER_REQUIRED);
+      if (q.status !== 'posted' || q.outcome !== 'accepted' || q.acceptedTier !== (body.tier ?? null)) {
+        throw new DomainError('QUOTE_NOT_ACCEPTED', 422, `Record the client's acceptance of ${body.tier ? `the ${TIER_LABEL[body.tier]} tier` : 'the trade works'} on the quotation first`);
       }
       const [already] = await tx.select({ bookingNo: bookings.bookingNo }).from(bookings).where(and(eq(bookings.quotationId, q.id), ne(bookings.stage, 'cancelled')));
       if (already) throw new DomainError('ALREADY_BOOKED', 409, `This quotation is already booked as ${already.bookingNo}`);
       const partnerId = body.channelPartnerId === undefined ? lead.channelPartnerId : body.channelPartnerId;
       await assertPartner(tx, partnerId);
-      const [tier] = await tx.select().from(quotationTiers).where(and(eq(quotationTiers.quotationId, q.id), eq(quotationTiers.tier, body.tier)));
+      const [tier] = body.tier ? await tx.select().from(quotationTiers).where(and(eq(quotationTiers.quotationId, q.id), eq(quotationTiers.tier, body.tier))) : [];
       const stages = await tx.select({ name: quotationStages.name, bps: quotationStages.bps }).from(quotationStages).where(eq(quotationStages.quotationId, q.id)).orderBy(asc(quotationStages.lineNo));
-      const negotiatedValue = await assertNegotiatedBooking(tx, q.id, body);
-      const agreementValuePaise = negotiatedValue ?? body.agreementValuePaise ?? tier!.taxablePaise;
+      const negotiatedValue = await assertNegotiatedBooking(tx, q.id, { ...body, tier: body.tier ?? '' });
+      const agreementValuePaise = negotiatedValue ?? body.agreementValuePaise ?? (works ? q.worksTaxablePaise! : tier!.taxablePaise);
       // Older clients can still send an execution date. Do not create any records on that path.
       if (body.agreementDate) {
-        await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier, unitId: null, agreementValuePaise, gstBps: q.gstBps }, actor);
+        await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier ?? null, unitId: null, agreementValuePaise, gstBps: q.gstBps }, actor);
         throw signedCopyRequired();
       }
       const clientPartyId = await resolveClient(tx, body.client, actor, audit);
@@ -557,7 +567,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
           clientPartyId,
           leadId,
           quotationId: q.id,
-          tier: body.tier,
+          tier: body.tier ?? null,
           channelPartnerId: partnerId ?? null,
           bookingDate: body.bookingDate,
           agreementDate: null,

@@ -739,13 +739,17 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       const q = await getQuotation(tx, id);
       assertOpen(q, 'accepted');
       if (q.validUntil < todayIst()) throw new DomainError('QUOTE_EXPIRED', 422, 'This quotation has expired; revise it with a new validity date');
+      // Pass 11, 2b.6: a works quotation is accepted whole, with no tier; a turnkey one in one tier.
+      if (q.kind === 'works' && tier) throw new DomainError('QUOTE_WORKS_NO_TIER', 422, ERROR_MESSAGES.QUOTE_WORKS_NO_TIER);
+      if (q.kind !== 'works' && !tier) throw new DomainError('QUOTE_TIER_REQUIRED', 422, ERROR_MESSAGES.QUOTE_TIER_REQUIRED);
+      const what = tier ? `the ${TIER_LABEL[tier]} tier` : 'the trade works';
       await tx
         .update(quotations)
-        .set({ outcome: 'accepted', acceptedTier: tier, outcomeAt: new Date(), outcomeBy: actor.id, outcomeNote: note ?? null, sentAt: q.sentAt ?? new Date(), sentBy: q.sentBy ?? actor.id, updatedAt: new Date() })
+        .set({ outcome: 'accepted', acceptedTier: tier ?? null, outcomeAt: new Date(), outcomeBy: actor.id, outcomeNote: note ?? null, sentAt: q.sentAt ?? new Date(), sentBy: q.sentBy ?? actor.id, updatedAt: new Date() })
         .where(eq(quotations.id, id));
-      await logActivity(tx, q.leadId, 'quote', `Client accepted the ${TIER_LABEL[tier]} tier of ${q.docNo}${note ? `: ${note}` : ''}`, actor.id, { type: 'quotation', id });
-      await advanceLead(tx, q.leadId, 'negotiation', actor, `${TIER_LABEL[tier]} tier accepted`);
-      await writeAudit(tx, { actor, ...audit, action: 'accept', entity: 'quotations', entityId: id, after: { tier, note: note ?? null } });
+      await logActivity(tx, q.leadId, 'quote', `Client accepted ${what} of ${q.docNo}${note ? `: ${note}` : ''}`, actor.id, { type: 'quotation', id });
+      await advanceLead(tx, q.leadId, 'negotiation', actor, tier ? `${TIER_LABEL[tier]} tier accepted` : 'Trade works accepted');
+      await writeAudit(tx, { actor, ...audit, action: 'accept', entity: 'quotations', entityId: id, after: { tier: tier ?? null, note: note ?? null } });
       return presentQuotation(tx, await getQuotation(tx, id), req.user.role);
     });
   });

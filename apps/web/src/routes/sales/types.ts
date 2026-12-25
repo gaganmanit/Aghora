@@ -566,7 +566,8 @@ export interface BookingDetail {
   lead: { id: string; leadNo: string; name: string } | null;
   /** Pass 9, 2.2: the lead's site-visit photos (read through the lead). */
   leadAttachments?: Attachment[];
-  quotation: { id: string; docNo: string | null; version: number; builtUpSqft: string } | null;
+  /** Pass 11, 2b.6: `kind` says whether it was a trade works quotation. */
+  quotation: { id: string; docNo: string | null; version: number; builtUpSqft: string; kind?: QuotationKind } | null;
   channelPartner: { id: string; name: string; firmName: string | null; phone: string } | null;
   stages: BookingStageRow[];
   /** Pass 8, 2.1; left out by older servers. */
@@ -681,7 +682,8 @@ export function bookingBlockReason(q: QuoteDetail): string | null {
   if (q.status === 'cancelled') return 'This quotation was withdrawn.';
   if (q.superseded) return 'A newer quotation replaced this version.';
   if (q.lead.stage === 'lost') return 'This lead was marked lost.';
-  if (q.status !== 'posted' || q.outcome !== 'accepted' || !q.acceptedTier) return 'An approved quotation and an accepted package are required.';
+  // Pass 11, 2b.6: a works quotation is accepted whole, with no tier.
+  if (q.status !== 'posted' || q.outcome !== 'accepted' || (!q.acceptedTier && q.kind !== 'works')) return 'An approved quotation and an accepted package are required.';
   return null;
 }
 

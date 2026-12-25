@@ -105,7 +105,7 @@ export function BookingPrintPage({ id }: { id: string }) {
               <>
                 <dt className="text-slate-500">Scope</dt>
                 <dd>
-                  Turnkey construction{b.tier ? `, ${TIER_LABEL[b.tier]} specification` : ''}
+                  {b.quotation?.kind === 'works' ? 'Trade works as priced' : 'Turnkey construction'}{b.tier ? `, ${TIER_LABEL[b.tier]} specification` : ''}
                   {b.quotation ? ` per quotation ${b.quotation.docNo}${b.quotation.version > 1 ? ` v${b.quotation.version}` : ''}` : ''}
                 </dd>
                 {b.quotation && (

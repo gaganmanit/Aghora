@@ -283,8 +283,8 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
             <p>{quote.outcomeNote}</p>
           </Callout>
         )}
-        {accepted && (
-          <Callout tone="success" title={`Client accepted the ${TIER_LABEL[accepted]} tier`}>
+        {(accepted || (works && quote.outcome === 'accepted')) && (
+          <Callout tone="success" title={accepted ? `Client accepted the ${TIER_LABEL[accepted]} tier` : `Client accepted the trade works, ${formatINR(works!.works.totalPaise)}`}>
             <p>
               {quote.outcomeNote ? `${quote.outcomeNote}. ` : ''}
               {quote.booking ? (
@@ -490,17 +490,19 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
 function AcceptDialog({ quote, initialTier, onClose, onDone }: { quote: QuoteDetail; initialTier: QuoteTier; onClose: () => void; onDone: (q: QuoteDetail) => Promise<void> }) {
   const [tier, setTier] = useState<QuoteTier>(initialTier);
   const [note, setNote] = useState('');
+  // Pass 11, 2b.6: a works quotation is accepted whole, with no tier.
+  const works = isWorksQuote(quote) ? quote.works : null;
   const accept = useMutation({
-    mutationFn: () => api<QuoteDetail>(`/api/quotations/${quote.id}/accept`, { method: 'POST', body: { tier, note: note.trim() || null } }),
+    mutationFn: () => api<QuoteDetail>(`/api/quotations/${quote.id}/accept`, { method: 'POST', body: { ...(works ? {} : { tier }), note: note.trim() || null } }),
     onSuccess: async (s) => {
       await onDone(s);
-      toast.success(`${TIER_LABEL[tier]} tier accepted`);
+      toast.success(works ? 'Trade works accepted' : `${TIER_LABEL[tier]} tier accepted`);
       onClose();
     },
   });
   return (
     <Dialog
-      title="Which tier did the client choose?"
+      title={works ? 'Did the client accept the quotation?' : 'Which tier did the client choose?'}
       description="The lead moves to Negotiation; convert it to a booking when the agreement is ready."
       onClose={onClose}
       size="md"
@@ -517,14 +519,21 @@ function AcceptDialog({ quote, initialTier, onClose, onDone }: { quote: QuoteDet
     >
       <div className="space-y-4">
         <ErrorBanner error={accept.error} />
-        <div role="radiogroup" aria-label="Tier" className="grid gap-2 sm:grid-cols-3">
-          {quote.tiers.map((t) => (
-            <div key={t.tier} className={cn('relative flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 transition-colors sm:block', tier === t.tier ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-200 hover:bg-slate-50')}>
-              <TierChoice tier={t.tier} selected={tier} onChange={setTier} group="accept" />
-              <p className="font-semibold text-slate-900 tabular-nums sm:mt-1.5">{formatINR(t.totalPaise).replace(/\.00$/, '')}</p>
-            </div>
-          ))}
-        </div>
+        {works ? (
+          <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+            The client accepts the whole priced list: {quote.lines?.length ?? 0} {quote.lines?.length === 1 ? 'line' : 'lines'},{' '}
+            <span className="font-semibold text-slate-900 tabular-nums">{formatINR(works.totalPaise)}</span> with GST.
+          </p>
+        ) : (
+          <div role="radiogroup" aria-label="Tier" className="grid gap-2 sm:grid-cols-3">
+            {quote.tiers.map((t) => (
+              <div key={t.tier} className={cn('relative flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 transition-colors sm:block', tier === t.tier ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-200' : 'border-slate-200 hover:bg-slate-50')}>
+                <TierChoice tier={t.tier} selected={tier} onChange={setTier} group="accept" />
+                <p className="font-semibold text-slate-900 tabular-nums sm:mt-1.5">{formatINR(t.totalPaise).replace(/\.00$/, '')}</p>
+              </div>
+            ))}
+          </div>
+        )}
         <Field label="Note (optional)">
           <Textarea rows={2} maxLength={500} value={note} placeholder="e.g. Accepted on WhatsApp; signed copy to follow" onChange={(e) => setNote(e.target.value)} />
         </Field>

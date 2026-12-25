@@ -1,4 +1,4 @@
-import { agreementAmounts, bpsPct, formatINR, leadConvertSchema, splitByStages, TIER_LABEL, type AgreementState } from '@aghora/shared';
+import { agreementAmounts, bpsPct, formatINR, leadConvertSchema, splitByStages, TIER_LABEL, type AgreementState, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CalendarDays, FolderKanban, Handshake, UserRound } from 'lucide-react';
@@ -14,7 +14,7 @@ import { clientBody, clientDraft, ClientFields, type ClientDraft } from './Clien
 import { fieldErrors } from './form';
 import { usePartners } from './parts';
 import { ProjectSetupPanel } from './ProjectSetup';
-import { bookingBlockReason, leadKey, quoteKey, SALES_ROOT, type BookingDetail, type LeadDetail, type QuoteDetail } from './types';
+import { bookingBlockReason, isWorksQuote, leadKey, quoteKey, SALES_ROOT, type BookingDetail, type LeadDetail, type QuoteDetail } from './types';
 
 /** Suggests a project code from the client's name: "Dinesh Gupta" → "TK-GUPTA". */
 const codeFor = (name: string) => `TK-${(name.trim().split(/\s+/).at(-1) ?? 'NEW').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'NEW'}`;
@@ -26,15 +26,19 @@ const codeFor = (name: string) => `TK-${(name.trim().split(/\s+/).at(-1) ?? 'NEW
 export function ConvertDrawer({ lead, quote, onClose }: { lead: LeadDetail; quote: QuoteDetail; onClose: () => void }) {
   // Pass 11, 2.4: held here, so the agreement fetched again after the booking cannot reset the form over it.
   const [created, setCreated] = useState<BookingDetail | null>(null);
+  // Pass 11, 2b.6: a works quotation has no in-app agreement; the client signs the priced quotation.
+  const works = isWorksQuote(quote);
   const agreement = useQuery({
     queryKey: [...SALES_ROOT, 'agreement', quote.id],
     queryFn: () => api<AgreementState>(`/api/quotations/${quote.id}/agreement`),
+    enabled: !works,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
   });
   if (created) return <CreatedView created={created} onClose={onClose} />;
+  if (works) return <ConversionForm lead={lead} quote={quote} agreement={NO_AGREEMENT} onClose={onClose} onCreated={setCreated} />;
   if (agreement.isFetching || agreement.error || !agreement.data) {
     return (
       <Drawer width="lg" title="Convert to a booking" onClose={onClose}>
@@ -49,6 +53,8 @@ export function ConvertDrawer({ lead, quote, onClose }: { lead: LeadDetail; quot
   }
   return <ConversionForm key={`${agreement.data.revision}-${agreement.data.basis}`} lead={lead} quote={quote} agreement={agreement.data} onClose={onClose} onCreated={setCreated} />;
 }
+
+const NO_AGREEMENT: AgreementState = { basis: '', editable: false, stale: false, revision: 0, draft: null, savedAt: null, savedBy: null, history: [] };
 
 /** Pass 11, 2.4: the drawer ends on the new project's setup list. */
 function CreatedView({ created, onClose }: { created: BookingDetail; onClose: () => void }) {
@@ -82,7 +88,9 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
   const qc = useQueryClient();
   const navigate = useNavigate();
   const partners = (usePartners().data ?? []).filter((p) => p.active);
-  const tier = quote.tiers.find((t) => t.tier === quote.acceptedTier)!;
+  // Pass 11, 2b.6: a works quotation's contract value is its total before GST, with no tier.
+  const tier: { tier: QuoteTier | null; taxablePaise: number } = isWorksQuote(quote) ? { tier: null, taxablePaise: quote.works.taxablePaise } : quote.tiers.find((t) => t.tier === quote.acceptedTier)!;
+  const quotedAs = tier.tier ? `${TIER_LABEL[tier.tier]} tier` : 'trade works';
   const negotiated = agreement.draft;
   let agreedValue: number | null = null;
   if (negotiated) {
@@ -115,7 +123,7 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
 
   const body = {
     quotationId: quote.id,
-    tier: tier.tier,
+    ...(tier.tier ? { tier: tier.tier } : {}),
     client: clientBody(client),
     project: { code: code.trim().toUpperCase(), name: projectName.trim(), siteAddress: siteAddress.trim(), stateCode },
     channelPartnerId: partnerId || null,
@@ -183,7 +191,7 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
     <Drawer
       width="lg"
       title="Convert to a booking"
-      description={`${TIER_LABEL[tier.tier]} tier of ${quote.docNo}${quote.version > 1 ? ` v${quote.version}` : ''}, accepted by ${acceptedClient.name}.`}
+      description={`${tier.tier ? `${TIER_LABEL[tier.tier]} tier` : 'Trade works'} of ${quote.docNo}${quote.version > 1 ? ` v${quote.version}` : ''}, accepted by ${acceptedClient.name}.`}
       onClose={close}
       footer={
         <>
@@ -298,7 +306,7 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
             </FormSection>
 
             <FormSection title="Contract" icon={CalendarDays}>
-              <Field label="Contract value (before GST)" required error={errors.agreementValuePaise} hint={negotiated ? `From agreement revision ${agreement.revision}. Edit the agreement to change this value.` : value !== tier.taxablePaise ? `Quoted ${formatINR(tier.taxablePaise)}` : `As quoted: ${TIER_LABEL[tier.tier]} tier`}>
+              <Field label="Contract value (before GST)" required error={errors.agreementValuePaise} hint={negotiated ? `From agreement revision ${agreement.revision}. Edit the agreement to change this value.` : value !== tier.taxablePaise ? `Quoted ${formatINR(tier.taxablePaise)}` : `As quoted: ${quotedAs}`}>
                 <MoneyInput value={value} readOnly={!!negotiated} invalid={!!errors.agreementValuePaise} onChange={setValue} />
               </Field>
               <Field label="Booking amount received (optional)" hint="Record the receipt from the booking page" error={errors.tokenAmountPaise}>
@@ -311,7 +319,7 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
                 This saves a pre-booking. An owner or manager records the agreement from the booking page after both parties sign.
               </p>
               {me?.role !== 'owner' && value !== tier.taxablePaise && (
-                <p className="text-xs text-amber-700">A contract value other than the quoted tier needs the owner to record the signed agreement.</p>
+                <p className="text-xs text-amber-700">{tier.tier ? 'A contract value other than the quoted tier needs the owner to record the signed agreement.' : 'A contract value other than the quoted total needs the owner to record the signed agreement.'}</p>
               )}
             </FormSection>
 
