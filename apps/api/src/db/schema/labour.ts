@@ -177,3 +177,24 @@ export const labourerRequests = pgTable(
     check('labourer_requests_fingerprint_check', sql`${t.requestFingerprint} ~ '^[a-f0-9]{64}$'`),
   ],
 );
+
+/**
+ * Pass 11, 3.6 (research L2): the answer to "ask your labour consultant about registration", once a
+ * project's headcount reached `labour.headcount_watch`. One per project.
+ */
+export const headcountAnswers = pgTable(
+  'headcount_answers',
+  {
+    projectId: uuid('project_id')
+      .primaryKey()
+      .references(() => projects.id),
+    reachedOn: date('reached_on').notNull(),
+    answer: text('answer').notNull(),
+    answeredOn: date('answered_on').notNull(),
+    answeredBy: uuid('answered_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('headcount_answers_answer_check', sql`length(btrim(${t.answer})) between 5 and 500`)],
+);

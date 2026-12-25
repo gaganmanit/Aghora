@@ -538,4 +538,8 @@ export const ERROR_MESSAGES = {
   LABOUR_GANG_PHONE: 'Phone: 10 to 15 digits, or leave it blank.',
   LABOUR_GANG_RATE: 'Enter the daily rate in rupees above zero, like 500.',
   LABOUR_BELOW_MINIMUM: (skill: string, minimum: string) => `Below the minimum for ${skill} (${minimum}).`,
+  HEADCOUNT_NOT_REACHED: (watch: number) => `This site has not had ${watch} workers on a day yet, so there is nothing to answer.`,
+  HEADCOUNT_ANSWERED: 'The answer for this site is already recorded.',
+  HEADCOUNT_ANSWER_BEFORE: (reached: string) => `The answer date cannot be before the day the headcount was reached (${reached}).`,
+  HEADCOUNT_ANSWER_FUTURE: 'The answer date cannot be after today.',
 } as const;

@@ -28,6 +28,7 @@ import { labourRegister, labourRegisterCsv } from './register.js';
 import './wageEscalation.js';
 import { confirmEarlierPayments, createWageSheet, getWageSheet, labourBalance, listWageSheets, payWageSheet, sheetPayable, wageSlip } from './wages.js';
 import { gangRoutes } from './gang.js';
+import { headcountRoutes } from './headcount.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const dayParams = z.object({ id: z.string().uuid(), date: dateSchema });
@@ -59,6 +60,8 @@ function actorAndAudit(req: FastifyRequest) {
 export async function labourRoutes(app: FastifyInstance): Promise<void> {
   // Pass 11, 3.5: a gang in one go (the office's grid), and a list of labourers by CSV.
   await app.register(gangRoutes);
+  // Pass 11, 3.6: the headcount that may need a registration, and its answer.
+  await app.register(headcountRoutes);
   const office = [app.authenticate, requireRole('owner', 'manager', 'accountant')];
 
   app.put(

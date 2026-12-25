@@ -292,6 +292,8 @@ export const SETTING_SCHEMAS = {
   /** Pass 11, 1.3: the firm's PAN (must be the one inside company.gstin) and TAN; null until the owner enters them. */
   "company.pan": panSchema.nullable(),
   "company.tan": tanSchema.nullable(),
+  /** Pass 11, 3.6: the headcount on a day that prompts "ask your labour consultant about registration" (the owner sets it). */
+  "labour.headcount_watch": z.number().int().min(1).max(1000),
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**

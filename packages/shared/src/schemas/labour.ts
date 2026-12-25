@@ -166,3 +166,16 @@ export function readSkill(text: string): (typeof LABOUR_SKILLS)[number] | null {
   const key = text.trim().toLowerCase().replace(/[\s-]+/g, "_");
   return (LABOUR_SKILLS as readonly string[]).includes(key) ? (key as (typeof LABOUR_SKILLS)[number]) : null;
 }
+
+/** Pass 11, 3.6 (research L2): the answer the labour consultant gave about registration, and its date. */
+export const headcountAnswerSchema = z
+  .object({
+    answer: z.string().trim().min(5, "Write the answer in at least 5 characters").max(500),
+    answeredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a date"),
+  })
+  .strict();
+export type HeadcountAnswerInput = z.infer<typeof headcountAnswerSchema>;
+
+/** Shown beside the headcount: whose workers count is for the consultant. */
+export const HEADCOUNT_NOTE =
+  "The count is labourers marked present plus contractors' workers on the daily report. Whether contractors' workers count, and which registrations apply, is for your labour consultant or the CA to confirm.";

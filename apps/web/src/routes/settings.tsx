@@ -248,6 +248,13 @@ const DEFS: Record<Key, Def> = {
   ...GROUP4_SETTING_DEFS,
   ...PASS10_GROUP1_SETTING_DEFS,
   ...PASS11_GROUP1_SETTING_DEFS,
+  // Pass 11, 3.6: the headcount that prompts "ask your labour consultant about registration".
+  'labour.headcount_watch': {
+    label: 'Ask about registration at (workers on a day)',
+    hint: "Labourers present plus contractors' workers on the daily report. Your labour consultant or the CA confirms what applies.",
+    toDraft: (v) => String(v ?? ''),
+    toValue: (d) => Number(d),
+  },
 };
 
 interface Section {
@@ -310,7 +317,7 @@ const SECTIONS: Section[] = [
     title: 'Labour',
     description: 'Used to work out wages from attendance.',
     icon: HardHat,
-    keys: ['labour.hours_per_day', 'labour.ot_multiplier', 'labour.min_daily_wage'],
+    keys: ['labour.hours_per_day', 'labour.ot_multiplier', 'labour.min_daily_wage', 'labour.headcount_watch'],
   },
   {
     id: 'stock',

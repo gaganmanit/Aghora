@@ -478,6 +478,17 @@ const balancesRoute = createRoute({ getParentRoute: () => appRoute, path: '/labo
 // Pass 11, 3.5: a gang in one go (the office).
 const NewGangPage = lazyPage(() => import('./routes/labour/NewGang'), 'NewGangPage');
 const newGangRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/gang', beforeLoad: guardOffice, component: NewGangPage });
+// Pass 11, 3.6: the headcount that may need a registration, and the consultant's answer.
+const HeadcountAnswerPage = lazyPage(() => import('./routes/labour/HeadcountAnswer'), 'HeadcountAnswerPage');
+const headcountRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/labour/headcount/$projectId',
+  beforeLoad: guardOffice,
+  component: function HeadcountRoute() {
+    const { projectId } = headcountRoute.useParams();
+    return <HeadcountAnswerPage key={projectId} projectId={projectId} />;
+  },
+});
 
 // --- Contracts (stream A): contractors, work orders, measurement book, RA bills ---------------
 
@@ -1141,6 +1152,7 @@ const routeTree = rootRoute.addChildren([
     openingRoute,
     openingDetailRoute,
     newGangRoute,
+    headcountRoute,
     notFoundRoute,
   ]),
 ]);

@@ -183,6 +183,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   // Pass 11, 1.3: the firm's PAN (checked against company.gstin) and TAN, quoted on TDS statements (null until the owner enters them).
   'company.pan': null,
   'company.tan': null,
+  // Pass 11, 3.6: the headcount on a day that prompts "ask your labour consultant about registration".
+  'labour.headcount_watch': 10,
 };
 
 export interface SeedOptions {
