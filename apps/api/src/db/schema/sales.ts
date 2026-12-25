@@ -1,4 +1,4 @@
-import type { AgreementDraft } from '@aghora/shared';
+import { TRADES, TRADE_UNITS, type AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
@@ -55,6 +55,40 @@ export const quoteTiers = pgTable(
     check('quote_tiers_checked_check', sql`(${t.checkedBy} is null) = (${t.checkedAt} is null)`),
     check('quote_tiers_rate_check', sql`${t.ratePaise} > 0`),
     check('quote_tiers_cost_rate_check', sql`${t.costRatePaise} is null or ${t.costRatePaise} >= 0`),
+  ],
+);
+
+/**
+ * Pass 11, 2b.1 (0121): the trade rate list. Our cost and our selling rate per trade, description
+ * and unit, entered by the owner or the accountant. A quotation copies the selling rate onto its
+ * line, where it may be edited; nothing a quotation does writes this table.
+ */
+export const tradeRates = pgTable(
+  'trade_rates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    trade: text('trade', { enum: TRADES }).notNull(),
+    description: text('description').notNull(),
+    unit: text('unit', { enum: TRADE_UNITS }).notNull(),
+    costRatePaise: bigint('cost_rate_paise', { mode: 'number' }),
+    sellRatePaise: bigint('sell_rate_paise', { mode: 'number' }),
+    sac: text('sac'),
+    gstBps: integer('gst_bps'),
+    active: boolean('active').notNull().default(true),
+    /** Null for a line of the starter list. */
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: uuid('updated_by').references(() => users.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('trade_rates_trade_check', sql.raw(`"trade" in (${TRADES.map((x) => `'${x}'`).join(', ')})`)),
+    check('trade_rates_unit_check', sql.raw(`"unit" in (${TRADE_UNITS.map((x) => `'${x}'`).join(', ')})`)),
+    check('trade_rates_description_check', sql`length(btrim(${t.description})) between 2 and 200`),
+    check('trade_rates_rates_check', sql`(${t.costRatePaise} is null or ${t.costRatePaise} >= 0) and (${t.sellRatePaise} is null or ${t.sellRatePaise} > 0)`),
+    check('trade_rates_sac_check', sql`${t.sac} is null or ${t.sac} ~ '^[0-9]{4,8}$'`),
+    check('trade_rates_gst_check', sql`${t.gstBps} is null or ${t.gstBps} between 0 and 2800`),
+    uniqueIndex('trade_rates_line_unique').using('btree', t.trade, sql`lower(btrim(${t.description}))`, t.unit),
   ],
 );
 

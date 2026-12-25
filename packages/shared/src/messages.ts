@@ -147,6 +147,8 @@ export const CONFLICT_MESSAGES = {
   OPENING_REQUEST_CHANGED: RECOVERY.savedDifferently('opening balances'),
   OPENING_CHANGED: RECOVERY.changed('opening balances') + ' Check the rows and totals first.',
   IMPORT_REQUEST_CHANGED: RECOVERY.savedDifferently('list'),
+  // Pass 11, Group 2b.
+  TRADE_RATE_CHANGED: RECOVERY.changed('trade rate') + ' Check its rates first.',
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -492,4 +494,6 @@ export const ERROR_MESSAGES = {
   OPENING_TRANCHE_AMOUNT: (row: number) => `Row ${row}: enter the amount paid, the date it was paid (on or before the start date) and its cheque or transfer reference.`,
   TRANCHE_BEFORE_ERP_EXISTS: (row: number) => `Row ${row}: this land payment is already entered as paid before the ERP. Enter each one once.`,
   TRANCHE_EXCEEDED_ROW: (row: number, leftRupees: string) => `Row ${row}: only ${leftRupees} of this land payment is left to pay.`,
+  // Pass 11, Group 2b: trade-wise quotations.
+  TRADE_RATE_EXISTS: 'This trade already has a line with the same description and unit. Edit that line instead.',
 } as const;

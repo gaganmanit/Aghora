@@ -792,6 +792,13 @@
       "when": 1797307600000,
       "tag": "0120_project_rera_exemption",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1797307700000,
+      "tag": "0121_trade_rates",
+      "breakpoints": true
     }
   ]
 }

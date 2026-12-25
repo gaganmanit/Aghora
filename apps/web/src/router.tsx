@@ -141,6 +141,8 @@ const AgreementsPage = lazyPage(() => import('./routes/sales/AgreementsPage'), '
 const AgreementPage = lazyPage(() => import('./routes/sales/AgreementPage'), 'AgreementPage');
 const QuotationsPage = lazyPage(() => import('./routes/sales/QuotationsPage'), 'QuotationsPage');
 const RateCardPage = lazyPage(() => import('./routes/sales/RateCardPage'), 'RateCardPage');
+// Pass 11, 2b.1: the trade rate list.
+const TradeRatesPage = lazyPage(() => import('./routes/sales/TradeRatesPage'), 'TradeRatesPage');
 const ReceivablesPage = lazyPage(() => import('./routes/sales/ReceivablesPage'), 'ReceivablesPage');
 const UnitsPage = lazyPage(() => import('./routes/sales/UnitsPage'), 'UnitsPage');
 const WoVariationPage = lazyPage(() => import('./routes/contracts/WoVariation'), 'WoVariationPage');
@@ -235,6 +237,7 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/channel-partners': PartnersPage,
   '/jv': JvListPage,
   '/rate-card': RateCardPage,
+  '/trade-rates': TradeRatesPage,
 };
 
 /** Sends the user home when their role may not open the nav section at `sectionPath`. */

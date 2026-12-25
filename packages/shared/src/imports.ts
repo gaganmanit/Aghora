@@ -4,7 +4,7 @@ import { ERROR_MESSAGES } from "./messages";
 import { CSV_FORMULA_RE } from "./schemas/procurement";
 
 /** Pass 11, 1.6: the lists that come in through one import, with a preview and a retry-safe run. */
-export const IMPORT_KINDS = ["items", "parties", "labourers", "opening_stock", "rate_card"] as const;
+export const IMPORT_KINDS = ["items", "parties", "labourers", "opening_stock", "rate_card", "trade_rates"] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 
 export const IMPORT_ROW_STATUSES = ["new", "already_there", "possible_duplicate", "error"] as const;

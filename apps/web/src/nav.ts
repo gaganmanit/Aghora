@@ -20,6 +20,7 @@ import {
   FolderOpen,
   HandCoins,
   Handshake,
+  Hammer,
   HardHat,
   KeyRound,
   LandPlot,
@@ -111,6 +112,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Settings', path: '/settings', group: 'Setup', icon: Settings, allowed: (r) => can(r, 'settings.write') },
   // Pass 11, 1.1: balances on the day the books start (the owner and the accountant edit; the manager reads).
   { label: 'Opening balances', path: '/opening-balances', group: 'Setup', icon: Scale, allowed: office },
+  // Pass 11, 2b.1: our cost and selling rate per trade, for trade-wise quotations.
+  { label: 'Trade rates', path: '/trade-rates', group: 'Setup', icon: Hammer, allowed: office },
 ];
 
 export const visibleNav = (role: Role): NavItem[] => NAV_ITEMS.filter((i) => i.allowed(role));

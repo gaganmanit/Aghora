@@ -21,11 +21,13 @@ import { readyToDemandRoutes } from './readyToDemand.js';
 import { receivableRoutes } from './receivables.js';
 import { salesSummaryRoutes } from './summary.js';
 import { tierRoutes } from './tiers.js';
+import { tradeRateRoutes } from './tradeRates.js';
 import { unitRoutes } from './units.js';
 
 /** Sales: rate card, leads and follow-ups, quotations, channel partners, units, bookings, commission, receivables, KPIs. */
 export async function salesRoutes(app: FastifyInstance): Promise<void> {
   await app.register(tierRoutes);
+  await app.register(tradeRateRoutes);
   await app.register(leadRoutes);
   await app.register(websiteEnquiryRoutes);
   await app.register(followUpQueueRoutes);

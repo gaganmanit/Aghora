@@ -13,7 +13,7 @@ const OFFICE = [
   'Contractors', 'Work orders', 'Measurements', 'RA bills',
   'Daily reports', 'Labour', 'Site cash',
   'Inspections', 'Snags', 'Handover & DLP',
-  'Masters', 'Rate card', 'Opening balances',
+  'Masters', 'Rate card', 'Opening balances', 'Trade rates',
 ];
 
 describe('visibleNav', () => {

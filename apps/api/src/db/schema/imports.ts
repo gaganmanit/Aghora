@@ -20,7 +20,7 @@ export const importRuns = pgTable(
   },
   (t) => [
     uniqueIndex('import_runs_request_unique').on(t.createdBy, t.requestId),
-    check('import_runs_kind_check', sql`${t.kind} in ('items','parties','labourers','opening_stock','rate_card')`),
+    check('import_runs_kind_check', sql`${t.kind} in ('items','parties','labourers','opening_stock','rate_card','trade_rates')`),
     check('import_runs_fingerprint_check', sql`${t.requestFingerprint} ~ '^[0-9a-f]{64}$'`),
     check('import_runs_counts_check', sql`${t.rowsAdded} >= 0 and ${t.rowsSkipped} >= 0 and ${t.rowsAdded} + ${t.rowsSkipped} <= ${t.rowsTotal}`),
   ],
