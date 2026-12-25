@@ -11,6 +11,7 @@ import { Badge, Button, DataTable, Dialog, Field, formatDate, Input, PageHeader,
 import { todayIst } from '../../workflow';
 import { SiteSelect, useSites } from '../site/parts';
 import { BillingStagesCard } from './BillingStagesCard';
+import { InspectionPlan } from './InspectionPlan';
 import { PlacePicker, PlacesCard } from './PlacesCard';
 import { QualityFigures, QualityTabs } from './parts';
 import { docKey, listKey, type InspectionDetail, type InspectionRow, type TemplateRow } from './types';
@@ -92,6 +93,7 @@ export function InspectionsPage() {
     <div>
       <PageHeader title="Quality" description="Check each stage against its checklist before the next one starts. A failed check holds its billing milestone." actions={newButton} tabs={<QualityTabs />} />
       <QualityFigures focus="inspections" />
+      {site && <InspectionPlan key={`plan-${site}`} projectId={site} />}
       {site && (me?.role === 'owner' || me?.role === 'manager') && <PlacesCard key={`places-${site}`} projectId={site} />}
       {site ? <BillingStagesCard key={site} projectId={site} /> : sites.length > 1 && <p className="mb-4 text-sm text-slate-500">Choose a site below to see the stages that need a passed inspection before billing.</p>}
       <Tabs label="Status" tabs={tabs} value={tab} onChange={setTab} className="mb-4" />

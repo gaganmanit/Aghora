@@ -114,6 +114,9 @@ export function PlacesCard({ projectId }: { projectId: string }) {
       <div className="space-y-3">
         {places.isPending ? (
           <Skeleton className="h-7 w-48" />
+        ) : places.isError ? (
+          // The plan card above says why a read failed; once is enough.
+          <p className="text-sm text-slate-500">The places could not be loaded.</p>
         ) : list.length === 0 ? (
           <p className="text-sm text-slate-500">No places yet. Snags and inspections type where they are.</p>
         ) : (
@@ -148,7 +151,7 @@ export function PlacesCard({ projectId }: { projectId: string }) {
             </form>
           </div>
         )}
-        <ErrorBanner error={places.error ?? fill.error ?? add.error ?? retire.error} />
+        <ErrorBanner error={fill.error ?? add.error ?? retire.error} />
       </div>
     </Card>
   );

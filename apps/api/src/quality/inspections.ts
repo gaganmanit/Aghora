@@ -40,6 +40,7 @@ import { DomainError } from '../errors.js';
 import { activeProject, idParams, workflowActionRoute } from '../inventory/common.js';
 import { actorAndAudit, type AuditInfo } from '../procurement/common.js';
 import { lockQualityProject } from './gate.js';
+import { linkPlannedInspection } from './inspectionPlan.js';
 import { placeOnSite } from './places.js';
 
 const DOC_TYPE = 'qa_inspection';
@@ -219,6 +220,8 @@ export async function createInspection(tx: Tx, input: QaInspectionCreate, user: 
     })
     .returning({ id: qaInspections.id });
   await tx.insert(qaInspectionItems).values(checks.map((c) => ({ inspectionId: row!.id, lineNo: c.lineNo, text: c.text, critical: c.critical, hint: c.hint })));
+  // Pass 11, 4.5: the site's planned check for this checklist moves to Started.
+  await linkPlannedInspection(tx, input.projectId, t.id, row!.id);
   const after = await getInspection(tx, row!.id);
   await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'qa_inspections', entityId: row!.id, after: { ...after, history: undefined } });
   return after;

@@ -855,6 +855,13 @@
       "when": 1797308500000,
       "tag": "0129_project_places",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1797308600000,
+      "tag": "0130_inspection_plan",
+      "breakpoints": true
     }
   ]
 }

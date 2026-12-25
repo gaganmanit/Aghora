@@ -554,4 +554,6 @@ export const ERROR_MESSAGES = {
   PLACE_EXISTS: 'This site already has a place with that name. Pick it from the list.',
   PLACE_NOT_ON_SITE: 'Pick a place from this site\'s list, or choose Other and type where it is.',
   PLACE_NOT_FOUND: 'This place is no longer on the list. Reload the page.',
+  PLAN_HAS_INSPECTION: (name: string) => `${name} has an inspection started, so it stays in the plan.`,
+  PLAN_ROW_NOT_FOUND: 'This check is no longer in the plan. Reload the page.',
 } as const;

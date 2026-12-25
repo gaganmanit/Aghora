@@ -168,6 +168,34 @@ export const qaInspections = pgTable(
   ],
 );
 
+/**
+ * Pass 11, 4.5 (0130): the checks planned for a site, in build order. Starting an inspection
+ * with a planned checklist links the row; a row with an inspection is never removed.
+ */
+export const projectInspectionPlan = pgTable(
+  'project_inspection_plan',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    templateId: uuid('template_id')
+      .notNull()
+      .references(() => qaTemplates.id),
+    seq: integer('seq').notNull(),
+    /** The client stage it is tied to, if wanted. */
+    stageName: text('stage_name'),
+    inspectionId: uuid('inspection_id').references(() => qaInspections.id),
+    removedAt: at('removed_at'),
+    removedBy: uuid('removed_by').references(() => users.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('project_inspection_plan_live_unique').on(t.projectId, t.templateId).where(sql`${t.removedAt} is null`)],
+);
+
 export const qaInspectionItems = pgTable(
   'qa_inspection_items',
   {
