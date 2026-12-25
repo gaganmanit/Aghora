@@ -114,6 +114,8 @@ type HouseRow = {
   unit_no: string | null;
   client: string;
   promised: string | null;
+  /** The booked quotation's kind: 'works' has no final account by area (review I-1). */
+  quote_kind: string | null;
 };
 
 export async function handoverReadiness(db: DbOrTx, q: { projectId?: string | undefined; today: string; user: AuthUser }): Promise<ReadinessRead> {
@@ -122,11 +124,13 @@ export async function handoverReadiness(db: DbOrTx, q: { projectId?: string | un
   const act = (label: string, link: string) => (canAct ? [{ label, link }] : []);
   const rows = (
     await db.execute<HouseRow>(sql`
-      select b.id, b.booking_no, b.project_id, pr.code, pr.name, pr.type, u.unit_no, p.name as client, ${watchedCompletionSql} as promised
+      select b.id, b.booking_no, b.project_id, pr.code, pr.name, pr.type, u.unit_no, p.name as client, ${watchedCompletionSql} as promised,
+             qk.kind as quote_kind
       from bookings b
       join projects pr on pr.id = b.project_id
       join parties p on p.id = b.client_party_id
       left join units u on u.id = b.unit_id
+      left join quotations qk on qk.id = b.quotation_id
       where b.stage <> 'cancelled' and (${q.projectId ?? null}::uuid is null or b.project_id = ${q.projectId ?? null}::uuid)
       order by pr.code, b.booking_no`)
   ).rows;
@@ -269,7 +273,13 @@ export async function handoverReadiness(db: DbOrTx, q: { projectId?: string | un
       const money = await guarded('client_money', async () => {
         const b = await clientBalanceOfBooking(db, r.id);
         const [fa] = await db.select({ status: bookingFinalAccounts.status, signedOn: bookingFinalAccounts.signedOn }).from(bookingFinalAccounts).where(eq(bookingFinalAccounts.bookingId, r.id));
-        const final = fa?.status === 'signed' && fa.signedOn ? `Final account: signed ${dateText(fa.signedOn)}` : 'Final account: not signed';
+        // Re-review nit: a trade works booking has no final account yet (review I-1), so none is asked for.
+        const final =
+          r.quote_kind === 'works'
+            ? 'Final account by trade: comes later'
+            : fa?.status === 'signed' && fa.signedOn
+              ? `Final account: signed ${dateText(fa.signedOn)}`
+              : 'Final account: not signed';
         const owed = b.duePaise + b.notDemandedPaise;
         const inApproval = b.inApprovalPaise ? ` (${rupeesText(b.inApprovalPaise)} in approval)` : '';
         return {

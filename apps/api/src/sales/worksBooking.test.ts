@@ -145,5 +145,11 @@ describe('accepting and booking a works quotation (Pass 11, 2b.6)', () => {
     // Review M-12: the bookings list says it is trade works.
     const listed = ok(await go(w.accountant, 'GET', '/api/bookings')).find((r: { id: string }) => r.id === b.id);
     expect(listed).toMatchObject({ kind: 'turnkey', tier: null, quotationKind: 'works' });
+    // Re-review nit: handover readiness does not ask for a final account that cannot be signed yet.
+    const read = ok(await go(w.owner, 'GET', `/api/dashboard/handover-readiness?projectId=${b.projectId}`));
+    const house = read.projects.flatMap((p: { houses: Array<{ bookingId: string; gates: Array<{ id: string; detail: string }> }> }) => p.houses).find((h: { bookingId: string }) => h.bookingId === b.id);
+    const money = house.gates.find((g: { id: string }) => g.id === 'client_money');
+    expect(money.detail).toMatch(/\. Final account by trade: comes later$/);
+    expect(money.detail).not.toContain('not signed');
   });
 });
