@@ -363,6 +363,8 @@ export const raBills = pgTable(
     /** 1st, 2nd, ... running bill of the work order. */
     raSeq: integer('ra_seq').notNull(),
     billDate: date('bill_date').notNull(),
+    /** Pass 11, 3.8: the day the books take the bill (the bill date, or the first open day when its month is locked). */
+    postingDate: date('posting_date').notNull(),
     fy: text('fy').notNull(),
     contractorBillNo: text('contractor_bill_no'),
     placeOfSupply: text('place_of_supply').notNull(),
@@ -407,6 +409,8 @@ export const raBills = pgTable(
     index('ra_bills_status_idx').on(t.status),
     index('ra_bills_contractor_idx').on(t.contractorId),
     index('ra_bills_wo_idx').on(t.workOrderId),
+    check('ra_bills_posting_date_check', sql`${t.postingDate} >= ${t.billDate}`),
+    index('ra_bills_posting_date_idx').on(t.postingDate),
   ],
 );
 export type RaBill = typeof raBills.$inferSelect;

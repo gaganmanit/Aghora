@@ -1,4 +1,4 @@
-import { formatINR, RA_DEDUCTION_KINDS, RA_DEDUCTION_LABEL, raBillAmounts, TDS_SECTION_LABEL, tdsSectionLabel, type RaDeductionKind, type TdsSection } from '@aghora/shared';
+import { formatINR, lateBillYearNote, RA_DEDUCTION_KINDS, RA_DEDUCTION_LABEL, raBillAmounts, TDS_SECTION_LABEL, tdsSectionLabel, type RaDeductionKind, type TdsSection } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Calculator, PackageX, Plus, Ruler, Send, Trash2 } from 'lucide-react';
@@ -246,6 +246,23 @@ export function RaBillForm({
   });
   const [woId, setWoId] = useState(ra?.workOrderId ?? initialWo ?? '');
   const [billDate, setBillDate] = useState(ra?.billDate ?? todayIst());
+  // Pass 11, 3.8: a bill dated in a locked month is posted on the first open day (as supplier bills are).
+  const [postingDate, setPostingDate] = useState(ra?.postingDate && ra.postingDate !== ra.billDate ? ra.postingDate : '');
+  const billDateOk = /^\d{4}-\d{2}-\d{2}$/.test(billDate);
+  const firstOpen = useQuery({
+    queryKey: ['first-open', billDate],
+    queryFn: () => api<{ date: string }>(`/api/periods/first-open?date=${billDate}`),
+    enabled: billDateOk,
+    staleTime: 60_000,
+  });
+  useEffect(() => {
+    const open = firstOpen.data?.date;
+    if (!open || !billDateOk) return;
+    if (open !== billDate) setPostingDate((current) => (!current || current < open ? open : current));
+    else setPostingDate((current) => (current && current <= billDate ? '' : current));
+  }, [firstOpen.data, billDate, billDateOk]);
+  const lockedMonth = firstOpen.data && firstOpen.data.date !== billDate ? raMonthName(billDate) : null;
+  const latePosting = postingDate && postingDate !== billDate ? postingDate : '';
   const [savedId, setSavedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const lastBasis = useRef<{ woId: string; basis: Basis } | null>(null);
@@ -321,6 +338,15 @@ export function RaBillForm({
           <Field label="Bill date">
             <Input type="date" disabled={saving || !!savedId} value={billDate} max={todayIst()} onChange={(e) => setBillDate(e.target.value)} />
           </Field>
+          {latePosting && (
+            <div className="sm:col-start-2">
+              <Field label="Posting date" hint={`Bill date ${formatDate(billDate)} · posted ${formatDate(latePosting)}`}>
+                <Input type="date" disabled={saving || !!savedId} value={postingDate} min={firstOpen.data?.date ?? billDate} max={todayIst()} onChange={(e) => setPostingDate(e.target.value)} />
+              </Field>
+              <p className="mt-1 text-xs text-amber-800">{lockedMonth ? `${lockedMonth} is locked. ` : ''}CA to confirm which month the input tax and TDS fall in.</p>
+              {lateBillYearNote(billDate, latePosting) && <p className="mt-1 text-xs text-amber-800">{lateBillYearNote(billDate, latePosting)}</p>}
+            </div>
+          )}
         </div>
       </Card>
       {!savedId && orders.error && <ErrorBanner error={orders.error} />}
@@ -361,6 +387,7 @@ export function RaBillForm({
           ra={ra}
           woId={woId}
           billDate={billDate}
+          postingDate={latePosting}
           basis={basis}
           basisBlocked={basisBlocked || readFailed || changed}
           changed={changed}
@@ -376,12 +403,16 @@ export function RaBillForm({
   );
 }
 
+const RA_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const raMonthName = (date: string) => `${RA_MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+
 let dkey = 0;
 
 function Terms({
   ra,
   woId,
   billDate,
+  postingDate,
   basis,
   basisBlocked,
   changed,
@@ -395,6 +426,8 @@ function Terms({
   ra?: RaDetail;
   woId: string;
   billDate: string;
+  /** Pass 11, 3.8: blank when the bill posts on its own date. */
+  postingDate: string;
   basis: Basis;
   basisBlocked: boolean;
   changed: boolean;
@@ -517,6 +550,7 @@ function Terms({
     mutationFn: async (submit: boolean) => {
       const body = {
         billDate,
+        postingDate: postingDate || null,
         contractorBillNo: billNo.trim() || null,
         ...(advanceTouched ? { advanceRecoveryPaise: advancePaise } : {}),
         deductions: deductions.map((d) => ({

@@ -245,7 +245,7 @@ async function monthBooks(db: DbOrTx, month: string): Promise<MonthBooks> {
         eq(raBills.status, 'posted'),
         eq(raBills.itcEligible, true),
         eq(raBills.gstRegistered, true),
-        between(raBills.billDate, from, to),
+        between(raBills.postingDate, from, to),
       ),
     )
     .groupBy(raBillLines.gstBps, raBills.interState);
@@ -334,7 +334,7 @@ export async function creditChainStart(db: DbOrTx): Promise<{ month: string; ope
     select to_char(min(d), 'YYYY-MM') as first from (
       select min(invoice_date) as d from sales_invoices where status = 'posted'
       union all select min(posting_date) from purchase_bills where status = 'posted'
-      union all select min(bill_date) from ra_bills where status = 'posted'
+      union all select min(posting_date) from ra_bills where status = 'posted'
       union all select min(date) from debit_notes where status = 'posted'
     ) x`);
   const first = rows.rows[0]?.first;

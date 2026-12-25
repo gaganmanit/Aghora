@@ -1,4 +1,4 @@
-import { amountInWords, can, formatINR, RA_DEDUCTION_LABEL, RECOVERY, tdsSectionLabel } from '@aghora/shared';
+import { amountInWords, can, formatINR, lateBillYearNote, RA_DEDUCTION_LABEL, RECOVERY, tdsSectionLabel } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { BadgePercent, CalendarDays, FileSignature, FolderKanban, Handshake, IndianRupee, Pencil, Printer, ReceiptText, Ruler, UserRound } from 'lucide-react';
@@ -87,6 +87,8 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState<RaDetail | null>(null);
   const isDraft = ra.status === 'draft';
+  // Pass 11, 3.8: a bill dated in a locked month was posted on the first open day.
+  const latePosted = !!ra.postingDate && ra.postingDate !== ra.billDate;
   // Pass 8, 3.5: paid, part paid or unpaid, and Pay from the bill's page (Group 1's helper and dialog).
   const [paying, setPaying] = useState(false);
   const payable = usePayable(`/api/ra-bills/${ra.id}/payable`, raKey(ra.id), ra.status === 'posted' && can(me.role, 'reports.view'));
@@ -156,7 +158,7 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
             <span aria-hidden="true">·</span>
             <span>{ra.woNo}</span>
             <span aria-hidden="true">·</span>
-            <span>{formatDate(ra.billDate)}</span>
+            <span className="tabular-nums">{latePosted ? `Bill date ${formatDate(ra.billDate)} · posted ${formatDate(ra.postingDate)}` : formatDate(ra.billDate)}</span>
           </>
         }
         actions={
@@ -233,7 +235,13 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
                   label: 'Bill date',
                   icon: CalendarDays,
                   value: formatDate(ra.billDate),
-                  sub: ra.contractorBillNo ? `Their bill no. ${ra.contractorBillNo}` : undefined,
+                  sub:
+                    [
+                      ra.contractorBillNo ? `Their bill no. ${ra.contractorBillNo}` : null,
+                      latePosted ? `Posted ${formatDate(ra.postingDate)}. CA to confirm which month the input tax and TDS fall in.${lateBillYearNote(ra.billDate, ra.postingDate) ? ` ${lateBillYearNote(ra.billDate, ra.postingDate)}` : ''}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || undefined,
                 },
                 {
                   label: 'TDS',

@@ -89,7 +89,7 @@ describe('pay a bill from its page', () => {
       ],
     }, { id: w.owner.id, role: 'owner' }));
     const [ra] = await w.db.insert(raBills).values({
-      workOrderId: wo!.id, contractorId: contractor, projectId: w.projectId, raSeq: 1, billDate: '2026-12-01', fy: '2026-27', placeOfSupply: '23', interState: false, gstRegistered: false,
+      workOrderId: wo!.id, contractorId: contractor, projectId: w.projectId, raSeq: 1, billDate: '2026-12-01', postingDate: '2026-12-01', fy: '2026-27', placeOfSupply: '23', interState: false, gstRegistered: false,
       retentionBps: 0, previousGrossPaise: 0, grossPaise: 16_200_000, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, roundOffPaise: 0, totalPaise: 16_200_000,
       retentionPaise: 0, tdsPaise: 0, advanceRecoveryPaise: 0, deductionsPaise: 0, netPayablePaise: 16_200_000,
       status: 'posted', docNo: 'RA/26-27/00001', journalEntryId: entry.entryId, createdBy: w.owner.id,

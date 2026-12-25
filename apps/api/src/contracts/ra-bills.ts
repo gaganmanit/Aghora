@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   payablePaySchema,
   ACTIONS,
+  ERROR_MESSAGES,
   CONTRACTOR_ADVANCES_ACCOUNT,
   CONTRACTOR_RECOVERIES_ACCOUNT,
   DOC_STATUSES,
@@ -26,6 +27,8 @@ import {
 } from '@aghora/shared';
 import { assertWorkOrderQuality } from '../quality/gate.js';
 import { systemAccount } from '../accounting/accounts.js';
+import { firstOpenDay } from '../accounting/periods.js';
+import { dateText } from '../alerts/text.js';
 import { postEntry, reverseEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import {
   assertCanRead,
@@ -125,12 +128,33 @@ async function linkRecoveries(db: DbOrTx, input: RaBillCreate['deductions'], con
  * the bill (DEDUCTIONS_EXCEED_BILL). GST only for a registered contractor; inter-state when
  * the contractor's state differs from the site's (place of supply of works on immovable property).
  */
-async function prepareRa(db: DbOrTx, input: RaBillCreate, opts: { billId?: string; held?: boolean } = {}): Promise<PreparedRa> {
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * Pass 11, 3.8: the day the books take the RA bill, the bill date unless another is given (as Pass 10
+ * did for supplier bills). It is on or after the bill date (POSTING_BEFORE_BILL); a later posting
+ * date is not after today (POSTING_AFTER_TODAY); and its month is open, else 422 PERIOD_LOCKED
+ * naming the first open day. Approval still checks the lock inside postEntry.
+ */
+async function checkPostingDate(db: DbOrTx, input: RaBillCreate): Promise<string> {
+  const postingDate = input.postingDate ?? input.billDate;
+  if (postingDate < input.billDate) throw new DomainError('POSTING_BEFORE_BILL', 422, ERROR_MESSAGES.POSTING_BEFORE_BILL);
+  if (postingDate !== input.billDate && postingDate > todayIst()) throw new DomainError('POSTING_AFTER_TODAY', 422, ERROR_MESSAGES.POSTING_AFTER_TODAY);
+  const open = await firstOpenDay(db, postingDate);
+  if (open !== postingDate) {
+    const month = `${MONTH_NAMES[Number(postingDate.slice(5, 7)) - 1]} ${postingDate.slice(0, 4)}`;
+    throw new DomainError('PERIOD_LOCKED', 422, ERROR_MESSAGES.BILL_MONTH_LOCKED(month, dateText(open)));
+  }
+  return postingDate;
+}
+
+async function prepareRa(db: DbOrTx, input: RaBillCreate, opts: { billId?: string; held?: boolean; preview?: boolean } = {}): Promise<PreparedRa> {
   const [wo] = await db.select().from(workOrders).where(eq(workOrders.id, input.workOrderId));
   if (!wo) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown work order');
   if (wo.status !== 'posted' || wo.workStatus !== 'open') throw new DomainError('WO_NOT_OPEN', 409, 'RA bills are made only on an issued, open work order');
   if (input.billDate < wo.woDate) throw new DomainError('BAD_DATE', 422, 'An RA bill cannot be dated before its work order');
   if (input.billDate > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'An RA bill cannot be dated in the future');
+  const postingDate = opts.preview ? (input.postingDate ?? input.billDate) : await checkPostingDate(db, input);
   const [contractor] = await db.select().from(parties).where(eq(parties.id, wo.contractorId));
   const [project] = await db.select().from(projects).where(eq(projects.id, wo.projectId));
 
@@ -212,6 +236,7 @@ async function prepareRa(db: DbOrTx, input: RaBillCreate, opts: { billId?: strin
       contractorId: wo.contractorId,
       projectId: wo.projectId,
       billDate: input.billDate,
+      postingDate,
       fy: fyOf(input.billDate),
       contractorBillNo: input.contractorBillNo ?? null,
       placeOfSupply: project!.stateCode,
@@ -271,6 +296,7 @@ export async function getRaBill(db: DbOrTx, id: string) {
       projectCode: projects.code,
       projectName: projects.name,
       billDate: raBills.billDate,
+      postingDate: raBills.postingDate,
       fy: raBills.fy,
       contractorBillNo: raBills.contractorBillNo,
       placeOfSupply: raBills.placeOfSupply,
@@ -425,6 +451,8 @@ function asInput(b: RaBillDetail): RaBillCreate {
   return {
     workOrderId: b.workOrderId,
     billDate: b.billDate,
+    // A posting date equal to the bill date is the default: it follows the bill date when that is edited.
+    postingDate: b.postingDate === b.billDate ? null : b.postingDate,
     contractorBillNo: b.contractorBillNo,
     advanceRecoveryPaise: b.advanceRecoveryPaise,
     deductions: b.deductions.map((d) => ({ kind: d.kind, reason: d.reason, amountPaise: d.amountPaise, recoveryId: d.recoveryId })),
@@ -519,7 +547,8 @@ type RaDoc = WorkflowDoc & { workOrderId: string; raSeq: number };
 const docColumns = {
   id: raBills.id,
   status: raBills.status,
-  date: raBills.billDate,
+  // Pass 11, 3.8: the workflow's period checks and a cancellation's reversal go by the posting date.
+  date: raBills.postingDate,
   projectId: raBills.projectId,
   createdBy: raBills.createdBy,
   journalEntryId: raBills.journalEntryId,
@@ -568,7 +597,7 @@ registerDocType<RaDoc>(DOC_TYPE, {
     const posted = await postEntry(
       tx,
       {
-        date: b.billDate,
+        date: b.postingDate,
         narration: `RA bill ${b.raSeq} of ${b.contractorName} on ${b.woNo ?? 'work order'} (${b.woTitle})${b.contractorBillNo ? `, their bill ${b.contractorBillNo}` : ''}`,
         sourceType: DOC_TYPE,
         sourceId: b.id,
@@ -631,7 +660,7 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/work-orders/:id/ra-preview', { preHandler: office }, async (req) => {
     const { id } = idParams.parse(req.params);
     const { billDate } = previewQuery.parse(req.query);
-    const p = await prepareRa(app.db, { workOrderId: id, billDate: billDate ?? todayIst(), deductions: [] });
+    const p = await prepareRa(app.db, { workOrderId: id, billDate: billDate ?? todayIst(), deductions: [] }, { preview: true });
     const contract = new Map((await app.db.select({ id: workOrderItems.id, qty: workOrderItems.qty }).from(workOrderItems).where(eq(workOrderItems.workOrderId, id))).map((i) => [i.id, i.qty]));
     const sheets = await app.db
       .select({ id: measurementBooks.id, docNo: measurementBooks.docNo, mbDate: measurementBooks.mbDate })

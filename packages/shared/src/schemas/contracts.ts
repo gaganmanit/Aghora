@@ -360,6 +360,8 @@ export type RaDeduction = z.infer<typeof raDeductionSchema>;
 const raFields = {
   workOrderId: uuid,
   billDate: dateSchema,
+  /** Pass 11, 3.8: the day the books take the bill; blank is the bill date (the first open day when its month is locked). */
+  postingDate: dateSchema.nullish(),
   /** The contractor's own bill / tax invoice number, if they gave one. */
   contractorBillNo: text(50).nullish(),
   /** Defaults to the work order's recovery share, capped at what is outstanding. */

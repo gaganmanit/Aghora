@@ -403,6 +403,8 @@ export interface RaAmounts {
 }
 
 export interface RaDetail extends RaSummary, RaAmounts {
+  /** Pass 11, 3.8: the day the books take the bill (the bill date unless its month was locked). */
+  postingDate?: string;
   updatedAt?: string;
   woDate: string;
   woValuePaise: number;

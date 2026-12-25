@@ -46,6 +46,8 @@ export function RaBillPrintPage({ id }: { id: string }) {
           rows={[
             ['Bill no.', <span className="font-semibold">{ra.docNo ?? `RA ${ra.raSeq} (${ra.status === 'draft' ? 'draft' : 'awaiting approval'})`}</span>],
             ['Bill date', formatDate(ra.billDate)],
+            // Pass 11, 3.8: the bill date stays as printed; a later posting date is shown beside it.
+            !!ra.postingDate && ra.postingDate !== ra.billDate && ['Posted on', `${formatDate(ra.postingDate)} (CA to confirm)`],
             !!ra.contractorBillNo && ["Contractor's bill", ra.contractorBillNo],
             ['Work order', `${ra.woNo} dated ${formatDate(ra.woDate)}`],
             ['Work', ra.woTitle],

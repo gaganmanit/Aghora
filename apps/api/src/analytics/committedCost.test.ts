@@ -57,7 +57,7 @@ async function workOrder(projectId: string) {
     { accountId: w.A['2110']!, partyId: w.contractorId, creditPaise: 2_400_000 },
   ]);
   await w.db.insert(raBills).values({
-    workOrderId: wo!.id, contractorId: w.contractorId, projectId, raSeq: 1, billDate: date, fy: '2026-27', placeOfSupply: '23', interState: false, gstRegistered: true,
+    workOrderId: wo!.id, contractorId: w.contractorId, projectId, raSeq: 1, billDate: date, postingDate: date, fy: '2026-27', placeOfSupply: '23', interState: false, gstRegistered: true,
     retentionBps: 0, previousGrossPaise: 0, grossPaise: 2_400_000, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, roundOffPaise: 0, totalPaise: 2_400_000,
     retentionPaise: 0, tdsPaise: 0, advanceRecoveryPaise: 0, deductionsPaise: 0, netPayablePaise: 2_400_000,
     status: 'posted', docNo: `RA/TEST/${serial}`, journalEntryId: entry.entryId, createdBy: w.owner.id,
