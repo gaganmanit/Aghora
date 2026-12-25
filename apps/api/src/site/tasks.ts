@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, between, eq, or, sql } from 'drizzle-orm';
+import { and, asc, between, eq, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ATTENDANCE_BACKDATE_DAYS,
@@ -10,7 +10,9 @@ import {
   distanceMetres,
   taskCreateSchema,
   taskPatchSchema,
+  TRADE_LABEL,
   wageAmount,
+  type Trade,
 } from '@aghora/shared';
 import { attachmentsOf, registerDocType, todayIst, type WorkflowDoc } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
@@ -53,6 +55,33 @@ async function assertProject(db: DbOrTx, id: string) {
   return p;
 }
 
+/**
+ * Pass 12, 3.5: on a project with a live works booking, one active task per trade of its job lines,
+ * named by the trade (TRADE_LABEL) with its trade set, made once: a task of that name already there
+ * is kept, and given the trade if it has none. Returns how many it added.
+ */
+export async function ensureTradeTasks(tx: DbOrTx, projectId: string, userId: string): Promise<number> {
+  const rows = await tx.execute<{ trade: Trade }>(sql`
+    select distinct j.trade
+    from job_lines j
+    join bookings b on b.id = j.booking_id
+    left join booking_extra_lines el on el.id = j.extra_line_id
+    left join booking_extras e on e.id = el.extra_id
+    where b.project_id = ${projectId} and b.stage <> 'cancelled' and (e.id is null or e.status <> 'withdrawn')
+    order by j.trade`);
+  const trades = rows.rows.map((r) => r.trade);
+  if (trades.length === 0) return 0;
+  const added = await tx
+    .insert(projectTasks)
+    .values(trades.map((trade) => ({ projectId, name: TRADE_LABEL[trade], trade, active: true, createdBy: userId })))
+    .onConflictDoNothing({ target: [projectTasks.projectId, projectTasks.name] })
+    .returning({ id: projectTasks.id });
+  for (const trade of trades) {
+    await tx.update(projectTasks).set({ trade }).where(and(eq(projectTasks.projectId, projectId), eq(projectTasks.name, TRADE_LABEL[trade]), isNull(projectTasks.trade)));
+  }
+  return added.length;
+}
+
 /** A project's tasks with the labour days marked on each (P = 1, H = ½). */
 export async function listTasks(db: DbOrTx, projectId: string) {
   return db
@@ -62,6 +91,7 @@ export async function listTasks(db: DbOrTx, projectId: string) {
       code: projectTasks.code,
       name: projectTasks.name,
       active: projectTasks.active,
+      trade: projectTasks.trade,
       createdAt: projectTasks.createdAt,
       labourDays: sql<string>`(select coalesce(sum(case a.status when 'P' then 1 when 'H' then 0.5 else 0 end), 0)::numeric(10,1)::text from ${attendance} a where a.task_id = "project_tasks"."id")`,
       lastWorked: sql<string | null>`(select max(a.date)::text from ${attendance} a where a.task_id = "project_tasks"."id" and a.status <> 'A')`,
@@ -194,6 +224,8 @@ export async function taskRoutes(app: FastifyInstance): Promise<void> {
     const { id } = projectParams.parse(req.params);
     assertProjectAccess(req.user, id);
     await assertProject(app.db, id);
+    // Pass 12, 3.5: a works job's trades are offered as tasks without the office typing them.
+    await ensureTradeTasks(app.db, id, req.user.id);
     return listTasks(app.db, id);
   });
 

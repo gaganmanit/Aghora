@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { TRADES } from '@aghora/shared';
 import {
   bigint,
   boolean,
@@ -46,8 +47,14 @@ export const projectTasks = pgTable(
       .notNull()
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Pass 12, 3.5 (0147): the trade of the work; a works job's trades get a task each (ensureTradeTasks). */
+    trade: text('trade', { enum: TRADES }),
   },
-  (t) => [unique('project_tasks_name_unique').on(t.projectId, t.name), index('project_tasks_project_idx').on(t.projectId)],
+  (t) => [
+    unique('project_tasks_name_unique').on(t.projectId, t.name),
+    index('project_tasks_project_idx').on(t.projectId),
+    check('project_tasks_trade_check', sql.raw(`"trade" is null or "trade" in (${TRADES.map((x) => `'${x}'`).join(', ')})`)),
+  ],
 );
 
 /**
@@ -266,8 +273,14 @@ export const siteCashEntries = pgTable(
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Pass 12, 3.8 (0147): what a spend bought, and for which trade; no stock movement, no journal line. */
+    trade: text('trade', { enum: TRADES }),
+    itemId: uuid('item_id').references(() => items.id),
+    itemQty: numeric('item_qty', { precision: 14, scale: 3 }),
   },
   (t) => [
+    check('site_cash_entries_trade_check', sql.raw(`"trade" is null or "trade" in (${TRADES.map((x) => `'${x}'`).join(', ')})`)),
+    check('site_cash_entries_item_check', sql`((${t.itemId} is null) = (${t.itemQty} is null)) and (${t.itemQty} is null or ${t.itemQty} > 0) and (${t.itemId} is null or ${t.kind} = 'spend')`),
     check('site_cash_entries_kind_check', sql`${t.kind} in ('spend', 'kharchi')`),
     check('site_cash_entries_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
     check('site_cash_entries_amount_check', sql`${t.amountPaise} > 0`),

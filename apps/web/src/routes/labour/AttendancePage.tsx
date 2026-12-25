@@ -184,13 +184,20 @@ function AttendanceDay({
       return next;
     });
   }
-  const edit = (id: string, next: RowState) => stage([[id, next.status === 'A' ? { status: 'A', ot: 0, taskId: null } : next]]);
-  const markAll = () => stage(unlocked.map(({ id }) => [id, { status: 'P', ot: stateOf(id)?.ot ?? 0, taskId: stateOf(id)?.taskId ?? null }]));
-  const marked = unlocked.filter((r) => {
-    const s = stateOf(r.id);
+  // Pass 12, 3.5: Set work for all: the task of every row being marked now, and of rows marked after.
+  // Rows already saved keep theirs unless the supervisor changes them.
+  const [workForAll, setWorkForAll] = useState<string | null>(null);
+  const withWork = (id: string, next: RowState): RowState => (next.status !== 'A' && !next.taskId && !currentMark(id) && workForAll ? { ...next, taskId: workForAll } : next);
+  const edit = (id: string, next: RowState) => stage([[id, next.status === 'A' ? { status: 'A', ot: 0, taskId: null } : withWork(id, next)]]);
+  const markAll = () => stage(unlocked.map(({ id }) => [id, withWork(id, { status: 'P', ot: stateOf(id)?.ot ?? 0, taskId: stateOf(id)?.taskId ?? null })]));
+  const beingMarked = unlocked.filter((r) => {
+    const s = edits[r.id]?.mark;
     return s && s.status !== 'A';
   });
-  const bookAll = (taskId: string | null) => stage(marked.map(({ id }) => [id, { ...stateOf(id)!, taskId }]));
+  const setWork = (taskId: string | null) => {
+    setWorkForAll(taskId);
+    stage(beingMarked.map(({ id }) => [id, { ...edits[id]!.mark, taskId }]));
+  };
   const leaveContext = () => {
     if (groupPhotos.working || !groupPhotos.confirmLeave() || !leaveIfSure()) return false;
     return groupPhotos.discard(false);
@@ -404,14 +411,14 @@ function AttendanceDay({
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                 {activeTasks.length > 0 && (
                   <Select
-                    aria-label="Book everyone marked to a task"
+                    aria-label="Set work for all"
                     wrapperClassName="sm:w-60"
                     className="min-h-11 md:min-h-10"
-                    value=""
-                    disabled={sessionChanged || save.isPending || unavailable || marked.length === 0}
-                    onChange={(e) => e.target.value && bookAll(e.target.value === '-' ? null : e.target.value)}
+                    value={workForAll ?? ''}
+                    disabled={sessionChanged || save.isPending || unavailable}
+                    onChange={(e) => e.target.value && setWork(e.target.value === '-' ? null : e.target.value)}
                   >
-                    <option value="">Book everyone marked to…</option>
+                    <option value="">Set work for all…</option>
                     {activeTasks.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}

@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { TRADES } from '@aghora/shared';
 import {
   type AnyPgColumn,
   bigint,
@@ -411,8 +412,11 @@ export const stockMovements = pgTable(
       .notNull()
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Pass 12, 3.7 (0147): the trade of the work an issue (or its return) went to; null is "Not assigned". */
+    trade: text('trade', { enum: TRADES }),
   },
   (t) => [
+    check('stock_movements_trade_check', sql.raw(`"trade" is null or ("trade" in (${TRADES.map((x) => `'${x}'`).join(', ')}) and "type" in ('ISSUE','RETURN'))`)),
     check('stock_movements_contractor_check', sql`${t.contractorId} is null or ${t.type} in ('ISSUE', 'RETURN')`),
     check('stock_movements_work_order_check', sql`${t.workOrderId} is null or ${t.contractorId} is not null`),
     check('stock_movements_type_check', sql`${t.type} in ('GRN_IN', 'ISSUE', 'WASTAGE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT', 'RETURN', 'OPENING')`),

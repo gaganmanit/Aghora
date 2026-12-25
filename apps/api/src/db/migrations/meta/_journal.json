@@ -960,6 +960,13 @@
       "when": 1797310200000,
       "tag": "0146_attendance_shares",
       "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1797310300000,
+      "tag": "0147_trade_tags",
+      "breakpoints": true
     }
   ]
 }

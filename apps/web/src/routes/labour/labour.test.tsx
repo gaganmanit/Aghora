@@ -113,7 +113,7 @@ describe('Attendance', () => {
         expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
       }
       expect((screen.getByRole('combobox', { name: 'Ramesh task' }) as HTMLSelectElement).disabled).toBe(true);
-      expect((screen.getByRole('combobox', { name: 'Book everyone marked to a task' }) as HTMLSelectElement).disabled).toBe(true);
+      expect((screen.getByRole('combobox', { name: 'Set work for all' }) as HTMLSelectElement).disabled).toBe(true);
       await userEvent.click(screen.getByRole('button', { name: 'Ramesh absent' }));
       expect(screen.getByRole('button', { name: 'Ramesh present' }).getAttribute('aria-pressed')).toBe('true');
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -210,7 +210,7 @@ describe('Attendance', () => {
     renderApp('/labour');
     await userEvent.click(await screen.findByRole('button', { name: 'Ramesh present' }));
     await userEvent.click(screen.getByRole('button', { name: 'Suresh half day' }));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Book everyone marked to a task' }), slab.id);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Set work for all' }), slab.id);
     // Mahesh's day is on a wage sheet: its task cannot change.
     expect((screen.getByRole('combobox', { name: 'Mahesh task' }) as HTMLSelectElement).disabled).toBe(true);
     // An absent day carries no task.
