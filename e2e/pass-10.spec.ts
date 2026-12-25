@@ -231,6 +231,12 @@ test('Set off and pay drafts the GST set-off journal and the payment from a file
       await call('compliance/filings', { kind: 'gstr3b', period, filedOn: addMonths(period, 1) + '-18', reference: 'AA23' + id.slice(0, 8).padEnd(8, '0') + '45' });
     }
 
+    // Pass 11, 4.10: the due list starts GST months at the registration date, so a fresh company
+    // needs one on or before the month used here.
+    const settings = await call<Array<{ key: string; value: unknown }>>('settings');
+    const registered = settings.find((row) => row.key === 'company.gst_registered_on')?.value as string | null | undefined;
+    if (!registered || registered.slice(0, 7) > period) await call('settings/company.gst_registered_on', { value: period + '-01' }, 'PUT');
+
     await ownerPage(page);
     // The due list links a filed GSTR-3B to Set off and pay (4.12).
     await page.goto('/escalations');

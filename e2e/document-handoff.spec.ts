@@ -37,7 +37,8 @@ test('a new escalation recipient can open the exact overdue document without reo
     expect(ticket?.level).toBe(3);
     const notices = async () => (await request<{ items: { entityId: string; link: string; title: string }[] }>('notifications?limit=50'))
       .items.filter(row => row.entityId === ticket!.id);
-    expect(await notices()).toHaveLength(0);
+    // Pass 11, 4.6: no manager may see this owner-only document, so the level-3 alert goes to the owner.
+    expect(await notices()).toMatchObject([{ link: '/documents?doc=' + doc, title: expect.stringContaining('(no active manager: sent to the owner)') }]);
     await request(endpoint, { ...input, level3Role: 'owner' }, 'PUT');
     await evaluate();
     await evaluate();
