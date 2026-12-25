@@ -237,11 +237,16 @@ select tier, label, rate_paise, cost_rate_paise from quote_tiers where cost_rate
 select count(*) filter (where checked_at is not null) as checked, count(*) as tiers from quote_tiers;
 \endif
 
--- 10. 0122 adds quotations.kind = 'turnkey' to every quotation and widens quotations_accepted_check.
---     Every existing quotation must already pass the turnkey half of the new check.
+-- 10. 0122 adds quotations.kind = 'turnkey' to every quotation and widens quotations_accepted_check
+--     to: a works quotation has no tier; a turnkey one has a tier exactly when it is accepted. Every
+--     existing quotation must already pass the turnkey half. The count is the check itself: a CHECK
+--     passes a row it reads as null, as on every quotation with no outcome yet (re-review N-2), so
+--     those are not counted. Before 0122 there is no kind column, and to_jsonb reads it as null.
 \echo '== 10. Quotations by status and outcome; those that would fail the 0122 accepted check (expect 0)'
 select status, coalesce(outcome, '-') as outcome, count(*) as quotations from quotations group by 1, 2 order by 1, 2;
-select count(*) as would_fail_expect_0 from quotations where (outcome = 'accepted') is distinct from (accepted_tier is not null);
+select count(*) as would_fail_expect_0 from quotations q
+where not coalesce(case when to_jsonb(q)->>'kind' = 'works' then q.accepted_tier is null
+                        else (q.outcome = 'accepted') = (q.accepted_tier is not null) end, true);
 \if :has_0122
 \echo '== 10b. After the deploy: quotations by kind'
 select kind, count(*) as quotations from quotations group by kind order by kind;

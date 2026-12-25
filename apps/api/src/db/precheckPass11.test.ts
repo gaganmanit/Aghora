@@ -68,6 +68,34 @@ describe('the Pass 11 pre-check', () => {
     ]);
   });
 
+  it('10 counts only quotations the accepted check refuses: not an open one, nor an accepted works one (expect 0 otherwise)', async () => {
+    const [, wouldFail] = section('10');
+    const counted = async () => Number((await run(wouldFail!))[0]!.would_fail_expect_0);
+    const [lead] = (await w.db.execute<{ id: string }>(sql`
+      insert into leads (lead_no, name, phone, source, created_by) values ('L-P11-10', 'Mr R. Jain (fictional)', '9800000010', 'walk_in', ${w.owner.id}) returning id`)).rows;
+    const quote = (fields: string) => sql.raw(`
+      insert into quotations (lead_id, quote_date, valid_until, built_up_sqft, gst_bps, created_by, ${fields.split('|')[0]})
+      values ('${lead!.id}', '2026-12-01', '2026-12-31', 1000, 1800, '${w.owner.id}', ${fields.split('|')[1]})`);
+    // A draft with no outcome (the re-review's false alarm), a turnkey quotation accepted on a tier,
+    // and a works quotation accepted with no tier: all pass 0122's check.
+    await w.db.execute(quote(`status|'draft'`));
+    await w.db.execute(quote(`status, doc_no, outcome, accepted_tier|'posted', 'QT-P11-1', 'accepted', 'smart'`));
+    await w.db.execute(quote(`status, doc_no, outcome, kind, works_taxable_paise, works_total_paise|'posted', 'QT-P11-2', 'accepted', 'works', 100000, 118000`));
+    await w.db.execute(quote(`status, doc_no, outcome, kind, works_taxable_paise, works_total_paise|'posted', 'QT-P11-3', null, 'works', 100000, 118000`));
+    expect(await counted()).toBe(0);
+    // A turnkey quotation accepted with no tier is what the check refuses. It cannot be saved with the
+    // check on, so it is counted with the check dropped inside a transaction that is rolled back.
+    await expect(
+      w.db.transaction(async (tx) => {
+        await tx.execute(sql`alter table quotations drop constraint quotations_accepted_check`);
+        await tx.execute(quote(`status, doc_no, outcome|'posted', 'QT-P11-4', 'accepted'`));
+        const r = (await tx.execute(sql.raw(wouldFail!))).rows as Array<Record<string, unknown>>;
+        throw new Error(`counted ${Number(r[0]!.would_fail_expect_0)}`);
+      }),
+    ).rejects.toThrow('counted 1');
+    expect(await counted()).toBe(0);
+  });
+
   it('7g finds an RA bill whose journal is not on its posting date (expect 0 otherwise)', async () => {
     const [count, list] = section('7g');
     const counted = async () => Number((await run(count!))[0]!.journal_not_on_posting_date_expect_0);
