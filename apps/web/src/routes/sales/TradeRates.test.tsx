@@ -67,10 +67,25 @@ describe('the trade rate list (Pass 11, 2b.1)', () => {
     expect(screen.queryByRole('button', { name: 'Add a line' })).toBeNull();
   });
 
+  it('the starter list shows its lines without prices', async () => {
+    serve('owner', []);
+    server.use(http.get('/api/trade-rates/starter', () => HttpResponse.json({ lines: [
+      { trade: 'painting', description: 'Plastic emulsion, 2 coats on putty', unit: 'sqft', alreadyThere: false },
+      { trade: 'plaster', description: 'Internal plaster 12 mm in CM 1:6', unit: 'sqft', alreadyThere: true },
+    ] })));
+    renderApp('/trade-rates');
+    (await screen.findByRole('button', { name: 'Load starter list' })).click();
+    expect(await screen.findByText('Painting · per sq ft')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add 1 line' })).toBeTruthy();
+    expect(screen.getByText(/SAC 9954 on each line/)).toBeTruthy();
+  });
+
   it('an empty list says how to start', async () => {
     serve('owner', []);
     const { container } = renderApp('/trade-rates');
     expect(await screen.findByText('No trade rates yet')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Load starter list' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Import CSV' })).toHaveLength(1);
     expectEachMessageOnce(container);
   });
 });

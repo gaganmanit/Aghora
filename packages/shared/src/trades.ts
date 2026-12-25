@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { readCsvList } from "./imports";
+import { ERROR_MESSAGES } from "./messages";
 import { marginBps } from "./sales";
 
 /**
@@ -123,3 +125,134 @@ export function tradeMarginBps(sellRatePaise: number | null, costRatePaise: numb
 
 /** Trades in list order, for sorting and grouping. */
 export const tradeOrder = (t: Trade) => TRADES.indexOf(t);
+
+// --- 2b.2: the starter list, and the list in and out by CSV -----------------------------------
+
+/** A line of the starter list: no rates. The owner enters our cost and the selling rate. */
+export interface StarterTradeRate {
+  trade: Trade;
+  description: string;
+  unit: TradeUnit;
+}
+
+/** SAC of construction services, carried on every starter line. CA to confirm. */
+export const STARTER_TRADE_SAC = "9954";
+
+/** Common lines of residential work by trade, with no prices. */
+export const STARTER_TRADE_RATES: readonly StarterTradeRate[] = [
+  { trade: "earthwork", description: "Excavation in ordinary soil", unit: "cum" },
+  { trade: "earthwork", description: "Backfilling with excavated earth, rammed", unit: "cum" },
+  { trade: "earthwork", description: "Murrum filling in plinth, compacted", unit: "cum" },
+  { trade: "anti_termite", description: "Anti-termite treatment before construction", unit: "sqft" },
+  { trade: "pcc", description: "PCC 1:4:8 below footings", unit: "cum" },
+  { trade: "pcc", description: "PCC 1:2:4 for floors", unit: "cum" },
+  { trade: "rcc", description: "RCC M20 in footings, columns and beams", unit: "cum" },
+  { trade: "rcc", description: "RCC M20 roof slab", unit: "cum" },
+  { trade: "steel", description: "Reinforcement steel, cutting, bending and tying", unit: "kg" },
+  { trade: "shuttering", description: "Shuttering for slab and beams", unit: "sqft" },
+  { trade: "brickwork", description: "Brickwork 9 inch in CM 1:6", unit: "cum" },
+  { trade: "brickwork", description: "Brickwork 4.5 inch partition in CM 1:4", unit: "sqft" },
+  { trade: "brickwork", description: "AAC block masonry 6 inch", unit: "cum" },
+  { trade: "plaster", description: "Internal plaster 12 mm in CM 1:6", unit: "sqft" },
+  { trade: "plaster", description: "External plaster 20 mm in CM 1:4, two coats", unit: "sqft" },
+  { trade: "plaster", description: "Ceiling plaster 6 mm in CM 1:3", unit: "sqft" },
+  { trade: "waterproofing", description: "Terrace waterproofing, polymer coating", unit: "sqft" },
+  { trade: "waterproofing", description: "Bathroom waterproofing", unit: "sqft" },
+  { trade: "flooring_tiling", description: "Vitrified tile flooring 600 x 600, laying only", unit: "sqft" },
+  { trade: "flooring_tiling", description: "Vitrified tile flooring 600 x 600, with tiles", unit: "sqft" },
+  { trade: "flooring_tiling", description: "Wall dado tiles in bathrooms", unit: "sqft" },
+  { trade: "flooring_tiling", description: "Tile skirting", unit: "rft" },
+  { trade: "stone_work", description: "Granite on stairs, with nosing", unit: "rft" },
+  { trade: "stone_work", description: "Kota stone flooring", unit: "sqft" },
+  { trade: "painting", description: "Plastic emulsion, 2 coats on putty", unit: "sqft" },
+  { trade: "painting", description: "Exterior emulsion, 2 coats with primer", unit: "sqft" },
+  { trade: "painting", description: "Enamel paint on grills and doors", unit: "sqft" },
+  { trade: "putty_pop", description: "Wall putty, 2 coats", unit: "sqft" },
+  { trade: "putty_pop", description: "POP punning on walls", unit: "sqft" },
+  { trade: "false_ceiling", description: "Gypsum false ceiling", unit: "sqft" },
+  { trade: "false_ceiling", description: "POP cornice", unit: "rft" },
+  { trade: "doors_windows", description: "Flush door with frame, fixed", unit: "nos" },
+  { trade: "doors_windows", description: "UPVC sliding window", unit: "sqft" },
+  { trade: "doors_windows", description: "Aluminium sliding window", unit: "sqft" },
+  { trade: "plumbing", description: "Bathroom plumbing, CPVC and drainage", unit: "nos" },
+  { trade: "plumbing", description: "Kitchen plumbing point", unit: "point" },
+  { trade: "plumbing", description: "Overhead tank fitting and connections", unit: "lump_sum" },
+  { trade: "sanitary", description: "Sanitary fittings fixed, per bathroom", unit: "nos" },
+  { trade: "electrical", description: "Electrical point wiring with switch", unit: "point" },
+  { trade: "electrical", description: "Distribution board with MCBs, fixed", unit: "nos" },
+  { trade: "fabrication", description: "MS grill fabrication and fixing", unit: "kg" },
+  { trade: "fabrication", description: "MS gate fabrication and fixing", unit: "kg" },
+  { trade: "fabrication", description: "SS railing", unit: "rft" },
+  { trade: "kitchen", description: "Granite kitchen platform with sink cut-out", unit: "rft" },
+  { trade: "demolition", description: "Demolition of brick masonry, debris removed", unit: "cum" },
+  { trade: "demolition", description: "Removing old floor tiles", unit: "sqft" },
+];
+
+/** The key a line of the list is known by: its trade, description (trimmed, any case) and unit. */
+export const tradeLineKey = (l: { trade: string; description: string; unit: string }) => `${l.trade}|${l.description.trim().toLowerCase()}|${l.unit}`;
+
+export const TRADE_RATE_IMPORT_HEADER = ["trade", "description", "unit", "cost_rate", "sell_rate", "sac", "gst_pct"] as const;
+/** The export adds whether each line is in use; the import ignores it. */
+export const TRADE_RATE_EXPORT_HEADER = [...TRADE_RATE_IMPORT_HEADER, "active"] as const;
+export const TRADE_RATE_IMPORT_MAX_ROWS = 500;
+
+const byLabel = <K extends string>(keys: readonly K[], labels: Record<K, string>, text: string): K | null => {
+  const t = text.trim().toLowerCase().replace(/\s+/g, " ");
+  return keys.find((k) => k === t || labels[k].toLowerCase() === t) ?? null;
+};
+/** A trade typed by its key ("flooring_tiling") or its label ("Flooring and tiling"). */
+export const readTrade = (text: string): Trade | null => byLabel(TRADES, TRADE_LABEL, text);
+/** A unit typed by its key ("sqft") or its label ("sq ft"). */
+export const readTradeUnit = (text: string): TradeUnit | null => byLabel(TRADE_UNITS, TRADE_UNIT_LABEL, text);
+
+/** Rupees with up to two decimals as paise; blank is null; anything else undefined (a mistake). */
+export function readRupees(text: string): number | null | undefined {
+  const t = text.trim().replace(/,/g, "").replace(/^₹/, "");
+  if (t === "") return null;
+  const m = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(t);
+  if (!m) return undefined;
+  return Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+}
+
+export interface TradeRateListRow {
+  row: number;
+  label: string;
+  line?: TradeRateCreate;
+  error?: string;
+}
+
+/**
+ * Reads a trade rate list (CSV whose first line starts with TRADE_RATE_IMPORT_HEADER). Each row
+ * is a line ready to add, or a plain mistake on its row. The same line twice in one file is a
+ * mistake on the second. Whether a line is already in the books is the server's check.
+ */
+export function readTradeRateList(csv: string): { error?: string; rows: TradeRateListRow[] } {
+  const read = readCsvList(csv, TRADE_RATE_IMPORT_HEADER, TRADE_RATE_IMPORT_MAX_ROWS);
+  if (read.error) return { error: read.error, rows: [] };
+  const seen = new Map<string, number>();
+  return {
+    rows: read.rows.map(({ row, cells, error }) => {
+      const label = cells.description || `Row ${row}`;
+      if (error) return { row, label, error };
+      const trade = readTrade(cells.trade);
+      if (!trade) return { row, label, error: ERROR_MESSAGES.TRADE_IMPORT_TRADE(cells.trade) };
+      const unit = readTradeUnit(cells.unit);
+      if (!unit) return { row, label, error: ERROR_MESSAGES.TRADE_IMPORT_UNIT(cells.unit) };
+      const cost = readRupees(cells.cost_rate);
+      const sell = readRupees(cells.sell_rate);
+      if (cost === undefined || sell === undefined) return { row, label, error: ERROR_MESSAGES.TRADE_IMPORT_RATE };
+      const gstText = cells.gst_pct.replace(/%$/, "").trim();
+      if (gstText !== "" && !/^\d{1,2}(\.\d{1,2})?$/.test(gstText)) return { row, label, error: ERROR_MESSAGES.TRADE_IMPORT_GST };
+      const parsed = tradeRateCreateSchema.safeParse({
+        trade, description: cells.description, unit, costRatePaise: cost, sellRatePaise: sell,
+        sac: cells.sac || null, gstBps: gstText === "" ? null : Math.round(Number(gstText) * 100),
+      });
+      if (!parsed.success) return { row, label, error: parsed.error.issues[0]!.message };
+      const key = tradeLineKey(parsed.data);
+      const earlier = seen.get(key);
+      if (earlier !== undefined) return { row, label, error: ERROR_MESSAGES.TRADE_IMPORT_SAME_IN_LIST(earlier) };
+      seen.set(key, row);
+      return { row, label, line: parsed.data };
+    }),
+  };
+}

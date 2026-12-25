@@ -496,4 +496,10 @@ export const ERROR_MESSAGES = {
   TRANCHE_EXCEEDED_ROW: (row: number, leftRupees: string) => `Row ${row}: only ${leftRupees} of this land payment is left to pay.`,
   // Pass 11, Group 2b: trade-wise quotations.
   TRADE_RATE_EXISTS: 'This trade already has a line with the same description and unit. Edit that line instead.',
+  TRADE_IMPORT_TRADE: (text: string) => `Trade "${text}" is not on the list. Use a trade such as Painting, Brickwork or Flooring and tiling.`,
+  TRADE_IMPORT_UNIT: (text: string) => `Unit "${text}" is not on the list. Use sq ft, sq m, cu m, cu ft, rft, r m, nos, kg, MT, point or lump sum.`,
+  TRADE_IMPORT_RATE: 'Enter each rate in rupees, like 28 or 28.50, or leave it blank.',
+  TRADE_IMPORT_GST: 'Enter GST as a percentage, like 18, or leave it blank.',
+  TRADE_IMPORT_SAME_IN_LIST: (row: number) => `Row ${row} of this list is the same line. Keep one of them.`,
+  TRADE_RATE_ALREADY_THERE: 'Already in the trade rate list.',
 } as const;

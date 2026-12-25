@@ -1,13 +1,14 @@
 import { formatINR, TRADE_GST_NOTE, TRADE_LABEL, TRADE_UNIT_LABEL, TRADES, type TradeRate } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { EyeOff, Hammer, Pencil, Plus, RotateCcw } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, BackLink, Button, Callout, Card, cn, EmptyState, IconButton, LoadingState, PageHeader, toast } from '../../components/ui';
 import { bpsLabel } from '../../masterData';
 import { TradeRateDialog } from './TradeRateDialog';
+import { TradeRateListButtons } from './TradeRateList';
 import { marginText, TRADE_RATES_KEY, useTradeRates } from './tradeRateParts';
 import { QUOTATIONS_PATH } from './types';
 
@@ -21,7 +22,7 @@ export const TRADE_RATES_EMPTY = 'No trade rates yet. Load the starter list and 
  * margin. The owner and the accountant add, edit and retire lines; the manager reads.
  * Quotations copy the selling rate and may change it there; this list stays as it is.
  */
-export function TradeRatesPage({ toolbar }: { toolbar?: ReactNode } = {}) {
+export function TradeRatesPage() {
   const me = useMe().data;
   const list = useTradeRates();
   const [editing, setEditing] = useState<TradeRate | 'new' | null>(null);
@@ -37,7 +38,7 @@ export function TradeRatesPage({ toolbar }: { toolbar?: ReactNode } = {}) {
         description="Our cost and our selling rate for each kind of work. A trade works quotation copies the selling rate, and the rate can be changed on the quotation without changing this list."
         actions={
           <>
-            {toolbar}
+            {canEdit && rows.length > 0 && <TradeRateListButtons />}
             {canEdit && (
               <Button icon={Plus} onClick={() => setEditing('new')}>
                 Add a line
@@ -52,7 +53,7 @@ export function TradeRatesPage({ toolbar }: { toolbar?: ReactNode } = {}) {
         {list.isPending ? (
           <LoadingState />
         ) : rows.length === 0 ? (
-          <EmptyState bordered icon={Hammer} title="No trade rates yet" description={TRADE_RATES_EMPTY.replace('No trade rates yet. ', '')} />
+          <EmptyState bordered icon={Hammer} title="No trade rates yet" description={TRADE_RATES_EMPTY.replace('No trade rates yet. ', '')} action={canEdit ? <div className="flex flex-wrap justify-center gap-2"><TradeRateListButtons /></div> : undefined} />
         ) : (
           trades.map((t) => (
             <Card key={t} flush title={TRADE_LABEL[t]} description={`${rows.filter((r) => r.trade === t && r.active).length} in use`}>
