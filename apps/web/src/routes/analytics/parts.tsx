@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { monthLabel } from '../../components/charts';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { Button, cn, Dialog, Field, formatDate, formatRupees, Input, toast } from '../../components/ui';
+import { Button, Callout, cn, Dialog, Field, formatDate, formatRupees, Input, toast } from '../../components/ui';
 import { ModuleTilesCard, useModuleSummaries } from '../../dashboards/modules';
 import type { Analytics, BudgetRow } from './types';
 
@@ -79,17 +79,26 @@ export function ForecastChart({ weeks, opening, openingLabel = 'Cash and bank to
   );
 }
 
+/** "Not in the budget: line 3, Skirting (no cost rate)", or null when every line is in. */
+export function notInBudgetText(lines: ReadonlyArray<{ lineNo: number; description: string }> | undefined): string | null {
+  if (!lines?.length) return null;
+  return `Not in the budget: ${lines.map((l) => `line ${l.lineNo}, ${l.description} (no cost rate)`).join('; ')}`;
+}
+
 /** The owner sets a project's budget by cost head; heads left at zero are cleared. */
 export function BudgetDialog({ row, onClose }: { row: BudgetRow; onClose: () => void }) {
   const qc = useQueryClient();
   const [values, setValues] = useState<Record<BudgetHead, number | null>>(Object.fromEntries(row.heads.map((h) => [h.head, h.budgetPaise || null])) as Record<BudgetHead, number | null>);
   const [note, setNote] = useState('');
   const total = BUDGET_HEADS.reduce((t, h) => t + (values[h] ?? 0), 0);
+  // Pass 12, 4.6: a works job's lines with no cost rate are left out of the budget and named.
+  const [leftOut, setLeftOut] = useState<string | null>(null);
   // Pass 8, 4.7: the accepted quotation's cost × built-up area, split by the Settings split.
   const fill = useMutation({
     mutationFn: () => api<BudgetRow>(`/api/projects/${row.projectId}/budget/from-quotation`, { method: 'POST', body: { replace: row.hasBudget } }),
     onSuccess: async (fresh) => {
       setValues(Object.fromEntries(fresh.heads.map((h) => [h.head, h.budgetPaise || null])) as Record<BudgetHead, number | null>);
+      setLeftOut(notInBudgetText(fresh.notInBudget));
       await qc.invalidateQueries({ queryKey: ['analytics'] });
       toast.success(`Budget filled from the quotation for ${row.projectCode}`);
     },
@@ -122,12 +131,17 @@ export function BudgetDialog({ row, onClose }: { row: BudgetRow; onClose: () => 
     >
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2.5">
-          <p className="min-w-0 flex-1 text-label text-slate-600">The quotation's cost rate × built-up area, split by the Budget split in Settings.</p>
+          <p className="min-w-0 flex-1 text-label text-slate-600">The quotation's cost rate × built-up area (or our cost rate of a works job's lines × their agreed quantity), split by the Budget split in Settings.</p>
           <Button size="sm" variant="secondary" icon={FileSpreadsheet} loading={fill.isPending} disabled={run.isPending} onClick={() => fill.mutate()}>
             {row.hasBudget ? "Replace with the quotation's cost" : 'Fill budget from the quotation'}
           </Button>
         </div>
         <ErrorBanner error={fill.error} />
+        {leftOut && (
+          <Callout tone="warning">
+            <p>{leftOut}</p>
+          </Callout>
+        )}
         {row.heads.map((h) => (
           <div key={h.head} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-3">
             <div>

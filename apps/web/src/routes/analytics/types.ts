@@ -7,6 +7,8 @@ export interface BudgetRow {
   projectName: string;
   status: string;
   heads: Array<{ head: BudgetHead; budgetPaise: number; actualPaise: number; committedPaise?: number }>;
+  /** Pass 12, 4.6: after Fill from quotation on a works job, its lines with no cost rate. */
+  notInBudget?: Array<{ lineNo: number; description: string }>;
   budgetPaise: number;
   actualPaise: number;
   revenuePaise: number;
