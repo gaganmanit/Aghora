@@ -24,6 +24,7 @@ const JobPage = lazyPage(() => import('./routes/works/JobPage'), 'JobPage');
 const NewJobMeasurementPage = lazyPage(() => import('./routes/works/JobMeasurementForm'), 'NewJobMeasurementPage');
 const JobMeasurementPage = lazyPage(() => import('./routes/works/JobMeasurementPage'), 'JobMeasurementPage');
 const RunningBillPage = lazyPage(() => import('./routes/works/RunningBill'), 'RunningBillPage');
+const WorksFinalAccountPrintPage = lazyPage(() => import('./routes/works/WorksFinalAccountPrint'), 'WorksFinalAccountPrintPage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
 const NotificationsPage = lazyPage(() => import('./routes/alerts/notifications'), 'NotificationsPage');
 const AnalyticsPage = lazyPage(() => import('./routes/analytics/AnalyticsPage'), 'AnalyticsPage');
@@ -1086,6 +1087,8 @@ const runningBillRoute = createRoute({
     return <RunningBillPage key={id} bookingId={id} />;
   },
 });
+// Pass 12, 2.4: the final account by trade of a works booking, on A4.
+const worksFinalAccountPrintRoute = detailRoute('/bookings/$id/works-final-account/print', '/bookings', WorksFinalAccountPrintPage);
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1133,6 +1136,7 @@ const routeTree = rootRoute.addChildren([
     jobMeasureRoute,
     jobMeasurementRoute,
     runningBillRoute,
+    worksFinalAccountPrintRoute,
     newRaRoute,
     raDetailRoute,
     raPrintRoute,

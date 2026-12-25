@@ -127,7 +127,8 @@ export type FinalAccount = Awaited<ReturnType<typeof finalAccount>>;
 
 /**
  * Review I-1: a trade works booking has no floors or rate per sq ft, so the final account by area
- * would value its work at nothing. It is refused (409) until the final account by trade is built.
+ * would value its work at nothing. It is refused (409); Pass 12, 2.4 gives it its own final account
+ * by trade (works/finalAccount.ts), and the message points there.
  */
 const byTradeLater = () => refuse('FINAL_ACCOUNT_BY_TRADE_LATER', 409);
 

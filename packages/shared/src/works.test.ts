@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { measuredQty } from "./schemas/contracts";
 import { TRADE_UNITS } from "./trades";
-import { JOB_LINE_SOURCES, MEASURE_TYPE_OF_UNIT, taxSummary } from "./works";
+import { JOB_LINE_SOURCES, MEASURE_TYPE_OF_UNIT, taxSummary, worksFinalAccountSaveSchema, worksFinalFigures } from "./works";
 
 /** Pass 12, 1.1: a job line is measured by its unit's measure type. */
 describe("the job's lines", () => {
@@ -25,5 +25,26 @@ describe("taxSummary (Pass 12, 2.3)", () => {
       { sac: "9987", gstBps: 1800, taxablePaise: 250_000, cgstPaise: 22_500, sgstPaise: 22_500, igstPaise: 0, totalPaise: 295_000 },
     ]);
     expect(taxSummary([])).toEqual([]);
+  });
+});
+
+describe("the final account by trade (Pass 12, 2.4)", () => {
+  it("920 of 1,000 at ₹12, billed 1,000, gives a credit of 80 units", () => {
+    expect(worksFinalFigures({ lines: [{ finalQty: "920", ratePaise: 1_200 }], extrasPaise: 0, creditsPaise: 0, gstBps: 1800, billedTaxablePaise: 1_200_000, receivedPaise: 0 })).toEqual({
+      linesValuePaise: 1_104_000, extrasPaise: 0, creditsPaise: 0, beforeGstPaise: 1_104_000, gstBps: 1800, gstPaise: 198_720, totalPaise: 1_302_720,
+      billedTaxablePaise: 1_200_000, toBillPaise: -96_000, receivedPaise: 0, balancePaise: 1_302_720,
+    });
+  });
+
+  it("extras and credits move the value before GST", () => {
+    const f = worksFinalFigures({ lines: [{ finalQty: "1000", ratePaise: 1_200 }], extrasPaise: 50_000, creditsPaise: 20_000, gstBps: 1800, billedTaxablePaise: 0, receivedPaise: 1_000_000 });
+    expect(f).toMatchObject({ beforeGstPaise: 1_230_000, toBillPaise: 1_230_000, totalPaise: 1_451_400, balancePaise: 451_400 });
+  });
+
+  it("the save takes each line once, with a quantity of up to 3 decimals", () => {
+    const id = "6f1c1d1e-1111-4a4a-8b8b-000000000001";
+    expect(worksFinalAccountSaveSchema.safeParse({ lines: [{ jobLineId: id, finalQty: "920.5" }] }).success).toBe(true);
+    expect(worksFinalAccountSaveSchema.safeParse({ lines: [{ jobLineId: id, finalQty: "920.5" }, { jobLineId: id, finalQty: "1" }] }).success).toBe(false);
+    expect(worksFinalAccountSaveSchema.safeParse({ lines: [{ jobLineId: id, finalQty: "-1" }] }).success).toBe(false);
   });
 });

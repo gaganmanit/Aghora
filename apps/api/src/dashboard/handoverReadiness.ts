@@ -6,7 +6,7 @@ import type { AuthUser } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { workOrders } from '../db/schema/contracts.js';
 import { dlpTickets, snags } from '../db/schema/quality.js';
-import { bookingFinalAccounts, bookingStages } from '../db/schema/sales.js';
+import { bookingFinalAccounts, bookingStages, worksFinalAccounts } from '../db/schema/sales.js';
 import { retentionHeld } from '../contracts/retentionDue.js';
 import { workOrderFinalAccount } from '../contracts/finalAccount.js';
 import { projectFile, type ProjectFileEntry } from '../dms/projectFile.js';
@@ -273,10 +273,11 @@ export async function handoverReadiness(db: DbOrTx, q: { projectId?: string | un
       const money = await guarded('client_money', async () => {
         const b = await clientBalanceOfBooking(db, r.id);
         const [fa] = await db.select({ status: bookingFinalAccounts.status, signedOn: bookingFinalAccounts.signedOn }).from(bookingFinalAccounts).where(eq(bookingFinalAccounts.bookingId, r.id));
-        // Re-review nit: a trade works booking has no final account yet (review I-1), so none is asked for.
+        // Pass 12, 2.4: a trade works booking has its own final account by trade.
+        const [byTrade] = r.quote_kind === 'works' ? await db.select({ status: worksFinalAccounts.status }).from(worksFinalAccounts).where(eq(worksFinalAccounts.bookingId, r.id)) : [];
         const final =
           r.quote_kind === 'works'
-            ? 'Final account by trade: comes later'
+            ? `Final account by trade: ${byTrade?.status === 'signed' ? 'signed' : 'not signed'}`
             : fa?.status === 'signed' && fa.signedOn
               ? `Final account: signed ${dateText(fa.signedOn)}`
               : 'Final account: not signed';

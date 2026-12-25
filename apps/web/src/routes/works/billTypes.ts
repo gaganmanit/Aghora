@@ -83,3 +83,71 @@ export interface RunningBillPlan {
   warnings: string[];
   gstNote: string;
 }
+
+/** Pass 12, 2.4: one line of the final account by trade. */
+export interface WorksFinalLine {
+  jobLineId: string;
+  lineNo: number;
+  source: 'quoted' | 'extra';
+  trade: Trade;
+  description: string;
+  unit: TradeUnit;
+  ratePaise: number;
+  agreedQty: string;
+  measuredQty: string;
+  finalQty: string;
+  note: string | null;
+  billedQty: string;
+  amountPaise: number;
+}
+
+/** Pass 12, 2.4: every figure of the final account by trade, as shown and as signed. */
+export interface WorksFinalFigures {
+  lines: WorksFinalLine[];
+  linesValuePaise: number;
+  extrasPaise: number;
+  creditsPaise: number;
+  beforeGstPaise: number;
+  gstBps: number;
+  gstPaise: number;
+  totalPaise: number;
+  billedTaxablePaise: number;
+  billedPaise: number;
+  toBillPaise: number;
+  receivedPaise: number;
+  receivedBeforeErpPaise: number;
+  beforeErpOpeningNo: string | null;
+  tdsPaise: number;
+  balancePaise: number;
+  agreedValuePaise: number;
+  gstNote: string;
+}
+
+export interface WorksFinalCreditNote {
+  id: string;
+  docNo: string | null;
+  status: DocStatus;
+  noteDate: string;
+  taxablePaise: number;
+  totalPaise: number;
+  invoiceId: string;
+  invoiceNo: string | null;
+}
+
+/** GET /api/bookings/:id/works-final-account. */
+export interface WorksFinalAccountData {
+  booking: { id: string; bookingNo: string; stage: string; billingMode: BillingMode | null; clientName: string; projectCode: string; projectName: string; siteAddress: string | null };
+  id: string | null;
+  status: 'draft' | 'signed';
+  saved: boolean;
+  note: string | null;
+  signedOn: string | null;
+  signedDocumentId: string | null;
+  updatedAt: string | null;
+  lines: WorksFinalLine[];
+  current: WorksFinalFigures;
+  snapshot: WorksFinalFigures | null;
+  finalBill: (WorksBillRow & { lines: unknown[] }) | null;
+  creditNotes: WorksFinalCreditNote[];
+  settled: boolean;
+}

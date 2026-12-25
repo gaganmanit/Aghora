@@ -25,7 +25,7 @@ import { createSalesInvoice } from '../bills/sales.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { bookings, bookingStages, jobLines, jobMeasurementRows, jobMeasurements, worksBillLines, worksBills } from '../db/schema/sales.js';
+import { bookings, bookingStages, jobLines, jobMeasurementRows, jobMeasurements, worksBillLines, worksBills, worksFinalAccounts } from '../db/schema/sales.js';
 import { conflict, DomainError } from '../errors.js';
 import type { AuditInfo } from '../sales/common.js';
 import { jobLinesOf, worksBooking } from './jobLines.js';
@@ -416,6 +416,9 @@ export async function createRunningBill(
   await worksBooking(tx, bookingId);
   if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
   if (b.billingMode !== 'measurement') throw refuse('BOOKING_BILLED_BY_STAGES', 409);
+  // 2.4: once the final account is signed, the rest is on its final bill.
+  const [fa] = await tx.select({ status: worksFinalAccounts.status }).from(worksFinalAccounts).where(eq(worksFinalAccounts.bookingId, bookingId));
+  if (fa?.status === 'signed') throw refuse('WORKS_FINAL_ACCOUNT_SIGNED', 409);
   await assertBillDate(tx, input.billDate, b.bookingDate);
   const plan = await planRunningBill(tx, bookingId, input.billDate, input.lines);
   const taking = plan.lines.filter((l) => qtyToMilli(l.thisQty) > 0n);

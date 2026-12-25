@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { dateSchema, runningBillCreateSchema } from '@aghora/shared';
+import { dateSchema, finalAccountReopenSchema, finalAccountSignSchema, runningBillCreateSchema, worksFinalAccountSaveSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
-import { requirePermission } from '../auth/guard.js';
+import { requirePermission, requireRole } from '../auth/guard.js';
 import { lockBooking } from '../sales/bookings.js';
 import { actorAndAudit, officeOnly } from '../sales/common.js';
 import { createRunningBill, getWorksBill, planRunningBill } from './bills.js';
+import { reopenWorksFinalAccount, saveWorksFinalAccount, signWorksFinalAccount, worksFinalAccount } from './finalAccount.js';
 import { worksBooking } from './jobLines.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -36,4 +37,35 @@ export async function worksBillRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get('/api/works-bills/:id', { preHandler: readers }, async (req) => getWorksBill(app.db, idParams.parse(req.params).id));
+
+  // --- 2.4: the final account by trade ---------------------------------------------------------
+
+  app.get('/api/bookings/:id/works-final-account', { preHandler: readers }, async (req) => worksFinalAccount(app.db, idParams.parse(req.params).id));
+
+  /** The final quantities (bookings.manage), while the account is a draft. */
+  app.put('/api/bookings/:id/works-final-account', { preHandler: [app.authenticate, requirePermission('bookings.manage')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = worksFinalAccountSaveSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => saveWorksFinalAccount(tx, id, body, actor, audit));
+    return worksFinalAccount(app.db, id);
+  });
+
+  /** Signed by both sides (bookings.approve: owner or manager): raises the final bill or the credit notes as drafts. */
+  app.post('/api/bookings/:id/works-final-account/sign', { preHandler: [app.authenticate, requirePermission('bookings.approve')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = finalAccountSignSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => signWorksFinalAccount(tx, id, body, actor, audit));
+    return worksFinalAccount(app.db, id);
+  });
+
+  /** The owner reopens it while what it raised is still a draft (409 WORKS_FINAL_ACCOUNT_IN_USE otherwise). */
+  app.post('/api/bookings/:id/works-final-account/reopen', { preHandler: [app.authenticate, requireRole('owner')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { reason } = finalAccountReopenSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => reopenWorksFinalAccount(tx, id, reason, actor, audit));
+    return worksFinalAccount(app.db, id);
+  });
 }

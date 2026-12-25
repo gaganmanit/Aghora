@@ -2,7 +2,7 @@ import { z } from "zod";
 import { dateSchema } from "./schemas/accounting";
 import { mbLineSchema, type MeasureType } from "./schemas/contracts";
 import type { Trade, TradeUnit } from "./trades";
-import { areaValuePaise } from "./sales";
+import { areaValuePaise, gstOn } from "./sales";
 
 /**
  * Pass 12: running a trade works job. A works booking keeps its own copy of the quoted lines (the
@@ -230,4 +230,74 @@ export function taxSummary(lines: ReadonlyArray<{ sac: string; gstBps: number; t
     rows.set(key, r);
   }
   return [...rows.values()].sort((a, b) => (a.sac === b.sac ? a.gstBps - b.gstBps : a.sac < b.sac ? -1 : 1));
+}
+
+/** Pass 12, 2.4: saving the final account by trade: each job line's final quantity, before signing. */
+export const worksFinalAccountSaveSchema = z
+  .object({
+    lines: z
+      .array(
+        z
+          .object({
+            jobLineId: uuid,
+            finalQty: z.string().trim().regex(/^\d{1,11}(\.\d{1,3})?$/, "Enter a quantity, up to 3 decimals"),
+            note: z.string().trim().max(300).nullish(),
+          })
+          .strict(),
+      )
+      .max(300)
+      .refine((ls) => new Set(ls.map((l) => l.jobLineId.toLowerCase())).size === ls.length, "Each line once"),
+    note: z.string().trim().max(500).nullish(),
+    expectedUpdatedAt: z.string().datetime().optional(),
+  })
+  .strict();
+export type WorksFinalAccountSave = z.infer<typeof worksFinalAccountSaveSchema>;
+
+/** Pass 12, 2.4: the money of a final account by trade, as the screen, the print and signing show it. */
+export interface WorksFinalMoney {
+  /** The lines at their final quantities and rates. */
+  linesValuePaise: number;
+  /** Agreed extras that have no job line. */
+  extrasPaise: number;
+  /** Agreed credits. */
+  creditsPaise: number;
+  beforeGstPaise: number;
+  gstBps: number;
+  gstPaise: number;
+  totalPaise: number;
+  /** Posted bills and demands, less posted credit notes, before GST. */
+  billedTaxablePaise: number;
+  /** Before GST: above zero, a final bill is due; below zero, a credit. */
+  toBillPaise: number;
+  receivedPaise: number;
+  /** Total less received: above zero, the client owes it; below zero, a refund is due. */
+  balancePaise: number;
+}
+
+/** Pass 12, 2.4: the final account's money from its lines and what was billed and received. GST at the booking's one rate (CA to confirm). */
+export function worksFinalFigures(input: {
+  lines: ReadonlyArray<{ finalQty: string; ratePaise: number }>;
+  extrasPaise: number;
+  creditsPaise: number;
+  gstBps: number;
+  billedTaxablePaise: number;
+  receivedPaise: number;
+}): WorksFinalMoney {
+  const linesValuePaise = input.lines.reduce((s, l) => s + areaValuePaise(l.finalQty, l.ratePaise), 0);
+  const beforeGstPaise = linesValuePaise + input.extrasPaise - input.creditsPaise;
+  const { gstPaise } = gstOn(Math.max(0, beforeGstPaise), input.gstBps);
+  const totalPaise = beforeGstPaise + gstPaise;
+  return {
+    linesValuePaise,
+    extrasPaise: input.extrasPaise,
+    creditsPaise: input.creditsPaise,
+    beforeGstPaise,
+    gstBps: input.gstBps,
+    gstPaise,
+    totalPaise,
+    billedTaxablePaise: input.billedTaxablePaise,
+    toBillPaise: beforeGstPaise - input.billedTaxablePaise,
+    receivedPaise: input.receivedPaise,
+    balancePaise: totalPaise - input.receivedPaise,
+  };
 }

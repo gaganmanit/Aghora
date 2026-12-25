@@ -9,6 +9,7 @@ import { expectEachMessageOnce, renderApp } from '../../test-utils';
 import { turnkeyBooking } from './bookingFixture';
 import type { FinalAccountData, FinalFigures } from './FinalAccount';
 import type { BookingDetail } from './types';
+import { worksFinalAccountData } from '../works/billFixtures';
 
 // Pass 10, 2.3: the "Final account" card on the booking page, and its print.
 const server = setupServer();
@@ -119,14 +120,18 @@ it('review I-2: money received before the ERP is its own line, and counts', asyn
   expect(within(c).getByText('Balance').closest('div')!.textContent).toContain('₹4,36,800');
 });
 
-it('review I-1: a trade works booking says the final account by trade comes later', async () => {
+it('review I-1: a trade works booking shows its final account by trade, not the area one', async () => {
   b = { ...b, quotation: { ...b.quotation!, kind: 'works' } };
   let asked = false;
-  server.use(http.get(`/api/bookings/${b.id}/final-account`, () => { asked = true; return HttpResponse.json(fa); }));
+  server.use(
+    http.get(`/api/bookings/${b.id}/final-account`, () => { asked = true; return HttpResponse.json(fa); }),
+    http.get(`/api/bookings/${b.id}/works-final-account`, () => HttpResponse.json(worksFinalAccountData({}, b.id))),
+  );
   const { container } = renderApp(`/bookings/${b.id}`);
-  const c = await card();
-  expect(await within(c).findByText('The final account by trade comes in a later pass. For trade works, work out the balance from the quotation lines by hand.')).toBeTruthy();
+  const c = await screen.findByRole('region', { name: 'Final account by trade' });
+  expect(await within(c).findByRole('list', { name: 'Painting' })).toBeTruthy();
   expect(within(c).queryByRole('button', { name: 'Measure' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Final account' })).toBeNull();
   expect(asked).toBe(false);
   expectEachMessageOnce(container);
 });

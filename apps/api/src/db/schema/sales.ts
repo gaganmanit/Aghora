@@ -1022,3 +1022,48 @@ export const worksBillLines = pgTable(
     index('works_bill_lines_job_line_idx').on(t.jobLineId),
   ],
 );
+
+/**
+ * Pass 12, 2.4 (0141): the final account by trade of a works booking. Signed, its figures are
+ * frozen in `snapshot`, and signing raises the final bill or the credit notes as drafts.
+ */
+export const worksFinalAccounts = pgTable(
+  'works_final_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').notNull().unique().references(() => bookings.id),
+    status: text('status', { enum: ['draft', 'signed'] }).notNull().default('draft'),
+    note: text('note'),
+    signedDocumentId: uuid('signed_document_id').references(() => dmsDocuments.id),
+    signedOn: date('signed_on'),
+    snapshot: jsonb('snapshot').$type<Record<string, unknown>>(),
+    finalBillId: uuid('final_bill_id').references(() => worksBills.id),
+    ...created(),
+  },
+  (t) => [
+    check('works_final_accounts_status_check', sql`${t.status} in ('draft','signed')`),
+    check('works_final_accounts_signed_check', sql`${t.status} <> 'signed' or (${t.signedDocumentId} is not null and ${t.signedOn} is not null and ${t.snapshot} is not null)`),
+  ],
+);
+
+/** Pass 12, 2.4 (0141): a job line's final quantity, as saved before signing. */
+export const worksFinalAccountLines = pgTable(
+  'works_final_account_lines',
+  {
+    finalAccountId: uuid('final_account_id').notNull().references(() => worksFinalAccounts.id),
+    jobLineId: uuid('job_line_id').notNull().references(() => jobLines.id),
+    finalQty: area('final_qty').notNull(),
+    note: text('note'),
+  },
+  (t) => [primaryKey({ columns: [t.finalAccountId, t.jobLineId] }), check('works_final_account_lines_qty_check', sql`${t.finalQty} >= 0`)],
+);
+
+/** Pass 12, 2.4 (0141): the credit notes a signed final account raised. */
+export const worksFinalAccountCreditNotes = pgTable(
+  'works_final_account_credit_notes',
+  {
+    finalAccountId: uuid('final_account_id').notNull().references(() => worksFinalAccounts.id),
+    creditNoteId: uuid('credit_note_id').notNull().unique().references(() => salesCreditNotes.id),
+  },
+  (t) => [primaryKey({ columns: [t.finalAccountId, t.creditNoteId] })],
+);

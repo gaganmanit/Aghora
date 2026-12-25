@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import type { SetupServer } from 'msw/node';
 import { newId, PROJECT, SETTINGS, user } from '../../test-fixtures';
-import type { RunningBillPlan, WorksBookingDetail } from './billTypes';
+import type { RunningBillPlan, WorksBookingDetail, WorksFinalAccountData, WorksFinalFigures, WorksFinalLine } from './billTypes';
 
 /** Pass 12, Group 2: a fictional painting job billed by measurement, for the booking and bill screen tests. */
 export const BILL_NOW = '2026-12-25T06:00:00.000Z';
@@ -75,6 +75,25 @@ export function runningBillPlan(p: Partial<RunningBillPlan> = {}): RunningBillPl
     ],
     warnings: [],
     gstNote: 'GST at 18% on every line, as on the quotation: CA to confirm.',
+    ...p,
+  };
+}
+
+/** Pass 12, 2.4: paint 920 of 1,000 sq ft and tiles 600 of 600, at ₹12 and ₹45; billed by stages ₹39,000. */
+export function worksFinalAccountData(p: Partial<WorksFinalAccountData> = {}, bookingId = newId()): WorksFinalAccountData {
+  const lines: WorksFinalLine[] = [
+    { jobLineId: newId(), lineNo: 1, source: 'quoted', trade: 'painting', description: 'Interior paint', unit: 'sqft', ratePaise: 1_200, agreedQty: '1000.000', measuredQty: '920.000', finalQty: '920.000', note: null, billedQty: '0.000', amountPaise: 1_104_000 },
+    { jobLineId: newId(), lineNo: 2, source: 'quoted', trade: 'flooring_tiling', description: 'Floor tiles, laying only', unit: 'sqft', ratePaise: 4_500, agreedQty: '600.000', measuredQty: '600.000', finalQty: '600.000', note: null, billedQty: '0.000', amountPaise: 2_700_000 },
+  ];
+  const current: WorksFinalFigures = {
+    lines, linesValuePaise: 3_804_000, extrasPaise: 0, creditsPaise: 0, beforeGstPaise: 3_804_000, gstBps: 1800, gstPaise: 684_720, totalPaise: 4_488_720,
+    billedTaxablePaise: 3_900_000, billedPaise: 4_602_000, toBillPaise: -96_000, receivedPaise: 4_000_000, receivedBeforeErpPaise: 0, beforeErpOpeningNo: null, tdsPaise: 0,
+    balancePaise: 488_720, agreedValuePaise: 3_900_000, gstNote: 'GST at 18% on every line, as on the quotation: CA to confirm. A credit note from the final account and its month: CA to confirm.',
+  };
+  return {
+    booking: { id: bookingId, bookingNo: 'BK/26-27/00031', stage: 'booked', billingMode: 'stages', clientName: 'Mrs A. Sharma (fictional)', projectCode: 'TK-SHARMA', projectName: 'Sharma: painting, flooring', siteAddress: '14 Kolar Road, Bhopal' },
+    id: null, status: 'draft', saved: false, note: null, signedOn: null, signedDocumentId: null, updatedAt: null,
+    lines, current, snapshot: null, finalBill: null, creditNotes: [], settled: false,
     ...p,
   };
 }

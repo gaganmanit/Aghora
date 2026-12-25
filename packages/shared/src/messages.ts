@@ -155,6 +155,7 @@ export const CONFLICT_MESSAGES = {
   JOB_MEASUREMENT_REQUEST_CHANGED: RECOVERY.savedDifferently('measurement'),
   // Pass 12, Group 2.
   WORKS_BILL_REQUEST_CHANGED: RECOVERY.savedDifferently('running bill'),
+  WORKS_FINAL_ACCOUNT_CHANGED: RECOVERY.changed('final account') + ' Check the final quantities first.',
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -569,7 +570,7 @@ export const ERROR_MESSAGES = {
       ? `The books start on ${start}. Post this bill on ${start}; its bill date stays as written.`
       : `The books start on ${start}, but that month is locked. Post this bill on ${postOn}; its bill date stays as written.`,
   DEMANDED_MORE_THAN_STAGE: (row: number, most: string) => `Row ${row}: more is demanded than this stage's amount with GST (${most}). Check the figure.`,
-  FINAL_ACCOUNT_BY_TRADE_LATER: 'The final account by trade comes in a later pass. For trade works, work out the balance from the quotation lines by hand.',
+  FINAL_ACCOUNT_BY_TRADE_LATER: 'A trade works booking has its own final account by trade. Open it from the booking.',
   BILL_IN_OPENING: (billNo: string, opening: string) => `Bill ${billNo} of this party is already in the opening balances (${opening}). Do not enter it again; pay it against the opening.`,
   OPENING_BILLS_IN_APP: (bills: string) =>
     `These old bills are also entered in the app: ${bills}. Each would be counted twice. Take it out of the old dues, or cancel the bill in the app, then approve the opening.`,
@@ -592,4 +593,10 @@ export const ERROR_MESSAGES = {
   WORKS_BILL_COVERED_BY_ADVANCE: 'The advance already billed covers this work. Nothing is billed now; it is settled in the final account.',
   INVOICE_FROM_WORKS_BILL: 'This invoice comes from a running bill. Discard it and raise the bill again.',
   JOB_MEASUREMENT_BILLED: (line: string) => `${line} is already billed beyond what would be left measured. Cancel that bill's invoice first, then cancel this measurement.`,
+  WORKS_FINAL_ACCOUNT_SIGNED: 'The final account by trade is signed, so its quantities are fixed. The owner can reopen it while its final bill and credit notes are still drafts.',
+  WORKS_FINAL_ACCOUNT_IN_USE: 'The final bill or a credit note from this final account has gone for approval or is approved, so the account cannot be reopened. Correct the difference with an extra or a credit.',
+  /** `line`: "Line 1 (Interior paint)". */
+  FINAL_QTY_ABOVE_AGREED: (line: string) => `${line}: the final quantity is above the agreed one. Add an extra for the excess first.`,
+  /** `docs`: "Running bill 2 (draft)". */
+  WORKS_FINAL_ACCOUNT_DRAFTS_OPEN: (docs: string) => `Approve or discard ${docs} first. The final account counts only approved bills and credit notes.`,
 } as const;

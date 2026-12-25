@@ -1,4 +1,4 @@
-import { can, ERROR_MESSAGES, finalAccountShareText, formatINR, rupeesText, sumAreas } from '@aghora/shared';
+import { can, finalAccountShareText, formatINR, rupeesText, sumAreas } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CircleCheck, MessageCircle, Pencil, Plus, Printer, RotateCcw, Trash2 } from 'lucide-react';
@@ -11,6 +11,7 @@ import { whatsappHref } from '../../components/share';
 import { shrinkPhoto } from '../../components/shrinkPhoto';
 import { Badge, Button, buttonClass, Card, Dialog, Field, formatDate, IconButton, Input, Select, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
+import { WorksFinalAccount } from '../works/WorksFinalAccount';
 import { AddCreditDialog } from './BookingCredits';
 import { areaText } from './form';
 import { Fact } from './parts';
@@ -98,17 +99,11 @@ export function FinalAccount({ b, writable }: { b: BookingDetail; writable: bool
   const me = useMe().data!;
   const qc = useQueryClient();
   const [modal, setModal] = useState<Modal>(null);
-  // Review I-1: a trade works booking has no floors to measure; its final account by trade comes later.
+  // Review I-1: a trade works booking has no floors to measure; Pass 12, 2.4 gives it its own final account by trade.
   const byTrade = b.quotation?.kind === 'works';
   const q = useFinalAccount(b.id, !byTrade);
   if (b.stage !== 'booked') return null;
-  if (byTrade) {
-    return (
-      <Card aria-label="Final account" title="Final account" description="At handover: the work done, with extras, credits and GST, against what is received.">
-        <p className="text-sm text-slate-600">{ERROR_MESSAGES.FINAL_ACCOUNT_BY_TRADE_LATER}</p>
-      </Card>
-    );
-  }
+  if (byTrade) return <WorksFinalAccount b={b} writable={writable} />;
   const fa = q.data;
   const signed = fa?.saved?.status === 'signed';
   const f = fa ? (fa.snapshot ?? fa.current) : null;
