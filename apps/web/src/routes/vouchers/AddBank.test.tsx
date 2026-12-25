@@ -98,3 +98,22 @@ describe('Masters: rename or retire a ledger', () => {
     await waitFor(() => expect(patches[1]).toEqual({ id: ACCOUNTS.bank.id, body: { active: false } }));
   });
 });
+
+describe('Group 1 adoption: each message once', () => {
+  it('a ledger with a balance says so once', async () => {
+    accounts = Object.values(ACCOUNTS);
+    server.use(
+      http.patch('/api/accounts/:id', () =>
+        HttpResponse.json({ code: 'LEDGER_HAS_BALANCE', message: 'This ledger still has a balance of ₹1,000.00 Dr. Move it to another ledger with a journal voucher first, then make it inactive.' }, { status: 409 }),
+      ),
+    );
+    renderWithQuery(<AccountsTab />);
+    const bankRow = (await screen.findByText('HDFC Bank')).closest('tr')!;
+    await userEvent.click(within(bankRow).getByRole('button', { name: 'Rename' }));
+    const dialog = await screen.findByRole('dialog', { name: /Rename 1121/ });
+    await userEvent.type(within(dialog).getByLabelText('Name'), ' Main');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Rename' }));
+    expect(await within(dialog).findByText(/still has a balance/)).toBeTruthy();
+    expectEachMessageOnce(document.body);
+  });
+});
