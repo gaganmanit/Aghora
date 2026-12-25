@@ -108,7 +108,7 @@ function StepRow({ s, onRetry, onNotNeeded, onUndo }: { s: SetupStep; onRetry: (
     <li aria-label={s.title} className="grid min-w-0 gap-1.5 py-3 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_7rem_auto] md:items-center md:gap-3">
       <span className={s.state === 'done' ? 'text-sm text-slate-600' : 'text-sm font-medium text-slate-900'}>{s.title}</span>
       <span className="min-w-0">
-        <Badge tone={TONE[s.state]} size="sm" dot>
+        <Badge tone={TONE[s.state]} size="sm" dot className="max-w-full whitespace-normal!">
           {s.stateText}
         </Badge>
         {s.caNote && <span className="ml-2 text-label text-slate-500">{s.caNote}</span>}

@@ -520,3 +520,228 @@ test('Group 3: an RA bill dated in a locked month posts on the first open day', 
   await expect(page.getByText(/Bill date .* · posted /).first()).toBeVisible();
   await shot(page, 'ra-bill-two-dates-saved');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Pass 11, Group 4: users and sign-in, search, help, the audit log, backup status and design 11,
+// on fictional records. With E2E_SHOTS set, each step is saved at 1280 and 390 px. With
+// E2E_BACKUP_STATUS_FILE naming the API's own status file (BACKUP_STATUS_FILE), the backup card is
+// shown in each state.
+
+const G4 = { site: '', siteName: '', supervisorPhone: '', supervisorName: '', supervisorPassword: 'super-pass-123' };
+
+/** A site for Group 4 (made once). */
+async function g4Site(call: Call) {
+  if (G4.site) return G4.site;
+  const r = run();
+  const p = await call<Row & { code: string; name: string }>('projects', { code: 'G4-' + r.slice(-5), name: 'Fictional Bawadia Kalan House ' + r.slice(-3), type: 'turnkey', siteAddress: 'Bawadia Kalan, Bhopal', stateCode: '23' });
+  G4.site = p.id;
+  G4.siteName = p.name;
+  return p.id;
+}
+
+async function phoneSignIn(page: Page, typed: string, password: string) {
+  await page.goto('/login');
+  await page.getByLabel('Phone number').fill(typed);
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).not.toHaveURL(/\/login/);
+}
+
+test('Group 4: a new supervisor with his site, signing in on a phone with +91 and without it', async ({ page, browser, playwright }, info) => {
+  const call = await ownerApi(playwright, info);
+  await g4Site(call);
+  const r = run().slice(-4);
+  G4.supervisorPhone = phone();
+  G4.supervisorName = 'Fictional Supervisor ' + r;
+  await signIn(page);
+  await page.goto('/users');
+  await page.getByRole('button', { name: 'Add user' }).click();
+  const drawer = page.getByRole('dialog', { name: 'New user' });
+  await drawer.getByLabel('Name').fill(G4.supervisorName);
+  await drawer.getByLabel('Role').selectOption('supervisor');
+  await drawer.getByLabel('Phone (login)').fill('+91 ' + G4.supervisorPhone.slice(0, 5) + ' ' + G4.supervisorPhone.slice(5));
+  await drawer.getByLabel('Password').fill(G4.supervisorPassword);
+  await drawer.getByRole('checkbox', { name: new RegExp(G4.siteName) }).check();
+  await shot(page, 'new-user-with-site');
+  await drawer.getByRole('button', { name: 'Create user' }).click();
+  await expect(drawer).toBeHidden();
+  const row = page.getByRole('row').filter({ hasText: G4.supervisorName });
+  await expect(row.getByText('Never signed in')).toBeVisible();
+  await shot(page, 'users-never-signed-in');
+  // Saved as ten digits, whatever was typed.
+  const users = await call<Array<Row & { phone: string | null; name: string; projectIds: string[] }>>('users');
+  const saved = users.find((u) => u.name === G4.supervisorName)!;
+  expect(saved.phone).toBe(G4.supervisorPhone);
+  expect(saved.projectIds).toEqual([G4.site]);
+
+  // On a phone at 390 px: with +91, then with the ten digits alone.
+  const phoneCtx = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const sup = await phoneCtx.newPage();
+  await sup.goto('/login');
+  await sup.getByLabel('Phone number').fill('+91 ' + G4.supervisorPhone);
+  await sup.getByLabel('Password', { exact: true }).fill(G4.supervisorPassword);
+  const dir = process.env.E2E_SHOTS;
+  if (dir) await sup.screenshot({ path: join(dir, '390-sign-in-with-91.png'), fullPage: true });
+  await sup.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(sup).not.toHaveURL(/\/login/);
+  await sup.getByRole('button', { name: 'Account menu' }).click();
+  await sup.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(sup).toHaveURL(/\/login/);
+  await phoneSignIn(sup, G4.supervisorPhone, G4.supervisorPassword);
+  // Design 11 for the supervisor: his first day, no money and no other people.
+  await sup.goto('/?design=getting-started');
+  await expect(sup.getByRole('heading', { name: 'Your first day', exact: true })).toBeVisible();
+  await expect(sup.getByRole('listitem', { name: 'Your site' })).toContainText('Done');
+  await expect(sup.getByText('Allow location at the site')).toBeVisible();
+  expect(await sup.locator('main').innerText()).not.toMatch(/₹|budget|backup/i);
+  expect(await sup.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  if (dir) await sup.screenshot({ path: join(dir, '390-design-11-supervisor.png'), fullPage: true });
+  await phoneCtx.close();
+  // The office now sees when he last signed in.
+  await page.reload();
+  await expect(page.getByRole('row').filter({ hasText: G4.supervisorName }).getByText(/^Last signed in /)).toBeVisible();
+});
+
+test('Group 4: edit a user and reset a password', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/users');
+  await page.getByRole('button', { name: `Actions for ${G4.supervisorName}` }).click();
+  await page.getByRole('menuitem', { name: 'Reset password' }).click();
+  const reset = page.getByRole('dialog', { name: `Reset password for ${G4.supervisorName}` });
+  await reset.getByLabel('New password').fill('super-pass-456');
+  await reset.getByLabel('Type it again').fill('super-pass-457');
+  await reset.getByRole('button', { name: 'Reset password' }).click();
+  await expect(reset.getByText('The two passwords are not the same.')).toHaveCount(1);
+  await shot(page, 'reset-password');
+  await reset.getByLabel('Type it again').fill('super-pass-456');
+  await reset.getByRole('button', { name: 'Reset password' }).click();
+  await expect(reset).toBeHidden();
+  G4.supervisorPassword = 'super-pass-456';
+  await page.getByRole('button', { name: `Actions for ${G4.supervisorName}` }).click();
+  await page.getByRole('menuitem', { name: 'Edit user' }).click();
+  await expect(page.getByRole('dialog', { name: `Edit ${G4.supervisorName}` })).toBeVisible();
+  await shot(page, 'edit-user');
+});
+
+test('Group 4: one search box, and the folded menu', async ({ page, browser }, info) => {
+  await signIn(page);
+  await page.goto('/vouchers');
+  // Overview and the current page's group are open; the rest fold.
+  const menu = page.getByRole('navigation', { name: 'Main' }).first();
+  await expect(menu.getByRole('button', { name: 'Purchase' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(menu.getByRole('link', { name: 'Vouchers' })).toBeVisible();
+  await shot(page, 'folded-menu');
+  const box = page.getByRole('combobox', { name: 'Search' });
+  await box.fill('bank');
+  const results = page.getByRole('listbox', { name: 'Search results' });
+  await expect(results.getByRole('group', { name: 'Screens' }).getByRole('option', { name: /Bank reconciliation/ })).toBeVisible();
+  await shot(page, 'search-screens');
+  await box.fill('Bawadia Kalan');
+  await expect(results.getByRole('group', { name: 'Projects' })).toBeVisible();
+  await results.getByRole('group', { name: 'Projects' }).getByRole('option').first().click();
+  await expect(page).toHaveURL(/\/projects\/.+\/setup/);
+  // The phone: a search button in the header.
+  const phoneCtx = await browser.newContext({ baseURL: info.project.use.baseURL, viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const p = await phoneCtx.newPage();
+  await phoneSignIn(p, '9800000001', 'owner-pass-123');
+  await p.getByRole('button', { name: 'Search' }).click();
+  const sheet = p.getByRole('dialog', { name: 'Search' });
+  await sheet.getByRole('combobox', { name: 'Search' }).fill('bank');
+  await expect(sheet.getByRole('option', { name: /Bank reconciliation/ })).toBeVisible();
+  const dir = process.env.E2E_SHOTS;
+  await p.waitForTimeout(400); // the sheet fades in
+  if (dir) await p.screenshot({ path: join(dir, '390-search.png') });
+  await phoneCtx.close();
+});
+
+test('Group 4: a line of help on each screen, and the word list', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/indents');
+  await page.getByRole('button', { name: 'What is this?' }).click();
+  await expect(page.getByText('A request from site for material, with the date it is needed. The office turns it into a purchase order.')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Next step: Deliveries/ })).toHaveAttribute('href', '/deliveries');
+  await shot(page, 'help-line');
+  await page.getByRole('link', { name: 'Word list' }).click();
+  await expect(page.getByRole('heading', { name: 'Word list' })).toBeVisible();
+  await expect(page.getByText('Civil labour contract')).toBeVisible();
+  await shot(page, 'word-list');
+});
+
+test('Group 4: the audit log shows who changed a vendor, with no secrets', async ({ page, playwright }, info) => {
+  const call = await ownerApi(playwright, info);
+  const r = run().slice(-5);
+  const vendor = await call<Row>('parties', { type: 'vendor', name: 'Fictional Audit Traders ' + r, stateCode: '23' });
+  await call('parties/' + vendor.id, { name: 'Fictional Audit Traders and Sons ' + r }, 'PATCH');
+  await signIn(page);
+  await page.goto(`/audit?entity=parties&entityId=${vendor.id}`);
+  await expect(page.getByText('The audit trail the books must keep: CA to confirm.')).toBeVisible();
+  await expect(page.getByText(`name: Fictional Audit Traders ${r} → Fictional Audit Traders and Sons ${r}`)).toBeVisible();
+  await shot(page, 'audit-log');
+  await page.goto('/audit?entity=users');
+  await expect(page.getByRole('list', { name: 'Changes' })).toBeVisible();
+  expect(await page.locator('main').innerText()).not.toMatch(/\$argon|\$2[aby]\$|refresh_hash/i);
+});
+
+test('Group 4: backup status in Settings', async ({ page }) => {
+  await signIn(page);
+  const file = process.env.E2E_BACKUP_STATUS_FILE;
+  const states: Array<[string, unknown, RegExp]> = file
+    ? [
+        ['not-reported', null, /^Not reported$/],
+        ['failed', { finishedAt: new Date().toISOString(), ok: false, step: 'database', offsite: 'not_set' }, /^Failed$/],
+        ['local-only', { finishedAt: new Date().toISOString(), ok: true, sizeBytes: 524_288, offsite: 'not_set' }, /^On this server only$/],
+        ['stale', { finishedAt: new Date(Date.now() - 40 * 3_600_000).toISOString(), ok: true, sizeBytes: 524_288, offsite: 'copied' }, /^Old$/],
+        ['ok', { finishedAt: new Date().toISOString(), ok: true, sizeBytes: 524_288, offsite: 'copied' }, /^Good$/],
+      ]
+    : [['as-reported', undefined, /^(Good|On this server only|Old|Failed|Not reported)$/]];
+  const { writeFileSync, rmSync } = await import('node:fs');
+  for (const [name, content, word] of states) {
+    if (file && content === null) rmSync(file, { force: true });
+    else if (file) writeFileSync(file, JSON.stringify(content));
+    // A fresh load each time: going to the same address with a hash does not reload the page.
+    await page.goto('/');
+    await page.goto('/settings#backup');
+    const card = page.getByRole('region', { name: 'Backup' });
+    await expect(card).toBeVisible();
+    await expect(card.getByText(word).first()).toBeVisible();
+    expect(await card.innerText()).not.toMatch(/\/data\/|backup-status\.json|age1|BACKUP_/);
+    // The card alone: the whole Settings page is too long to read in one picture.
+    const dir = process.env.E2E_SHOTS;
+    if (dir) {
+      for (const [w, h] of [[1280, 900], [390, 844]]) {
+        await page.setViewportSize({ width: w, height: h });
+        await card.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(300);
+        await card.screenshot({ path: join(dir, `${w}-backup-${name}.png`) });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
+  }
+});
+
+test('Group 4: design 11 for the owner, and picking it in Settings', async ({ page, playwright }, info) => {
+  const call = await ownerApi(playwright, info);
+  const before = await call<{ userDesign: string | null }>('dashboard/design');
+  // While setup is running design 11 is already the owner's home; choose Classic first so it can be picked.
+  await call('dashboard/design', { designId: 'classic' }, 'PUT');
+  await signIn(page);
+  await page.goto('/?design=getting-started');
+  await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible();
+  await expect(page.getByText(/^\d+ of 1[67] done$/)).toBeVisible();
+  await expect(page.getByRole('listitem', { name: 'Enter our trade rates' })).toBeVisible();
+  await expect(page.getByText('Done means the record exists, not that it is right.')).toBeVisible();
+  await shot(page, 'design-11-owner');
+  // Settings: design 11 beside the earlier designs.
+  await page.goto('/settings');
+  const card = page.getByRole('listitem', { name: 'Getting started design' });
+  await expect(card.getByText('Pass 11')).toBeVisible();
+  for (const name of ['Classic', 'Handover readiness', 'Month close']) await expect(page.getByRole('listitem', { name: `${name} design` })).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await shot(page, 'settings-design-11');
+  await card.getByRole('button', { name: 'Use this design' }).click();
+  await expect(card.getByRole('button', { name: 'In use' })).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible();
+  // Put the owner's own choice back as it was.
+  await call('dashboard/design', { designId: before.userDesign }, 'PUT');
+});
