@@ -64,8 +64,9 @@ jobs:
           broken=$(docker volume create)
           docker run --rm --user 0 --network none --mount "type=volume,source=$broken,target=/var/lib/aghora-web" \
             --entrypoint sh aghora-web:ci -ec 'mv /var/lib/aghora-web/assets /var/lib/aghora-web/assets.image && ln -s /tmp /var/lib/aghora-web/assets && test -L /var/lib/aghora-web/assets'
-          web=$(docker run --rm -d -p 127.0.0.1::8080 -e DOMAIN=:8080 --mount "type=volume,source=$broken,target=/var/lib/aghora-web" aghora-web:ci)
-          trap 'docker stop "$web" >/dev/null; docker volume rm "$broken" >/dev/null' EXIT
+          web=$(docker run -d -p 127.0.0.1::8080 -e DOMAIN=:8080 --mount "type=volume,source=$broken,target=/var/lib/aghora-web" aghora-web:ci)
+          # No --rm: its removal can finish after `docker stop` returns, while the volume is still in use.
+          trap 'docker rm -f "$web" >/dev/null; docker volume rm "$broken" >/dev/null' EXIT
           port=$(docker port "$web" 8080/tcp | cut -d: -f2)
           sh deploy/asset-routes.test.sh "$port"
           docker logs "$web" 2>&1 | grep -q 'ASSET RETENTION FAILED'

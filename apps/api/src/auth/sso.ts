@@ -19,6 +19,10 @@ import { startSession, type SignInResult } from './session.js';
  * GET /api/auth/sso opens a normal session and hands the token pair to the web app through a
  * single-use code in the URL fragment (`/sso#code=...`, never sent to any server or logged);
  * the app swaps it for the tokens with POST /api/auth/sso/exchange.
+ *
+ * The SSO cookie exists only on the SSO's own domain. When the app is also served from another
+ * domain (APP_URL), its sign-in link goes to SSO_URL/api/auth/sso?app=1 and the code comes back
+ * to APP_URL. That address comes from the settings, never from the request.
  */
 
 export const SSO_CODE_TTL_MS = 60_000;
@@ -70,22 +74,28 @@ function header(req: FastifyRequest, name: string): string | undefined {
 export async function ssoRoutes(app: FastifyInstance): Promise<void> {
   const { SSO_OWNER_USERNAME: ownerUsername, SSO_PROXY_SECRET: proxySecret } = app.config;
   const enabled = Boolean(ownerUsername && proxySecret);
+  const { APP_URL: appUrl, SSO_URL: ssoUrl } = app.config;
+  const crossDomain = Boolean(appUrl && ssoUrl);
   const codes = new SsoCodeStore();
   // Same limits as password sign-in (10 failures per 15 minutes), keyed by IP only.
   const limiter = new LoginRateLimiter();
   const notFound = () => new DomainError('NOT_FOUND', 404, 'SSO sign-in is not enabled');
 
-  app.get('/api/auth/sso/enabled', async () => ({ enabled }));
+  /** `url`: where sign-in starts, given only to the app on APP_URL. */
+  app.get('/api/auth/sso/enabled', async (req) =>
+    enabled && crossDomain && req.headers.host === new URL(appUrl!).host ? { enabled, url: `${ssoUrl}/api/auth/sso?app=1` } : { enabled },
+  );
 
   // No HEAD twin: a HEAD request must never open a session.
   app.get('/api/auth/sso', { exposeHeadRoute: false }, async (req, reply) => {
     if (!enabled) throw notFound();
     reply.header('cache-control', 'no-store');
+    const base = crossDomain && (req.query as { app?: unknown }).app === '1' ? appUrl! : '';
     const limitKey = `sso|${req.ip}`;
     const fail = (reason: string) => {
       // The reason goes to the log only; the browser learns nothing beyond "failed".
       req.log.warn({ reason, ip: req.ip }, 'SSO sign-in refused');
-      return reply.redirect(FAILURE_PATH, 302);
+      return reply.redirect(`${base}${FAILURE_PATH}`, 302);
     };
     // Only a top-level navigation may sign in: an <img>, fetch or prefetch on a sibling
     // *.urjaai.in site (the SSO cookie is same-site) must not mint sessions. Every current
@@ -118,7 +128,7 @@ export async function ssoRoutes(app: FastifyInstance): Promise<void> {
       ip: req.ip,
       device,
     }));
-    return reply.redirect(`${SUCCESS_PATH}#code=${codes.put(result)}`, 302);
+    return reply.redirect(`${base}${SUCCESS_PATH}#code=${codes.put(result)}`, 302);
   });
 
   /** Swaps a code from GET /api/auth/sso for its token pair, once. */

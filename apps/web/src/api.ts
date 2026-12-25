@@ -228,10 +228,13 @@ export async function login(input: { phone: string; password: string; totp?: str
   setTokens({ accessToken: res.accessToken, refreshToken: res.refreshToken });
 }
 
-/** Whether the owner can sign in through the urjaai SSO (the login page shows the link only then). */
-export async function fetchSsoEnabled(): Promise<boolean> {
-  const res = await api<{ enabled: boolean }>('/api/auth/sso/enabled', { anonymous: true });
-  return res.enabled === true;
+/**
+ * Where the owner's urjaai SSO sign-in starts, or null when it is off (the login page shows the
+ * link only when it is on). It is another address when this one is outside the SSO's domain.
+ */
+export async function fetchSsoUrl(): Promise<string | null> {
+  const res = await api<{ enabled: boolean; url?: string }>('/api/auth/sso/enabled', { anonymous: true });
+  return res.enabled === true ? (res.url ?? '/api/auth/sso') : null;
 }
 
 /** Swaps the single-use code from the SSO redirect (/sso#code=...) for a session. */

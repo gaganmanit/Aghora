@@ -267,12 +267,14 @@ registerDocType<LeadDoc>('lead', {
   },
 });
 
-export async function createLead(tx: Tx, input: LeadCreate, actor: Actor, audit: AuditInfo = {}) {
+/** `id` is given only by the website enquiry form, so that a repeated send cannot add a second lead. */
+export async function createLead(tx: Tx, input: LeadCreate, actor: Actor, audit: AuditInfo = {}, id?: string) {
   await assertRefs(tx, input);
   const leadNo = await nextNumber(tx, LEAD_PREFIX, fyOf(todayIst()));
   const [row] = await tx
     .insert(leads)
     .values({
+      id,
       leadNo,
       name: input.name,
       phone: input.phone,

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { ChartColumn, CircleAlert, HardHat, LockKeyhole, Phone, ReceiptText, ShieldCheck } from 'lucide-react';
-import { ApiError, fetchSsoEnabled, login } from '../api';
+import { ApiError, fetchSsoUrl, login } from '../api';
 import { LogoMark } from '../components/ui/LogoMark';
 import { Button, buttonClass } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -19,7 +19,7 @@ export function LoginPage() {
   // GET /api/auth/sso redirects back here with ?sso=failed when the SSO sign-in is refused.
   const ssoFailed = useRouterState({ select: (s) => (s.location.search as { sso?: unknown }).sso === 'failed' });
   // Any error (offline, older server) just hides the SSO link.
-  const ssoEnabled = useQuery({ queryKey: ['sso-enabled'], queryFn: fetchSsoEnabled, retry: false, staleTime: 5 * 60_000 }).data === true;
+  const ssoUrl = useQuery({ queryKey: ['sso-url'], queryFn: fetchSsoUrl, retry: false, staleTime: 5 * 60_000 }).data;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -98,7 +98,7 @@ export function LoginPage() {
             </Button>
           </form>
 
-          {ssoEnabled && (
+          {ssoUrl && (
             <>
               <div className="my-6 flex items-center gap-3 text-label text-slate-400">
                 <span className="h-px flex-1 bg-slate-200" />
@@ -106,7 +106,7 @@ export function LoginPage() {
                 <span className="h-px flex-1 bg-slate-200" />
               </div>
               {/* A full page load, not a router link: nginx sends it to the SSO and on to the API. */}
-              <a href="/api/auth/sso" className={buttonClass({ variant: 'secondary', size: 'lg', fullWidth: true })}>
+              <a href={ssoUrl} className={buttonClass({ variant: 'secondary', size: 'lg', fullWidth: true })}>
                 <ShieldCheck className="size-5 text-blue-600" aria-hidden="true" />
                 Owner: sign in with urjaai SSO
               </a>

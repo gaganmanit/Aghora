@@ -17,6 +17,15 @@ export function parseTrustProxy(raw: string): TrustProxy {
 /** An unset or empty variable is undefined (docker compose passes `${VAR:-}` as ""). */
 const blankIsUnset = (v: unknown) => (v === '' ? undefined : v);
 
+/** A bare https origin ("https://erp.example.com"), or unset. */
+const origin = z.preprocess(
+  blankIsUnset,
+  z
+    .string()
+    .regex(/^https:\/\/[a-z0-9.-]+(:\d+)?$/, 'Must be an https address with no path, e.g. https://erp.example.com')
+    .optional(),
+);
+
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
   TEST_DATABASE_URL: z.string().min(1).optional(),
@@ -47,6 +56,21 @@ const schema = z.object({
         /^[A-Za-z0-9_-]{32,}$/,
         'SSO_PROXY_SECRET must be at least 32 characters of letters, digits, _ or - (it is pasted into the nginx vhost)',
       )
+      .optional(),
+  ),
+  /**
+   * For an ERP address outside the SSO's own domain, whose browsers never send the SSO cookie:
+   * APP_URL is that address and SSO_URL the ERP address inside the SSO's domain. Owner sign-in
+   * then starts at SSO_URL and comes back to APP_URL. Off unless both are set.
+   */
+  APP_URL: origin,
+  SSO_URL: origin,
+  /** Shared key the website's server sends with each enquiry (POST /api/website-enquiries). Unset: off. */
+  WEBSITE_ENQUIRY_KEY: z.preprocess(
+    blankIsUnset,
+    z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{32,}$/, 'WEBSITE_ENQUIRY_KEY must be at least 32 characters of letters, digits, _ or -')
       .optional(),
   ),
 });
