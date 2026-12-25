@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { formatINR, GST_PORTAL_SEARCH_URL, GSTIN_RE, gstinCheckCharacterOk, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, partyEditSchema, gstinPanMismatch, ERROR_MESSAGES, type LabourSkill, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
+import { formatINR, GST_PORTAL_SEARCH_URL, GSTIN_RE, gstinCheckCharacterOk, GST_STATE_CODES, LABOUR_SKILL_LABEL, LABOUR_SKILLS, PARTY_STATE_NOTE, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, partyEditSchema, gstinPanMismatch, ERROR_MESSAGES, type LabourSkill, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Controller, useForm, useWatch, type Control, type Resolver } from 'react-hook-form';
 import { useSettings } from '../../masterData';
 import { api, ApiError } from '../../api';
@@ -97,6 +97,8 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
     control,
     handleSubmit,
     setError,
+    setValue,
+    getValues,
     formState: { errors },
   } = useForm<PartyValues>({
     resolver: resolverFor(party),
@@ -124,6 +126,16 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
       },
     },
   });
+
+  // Pass 11, 1.5: a new vendor, contractor or client starts in the firm's own state; a GSTIN sets it.
+  const ownState = useSettings(!party && type !== 'labour' && type !== 'partner').data?.get('company.state_code');
+  useEffect(() => {
+    if (!party && typeof ownState === 'string' && !getValues('stateCode') && !getValues('gstin')) setValue('stateCode', ownState);
+  }, [party, ownState, getValues, setValue]);
+  const typedGstin = (useWatch({ control, name: 'gstin' }) ?? '').trim().toUpperCase();
+  useEffect(() => {
+    if (GSTIN_RE.test(typedGstin)) setValue('stateCode', typedGstin.slice(0, 2));
+  }, [typedGstin, setValue]);
 
   type Payload = ReturnType<typeof toPartyPayload> & { confirmDuplicate?: true };
   // A likely duplicate (same GSTIN or PAN) is a question, not an error: the dialog asks once.
@@ -175,8 +187,15 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
             <FormField label="PAN" error={errors.pan?.message}>
               <Input className="uppercase" aria-invalid={!!errors.pan} {...register('pan')} />
             </FormField>
-            <FormField label="State code" hint="2 digits, filled from the GSTIN if left blank" error={errors.stateCode?.message}>
-              <Input inputMode="numeric" aria-invalid={!!errors.stateCode} {...register('stateCode')} />
+            <FormField label="State" hint={GSTIN_RE.test(typedGstin) ? 'From the GSTIN' : PARTY_STATE_NOTE} error={errors.stateCode?.message}>
+              <Select aria-invalid={!!errors.stateCode} {...register('stateCode')}>
+                <option value="">Not set</option>
+                {GST_STATE_CODES.map((st) => (
+                  <option key={st.code} value={st.code}>
+                    {st.code} {st.name}
+                  </option>
+                ))}
+              </Select>
             </FormField>
             {isSupplier(type) && (
               <>

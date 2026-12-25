@@ -18,6 +18,7 @@ import { billFormAmounts, billInterState, billLineAccounts, validQty, type BillF
 import { BillTotals } from './BillTotals';
 import { BILL_LISTS_KEY, billKey, formatQty, type BillDetail } from './types';
 import type { PoBillable, PoSummary } from '../purchase/types';
+import { SetPartyStateButton } from '../masters/PartyQuickEdit';
 
 /** The ledger a purchase-order line posts to: goods received at site, not yet billed (the API's rule). */
 const GRNI_CODE = '2170';
@@ -526,7 +527,10 @@ function BillFormInner({
 
       {stateMissing && (
         <Callout tone="warning" role="alert">
-          {party!.name} has no state or GSTIN, so the GST split cannot be worked out. Set it in Masters, or use 0% GST.
+          <p>{party!.name} has no state or GSTIN, so the GST split cannot be worked out. Set the state, or use 0% GST.</p>
+          <div className="mt-2">
+            <SetPartyStateButton party={party!} />
+          </div>
         </Callout>
       )}
 

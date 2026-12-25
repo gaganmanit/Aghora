@@ -17,6 +17,7 @@ import type { Project } from '../masters/types';
 import { remainingQuantity, useItems, useVendorItems, useVendors, VerificationBadge } from './parts';
 import { fmtQty, indentKey, poKey, type GrnDetail, type IndentDetail, type Item, type PoDetail, type VendorItem, type VendorRow } from './types';
 import { LastRate } from './lastRate';
+import { SetPartyStateButton } from '../masters/PartyQuickEdit';
 
 interface LineValues {
   key: number;
@@ -274,7 +275,7 @@ function Inner({
     gstBps: l.gstBps === '' ? 'Choose the GST rate' : undefined,
   });
   const headErr = {
-    vendorId: !vendorId ? 'Choose the vendor' : vendor && !vendor.stateCode ? 'Set the vendor’s state or GSTIN in Masters first' : undefined,
+    vendorId: !vendorId ? 'Choose the vendor' : vendor && !vendor.stateCode ? 'The vendor has no state, so the GST cannot be worked out.' : undefined,
     projectId: !projectId ? 'Choose the site' : undefined,
     poDate: !/^\d{4}-\d{2}-\d{2}$/.test(poDate) ? 'Choose the date' : undefined,
     expectedDate: expectedDate && expectedDate < poDate ? 'Cannot be before the order date' : undefined,
@@ -496,6 +497,11 @@ function Inner({
                 </option>
               ))}
             </Select>
+            {vendor && !vendor.stateCode && !fromGrn && (
+              <div className="mt-2">
+                <SetPartyStateButton party={vendor} />
+              </div>
+            )}
           </Field>
           <Field label="Deliver to site" className="sm:col-span-2" error={tried ? headErr.projectId : undefined} hint={project ? `${project.siteAddress} · ${stateLabel(project.stateCode)}` : undefined}>
             <Select value={projectId} aria-invalid={tried && !!headErr.projectId} disabled={(!!indent && !po) || !!fromGrn} onChange={(e) => setProjectId(e.target.value)}>

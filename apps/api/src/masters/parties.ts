@@ -12,6 +12,7 @@ import { parties, type PartyType } from '../db/schema/masters.js';
 import { DomainError } from '../errors.js';
 import { rupeesText } from '../alerts/text.js';
 import { labourBalance } from '../labour/wages.js';
+import { getSetting } from './settings.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const listQuery = z.object({
@@ -110,6 +111,19 @@ async function possibleDuplicates(db: DbOrTx, p: { gstin?: string | null; pan?: 
     .orderBy(sql`${parties.gstin} is not distinct from ${p.gstin ?? null} desc`, parties.name);
 }
 
+/** Pass 11, 1.5: the parties a GST state matters for. */
+const STATE_DEFAULT_TYPES: readonly PartyType[] = ['vendor', 'contractor', 'client'];
+
+/**
+ * Pass 11, 1.5: a vendor, contractor or client with no GSTIN and no state starts in the firm's own
+ * state (company.state_code); the form shows it and it can be changed. A GSTIN still sets the state.
+ */
+export async function withDefaultState<T extends { type: PartyType; gstin?: string | null; stateCode?: string | null }>(db: DbOrTx, p: T): Promise<T> {
+  if (!STATE_DEFAULT_TYPES.includes(p.type) || p.gstin || p.stateCode) return p;
+  const own = await getSetting<string | null>(db, 'company.state_code').catch(() => null);
+  return own ? { ...p, stateCode: own } : p;
+}
+
 export async function partyRoutes(app: FastifyInstance): Promise<void> {
   const write = [app.authenticate, requirePermission('masters.write')];
 
@@ -138,7 +152,8 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/parties', { preHandler: write }, async (req, reply) => {
-    const { confirmDuplicate, ...body } = parseParty(() => partyCreateSchema.parse(req.body));
+    const { confirmDuplicate, ...parsed } = parseParty(() => partyCreateSchema.parse(req.body));
+    const body = await withDefaultState(app.db, parsed);
     const matches = await possibleDuplicates(app.db, body);
     if (matches.length > 0 && confirmDuplicate !== true) {
       // A warning, not a refusal: branches can share a PAN. The screen asks "Create anyway?".
