@@ -167,7 +167,7 @@ export function ClientStagesSection({ opening, rows, editable }: SectionProps) {
         {
           label: 'Received',
           cell: (r, set, name) => (
-            <MoneyInput aria-label={name} align="right" value={refOf(r).receivedPaise ?? null} onChange={(p) => set(withAmounts(r, { receivedPaise: p != null && Number.isFinite(p) ? p : 0 }))} />
+            <MoneyInput aria-label={name} align="right" value={refOf(r).receivedPaise || null} onChange={(p) => set(withAmounts(r, { receivedPaise: p != null && Number.isFinite(p) ? p : 0 }))} />
           ),
         },
         { label: 'Proof in Documents', wide: true, cell: (r, set, name) => <ProofPicker row={r} set={set} name={name} /> },
