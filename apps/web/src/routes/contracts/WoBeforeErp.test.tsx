@@ -9,6 +9,7 @@ import { setTokens } from '../../api';
 import { newId } from '../../test-fixtures';
 import { expectEachMessageOnce, testQueryClient } from '../../test-utils';
 import { issuedOrder } from './test-wo';
+import type { WoDetail } from './types';
 import { WoBeforeErp } from './WoBeforeErp';
 
 /** Pass 11, 3.4: work settled before the ERP on a work order. Names are fictional. */
@@ -31,7 +32,7 @@ const settled = {
 
 beforeEach(() => setTokens({ accessToken: 't', refreshToken: 'r' }));
 
-const mount = (order = wo) =>
+const mount = (order: WoDetail = wo) =>
   render(
     <QueryClientProvider client={testQueryClient()}>
       <WoBeforeErp wo={order} canEnter />
