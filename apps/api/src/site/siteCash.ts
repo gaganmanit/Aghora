@@ -15,6 +15,8 @@ import {
   type DocStatus,
   type SiteCashCreate,
   type SiteCashPatch,
+  TRADE_LABEL,
+  type Trade,
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, unassignedSiteCash } from '../accounting/posting.js';
@@ -39,8 +41,10 @@ import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.j
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { siteCashEntries } from '../db/schema/site.js';
+import { items } from '../db/schema/procurement.js';
+import { jobTradesOf } from './tasks.js';
 import { DomainError, conflict } from '../errors.js';
-import { actorAndAudit } from '../procurement/common.js';
+import { actorAndAudit, loadItems } from '../procurement/common.js';
 
 /**
  * Pass 8, 3.7: site cash. A supervisor records what was paid from the site's imprest (1160):
@@ -132,7 +136,21 @@ async function checkEntry(db: DbOrTx, input: SiteCashCreate, user: AuthUser) {
     const [party] = await db.select({ type: parties.type, active: parties.active }).from(parties).where(eq(parties.id, input.labourPartyId!));
     if (!party || party.type !== 'labour' || !party.active) throw new DomainError('SITE_CASH_LABOURER', 422, ERROR_MESSAGES.SITE_CASH_LABOURER);
   }
+  // Pass 12, 3.8: what a spend bought. Kharchi buys nothing; an item comes with its quantity; the trade is the job's.
+  if (!spend && (input.itemId || input.itemQty || input.trade)) throw new DomainError('SITE_CASH_KHARCHI_ITEM', 422, ERROR_MESSAGES.SITE_CASH_KHARCHI_ITEM);
+  if (!!input.itemId !== !!input.itemQty) throw new DomainError('SITE_CASH_ITEM_QTY', 422, ERROR_MESSAGES.SITE_CASH_ITEM_QTY);
+  if (input.itemId) await loadItems(db, [input.itemId]);
+  if (input.trade && !(await jobTradesOf(db, input.projectId)).includes(input.trade as Trade)) {
+    throw new DomainError('TRADE_NOT_ON_JOB', 422, ERROR_MESSAGES.TRADE_NOT_ON_JOB);
+  }
 }
+
+/** Pass 12, 3.8: the bought-item fields of an entry as stored (none on kharchi). */
+const boughtFields = (input: SiteCashCreate) => ({
+  itemId: input.kind === 'spend' ? (input.itemId?.toLowerCase() ?? null) : null,
+  itemQty: input.kind === 'spend' ? (input.itemQty ?? null) : null,
+  trade: input.kind === 'spend' ? ((input.trade as Trade | null | undefined) ?? null) : null,
+});
 
 const columns = {
   id: siteCashEntries.id,
@@ -149,6 +167,12 @@ const columns = {
   labourName: parties.name,
   amountPaise: siteCashEntries.amountPaise,
   note: siteCashEntries.note,
+  // Pass 12, 3.8: what the spend bought.
+  itemId: siteCashEntries.itemId,
+  itemName: items.name,
+  itemUom: items.uom,
+  itemQty: siteCashEntries.itemQty,
+  trade: siteCashEntries.trade,
   status: siteCashEntries.status,
   journalEntryId: siteCashEntries.journalEntryId,
   createdBy: siteCashEntries.createdBy,
@@ -163,7 +187,8 @@ function selectEntries(db: DbOrTx) {
     .from(siteCashEntries)
     .innerJoin(projects, eq(projects.id, siteCashEntries.projectId))
     .leftJoin(accounts, eq(accounts.id, siteCashEntries.accountId))
-    .leftJoin(parties, eq(parties.id, siteCashEntries.labourPartyId));
+    .leftJoin(parties, eq(parties.id, siteCashEntries.labourPartyId))
+    .leftJoin(items, eq(items.id, siteCashEntries.itemId));
 }
 
 export async function getSiteCash(db: DbOrTx, id: string) {
@@ -215,6 +240,7 @@ export async function createSiteCash(tx: Tx, input: SiteCashCreate, user: AuthUs
       labourPartyId: input.kind === 'kharchi' ? input.labourPartyId! : null,
       amountPaise: input.amountPaise,
       note: input.note || null,
+      ...boughtFields(input),
       createdBy: user.id,
     })
     .returning({ id: siteCashEntries.id });
@@ -222,6 +248,29 @@ export async function createSiteCash(tx: Tx, input: SiteCashCreate, user: AuthUs
   await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'site_cash_entries', entityId: row!.id, after });
   // Pass 11, 3.7: the spend saves as before; the answer says how short the site's cash is now.
   return { ...after, cashShortPaise: await cashShortPaise(tx, input.projectId) };
+}
+
+/**
+ * Pass 12, 3.8: what posted cash spends bought on a project, by trade and item (read by the job's
+ * money, 4.7), marked "Bought in cash, not in stock". It writes no stock movement and no journal
+ * line: the spend's own entry is as it always was.
+ */
+export async function cashPurchasesByTrade(db: DbOrTx, projectId: string) {
+  const rows = await db
+    .select({
+      trade: siteCashEntries.trade,
+      itemId: siteCashEntries.itemId,
+      itemName: items.name,
+      uom: items.uom,
+      qty: sql<string>`sum(${siteCashEntries.itemQty})::numeric(14,3)::text`,
+      paise: sql<number>`sum(${siteCashEntries.amountPaise})::bigint`.mapWith(Number),
+    })
+    .from(siteCashEntries)
+    .innerJoin(items, eq(items.id, siteCashEntries.itemId))
+    .where(and(eq(siteCashEntries.projectId, projectId), eq(siteCashEntries.kind, 'spend'), eq(siteCashEntries.status, 'posted')))
+    .groupBy(siteCashEntries.trade, siteCashEntries.itemId, items.name, items.uom)
+    .orderBy(siteCashEntries.trade, items.name);
+  return rows.map((r) => ({ ...r, label: r.trade ? TRADE_LABEL[r.trade as Trade] : 'Not assigned', note: 'Bought in cash, not in stock' as const }));
 }
 
 export async function updateSiteCash(tx: Tx, id: string, patch: SiteCashPatch, user: AuthUser, audit: AuditInfo = {}, expectedRevision?: string) {
@@ -238,11 +287,20 @@ export async function updateSiteCash(tx: Tx, id: string, patch: SiteCashPatch, u
     labourPartyId: locked.labourPartyId,
     amountPaise: locked.amountPaise,
     note: locked.note,
+    itemId: locked.itemId,
+    itemQty: locked.itemQty,
+    trade: locked.trade,
     ...patch,
   });
   // Switching the kind drops the other kind's field.
   if (patch.kind === 'spend' && patch.labourPartyId === undefined) merged.labourPartyId = null;
   if (patch.kind === 'kharchi' && patch.accountId === undefined) merged.accountId = null;
+  // Pass 12, 3.8: kharchi buys nothing, so switching to it drops what was bought.
+  if (patch.kind === 'kharchi') {
+    if (patch.itemId === undefined) merged.itemId = null;
+    if (patch.itemQty === undefined) merged.itemQty = null;
+    if (patch.trade === undefined) merged.trade = null;
+  }
   await checkEntry(tx, merged, user);
   const before = await getSiteCash(tx, id);
   await tx
@@ -255,6 +313,7 @@ export async function updateSiteCash(tx: Tx, id: string, patch: SiteCashPatch, u
       labourPartyId: merged.labourPartyId ?? null,
       amountPaise: merged.amountPaise,
       note: merged.note || null,
+      ...boughtFields(merged),
       updatedAt: nextRevision(siteCashEntries.updatedAt),
     })
     .where(eq(siteCashEntries.id, id));

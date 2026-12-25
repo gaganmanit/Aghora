@@ -310,6 +310,13 @@ const siteCashFields = {
   labourPartyId: z.string().uuid().nullish(),
   amountPaise: z.number().int().positive().max(10_000_000_00),
   note: z.string().trim().max(300).nullish(),
+  /**
+   * Pass 12, 3.8: what a spend bought, each optional: the item and its quantity (an item needs a
+   * quantity), and the works job's trade (a TRADES key, checked by the API). Kharchi buys nothing.
+   */
+  itemId: z.string().uuid().nullish(),
+  itemQty: positiveQtySchema.nullish(),
+  trade: z.string().trim().min(1).max(40).nullish(),
 };
 export const siteCashCreateSchema = z.object(siteCashFields).strict();
 export type SiteCashCreate = z.infer<typeof siteCashCreateSchema>;

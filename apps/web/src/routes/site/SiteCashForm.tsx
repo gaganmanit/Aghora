@@ -27,6 +27,12 @@ export interface SiteCashEntry extends DocCreator {
   labourName: string | null;
   amountPaise: number;
   note: string | null;
+  /** Pass 12, 3.8: what a spend bought (all optional). */
+  itemId?: string | null;
+  itemName?: string | null;
+  itemUom?: string | null;
+  itemQty?: string | null;
+  trade?: string | null;
   status: 'draft' | 'submitted' | 'verified' | 'posted' | 'cancelled';
   journalEntryId: string | null;
   createdBy: string;
@@ -86,6 +92,10 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
   const [labourPartyId, setLabourPartyId] = useState('');
   const [amount, setAmount] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  // Pass 12, 3.8: what the spend bought, against the job; it is not taken into stock.
+  const [itemId, setItemId] = useState('');
+  const [itemQty, setItemQty] = useState('');
+  const [trade, setTrade] = useState('');
   const [photos, setPhotos] = useState<File[]>([]);
   const [tried, setTried] = useState(false);
   // What is already on the server, so a retry neither saves the entry nor uploads a photo twice.
@@ -93,6 +103,15 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
   const [uploaded, setUploaded] = useState(0);
   const site = useSiteCash(projectId);
   const labour = useQuery({ queryKey: ['parties', 'labour'], queryFn: () => api<Array<{ id: string; name: string; active: boolean }>>('/api/parties?type=labour') });
+  const itemList = useQuery({ queryKey: ['items', 'site-cash'], queryFn: () => api<Array<{ id: string; name: string; uom: string; active: boolean }>>('/api/items'), enabled: kind === 'spend' });
+  const jobTrades = useQuery({
+    queryKey: ['site-cash', 'trades', projectId],
+    queryFn: () => api<{ trades: Array<{ trade: string; label: string }> }>(`/api/stock/issue-trades?projectId=${projectId}`),
+    enabled: kind === 'spend' && !!projectId,
+    retry: false,
+  });
+  const trades = jobTrades.data?.trades ?? [];
+  const boughtItem = (itemList.data ?? []).find((i) => i.id === itemId);
 
   const errors = {
     projectId: !projectId ? 'Choose the site' : undefined,
@@ -100,6 +119,8 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
     labourPartyId: kind === 'kharchi' && !labourPartyId ? 'Choose the labourer' : undefined,
     amount: !amount || amount <= 0 ? 'Enter the amount' : undefined,
     photos: kind === 'spend' && photos.length === 0 ? 'photo' : undefined,
+    itemId: kind === 'spend' && !itemId && itemQty.trim() ? 'Choose the item bought, or clear the quantity' : undefined,
+    itemQty: kind === 'spend' && itemId && !(/^\d{1,11}(\.\d{1,3})?$/.test(itemQty.trim()) && Number(itemQty) > 0) ? 'Enter the quantity bought' : undefined,
   };
   const valid = Object.values(errors).every((e) => !e);
   // Pass 11, 3.7: the site's cash after the entries waiting and this one, below zero.
@@ -117,6 +138,8 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
           amountPaise: amount!,
           ...(kind === 'spend' ? { accountId } : { labourPartyId }),
           ...(note.trim() ? { note: note.trim() } : {}),
+          ...(kind === 'spend' && itemId ? { itemId, itemQty: itemQty.trim() } : {}),
+          ...(kind === 'spend' && trade && trades.some((t) => t.trade === trade) ? { trade } : {}),
         };
         const e = await api<SiteCashEntry>('/api/site-cash', { method: 'POST', body });
         saved.current = { id: e.id, uploaded: 0 };
@@ -211,6 +234,39 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
               <Input type="date" value={date} max={todayIst()} onChange={(e) => setDate(e.target.value)} />
             </Field>
           </div>
+          {kind === 'spend' && (
+            <fieldset className="space-y-3 rounded-lg border border-slate-200 p-3">
+              <legend className="px-1 text-sm font-medium text-slate-700">What was bought (optional)</legend>
+              <p className="text-label text-slate-500">Counted on the job by trade. Bought in cash, not in stock.</p>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Item" error={show('itemId')}>
+                  <Select value={itemId} onChange={(e) => setItemId(e.target.value)}>
+                    <option value="">No item</option>
+                    {(itemList.data ?? []).filter((i) => i.active || i.id === itemId).map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label={`Quantity${boughtItem ? ` (${boughtItem.uom})` : ''}`} error={show('itemQty')}>
+                  <Input inputMode="decimal" value={itemQty} onChange={(e) => setItemQty(e.target.value)} />
+                </Field>
+              </div>
+              {trades.length > 0 && (
+                <Field label="For which trade?">
+                  <Select value={trade} onChange={(e) => setTrade(e.target.value)}>
+                    <option value="">Not assigned</option>
+                    {trades.map((t) => (
+                      <option key={t.trade} value={t.trade}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+            </fieldset>
+          )}
           <Field label="Note (optional)">
             <Textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'spend' ? 'Diesel for the mixer' : 'Saturday kharchi'} />
           </Field>

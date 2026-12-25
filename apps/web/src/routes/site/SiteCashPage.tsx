@@ -1,4 +1,4 @@
-import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, ERROR_MESSAGES, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL, siteCashDayWarning } from '@aghora/shared';
+import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, ERROR_MESSAGES, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL, siteCashDayWarning, TRADE_LABEL, type Trade } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Calculator, CalendarDays, FolderKanban, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
@@ -233,6 +233,13 @@ function SiteCashView({ e }: { e: SiteCashDetail }) {
               { label: 'Date', icon: CalendarDays, value: formatDate(e.date) },
               e.createdByName && { label: 'Recorded by', icon: UserRound, value: `${e.createdByName}${e.createdByRole ? ` (${e.createdByRole})` : ''}` },
               e.note && { label: 'Note', value: <span className="font-normal whitespace-pre-wrap text-slate-700">{e.note}</span>, wide: true },
+              // Pass 12, 3.8: what the spend bought, against the job.
+              e.itemId && {
+                label: 'Bought',
+                value: `${Number(e.itemQty ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${e.itemUom ?? ''} ${e.itemName ?? ''}`.trim(),
+                sub: `${e.trade ? `For ${TRADE_LABEL[e.trade as Trade]}. ` : ''}Bought in cash, not in stock.`,
+              },
+              !e.itemId && e.trade && { label: 'For which trade?', value: TRADE_LABEL[e.trade as Trade] },
             ]}
           />
         </Card>

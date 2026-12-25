@@ -617,5 +617,7 @@ export const ERROR_MESSAGES = {
   ATTENDANCE_MORE_THAN_A_DAY: (name: string, job: string, date: string) => `${name} already has a full day on ${job} for ${date}.`,
   EXTRA_LINES_MEASURED: 'A line of this extra is already measured, so it cannot be withdrawn. Cancel those measurements first, or record a credit.',
   TRADE_NOT_ON_JOB: "That trade is not on this site's job. Choose one of the job's trades, or Not assigned.",
+  SITE_CASH_ITEM_QTY: 'Give the item and the quantity bought together, or leave both empty.',
+  SITE_CASH_KHARCHI_ITEM: 'Kharchi is cash given to a labourer, so it buys no item. Record what was bought as a spend.',
   MATERIAL_LIST_EMPTY: 'Nothing on this list has a norm, so there is nothing to put on an indent. Add norms to the list lines first.',
 } as const;
