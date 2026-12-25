@@ -210,6 +210,9 @@ export async function getLead(db: DbOrTx, id: string) {
       validUntil: quotations.validUntil,
       sentAt: quotations.sentAt,
       builtUpSqft: quotations.builtUpSqft,
+      // Pass 11, 2b.8: whole house or trade works, and a works quotation's total.
+      kind: quotations.kind,
+      worksTotalPaise: quotations.worksTotalPaise,
     })
     .from(quotations)
     .where(and(eq(quotations.leadId, id), ne(quotations.status, 'cancelled')))

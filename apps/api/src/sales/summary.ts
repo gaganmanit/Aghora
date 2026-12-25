@@ -57,9 +57,10 @@ export async function salesSummary(db: DbOrTx, today = todayIst()) {
   const [sent] = await db
     .select({
       sentOpen: sql<number>`count(*) filter (where ${quotations.outcome} is null)::int`,
-      sentOpenValuePaise: sql<number>`coalesce(sum(${quotationTiers.totalPaise}) filter (where ${quotations.outcome} is null), 0)`.mapWith(Number),
+      // Pass 11, 2b.8: a works quotation counts its own total (it has no tiers).
+      sentOpenValuePaise: sql<number>`coalesce(sum(coalesce(${quotations.worksTotalPaise}, ${quotationTiers.totalPaise})) filter (where ${quotations.outcome} is null), 0)`.mapWith(Number),
       won: sql<number>`count(*) filter (where ${won})::int`,
-      wonValuePaise: sql<number>`coalesce(sum(${quotationTiers.totalPaise}) filter (where ${won}), 0)`.mapWith(Number),
+      wonValuePaise: sql<number>`coalesce(sum(coalesce(${quotations.worksTotalPaise}, ${quotationTiers.totalPaise})) filter (where ${won}), 0)`.mapWith(Number),
     })
     .from(quotations)
     .innerJoin(leads, eq(leads.id, quotations.leadId))

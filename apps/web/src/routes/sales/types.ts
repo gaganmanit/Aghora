@@ -140,6 +140,9 @@ export interface LeadDetail extends LeadRow {
     sentAt: string | null;
     builtUpSqft: string;
     tiers: TierTotals;
+    /** Pass 11, 2b.8: absent from older servers, read as turnkey. */
+    kind?: QuotationKind;
+    worksTotalPaise?: number | null;
   }[];
   bookings: { id: string; bookingNo: string; stage: BookingStage; kind: SalePath; agreementValuePaise: number; bookingDate: string }[];
   /** Pass 9, 2.2: photos and files from the site visit. */
@@ -186,6 +189,9 @@ export interface QuoteRow {
   createdAt: string;
   latest: boolean;
   tiers: TierTotals;
+  /** Pass 11, 2b.8: absent from older servers, read as turnkey. */
+  kind?: QuotationKind;
+  worksTotalPaise?: number | null;
 }
 
 export interface QuoteTierLine {

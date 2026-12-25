@@ -67,7 +67,7 @@ export function QuotationsPage() {
         <div className="min-w-44">
           <p className="font-medium text-slate-900">{r.leadName}</p>
           <p className="mt-0.5 truncate text-label text-slate-500">
-            {sqft(r.builtUpSqft)}
+            {r.kind === 'works' ? 'Trade works' : sqft(r.builtUpSqft)}
             {r.location ? ` · ${r.location}` : ''}
           </p>
         </div>
@@ -78,12 +78,23 @@ export function QuotationsPage() {
         header: t[0]!.toUpperCase() + t.slice(1),
         numeric: true,
         hideOnSmall: t !== 'smart',
-        cell: (r) => (
+        cell: (r) =>
+          // Pass 11, 2b.8: a works quotation has one total, shown in the middle column.
+          r.kind === 'works' ? (
+            t === 'smart' ? (
+              <span className={cn('whitespace-nowrap', r.outcome === 'accepted' ? 'font-semibold text-emerald-700' : 'text-slate-700')}>
+                {compactINR(r.worksTotalPaise ?? 0)}
+                <span className="block text-micro font-medium text-slate-500">{r.outcome === 'accepted' ? 'Accepted' : 'Trade works'}</span>
+              </span>
+            ) : (
+              <span className="text-slate-300">—</span>
+            )
+          ) : (
           <span className={cn('whitespace-nowrap', r.acceptedTier === t ? 'font-semibold text-emerald-700' : 'text-slate-700')}>
             {compactINR(r.tiers[t])}
             {r.acceptedTier === t && <span className="block text-micro font-medium">Accepted</span>}
           </span>
-        ),
+          ),
       }),
     ),
     {
@@ -134,7 +145,7 @@ export function QuotationsPage() {
             : {
                 icon: FileSpreadsheet,
                 title: 'No quotations yet',
-                description: me && can(me.role, 'quotes.create') ? 'Open a lead and choose New quotation to price their house in all three tiers.' : undefined,
+                description: me && can(me.role, 'quotes.create') ? 'Open a lead and choose New quotation: a whole house in three tiers, or trade works from the rate list.' : undefined,
               }
         }
         mobileCard={(r) => (
@@ -144,11 +155,17 @@ export function QuotationsPage() {
                 <p className="truncate text-[15px] font-medium text-slate-900">{r.leadName}</p>
                 <p className="mt-0.5 text-label text-slate-500 tabular-nums">
                   {r.docNo ?? 'Draft'}
-                  {r.version > 1 ? ` v${r.version}` : ''} · {sqft(r.builtUpSqft)}
+                  {r.version > 1 ? ` v${r.version}` : ''} · {r.kind === 'works' ? 'Trade works' : sqft(r.builtUpSqft)}
                 </p>
               </div>
               <QuoteStatusBadge quote={r} size="sm" />
             </div>
+            {r.kind === 'works' ? (
+              <div className={cn('rounded-md border px-2 py-1', r.outcome === 'accepted' ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50/70')}>
+                <p className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase">Trade works, incl. GST</p>
+                <p className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums">{compactINR(r.worksTotalPaise ?? 0)}</p>
+              </div>
+            ) : (
             <div className="grid grid-cols-3 gap-1.5">
               {QUOTE_TIERS.map((t) => (
                 <div key={t} className={cn('rounded-md border px-2 py-1', r.acceptedTier === t ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50/70')}>
@@ -157,6 +174,7 @@ export function QuotationsPage() {
                 </div>
               ))}
             </div>
+            )}
           </div>
         )}
       />

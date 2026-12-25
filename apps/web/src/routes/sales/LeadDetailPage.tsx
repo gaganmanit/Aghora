@@ -299,7 +299,7 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
               }
             >
               {lead.quotations.length === 0 ? (
-                <EmptyState icon={FileText} title="No quotation yet" description="Price the house in all three tiers from the rate card." className="py-8" />
+                <EmptyState icon={FileText} title="No quotation yet" description="Price the house in three tiers, or quote trade works from the rate list." className="py-8" />
               ) : (
                 <ul className="divide-y divide-slate-100">
                   {lead.quotations.map((q) => (
@@ -310,11 +310,17 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
                             {q.docNo ?? 'Draft quotation'}
                             {q.version > 1 && <span className="ml-1.5 text-slate-500">v{q.version}</span>}
                             <span className="ml-2 text-label font-normal text-slate-500">
-                              {sqft(q.builtUpSqft)} · {formatDate(q.quoteDate)}
+                              {q.kind === 'works' ? 'Trade works' : sqft(q.builtUpSqft)} · {formatDate(q.quoteDate)}
                             </span>
                           </span>
                           <QuoteStatusBadge quote={q} size="sm" />
                         </div>
+                        {q.kind === 'works' ? (
+                          <div className={cn('mt-2 rounded-lg border px-2.5 py-1.5', q.outcome === 'accepted' ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50/60')}>
+                            <p className="text-label font-medium text-slate-500">Trade works, incl. GST</p>
+                            <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">{compactINR(q.worksTotalPaise ?? 0)}</p>
+                          </div>
+                        ) : (
                         <div className="mt-2 grid grid-cols-3 gap-2">
                           {QUOTE_TIERS.map((t) => (
                             <div key={t} className={cn('rounded-lg border px-2.5 py-1.5', q.acceptedTier === t ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50/60')}>
@@ -323,6 +329,7 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
                             </div>
                           ))}
                         </div>
+                        )}
                       </Link>
                     </li>
                   ))}

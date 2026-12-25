@@ -33,6 +33,8 @@ import {
   type QuoteTier,
   type Role,
   TRADE_LABEL,
+  tradesOf,
+  WHATSAPP_TEXT_LIMIT,
   worksMargin,
 } from '@aghora/shared';
 import { nextNumber } from '../accounting/numbering.js';
@@ -448,6 +450,9 @@ export async function listQuotations(db: DbOrTx, f: { status?: DocStatus; leadId
       validUntil: quotations.validUntil,
       builtUpSqft: quotations.builtUpSqft,
       discountBps: quotations.discountBps,
+      // Pass 11, 2b.8: whole house or trade works, and a works quotation's total.
+      kind: quotations.kind,
+      worksTotalPaise: quotations.worksTotalPaise,
       sentAt: quotations.sentAt,
       createdBy: quotations.createdBy,
       createdAt: quotations.createdAt,
@@ -642,7 +647,7 @@ registerDocType<QuoteDoc>(DOC_TYPE, {
         status: quotations.status,
         date: quotations.quoteDate,
         amountPaise: smartTotal,
-        narration: sql<string>`${leads.name} || ' · three-tier quotation'`,
+        narration: sql<string>`${leads.name} || case when ${quotations.kind} = 'works' then ' · trade works quotation' else ' · three-tier quotation' end`,
         createdBy: quotations.createdBy,
         createdAt: quotations.createdAt,
         discount: quotations.discountBps,
@@ -825,6 +830,18 @@ export async function quoteShareText(db: DbOrTx, id: string): Promise<{ phone: s
   if (q.status !== 'posted' || !q.docNo) throw new DomainError('QUOTE_NOT_POSTED', 409, ERROR_MESSAGES.QUOTE_NOT_POSTED);
   const company = (await getSetting<string | null>(db, 'company.name').catch(() => null)) || 'Aghora Buildcon';
   const where = q.siteLocation ?? q.lead.location;
+  if (q.kind === 'works' && q.works) {
+    // Pass 11, 2b.8: the trades and the total with GST; never our cost or the list rate.
+    const trades = tradesOf(q.lines).map((t) => TRADE_LABEL[t]);
+    const tail = `${where ? ` at ${where}` : ''}: ${rupees(q.works.totalPaise)} including GST (${q.lines.length} ${q.lines.length === 1 ? 'item' : 'items'}). Valid till ${longDate(q.validUntil)}. – ${company}`;
+    const head = `Dear ${q.lead.name}, our quotation ${q.docNo} v${q.version} for `;
+    // Keep within the WhatsApp limit: drop trades from the end, saying how many are left out.
+    let named = trades.join(', ');
+    for (let keep = trades.length; keep > 0 && (head + named + tail).length > WHATSAPP_TEXT_LIMIT; keep--) {
+      named = keep > 1 ? `${trades.slice(0, keep - 1).join(', ')} and ${trades.length - keep + 1} more trades` : `${trades.length} trades`;
+    }
+    return { phone: q.lead.phone, text: (head + named + tail).slice(0, WHATSAPP_TEXT_LIMIT), filename: `${q.docNo.replaceAll('/', '-')}-v${q.version}.pdf` };
+  }
   const rates = q.tiers.map((t) => `${TIER_LABEL[t.tier]} ${rupees(t.ratePaise)}`).join(', ');
   const text = `Dear ${q.lead.name}, our quotation ${q.docNo} v${q.version} for your ${formatSqft(q.builtUpSqft)} house${where ? ` at ${where}` : ''}: ${rates} per sq ft before GST. Valid till ${longDate(q.validUntil)}. – ${company}`;
   return { phone: q.lead.phone, text, filename: `${q.docNo.replaceAll('/', '-')}-v${q.version}.pdf` };
