@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { DASHBOARD_ITEM, NAV_GROUPS, NAV_ITEMS, groupItems, groupedNav, mobileNav, visibleNav } from './nav';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DASHBOARD_ITEM, NAV_GROUPS, NAV_ITEMS, NAV_OPEN_KEY, groupItems, groupedNav, isGroupOpen, mobileNav, navItemFor, readOpenGroups, visibleNav, writeOpenGroup, type NavGroup } from './nav';
 
 const labels = (role: Parameters<typeof visibleNav>[0]) => visibleNav(role).map((i) => i.label);
 
@@ -57,5 +57,25 @@ describe('phone tabs', () => {
   it('manager tabs unchanged', () => {
     expect(mobileNav('manager').tabs.map((i) => i.path)).toEqual(['/', '/approvals', '/vouchers', '/labour']);
     expect(mobileNav('accountant').tabs.map((i) => i.path)).toEqual(['/', '/vouchers', '/bills', '/invoices']);
+  });
+});
+
+// Pass 11, 4.11 (research U2): the sidebar's groups fold.
+describe('folding groups', () => {
+  beforeEach(() => localStorage.clear());
+  it('groups start folded except Overview and the current one', () => {
+    const open = (g: NavGroup) => isGroupOpen(g, navItemFor('/vouchers/123')?.group, readOpenGroups());
+    expect(NAV_GROUPS.filter(open)).toEqual(['Overview', 'Accounting']);
+    expect(NAV_GROUPS.filter((g) => isGroupOpen(g, navItemFor('/')?.group, readOpenGroups()))).toEqual(['Overview']);
+  });
+  it('an opened group is remembered', () => {
+    writeOpenGroup('Purchase', true);
+    writeOpenGroup('Overview', false);
+    expect(JSON.parse(localStorage.getItem(NAV_OPEN_KEY)!)).toEqual({ Purchase: true, Overview: false });
+    const stored = readOpenGroups();
+    expect(NAV_GROUPS.filter((g) => isGroupOpen(g, 'Site', stored))).toEqual(['Purchase', 'Site']);
+    // A broken value is ignored.
+    localStorage.setItem(NAV_OPEN_KEY, 'not json');
+    expect(readOpenGroups()).toEqual({});
   });
 });

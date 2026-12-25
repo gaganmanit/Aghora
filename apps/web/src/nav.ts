@@ -158,3 +158,37 @@ export function navItemFor(pathname: string): NavItem | undefined {
   if (/^\/quotations\/[^/]+\/agreement\/?$/.test(pathname)) return NAV_ITEMS.find(i => i.path === '/agreements');
   return NAV_ITEMS.find((i) => pathname === i.path || pathname.startsWith(`${i.path}/`));
 }
+
+/**
+ * Pass 11, 4.11 (research U2): the sidebar's groups fold. Overview and the current page's group start
+ * open; the user's own opening and closing is kept in this browser. The current page's group is always
+ * open, so its link shows. The phone's tabs and More are unchanged.
+ */
+export const NAV_OPEN_KEY = 'aghora.nav.open';
+export type OpenGroups = Partial<Record<NavGroup, boolean>>;
+
+export function readOpenGroups(): OpenGroups {
+  try {
+    const raw = localStorage.getItem(NAV_OPEN_KEY);
+    const v: unknown = raw ? JSON.parse(raw) : {};
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v).filter(([k, b]) => (NAV_GROUPS as readonly string[]).includes(k) && typeof b === 'boolean')) as OpenGroups;
+  } catch {
+    return {};
+  }
+}
+
+export function writeOpenGroup(group: NavGroup, open: boolean): OpenGroups {
+  const next = { ...readOpenGroups(), [group]: open };
+  try {
+    localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(next));
+  } catch {
+    // Private mode or a full store: the choice lasts until the page reloads.
+  }
+  return next;
+}
+
+export function isGroupOpen(group: NavGroup, current: NavGroup | undefined, stored: OpenGroups): boolean {
+  if (group === current) return true;
+  return stored[group] ?? group === 'Overview';
+}

@@ -31,11 +31,12 @@ import {
 import { useEffect, useState } from 'react';
 import { logout } from '../api';
 import { useHasSession, useMe, type SessionUser } from '../auth';
-import { groupItems, groupedNav, mobileNav, navItemFor, type NavItem } from '../nav';
+import { groupItems, groupedNav, isGroupOpen, mobileNav, navItemFor, readOpenGroups, writeOpenGroup, type NavGroup, type NavItem, type OpenGroups } from '../nav';
 import { NotificationBell } from '../routes/alerts/notifications';
 import { todayIst } from '../workflow';
 import { inboxQuery } from './WorkflowActions';
 import { useWaitingCount } from './WaitingBadge';
+import { SearchBox, SearchButton } from './Search';
 import { Avatar } from './ui/Avatar';
 import { CountBadge } from './ui/Badge';
 import { Button, buttonClass } from './ui/Button';
@@ -184,6 +185,9 @@ function SidebarLink({ item, badge }: { item: NavItem; badge?: number }) {
 }
 
 function Sidebar({ me, pending, onLogout }: { me: SessionUser; pending: number; onLogout: () => void }) {
+  const current = useRouterState({ select: (s) => navItemFor(s.location.pathname)?.group });
+  const [stored, setStored] = useState<OpenGroups>(readOpenGroups);
+  const toggle = (group: NavGroup, open: boolean) => setStored(writeOpenGroup(group, open));
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col bg-slate-950 md:flex print:hidden">
       <div className="flex h-14 shrink-0 items-center gap-2.5 px-5">
@@ -191,17 +195,37 @@ function Sidebar({ me, pending, onLogout }: { me: SessionUser; pending: number; 
         <span className="truncate text-[15px] font-semibold tracking-tight text-white">Aghora Buildcon</span>
         <span className="rounded border border-slate-700 px-1.5 py-px text-[10px] font-semibold tracking-wider text-slate-400">ERP</span>
       </div>
-      <nav aria-label="Main" className="flex-1 space-y-6 overflow-y-auto px-3 pt-4 pb-6 [scrollbar-width:thin]">
-        {groupedNav(me.role).map(({ group, items }) => (
-          <div key={group}>
-            <p className="mb-1.5 px-3 text-micro font-semibold tracking-wider text-slate-500 uppercase">{group}</p>
-            <div className="space-y-0.5">
-              {items.map((i) => (
-                <SidebarLink key={i.path} item={i} badge={i.path === '/approvals' ? pending : undefined} />
-              ))}
+      <nav aria-label="Main" className="flex-1 space-y-3 overflow-y-auto px-3 pt-4 pb-6 [scrollbar-width:thin]">
+        {groupedNav(me.role).map(({ group, items }) => {
+          // Pass 11, 4.11 (research U2): the groups fold; Overview and the current page's group start open.
+          const open = isGroupOpen(group, current, stored);
+          const id = `nav-group-${group.toLowerCase()}`;
+          return (
+            <div key={group}>
+              {group === current ? (
+                <p className="mb-1.5 px-3 pt-1 text-micro font-semibold tracking-wider text-slate-500 uppercase">{group}</p>
+              ) : (
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={id}
+                  onClick={() => toggle(group, !open)}
+                  className="mb-1 flex min-h-8 w-full items-center justify-between rounded-md px-3 text-micro font-semibold tracking-wider text-slate-500 uppercase hover:bg-slate-900 hover:text-slate-300"
+                >
+                  {group}
+                  <ChevronDown className={cn('size-3.5 transition-transform', !open && '-rotate-90')} aria-hidden="true" />
+                </button>
+              )}
+              {open && (
+                <div id={id} className="space-y-0.5">
+                  {items.map((i) => (
+                    <SidebarLink key={i.path} item={i} badge={i.path === '/approvals' ? pending : undefined} />
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </nav>
       <div className="border-t border-slate-800/80 p-3">
         <DropdownMenu
@@ -256,6 +280,8 @@ function TopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void }) {
           ))}
         </ol>
       </nav>
+      {/* Pass 11, 4.11: one search box for records and screens. */}
+      <SearchBox role={me.role} />
       <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-label font-medium text-slate-600 lg:inline-flex">
         <CalendarDays className="size-3.5 text-slate-400" aria-hidden="true" />
         {fyLabel}
@@ -297,6 +323,7 @@ function MobileTopBar({ me, onLogout }: { me: SessionUser; onLogout: () => void 
         <LogoMark />
       </Link>
       <span className="min-w-0 flex-1 truncate text-base font-semibold text-slate-900">{title}</span>
+      <SearchButton role={me.role} />
       {/* Pass 9, 3.6: the New menu on the phone, so a supervisor issues material or records cash in two taps. */}
       {create.length > 0 && (
         <DropdownMenu
