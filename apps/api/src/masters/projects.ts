@@ -7,6 +7,7 @@ import { auditContext, writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
+import { dmsDocuments } from '../db/schema/dms.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { projectCloseRoutes } from './projectClose.js';
@@ -123,14 +124,41 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       if (sameAccount && before.reraAccountFrom && reraAccountFrom !== before.reraAccountFrom && !body.reason) {
         throw new DomainError('RERA_FROM_REASON', 422, ERROR_MESSAGES.RERA_FROM_REASON);
       }
-      const [after] = await tx.update(projects).set({ reraNo: body.reraNo, reraAccountId: body.reraAccountId, reraAccountFrom }).where(eq(projects.id, id)).returning();
+      // Pass 11, 2.5: a RERA number, or the owner's reason the project is exempt, never both. Left
+      // out, the exemption is kept, unless a number is entered now. The app does not judge the
+      // limits of section 3(2); the RERA consultant does.
+      if (body.reraNo && body.exemptReason) throw new DomainError('RERA_NUMBER_OR_EXEMPT', 422, ERROR_MESSAGES.RERA_NUMBER_OR_EXEMPT);
+      const reraExemptReason = body.exemptReason !== undefined ? body.exemptReason ?? null : body.reraNo ? null : before.reraExemptReason;
+      const reraExemptDocumentId = !reraExemptReason ? null : body.exemptDocumentId !== undefined ? body.exemptDocumentId ?? null : before.reraExemptDocumentId;
+      if (reraExemptDocumentId && reraExemptDocumentId !== before.reraExemptDocumentId) {
+        const [paper] = await tx.select({ projectId: dmsDocuments.projectId, archivedAt: dmsDocuments.archivedAt }).from(dmsDocuments).where(eq(dmsDocuments.id, reraExemptDocumentId));
+        if (!paper || paper.archivedAt || paper.projectId !== id) throw new DomainError('RERA_EXEMPT_DOCUMENT', 422, ERROR_MESSAGES.RERA_EXEMPT_DOCUMENT);
+      }
+      const [after] = await tx
+        .update(projects)
+        .set({ reraNo: body.reraNo, reraAccountId: body.reraAccountId, reraAccountFrom, reraExemptReason, reraExemptDocumentId })
+        .where(eq(projects.id, id))
+        .returning();
       await writeAudit(tx, {
         ...auditContext(req),
         action: 'rera',
         entity: 'projects',
         entityId: id,
-        before: { reraNo: before.reraNo, reraAccountId: before.reraAccountId, reraAccountFrom: before.reraAccountFrom },
-        after: { reraNo: body.reraNo, reraAccountId: body.reraAccountId, reraAccountFrom, ...(body.reason ? { reason: body.reason } : {}) },
+        before: {
+          reraNo: before.reraNo,
+          reraAccountId: before.reraAccountId,
+          reraAccountFrom: before.reraAccountFrom,
+          exemptReason: before.reraExemptReason,
+          exemptDocumentId: before.reraExemptDocumentId,
+        },
+        after: {
+          reraNo: body.reraNo,
+          reraAccountId: body.reraAccountId,
+          reraAccountFrom,
+          exemptReason: reraExemptReason,
+          exemptDocumentId: reraExemptDocumentId,
+          ...(body.reason ? { reason: body.reason } : {}),
+        },
       });
       return after!;
     });

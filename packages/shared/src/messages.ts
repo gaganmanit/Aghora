@@ -485,4 +485,7 @@ export const ERROR_MESSAGES = {
   STAGE_BEFORE_ERP_EXISTS: (row: number) => `Row ${row}: this stage is already entered as before the ERP. Enter each stage once.`,
   BEFORE_ERP_ALREADY_DEMANDED: (row: number) => `Row ${row}: this stage already has a demand in the app. Leave it out here, or cancel that demand first.`,
   STAGE_BEFORE_ERP: 'This stage was demanded before the ERP and is in the opening balances, so it is not demanded again.',
+  RERA_REGISTRATION_MISSING: 'Book units only after the project is registered with MP RERA, or record why it is exempt. CA or RERA consultant to confirm.',
+  RERA_NUMBER_OR_EXEMPT: 'Enter the RERA number or the reason the project is exempt, not both.',
+  RERA_EXEMPT_DOCUMENT: 'Choose a paper filed on this project in Documents.',
 } as const;

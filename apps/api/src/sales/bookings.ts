@@ -487,6 +487,9 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       if (unit.status !== 'available') throw new DomainError('UNIT_NOT_AVAILABLE', 409, `Unit ${unit.unitNo} is ${unit.status}`);
       if (unit.share === 'landowner') throw new DomainError('UNIT_LANDOWNER_SHARE', 409, ERROR_MESSAGES.UNIT_LANDOWNER_SHARE);
       await assertDevelopment(tx, unit.projectId);
+      // Pass 11, 2.5: units are booked only once the project has a RERA number or a recorded exemption.
+      const [reg] = await tx.select({ reraNo: projects.reraNo, exempt: projects.reraExemptReason }).from(projects).where(eq(projects.id, unit.projectId));
+      if (!reg?.reraNo && !reg?.exempt) throw new DomainError('RERA_REGISTRATION_MISSING', 422, ERROR_MESSAGES.RERA_REGISTRATION_MISSING);
       await assertPartner(tx, body.channelPartnerId);
       if (body.leadId) {
         const [lead] = await tx.select({ stage: leads.stage }).from(leads).where(eq(leads.id, body.leadId));

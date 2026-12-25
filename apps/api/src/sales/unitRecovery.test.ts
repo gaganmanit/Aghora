@@ -20,7 +20,7 @@ beforeAll(async () => {
   w = await billWorld();
   for (const code of ['1130', '2160']) w.A[code] = (await systemAccount(w.db, code)).id;
   const rows = await w.db.insert(projects).values(['UNIT-REC-A', 'UNIT-REC-B'].map(code => ({
-    code, name: 'Fictional unit recovery ' + code, type: 'development' as const, stateCode: '23', siteAddress: 'Fictional Bhopal site',
+    code, name: 'Fictional unit recovery ' + code, type: 'development' as const, reraNo: 'P-BPL-26-0099', stateCode: '23', siteAddress: 'Fictional Bhopal site',
   }))).returning({ id: projects.id });
   projectId = rows[0]!.id;
   otherProjectId = rows[1]!.id;

@@ -65,7 +65,7 @@ describe('No daily report by 7 pm', () => {
 
 describe('Client demand past due', () => {
   it('demand due 10 Dec unpaid opens a ticket; full receipt resolves it', async () => {
-    const [dev] = await w.db.insert(projects).values({ code: 'DEV-1', name: 'Fictional towers', type: 'development', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
+    const [dev] = await w.db.insert(projects).values({ code: 'DEV-1', name: 'Fictional towers', type: 'development', reraNo: 'P-BPL-26-0099', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
     const unit = ok(await post(w.owner, '/api/units', { projectId: dev!.id, unitNo: 'DUE-1', unitType: '2BHK', areaSqft: '1000', ratePaise: 10_000 }), 201);
     const b = ok(await post(w.accountant, '/api/bookings', {
       unitId: unit.id, client: { partyId: w.clientId }, bookingDate: '2026-12-01', agreementValuePaise: 10_000_000, gstBps: 500, stages: [{ name: 'Plinth', bps: 10000 }],

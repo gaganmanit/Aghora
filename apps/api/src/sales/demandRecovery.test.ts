@@ -17,7 +17,7 @@ const post = (user: Signed, path: string, body: object = {}) => call(w.app, user
 beforeAll(async () => {
   w = await billWorld();
   const [project] = await w.db.insert(projects).values({
-    code: 'DEMAND-RECOVERY', name: 'Fictional recovery project', type: 'development', siteAddress: 'Fictional Bhopal site', stateCode: '23',
+    code: 'DEMAND-RECOVERY', name: 'Fictional recovery project', type: 'development', reraNo: 'P-BPL-26-0099', siteAddress: 'Fictional Bhopal site', stateCode: '23',
   }).returning({ id: projects.id });
   projectId = project!.id;
 });

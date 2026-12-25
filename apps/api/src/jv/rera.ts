@@ -5,6 +5,7 @@ import { ERROR_MESSAGES, fyOf, fyRange, RERA_BEFORE_NOTE, RERA_HOLD_BPS, RERA_NO
 import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
+import { dmsDocuments } from '../db/schema/dms.js';
 import { projects } from '../db/schema/masters.js';
 import { bookingReceipts, bookings } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
@@ -63,8 +64,16 @@ export async function reraAccount(db: DbOrTx, projectId: string) {
     beforePaise = m?.before ?? 0;
   }
   const balancePaise = paidInPaise - takenOutPaise;
+  // Pass 11, 2.5: the recorded exemption, if the project has no RERA number.
+  const [paper] = p.reraExemptDocumentId
+    ? await db.select({ id: dmsDocuments.id, title: dmsDocuments.title }).from(dmsDocuments).where(eq(dmsDocuments.id, p.reraExemptDocumentId))
+    : [];
   return {
     reraNo: p.reraNo,
+    /** Pass 11, 2.5: the account's id, so the owner can record an exemption without changing it. */
+    reraAccountId: p.reraAccountId,
+    exemptReason: p.reraExemptReason,
+    exemptDocument: paper ?? null,
     accountName,
     /** The day the account was designated: paid in and taken out count from it. */
     accountFrom: p.reraAccountFrom,

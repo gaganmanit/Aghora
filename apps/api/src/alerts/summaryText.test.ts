@@ -27,7 +27,7 @@ async function overdueDemand() {
 beforeAll(async () => {
   w = await billWorld();
   const [site] = await w.db.insert(projects).values({ code: 'SITE-A', name: 'Fictional site A', type: 'turnkey', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
-  const [dev] = await w.db.insert(projects).values({ code: 'DEV-S', name: 'Fictional towers', type: 'development', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
+  const [dev] = await w.db.insert(projects).values({ code: 'DEV-S', name: 'Fictional towers', type: 'development', reraNo: 'P-BPL-26-0099', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
   devId = dev!.id;
   const [labour] = await w.db.insert(parties).values({ type: 'labour', name: 'Fictional mason' }).returning({ id: parties.id });
   await w.db.insert(attendance).values({ projectId: site!.id, partyId: labour!.id, date: '2026-12-22', status: 'P', markedBy: w.owner.id });

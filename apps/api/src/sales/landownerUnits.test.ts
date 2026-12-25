@@ -17,7 +17,7 @@ const book = (unitId: string) =>
 
 beforeAll(async () => {
   w = await voucherWorld();
-  const [p] = await w.db.insert(projects).values({ code: 'LO-1', name: 'Fictional landowner tower', type: 'development', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
+  const [p] = await w.db.insert(projects).values({ code: 'LO-1', name: 'Fictional landowner tower', type: 'development', reraNo: 'P-BPL-26-0099', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
   projectId = p!.id;
   ok(await call(w.app, w.manager, 'POST', '/api/units/bulk', {
     projectId,

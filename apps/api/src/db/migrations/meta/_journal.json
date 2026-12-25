@@ -785,6 +785,13 @@
       "when": 1797307500000,
       "tag": "0119_quote_tiers_checked",
       "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1797307600000,
+      "tag": "0120_project_rera_exemption",
+      "breakpoints": true
     }
   ]
 }

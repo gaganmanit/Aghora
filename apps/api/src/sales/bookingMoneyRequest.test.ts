@@ -15,7 +15,7 @@ const read = (response: { statusCode: number; body: string; json(): any }, statu
 beforeAll(async () => {
   w = await billWorld();
   projectId = (await w.db.insert(projects).values({ code: 'BOOK-MONEY-RECOVERY', name: 'Fictional receipt recovery development',
-    type: 'development', stateCode: '23', siteAddress: 'Fictional Bhopal site' }).returning({ id: projects.id }))[0]!.id;
+    type: 'development', reraNo: 'P-BPL-26-0099', stateCode: '23', siteAddress: 'Fictional Bhopal site' }).returning({ id: projects.id }))[0]!.id;
 }, 60_000);
 afterAll(async () => { await w?.ctx.close(); });
 

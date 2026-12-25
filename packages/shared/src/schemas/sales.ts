@@ -494,6 +494,10 @@ export const projectReraSchema = z
     reraAccountFrom: dateSchema.nullish(),
     /** Pass 9, 2.6: why the date changes (needed when it does). */
     reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300).nullish(),
+    /** Pass 11, 2.5: why the project is exempt from RERA registration, instead of a number. */
+    exemptReason: z.string().trim().min(10, "Say why, in at least 10 characters").max(300, "Keep it under 300 characters").nullish(),
+    /** Pass 11, 2.5: the filed paper for the exemption (Documents, on this project). */
+    exemptDocumentId: uuid.nullish(),
   })
   .strict();
 

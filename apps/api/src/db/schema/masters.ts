@@ -107,11 +107,16 @@ export const projects = pgTable(
     reraAccountId: uuid('rera_account_id'),
     /** Pass 9, 2.6: the day the RERA account was designated; money counts from it. */
     reraAccountFrom: date('rera_account_from'),
+    /** Pass 11, 2.5: why a development project is exempt from RERA registration (the owner's words). */
+    reraExemptReason: text('rera_exempt_reason'),
+    /** Pass 11, 2.5: the filed paper for the exemption, if there is one; references dms_documents. */
+    reraExemptDocumentId: uuid('rera_exempt_document_id'),
   },
   (t) => [
     check('projects_type_check', sql`${t.type} in ('turnkey', 'development')`),
     check('projects_status_check', sql`${t.status} in ('active', 'closed')`),
     /** Review M-3 (0075): one RERA account per project. */
     uniqueIndex('projects_rera_account_unique').on(t.reraAccountId).where(sql`${t.reraAccountId} is not null`),
+    check('projects_rera_exempt_reason_check', sql`${t.reraExemptReason} is null or length(btrim(${t.reraExemptReason})) between 10 and 300`),
   ],
 );

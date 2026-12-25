@@ -81,6 +81,9 @@ describe('RERA account', () => {
     const r = ok(await call(w.app, w.accountant, 'GET', `/api/projects/${devId}/rera-account`));
     expect(r).toEqual({
       reraNo: 'P-BPL-26-1234',
+      reraAccountId: reraBank,
+      exemptReason: null,
+      exemptDocument: null,
       accountName: 'Fictional RERA designated account',
       accountFrom: '2026-12-01',
       beforePaise: 0,
