@@ -20,6 +20,7 @@ import { materialNorms, workOrderItems } from './contracts.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { items } from './procurement.js';
+import { jobLines } from './sales.js';
 import { DOC_STATUSES, postedCheckSql, vouchers } from './vouchers.js';
 import { accounts, journalEntries } from './accounting.js';
 
@@ -152,6 +153,8 @@ export const dprWork = pgTable(
     woItemId: uuid('wo_item_id').references(() => workOrderItems.id),
     contractorId: uuid('contractor_id').references(() => parties.id),
     normId: uuid('norm_id').references(() => materialNorms.id),
+    /** Pass 12, 1.7: the job line this work is against (a rough guide; billing reads only measurements). */
+    jobLineId: uuid('job_line_id').references(() => jobLines.id),
   },
   (t) => [
     unique('dpr_work_line_unique').on(t.dprId, t.lineNo),

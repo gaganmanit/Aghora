@@ -27,6 +27,9 @@ describe('the Job screen (Pass 12, 1.6)', () => {
     const cards = within(list).getAllByRole('listitem');
     expect(cards[0]!.textContent).toContain('Interior paint · 900 of 1,450 sq ft · Hall, Bedroom 1');
     expect(cards[1]!.textContent).toContain('Vitrified tiles, laying only · 0 of 400 sq ft');
+    // 1.7: the daily reports' rough figure, apart from the measured one.
+    expect(within(cards[0]!).getByText('About 300 sq ft from daily reports (not measured)')).toBeTruthy();
+    expect(within(cards[1]!).queryByText(/from daily reports/)).toBeNull();
     expect(screen.getByText('Mrs A. Sharma (fictional)')).toBeTruthy();
     expect(screen.getByText('14 Kolar Road, Bhopal')).toBeTruthy();
     expect(screen.getByText('Extra coat on the balcony wall')).toBeTruthy();

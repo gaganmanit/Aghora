@@ -96,10 +96,12 @@ export const dprWorkSchema = z
     contractorId: uuid.nullish(),
     /** Material norm to check the day's issues against. */
     normId: uuid.nullish(),
+    /** Pass 12, 1.7: the job line this work is against; its unit is the row's unit. */
+    jobLineId: uuid.nullish(),
   })
   .strict()
   .superRefine((w, ctx) => {
-    if ((w.qty == null) !== (w.uom == null)) ctx.addIssue({ code: "custom", path: ["uom"], message: "Give quantity and unit together" });
+    if ((w.qty == null) !== (w.uom == null) && !w.jobLineId) ctx.addIssue({ code: "custom", path: ["uom"], message: "Give quantity and unit together" });
     if (w.normId && w.qty == null) ctx.addIssue({ code: "custom", path: ["qty"], message: "A norm check needs the quantity done" });
   });
 export type DprWork = z.infer<typeof dprWorkSchema>;

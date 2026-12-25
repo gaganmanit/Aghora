@@ -1,4 +1,4 @@
-import { HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type HindranceCategory, type Weather, RECOVERY, CONFLICT_MESSAGES, trimQty } from '@aghora/shared';
+import { HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type HindranceCategory, type Weather, RECOVERY, CONFLICT_MESSAGES, trimQty, TRADE_LABEL, type Trade } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Boxes, ClipboardList, Copy, HardHat, Minus, Plus, Send, Trash2, TriangleAlert, Truck } from 'lucide-react';
@@ -39,6 +39,18 @@ interface Work {
   uom: string;
   pct: string;
   normId: string;
+  /** Pass 12, 1.7: the job line this work is against ('' when none); its unit is the row's unit. */
+  jobLineId: string;
+}
+/** Pass 12, 1.7: a line of the site's trade works jobs, from the day's context. No rate. */
+interface JobLineChoice {
+  id: string;
+  bookingNo: string;
+  lineNo: number;
+  trade: Trade;
+  description: string;
+  unit: string;
+  unitLabel: string;
 }
 interface Mat {
   key: number;
@@ -148,6 +160,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
           uom: w.uom ?? '',
           pct: w.pctComplete == null ? '' : String(w.pctComplete),
           normId: w.normId ?? '',
+          jobLineId: (w as { jobLineId?: string | null }).jobLineId ?? '',
         }))
       : [],
   );
@@ -271,6 +284,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
       woItemId: w.woItemId || null,
       contractorId: w.contractorId || null,
       normId: w.normId || null,
+      ...(w.jobLineId ? { jobLineId: w.jobLineId } : {}),
     })),
     materials: mats.map((m) => ({
       itemId: m.itemId,
@@ -442,12 +456,21 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
     setWork(
       previous.workLines.map((l) => {
         const i = l.woItemId ? woItem.get(l.woItemId) : undefined;
-        return { key: k(), activity: l.description, location: '', woItemId: i?.id ?? '', contractorId: i?.contractorId ?? '', qty: '', uom: i?.uom ?? '', pct: '', normId: i?.normId ?? '' };
+        return { key: k(), activity: l.description, location: '', woItemId: i?.id ?? '', contractorId: i?.contractorId ?? '', qty: '', uom: i?.uom ?? '', pct: '', normId: i?.normId ?? '', jobLineId: '' };
       }),
     );
   };
 
   const setW = (key: number, p: Partial<Work>) => setWork((ws) => ws.map((w) => (w.key === key ? { ...w, ...p } : w)));
+  // Pass 12, 1.7: picking a job line fills "Painting: Interior paint" and the line's unit.
+  const jobLineChoices: JobLineChoice[] = (ctx as DprContext & { jobLines?: JobLineChoice[] }).jobLines ?? [];
+  const jobLineById = new Map(jobLineChoices.map((l) => [l.id, l]));
+  const jobLineName = (l: JobLineChoice) => `${TRADE_LABEL[l.trade]}: ${l.description}`;
+  const pickJobLine = (key: number, id: string) => {
+    const l = jobLineById.get(id);
+    setW(key, l ? { jobLineId: id, activity: jobLineName(l), uom: l.unitLabel, woItemId: '' } : { jobLineId: '' });
+  };
+  const severalJobs = new Set(jobLineChoices.map((l) => l.bookingNo)).size > 1;
   const pickWoItem = (key: number, id: string) => {
     const i = woItem.get(id);
     setWork((ws) =>
@@ -630,7 +653,19 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                 <span className="text-sm font-semibold text-slate-900">Activity {n + 1}</span>
                 <IconButton icon={Trash2} label={`Remove activity ${n + 1}`} onClick={() => setWork((ws) => ws.filter((x) => x.key !== w.key))} />
               </div>
-              {ctx.woItems.length > 0 && (
+              {jobLineChoices.length > 0 && (
+                <Field compact label="Pick from the job's lines">
+                  <Select className="min-h-11" value={w.jobLineId} onChange={(ev) => pickJobLine(w.key, ev.target.value)}>
+                    <option value="">Not on a job line</option>
+                    {jobLineChoices.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {severalJobs ? `${l.bookingNo} · ` : ''}Line {l.lineNo} · {jobLineName(l)} ({l.unitLabel})
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              {ctx.woItems.length > 0 && !w.jobLineId && (
                 <Field compact label="Work-order line (optional)">
                   <Select className="min-h-11" value={w.woItemId} onChange={(ev) => pickWoItem(w.key, ev.target.value)}>
                     <option value="">Not on a work order</option>
@@ -662,7 +697,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                   <Input inputMode="decimal" inputSize="lg" className="text-right tabular-nums" value={w.qty} aria-invalid={!!e.qty} onChange={(ev) => setW(w.key, { qty: ev.target.value })} />
                 </Field>
                 <Field compact label="Unit" error={e.uom}>
-                  <Input inputSize="lg" value={w.uom} maxLength={20} disabled={!!w.woItemId} aria-invalid={!!e.uom} placeholder="sqm" onChange={(ev) => setW(w.key, { uom: ev.target.value })} />
+                  <Input inputSize="lg" value={w.uom} maxLength={20} disabled={!!w.woItemId || !!w.jobLineId} aria-invalid={!!e.uom} placeholder="sqm" onChange={(ev) => setW(w.key, { uom: ev.target.value })} />
                 </Field>
                 <Field compact label="% complete" error={e.pct}>
                   <Input
@@ -676,6 +711,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                   />
                 </Field>
               </div>
+              {w.jobLineId && w.qty.trim() && <p className="-mt-1 text-label text-slate-500">A rough figure for the Job screen. Only a measurement is billed.</p>}
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field compact label="Contractor">
                   <Select className="min-h-11" value={w.contractorId} disabled={!!w.woItemId} onChange={(ev) => setW(w.key, { contractorId: ev.target.value })}>
@@ -720,6 +756,7 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
                 uom: '',
                 pct: '',
                 normId: '',
+                jobLineId: '',
               },
             ])
           }

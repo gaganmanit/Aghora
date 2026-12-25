@@ -16,11 +16,13 @@ import {
   hindranceResolveSchema,
   milliToQty,
   qtyToMilli,
+  TRADE_UNIT_LABEL,
   trimQty,
   type AlignmentNorm,
   type DocStatus,
   type DprCreate,
   type DprPatch,
+  type TradeUnit,
 } from '@aghora/shared';
 import { nextNumber } from '../accounting/numbering.js';
 import {
@@ -43,6 +45,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { materialNorms, workOrderItems, workOrders } from '../db/schema/contracts.js';
 import { attendance } from '../db/schema/labour.js';
 import { parties, projects } from '../db/schema/masters.js';
+import { bookings, jobLines } from '../db/schema/sales.js';
 import { grnLines, grns, items, purchaseOrderLines, stockMovements } from '../db/schema/procurement.js';
 import { dailyReports, dprAlignments, dprHindrances, dprManpower, dprMaterials, dprWork } from '../db/schema/site.js';
 import { DomainError, isUniqueViolation, conflict } from '../errors.js';
@@ -233,6 +236,20 @@ export async function previousReport(db: DbOrTx, projectId: string, date: string
   return { date: last.date, crews: crews.map((c) => ({ ...c, contractorId: c.contractorId! })), machinery: last.machinery, workLines };
 }
 
+/**
+ * Pass 12, 1.7: the lines of the site's trade works jobs (bookings not cancelled), to pick a work row
+ * from. No rate or amount.
+ */
+async function jobLinesOnSite(db: DbOrTx, projectId: string) {
+  const rows = await db
+    .select({ id: jobLines.id, bookingNo: bookings.bookingNo, lineNo: jobLines.lineNo, trade: jobLines.trade, description: jobLines.description, unit: jobLines.unit })
+    .from(jobLines)
+    .innerJoin(bookings, eq(bookings.id, jobLines.bookingId))
+    .where(and(eq(bookings.projectId, projectId), ne(bookings.stage, 'cancelled')))
+    .orderBy(asc(bookings.bookingNo), asc(jobLines.lineNo));
+  return rows.map((r) => ({ ...r, unitLabel: TRADE_UNIT_LABEL[r.unit as TradeUnit] }));
+}
+
 // --- preparing a report -------------------------------------------------------------------------------
 
 interface PreparedDpr {
@@ -282,9 +299,27 @@ async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser, storedOr
   const norms = normIds.length ? await db.select().from(materialNorms).where(inArray(materialNorms.id, normIds)) : [];
   const normById = new Map(norms.map((n) => [n.id, n]));
 
+  // Pass 12, 1.7: a row on a job line takes the line's unit; the line must be on a live job of this site.
+  const jobLineIds = [...new Set(input.work.map((w) => w.jobLineId?.toLowerCase()).filter((x): x is string => !!x))];
+  const jobLineRows = jobLineIds.length
+    ? await db
+        .select({ id: jobLines.id, unit: jobLines.unit, projectId: bookings.projectId, stage: bookings.stage })
+        .from(jobLines)
+        .innerJoin(bookings, eq(bookings.id, jobLines.bookingId))
+        .where(inArray(jobLines.id, jobLineIds))
+    : [];
+  const jobLineById = new Map(jobLineRows.map((r) => [r.id, r]));
+
   const work = input.work.map((w, n) => {
     let contractorId = w.contractorId ?? null;
     let normId = w.normId;
+    if (w.jobLineId) {
+      const line = jobLineById.get(w.jobLineId.toLowerCase());
+      if (!line || line.projectId !== input.projectId || line.stage === 'cancelled') {
+        throw new DomainError('UNKNOWN_REFERENCE', 422, `Work row ${n + 1}: that line is not on a job of this site`);
+      }
+      w = { ...w, jobLineId: line.id, uom: w.qty ? TRADE_UNIT_LABEL[line.unit as TradeUnit] : null };
+    }
     if (w.woItemId) {
       const wi = woById.get(w.woItemId);
       if (!wi || wi.projectId !== input.projectId || wi.status !== 'posted') {
@@ -312,6 +347,7 @@ async function prepareDpr(db: DbOrTx, input: DprCreate, user: AuthUser, storedOr
       woItemId: w.woItemId ?? null,
       contractorId,
       normId: normId ?? null,
+      jobLineId: w.jobLineId ?? null,
     };
   });
 
@@ -474,8 +510,12 @@ export async function getDpr(db: DbOrTx, id: string) {
       contractorId: dprWork.contractorId,
       normId: dprWork.normId,
       normName: materialNorms.name,
+      jobLineId: dprWork.jobLineId,
+      jobLineNo: jobLines.lineNo,
+      jobLineDescription: jobLines.description,
     })
     .from(dprWork)
+    .leftJoin(jobLines, eq(jobLines.id, dprWork.jobLineId))
     .leftJoin(workOrderItems, eq(workOrderItems.id, dprWork.woItemId))
     .leftJoin(workOrders, eq(workOrders.id, workOrderItems.workOrderId))
     .leftJoin(materialNorms, eq(materialNorms.id, dprWork.normId))
@@ -572,7 +612,7 @@ function asInput(d: DprDetail): DprCreate {
     machinery: d.machinery,
     notes: d.notes,
     manpower: d.manpower.filter((m) => m.source === 'contractor').map((m) => ({ contractorId: m.contractorId!, trade: m.trade, headcount: m.headcount, note: m.note })),
-    work: d.work.map((w) => ({ activity: w.activity, location: w.location, qty: w.qty ? trimQty(w.qty) : null, uom: w.uom, pctComplete: w.pctComplete, woItemId: w.woItemId, contractorId: w.contractorId, normId: w.normId })),
+    work: d.work.map((w) => ({ activity: w.activity, location: w.location, qty: w.qty ? trimQty(w.qty) : null, uom: w.uom, pctComplete: w.pctComplete, woItemId: w.woItemId, contractorId: w.contractorId, normId: w.normId, jobLineId: w.jobLineId })),
     materials: d.materials.map((m) => ({ itemId: m.itemId, qty: trimQty(m.qty), contractorId: m.contractorId, workOrderId: m.workOrderId, note: m.note })),
     hindrances: d.hindrances.map((x) => ({ id: x.id, category: x.category as DprCreate['hindrances'][number]['category'], description: x.description, hoursLost: x.hoursLost == null ? null : Number(x.hoursLost) })),
   };
@@ -804,6 +844,7 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
       openHindrances: await openHindrances(app.db, id),
       woItems,
       previous: await previousReport(app.db, id, date),
+      jobLines: await jobLinesOnSite(app.db, id),
     };
   });
 

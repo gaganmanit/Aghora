@@ -1,9 +1,10 @@
-import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { type Trade, type TradeUnit } from '@aghora/shared';
 import type { AuthUser } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { bookingExtras, bookings, jobLines, jobMeasurementRows, jobMeasurements, quotationLineMeasures, quotations } from '../db/schema/sales.js';
+import { dailyReports, dprWork } from '../db/schema/site.js';
 import { notFound } from '../sales/common.js';
 import { jobLinesOf, worksBooking } from './jobLines.js';
 import { jobProgress } from './measurements.js';
@@ -103,6 +104,15 @@ export async function jobScope(db: DbOrTx, bookingId: string, user: Pick<AuthUse
     if (!list.some((x) => x.toLowerCase() === name.toLowerCase())) list.push(name);
     places.set(p.jobLineId, list);
   }
+  // 1.7: the supervisor's rough figures from daily reports that are not drafts or cancelled. Never billed.
+  const reported = await db
+    .select({ jobLineId: dprWork.jobLineId, qty: sql<string>`coalesce(sum(${dprWork.qty}), 0)::numeric(14,3)::text` })
+    .from(dprWork)
+    .innerJoin(dailyReports, eq(dailyReports.id, dprWork.dprId))
+    .innerJoin(jobLines, eq(jobLines.id, dprWork.jobLineId))
+    .where(and(eq(jobLines.bookingId, bookingId), notInArray(dailyReports.status, ['draft', 'cancelled'])))
+    .groupBy(dprWork.jobLineId);
+  const fromReports = new Map(reported.map((r) => [r.jobLineId!, r.qty]));
   const extras = await db
     .select({ extraNo: bookingExtras.extraNo, description: bookingExtras.description })
     .from(bookingExtras)
@@ -123,6 +133,7 @@ export async function jobScope(db: DbOrTx, bookingId: string, user: Pick<AuthUse
         waitingQty: p.waitingQty,
         lastMeasuredOn: p.lastMeasuredOn,
         places: places.get(l.id) ?? [],
+        fromReportsQty: fromReports.get(l.id) ?? '0.000',
       };
     }),
     extras,

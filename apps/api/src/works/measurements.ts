@@ -18,6 +18,7 @@ import {
   type JobMeasurementPatch,
 } from '@aghora/shared';
 import { nextNumber } from '../accounting/numbering.js';
+import { nextRevision } from '../db/revision.js';
 import { attachmentsOf, docNotFound, hasAttachment, historyOf, registerDocType, todayIst, type DocSummary, type WorkflowDoc } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, type AuthUser } from '../auth/guard.js';
@@ -305,7 +306,7 @@ export async function updateJobMeasurement(tx: Tx, id: string, patch: JobMeasure
   await bookingToMeasure(tx, locked.bookingId, user);
   assertDate(merged.measuredOn);
   const rows = prepareRows(lines, merged.rows);
-  await tx.update(jobMeasurements).set({ measuredOn: merged.measuredOn, note: merged.note ?? null, updatedAt: sql`greatest(clock_timestamp(), ${jobMeasurements.updatedAt} + interval '1 millisecond')` }).where(eq(jobMeasurements.id, id));
+  await tx.update(jobMeasurements).set({ measuredOn: merged.measuredOn, note: merged.note ?? null, updatedAt: nextRevision(jobMeasurements.updatedAt) }).where(eq(jobMeasurements.id, id));
   await tx.delete(jobMeasurementRows).where(eq(jobMeasurementRows.measurementId, id));
   await tx.insert(jobMeasurementRows).values(rows.map((r) => ({ ...r, measurementId: id })));
   const after = await getJobMeasurement(tx, id);
@@ -403,7 +404,7 @@ export async function fileSignedCopy(tx: Tx, id: string, documentId: string, use
   if (!(await bookingDocument(tx, documentId, b))) throw new DomainError('SIGNED_COPY_NOT_FILED', 422, ERROR_MESSAGES.SIGNED_COPY_NOT_FILED);
   await tx
     .update(jobMeasurements)
-    .set({ signedDocumentId: documentId, signedBy: user.id, signedAt: sql`now()`, updatedAt: sql`greatest(clock_timestamp(), ${jobMeasurements.updatedAt} + interval '1 millisecond')` })
+    .set({ signedDocumentId: documentId, signedBy: user.id, signedAt: sql`now()`, updatedAt: nextRevision(jobMeasurements.updatedAt) })
     .where(eq(jobMeasurements.id, id));
   await writeAudit(tx, {
     actor: { id: user.id, role: user.role },

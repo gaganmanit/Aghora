@@ -19,8 +19,8 @@ export const SCOPE: JobScope = {
   projectName: 'Sharma house painting',
   siteAddress: '14 Kolar Road, Bhopal',
   lines: [
-    { jobLineId: PAINT_LINE, lineNo: 1, trade: 'painting', description: 'Interior paint', unit: 'sqft', agreedQty: '1450.000', measuredQty: '900.000', waitingQty: '0.000', lastMeasuredOn: '2026-12-20', places: ['Hall', 'Bedroom 1'] },
-    { jobLineId: TILE_LINE, lineNo: 2, trade: 'flooring_tiling', description: 'Vitrified tiles, laying only', unit: 'sqft', agreedQty: '400.000', measuredQty: '0.000', waitingQty: '0.000', lastMeasuredOn: null, places: [] },
+    { jobLineId: PAINT_LINE, lineNo: 1, trade: 'painting', description: 'Interior paint', unit: 'sqft', agreedQty: '1450.000', measuredQty: '900.000', waitingQty: '0.000', lastMeasuredOn: '2026-12-20', places: ['Hall', 'Bedroom 1'], fromReportsQty: '300.000' },
+    { jobLineId: TILE_LINE, lineNo: 2, trade: 'flooring_tiling', description: 'Vitrified tiles, laying only', unit: 'sqft', agreedQty: '400.000', measuredQty: '0.000', waitingQty: '0.000', lastMeasuredOn: null, places: [], fromReportsQty: '0.000' },
   ],
   extras: [{ extraNo: 1, description: 'Extra coat on the balcony wall' }],
 };

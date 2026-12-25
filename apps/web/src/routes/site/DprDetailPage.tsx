@@ -129,13 +129,18 @@ function DprView({ d, attendanceUnavailable }: { d: DprDetail; attendanceUnavail
   const direct = attendanceUnavailable ? [] : d.manpower.filter((m) => m.source === 'direct');
   const people = attendanceUnavailable ? d.manpower.filter(m => m.source === 'contractor') : d.manpower;
   const crews = d.manpower.filter((m) => m.source === 'contractor');
+  // Pass 12, 1.7: a row picked from the job's lines says so; its quantity is a guide, not a measurement.
+  const jobLineOf = (w: DprWorkRow) => {
+    const j = w as DprWorkRow & { jobLineNo?: number | null };
+    return j.jobLineNo ? `Job line ${j.jobLineNo} (not measured)` : null;
+  };
   const workCols: Column<DprWorkRow>[] = [
     {
       header: 'Activity',
       cell: (w) => (
         <div className="min-w-52">
           <p className="font-medium text-slate-900">{w.activity}</p>
-          <p className="mt-0.5 text-label text-slate-500">{[w.location, w.woNo && `${w.woNo}: ${w.woItemDescription}`].filter(Boolean).join(' · ') || '—'}</p>
+          <p className="mt-0.5 text-label text-slate-500">{[w.location, w.woNo && `${w.woNo}: ${w.woItemDescription}`, jobLineOf(w)].filter(Boolean).join(' · ') || '—'}</p>
           {w.normName && <p className="mt-0.5 text-label text-slate-500">Norm: {w.normName}</p>}
         </div>
       ),
@@ -261,7 +266,7 @@ function DprView({ d, attendanceUnavailable }: { d: DprDetail; attendanceUnavail
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[15px] font-medium text-slate-900">{w.activity}</p>
-                    <p className="text-label text-slate-500">{[w.contractorName ?? 'Direct', w.location].filter(Boolean).join(' · ')}</p>
+                    <p className="text-label text-slate-500">{[w.contractorName ?? 'Direct', w.location, jobLineOf(w)].filter(Boolean).join(' · ')}</p>
                   </div>
                   <span className="shrink-0 text-right text-sm font-medium text-slate-900 tabular-nums">
                     {w.qty ? qtyUnit(w.qty, w.uom ?? '') : ''}

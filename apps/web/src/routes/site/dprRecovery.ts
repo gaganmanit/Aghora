@@ -4,7 +4,7 @@ export type DprBody = Omit<DprCreate, 'projectId' | 'reportDate'>;
 export function reportBody(d: DprDetail): DprBody {
   return { weather: d.weather, weatherNote: d.weatherNote, machinery: d.machinery, notes: d.notes,
     manpower: d.manpower.filter(m => m.source === 'contractor').map(m => ({ contractorId: m.contractorId!, trade: m.trade, headcount: m.headcount, note: m.note ?? null })),
-    work: d.work.map(w => ({ activity: w.activity, location: w.location, qty: w.qty, uom: w.uom, pctComplete: w.pctComplete, woItemId: w.woItemId, contractorId: w.contractorId, normId: w.normId })),
+    work: d.work.map(w => ({ activity: w.activity, location: w.location, qty: w.qty, uom: w.uom, pctComplete: w.pctComplete, woItemId: w.woItemId, contractorId: w.contractorId, normId: w.normId, ...((w as { jobLineId?: string | null }).jobLineId ? { jobLineId: (w as { jobLineId?: string | null }).jobLineId } : {}) })),
     materials: d.materials.map(m => ({ itemId: m.itemId, qty: m.qty, contractorId: m.contractorId, ...(m.workOrderId ? { workOrderId: m.workOrderId } : {}), note: m.note ?? null })),
     hindrances: d.hindrances.map(h => ({ id: h.id, category: h.category, description: h.description, hoursLost: h.hoursLost == null ? null : Number(h.hoursLost) })),
   };
