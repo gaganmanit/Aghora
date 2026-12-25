@@ -12,7 +12,7 @@ const go = (actor: Signed, method: 'GET' | 'POST' | 'PATCH', path: string, body?
 beforeAll(async () => { w = await voucherWorld(); });
 afterAll(async () => { await w?.ctx.close(); });
 async function vendor() {
-  const v = read(await go(w.owner, 'POST', '/api/parties', { type: 'vendor', name: 'Fictional supplier', stateCode: '23', bank }), 201);
+  const v = read(await go(w.owner, 'POST', '/api/parties', { type: 'vendor', name: 'Fictional supplier', stateCode: '23', bank, confirmDuplicate: true }), 201);
   return profile(v.id);
 }
 const profile = (id: string) => go(w.owner, 'GET', '/api/vendors/' + id).then(response => read(response));
