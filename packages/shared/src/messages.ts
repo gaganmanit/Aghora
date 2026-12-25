@@ -456,4 +456,5 @@ export const ERROR_MESSAGES = {
   LEDGER_HAS_BALANCE: (balance: string) => `This ledger still has a balance of ${balance}. Move it to another ledger with a journal voucher first, then make it inactive.`,
   BANK_CODES_FULL: 'There is no free code left for a bank ledger (1121 to 1149). Make an unused bank ledger inactive, or ask for help.',
   BANK_ACCOUNT_EXISTS: (name: string) => `${name} is already in the books with these last digits. Use it, or check the number.`,
+  TAN_INVALID: 'A TAN is 4 letters, 5 digits and a letter, like BPLA12345C.',
 } as const;

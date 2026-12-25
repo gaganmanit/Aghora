@@ -10,6 +10,7 @@ import { CASH_LIMIT_DEFS, CASH_LIMIT_SECTION } from './vouchers/cashLimitSetting
 import { CLIENT_BANK_DEFS, ClientBankSettings } from './sales/ClientBankSettings';
 import { GROUP4_SETTING_DEFS, Group4Settings } from './escalations/Group4Settings';
 import { PASS10_GROUP1_SETTING_DEFS, Group1Settings } from './gst/Group1Settings';
+import { PASS11_GROUP1_SETTING_DEFS } from './reports/companyTaxSettings';
 import { Button, Checkbox, Field, Input, LoadingState, PageHeader, StickyBar, Textarea } from '../components/ui';
 
 type Key = keyof typeof SETTING_SCHEMAS;
@@ -246,6 +247,7 @@ const DEFS: Record<Key, Def> = {
   ...CLIENT_BANK_DEFS,
   ...GROUP4_SETTING_DEFS,
   ...PASS10_GROUP1_SETTING_DEFS,
+  ...PASS11_GROUP1_SETTING_DEFS,
 };
 
 interface Section {
@@ -263,7 +265,7 @@ const SECTIONS: Section[] = [
     title: 'Company',
     description: 'Your business details as printed on tax invoices.',
     icon: Building2,
-    keys: ['company.name', 'company.gstin', 'company.state_code', 'company.address'],
+    keys: ['company.name', 'company.gstin', 'company.state_code', 'company.address', 'company.pan', 'company.tan'],
   },
   {
     id: 'tax',
@@ -343,6 +345,8 @@ const SECTIONS: Section[] = [
 const HALF = new Set<Key>([
   'company.gstin',
   'company.state_code',
+  'company.pan',
+  'company.tan',
   'labour.hours_per_day',
   'labour.ot_multiplier',
   'grn.over_receipt_tolerance_pct',

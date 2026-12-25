@@ -7,6 +7,7 @@ import { budgetSplitSchema, dashboardRoleDefaultsSchema } from "./workspace";
 import { ERROR_MESSAGES } from "../messages";
 import { panOfGstin } from "../gstin";
 import { advanceTaxEstimateSchema, GST_FILING_FREQUENCIES, qrmpDaysSchema } from "../compliance";
+import { tanSchema } from "./companyTax";
 
 export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -288,6 +289,9 @@ export const SETTING_SCHEMAS = {
   /** Pass 10, 4.2: days a development unit's defect ticket may stay open. */
   "dlp.development_ticket_days": z.number().int().min(1).max(365),
   "tax.advance_tax_estimate": advanceTaxEstimateSchema,
+  /** Pass 11, 1.3: the firm's PAN (must be the one inside company.gstin) and TAN; null until the owner enters them. */
+  "company.pan": panSchema.nullable(),
+  "company.tan": tanSchema.nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**

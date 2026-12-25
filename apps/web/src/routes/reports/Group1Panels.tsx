@@ -1,10 +1,13 @@
 import { TDS_SECTION_393_NOTE, TDS_SECTION_LABEL, type CashLimitKind, type TdsSection } from '@aghora/shared';
 import { Badge, Callout, formatDate } from '../../components/ui';
 import { FinTable, money, ReportBody, useReport } from './panels';
+import { TanLine } from './TanLine';
 
 /** Pass 9, 1.4: GET /api/reports/tds-quarter */
 export interface TdsQuarterReport {
   fy: string;
+  /** Pass 11, 1.3: the firm's TAN, or null until it is entered in Settings. */
+  tan?: string | null;
   quarter: 1 | 2 | 3 | 4;
   from: string;
   to: string;
@@ -61,7 +64,8 @@ export function TdsQuarterPanel({ fy, quarter }: { fy: string; quarter: string }
     >
       {(d) => (
         <div className="space-y-4 pb-4">
-          <Callout tone="info" className="mx-4 mt-3 sm:mx-5">
+          <TanLine tan={d.tan} />
+          <Callout tone="info" className="mx-4 sm:mx-5">
             <p>{d.note}</p>
             <p className="text-xs text-amber-800">{TDS_SECTION_393_NOTE}</p>
           </Callout>

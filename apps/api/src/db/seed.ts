@@ -180,6 +180,9 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'dlp.development_ticket_days': 30,
   // Pass 10, 4.7: the year's advance tax estimate from the CA ({ fy: '26-27', paise }), typed by the owner.
   'tax.advance_tax_estimate': null,
+  // Pass 11, 1.3: the firm's PAN (checked against company.gstin) and TAN, quoted on TDS statements (null until the owner enters them).
+  'company.pan': null,
+  'company.tan': null,
 };
 
 export interface SeedOptions {

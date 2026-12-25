@@ -193,6 +193,8 @@ export interface BalanceSheetReport {
 }
 export interface TdsRegisterReport {
   fy: string;
+  /** Pass 11, 1.3: the firm's TAN, or null until it is entered in Settings. */
+  tan?: string | null;
   today: string;
   months: Array<{ month: string; section: string; deductedPaise: number; depositedPaise: number; shortPaise: number; dueOn: string; status: 'paid' | 'due' | 'overdue' }>;
   parties: Array<{ partyId: string; name: string; pan: string | null; section: string; deductedPaise: number; note: string | null }>;

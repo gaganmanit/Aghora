@@ -122,8 +122,8 @@ describe('TDS register', () => {
     const csv = await call(w.app, w.accountant, 'GET', '/api/reports/tds-register?fy=26-27&format=csv');
     expect(csv.statusCode).toBe(200);
     const rows = csv.body.trim().split('\r\n');
-    expect(rows[0]).toBe('Month,Section,Deducted,Deposited,Short,Due on,Status');
-    expect(rows).toContain('2026-11,194C-OTH,2000.00,500.00,1500.00,2026-12-07,overdue');
+    expect(rows[0]).toBe('tan,Month,Section,Deducted,Deposited,Short,Due on,Status');
+    expect(rows).toContain(',2026-11,194C-OTH,2000.00,500.00,1500.00,2026-12-07,overdue');
     const bad = await call(w.app, w.accountant, 'GET', '/api/reports/tds-register?fy=2026');
     expect(bad.statusCode).toBe(400);
     const sup = await call(w.app, w.supervisor, 'GET', '/api/reports/tds-register?fy=26-27');

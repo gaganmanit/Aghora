@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { CircleAlert, CircleCheck, FileSearch } from 'lucide-react';
 import { Badge, Callout, EmptyState, formatDate } from '../../components/ui';
 import { amt, FinTable, money, period, Pill, ReportBody, signed, useReport, type Row } from './panels';
+import { TanLine } from './TanLine';
 import type { BalanceSheetReport, MsmeDuesReport, MsmeYearEndReport, ProfitLossReport, StatementGroup, TdsRegisterReport } from './types';
 import type { Range } from './params';
 
@@ -119,11 +120,18 @@ export function TdsRegisterPanel({ fy }: { fy: string }) {
       subtitle={() => 'Deducted on bills, RA bills and commission, against deposits. Due on the 7th of the next month; March is due 30 April.'}
     >
       {(d) => {
-        if (d.months.length === 0) return <EmptyState compact icon={FileSearch} title="No TDS in this year." />;
+        if (d.months.length === 0)
+          return (
+            <>
+              <TanLine tan={d.tan} />
+              <EmptyState compact icon={FileSearch} title="No TDS in this year." />
+            </>
+          );
         const short = d.months.reduce((s, m) => s + m.shortPaise, 0);
         return (
           <div className="space-y-4 pb-4">
-            <p className="px-4 pt-3 text-sm text-slate-600 sm:px-5">Deposits are applied to the oldest month first.</p>
+            <TanLine tan={d.tan} />
+            <p className="px-4 text-sm text-slate-600 sm:px-5">Deposits are applied to the oldest month first.</p>
             <p className="px-4 text-xs text-amber-800 sm:px-5">{TDS_2025_NOTE}</p>
             <FinTable
               label="TDS by month"

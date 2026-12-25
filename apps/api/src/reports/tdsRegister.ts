@@ -10,6 +10,13 @@ import { raBills } from '../db/schema/contracts.js';
 import { parties } from '../db/schema/masters.js';
 import { complianceFilings } from '../db/schema/compliance.js';
 import { commissions } from '../db/schema/sales.js';
+import { findSetting } from '../masters/settings.js';
+
+/** Pass 11, 1.3: the firm's TAN, quoted on every TDS statement; null until it is entered. */
+export async function firmTan(db: DbOrTx): Promise<string | null> {
+  const row = await findSetting(db, 'company.tan');
+  return typeof row?.value === 'string' ? row.value : null;
+}
 
 export const PAN_MISSING = 'PAN missing (higher TDS may apply)';
 /** TDS on channel partner commission. */
@@ -42,6 +49,8 @@ export interface TdsParty {
 
 export interface TdsRegister {
   fy: string;
+  /** Pass 11, 1.3: the firm's TAN (company.tan), or null until it is entered. */
+  tan: string | null;
   today: string;
   months: TdsMonth[];
   parties: TdsParty[];
@@ -147,7 +156,7 @@ export async function tdsRegister(db: DbOrTx, fy: string, today = todayIst()): P
     })
     .sort((a, b) => a.name.localeCompare(b.name) || sectionOrder(a.section) - sectionOrder(b.section));
 
-  return { fy, today, months, parties: partyRows };
+  return { fy, tan: await firmTan(db), today, months, parties: partyRows };
 }
 
 // --- Pass 9, 1.4: quarterly statement working -------------------------------------------------
@@ -194,6 +203,8 @@ export interface TdsQuarterMonth {
 
 export interface TdsQuarter {
   fy: string;
+  /** Pass 11, 1.3: the firm's TAN (company.tan), or null until it is entered. */
+  tan: string | null;
   quarter: 1 | 2 | 3 | 4;
   from: string;
   to: string;
@@ -316,5 +327,5 @@ export async function tdsQuarter(db: DbOrTx, fy: string, quarter: 1 | 2 | 3 | 4)
     };
   });
 
-  return { fy, quarter, from, to, dueOn: tdsQuarterDueOn(fy, quarter), note: TDS_QUARTER_NOTE, deductions, challans };
+  return { fy, tan: await firmTan(db), quarter, from, to, dueOn: tdsQuarterDueOn(fy, quarter), note: TDS_QUARTER_NOTE, deductions, challans };
 }

@@ -86,8 +86,8 @@ describe('quarterly TDS statement working', () => {
     const res = await call(w.app, w.accountant, 'GET', '/api/reports/tds-quarter?fy=2026-27&quarter=3&format=csv');
     expect(res.statusCode, res.body).toBe(200);
     const lines = res.body.split('\r\n');
-    expect(lines[0]).toBe('section,deductee,pan,date,amount_credited,tds,rate_pct,document');
-    expect(lines).toContain('month,deposited,challan_date,challan');
+    expect(lines[0]).toBe('tan,section,deductee,pan,date,amount_credited,tds,rate_pct,document');
+    expect(lines).toContain('tan,month,deposited,challan_date,challan');
     expect(res.body).toContain('0510308-07122026-00042');
     expect(res.body).toContain(`194C-IND,Mohan Masonry (fictional),ABCPM1234K,2026-11-15,100000.00,1000.00,1.00,${raDocNo}`);
   });

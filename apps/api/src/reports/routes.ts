@@ -126,10 +126,10 @@ export const CSV_HEADERS = {
   invoiceReversals: ['Month', 'Invoice', 'Invoice date', 'Reversal date', 'CGST', 'SGST', 'IGST'],
   inputReversals: ['Month', 'Source', 'Bill', 'Bill ID', 'Project', 'Project ID', 'Posting date', 'Reversal date', 'Posting entry ID', 'Reversal entry ID', 'CGST', 'SGST', 'IGST'],
   statement: ['Section', 'Group', 'Code', 'Name', 'Amount'],
-  tdsRegister: ['Month', 'Section', 'Deducted', 'Deposited', 'Short', 'Due on', 'Status'],
+  tdsRegister: ['tan', 'Month', 'Section', 'Deducted', 'Deposited', 'Short', 'Due on', 'Status'],
   cashLimits: ['Date', 'Party', 'Kind', 'Total', 'Vouchers'],
-  tdsQuarter: ['section', 'deductee', 'pan', 'date', 'amount_credited', 'tds', 'rate_pct', 'document'],
-  tdsQuarterChallans: ['month', 'deposited', 'challan_date', 'challan'],
+  tdsQuarter: ['tan', 'section', 'deductee', 'pan', 'date', 'amount_credited', 'tds', 'rate_pct', 'document'],
+  tdsQuarterChallans: ['tan', 'month', 'deposited', 'challan_date', 'challan'],
   msmeDues: ['Supplier', 'MSME', 'Udyam number', 'Bill', 'Bill date', 'Unpaid', 'Pay by', 'Days left', 'Status'],
   goodsNotBilled: ['supplier', 'delivery', 'date', 'age_days', 'site', 'order', 'value'],
   balanceConfirmations: ['party', 'type', 'balance', 'retention_held', 'state', 'confirmed_balance', 'recorded_on', 'note'],
@@ -326,7 +326,7 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
     reply.header('cache-control', 'no-store');
     const report = await tdsRegister(app.db, q.fy);
     if (q.format === 'csv') {
-      const rows = report.months.map((m) => [m.month, m.section, rupees(m.deductedPaise), rupees(m.depositedPaise), rupees(m.shortPaise), m.dueOn, m.status]);
+      const rows = report.months.map((m) => [report.tan ?? '', m.month, m.section, rupees(m.deductedPaise), rupees(m.depositedPaise), rupees(m.shortPaise), m.dueOn, m.status]);
       return sendCsv(reply, `tds-register-${q.fy}.csv`, toCsv(CSV_HEADERS.tdsRegister, rows));
     }
     return report;
@@ -339,6 +339,7 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
     const report = await tdsQuarter(app.db, q.fy, q.quarter);
     if (q.format === 'csv') {
       const deductions = report.deductions.map((d) => [
+        report.tan ?? '',
         d.section,
         d.deductee,
         d.pan ?? '',
@@ -348,7 +349,7 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
         d.rateBps === null ? '' : rupees(d.rateBps),
         d.correction ? `${d.document} (${d.correction})` : d.document,
       ]);
-      const challans = report.challans.map((c) => [c.month, rupees(c.depositedPaise), c.challan?.date ?? '', c.challan?.reference ?? 'Challan not recorded']);
+      const challans = report.challans.map((c) => [report.tan ?? '', c.month, rupees(c.depositedPaise), c.challan?.date ?? '', c.challan?.reference ?? 'Challan not recorded']);
       const body = toCsv(CSV_HEADERS.tdsQuarter, deductions) + '\r\n' + toCsv(CSV_HEADERS.tdsQuarterChallans, challans);
       return sendCsv(reply, `tds-quarter-${q.fy}-Q${q.quarter}.csv`, body);
     }

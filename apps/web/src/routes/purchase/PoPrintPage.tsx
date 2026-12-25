@@ -23,6 +23,8 @@ export function PoPrintPage({ id }: { id: string }) {
   const po = q.data;
   if (po.totalPaise === undefined) return <Callout tone="info">This order cannot be printed from your account.</Callout>;
   const s = docSettings(settingsQ.data);
+  // Pass 11, 1.3: the firm's PAN under its GSTIN.
+  const companyPan = settingsQ.data.get('company.pan');
   const issued = po.status === 'posted';
   const watermark = issued ? (po.receiptStatus === 'short_closed' ? 'SHORT-CLOSED' : null) : po.status === 'cancelled' ? 'CANCELLED' : 'DRAFT – not issued';
   const lineTax = (l: PoLine) => (l.cgstPaise ?? 0) + (l.sgstPaise ?? 0) + (l.igstPaise ?? 0);
@@ -56,6 +58,7 @@ export function PoPrintPage({ id }: { id: string }) {
               <h1 className="text-xl leading-tight font-bold tracking-tight">{s.companyName}</h1>
               {s.companyAddress && <p className="mt-0.5 whitespace-pre-line text-slate-700">{s.companyAddress}</p>}
               <p className="mt-1 font-medium">GSTIN: {s.companyGstin ?? 'Not registered'}</p>
+              {typeof companyPan === 'string' && <p className="font-medium">PAN: {companyPan}</p>}
               <p className="text-slate-700">State: {stateLabel(s.companyState)}</p>
             </div>
           </div>
