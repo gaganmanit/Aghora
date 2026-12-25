@@ -1,7 +1,7 @@
-import { asc, eq, sql } from 'drizzle-orm';
-import { areaValuePaise, ERROR_MESSAGES, type JobLine, type Trade, type TradeUnit } from '@aghora/shared';
+import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
+import { areaValuePaise, ERROR_MESSAGES, milliToQty, qtyToMilli, type JobLine, type Trade, type TradeUnit } from '@aghora/shared';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { bookings, jobLines, quotationLines, quotations } from '../db/schema/sales.js';
+import { bookingExtraLines, bookingExtras, bookings, jobLines, quotationLines, quotations } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { areaOut, notFound } from '../sales/common.js';
 
@@ -78,11 +78,29 @@ export async function addJobLines(tx: Tx, bookingId: string, lines: readonly New
   return inserted.map((r) => r.id);
 }
 
-/** The booking's job lines in line order, our cost included (the caller decides who sees it). */
+/**
+ * The booking's job lines in line order, our cost included (the caller decides who sees it). 3.1:
+ * a line's agreed quantity is its quantity less the reductions of agreed extras; the lines of a
+ * withdrawn extra are left out.
+ */
 export async function jobLinesOf(db: DbOrTx, bookingId: string): Promise<JobLine[]> {
-  const rows = await db.select().from(jobLines).where(eq(jobLines.bookingId, bookingId)).orderBy(asc(jobLines.lineNo));
-  return rows.map((r) => {
+  const rows = await db
+    .select({ line: jobLines, extraStatus: bookingExtras.status })
+    .from(jobLines)
+    .leftJoin(bookingExtraLines, eq(bookingExtraLines.id, jobLines.extraLineId))
+    .leftJoin(bookingExtras, eq(bookingExtras.id, bookingExtraLines.extraId))
+    .where(eq(jobLines.bookingId, bookingId))
+    .orderBy(asc(jobLines.lineNo));
+  const reductions = await db
+    .select({ jobLineId: bookingExtraLines.reducesJobLineId, qty: sql<string>`sum(${bookingExtraLines.qty})::numeric(14,3)::text` })
+    .from(bookingExtraLines)
+    .innerJoin(bookingExtras, eq(bookingExtras.id, bookingExtraLines.extraId))
+    .where(and(eq(bookingExtras.bookingId, bookingId), eq(bookingExtras.status, 'agreed'), isNotNull(bookingExtraLines.reducesJobLineId)))
+    .groupBy(bookingExtraLines.reducesJobLineId);
+  const less = new Map(reductions.map((r) => [r.jobLineId!, qtyToMilli(r.qty)]));
+  return rows.filter((x) => x.extraStatus !== 'withdrawn').map(({ line: r }) => {
     const qty = areaOut(r.qty)!;
+    const agreed = qtyToMilli(qty) + (less.get(r.id) ?? 0n);
     return {
       id: r.id,
       lineNo: r.lineNo,
@@ -91,7 +109,7 @@ export async function jobLinesOf(db: DbOrTx, bookingId: string): Promise<JobLine
       description: r.description,
       unit: r.unit,
       qty,
-      agreedQty: qty,
+      agreedQty: milliToQty(agreed > 0n ? agreed : 0n),
       ratePaise: r.ratePaise,
       costRatePaise: r.costRatePaise,
       sac: r.sac,

@@ -1,4 +1,4 @@
-import { can, EXTRA_STATUS_LABEL, extraShareText, gstOn, rupeesText, type ExtraStatus } from '@aghora/shared';
+import { can, EXTRA_STATUS_LABEL, extraLinesShareText, extraShareText, gstOn, rupeesText, type ExtraLine, type ExtraStatus } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CircleCheck, FileText, MessageCircle, Plus, Receipt, Undo2 } from 'lucide-react';
@@ -11,13 +11,18 @@ import { shrinkPhoto } from '../../components/shrinkPhoto';
 import { Badge, Button, buttonClass, Card, Dialog, Field, formatIstDate, Input, Select, StatusBadge, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { whatsappHref } from '../../components/share';
+import { draftsToLines, ExtraLinesEditor, ExtraLinesView, type LineDraft } from './ExtraLines';
 import { SALES_ROOT, type BookingDetail, type BookingExtra } from './types';
+
+/** Pass 12, 3.1: an extra with its lines by quantity (none for a lump sum); cost and margin for the owner and the manager. */
+type Extra = BookingExtra & { lines?: ExtraLine[]; costPaise?: number | null; marginPaise?: number | null };
 
 const TONE: Record<ExtraStatus, 'amber' | 'green' | 'slate'> = { proposed: 'amber', agreed: 'green', withdrawn: 'slate' };
 
 /** The client's WhatsApp chat with the request for a yes; without a number WhatsApp asks who to send it to. */
-export function extraWhatsAppHref(b: Pick<BookingDetail, 'client'>, e: Pick<BookingExtra, 'description' | 'amountPaise'>): string {
-  const text = extraShareText({ clientName: b.client.name, description: e.description, amountPaise: e.amountPaise });
+export function extraWhatsAppHref(b: Pick<BookingDetail, 'client'>, e: Pick<Extra, 'description' | 'amountPaise' | 'lines'>): string {
+  const base = { clientName: b.client.name, description: e.description, amountPaise: e.amountPaise };
+  const text = e.lines?.length ? extraLinesShareText({ ...base, lines: e.lines }) : extraShareText(base);
   return whatsappHref(b.client.phone, text);
 }
 
@@ -34,7 +39,16 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
   const me = useMe().data!;
   const qc = useQueryClient();
   const [modal, setModal] = useState<Modal>(null);
-  const extras = b.extras ?? [];
+  // Pass 12, 3.1: lines by quantity on a works booking; the owner and the manager also see our cost.
+  const works = b.quotation?.kind === 'works';
+  const seesCost = me.role === 'owner' || me.role === 'manager';
+  const costed = useQuery({
+    queryKey: [...SALES_ROOT, 'extras', b.id],
+    queryFn: () => api<{ extras: Extra[] }>(`/api/bookings/${b.id}/extras`),
+    enabled: works && seesCost && (b.extras ?? []).some((e) => (e as Extra).lines?.length),
+  });
+  const extras: Extra[] = (b.extras ?? []).map((e) => costed.data?.extras.find((x) => x.id === e.id) ?? (e as Extra));
+  const byMeasurement = (b as { billing?: { mode: string | null } | null }).billing?.mode === 'measurement';
   const live = b.stage === 'booked';
   const canAdd = live && writable && can(me.role, 'bookings.manage');
   const canAgree = writable && can(me.role, 'bookings.approve');
@@ -72,6 +86,8 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
                     </p>
                   )}
                   {e.status === 'withdrawn' && e.withdrawnReason && <p className="text-label text-slate-500">Withdrawn: {e.withdrawnReason}</p>}
+                  {!!e.lines?.length && <ExtraLinesView lines={e.lines} {...(seesCost && 'costPaise' in e ? { costPaise: e.costPaise, marginPaise: e.marginPaise } : {})} />}
+                  {!!e.lines?.length && byMeasurement && e.status === 'agreed' && <p className="text-label text-slate-500">Billed with the job's lines on a running bill, once measured.</p>}
                 </div>
                 <Badge tone={TONE[e.status]} dot size="sm">{EXTRA_STATUS_LABEL[e.status]}</Badge>
               </div>
@@ -92,7 +108,7 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
                   </Link>
                 )}
                 {e.invoiceStatus && <StatusBadge status={e.invoiceStatus} size="sm" />}
-                {e.status === 'agreed' && !liveDemand(e) && canDemand && (
+                {e.status === 'agreed' && !liveDemand(e) && canDemand && !(byMeasurement && e.lines?.length) && (
                   <Button size="sm" icon={Receipt} onClick={() => setModal({ demand: e })}>Raise demand</Button>
                 )}
                 {e.status !== 'withdrawn' && !liveDemand(e) && canAdd && (
@@ -103,7 +119,7 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
           ))}
         </ul>
       )}
-      {modal === 'add' && <AddExtraDialog b={b} onClose={() => setModal(null)} onDone={() => done('Extra added. Send it to the client for a yes.')} />}
+      {modal === 'add' && <AddExtraDialog b={b} byQuantity={works} onClose={() => setModal(null)} onDone={() => done('Extra added. Send it to the client for a yes.')} />}
       {modal && typeof modal === 'object' && 'agree' in modal && <AgreeDialog b={b} e={modal.agree} onClose={() => setModal(null)} onDone={() => done('Client agreement recorded')} />}
       {modal && typeof modal === 'object' && 'withdraw' in modal && <WithdrawDialog e={modal.withdraw} onClose={() => setModal(null)} onDone={() => done('Extra withdrawn')} />}
       {modal && typeof modal === 'object' && 'demand' in modal && <DemandDialog b={b} e={modal.demand} onClose={() => setModal(null)} onDone={() => done('Demand raised as a draft invoice')} />}
@@ -115,18 +131,39 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
  * The extra form. Pass 9, 2.5: a client choice over its allowance opens it filled in (`from`), and
  * the saved extra is linked to that choice.
  */
-export function AddExtraDialog({ b, from, onClose, onDone }: { b: BookingDetail; from?: { description: string; amountPaise: number; choiceId: string }; onClose: () => void; onDone: () => Promise<void> }) {
+export function AddExtraDialog({
+  b,
+  from,
+  byQuantity = false,
+  onClose,
+  onDone,
+}: {
+  b: BookingDetail;
+  from?: { description: string; amountPaise: number; choiceId: string };
+  /** Pass 12, 3.1: a works booking offers lines by quantity (the default) or a lump sum. */
+  byQuantity?: boolean;
+  onClose: () => void;
+  onDone: () => Promise<void>;
+}) {
   const [description, setDescription] = useState(from?.description ?? '');
   const [amount, setAmount] = useState<number | null>(from?.amountPaise ?? null);
-  const ok = description.trim().length >= 3 && !!amount && amount > 0;
+  const [mode, setMode] = useState<'lines' | 'lump'>(byQuantity && !from ? 'lines' : 'lump');
+  const [drafts, setDrafts] = useState<LineDraft[]>([]);
+  const lines = mode === 'lines' ? draftsToLines(drafts) : null;
+  const ok = description.trim().length >= 3 && (mode === 'lines' ? !!lines : !!amount && amount > 0);
   const save = useMutation({
-    mutationFn: () => api(`/api/bookings/${b.id}/extras`, { method: 'POST', body: { description: description.trim(), amountPaise: amount, ...(from ? { choiceId: from.choiceId } : {}) } }),
+    mutationFn: () =>
+      api(`/api/bookings/${b.id}/extras`, {
+        method: 'POST',
+        body: { description: description.trim(), ...(mode === 'lines' ? { lines } : { amountPaise: amount }), ...(from ? { choiceId: from.choiceId } : {}) },
+      }),
     onSuccess: onDone,
   });
   return (
     <Dialog
       title="Add an extra"
       description={`Priced before GST (${b.gstBps / 100}% is added on the demand). The client agrees before any demand.`}
+      size={mode === 'lines' ? 'lg' : undefined}
       onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!ok} onClick={() => save.mutate()}>Add extra</Button></>}
     >
@@ -135,9 +172,19 @@ export function AddExtraDialog({ b, from, onClose, onDone }: { b: BookingDetail;
         <Field label="What is the extra work?" hint="e.g. Puja room in teak, parapet raised to 4 ft">
           <Input aria-label="What is the extra work?" value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} />
         </Field>
-        <Field label="Amount before GST">
-          <MoneyInput aria-label="Amount before GST" value={amount} onChange={setAmount} />
-        </Field>
+        {byQuantity && !from && (
+          <div role="radiogroup" aria-label="How is the extra priced?" className="flex flex-wrap gap-2">
+            <Button size="sm" role="radio" aria-checked={mode === 'lines'} variant={mode === 'lines' ? 'primary' : 'secondary'} onClick={() => setMode('lines')}>By quantity</Button>
+            <Button size="sm" role="radio" aria-checked={mode === 'lump'} variant={mode === 'lump' ? 'primary' : 'secondary'} onClick={() => setMode('lump')}>Lump sum</Button>
+          </div>
+        )}
+        {mode === 'lines' ? (
+          <ExtraLinesEditor bookingId={b.id} drafts={drafts} onChange={setDrafts} />
+        ) : (
+          <Field label="Amount before GST">
+            <MoneyInput aria-label="Amount before GST" value={amount} onChange={setAmount} />
+          </Field>
+        )}
       </div>
     </Dialog>
   );

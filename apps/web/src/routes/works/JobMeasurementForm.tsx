@@ -12,6 +12,7 @@ import { useRequestId } from '../../components/useRequestId';
 import { BackLink, Button, Card, DocPageSkeleton, Field, Input, PageHeader, StickyBar, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { measureDrafts, measureInput, MeasureRows, measureTotals, type MeasureDraft } from '../sales/LineMeasures';
+import { ExcessExtraButton } from '../sales/ExtraLines';
 import { doneOf, OVER_NOTE, qtyText } from './parts';
 import { jobsKey, scopeKey, sheetKey, sheetsKey, type JobScope, type JobSheet, type StartRow } from './types';
 
@@ -187,6 +188,11 @@ export function JobMeasurementForm({
                 (to date {qtyText(milliToQty(qtyToMilli(l.measuredQty) + totals.totalMilli))} {TRADE_UNIT_LABEL[l.unit]})
               </span>
             </p>
+          )}
+          {over && (
+            <div className="mt-2">
+              <ExcessExtraButton bookingId={scope.bookingId} jobLineId={l.jobLineId} excessQty={milliToQty(qtyToMilli(l.measuredQty) + totals.totalMilli - qtyToMilli(l.agreedQty))} />
+            </div>
           )}
         </section>
       ))}

@@ -712,13 +712,53 @@ export const bookingExtras = pgTable(
     createdBy: uuid('created_by').notNull().references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Pass 12, 3.2 (0144): on a RERA project, whether the extra changes the sanctioned plan, and its two papers. */
+    planChange: boolean('plan_change'),
+    consentDocumentId: uuid('consent_document_id').references(() => dmsDocuments.id),
+    architectNoteDocumentId: uuid('architect_note_document_id').references(() => dmsDocuments.id),
   },
   (t) => [
     unique('booking_extras_no_unique').on(t.bookingId, t.extraNo),
+    check('booking_extras_plan_change_check', sql`${t.planChange} is not true or (${t.consentDocumentId} is not null and ${t.architectNoteDocumentId} is not null)`),
     check('booking_extras_status_check', sql`${t.status} in ('proposed', 'agreed', 'withdrawn')`),
     check('booking_extras_agreed_check', sql`(${t.status} = 'agreed') = (${t.agreedAt} is not null)`),
     check('booking_extras_invoice_check', sql`${t.salesInvoiceId} is null or ${t.status} = 'agreed'`),
     index('booking_extras_booking_idx').on(t.bookingId),
+  ],
+);
+
+/**
+ * Pass 12, 3.1 (0144): an extra by quantity. A line from the trade rate list starts at the list's
+ * selling rate (editable here; the list is never written) or is typed; a reduction names the job
+ * line it lowers and has a negative quantity and amount.
+ */
+export const bookingExtraLines = pgTable(
+  'booking_extra_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    extraId: uuid('extra_id').notNull().references(() => bookingExtras.id),
+    lineNo: integer('line_no').notNull(),
+    tradeRateId: uuid('trade_rate_id').references(() => tradeRates.id),
+    reducesJobLineId: uuid('reduces_job_line_id').references(() => jobLines.id),
+    trade: text('trade', { enum: TRADES }).notNull(),
+    description: text('description').notNull(),
+    unit: text('unit', { enum: TRADE_UNITS }).notNull(),
+    /** Negative for a reduction. */
+    qty: area('qty').notNull(),
+    ratePaise: money('rate_paise'),
+    listRatePaise: bigint('list_rate_paise', { mode: 'number' }),
+    costRatePaise: bigint('cost_rate_paise', { mode: 'number' }),
+    sac: text('sac'),
+    gstBps: integer('gst_bps'),
+    /** round(qty × rate); negative for a reduction. */
+    amountPaise: money('amount_paise'),
+  },
+  (t) => [
+    unique('booking_extra_lines_line_unique').on(t.extraId, t.lineNo),
+    check('booking_extra_lines_trade_check', sql.raw(`"trade" in (${TRADES.map((x) => `'${x}'`).join(', ')})`)),
+    check('booking_extra_lines_unit_check', sql.raw(`"unit" in (${TRADE_UNITS.map((x) => `'${x}'`).join(', ')})`)),
+    check('booking_extra_lines_sign_check', sql`${t.qty} <> 0 and ((${t.qty} < 0) = (${t.reducesJobLineId} is not null)) and ${t.ratePaise} > 0 and (${t.costRatePaise} is null or ${t.costRatePaise} >= 0)`),
+    index('booking_extra_lines_extra_idx').on(t.extraId),
   ],
 );
 

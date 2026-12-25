@@ -8,6 +8,7 @@ import {
   bookingExtraWithdrawSchema,
   DEFAULT_SAC,
   ERROR_MESSAGES,
+  extraLinesShareText,
   extraShareText,
 } from '@aghora/shared';
 import { writeAudit } from '../audit/audit.js';
@@ -17,8 +18,11 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { bookingExtras, bookings, units } from '../db/schema/sales.js';
+import { bookingExtraLines, bookingExtras, bookings, units } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
+import { agreeExtraLines, assertExtraWithdrawable, extraCostPaise, extraLinesOf, hasExtraLines, prepareExtraLines } from '../works/extraLines.js';
+import { isWorksBooking } from '../works/jobLines.js';
+import { seesCost } from './tiers.js';
 import { linkChoiceExtra } from './choices.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 import { logActivity } from './leads.js';
@@ -57,9 +61,14 @@ function extrasQuery(db: DbOrTx) {
     .leftJoin(dmsDocuments, eq(dmsDocuments.id, bookingExtras.agreedDocumentId));
 }
 
-/** Pass 8, 2.1: a booking's extras, by number, and what the client agreed to (before GST). */
-export async function bookingExtrasOf(db: DbOrTx, bookingId: string) {
-  const extras = await extrasQuery(db).where(eq(bookingExtras.bookingId, bookingId)).orderBy(asc(bookingExtras.extraNo));
+/**
+ * Pass 8, 2.1: a booking's extras, by number, and what the client agreed to (before GST). Pass 12,
+ * 3.1: each with its lines by quantity (none for a lump sum); our cost only when `withCost`.
+ */
+export async function bookingExtrasOf(db: DbOrTx, bookingId: string, withCost = false) {
+  const rows = await extrasQuery(db).where(eq(bookingExtras.bookingId, bookingId)).orderBy(asc(bookingExtras.extraNo));
+  const lines = await extraLinesOf(db, rows.map((e) => e.id), withCost);
+  const extras = rows.map((e) => ({ ...e, lines: lines.get(e.id) ?? [] }));
   return { extras, extrasAgreedPaise: extras.filter((e) => e.status === 'agreed').reduce((s, e) => s + e.amountPaise, 0) };
 }
 export type BookingExtraRow = Awaited<ReturnType<typeof bookingExtrasOf>>['extras'][number];
@@ -67,7 +76,7 @@ export type BookingExtraRow = Awaited<ReturnType<typeof bookingExtrasOf>>['extra
 async function extraRow(db: DbOrTx, id: string) {
   const [row] = await extrasQuery(db).where(eq(bookingExtras.id, id));
   if (!row) throw notFound('Extra');
-  return row;
+  return { ...row, lines: (await extraLinesOf(db, [id], false)).get(id) ?? [] };
 }
 
 /** Locks the extra's booking, then the extra, so numbering and demands run one at a time per booking. */
@@ -105,12 +114,18 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
       const [b] = await tx.select().from(bookings).where(eq(bookings.id, id)).for('update');
       if (!b) throw notFound('Booking');
       if (b.stage !== 'booked') throw refuse('BOOKING_NOT_EXECUTED');
+      // Pass 12, 3.1: an extra by quantity takes its amount from its lines.
+      if (body.lines && body.amountPaise !== undefined) throw refuse('EXTRA_AMOUNT_FROM_LINES', 422);
+      if (body.lines && !(await isWorksBooking(tx, id))) throw refuse('EXTRA_LINES_ONLY_WORKS', 422);
+      const prepared = body.lines ? await prepareExtraLines(tx, id, body.lines) : null;
+      const amountPaise = prepared ? prepared.amountPaise : body.amountPaise!;
       const [last] = await tx.select({ n: sql<number>`coalesce(max(${bookingExtras.extraNo}), 0)::int` }).from(bookingExtras).where(eq(bookingExtras.bookingId, id));
       const [row] = await tx
         .insert(bookingExtras)
-        .values({ bookingId: id, extraNo: (last?.n ?? 0) + 1, description: body.description, amountPaise: body.amountPaise, createdBy: actor.id })
+        .values({ bookingId: id, extraNo: (last?.n ?? 0) + 1, description: body.description, amountPaise, createdBy: actor.id })
         .returning({ id: bookingExtras.id, extraNo: bookingExtras.extraNo });
-      await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'booking_extras', entityId: row!.id, after: { bookingId: id, extraNo: row!.extraNo, ...body } });
+      if (prepared) await tx.insert(bookingExtraLines).values(prepared.rows.map((r) => ({ ...r, extraId: row!.id })));
+      await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'booking_extras', entityId: row!.id, after: { bookingId: id, extraNo: row!.extraNo, ...body, amountPaise, lines: prepared?.rows } });
       if (body.choiceId) await linkChoiceExtra(tx, id, body.choiceId, row!.id, actor, audit);
       return row!.id;
     });
@@ -138,7 +153,9 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
         .update(bookingExtras)
         .set({ status: 'agreed', agreedNote: body.note, agreedBy: actor.id, agreedAt: now, agreedDocumentId: body.documentId!, updatedAt: now })
         .where(eq(bookingExtras.id, id));
-      await writeAudit(tx, { actor, ...audit, action: 'agree', entity: 'booking_extras', entityId: id, before: { status: e.status }, after: { status: 'agreed', note: body.note, documentId: body.documentId } });
+      // Pass 12, 3.1: the extra's lines join the job's lines; its reductions lower theirs.
+      const jobLineIds = await agreeExtraLines(tx, b.id, id);
+      await writeAudit(tx, { actor, ...audit, action: 'agree', entity: 'booking_extras', entityId: id, before: { status: e.status }, after: { status: 'agreed', note: body.note, documentId: body.documentId, ...(jobLineIds.length ? { jobLineIds } : {}) } });
       if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Client agreed to extra ${e.extraNo} on ${b.bookingNo}: ${e.description}`, actor.id, { type: 'booking', id: b.id });
     });
     return extraRow(app.db, id);
@@ -152,6 +169,7 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
       const { e } = await lockExtra(tx, id);
       if (e.status === 'withdrawn') throw refuse('EXTRA_WITHDRAWN');
       if (await liveDemand(tx, e.salesInvoiceId)) throw refuse('EXTRA_ALREADY_DEMANDED');
+      if (e.status === 'agreed') await assertExtraWithdrawable(tx, id);
       await tx
         .update(bookingExtras)
         .set({ status: 'withdrawn', agreedAt: null, salesInvoiceId: null, demandedAt: null, dueDate: null, withdrawnReason: reason, updatedAt: new Date() })
@@ -172,6 +190,8 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
       if (e.status === 'withdrawn') throw refuse('EXTRA_WITHDRAWN');
       if (e.status !== 'agreed') throw refuse('EXTRA_NOT_AGREED');
       if (await liveDemand(tx, e.salesInvoiceId)) throw refuse('EXTRA_ALREADY_DEMANDED');
+      // Pass 12, 3.1: by measurement, an extra's lines are measured and billed on a running bill.
+      if (b.billingMode === 'measurement' && (await hasExtraLines(tx, id))) throw refuse('EXTRA_BILLED_BY_MEASUREMENT');
       if (body.dueDate && body.dueDate < body.invoiceDate) throw new DomainError('BAD_DATE', 422, 'The due date cannot be before the demand date');
       const [project] = await tx.select({ stateCode: projects.stateCode }).from(projects).where(eq(projects.id, b.projectId));
       const [unit] = b.unitId ? await tx.select({ unitNo: units.unitNo }).from(units).where(eq(units.id, b.unitId)) : [];
@@ -207,6 +227,23 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
       .innerJoin(parties, eq(parties.id, bookings.clientPartyId))
       .where(eq(bookingExtras.id, id));
     if (!row) throw notFound('Extra');
-    return { text: extraShareText(row), phone: row.phone };
+    // Pass 12, 3.1: an extra by quantity shows each line's unit, quantity and rate.
+    const lines = (await extraLinesOf(app.db, [id], false)).get(id) ?? [];
+    return { text: lines.length ? extraLinesShareText({ ...row, lines }) : extraShareText(row), phone: row.phone };
+  });
+
+  /** Pass 12, 3.1: the booking's extras with their lines; our cost and margin for the owner and the manager only. */
+  app.get('/api/bookings/:id/extras', { preHandler: readers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const withCost = seesCost(req.user.role);
+    const { extras, extrasAgreedPaise } = await bookingExtrasOf(app.db, id, withCost);
+    return {
+      extrasAgreedPaise,
+      extras: extras.map((e) => {
+        if (!withCost || e.lines.length === 0) return e;
+        const costPaise = extraCostPaise(e.lines);
+        return { ...e, costPaise, marginPaise: costPaise == null ? null : e.amountPaise - costPaise };
+      }),
+    };
   });
 }

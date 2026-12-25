@@ -507,20 +507,48 @@ export const tranchePaySchema = z
 // --- Pass 8, Group 2 ---------------------------------------------------------------------------
 
 /** 2.1: extra work the client asked for after the agreement, before GST. */
+/**
+ * Pass 12, 3.1: one line of an extra by quantity. A list line names `tradeRateId` and takes its
+ * trade, unit, SAC, GST and our cost from the list (the rate starts at the list's selling rate and
+ * may be changed); a reduction names the job line it lowers (`qty` is how much less, written as a
+ * positive number) and takes that line's trade, unit and rate; a typed line gives trade, unit and rate.
+ */
+export const bookingExtraLineSchema = z
+  .object({
+    tradeRateId: uuid.nullish(),
+    reducesJobLineId: uuid.nullish(),
+    trade: z.enum(TRADES).nullish(),
+    description: text(200),
+    unit: z.enum(TRADE_UNITS).nullish(),
+    qty: areaSchema,
+    ratePaise: z.number().int().min(1, "Enter the rate").max(10_000_000_000).nullish(),
+  })
+  .strict();
+export type BookingExtraLineInput = z.infer<typeof bookingExtraLineSchema>;
+
 export const bookingExtraCreateSchema = z
   .object({
     description: z.string().trim().min(3, "Describe the extra work in a few words").max(300),
-    amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+    /** A lump sum, as before 3.1; an extra by quantity gives `lines` instead and its amount is their sum. */
+    amountPaise: paise.refine((p) => p > 0, "Enter the amount").optional(),
     /** Pass 9, 2.5: the client choice whose upgrade this extra bills. */
     choiceId: uuid.optional(),
+    /** Pass 12, 3.1: lines by quantity, 1 to 30. */
+    lines: z.array(bookingExtraLineSchema).min(1, "Add at least one line").max(30, "Up to 30 lines on one extra").optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.amountPaise !== undefined || v.lines !== undefined, { message: "Enter the amount", path: ["amountPaise"] });
 export type BookingExtraCreate = z.infer<typeof bookingExtraCreateSchema>;
 export const bookingExtraAgreeSchema = z
   .object({
     note: z.string().trim().min(5, "Say how the client agreed, in at least 5 characters").max(500),
     /** The Documents entry holding the client's WhatsApp reply. */
     documentId: uuid.nullish(),
+    /** Pass 12, 3.2: on a project with a RERA number, whether the extra changes the sanctioned plan or specification. */
+    planChange: z.boolean().nullish(),
+    /** Pass 12, 3.2: the allottee's signed consent and the architect's or engineer's note (Documents). */
+    consentDocumentId: uuid.nullish(),
+    architectNoteDocumentId: uuid.nullish(),
   })
   .strict();
 export const bookingExtraWithdrawSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();

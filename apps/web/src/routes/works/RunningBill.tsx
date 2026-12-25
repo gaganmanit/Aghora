@@ -9,6 +9,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { useRequestId } from '../../components/useRequestId';
 import { BackLink, Button, Card, DocPageSkeleton, Field, formatDate, Input, PageHeader, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
+import { ExcessExtraButton } from '../sales/ExtraLines';
 import { SALES_ROOT } from '../sales/types';
 import { qtyUnitText, SignedBadge } from './parts';
 import type { RunningBillLine, RunningBillPlan } from './billTypes';
@@ -39,7 +40,7 @@ const Figure = ({ label, value, strong }: { label: string; value: string; strong
   </div>
 );
 
-function LineCard({ l }: { l: RunningBillLine }) {
+function LineCard({ l, bookingId }: { l: RunningBillLine; bookingId: string }) {
   const over = qtyToMilli(l.overQty) > 0n;
   const taking = qtyToMilli(l.thisQty) > 0n;
   return (
@@ -57,7 +58,12 @@ function LineCard({ l }: { l: RunningBillLine }) {
         <Figure label="Rate" value={`${formatINR(l.ratePaise)} per ${TRADE_UNIT_LABEL[l.unit]}`} />
         <Figure label="Amount" value={formatINR(l.amountPaise)} strong={taking} />
       </dl>
-      {over && <p className="mt-1.5 text-label font-medium text-amber-800">Over quoted by {qtyUnitText(l.overQty, l.unit)}: add an extra</p>}
+      {over && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <p className="text-label font-medium text-amber-800">Over quoted by {qtyUnitText(l.overQty, l.unit)}: add an extra</p>
+          <ExcessExtraButton bookingId={bookingId} jobLineId={l.jobLineId} excessQty={l.overQty} />
+        </div>
+      )}
     </li>
   );
 }
@@ -110,7 +116,7 @@ function BillForm({ plan, billDate, setBillDate }: { plan: RunningBillPlan; bill
         <Card flush title="Lines" description="Up to the agreed quantity of each line. More than that is billed after an extra is agreed.">
           <ul aria-label="Lines of this bill" className="divide-y divide-slate-100">
             {plan.lines.map((l) => (
-              <LineCard key={l.jobLineId} l={l} />
+              <LineCard key={l.jobLineId} l={l} bookingId={plan.bookingId} />
             ))}
           </ul>
         </Card>

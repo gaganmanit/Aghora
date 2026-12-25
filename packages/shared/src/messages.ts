@@ -601,4 +601,14 @@ export const ERROR_MESSAGES = {
   /** Pass 12, 2.6: `next` is the first free code with a suffix, "TK-SHARMA-2". */
   DUPLICATE_CODE: (code: string, next: string) => `Project code ${code} is taken. ${next} is free.`,
   WORKS_FINAL_ACCOUNT_DRAFTS_OPEN: (docs: string) => `Approve or discard ${docs} first. The final account counts only approved bills and credit notes.`,
+  // Pass 12, Group 3: extras by quantity, and the job's site, labour, stock and quality records.
+  EXTRA_AMOUNT_FROM_LINES: 'An extra with lines takes its amount from the lines. Leave the amount empty, or remove the lines.',
+  EXTRA_NOT_ABOVE_ZERO: 'An extra that only takes work away is a credit. Record it under Credits.',
+  EXTRA_REDUCES_UNKNOWN_LINE: 'A reduction must name a line of this job. Choose the line it lowers.',
+  /** `line`: "Line 1 (Interior paint)"; `least`: "980 sq ft". */
+  EXTRA_REDUCES_BELOW_DONE: (line: string, least: string) => `${line}: ${least} is already measured or billed, so the line cannot be lowered below that.`,
+  EXTRA_LINE_INCOMPLETE: 'A typed line needs its trade, unit and rate. Pick a line from the rate list, or fill in all three.',
+  EXTRA_LINES_ONLY_WORKS: 'Lines by quantity are only for a trade works booking. Enter a lump sum for this extra.',
+  EXTRA_BILLED_BY_MEASUREMENT: 'This job is billed by measurement, so this extra is billed with its lines on a running bill. Measure its lines, then raise a running bill.',
+  EXTRA_LINES_MEASURED: 'A line of this extra is already measured, so it cannot be withdrawn. Cancel those measurements first, or record a credit.',
 } as const;

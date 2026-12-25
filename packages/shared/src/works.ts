@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { dateSchema } from "./schemas/accounting";
 import { mbLineSchema, type MeasureType } from "./schemas/contracts";
-import { TRADE_LABEL, type Trade, type TradeUnit } from "./trades";
-import { areaValuePaise, gstOn } from "./sales";
+import { TRADE_LABEL, TRADE_UNIT_LABEL, type Trade, type TradeUnit } from "./trades";
+import { areaValuePaise, gstOn, rupeesText, WHATSAPP_TEXT_LIMIT } from "./sales";
 
 /**
  * Pass 12: running a trade works job. A works booking keeps its own copy of the quoted lines (the
@@ -313,4 +313,57 @@ export function worksProjectName(clientName: string, trades: readonly Trade[]): 
   const names = [...new Set(trades)].map(word);
   const shown = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
   return shown ? `${surname}: ${shown}` : surname;
+}
+
+// --- Pass 12, Group 3 ------------------------------------------------------------------------------
+
+/** 3.1: one line of an extra by quantity, as the office and the client see it (our cost only for owner and manager). */
+export interface ExtraLine {
+  id: string;
+  lineNo: number;
+  tradeRateId: string | null;
+  reducesJobLineId: string | null;
+  trade: Trade;
+  description: string;
+  unit: TradeUnit;
+  /** Negative for a reduction. */
+  qty: string;
+  ratePaise: number;
+  /** The list's selling rate when the line was added; null for a typed line. */
+  listRatePaise: number | null;
+  costRatePaise?: number | null;
+  sac: string | null;
+  gstBps: number | null;
+  /** Negative for a reduction. */
+  amountPaise: number;
+}
+
+const qtyWords = (qty: string) => Number(qty).toLocaleString("en-IN", { maximumFractionDigits: 3 });
+
+/** "Vitrified tile flooring: 20 sq ft at ₹45 = ₹900", or "Less Interior paint: 50 sq ft at ₹12 = −₹600". */
+export function extraLineText(l: Pick<ExtraLine, "description" | "unit" | "qty" | "ratePaise" | "amountPaise">): string {
+  const less = Number(l.qty) < 0;
+  const qty = qtyWords(String(Math.abs(Number(l.qty))));
+  return `${less ? "Less " : ""}${l.description}: ${qty} ${TRADE_UNIT_LABEL[l.unit]} at ${rupeesText(l.ratePaise)} = ${less ? "−" : ""}${rupeesText(Math.abs(l.amountPaise))}`;
+}
+
+/**
+ * 3.1: the WhatsApp text of an extra by quantity: each line's unit, quantity and rate, then the
+ * total. No cost or margin. Cut at the WhatsApp limit with "…and N more" lines.
+ */
+export function extraLinesShareText(e: { clientName: string; description: string; amountPaise: number; lines: ReadonlyArray<Pick<ExtraLine, "description" | "unit" | "qty" | "ratePaise" | "amountPaise">> }): string {
+  const head = `Dear ${e.clientName}, as discussed: ${e.description}.`;
+  const tail = `Extra cost ${rupeesText(e.amountPaise)} + GST. Please reply YES to confirm. – Aghora Buildcon`;
+  const rows = e.lines.map((l, i) => `${i + 1}. ${extraLineText(l)}`);
+  const shown: string[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const rest = rows.length - i - 1;
+    const more = rest > 0 ? `\n…and ${rest} more` : "";
+    const candidate = [head, ...shown, rows[i]!].join("\n") + more + "\n" + tail;
+    if (candidate.length > WHATSAPP_TEXT_LIMIT) {
+      return [head, ...shown, `…and ${rows.length - i} more`, tail].join("\n");
+    }
+    shown.push(rows[i]!);
+  }
+  return [head, ...shown, tail].join("\n");
 }
