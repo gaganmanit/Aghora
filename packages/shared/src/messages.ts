@@ -516,4 +516,9 @@ export const ERROR_MESSAGES = {
   OPENING_STOCK_RATE: 'Enter the rate in rupees above zero, like 350 or 350.50.',
   OPENING_STOCK_SAME_IN_LIST: (row: number) => `Row ${row} of this list has the same item. Keep one of them.`,
   OPENING_STOCK_ALREADY_THERE: 'Already in the opening stock of this site.',
+  OPENING_ASSET_ROW: (row: number) =>
+    `Row ${row}: choose the site and who holds it, and enter the name, the number of pieces, the day it was bought (on or before the start date) and what it cost.`,
+  OPENING_ASSET_ITEM: (row: number) => `Row ${row}: the item must be a tool or a machinery item.`,
+  OPENING_ASSET_BELOW_THRESHOLD: (row: number, threshold: string) => `Row ${row}: Tools under ${threshold} a piece are not capitalised. Enter them as opening stock.`,
+  OPENING_ASSETS_MOVED: (tags: string) => `${tags} has moved, changed hands or been checked since the opening, so the opening cannot be cancelled. Correct it with a voucher instead.`,
 } as const;

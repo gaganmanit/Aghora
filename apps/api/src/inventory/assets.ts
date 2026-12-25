@@ -84,7 +84,7 @@ const custUser = alias(users, 'cust_user');
 const custParty = alias(parties, 'cust_party');
 
 /** The ledger a capitalised asset sits in. */
-const assetAccount = (category: AssetCategory) => (category === 'machinery' ? PLANT_MACHINERY_ACCOUNT : TOOLS_EQUIPMENT_ACCOUNT);
+export const assetAccount = (category: AssetCategory) => (category === 'machinery' ? PLANT_MACHINERY_ACCOUNT : TOOLS_EQUIPMENT_ACCOUNT);
 
 function assetActionExpectation(req: FastifyRequest) {
   const revision = req.headers['if-match'], operator = req.headers['x-expected-operator-id'];
@@ -150,6 +150,8 @@ const columns = {
   lastVerifiedOn: siteAssets.lastVerifiedOn,
   notes: siteAssets.notes,
   journalEntryId: siteAssets.journalEntryId,
+  /** Pass 11, 3.2: the opening that registered it, for a tool or machine owned before the ERP. */
+  openingId: siteAssets.openingId,
   createdBy: siteAssets.createdBy,
   createdAt: siteAssets.createdAt,
   updatedAt: siteAssets.updatedAt,
@@ -292,7 +294,7 @@ async function directCostInBooks(tx: Tx, input: AssetCreate, cost: number): Prom
  * Tools Consumed for the project. Direct: an asset already in the books (bought on a bill or
  * before the ERP) is only entered in the register.
  */
-export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, audit: AuditInfo = {}) {
+export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, audit: AuditInfo = {}, from: { openingId?: string } = {}) {
   assertActualDate(input.acquiredOn, undefined, 'Registration');
   const project = await activeProject(tx, input.projectId);
   const custodian = await custodianName(tx, input.custodianType, input.custodianUserId, input.custodianContractorId);
@@ -341,6 +343,8 @@ export async function createAsset(tx: Tx, input: AssetCreate, user: AuthUser, au
         custodianContractorId: input.custodianType === 'contractor' ? input.custodianContractorId! : null,
         notes: input.notes ?? null,
         createdBy: user.id,
+        // Pass 11, 3.2: registered by the opening (owned before the ERP).
+        openingId: from.openingId ?? null,
       })
       .returning()) as [typeof siteAssets.$inferSelect];
   } catch (err) {

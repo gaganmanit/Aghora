@@ -29,6 +29,8 @@ import { DomainError } from '../errors.js';
 import { importFingerprint, ImportHasErrors, runImport, sendImportErrors } from '../imports/importRuns.js';
 import { lineNoOf, openingRows, registerOpeningSection, type OpeningRowRecord } from '../opening/openingBalances.js';
 import { lockStock } from '../procurement/stock.js';
+// Pass 11, 3.2: the opening's tools and machines section is registered with this module.
+import './openingAssets.js';
 
 /**
  * Pass 11, 3.1 (research S1): opening stock on a site, the `site_stock` section of the one opening.

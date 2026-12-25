@@ -447,3 +447,22 @@ export const openingStockRefSchema = z
 export type OpeningStockRef = z.infer<typeof openingStockRefSchema>;
 
 export const OPENING_STOCK_NOTE = "Material already charged to a client or expensed is not brought back into stock. CA to confirm.";
+
+/** A row of the opening's tools and machines section: what it is, how many, when it was bought and who holds it. */
+export const openingAssetRefSchema = z
+  .object({
+    name: z.string().trim().min(1).max(150),
+    category: z.enum(ASSET_CATEGORIES),
+    itemId: z.string().uuid().nullish(),
+    qty: z.number().int().min(1).max(100000),
+    makeModel: z.string().trim().max(100).nullish(),
+    serialNo: z.string().trim().max(60).nullish(),
+    acquiredOn: dateSchema,
+    custodianType: z.enum(CUSTODIAN_TYPES),
+    custodianUserId: z.string().uuid().nullish(),
+    custodianContractorId: z.string().uuid().nullish(),
+  })
+  .strict();
+export type OpeningAssetRef = z.infer<typeof openingAssetRefSchema>;
+
+export const OPENING_ASSETS_NOTE = "Partners' own tools brought into the firm are capital introduced. Their values: CA to confirm.";
