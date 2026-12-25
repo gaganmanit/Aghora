@@ -67,7 +67,10 @@ describe('office document expiry', () => {
     await evaluateEscalations(w.db, moment(-day));
     expect(await received(w.accountant)).toHaveLength(0);
     expect(await received(w.manager)).toMatchObject([{ kind: 'document_expiry' }]);
-    expect(await received(w.owner)).toMatchObject([{ kind: 'document_expiry' }]);
+    // Pass 11, 4.6: the level-1 accountant cannot see the document, so its escalation goes to the owner.
+    const ownerGot = await received(w.owner);
+    expect(ownerGot.map((n) => n.kind).sort()).toEqual(['document_expiry', 'escalation']);
+    expect(ownerGot.find((n) => n.kind === 'escalation')!.title).toContain('(no active accountant: sent to the owner)');
     expect(await tickets(w.owner)).toHaveLength(1);
   });
 
