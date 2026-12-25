@@ -799,6 +799,13 @@
       "when": 1797307700000,
       "tag": "0121_trade_rates",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1797307800000,
+      "tag": "0122_works_quotations",
+      "breakpoints": true
     }
   ]
 }

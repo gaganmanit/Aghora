@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { readCsvList } from "./imports";
 import { ERROR_MESSAGES } from "./messages";
-import { marginBps } from "./sales";
+import { roundDiv } from "./money";
+import { areaValuePaise, gstOn, marginBps } from "./sales";
 
 /**
  * Pass 11, Group 2b: trade-wise quotations. The saved trade rate list holds our cost and our
@@ -255,4 +256,78 @@ export function readTradeRateList(csv: string): { error?: string; rows: TradeRat
       return { row, label, line: parsed.data };
     }),
   };
+}
+
+// --- 2b.3: the works quotation ----------------------------------------------------------------
+
+/** Turnkey: three tiers priced on the built-up area (as before). Works: priced lines of trades. */
+export const QUOTATION_KINDS = ["turnkey", "works"] as const;
+export type QuotationKind = (typeof QUOTATION_KINDS)[number];
+export const QUOTATION_KIND_LABEL: Record<QuotationKind, string> = { turnkey: "Whole house, three tiers", works: "Trade works" };
+
+/** At most this many lines on one works quotation. */
+export const WORKS_MAX_LINES = 100;
+
+/** A works quotation's payment schedule to start from; edited on the quotation. */
+export const DEFAULT_WORKS_STAGES: ReadonlyArray<{ name: string; bps: number }> = [
+  { name: "Start of work", bps: 5000 },
+  { name: "On completion", bps: 5000 },
+];
+
+export interface WorksAmounts {
+  /** Each line's amount: quantity × rate, to the paisa. */
+  linePaise: number[];
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  gstPaise: number;
+  roundOffPaise: number;
+  totalPaise: number;
+}
+
+/**
+ * A works quotation's money: each line round(qty × rate), the taxable total their sum, CGST and
+ * SGST at half the rate each (construction is taxed where the site is), the total rounded to the
+ * rupee as a tier's is.
+ */
+export function worksAmounts(lines: ReadonlyArray<{ qty: string; ratePaise: number }>, gstBps: number): WorksAmounts {
+  const linePaise = lines.map((l) => areaValuePaise(l.qty, l.ratePaise));
+  const taxablePaise = linePaise.reduce((s, x) => s + x, 0);
+  const g = gstOn(taxablePaise, gstBps);
+  const raw = taxablePaise + g.gstPaise;
+  const totalPaise = roundDiv(BigInt(raw), 100n) * 100;
+  return { linePaise, taxablePaise, cgstPaise: g.cgstPaise, sgstPaise: g.sgstPaise, gstPaise: g.gstPaise, roundOffPaise: totalPaise - raw, totalPaise };
+}
+
+/** The trades of a quotation's lines, in list order, each once. */
+export const tradesOf = (lines: ReadonlyArray<{ trade: Trade }>): Trade[] => TRADES.filter((t) => lines.some((l) => l.trade === t));
+
+// --- 2b.4: our cost and the margin on a works quotation (never printed) -----------------------
+
+export interface WorksMargin {
+  /** The quoted value of the lines whose cost is known. */
+  salePaise: number;
+  costPaise: number;
+  marginPaise: number;
+  /** Margin on the sale, as a tier's; null when no line has a cost. */
+  marginBps: number | null;
+  /** Lines with no cost (typed, or the list had none): left out of the sums above. */
+  linesWithoutCost: number;
+}
+
+/** The margin over the lines whose cost is known. Display only: it never blocks (ruling 3). */
+export function worksMargin(lines: ReadonlyArray<{ qty: string; amountPaise: number; costRatePaise?: number | null }>): WorksMargin {
+  let salePaise = 0;
+  let costPaise = 0;
+  let linesWithoutCost = 0;
+  for (const l of lines) {
+    if (l.costRatePaise == null) {
+      linesWithoutCost++;
+      continue;
+    }
+    salePaise += l.amountPaise;
+    costPaise += areaValuePaise(l.qty, l.costRatePaise);
+  }
+  const known = lines.length - linesWithoutCost;
+  return { salePaise, costPaise, marginPaise: salePaise - costPaise, marginBps: known && salePaise > 0 ? marginBps(salePaise, costPaise) : null, linesWithoutCost };
 }

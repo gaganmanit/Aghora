@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readRupees, readTrade, readTradeRateList, readTradeUnit, STARTER_TRADE_RATES, TRADE_RATE_IMPORT_HEADER, tradeLineKey } from "./trades";
+import { readRupees, readTrade, readTradeRateList, readTradeUnit, STARTER_TRADE_RATES, TRADE_RATE_IMPORT_HEADER, tradeLineKey, worksMargin } from "./trades";
 
 /** Pass 11, 2b: the trade rate list's reading rules. */
 describe("reading a trade rate list", () => {
@@ -52,5 +52,33 @@ describe("reading a trade rate list", () => {
     expect(new Set(STARTER_TRADE_RATES.map(tradeLineKey)).size).toBe(STARTER_TRADE_RATES.length);
     expect(STARTER_TRADE_RATES.length).toBeGreaterThanOrEqual(40);
     expect(STARTER_TRADE_RATES.every((l) => !("sellRatePaise" in l) && !("costRatePaise" in l))).toBe(true);
+  });
+});
+
+describe("works amounts", () => {
+  it("works amounts round each line to the paisa and the total to the rupee", async () => {
+    const { worksAmounts } = await import("./trades");
+    const a = worksAmounts([{ qty: "1200", ratePaise: 2800 }], 1800);
+    expect(a).toMatchObject({ linePaise: [3_360_000], taxablePaise: 3_360_000, cgstPaise: 302_400, sgstPaise: 302_400, gstPaise: 604_800, roundOffPaise: 0, totalPaise: 3_964_800 });
+    // 12.345 cu m at ₹5,550.55: 6,852,153.975 paise rounds to 6,852,154 on the line.
+    const b = worksAmounts([{ qty: "12.345", ratePaise: 555_055 }, { qty: "3", ratePaise: 333 }], 1800);
+    expect(b.linePaise).toEqual([6_852_154, 999]);
+    expect(b.taxablePaise).toBe(6_853_153);
+    expect(b.totalPaise % 100).toBe(0);
+    expect(b.totalPaise - (b.taxablePaise + b.gstPaise)).toBe(b.roundOffPaise);
+  });
+});
+
+describe('worksMargin (Pass 11, 2b.4)', () => {
+  it('sums the lines with a cost and counts the rest', () => {
+    const m = worksMargin([
+      { qty: '1200', amountPaise: 3_360_000, costRatePaise: 1_800 },
+      { qty: '1', amountPaise: 500_000, costRatePaise: null },
+    ]);
+    expect(m).toEqual({ salePaise: 3_360_000, costPaise: 2_160_000, marginPaise: 1_200_000, marginBps: 3571, linesWithoutCost: 1 });
+  });
+  it('a line below cost gives a negative margin; no cost at all gives none', () => {
+    expect(worksMargin([{ qty: '10', amountPaise: 10_000, costRatePaise: 1_200 }]).marginBps).toBe(-2000);
+    expect(worksMargin([{ qty: '10', amountPaise: 10_000, costRatePaise: null }])).toMatchObject({ marginBps: null, linesWithoutCost: 1 });
   });
 });

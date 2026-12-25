@@ -225,7 +225,8 @@ export interface SignedAgreementEvidence {
   agreementRevision: number;
   quotationId: string;
   quotationVersion: number;
-  tier: QuoteTier;
+  /** Null on a works booking, which has no tier (Pass 11, 2b.6). */
+  tier: QuoteTier | null;
   taxablePaise: number;
 }
 

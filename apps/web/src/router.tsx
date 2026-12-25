@@ -792,10 +792,11 @@ const newQuotationRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/quotations/new',
   beforeLoad: guardSection('/quotations'),
-  validateSearch: uuidSearch('leadId') as (s: Record<string, unknown>) => { leadId?: string },
+  // Pass 11, 2b.3: ?kind=works opens the trade works form.
+  validateSearch: ((s: Record<string, unknown>) => ({ ...uuidSearch('leadId')(s), ...(s.kind === 'works' ? { kind: 'works' as const } : {}) })) as (s: Record<string, unknown>) => { leadId?: string; kind?: 'works' },
   component: function NewQuotationRoute() {
-    const { leadId } = newQuotationRoute.useSearch();
-    return <NewQuotationPage key={leadId ?? ''} leadId={leadId} />;
+    const { leadId, kind } = newQuotationRoute.useSearch();
+    return <NewQuotationPage key={(leadId ?? '') + (kind ?? '')} leadId={leadId} kind={kind} />;
   },
 });
 const quotationDetailRoute = detailRoute('/quotations/$id', '/quotations', QuotationDetailPage);

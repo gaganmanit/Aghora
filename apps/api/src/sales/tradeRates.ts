@@ -23,7 +23,7 @@ import { requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { importFingerprint, ImportHasErrors, runImport, sendImportErrors } from '../imports/importRuns.js';
 import { getSetting } from '../masters/settings.js';
-import { revisionChanged } from '../db/revision.js';
+import { nextRevision, revisionChanged } from '../db/revision.js';
 import { tradeRates } from '../db/schema/sales.js';
 import { conflict, DomainError, isUniqueViolation } from '../errors.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
@@ -131,7 +131,7 @@ export async function tradeRateRoutes(app: FastifyInstance): Promise<void> {
         if (revisionChanged(expectedUpdatedAt, before.updatedAt)) throw conflict('TRADE_RATE_CHANGED');
         const [after] = await tx
           .update(tradeRates)
-          .set({ ...patch, updatedBy: actor.id, updatedAt: sql`greatest(clock_timestamp(), ${tradeRates.updatedAt} + interval '1 millisecond')` })
+          .set({ ...patch, updatedBy: actor.id, updatedAt: nextRevision(tradeRates.updatedAt) })
           .where(eq(tradeRates.id, id))
           .returning();
         await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'trade_rates', entityId: id, before: tradeRateOut(before), after: tradeRateOut(after!) });

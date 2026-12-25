@@ -32,6 +32,7 @@ import {
   QUOTE_FOLLOW_UP_DAYS,
   type QuoteTier,
   type Role,
+  TRADE_LABEL,
 } from '@aghora/shared';
 import { nextNumber } from '../accounting/numbering.js';
 import type { Actor } from '../accounting/posting.js';
@@ -49,7 +50,7 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
+import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quotationLines, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
 import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { settings } from '../db/schema/masters.js';
@@ -58,6 +59,7 @@ import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './c
 import { addFollowUp, advanceLead, logActivity } from './leads.js';
 import { revisionChanged } from '../db/revision.js';
 import { seesCost } from './tiers.js';
+import { prepareWorks, worksLinesOf, worksSnaps, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
 
 const DOC_TYPE = 'quotation';
 const idParams = z.object({ id: z.string().uuid() });
@@ -71,6 +73,14 @@ interface Prepared {
   tiers: Array<Omit<typeof quotationTiers.$inferInsert, 'id' | 'quotationId'>>;
   extras: Array<Omit<typeof quotationExtras.$inferInsert, 'id' | 'quotationId'>>;
   stages: Array<Omit<typeof quotationStages.$inferInsert, 'id' | 'quotationId'>>;
+  /** Pass 11, 2b.3: a works quotation's priced lines (none on a turnkey quotation). */
+  lines: PreparedWorksLine[];
+}
+
+/** What a quotation already holds, kept on a later save, the submit and a revision: each tier's cost, and each list line's rates. */
+interface Held {
+  costs?: Map<QuoteTier, number | null>;
+  works?: Map<string, WorksSnap>;
 }
 
 type Input = Omit<QuotationCreate, 'leadId'>;
@@ -81,16 +91,18 @@ type Input = Omit<QuotationCreate, 'leadId'>;
  * input; extras are the same for every tier; GST at setting `sales.gst_bps`. The discount is
  * the deepest cut of a quoted rate below its list rate.
  */
-async function prepare(db: Tx, leadId: string, input: Input, costs?: Map<QuoteTier, number | null>): Promise<Prepared> {
+async function prepare(db: Tx, leadId: string, input: Input, held: Held = {}): Promise<Prepared> {
+  const costs = held.costs;
   const [lead] = await db.select({ path: leads.path, stage: leads.stage }).from(leads).where(eq(leads.id, leadId));
   if (!lead) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown lead');
-  if (lead.path !== 'turnkey') throw new DomainError('LEAD_NOT_TURNKEY', 422, 'Three-tier quotations are for turnkey construction leads');
+  if (lead.path !== 'turnkey') throw new DomainError('LEAD_NOT_TURNKEY', 422, input.kind === 'works' ? 'Quotations for trade works are for construction leads; book a unit for a unit lead' : 'Three-tier quotations are for turnkey construction leads');
   if (lead.stage === 'lost') throw new DomainError('LEAD_CLOSED', 409, 'The lead is lost; reopen it first');
   // Keep one commercial basis stable until this save or workflow transition commits.
   const card = new Map((await db.select().from(quoteTiers).orderBy(asc(quoteTiers.tier)).for('share')).map((t) => [t.tier, t]));
   const [tax] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, 'sales.gst_bps')).for('share');
   if (!tax) throw new Error('Setting not found: sales.gst_bps');
   const gstBps = tax.value as number;
+  if (input.kind === 'works') return prepareWorksQuotation(db, input, gstBps, held.works);
   const builtUpSqft = sumAreas(input.floors.map((f) => f.areaSqft));
   const extras = input.extras ?? [];
   const tiers = QUOTE_TIERS.map((tier) => {
@@ -129,12 +141,57 @@ async function prepare(db: Tx, leadId: string, input: Input, costs?: Map<QuoteTi
       discountBps: Math.max(...tiers.map((t) => discountBps(t.listRatePaise, t.ratePaise))),
       terms: input.terms ?? null,
       notes: input.notes ?? null,
+      kind: 'turnkey',
+      ...NO_WORKS_TOTALS,
     },
     floors: input.floors.map((f, i) => ({ lineNo: i + 1, name: f.name, areaSqft: f.areaSqft })),
     tiers,
     extras: extras.map((e, i) => ({ lineNo: i + 1, description: e.description, qty: e.qty, unit: e.unit, ratePaise: e.ratePaise, amountPaise: extraLinePaise(e) })),
     stages: input.stages.map((s, i) => ({ lineNo: i + 1, name: s.name, bps: s.bps })),
+    lines: [],
   };
+}
+
+const NO_WORKS_TOTALS = { worksTaxablePaise: null, worksCgstPaise: null, worksSgstPaise: null, worksRoundOffPaise: null, worksTotalPaise: null };
+
+/**
+ * Pass 11, 2b.3: a works quotation: priced lines, GST at `sales.gst_bps` on the total, no floors,
+ * tiers or extras, and a built-up area of 0. The discount for the approval rule is the cut of the
+ * listed lines below the list.
+ */
+async function prepareWorksQuotation(db: Tx, input: Input, gstBps: number, snaps?: Map<string, WorksSnap>): Promise<Prepared> {
+  const w = await prepareWorks(db, input.lines, gstBps, snaps);
+  return {
+    header: {
+      quoteDate: input.quoteDate,
+      validUntil: input.validUntil,
+      plotAreaSqft: input.plotAreaSqft ?? null,
+      plotDimensions: input.plotDimensions ?? null,
+      facing: input.facing ?? null,
+      siteLocation: input.siteLocation ?? null,
+      builtUpSqft: '0',
+      gstBps,
+      discountBps: w.discountBps,
+      terms: input.terms ?? null,
+      notes: input.notes ?? null,
+      kind: 'works',
+      worksTaxablePaise: w.taxablePaise,
+      worksCgstPaise: w.cgstPaise,
+      worksSgstPaise: w.sgstPaise,
+      worksRoundOffPaise: w.roundOffPaise,
+      worksTotalPaise: w.totalPaise,
+    },
+    floors: [],
+    tiers: [],
+    extras: [],
+    stages: input.stages.map((s, i) => ({ lineNo: i + 1, name: s.name, bps: s.bps })),
+    lines: w.lines,
+  };
+}
+
+/** What a quotation holds now, for re-pricing it or a revision of it. */
+async function heldBy(db: DbOrTx, id: string): Promise<Held> {
+  return { costs: await quotationCosts(db, id), works: await worksSnaps(db, id) };
 }
 
 /** Check what the operator reviewed against the authoritative, locked master data. */
@@ -144,12 +201,21 @@ function assertReviewedPricing(p: Prepared, reviewed: ReturnType<typeof quotatio
   }
 }
 
+/**
+ * A works quotation has no rate card to review; its lines carry their own rates. The GST rate it
+ * was saved with must still be the setting's (Pass 11, 2b.3), as for a turnkey quotation.
+ */
+function assertSameGst(p: Prepared, savedGstBps: number): void {
+  if (p.header.gstBps !== savedGstBps) throw conflict('QUOTE_PRICING_CHANGED');
+}
+
 async function saveChildren(tx: Tx, id: string, p: Prepared): Promise<void> {
-  for (const t of [quotationFloors, quotationTiers, quotationExtras, quotationStages]) await tx.delete(t).where(eq(t.quotationId, id));
-  await tx.insert(quotationFloors).values(p.floors.map((f) => ({ ...f, quotationId: id })));
-  await tx.insert(quotationTiers).values(p.tiers.map((t) => ({ ...t, quotationId: id })));
+  for (const t of [quotationFloors, quotationTiers, quotationExtras, quotationStages, quotationLines]) await tx.delete(t).where(eq(t.quotationId, id));
+  if (p.floors.length) await tx.insert(quotationFloors).values(p.floors.map((f) => ({ ...f, quotationId: id })));
+  if (p.tiers.length) await tx.insert(quotationTiers).values(p.tiers.map((t) => ({ ...t, quotationId: id })));
   if (p.extras.length) await tx.insert(quotationExtras).values(p.extras.map((e) => ({ ...e, quotationId: id })));
   await tx.insert(quotationStages).values(p.stages.map((s) => ({ ...s, quotationId: id })));
+  if (p.lines.length) await tx.insert(quotationLines).values(p.lines.map((l) => ({ ...l, quotationId: id })));
 }
 
 const tierOrder = sql`array_position(array['essential','smart','premium']::text[], ${quotationTiers.tier})`;
@@ -166,6 +232,7 @@ export async function getQuotation(db: DbOrTx, id: string) {
   const tiers = await db.select().from(quotationTiers).where(eq(quotationTiers.quotationId, id)).orderBy(tierOrder);
   const extras = await db.select().from(quotationExtras).where(eq(quotationExtras.quotationId, id)).orderBy(asc(quotationExtras.lineNo));
   const stages = await db.select().from(quotationStages).where(eq(quotationStages.quotationId, id)).orderBy(asc(quotationStages.lineNo));
+  const lines = q.kind === 'works' ? await worksLinesOf(db, id) : [];
   const versions = q.docNo
     ? await db
         .select({ id: quotations.id, version: quotations.version, status: quotations.status, outcome: quotations.outcome, quoteDate: quotations.quoteDate, createdAt: quotations.createdAt, sentAt: quotations.sentAt, validUntil: quotations.validUntil })
@@ -181,8 +248,9 @@ export async function getQuotation(db: DbOrTx, id: string) {
   const [booking] = await db.select({ id: bookings.id, bookingNo: bookings.bookingNo, stage: bookings.stage }).from(bookings)
     .where(eq(bookings.quotationId, id))
     .orderBy(sql`${bookings.stage} = 'cancelled'`, desc(bookings.createdAt), desc(bookings.id)).limit(1);
+  const { worksTaxablePaise, worksCgstPaise, worksSgstPaise, worksRoundOffPaise, worksTotalPaise, ...header } = q;
   return {
-    ...q,
+    ...header,
     plotAreaSqft: areaOut(q.plotAreaSqft),
     builtUpSqft: areaOut(q.builtUpSqft)!,
     lead: lead!,
@@ -191,6 +259,12 @@ export async function getQuotation(db: DbOrTx, id: string) {
     tiers: tiers.map(({ id: _id, quotationId: _q, costRatePaise: _cost, ...t }) => t),
     extras: extras.map((e) => ({ description: e.description, qty: areaOut(e.qty)!, unit: e.unit, ratePaise: e.ratePaise, amountPaise: e.amountPaise })),
     stages: stages.map((s) => ({ name: s.name, bps: s.bps })),
+    // Pass 11, 2b.3: a works quotation's lines (our cost travels only through presentQuotation) and totals.
+    lines: lines.map(({ costRatePaise: _cost, ...l }) => l),
+    works:
+      q.kind === 'works'
+        ? { taxablePaise: worksTaxablePaise!, cgstPaise: worksCgstPaise!, sgstPaise: worksSgstPaise!, roundOffPaise: worksRoundOffPaise!, totalPaise: worksTotalPaise! }
+        : null,
     versions,
     /** A later version exists (this one can no longer be revised, accepted or sent). */
     superseded: !!newer || q.outcome === 'superseded',
@@ -248,6 +322,8 @@ async function presentQuotation(db: DbOrTx, q: QuotationDetail, role: Role, prin
 
 function asInput(q: QuotationDetail): Input {
   return {
+    kind: q.kind,
+    lines: q.lines.map((l) => ({ tradeRateId: l.tradeRateId, trade: l.trade, description: l.description, unit: l.unit, qty: l.qty, ratePaise: l.ratePaise })),
     quoteDate: q.quoteDate,
     validUntil: q.validUntil,
     plotAreaSqft: q.plotAreaSqft,
@@ -276,6 +352,8 @@ export interface QuotationSnapshot {
   floors: ReadonlyArray<{ name: string; areaSqft: string }>;
   extras: ReadonlyArray<{ description: string; qty: string; unit: string; ratePaise: number }>;
   stages: ReadonlyArray<{ name: string; bps: number }>;
+  /** Pass 11, 2b.3: a works quotation's lines (none on a turnkey quotation). */
+  lines?: ReadonlyArray<{ trade: keyof typeof TRADE_LABEL; description: string; qty: string; unit: string; ratePaise: number }>;
 }
 export interface QuotationChange { field: string; label: string; from: string | null; to: string | null }
 
@@ -311,6 +389,12 @@ export function quotationChanges(prev: QuotationSnapshot, next: QuotationSnapsho
   byName('extras', 'Extra', named(prev.extras), named(next.extras), (e) => `${e.description}, ${qtyText(e.qty)} ${e.unit}`, (x, y) => {
     add(`extras.${x.name}.qty`, `${x.name} quantity`, `${qtyText(x.qty)} ${x.unit}`, `${qtyText(y.qty)} ${y.unit}`);
     add(`extras.${x.name}.ratePaise`, `${x.name} rate`, `${rupees(x.ratePaise)} per ${x.unit}`, `${rupees(y.ratePaise)} per ${y.unit}`);
+  });
+  // Pass 11, 2b.3: lines by trade and description.
+  const lineNamed = (rows: QuotationSnapshot['lines']) => (rows ?? []).map((l) => ({ ...l, name: `${TRADE_LABEL[l.trade]}: ${l.description}` }));
+  byName('lines', 'Line', lineNamed(prev.lines), lineNamed(next.lines), (l) => `${l.name}, ${qtyText(l.qty)} ${l.unit} at ${rupees(l.ratePaise)}`, (x, y) => {
+    add(`lines.${x.name}.qty`, `${x.name} quantity`, `${qtyText(x.qty)} ${x.unit}`, `${qtyText(y.qty)} ${y.unit}`);
+    add(`lines.${x.name}.ratePaise`, `${x.name} rate`, `${rupees(x.ratePaise)} per ${x.unit}`, `${rupees(y.ratePaise)} per ${y.unit}`);
   });
   byName('stages', 'Stage', prev.stages, next.stages, (st) => `${st.name}, ${bpsPct(st.bps)}`,
     (x, y) => add(`stages.${x.name}.bps`, `${x.name} share`, bpsPct(x.bps), bpsPct(y.bps)));
@@ -380,8 +464,8 @@ async function lockQuotationLead(tx: DbOrTx, id: string) {
 export async function createQuotation(tx: Tx, input: QuotationCreate, actor: Actor, audit: AuditInfo = {}, from?: { docNo: string; version: number; parentId: string }) {
   const { leadId, ...rest } = input;
   await tx.select({ id: leads.id }).from(leads).where(eq(leads.id, leadId)).for('no key update');
-  const p = await prepare(tx, leadId, rest, from ? await quotationCosts(tx, from.parentId) : undefined);
-  if (input.pricingBasis) assertReviewedPricing(p, input.pricingBasis);
+  const p = await prepare(tx, leadId, rest, from ? await heldBy(tx, from.parentId) : {});
+  if (input.pricingBasis && p.header.kind !== 'works') assertReviewedPricing(p, input.pricingBasis);
   const [row] = await tx
     .insert(quotations)
     .values({ ...p.header, leadId, createdBy: actor.id, docNo: from?.docNo ?? null, version: from?.version ?? 1, parentId: from?.parentId ?? null })
@@ -406,9 +490,10 @@ export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch,
   const { expectedUpdatedAt: _expected, ...values } = patch;
   const merged = quotationCreateSchema.parse({ leadId: locked.leadId, ...asInput(before), ...values });
   const { leadId, ...rest } = merged;
-  const p = await prepare(tx, leadId, rest, await quotationCosts(tx, id));
+  const p = await prepare(tx, leadId, rest, await heldBy(tx, id));
   // Older tabs have no explicit review token and can save only while the snapshot still matches.
-  assertReviewedPricing(p, patch.pricingBasis ?? quotationPricing(before.gstBps, before.tiers));
+  if (p.header.kind === 'works') assertSameGst(p, before.gstBps);
+  else assertReviewedPricing(p, patch.pricingBasis ?? quotationPricing(before.gstBps, before.tiers));
   const updatedAt = new Date(Math.max(Date.now(), locked.updatedAt.getTime() + 1));
   await tx.update(quotations).set({ ...p.header, updatedAt }).where(eq(quotations.id, id));
   await saveChildren(tx, id, p);
@@ -440,7 +525,8 @@ function assertOpen(q: QuotationDetail, what: string): void {
   if (q.outcome) throw new DomainError('QUOTE_CLOSED', 409, `This quotation is already ${q.outcome}`);
 }
 
-const smartTotal = sql<number>`(select t.total_paise from quotation_tiers t where t.quotation_id = "quotations"."id" and t.tier = 'smart')`.mapWith(Number);
+/** The amount the inbox and approval read: the Smart tier's total, or a works quotation's total (Pass 11, 2b.3). */
+const smartTotal = sql<number>`coalesce("quotations"."works_total_paise", (select t.total_paise from quotation_tiers t where t.quotation_id = "quotations"."id" and t.tier = 'smart'))`.mapWith(Number);
 
 type QuoteDoc = WorkflowDoc & { leadId: string; quoteDate: string; docNo: string | null; version: number; validUntil: string };
 
@@ -479,8 +565,9 @@ registerDocType<QuoteDoc>(DOC_TYPE, {
   async beforeSubmit(tx, doc) {
     const q = await getQuotation(tx, doc.id);
     if (q.validUntil < todayIst()) throw new DomainError('QUOTE_EXPIRED', 422, 'The validity date has passed; set a new one before submitting');
-    const p = await prepare(tx, q.leadId, asInput(q), await quotationCosts(tx, doc.id));
-    assertReviewedPricing(p, quotationPricing(q.gstBps, q.tiers));
+    const p = await prepare(tx, q.leadId, asInput(q), await heldBy(tx, doc.id));
+    if (q.kind === 'works') assertSameGst(p, q.gstBps);
+    else assertReviewedPricing(p, quotationPricing(q.gstBps, q.tiers));
     await tx.update(quotations).set({ ...p.header, updatedAt: new Date() }).where(eq(quotations.id, doc.id));
     await saveChildren(tx, doc.id, p);
     doc.rules = { ...doc.rules, discountBps: p.header.discountBps };

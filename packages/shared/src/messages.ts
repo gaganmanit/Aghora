@@ -502,4 +502,5 @@ export const ERROR_MESSAGES = {
   TRADE_IMPORT_GST: 'Enter GST as a percentage, like 18, or leave it blank.',
   TRADE_IMPORT_SAME_IN_LIST: (row: number) => `Row ${row} of this list is the same line. Keep one of them.`,
   TRADE_RATE_ALREADY_THERE: 'Already in the trade rate list.',
+  TRADE_RATE_INACTIVE: (line: number) => `Line ${line}: this line of the trade rate list is no longer in use. Choose another line, or type the work.`,
 } as const;

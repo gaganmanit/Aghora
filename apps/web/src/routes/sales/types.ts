@@ -13,9 +13,12 @@ import type {
   PaymentStage,
   QuoteOutcome,
   QuoteTier,
+  QuotationKind,
   Role,
   SalePath,
   SignedAgreementEvidence, WithdrawnSignedAgreement,
+  Trade,
+  TradeUnit,
   UnitStatus,
 } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
@@ -212,6 +215,35 @@ export interface QuoteExtra {
   amountPaise: number;
 }
 
+/** Pass 11, 2b.3: a line of a works quotation. Our cost comes only to the owner and the manager (2b.4). */
+export interface QuoteLine {
+  lineNo: number;
+  tradeRateId: string | null;
+  trade: Trade;
+  description: string;
+  unit: TradeUnit;
+  qty: string;
+  ratePaise: number;
+  /** The list's selling rate when the line was priced; null on a typed line. */
+  listRatePaise: number | null;
+  sac: string | null;
+  gstBps: number | null;
+  amountPaise: number;
+  costRatePaise?: number | null;
+  marginBps?: number | null;
+}
+
+export interface WorksTotals {
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  roundOffPaise: number;
+  totalPaise: number;
+}
+
+/** Pass 11, 2b.3: a works quotation, with its totals. */
+export const isWorksQuote = (q: Pick<QuoteDetail, 'kind' | 'works'>): q is Pick<QuoteDetail, 'kind'> & { works: WorksTotals } => q.kind === 'works' && !!q.works;
+
 export interface QuotationDocumentContacts {
   client: { name: string; phone: string; email: string | null; location: string | null };
   company: { companyName: string; companyAddress: string; companyGstin: string | null };
@@ -256,6 +288,10 @@ export interface QuoteDetail extends DocCreator {
   tiers: QuoteTierLine[];
   extras: QuoteExtra[];
   stages: PaymentStage[];
+  /** Pass 11, 2b.3: whole house in three tiers, or trade works in priced lines. Absent reads as turnkey. */
+  kind?: QuotationKind;
+  lines?: QuoteLine[];
+  works?: WorksTotals | null;
   versions: { id: string; version: number; status: DocStatus; outcome: QuoteOutcome | null; quoteDate: string; createdAt: string; sentAt?: string | null; validUntil?: string }[];
   superseded: boolean;
   newerVersionId: string | null;

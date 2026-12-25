@@ -1,4 +1,4 @@
-import { TRADES, TRADE_UNITS, type AgreementDraft } from '@aghora/shared';
+import { QUOTATION_KINDS, TRADES, TRADE_UNITS, type AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
@@ -262,14 +262,25 @@ export const quotations = pgTable(
     /** Pass 11, 2.1: the approver confirmed sending GST while the firm has no GSTIN (0118). */
     gstinMissingOkBy: uuid('gstin_missing_ok_by').references(() => users.id),
     gstinMissingOkAt: timestamp('gstin_missing_ok_at', { withTimezone: true }),
+    /** Pass 11, 2b.3 (0122): turnkey (three tiers, as before) or works (priced lines). */
+    kind: text('kind', { enum: QUOTATION_KINDS }).notNull().default('turnkey'),
+    /** A works quotation's totals (null on a turnkey quotation, whose totals are per tier). */
+    worksTaxablePaise: bigint('works_taxable_paise', { mode: 'number' }),
+    worksCgstPaise: bigint('works_cgst_paise', { mode: 'number' }),
+    worksSgstPaise: bigint('works_sgst_paise', { mode: 'number' }),
+    worksRoundOffPaise: bigint('works_round_off_paise', { mode: 'number' }),
+    worksTotalPaise: bigint('works_total_paise', { mode: 'number' }),
     ...created(),
   },
   (t) => [
     statusCheck('quotations_status_check', t.status),
+    check('quotations_kind_check', sql`${t.kind} in ('turnkey','works')`),
+    check('quotations_works_total_check', sql`(${t.kind} = 'works') = (${t.worksTotalPaise} is not null) and (${t.worksTotalPaise} is null) = (${t.worksTaxablePaise} is null)`),
     check('quotations_gstin_missing_ok_check', sql`(${t.gstinMissingOkBy} is null) = (${t.gstinMissingOkAt} is null)`),
     unique('quotations_doc_version_unique').on(t.docNo, t.version),
     check('quotations_posted_numbered_check', sql`${t.status} <> 'posted' or ${t.docNo} is not null`),
-    check('quotations_accepted_check', sql`(${t.outcome} = 'accepted') = (${t.acceptedTier} is not null)`),
+    // Pass 11, 2b.3: an accepted works quotation has no tier (0122 widened this check).
+    check('quotations_accepted_check', sql`CASE WHEN ${t.kind} = 'works' THEN ${t.acceptedTier} IS NULL ELSE (${t.outcome} = 'accepted') = (${t.acceptedTier} IS NOT NULL) END`),
     check('quotations_outcome_check', sql`${t.outcome} is null or ${t.status} in ('posted', 'cancelled')`),
     index('quotations_lead_idx').on(t.leadId),
     index('quotations_status_idx').on(t.status),
@@ -334,8 +345,51 @@ export const quotationExtras = pgTable(
     unit: text('unit').notNull(),
     ratePaise: money('rate_paise'),
     amountPaise: money('amount_paise'),
+    /** Pass 11, 2b.5 (0122): the trade rate line it came from, and our cost then (never printed). */
+    tradeRateId: uuid('trade_rate_id').references(() => tradeRates.id),
+    costRatePaise: bigint('cost_rate_paise', { mode: 'number' }),
   },
-  (t) => [unique('quotation_extras_line_unique').on(t.quotationId, t.lineNo)],
+  (t) => [
+    unique('quotation_extras_line_unique').on(t.quotationId, t.lineNo),
+    check('quotation_extras_cost_rate_check', sql`${t.costRatePaise} is null or ${t.costRatePaise} >= 0`),
+  ],
+);
+
+/**
+ * Pass 11, 2b.3 (0122): a works quotation's priced lines. The rate is the quotation's (it may
+ * differ from the list); the list's selling rate and our cost at the time are kept beside it.
+ */
+export const quotationLines = pgTable(
+  'quotation_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    quotationId: uuid('quotation_id')
+      .notNull()
+      .references(() => quotations.id),
+    lineNo: integer('line_no').notNull(),
+    tradeRateId: uuid('trade_rate_id').references(() => tradeRates.id),
+    trade: text('trade', { enum: TRADES }).notNull(),
+    description: text('description').notNull(),
+    unit: text('unit', { enum: TRADE_UNITS }).notNull(),
+    qty: area('qty').notNull(),
+    ratePaise: money('rate_paise'),
+    listRatePaise: bigint('list_rate_paise', { mode: 'number' }),
+    /** Never printed; shown to the owner and the manager. */
+    costRatePaise: bigint('cost_rate_paise', { mode: 'number' }),
+    sac: text('sac'),
+    gstBps: integer('gst_bps'),
+    amountPaise: money('amount_paise'),
+  },
+  (t) => [
+    unique('quotation_lines_line_unique').on(t.quotationId, t.lineNo),
+    check('quotation_lines_trade_check', sql.raw(`"trade" in (${TRADES.map((x) => `'${x}'`).join(', ')})`)),
+    check('quotation_lines_unit_check', sql.raw(`"unit" in (${TRADE_UNITS.map((x) => `'${x}'`).join(', ')})`)),
+    check(
+      'quotation_lines_values_check',
+      sql`${t.qty} > 0 and ${t.ratePaise} > 0 and ${t.amountPaise} >= 0 and (${t.listRatePaise} is null or ${t.listRatePaise} > 0) and (${t.costRatePaise} is null or ${t.costRatePaise} >= 0)`,
+    ),
+    index('quotation_lines_trade_rate_idx').on(t.tradeRateId),
+  ],
 );
 
 export const quotationStages = pgTable(
@@ -574,7 +628,8 @@ export const signedConstructionAgreements = pgTable('signed_construction_agreeme
   quotationId: uuid('quotation_id').notNull().references(() => quotations.id),
   quotationVersion: integer('quotation_version').notNull(),
   agreementRevision: integer('agreement_revision').notNull(),
-  tier: text('tier', { enum: QUOTE_TIERS }).notNull(),
+  /** Pass 11, 2b.6 (0122): null for a works booking, which has no tier. */
+  tier: text('tier', { enum: QUOTE_TIERS }),
   taxablePaise: money('taxable_paise'),
   clientSigner: text('client_signer').notNull(),
   aghoraSigner: text('aghora_signer').notNull(),

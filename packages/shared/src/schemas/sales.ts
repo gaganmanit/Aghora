@@ -18,6 +18,7 @@ import {
 import { dateSchema } from "./accounting";
 import { bankSchema, gstinSchema, panSchema } from "./masters";
 import { paymentStagesSchema } from "./stages";
+import { QUOTATION_KINDS, TRADE_UNITS, TRADES, WORKS_MAX_LINES } from "../trades";
 
 export { paymentStagesSchema };
 
@@ -128,6 +129,23 @@ export const quoteExtraSchema = z
   .strict();
 export type QuoteExtra = z.infer<typeof quoteExtraSchema>;
 
+/**
+ * Pass 11, 2b.3: one line of a works quotation. A line from the trade rate list names it; its
+ * trade and unit then come from the list, and its description and rate are the quotation's
+ * (the rate starts at the list's selling rate and may be changed here). A typed line names none.
+ */
+export const worksLineSchema = z
+  .object({
+    tradeRateId: uuid.nullish(),
+    trade: z.enum(TRADES),
+    description: text(200),
+    unit: z.enum(TRADE_UNITS),
+    qty: areaSchema,
+    ratePaise: z.number().int().min(1, "Enter the rate").max(10_000_000_000),
+  })
+  .strict();
+export type WorksLine = z.infer<typeof worksLineSchema>;
+
 /** What staff reviewed. The server still prices from its own rate card. */
 const pricingBasisSchema = z.object({
   gstBps: bps,
@@ -178,26 +196,40 @@ const quotationFields = {
   plotDimensions: text(60).nullish(),
   facing: text(30).nullish(),
   siteLocation: text(300).nullish(),
-  floors: z.array(quoteFloorSchema).min(1, "Add the built-up area of at least one floor").max(10),
-  /** The quoted rate of each tier (the list rate comes from the rate card). */
+  /** A turnkey quotation's floors (at least one); none on a works quotation (Pass 11, 2b.3). */
+  floors: z.array(quoteFloorSchema).max(10).default([]),
+  /** The quoted rate of each tier (the list rate comes from the rate card). All three on a turnkey quotation, none on a works one. */
   tiers: z
     .array(z.object({ tier: z.enum(QUOTE_TIERS), ratePaise: z.number().int().min(100).max(100_000_000) }).strict())
-    .length(3, "Price all three tiers")
-    .refine((t) => new Set(t.map((x) => x.tier)).size === 3, "Each tier once"),
+    .max(3, "Price all three tiers")
+    .refine((t) => new Set(t.map((x) => x.tier)).size === t.length, "Each tier once")
+    .default([]),
   extras: z.array(quoteExtraSchema).max(30).default([]),
+  /** Pass 11, 2b.3: a works quotation's priced lines (at least one); none on a turnkey quotation. */
+  lines: z.array(worksLineSchema).max(WORKS_MAX_LINES, `Up to ${WORKS_MAX_LINES} lines on one quotation`).default([]),
   stages: paymentStagesSchema,
   terms: text(4000).nullish(),
   notes: text(1000).nullish(),
 };
 
-function quoteRules(q: { quoteDate?: string; validUntil?: string }, ctx: z.RefinementCtx): void {
+function quoteRules(q: { quoteDate?: string; validUntil?: string; kind?: string; floors?: unknown[]; tiers?: unknown[]; lines?: unknown[] }, ctx: z.RefinementCtx): void {
   if (q.quoteDate && q.validUntil && q.validUntil < q.quoteDate) {
     ctx.addIssue({ code: "custom", path: ["validUntil"], message: "Valid-until cannot be before the quotation date" });
+  }
+  const floors = q.floors?.length ?? 0, tiers = q.tiers?.length ?? 0, lines = q.lines?.length ?? 0;
+  if (q.kind === "works") {
+    // Pass 11, 2b.3: priced lines, and no built-up area or tiers.
+    if (lines === 0) ctx.addIssue({ code: "custom", path: ["lines"], message: "Add at least one line of work" });
+    if (floors > 0 || tiers > 0) ctx.addIssue({ code: "custom", path: ["floors"], message: "A trade works quotation has no floors or tiers" });
+  } else {
+    if (floors === 0) ctx.addIssue({ code: "custom", path: ["floors"], message: "Add the built-up area of at least one floor" });
+    if (tiers !== 3) ctx.addIssue({ code: "custom", path: ["tiers"], message: "Price all three tiers" });
+    if (lines > 0) ctx.addIssue({ code: "custom", path: ["lines"], message: "A whole-house quotation has no trade lines; add them as extras" });
   }
 }
 
 export const quotationCreateSchema = z
-  .object({ leadId: uuid, ...quotationFields })
+  .object({ leadId: uuid, kind: z.enum(QUOTATION_KINDS).default("turnkey"), ...quotationFields })
   .strict()
   .superRefine(quoteRules);
 export type QuotationCreate = z.infer<typeof quotationCreateSchema>;

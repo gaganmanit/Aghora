@@ -1,8 +1,8 @@
 import { specification } from './proposal';
-import { bpsPct, can, formatINR, LOST_REASON_LABEL, marginLabel, QUOTE_TIERS, splitByStages, TIER_LABEL, type LostReason, type QuoteTier } from '@aghora/shared';
+import { bpsPct, can, formatINR, LOST_REASON_LABEL, marginLabel, QUOTE_TIERS, splitByStages, TIER_LABEL, TRADE_LABEL, tradesOf, type LostReason, type QuotationKind, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarClock, CalendarDays, Check, CircleX, Compass, CopyPlus, Handshake, MapPin, Pencil, Printer, Ruler, ScrollText, Send, ThumbsUp, UserRound } from 'lucide-react';
+import { CalendarClock, CalendarDays, Check, CircleX, Compass, CopyPlus, Handshake, Hammer, Home, ListChecks, MapPin, Pencil, Printer, Ruler, ScrollText, Send, ThumbsUp, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -31,13 +31,15 @@ import { todayIst } from '../../workflow';
 import { ConvertDrawer } from './ConvertDrawer';
 import { QuoteStatusBadge, TierChip, tierStyle } from './parts';
 import { QuotationForm } from './QuotationForm';
+import { WorksQuotationForm } from './WorksQuotationForm';
+import { WorksLinesView } from './WorksLines';
 import { lostChoice, LostReasonPicker } from './LostReasons';
 import { readPreview, rememberPreview, TierChoice } from './TierChoice';
 import { QuotationChangesSection } from './QuotationChanges';
 import { QuotationCompanyNotice } from './QuotationCompany';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
 import { canShareQuote, QuotationShareButton } from './QuotationShare';
-import { bookingBlockReason, leadKey, quoteDisplayStatus, quoteKey, QUOTATIONS_PATH, QUOTES_KEY, SALES_ROOT, sqft, type LeadDetail, type QuoteDetail } from './types';
+import { bookingBlockReason, isWorksQuote, leadKey, quoteDisplayStatus, quoteKey, QUOTATIONS_PATH, QUOTES_KEY, SALES_ROOT, sqft, type LeadDetail, type QuoteDetail } from './types';
 
 const STEPS = { approve: 'Approved', cancel: 'Cancelled' };
 const statusOf = (s: string) => (s === 'posted' ? 'approved' : s);
@@ -50,14 +52,51 @@ export function QuotationDetailPage({ id }: { id: string }) {
   return <QuoteView key={q.data.id} quote={q.data} />;
 }
 
-/** /quotations/new?leadId= */
-export function NewQuotationPage({ leadId }: { leadId?: string }) {
+/** /quotations/new?leadId= — Pass 11, 2b.3: first, what is being quoted. */
+export function NewQuotationPage({ leadId, kind: initialKind }: { leadId?: string; kind?: QuotationKind }) {
   const navigate = useNavigate();
+  // The whole-house quotation stays the default; trade works is one choice away.
+  const [kind, setKind] = useState<QuotationKind>(initialKind ?? 'turnkey');
+  const saved = (q: QuoteDetail) => void navigate({ to: '/quotations/$id', params: { id: q.id } });
   return (
     <div>
-      <PageHeader eyebrow={<BackLink to={leadId ? `/leads/${leadId}` : QUOTATIONS_PATH}>{leadId ? 'Back to the lead' : 'All quotations'}</BackLink>} title="New quotation" description="All three tiers are priced on the same built-up area; the client picks one." />
-      <QuotationForm leadId={leadId} onSaved={(q) => void navigate({ to: '/quotations/$id', params: { id: q.id } })} onCancel={() => window.history.back()} />
+      <PageHeader
+        eyebrow={<BackLink to={leadId ? `/leads/${leadId}` : QUOTATIONS_PATH}>{leadId ? 'Back to the lead' : 'All quotations'}</BackLink>}
+        title="New quotation"
+        description={kind === 'works' ? 'Each kind of work with its quantity and rate: one trade, a few, or the whole house trade by trade.' : 'All three tiers are priced on the same built-up area; the client picks one.'}
+      />
+      <KindChoice value={kind} onChange={setKind} />
+      {kind === 'turnkey' && <QuotationForm leadId={leadId} onSaved={saved} onCancel={() => window.history.back()} />}
+      {kind === 'works' && <WorksQuotationForm leadId={leadId} onSaved={saved} onCancel={() => window.history.back()} />}
     </div>
+  );
+}
+
+const KINDS: ReadonlyArray<{ kind: QuotationKind; title: string; text: string; icon: typeof Home }> = [
+  { kind: 'turnkey', title: 'Whole house (three tiers)', text: 'Built-up area by floor, priced per sq ft in Essential, Smart and Premium.', icon: Home },
+  { kind: 'works', title: 'Trade works (priced list)', text: 'Brickwork, painting, flooring or any mix of trades, each with quantity and rate.', icon: ListChecks },
+];
+
+function KindChoice({ value, onChange }: { value: QuotationKind; onChange: (k: QuotationKind) => void }) {
+  return (
+    <fieldset className="mb-5">
+      <legend className="mb-2 text-base font-semibold text-slate-900">What are you quoting?</legend>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {KINDS.map((k) => {
+          const on = value === k.kind;
+          return (
+            <label key={k.kind} className={cn('flex cursor-pointer items-start gap-3 rounded-xl border bg-white p-4 shadow-card transition-colors', on ? 'border-blue-500 ring-2 ring-blue-200' : 'border-slate-200 hover:border-blue-300')}>
+              <input type="radio" name="quote-kind" className="mt-1 size-4 accent-blue-600" checked={on} onChange={() => onChange(k.kind)} />
+              <k.icon className="mt-0.5 size-5 shrink-0 text-slate-400" aria-hidden="true" />
+              <span className="min-w-0">
+                <span className="block font-medium text-slate-900">{k.title}</span>
+                <span className="block text-label text-slate-500">{k.text}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }
 
@@ -72,6 +111,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
   // Keep the chosen version open while a recovery lookup refreshes the page behind the drawer.
   const [converting, setConverting] = useState<QuoteDetail | null>(null);
   const today = todayIst();
+  const works = isWorksQuote(quote) ? { ...quote, works: quote.works! } : null;
   const display = quoteDisplayStatus(quote, today);
   const limit = settings.data?.get('sales.manager_discount_limit_bps') as number | null | undefined;
   const canQuote = can(me.role, 'quotes.create');
@@ -92,7 +132,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
 
   const workflow = useWorkflowActions({
     docType: 'quotation',
-    doc: { ...quote, amountPaise: quote.tiers.find((t) => t.tier === 'smart')?.totalPaise, rules: { discountBps: quote.discountBps, discountLimitBps: limit ?? null } },
+    doc: { ...quote, amountPaise: works ? works.works.totalPaise : quote.tiers.find((t) => t.tier === 'smart')?.totalPaise, rules: { discountBps: quote.discountBps, discountLimitBps: limit ?? null } },
     only: liveBooking ? ['submit', 'approve', 'reject', 'discard'] : undefined,
     labels: { submit: 'Send for approval', cancel: 'Withdraw' },
     dialogs: { cancel: { title: 'Withdraw this quotation?', description: 'It stays on record as cancelled; the client should be told.', label: 'Reason', confirm: 'Withdraw', comment: true } },
@@ -119,13 +159,18 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
     return (
       <div>
         <PageHeader eyebrow={<BackLink to={QUOTATIONS_PATH}>All quotations</BackLink>} title={quote.version > 1 ? `Edit ${quote.docNo} v${quote.version}` : 'Edit draft quotation'} />
-        <QuotationForm quote={quote} onSaved={(saved) => { setPreview(readPreview(saved.id) ?? preview); setEditing(false); }} onCancel={() => setEditing(false)} />
+        {works ? (
+          <WorksQuotationForm quote={quote} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />
+        ) : (
+          <QuotationForm quote={quote} onSaved={(saved) => { setPreview(readPreview(saved.id) ?? preview); setEditing(false); }} onCancel={() => setEditing(false)} />
+        )}
       </div>
     );
   }
 
   const title = quote.docNo ? `Quotation ${quote.docNo}${quote.version > 1 ? ` v${quote.version}` : ''}` : 'Draft quotation';
-  const scheduleTaxable = quote.tiers.find((t) => t.tier === scheduleTier)!.taxablePaise;
+  const scheduleTaxable = works ? works.works.taxablePaise : quote.tiers.find((t) => t.tier === scheduleTier)?.taxablePaise ?? 0;
+  const trades = works ? tradesOf(quote.lines ?? []) : [];
   const parts = splitByStages(scheduleTaxable, quote.stages);
   const specLabels = [...new Set(quote.tiers.flatMap((t) => t.specs.map((s) => s.label)))];
 
@@ -141,7 +186,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
               {quote.lead.name}
             </Link>
             <span aria-hidden="true">·</span>
-            <span>{sqft(quote.builtUpSqft)}</span>
+            <span>{works ? `Trade works · ${quote.lines?.length ?? 0} ${quote.lines?.length === 1 ? 'line' : 'lines'}` : sqft(quote.builtUpSqft)}</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">{formatDate(quote.quoteDate)}</span>
           </>
@@ -155,10 +200,12 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
             )}
             <QuotationPdfButton quote={quote} />
             {canQuote && canShareQuote(quote, today) && <QuotationShareButton quote={quote} />}
-            <Link to="/quotations/$id/agreement" params={{ id: quote.id }} className={buttonClass({ variant: 'secondary' })}>
-              <ScrollText className="size-4" aria-hidden="true" />
-              Agreement
-            </Link>
+            {!works && (
+              <Link to="/quotations/$id/agreement" params={{ id: quote.id }} className={buttonClass({ variant: 'secondary' })}>
+                <ScrollText className="size-4" aria-hidden="true" />
+                Agreement
+              </Link>
+            )}
             <Link to="/quotations/$id/print" params={{ id: quote.id }} className={buttonClass({ variant: 'secondary' })}>
               <Printer className="size-4" aria-hidden="true" />
               {quote.status === 'posted' ? 'Proposal' : 'Preview'}
@@ -259,6 +306,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
           <QuotationChangesSection id={quote.id} revised={!!quote.parentId} />
+          {works ? <WorksLinesView quote={works} /> : <>
           <section aria-label="Tier prices" className="space-y-2">
             {!accepted && <p className="text-sm text-slate-600" id="preview-hint">Choose a tier to compare payment stages. Client acceptance is recorded separately.</p>}
             <div role={accepted ? undefined : 'radiogroup'} aria-label={accepted ? undefined : 'Preview tier'} aria-describedby={accepted ? undefined : 'preview-hint'} className="grid gap-4 md:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
@@ -367,8 +415,9 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
               </table>
             </Card>
           )}
+          </>}
 
-          <Card flush title="Payment schedule" description={`Amounts for the ${TIER_LABEL[scheduleTier]} tier, before GST.`}>
+          <Card flush title="Payment schedule" description={works ? 'Amounts before GST.' : `Amounts for the ${TIER_LABEL[scheduleTier]} tier, before GST.`}>
             <ol className="divide-y divide-slate-100 text-sm">
               {quote.stages.map((s, i) => (
                 <li key={i} className="flex items-center justify-between gap-3 px-4 py-2.5 md:px-5">
@@ -392,7 +441,9 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
               columns={2}
               items={[
                 { label: 'Client', icon: UserRound, value: quote.lead.name, sub: quote.lead.phone },
-                { label: 'Built-up', icon: Ruler, value: sqft(quote.builtUpSqft), sub: quote.floors.map((f) => `${f.name} ${Number(f.areaSqft).toLocaleString('en-IN')}`).join(' · ') },
+                works
+                  ? { label: 'Work', icon: Hammer, value: `${trades.length} ${trades.length === 1 ? 'trade' : 'trades'}`, sub: trades.map((t) => TRADE_LABEL[t]).join(' · ') }
+                  : { label: 'Built-up', icon: Ruler, value: sqft(quote.builtUpSqft), sub: quote.floors.map((f) => `${f.name} ${Number(f.areaSqft).toLocaleString('en-IN')}`).join(' · ') },
                 quote.siteLocation && { label: 'Site', icon: MapPin, value: quote.siteLocation, sub: [quote.plotAreaSqft && `Plot ${sqft(quote.plotAreaSqft)}`, quote.plotDimensions].filter(Boolean).join(' · ') || undefined },
                 quote.facing && { label: 'Facing', icon: Compass, value: quote.facing },
                 { label: 'Quoted on', icon: CalendarDays, value: formatDate(quote.quoteDate) },
