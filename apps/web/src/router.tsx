@@ -23,6 +23,7 @@ const JobsPage = lazyPage(() => import('./routes/works/JobsPage'), 'JobsPage');
 const JobPage = lazyPage(() => import('./routes/works/JobPage'), 'JobPage');
 const NewJobMeasurementPage = lazyPage(() => import('./routes/works/JobMeasurementForm'), 'NewJobMeasurementPage');
 const JobMeasurementPage = lazyPage(() => import('./routes/works/JobMeasurementPage'), 'JobMeasurementPage');
+const RunningBillPage = lazyPage(() => import('./routes/works/RunningBill'), 'RunningBillPage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
 const NotificationsPage = lazyPage(() => import('./routes/alerts/notifications'), 'NotificationsPage');
 const AnalyticsPage = lazyPage(() => import('./routes/analytics/AnalyticsPage'), 'AnalyticsPage');
@@ -1075,6 +1076,17 @@ const jobMeasurementRoute = createRoute({
   },
 });
 
+// Pass 12, 2.2: a running bill of a works booking, from its measurement.
+const runningBillRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/bookings/$id/running-bill',
+  beforeLoad: guardCreate('/bookings', 'bills.create'),
+  component: function RunningBillRoute() {
+    const { id } = runningBillRoute.useParams();
+    return <RunningBillPage key={id} bookingId={id} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   ssoRoute,
@@ -1120,6 +1132,7 @@ const routeTree = rootRoute.addChildren([
     jobRoute,
     jobMeasureRoute,
     jobMeasurementRoute,
+    runningBillRoute,
     newRaRoute,
     raDetailRoute,
     raPrintRoute,

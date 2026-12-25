@@ -965,3 +965,60 @@ export const jobMeasurementRows = pgTable(
     index('job_measurement_rows_line_idx').on(t.jobLineId),
   ],
 );
+
+/**
+ * Pass 12, 2.2 (0140): a works booking's running bills (and, 2.4, its final bill). Each raised a draft
+ * sales invoice through the invoice path; it is live while that invoice is not cancelled.
+ */
+export const worksBills = pgTable(
+  'works_bills',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    /** 1, 2, 3 … per booking; the invoice keeps its own SI number. */
+    billNo: integer('bill_no').notNull(),
+    kind: text('kind', { enum: ['running', 'final'] }).notNull(),
+    billDate: date('bill_date').notNull(),
+    salesInvoiceId: uuid('sales_invoice_id').notNull().unique().references(() => salesInvoices.id),
+    /** The line amounts before GST. */
+    grossPaise: money('gross_paise'),
+    advanceRecoveredPaise: money('advance_recovered_paise').default(0),
+    /** Gross less recovered: the invoice's taxable value. */
+    taxablePaise: money('taxable_paise'),
+    /** Why it was billed before the client signed the sheet (1.5). */
+    unsignedReason: text('unsigned_reason'),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
+    createdBy: uuid('created_by').notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('works_bills_no_unique').on(t.bookingId, t.billNo),
+    check('works_bills_kind_check', sql`${t.kind} in ('running','final')`),
+    check('works_bills_amounts_check', sql`${t.grossPaise} > 0 and ${t.advanceRecoveredPaise} >= 0 and ${t.taxablePaise} = ${t.grossPaise} - ${t.advanceRecoveredPaise} and ${t.taxablePaise} > 0`),
+    check('works_bills_unsigned_check', sql`${t.unsignedReason} is null or length(btrim(${t.unsignedReason})) between 5 and 300`),
+    check('works_bills_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+    uniqueIndex('works_bills_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
+  ],
+);
+
+/** Pass 12, 2.2 (0140): the job lines and quantities a works bill took. */
+export const worksBillLines = pgTable(
+  'works_bill_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    worksBillId: uuid('works_bill_id').notNull().references(() => worksBills.id),
+    jobLineId: uuid('job_line_id').notNull().references(() => jobLines.id),
+    qty: area('qty').notNull(),
+    ratePaise: money('rate_paise'),
+    amountPaise: money('amount_paise'),
+    recoveredPaise: money('recovered_paise').default(0),
+    /** Null when the advance covers the whole line. */
+    invoiceLineNo: integer('invoice_line_no'),
+  },
+  (t) => [
+    unique('works_bill_lines_line_unique').on(t.worksBillId, t.jobLineId),
+    check('works_bill_lines_values_check', sql`${t.qty} > 0 and ${t.ratePaise} > 0 and ${t.amountPaise} > 0 and ${t.recoveredPaise} between 0 and ${t.amountPaise}`),
+    index('works_bill_lines_job_line_idx').on(t.jobLineId),
+  ],
+);

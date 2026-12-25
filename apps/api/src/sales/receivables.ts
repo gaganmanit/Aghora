@@ -8,7 +8,7 @@ import { todayIst } from '../approvals/workflow.js';
 import type { DbOrTx } from '../db/client.js';
 import { journalEntries, journalLines } from '../db/schema/accounting.js';
 import { parties } from '../db/schema/masters.js';
-import { bookingExtras, bookings, bookingStages } from '../db/schema/sales.js';
+import { bookingExtras, bookings, bookingStages, worksBills } from '../db/schema/sales.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { DomainError } from '../errors.js';
 import { beforeErpOf, type BeforeErpRow } from './beforeErp.js';
@@ -90,7 +90,8 @@ export async function receivablesAging(db: DbOrTx, asOf = todayIst()) {
 }
 
 export interface DemandPayment {
-  kind: 'stage' | 'extra';
+  /** Pass 12, 2.2: 'bill' for a works booking's running or final bill. */
+  kind: 'stage' | 'extra' | 'bill';
   /** How the client knows it: "Plinth", or "Extra 1: Puja room". */
   name: string;
   /** The reminder's words: "stage Plinth", or "extra 1 (Puja room)". */
@@ -136,6 +137,13 @@ export async function bookingDemandPayments(db: DbOrTx, bookingId: string, today
     .leftJoin(salesInvoices, eq(salesInvoices.id, bookingExtras.salesInvoiceId))
     .where(and(eq(bookingExtras.bookingId, bookingId), eq(bookingExtras.status, 'agreed')))
     .orderBy(bookingExtras.extraNo);
+  // Pass 12, 2.2: a works booking's running and final bills, while their invoices stand.
+  const bills = await db
+    .select({ billNo: worksBills.billNo, kind: worksBills.kind, taxablePaise: worksBills.taxablePaise, invoiceId: salesInvoices.id, invoiceNo: salesInvoices.docNo, status: salesInvoices.status, invoiceDate: salesInvoices.invoiceDate, totalPaise: salesInvoices.totalPaise })
+    .from(worksBills)
+    .innerJoin(salesInvoices, eq(salesInvoices.id, worksBills.salesInvoiceId))
+    .where(and(eq(worksBills.bookingId, bookingId), ne(salesInvoices.status, 'cancelled')))
+    .orderBy(worksBills.billNo);
   const row = (kind: DemandPayment['kind'], name: string, label: string, own: number, inv: { invoiceId: string | null; invoiceNo: string | null; status: string | null; invoiceDate: string | null; totalPaise: number | null }, due: string | null): DemandPayment => {
     const posted = inv.status === 'posted';
     const dueDate = posted ? (due ?? inv.invoiceDate) : null;
@@ -165,6 +173,7 @@ export async function bookingDemandPayments(db: DbOrTx, bookingId: string, today
   const rows = [
     ...stages.map((s) => (before.has(s.id) ? oldDue(s, before.get(s.id)!) : row('stage', s.name, `stage ${s.name}`, s.amountPaise, s, s.dueDate))),
     ...extras.map((e) => row('extra', `Extra ${e.extraNo}: ${e.description}`, `extra ${e.extraNo} (${e.description})`, e.amountPaise, e, e.dueDate)),
+    ...bills.map((x) => (x.kind === 'final' ? row('bill', 'Final bill', 'the final bill', x.taxablePaise, x, null) : row('bill', `Running bill ${x.billNo}`, `running bill ${x.billNo}`, x.taxablePaise, x, null))),
   ];
   const balanceDuePaise = rows.filter((r) => r.dueDate && r.dueDate <= today).reduce((s, r) => s + r.outstandingPaise, 0);
   return { booking: { id: b.id, bookingNo: b.bookingNo, clientName: b.clientName, phone: b.phone }, asOf: today, rows, balanceDuePaise };
@@ -177,7 +186,8 @@ async function overdueBookings(db: DbOrTx, today: string): Promise<Map<string, s
     where b.stage <> 'cancelled' and exists (
       select 1 from sales_invoices si where si.status = 'posted' and si.id in (
         select s.sales_invoice_id from booking_stages s where s.booking_id = b.id and coalesce(s.due_date, si.invoice_date) < ${today}
-        union all select e.sales_invoice_id from booking_extras e where e.booking_id = b.id and coalesce(e.due_date, si.invoice_date) < ${today}))
+        union all select e.sales_invoice_id from booking_extras e where e.booking_id = b.id and coalesce(e.due_date, si.invoice_date) < ${today}
+        union all select wb.sales_invoice_id from works_bills wb where wb.booking_id = b.id and si.invoice_date < ${today}))
     order by b.booking_date, b.created_at`);
   const out = new Map<string, string>();
   for (const c of candidates.rows) {

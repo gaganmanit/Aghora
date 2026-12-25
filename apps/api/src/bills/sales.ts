@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
 import {
+  ERROR_MESSAGES,
   SALES_INVOICE_PREFIX,
   salesInvoiceAmounts,
   salesInvoiceCreateSchema,
@@ -21,6 +22,7 @@ import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoiceLines, salesInvoices, type SalesInvoiceLineRow } from '../db/schema/bills.js';
 import { parties } from '../db/schema/masters.js';
+import { worksBills } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { assertQualityGate } from '../quality/gate.js';
@@ -239,6 +241,9 @@ export async function updateSalesInvoice(
 ): Promise<SalesInvoiceDetail> {
   const [locked] = await tx.select().from(salesInvoices).where(eq(salesInvoices.id, id)).for('update');
   if (!locked) throw docNotFound();
+  // Pass 12, 2.2: an invoice raised from a running bill is discarded and raised again, never edited.
+  const [fromBill] = await tx.select({ id: worksBills.id }).from(worksBills).where(eq(worksBills.salesInvoiceId, id));
+  if (fromBill) throw new DomainError('INVOICE_FROM_WORKS_BILL', 409, ERROR_MESSAGES.INVOICE_FROM_WORKS_BILL);
   if (locked.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${locked.status} invoice cannot be edited`);
   if (locked.createdBy !== actor.id) throw new DomainError('FORBIDDEN', 403, 'Only the creator can edit a draft invoice');
   const before = await getSalesInvoice(tx, id);

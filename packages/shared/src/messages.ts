@@ -153,6 +153,8 @@ export const CONFLICT_MESSAGES = {
   SITE_FLOAT_REQUEST_CHANGED: RECOVERY.savedDifferently('site float'),
   // Pass 12, Group 1.
   JOB_MEASUREMENT_REQUEST_CHANGED: RECOVERY.savedDifferently('measurement'),
+  // Pass 12, Group 2.
+  WORKS_BILL_REQUEST_CHANGED: RECOVERY.savedDifferently('running bill'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -583,4 +585,11 @@ export const ERROR_MESSAGES = {
   STAGE_BILLED_BY_MEASUREMENT: 'This job is billed by measurement. Raise a running bill instead.',
   /** `held`: "The On completion stage is already demanded", or "Running bill 1 is raised". */
   BILLING_MODE_LOCKED: (held: string) => `${held}, so how this job is billed cannot change now. Cancel it first, then change the billing.`,
+  BOOKING_BILLED_BY_STAGES: 'This job is billed by stages. Raise the stage demands, or change the billing to by measurement first.',
+  /** `line`: "Line 1 (Interior paint)"; `most`: "100 sq ft". */
+  WORKS_BILL_MORE_THAN_MEASURED: (line: string, most: string) => `${line}: at most ${most} can be billed now. That is what is measured, verified and not yet billed.`,
+  WORKS_BILL_UNSIGNED_REASON: 'The client has not signed every measurement sheet on this bill. Say why it is billed now (5 to 300 characters).',
+  WORKS_BILL_COVERED_BY_ADVANCE: 'The advance already billed covers this work. Nothing is billed now; it is settled in the final account.',
+  INVOICE_FROM_WORKS_BILL: 'This invoice comes from a running bill. Discard it and raise the bill again.',
+  JOB_MEASUREMENT_BILLED: (line: string) => `${line} is already billed beyond what would be left measured. Cancel that bill's invoice first, then cancel this measurement.`,
 } as const;

@@ -122,4 +122,16 @@ describe('works stages from the site records (2.1)', () => {
     ok(await go(w.manager, 'PUT', `/api/bookings/${j.booking.id}/billing-mode`, { mode: 'measurement' }));
     expect((await detail(j.booking.id)).billing).toMatchObject({ mode: 'measurement', canChange: true });
   });
+
+  it('the mode cannot change once a running bill is live', async () => {
+    const j = await worksJob(w);
+    await verifiedSheet(w, j.booking.id, [wall(j.lines[0]!.id, '40')]);
+    const bill = ok(await go(w.accountant, 'POST', `/api/bookings/${j.booking.id}/running-bills`, { billDate: today, requestId: crypto.randomUUID(), unsignedReason: 'Client away, signs next visit' }), 201);
+    const res = refused(await go(w.manager, 'PUT', `/api/bookings/${j.booking.id}/billing-mode`, { mode: 'stages' }), 409, 'BILLING_MODE_LOCKED');
+    expect(res.message).toContain('Running bill 1');
+    expect((await detail(j.booking.id)).billing).toMatchObject({ mode: 'measurement', canChange: false });
+    // Discarding the bill's invoice frees the mode.
+    ok(await go(w.accountant, 'POST', `/api/sales-invoices/${bill.salesInvoiceId}/discard`, {}));
+    ok(await go(w.manager, 'PUT', `/api/bookings/${j.booking.id}/billing-mode`, { mode: 'stages' }));
+  });
 });

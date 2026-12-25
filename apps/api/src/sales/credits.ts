@@ -91,10 +91,11 @@ export function creditState(c: Pick<CreditRow, 'status' | 'stageId' | 'stageInvo
   return 'waiting';
 }
 
-/** The invoices a booking raised: its stage and extra demands. */
-const bookingInvoiceIds = (bookingId: string) => sql`(
+/** The invoices a booking raised: its stage and extra demands, and (Pass 12, 2.2) its running and final bills. */
+export const bookingInvoiceIds = (bookingId: string) => sql`(
   select s.sales_invoice_id from booking_stages s where s.booking_id = ${bookingId} and s.sales_invoice_id is not null
-  union all select e.sales_invoice_id from booking_extras e where e.booking_id = ${bookingId} and e.sales_invoice_id is not null)`;
+  union all select e.sales_invoice_id from booking_extras e where e.booking_id = ${bookingId} and e.sales_invoice_id is not null
+  union all select wb.sales_invoice_id from works_bills wb where wb.booking_id = ${bookingId})`;
 
 /**
  * Pass 10, 2.2: a booking's credits by number, and what they come to: agreed (before GST), waiting

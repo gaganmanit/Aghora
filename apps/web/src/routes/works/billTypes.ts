@@ -1,4 +1,4 @@
-import type { BillingMode, DocStatus, WorksTrigger } from '@aghora/shared';
+import type { BillingMode, DocStatus, Trade, TradeUnit, WorksTrigger } from '@aghora/shared';
 import type { BookingDetail, BookingStageRow } from '../sales/types';
 
 /** Pass 12, Group 2: what the booking page reads for a works booking billed by stages or by measurement. */
@@ -40,3 +40,46 @@ export type WorksBookingDetail = Omit<BookingDetail, 'stages'> & {
   billing?: Billing | null;
   worksBills?: WorksBillRow[];
 };
+
+/** Pass 12, 2.2: a line of the running bill preview. */
+export interface RunningBillLine {
+  jobLineId: string;
+  lineNo: number;
+  trade: Trade;
+  description: string;
+  unit: TradeUnit;
+  sac: string;
+  listGstBps: number | null;
+  ratePaise: number;
+  agreedQty: string;
+  measuredQty: string;
+  billedQty: string;
+  availableQty: string;
+  overQty: string;
+  thisQty: string;
+  lastMeasuredOn: string | null;
+  amountPaise: number;
+  recoveredPaise: number;
+  taxablePaise: number;
+}
+
+/** Pass 12, 2.2: what a running bill dated `billDate` would take. */
+export interface RunningBillPlan {
+  bookingId: string;
+  bookingNo: string;
+  clientName: string;
+  billingMode: BillingMode | null;
+  billDate: string;
+  billNo: number;
+  gstBps: number;
+  lines: RunningBillLine[];
+  advance: { billedPaise: number; recoveredBeforePaise: number; thisBillPaise: number };
+  grossPaise: number;
+  recoveredPaise: number;
+  taxablePaise: number;
+  gstPaise: number;
+  totalPaise: number;
+  sheets: Array<{ id: string; docNo: string | null; measuredOn: string; signed: boolean }>;
+  warnings: string[];
+  gstNote: string;
+}

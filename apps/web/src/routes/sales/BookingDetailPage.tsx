@@ -73,7 +73,7 @@ import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
 
 import { BookingMoneyCheck, BookingMoneyFeedback, readBookingMoneyRequest, useBookingMoneyRequest } from './bookingMoneyRecovery';
-import { BillingModeCard, SITE_SOURCE_LABEL, StageTrigger, StageTriggerDialog } from '../works/BillingMode';
+import { BillingModeCard, SITE_SOURCE_LABEL, StageTrigger, StageTriggerDialog, WorksBillsCard } from '../works/BillingMode';
 import type { WorksBookingDetail, WorksStageRow } from '../works/billTypes';
 
 const RECEIPT_LABEL: Record<BookingReceiptKind, string> = { token: 'Token / booking amount', payment: 'Stage payment', advance_adjustment: 'Advance adjusted' };
@@ -315,6 +315,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
             </ol>
           </Card>
 
+          {works && (byMeasurement || !!wb.worksBills?.length) && <WorksBillsCard bookingId={b.id} bills={wb.worksBills ?? []} canRaise={live && byMeasurement && canDemand && writable} />}
           <BookingExtras b={b} writable={writable} />
           <BookingCredits b={b} writable={writable} />
           <FinalAccount b={b} writable={writable} />

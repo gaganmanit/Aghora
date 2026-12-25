@@ -1,12 +1,13 @@
-import { BILLING_MODE_LABEL, ERROR_MESSAGES, WORKS_STAGE_TRIGGERS, WORKS_TRIGGER_LABEL, type BillingMode, type WorksTrigger } from '@aghora/shared';
+import { BILLING_MODE_LABEL, ERROR_MESSAGES, formatINR, WORKS_STAGE_TRIGGERS, WORKS_TRIGGER_LABEL, type BillingMode, type WorksTrigger } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link2 } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { FileText, Link2, Receipt } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Button, Card, Dialog, Field, Select } from '../../components/ui';
+import { Button, buttonClass, Card, Dialog, Field, formatDate, Select, StatusBadge } from '../../components/ui';
 import { SALES_ROOT } from '../sales/types';
-import type { Billing, SiteDoneSource, WorksStageRow } from './billTypes';
+import type { Billing, SiteDoneSource, WorksBillRow, WorksStageRow } from './billTypes';
 
 /**
  * Pass 12, 2.1: on a works booking, each stage says which site record finishes it (with Change
@@ -134,6 +135,54 @@ export function BillingModeCard({ bookingId, billing, canManage }: { bookingId: 
         >
           <ErrorBanner error={save.error} />
         </Dialog>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Pass 12, 2.2: the running bills (and the final bill) of a works booking billed by measurement, each
+ * with its invoice, and Raise running bill for bills.create.
+ */
+export function WorksBillsCard({ bookingId, bills, canRaise }: { bookingId: string; bills: WorksBillRow[]; canRaise: boolean }) {
+  return (
+    <Card
+      flush
+      title="Running bills"
+      description="Each bills the measured, verified quantity not billed before, at the quoted rates."
+      actions={
+        canRaise ? (
+          <Link to="/bookings/$id/running-bill" params={{ id: bookingId }} className={buttonClass({ size: 'sm' })}>
+            <Receipt className="size-4" aria-hidden="true" />
+            Raise running bill
+          </Link>
+        ) : undefined
+      }
+    >
+      {bills.length === 0 ? (
+        <p className="px-4 py-5 text-center text-sm text-slate-500 md:px-5">No running bill yet.</p>
+      ) : (
+        <ul aria-label="Running bills" className="divide-y divide-slate-100">
+          {bills.map((x) => (
+            <li key={x.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-5">
+              <div className="min-w-0">
+                <p className="font-medium text-slate-900">{x.kind === 'final' ? 'Final bill' : `Running bill ${x.billNo}`}</p>
+                <p className="text-label text-slate-500 tabular-nums">
+                  {formatDate(x.billDate)} · {formatINR(x.taxablePaise)} + GST
+                  {x.advanceRecoveredPaise > 0 ? ` · advance recovered ${formatINR(x.advanceRecoveredPaise)}` : ''}
+                  {x.unsignedReason ? ` · billed before the client signed: ${x.unsignedReason}` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <Link to="/invoices/$id" params={{ id: x.salesInvoiceId }} className="flex items-center gap-2 text-sm font-medium text-blue-700 hover:underline">
+                  <FileText className="size-4" aria-hidden="true" />
+                  {x.invoiceNo ?? 'Draft invoice'}
+                </Link>
+                <StatusBadge status={x.invoiceStatus} size="sm" />
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </Card>
   );

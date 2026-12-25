@@ -2,6 +2,7 @@ import { z } from "zod";
 import { dateSchema } from "./schemas/accounting";
 import { mbLineSchema, type MeasureType } from "./schemas/contracts";
 import type { Trade, TradeUnit } from "./trades";
+import { areaValuePaise } from "./sales";
 
 /**
  * Pass 12: running a trade works job. A works booking keeps its own copy of the quoted lines (the
@@ -139,3 +140,63 @@ export const BILLING_MODE_LABEL: Record<BillingMode, string> = { stages: "by sta
 export const worksTriggerSchema = z.object({ trigger: z.enum(WORKS_STAGE_TRIGGERS).nullable() }).strict();
 /** PUT /api/bookings/:id/billing-mode. */
 export const billingModeSchema = z.object({ mode: z.enum(BILLING_MODES) }).strict();
+
+// --- 2.2: the running bill, from what was measured, at the quoted rates -----------------------
+
+/** POST /api/bookings/:id/running-bills. No `lines` bills every measured quantity not yet billed. */
+export const runningBillCreateSchema = z
+  .object({
+    billDate: dateSchema,
+    lines: z
+      .array(z.object({ jobLineId: uuid, qty: z.string().regex(/^\d{1,11}(\.\d{1,3})?$/, "Enter a quantity, up to 3 decimals") }).strict())
+      .min(1)
+      .max(300)
+      .refine((ls) => new Set(ls.map((l) => l.jobLineId.toLowerCase())).size === ls.length, "Each line once")
+      .optional(),
+    unsignedReason: z.string().trim().max(300).nullish(),
+    requestId: uuid,
+  })
+  .strict();
+export type RunningBillCreate = z.infer<typeof runningBillCreateSchema>;
+
+/**
+ * A works bill's amounts: each line's quantity at its rate, and the advance recovered in the same
+ * proportion as the advance bears to the contract value (never more than is left to recover, never
+ * more than the bill), split over the lines by amount with the remainder on the largest line.
+ */
+export function worksBillAmounts(input: {
+  lines: ReadonlyArray<{ qty: string; ratePaise: number }>;
+  advanceBilledPaise: number;
+  advanceRecoveredPaise: number;
+  agreementValuePaise: number;
+}): { lines: Array<{ amountPaise: number; recoveredPaise: number; taxablePaise: number }>; grossPaise: number; recoveredPaise: number; taxablePaise: number } {
+  const amounts = input.lines.map((l) => areaValuePaise(l.qty, l.ratePaise));
+  const gross = amounts.reduce((s, a) => s + a, 0);
+  const left = Math.max(0, input.advanceBilledPaise - input.advanceRecoveredPaise);
+  const share = input.agreementValuePaise > 0 ? Math.round((gross * input.advanceBilledPaise) / input.agreementValuePaise) : 0;
+  const recovered = Math.max(0, Math.min(left, share, gross));
+  const parts = splitByAmount(amounts, recovered);
+  return {
+    lines: amounts.map((a, i) => ({ amountPaise: a, recoveredPaise: parts[i]!, taxablePaise: a - parts[i]! })),
+    grossPaise: gross,
+    recoveredPaise: recovered,
+    taxablePaise: gross - recovered,
+  };
+}
+
+/**
+ * `total` split over `amounts` in proportion, rounded down, with the remainder on the largest amount
+ * (then the next), never past an amount itself. `total` must not exceed the sum of the amounts.
+ */
+export function splitByAmount(amounts: readonly number[], total: number): number[] {
+  const sum = amounts.reduce((s, a) => s + a, 0);
+  const parts = amounts.map((a) => (sum > 0 ? Math.floor((total * a) / sum) : 0));
+  let rest = total - parts.reduce((s, p) => s + p, 0);
+  for (const i of amounts.map((_, i) => i).sort((a, b) => amounts[b]! - amounts[a]!)) {
+    if (rest <= 0) break;
+    const add = Math.min(amounts[i]! - parts[i]!, rest);
+    parts[i]! += add;
+    rest -= add;
+  }
+  return parts;
+}

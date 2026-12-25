@@ -47,7 +47,7 @@ import { createSalesInvoice } from '../bills/sales.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { bookingReceipts, bookings, bookingStages, channelPartners, commissions, leads, quotations, quotationStages, quotationTiers, units } from '../db/schema/sales.js';
+import { bookingReceipts, bookings, bookingStages, channelPartners, commissions, leads, quotations, quotationStages, quotationTiers, units, worksBills as worksBillsTable } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -63,6 +63,7 @@ import { datesOf, watchedCompletionSql } from './bookingDates.js';
 import { applyCreditsToStage, bookingCreditsOf, creditsForLastDemand } from './credits.js';
 import { assertNotBeforeErp, beforeErpOf } from './beforeErp.js';
 import { createJobLines, isWorksBooking, notWorks } from '../works/jobLines.js';
+import { worksBillsOf } from '../works/bills.js';
 import { billedByMeasurement, billingModeLock, billingModeLocked, billingOf, evidenceFor, isAdvanceStage, triggerForStageName } from '../works/stages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -246,7 +247,8 @@ export async function listBookings(db: DbOrTx, f: z.infer<typeof listQuery>) {
       quotationKind: sql<'turnkey' | 'works' | null>`(select q.kind from quotations q where q.id = "bookings"."quotation_id")`,
       demandedPaise: moneySum(sql`(select sum(si.total_paise) from sales_invoices si where si.status = 'posted' and si.id in (
         select s.sales_invoice_id from booking_stages s where s.booking_id = "bookings"."id"
-        union all select e.sales_invoice_id from booking_extras e where e.booking_id = "bookings"."id"))
+        union all select e.sales_invoice_id from booking_extras e where e.booking_id = "bookings"."id"
+        union all select wb.sales_invoice_id from works_bills wb where wb.booking_id = "bookings"."id"))
         + ${beforeErpSum('demandedPaise', "obr.ref->>'kind' = 'stage'")}`),
       receivedPaise: moneySum(sql`(select sum(r.amount_paise) from booking_receipts r join vouchers v on v.id = r.voucher_id where r.booking_id = "bookings"."id" and r.kind in ('token', 'payment') and v.status = 'posted')
         + ${beforeErpSum('receivedPaise', 'true')}`),
@@ -310,7 +312,9 @@ export async function getBooking(db: DbOrTx, id: string) {
   const { extras, extrasAgreedPaise } = await bookingExtrasOf(db, id);
   // Pass 11, 2.3: stages demanded before the ERP and money received with no demand, once the opening posts.
   const before = await beforeErpOf(db, id);
-  const demandedPaise = [...stages, ...extras].filter((s) => s.invoiceStatus === 'posted').reduce((s, x) => s + (x.invoiceTotalPaise ?? 0), 0) + before.demandedPaise;
+  // Pass 12, 2.2: a works booking's running and final bills are demands too.
+  const worksBills = quote?.kind === 'works' ? await worksBillsOf(db, id) : [];
+  const demandedPaise = [...stages, ...extras, ...worksBills].filter((s) => s.invoiceStatus === 'posted').reduce((s, x) => s + (x.invoiceTotalPaise ?? 0), 0) + before.demandedPaise;
   const receivedPaise = posted('payment') + before.receivedPaise;
   const tokenPaise = posted('token') + before.advancePaise;
   const adjustedPaise = posted('advance_adjustment');
@@ -354,6 +358,8 @@ export async function getBooking(db: DbOrTx, id: string) {
     stages: stageRows,
     extras,
     extrasAgreedPaise,
+    /** Pass 12, 2.2: running and final bills of a works booking, newest first. */
+    worksBills,
     /** Pass 10, 2.2: agreed credits and how each stands. */
     credits,
     receipts,
@@ -469,7 +475,8 @@ async function assertAgreementApproval(
   }
 }
 
-async function lockBooking(tx: Tx, id: string) {
+/** The booking row, locked FOR UPDATE until the transaction ends (Pass 12, 2.2: running bills take it too). */
+export async function lockBooking(tx: Tx, id: string) {
   const [b] = await tx.select().from(bookings).where(eq(bookings.id, id)).for('update');
   if (!b) throw notFound('Booking');
   return b;
@@ -661,6 +668,14 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         .where(and(eq(bookingStages.bookingId, id), ne(salesInvoices.status, 'cancelled')))
         .limit(1);
       if (inv) throw new DomainError('BOOKING_HAS_INVOICES', 409, 'Stage invoices exist for this booking; cancel them (credit) first');
+      // Pass 12, 2.2: and running bills.
+      const [billed] = await tx
+        .select({ id: worksBillsTable.id })
+        .from(worksBillsTable)
+        .innerJoin(salesInvoices, eq(salesInvoices.id, worksBillsTable.salesInvoiceId))
+        .where(and(eq(worksBillsTable.bookingId, id), ne(salesInvoices.status, 'cancelled')))
+        .limit(1);
+      if (billed) throw new DomainError('BOOKING_HAS_INVOICES', 409, 'Running bills exist for this booking; cancel their invoices (credit) first');
       const [pending] = await tx
         .select({ id: vouchers.id })
         .from(bookingReceipts)

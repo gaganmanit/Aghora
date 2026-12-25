@@ -56,10 +56,26 @@ export async function attended(w: VoucherWorld, projectId: string, date = todayI
   await w.db.insert(attendance).values({ projectId, partyId: p!.id, date, status: 'P', markedBy: w.supervisor.id });
 }
 
-/** Submits and approves a draft sales invoice (accountant makes, owner approves): it posts through postEntry. */
+/** Submits, verifies and approves a draft sales invoice (accountant, manager, owner): it posts through postEntry. */
 export async function postInvoice(w: VoucherWorld, invoiceId: string, maker: Signed = w.accountant) {
   ok(await call(w.app, maker, 'POST', `/api/sales-invoices/${invoiceId}/submit`, {}));
+  ok(await call(w.app, w.manager, 'POST', `/api/sales-invoices/${invoiceId}/verify`, {}));
   return ok(await call(w.app, w.owner, 'POST', `/api/sales-invoices/${invoiceId}/approve`, {}));
 }
 
 export const daysAgo = (n: number) => new Date(Date.parse(`${todayIst()}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+
+/** A posted opening that starts on `asOf`: nothing else may post before it (Pass 11 review C-1). Written directly, with no rows. */
+export async function postedOpening(w: VoucherWorld, asOf: string) {
+  const { fyOf } = await import('@aghora/shared');
+  const { journalEntries, journalLines, openingBalances } = await import('../db/schema/accounting.js');
+  const je = await w.db.transaction(async (tx) => {
+    const [row] = await tx.insert(journalEntries).values({ entryNo: `OB/${fyOf(asOf)}/09999`, fy: fyOf(asOf), date: asOf, narration: 'Opening balances (test)', sourceType: 'opening_balance', createdBy: w.owner.id }).returning({ id: journalEntries.id });
+    await tx.insert(journalLines).values([
+      { entryId: row!.id, accountId: w.A['1110']!, debitPaise: 100 },
+      { entryId: row!.id, accountId: w.A['2110']!, creditPaise: 100 },
+    ]);
+    return row;
+  });
+  await w.db.insert(openingBalances).values({ docNo: `OB/${fyOf(asOf)}/09999`, asOf, status: 'posted', journalEntryId: je!.id, createdBy: w.owner.id, postedAt: new Date() });
+}
