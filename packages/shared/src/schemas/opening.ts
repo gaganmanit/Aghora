@@ -28,7 +28,7 @@ export const OPENING_MAX_ROWS = 500;
  * What an old-dues row is. Each kind posts on its own ledger and side: an old bill is owed to a
  * supplier or contractor (Cr 2110), an old invoice is owed by a client (Dr 1130), and so on.
  */
-export const OPENING_DUE_KINDS = ["bill", "invoice", "advance_paid", "advance_received", "wages_due", "labour_advance"] as const;
+export const OPENING_DUE_KINDS = ["bill", "invoice", "advance_paid", "advance_received", "wages_due", "labour_advance", "retention_held"] as const;
 export type OpeningDueKind = (typeof OPENING_DUE_KINDS)[number];
 
 export const OPENING_DUE: Record<OpeningDueKind, { label: string; ledger: string; side: "debit" | "credit"; parties: string }> = {
@@ -38,6 +38,8 @@ export const OPENING_DUE: Record<OpeningDueKind, { label: string; ledger: string
   advance_received: { label: "Advance a client paid", ledger: "2160", side: "credit", parties: "client" },
   wages_due: { label: "Wages owed", ledger: "2120", side: "credit", parties: "labourer" },
   labour_advance: { label: "Advance to a labourer", ledger: "1150", side: "debit", parties: "labourer" },
+  /** Pass 11 review M-5: retention we hold from a contractor, per site, so it can be released later. */
+  retention_held: { label: "Retention we hold", ledger: "2150", side: "credit", parties: "contractor" },
 };
 
 export const OPENING_PARTNER_LEDGERS = ["capital", "current"] as const;

@@ -12,6 +12,7 @@ const PARTY_TYPES: Record<OpeningDueKind, readonly string[]> = {
   advance_received: ['client'],
   wages_due: ['labour'],
   labour_advance: ['labour'],
+  retention_held: ['contractor'],
 };
 
 const kindOf = (r: RowDraft): OpeningDueKind => (OPENING_DUE_KINDS as readonly string[]).includes(String(r.ref?.kind)) ? (r.ref!.kind as OpeningDueKind) : 'bill';
@@ -36,7 +37,7 @@ export function PartyDuesSection({ opening, rows, editable }: SectionProps) {
       editable={editable}
       noun="due"
       blank={{ ref: { kind: 'bill' }, debitPaise: 0, creditPaise: 0 }}
-      intro={<p className="text-sm text-slate-600">One row for each bill, invoice or advance still open on the start date. Give an old bill its own number and date: it is listed in Bills to pay and aged from that date. Payments settle the oldest bill first.</p>}
+      intro={<p className="text-sm text-slate-600">One row for each bill, invoice or advance still open on the start date. Give an old bill its own number and date: it is listed in Bills to pay and aged from that date. Payments settle the oldest bill first. Retention we hold needs its site, so it can be released from the contractor's page.</p>}
       fields={[
         {
           label: 'Kind',
@@ -82,10 +83,10 @@ export function PartyDuesSection({ opening, rows, editable }: SectionProps) {
           ),
         },
         {
-          label: 'Project (optional)',
+          label: 'Project',
           cell: (r, set, name) => (
             <Select aria-label={name} value={r.projectId ?? ''} onChange={(e) => set({ projectId: e.target.value || null })}>
-              <option value="">No project</option>
+              <option value="">{kindOf(r) === 'retention_held' ? 'Choose the site' : 'No project'}</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {projectLabel(p)}

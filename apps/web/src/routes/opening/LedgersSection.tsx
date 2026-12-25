@@ -4,12 +4,12 @@ import { accountLabel, projectLabel, useAccounts, useProjects } from '../../mast
 import { amountFields, RowsEditor } from './RowsEditor';
 import type { SectionProps } from './types';
 
-/** Ledgers a later section of the opening owns (opening stock, tools and machines, land payments). */
-const OWNED = new Set(['1195', '1210', '1220', '1400', '1410']);
+/** Ledgers another section of the opening owns (opening stock, tools and machines, land payments, retention held). */
+const OWNED = new Set(['2150', '1195', '1210', '1220', '1400', '1410']);
 
 /**
  * Pass 11, 1.1: any other ledger with a balance on the start date: GST credit, TDS receivable,
- * retention, a loan. Cash and bank, parties and partners have their own sections.
+ * a loan. Retention held is in Old dues, with its contractor and site (review M-5). Cash and bank, parties and partners have their own sections.
  */
 export function LedgersSection({ opening, rows, editable }: SectionProps) {
   const all = useAccounts().data ?? [];

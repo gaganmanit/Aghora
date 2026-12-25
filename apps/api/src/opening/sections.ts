@@ -78,6 +78,7 @@ const PARTY_TYPES_OF: Record<(typeof OPENING_DUE_KINDS)[number], readonly string
   advance_received: ['client'],
   wages_due: ['labour'],
   labour_advance: ['labour'],
+  retention_held: ['contractor'],
 };
 
 /**
@@ -102,7 +103,10 @@ registerOpeningSection({
       if ((due.side === 'debit' && r.creditPaise > 0) || (due.side === 'credit' && r.debitPaise > 0)) {
         throw bad('OPENING_DUE_SIDE', ERROR_MESSAGES.OPENING_DUE_SIDE(n, due.side));
       }
-      if (amountOf(r) > 0) out.push(line(r, (await systemAccount(db, due.ledger)).id));
+      const account = await systemAccount(db, due.ledger);
+      // Retention is held per contractor and site, and released from there (review M-5).
+      if (kind === 'retention_held' && !r.projectId) throw bad('OPENING_ROW_PROJECT', ERROR_MESSAGES.OPENING_ROW_PROJECT(n, `${account.code} ${account.name}`));
+      if (amountOf(r) > 0) out.push(line(r, account.id));
     }
     return out;
   },
@@ -125,8 +129,11 @@ registerOpeningSection({
   },
 });
 
-/** Ledgers a later section owns: opening stock (3.1), tools and machines (3.2), land payments (2.6). */
-const OWNED_BY: Record<string, OpeningSection> = { '1195': 'site_stock', '1210': 'assets', '1220': 'assets', '1400': 'jv_tranches', '1410': 'jv_tranches' };
+/**
+ * Ledgers another section owns: opening stock (3.1), tools and machines (3.2), land payments (2.6),
+ * and retention held, which needs its contractor (review M-5).
+ */
+const OWNED_BY: Record<string, OpeningSection> = { '2150': 'party_dues', '1195': 'site_stock', '1210': 'assets', '1220': 'assets', '1400': 'jv_tranches', '1410': 'jv_tranches' };
 
 /**
  * Any other ledger in use that is not a group: GST credit (1170 to 1172), TDS receivable, retention,
