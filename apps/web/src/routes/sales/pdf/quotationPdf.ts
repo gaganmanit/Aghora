@@ -1,12 +1,12 @@
 import { proposalTerms, specification } from '../proposal';
 import { quotationDocumentContacts, quotationDocumentStatus } from '../quotationDocument';
 import { ApiError } from '../../../api';
-import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
+import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL, TRADE_LABEL, TRADE_UNIT_LABEL, tradesOf, worksByTrade } from '@aghora/shared';
 import { jsPDF } from 'jspdf';
 import { autoTable, type UserOptions } from 'jspdf-autotable';
 import { bold, regular } from '../../../assets/pdf-fonts/fonts';
 import type { DocSettings } from '../../../masterData';
-import { sqft, type QuoteDetail } from '../types';
+import { isWorksQuote, sqft, type QuoteDetail } from '../types';
 
 const INK = '#0f172a';
 const MUTED = '#64748b';
@@ -39,6 +39,8 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
     quote.plotDimensions, quote.facing, quote.terms, ...quote.floors.map(f => f.name),
     ...quote.stages.map(s => s.name), ...quote.extras.flatMap(e => [e.description, e.unit]),
     ...quote.tiers.flatMap(t => t.specs.flatMap(s => [s.label, s.value])),
+    // Pass 11, 2b.7: a works quotation prints each line's description.
+    ...(quote.lines ?? []).map(l => l.description),
   ];
   for (const value of printed) {
     for (const character of clean(value ?? '')) {
@@ -47,7 +49,8 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
       }
     }
   }
-  pdf.setProperties({ title: `Construction proposal - ${quote.docNo ?? 'Draft'} - Version ${quote.version}`, subject: `Prepared for ${client.name}`, author: company.companyName, creator: 'Aghora Buildcon' });
+  const works = isWorksQuote(quote) ? quote.works : null;
+  pdf.setProperties({ title: `${works ? 'Quotation for works' : 'Construction proposal'} - ${quote.docNo ?? 'Draft'} - Version ${quote.version}`, subject: `Prepared for ${client.name}`, author: company.companyName, creator: 'Aghora Buildcon' });
   const ref = quote.docNo ?? 'Draft quotation';
   const tiers = QUOTE_TIERS.flatMap((tier) => quote.tiers.filter((t) => t.tier === tier));
   const selected = tiers.find((t) => t.tier === quote.acceptedTier);
@@ -87,6 +90,60 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   const tierHeads = tiers.map((t) => TIER_LABEL[t.tier]);
   const numericColumns = Object.fromEntries(tiers.map((_, i) => [i + 1, { halign: 'right' as const, cellWidth: 43 }]));
 
+  if (works) {
+    // Pass 11, 2b.7: a priced bill of quantities, grouped by trade. Never our cost, the list rate or the margin.
+    const lines = quote.lines ?? [];
+    const trades = tradesOf(lines).map((t) => TRADE_LABEL[t]);
+    text('QUOTATION FOR WORKS', LEFT, y + 8, 10, BLUE, 'bold');
+    y += 22;
+    y = paragraph(`Prepared for ${client.name}`, LEFT, y, WIDTH, 20, INK, 'bold') + 3;
+    y = paragraph(`${trades.join(', ')} at ${quote.siteLocation ?? client.location ?? 'your site'}.`, LEFT, y, WIDTH, 10, MUTED) + 6;
+    table({
+      body: [
+        ['Client', `${client.name}\n${[client.phone, client.email].filter(Boolean).join(' | ')}`],
+        ['Site', quote.siteLocation ?? client.location ?? 'Not specified'],
+        ['Work', `${trades.length} ${trades.length === 1 ? 'trade' : 'trades'}, ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`],
+        ['Quotation date', date(quote.quoteDate)],
+        ['Valid until', date(quote.validUntil)],
+        [{ content: 'Total, incl. GST', styles: { fontStyle: 'bold' } }, { content: formatINR(works.totalPaise), styles: { fontStyle: 'bold', textColor: BLUE, fontSize: 11 } }],
+      ],
+      columnStyles: { 0: { cellWidth: 39, textColor: MUTED, fontStyle: 'bold' } },
+    });
+    heading('Bill of quantities', 'Rates exclude GST. Quantities are as estimated; work is measured on site and billed at these rates.');
+    let n = 0;
+    const subtotal = (label: string, amount: number, fill = '#f1f5f9') => [
+      { content: label, colSpan: 5, styles: { fontStyle: 'bold' as const, halign: 'right' as const, fillColor: fill } },
+      { content: formatINR(amount), styles: { fontStyle: 'bold' as const, halign: 'right' as const, fillColor: fill } },
+    ];
+    table({
+      head: [['No.', 'Work', 'Quantity', 'Unit', 'Rate', 'Amount']],
+      body: [
+        ...worksByTrade(lines).flatMap((g) => [
+          [{ content: TRADE_LABEL[g.trade], colSpan: 6, styles: { fontStyle: 'bold' as const, textColor: BLUE, fillColor: '#ffffff' } }],
+          ...g.lines.map((l) => [String(++n), clean(l.description), Number(l.qty).toLocaleString('en-IN'), TRADE_UNIT_LABEL[l.unit], formatINR(l.ratePaise), formatINR(l.amountPaise)]),
+          subtotal(`Subtotal, ${TRADE_LABEL[g.trade]}`, g.subtotalPaise),
+        ]),
+        subtotal('Total, excl. GST', works.taxablePaise, '#e2e8f0'),
+        subtotal(`CGST ${bpsPct(quote.gstBps / 2)}`, works.cgstPaise, '#ffffff'),
+        subtotal(`SGST ${bpsPct(quote.gstBps / 2)}`, works.sgstPaise, '#ffffff'),
+        ...(works.roundOffPaise !== 0 ? [subtotal('Round off', works.roundOffPaise, '#ffffff')] : []),
+        subtotal('Total, incl. GST', works.totalPaise, '#eff6ff'),
+      ],
+      alternateRowStyles: {},
+      columnStyles: { 0: { cellWidth: 10, textColor: MUTED }, 1: { cellWidth: 70 }, 2: { halign: 'right', cellWidth: 22 }, 3: { cellWidth: 16 }, 4: { halign: 'right', cellWidth: 28 }, 5: { halign: 'right', cellWidth: 32 } },
+    });
+    y = paragraph(`${amountInWords(works.totalPaise)} including GST.`, LEFT, y - 3, WIDTH, 9, MUTED) + 6;
+    heading('Payment stages', 'Stage amounts are the total before GST. GST is added to each stage bill.');
+    const split = splitByStages(works.taxablePaise, quote.stages);
+    table({
+      head: [['Stage', 'Share', 'Amount']],
+      body: [
+        ...quote.stages.map((s, i) => [clean(`${i + 1}. ${s.name}`), bpsPct(s.bps), formatINR(split[i]!)]),
+        [{ content: 'Total, excl. GST', styles: { fontStyle: 'bold' } }, '100%', { content: formatINR(works.taxablePaise), styles: { fontStyle: 'bold' } }],
+      ],
+      columnStyles: { 1: { halign: 'right', cellWidth: 30 }, 2: { halign: 'right', cellWidth: 45 } },
+    });
+  } else {
   // Cover. Cards and details flow from the actual client name and site length.
   text('CONSTRUCTION PROPOSAL', LEFT, y + 8, 10, BLUE, 'bold');
   y += 26;
@@ -171,9 +228,10 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
     text(`Selected by client - ${TIER_LABEL[selected.tier]}`, LEFT, y, 10, BLUE, 'bold');
     y = paragraph(`${amountInWords(selected.totalPaise)} including GST.`, LEFT, y + 6, WIDTH, 9, MUTED) + 7;
   }
+  }
   newPage();
-  heading('Terms', 'Please read these terms with the package specifications and payment schedule.');
-  const terms = proposalTerms(quote.terms).map(clean);
+  heading('Terms', works ? 'Please read these terms with the bill of quantities and payment schedule.' : 'Please read these terms with the package specifications and payment schedule.');
+  const terms = proposalTerms(quote.terms, !!works).map(clean);
   table({
     body: terms.map((line, i) => [`${i + 1}.`, line]),
     columnStyles: { 0: { cellWidth: 9, textColor: MUTED }, 1: { cellWidth: WIDTH - 9 } },
@@ -199,7 +257,7 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
   pdf.setDrawColor(RULE).setLineWidth(0.3).line(LEFT, y + 23, 96, y + 23).line(112, y + 23, RIGHT, y + 23);
   text('Authorised signatory', LEFT, y + 28, 8, MUTED);
   const signatureY = paragraph(client.name, 112, y + 28, 82, 8, MUTED);
-  paragraph(`Package - ${selected ? TIER_LABEL[selected.tier] : '________________'}   Date - __________`, 112, signatureY + 2, 82, 8, MUTED);
+  paragraph(works ? 'Date - __________' : `Package - ${selected ? TIER_LABEL[selected.tier] : '________________'}   Date - __________`, 112, signatureY + 2, 82, 8, MUTED);
 
   // Add the actual page count once the content has finished flowing.
   const pageCount = pdf.getNumberOfPages();

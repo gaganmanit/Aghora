@@ -274,6 +274,16 @@ export const DEFAULT_WORKS_STAGES: ReadonlyArray<{ name: string; bps: number }> 
   { name: "On completion", bps: 5000 },
 ];
 
+/** Terms printed on a works quotation unless it has its own (Pass 11, 2b.7). */
+export const DEFAULT_WORKS_TERMS = [
+  "Rates exclude GST, which is charged extra at the prevailing rate.",
+  "Quantities are estimates. Work is measured on site and billed at the rates in this quotation.",
+  "Work not listed here, and changes made after work starts, are charged as extra work at agreed rates.",
+  "Payments are due within 7 days of each stage demand. Work on the next stage starts once the previous demand is paid.",
+  "Water and electricity at site are provided by the client unless stated otherwise.",
+  "This quotation is valid until the date shown. The client signs this quotation, or a civil labour contract, on booking.",
+].join("\n");
+
 export interface WorksAmounts {
   /** Each line's amount: quantity × rate, to the paisa. */
   linePaise: number[];
@@ -330,4 +340,14 @@ export function worksMargin(lines: ReadonlyArray<{ qty: string; amountPaise: num
   }
   const known = lines.length - linesWithoutCost;
   return { salePaise, costPaise, marginPaise: salePaise - costPaise, marginBps: known && salePaise > 0 ? marginBps(salePaise, costPaise) : null, linesWithoutCost };
+}
+
+// --- 2b.7: a works quotation printed as a bill of quantities -----------------------------------
+
+/** A works quotation's lines by trade, in list order, each with its subtotal. Printing only. */
+export function worksByTrade<L extends { trade: Trade; amountPaise: number }>(lines: readonly L[]): Array<{ trade: Trade; lines: L[]; subtotalPaise: number }> {
+  return tradesOf(lines).map((trade) => {
+    const of = lines.filter((l) => l.trade === trade);
+    return { trade, lines: of, subtotalPaise: of.reduce((s, l) => s + l.amountPaise, 0) };
+  });
 }

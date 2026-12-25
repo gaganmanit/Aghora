@@ -1,7 +1,7 @@
 import { proposalTerms, specification } from './proposal';
 import { checkQuotationId, quotationDocumentContacts, quotationDocumentStatus } from './quotationDocument';
-import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL } from '@aghora/shared';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { amountInWords, bpsPct, formatINR, QUOTE_TIERS, splitByStages, TIER_LABEL, TRADE_LABEL, TRADE_UNIT_LABEL, worksByTrade } from '@aghora/shared';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { hashKey, useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 import { api, ApiError } from '../../api';
@@ -10,7 +10,7 @@ import { BackLink, Button, cn, formatDate, LoadingState, LogoMark } from '../../
 import { docSettings, useSettings } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
-import { quotePrintKey, quotePrintPath, sqft, type QuoteDetail } from './types';
+import { isWorksQuote, quotePrintKey, quotePrintPath, sqft, type QuoteDetail, type WorksTotals } from './types';
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
 const num = `${cell} text-right tabular-nums whitespace-nowrap`;
@@ -105,6 +105,9 @@ function PrintPreview({ id }: { id: string }) {
 
       {review && <p role="status" className="rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-900 print:hidden">Quotation details changed. Review the updated preview, then choose Print preview again.</p>}
 
+      {isWorksQuote(quote) ? (
+        <WorksDocument quote={quote} works={quote.works} client={client} company={s} watermark={watermark} ref_={ref} />
+      ) : (
       <article
         aria-label="Construction proposal"
         className="relative mx-auto max-w-[210mm] space-y-5 text-[12.5px] leading-snug text-slate-900 print:max-w-none print:space-y-0"
@@ -333,7 +336,157 @@ function PrintPreview({ id }: { id: string }) {
           <PageFoot n={3} />
         </section>
       </article>
+      )}
     </div>
+  );
+}
+
+/**
+ * Pass 11, 2b.7: a works quotation as a priced bill of quantities, grouped by trade with
+ * subtotals, then GST, the total, the payment stages and the terms. From the saved quotation
+ * (?print=1 carries no cost); never our cost, the list rate or the margin.
+ */
+function WorksDocument({ quote, works, client, company: s, watermark, ref_ }: {
+  quote: QuoteDetail; works: WorksTotals; client: { name: string; phone: string | null; location: string | null };
+  company: { companyName: string; companyAddress: string; companyGstin: string | null }; watermark: string | null; ref_: string;
+}) {
+  const lines = quote.lines ?? [];
+  const groups = worksByTrade(lines);
+  const split = splitByStages(works.taxablePaise, quote.stages);
+  let n = 0;
+  return (
+    <article aria-label="Quotation for works" className="relative mx-auto max-w-[210mm] space-y-5 text-[12.5px] leading-snug text-slate-900 print:max-w-none print:space-y-0">
+      <section aria-label="Bill of quantities" className={cn(page, 'overflow-hidden rounded-sm shadow-pop ring-1 ring-slate-200 print:rounded-none print:shadow-none print:ring-0 print:break-after-page')}>
+        {watermark && <Watermark text={watermark} />}
+        <header className="flex items-start justify-between gap-6">
+          <div className="flex items-center gap-3">
+            <LogoMark className="size-12 rounded-lg print:shadow-none" />
+            <div>
+              <p className="text-xl leading-tight font-bold tracking-tight">{s.companyName}</p>
+              <p className="text-slate-600">Construction works</p>
+            </div>
+          </div>
+          <dl className="grid shrink-0 grid-cols-[max-content_auto] gap-x-3 gap-y-0.5 text-right">
+            <dt className="text-slate-500">Ref.</dt>
+            <dd className="font-semibold tabular-nums">{ref_}</dd>
+            <dt className="text-slate-500">Date</dt>
+            <dd className="tabular-nums">{formatDate(quote.quoteDate)}</dd>
+            <dt className="text-slate-500">Valid until</dt>
+            <dd className="tabular-nums">{formatDate(quote.validUntil)}</dd>
+          </dl>
+        </header>
+        <p className="mt-8 text-[12px] font-semibold tracking-[0.2em] text-blue-700 uppercase">Quotation for works</p>
+        <h1 className="mt-2 text-[24px] leading-tight font-bold tracking-tight">Prepared for {client.name}</h1>
+        <p className="mt-1 text-slate-600">
+          {groups.map((g) => TRADE_LABEL[g.trade]).join(', ')}
+          {quote.siteLocation ? ` at ${quote.siteLocation}` : ''}. Rates exclude GST; work is measured on site and billed at these rates.
+        </p>
+        <table className="mt-5 w-full border-collapse">
+          <thead>
+            <tr>
+              <th scope="col" className={`${head} w-8 text-center`}>No.</th>
+              <th scope="col" className={`${head} text-left`}>Work</th>
+              <th scope="col" className={`${head} text-right`}>Quantity</th>
+              <th scope="col" className={`${head} text-left`}>Unit</th>
+              <th scope="col" className={`${head} text-right`}>Rate</th>
+              <th scope="col" className={`${head} text-right`}>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((g) => (
+              <Fragment key={g.trade}>
+                <tr className="break-inside-avoid">
+                  <th scope="rowgroup" colSpan={6} className={`${cell} bg-white text-left font-semibold text-blue-800`}>{TRADE_LABEL[g.trade]}</th>
+                </tr>
+                {g.lines.map((l) => (
+                  <tr key={l.lineNo} className="break-inside-avoid">
+                    <td className={`${cell} text-center text-slate-500`}>{++n}</td>
+                    <td className={cell}>{l.description}</td>
+                    <td className={num}>{Number(l.qty).toLocaleString('en-IN')}</td>
+                    <td className={cell}>{TRADE_UNIT_LABEL[l.unit]}</td>
+                    <td className={num}>{formatINR(l.ratePaise)}</td>
+                    <td className={num}>{formatINR(l.amountPaise)}</td>
+                  </tr>
+                ))}
+                <tr className="bg-slate-50 print:bg-slate-50">
+                  <td colSpan={5} className={`${cell} text-right font-semibold`}>Subtotal, {TRADE_LABEL[g.trade]}</td>
+                  <td className={`${num} font-semibold`}>{formatINR(g.subtotalPaise)}</td>
+                </tr>
+              </Fragment>
+            ))}
+            <tr><td colSpan={5} className={`${cell} text-right font-semibold`}>Total, before GST</td><td className={`${num} font-semibold`}>{formatINR(works.taxablePaise)}</td></tr>
+            <tr><td colSpan={5} className={`${cell} text-right`}>CGST {bpsPct(quote.gstBps / 2)}</td><td className={num}>{formatINR(works.cgstPaise)}</td></tr>
+            <tr><td colSpan={5} className={`${cell} text-right`}>SGST {bpsPct(quote.gstBps / 2)}</td><td className={num}>{formatINR(works.sgstPaise)}</td></tr>
+            {works.roundOffPaise !== 0 && <tr><td colSpan={5} className={`${cell} text-right`}>Round off</td><td className={num}>{formatINR(works.roundOffPaise)}</td></tr>}
+            <tr className="bg-slate-100 print:bg-slate-100">
+              <th scope="row" colSpan={5} className={`${cell} text-right text-[13.5px] font-bold`}>Total, incl. GST</th>
+              <td className={`${num} text-[13.5px] font-bold`}>{formatINR(works.totalPaise)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="mt-2 text-slate-600">{amountInWords(works.totalPaise)} including GST.</p>
+        <dl className="mt-6 grid grid-cols-2 gap-x-8 gap-y-3 border-t border-slate-300 pt-4">
+          <Item label="Client" value={client.name} sub={client.phone ?? undefined} />
+          <Item label="Site" value={quote.siteLocation ?? client.location ?? '—'} />
+        </dl>
+        <p className="mt-6 text-right text-[11px] text-slate-500">Page 1 of 2</p>
+      </section>
+
+      <section aria-label="Payment stages and terms" className={cn(page, 'overflow-hidden rounded-sm shadow-pop ring-1 ring-slate-200 print:rounded-none print:shadow-none print:ring-0')}>
+        {watermark && <Watermark text={watermark} />}
+        <PageHead title="Payment stages" ref_={ref_} />
+        <p className="mt-1 text-slate-600">Amounts are the total before GST; GST is added to every stage bill.</p>
+        <table className="mt-3 w-full border-collapse">
+          <thead>
+            <tr>
+              <th scope="col" className={`${head} w-8 text-center`}>#</th>
+              <th scope="col" className={`${head} text-left`}>Stage</th>
+              <th scope="col" className={`${head} text-right`}>Share</th>
+              <th scope="col" className={`${head} text-right`}>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {quote.stages.map((st, i) => (
+              <tr key={i}>
+                <td className={`${cell} text-center text-slate-500`}>{i + 1}</td>
+                <td className={cell}>{st.name}</td>
+                <td className={num}>{bpsPct(st.bps)}</td>
+                <td className={num}>{formatINR(split[i]!)}</td>
+              </tr>
+            ))}
+            <tr className="bg-slate-100 font-semibold print:bg-slate-100">
+              <td className={cell}></td>
+              <td className={cell}>Total, before GST</td>
+              <td className={num}>100%</td>
+              <td className={num}>{formatINR(works.taxablePaise)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <h2 className="mt-7 text-[15px] font-bold tracking-tight">Terms</h2>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-[11.5px] text-slate-800">
+          {proposalTerms(quote.terms, true).map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ol>
+        <div className="mt-12 grid grid-cols-2 gap-10 break-inside-avoid">
+          <div>
+            <p className="font-medium">For {s.companyName}</p>
+            <p className="mt-14 border-t border-slate-900 pt-1 text-slate-700">Authorised signatory</p>
+          </div>
+          <div>
+            <p className="font-medium">Accepted by the client</p>
+            <p className="mt-14 border-t border-slate-900 pt-1 text-slate-700">{client.name} · date: ________</p>
+          </div>
+        </div>
+        <footer className="mt-8 flex items-end justify-between gap-6 border-t border-slate-300 pt-4 text-[11px] text-slate-500">
+          <div>
+            {s.companyAddress && <p className="whitespace-pre-line">{s.companyAddress}</p>}
+            {s.companyGstin && <p>GSTIN: {s.companyGstin}</p>}
+          </div>
+          <p className="text-right">Page 2 of 2</p>
+        </footer>
+      </section>
+    </article>
   );
 }
 

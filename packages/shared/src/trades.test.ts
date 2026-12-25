@@ -82,3 +82,15 @@ describe('worksMargin (Pass 11, 2b.4)', () => {
     expect(worksMargin([{ qty: '10', amountPaise: 10_000, costRatePaise: null }])).toMatchObject({ marginBps: null, linesWithoutCost: 1 });
   });
 });
+
+describe('worksByTrade (Pass 11, 2b.7)', () => {
+  it('groups lines by trade in list order with a subtotal each', async () => {
+    const { worksByTrade } = await import('./trades');
+    const groups = worksByTrade([
+      { trade: 'painting' as const, amountPaise: 100 },
+      { trade: 'brickwork' as const, amountPaise: 50 },
+      { trade: 'painting' as const, amountPaise: 25 },
+    ]);
+    expect(groups.map((g) => [g.trade, g.lines.length, g.subtotalPaise])).toEqual([['brickwork', 1, 50], ['painting', 2, 125]]);
+  });
+});

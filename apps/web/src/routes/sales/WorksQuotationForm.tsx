@@ -1,8 +1,8 @@
 import {
   amountInWords,
   bpsPct,
-  DEFAULT_QUOTE_TERMS,
   DEFAULT_WORKS_STAGES,
+  DEFAULT_WORKS_TERMS,
   discountBps,
   formatINR,
   OPEN_LEAD_STAGES,
@@ -110,7 +110,7 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
     })),
   );
   const [stages, setStages] = useState(toDrafts(quote?.stages ?? (DEFAULT_WORKS_STAGES as PaymentStage[])));
-  const [terms, setTerms] = useState(quote?.terms ?? DEFAULT_QUOTE_TERMS);
+  const [terms, setTerms] = useState(quote?.terms ?? DEFAULT_WORKS_TERMS);
   const [notes, setNotes] = useState(quote?.notes ?? '');
   const [picking, setPicking] = useState(false);
   const [tried, setTried] = useState(false);

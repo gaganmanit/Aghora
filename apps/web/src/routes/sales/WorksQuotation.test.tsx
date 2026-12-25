@@ -207,4 +207,21 @@ describe('a works quotation page (Pass 11, 2b.3 and 2b.4)', () => {
     expect(screen.queryByText(/Our cost/)).toBeNull();
     expect(screen.queryByText(/Margin on our cost/)).toBeNull();
   });
+
+  it('the print page shows the bill of quantities, without our cost (2b.7)', async () => {
+    serve('owner');
+    const q = worksQuote([line({ ratePaise: 2_800, listRatePaise: 3_100 })]);
+    server.use(http.get(`/api/quotations/${q.id}`, ({ request }) => {
+      // The print reads ?print=1, which the API answers without cost.
+      expect(new URL(request.url).searchParams.get('print')).toBe('1');
+      return HttpResponse.json(q);
+    }));
+    renderApp(`/quotations/${q.id}/print`);
+    const doc = await screen.findByRole('article', { name: 'Quotation for works' });
+    const boq = within(doc).getByRole('region', { name: 'Bill of quantities' });
+    for (const value of ['Painting', 'Plastic emulsion, 2 coats on putty', '₹28.00', '₹33,600.00', 'Subtotal, Painting', 'CGST 9%', '₹39,648.00']) expect(boq.textContent).toContain(value);
+    expect(doc.textContent).not.toMatch(/Built-up|tier|Our cost|margin/i);
+    expect(doc.textContent).not.toContain('₹31.00');
+    expect(within(doc).getByRole('region', { name: 'Payment stages and terms' }).textContent).toContain('₹16,800.00');
+  });
 });
