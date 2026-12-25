@@ -140,8 +140,7 @@ export function ReraAccountCard({ projectId, footer }: { projectId: string; /** 
         <>
           <ReraRegistration projectId={projectId} r={r} />
           <p className="mb-2 text-sm text-slate-700">
-            {r.reraNo ? <>RERA number <span className="font-medium text-slate-900">{r.reraNo}</span></> : 'No RERA number entered yet.'}
-            {' · '}
+            {r.reraNo ? <>RERA number <span className="font-medium text-slate-900">{r.reraNo}</span>{' · '}</> : r.exemptReason ? null : 'No RERA number entered yet. · '}
             {r.accountName ?? 'No RERA bank account chosen yet. The owner chooses it on the project.'}
           </p>
           {r.accountFrom && <p className="mb-2 text-label text-slate-500">Counted from {formatDate(r.accountFrom)}</p>}
