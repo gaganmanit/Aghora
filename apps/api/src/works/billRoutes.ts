@@ -8,6 +8,8 @@ import { actorAndAudit, officeOnly } from '../sales/common.js';
 import { createRunningBill, getWorksBill, planRunningBill } from './bills.js';
 import { reopenWorksFinalAccount, saveWorksFinalAccount, signWorksFinalAccount, worksFinalAccount } from './finalAccount.js';
 import { worksBooking } from './jobLines.js';
+// 2.5: the two billing reminders register themselves.
+import './reminders.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const previewQuery = z.object({ billDate: dateSchema.optional() });

@@ -101,7 +101,7 @@ export async function jobBilling(db: DbOrTx, bookingId: string) {
 }
 
 /** The verified sheets of the booking up to `asOf`, oldest first, with what each measured per line. */
-async function verifiedSheets(db: DbOrTx, bookingId: string, asOf: string) {
+export async function verifiedSheets(db: DbOrTx, bookingId: string, asOf: string) {
   const rows = await db
     .select({ id: jobMeasurements.id, docNo: jobMeasurements.docNo, measuredOn: jobMeasurements.measuredOn, signed: sql<boolean>`${jobMeasurements.signedDocumentId} is not null`, jobLineId: jobMeasurementRows.jobLineId, qty: jobMeasurementRows.qty })
     .from(jobMeasurementRows)
