@@ -15,6 +15,7 @@ import { useWorkflowActions } from '../../components/WorkflowActions';
 import { bpsLabel } from '../../masterData';
 import { RaBillForm, RaLinesTable, raTotalsRows } from './RaBillForm';
 import { RA_BILLS_PATH, raKey, type RaDetail } from './types';
+import { TdsLimitNote } from './TdsLimitNote';
 
 const RA_STEPS = {
   approve: 'Approved and posted',
@@ -264,6 +265,8 @@ function RaView({ ra, readFailed }: { ra: RaDetail; readFailed: boolean }) {
               ]}
             />
           </Card>
+
+          <TdsLimitNote note={ra.tdsLimitNote} section={ra.tdsSection} />
 
           <Card flush title="Work billed" description={`Running bill ${ra.raSeq}: ${formatINR(ra.previousGrossPaise)} billed before, ${formatINR(ra.cumulativeGrossPaise)} to date.`}>
             <RaLinesTable lines={ra.lines} grossPaise={ra.grossPaise} />

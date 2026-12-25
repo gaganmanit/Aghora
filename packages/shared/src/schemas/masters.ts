@@ -216,6 +216,10 @@ export const SETTING_SCHEMAS = {
   "labour.hours_per_day": z.number().positive().max(24),
   "labour.ot_multiplier": z.number().min(1).max(10),
   "tds.sections": tdsSectionsSchema,
+  /** Pass 12, 4.5: the 194C single-bill limit (paise); null until the CA confirms. A warning only. */
+  "tds.194c_single_limit_paise": z.number().int().min(0).nullable(),
+  /** Pass 12, 4.5: the 194C limit for a contractor's bills in a year (paise); null until the CA confirms. A warning only. */
+  "tds.194c_year_limit_paise": z.number().int().min(0).nullable(),
   /** Purchase orders above this total (paise) are approved by the owner only; null: always the owner. */
   "po.owner_approval_threshold_paise": z.number().int().min(0).nullable(),
   /** A GRN may take a line this far past its ordered quantity (percent). */

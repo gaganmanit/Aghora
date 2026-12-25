@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { TDS_LIMIT_BELOW_NOTE, TDS_SECTION_393_NOTE } from '@aghora/shared';
+import { TdsLimitNote } from './routes/contracts/TdsLimitNote';
 
 /**
  * Pass 9, 4.10: every TDS section a screen shows carries the section 393 note (the Income-tax Act
@@ -148,4 +152,15 @@ it('the guard is not fooled (review M-6)', () => {
   expect(offendersIn(f, 'export function A({ bill }) {\n  return <p>TDS {bill.tdsSection} @ 1%</p>;\n}\n')).toHaveLength(1);
   expect(offendersIn(f, 'export function A({ d }) {\n  return <p>{`TDS ${d.section}`}</p>;\n}\n')).toHaveLength(1);
   expect(offendersIn(f, "import { tdsSectionLabel } from '@aghora/shared';\nexport function A({ bill }) {\n  return <p>TDS {tdsSectionLabel(bill.tdsSection)}</p>;\n}\n")).toEqual([]);
+});
+
+it("the RA bill's note carries the section 393 label (Pass 12, 4.5)", () => {
+  const html = renderToStaticMarkup(createElement(TdsLimitNote, { note: TDS_LIMIT_BELOW_NOTE, section: '194C-IND' }));
+  expect(html).toContain(TDS_LIMIT_BELOW_NOTE);
+  expect(html).toContain(TDS_SECTION_393_NOTE);
+  expect(html).toContain('CA to confirm.');
+  // No note, or no section: nothing shown.
+  expect(renderToStaticMarkup(createElement(TdsLimitNote, { note: null, section: '194C-IND' }))).toBe('');
+  // Both RA bill screens show it.
+  for (const f of ['routes/contracts/RaBillForm.tsx', 'routes/contracts/RaBillDetailPage.tsx']) expect(readFileSync(join(root, f), 'utf8')).toContain('<TdsLimitNote');
 });

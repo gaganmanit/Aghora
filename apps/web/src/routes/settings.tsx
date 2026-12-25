@@ -1,4 +1,4 @@
-import { BUDGET_HEAD_LABEL, BUDGET_HEADS, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS, TDS_SECTION_393_NOTE } from '@aghora/shared';
+import { BUDGET_HEAD_LABEL, BUDGET_HEADS, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS, TDS_LIMITS_SETTINGS_NOTE, TDS_SECTION_393_NOTE } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
 import { Boxes, Building2, Calculator, CircleCheck, ClipboardCheck, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren } from 'lucide-react';
@@ -88,6 +88,18 @@ const DEFS: Record<Key, Def> = {
     hint: 'e.g. 2 for double pay',
     toDraft: (v) => String(v),
     toValue: (d) => Number(d),
+  },
+  'tds.194c_single_limit_paise': {
+    label: '194C single bill limit (₹)',
+    hint: TDS_LIMITS_SETTINGS_NOTE,
+    toDraft: (v) => (typeof v === 'number' ? String(v / 100) : ''),
+    toValue: (d) => (String(d).trim() === '' ? null : Math.round(Number(String(d).replace(/,/g, '')) * 100)),
+  },
+  'tds.194c_year_limit_paise': {
+    label: '194C limit for a year of bills (₹)',
+    hint: 'A warning on RA bills only; the bill still deducts at the section rate. Leave blank for no warning.',
+    toDraft: (v) => (typeof v === 'number' ? String(v / 100) : ''),
+    toValue: (d) => (String(d).trim() === '' ? null : Math.round(Number(String(d).replace(/,/g, '')) * 100)),
   },
   'po.owner_approval_threshold_paise': {
     label: 'Owner approves purchase orders above (₹)',
@@ -281,7 +293,7 @@ const SECTIONS: Section[] = [
     title: 'GST and TDS',
     description: 'Rates offered on bills and invoices.',
     icon: Percent,
-    keys: ['gst.rates', 'tds.sections', 'compliance.start_period'],
+    keys: ['gst.rates', 'tds.sections', 'tds.194c_single_limit_paise', 'tds.194c_year_limit_paise', 'compliance.start_period'],
   },
   {
     id: 'approvals',
@@ -356,6 +368,8 @@ const HALF = new Set<Key>([
   'company.state_code',
   'company.pan',
   'company.tan',
+  'tds.194c_single_limit_paise',
+  'tds.194c_year_limit_paise',
   'labour.hours_per_day',
   'labour.ot_multiplier',
   'grn.over_receipt_tolerance_pct',

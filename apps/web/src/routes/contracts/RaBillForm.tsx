@@ -47,6 +47,7 @@ import {
 } from './types';
 import { MaterialCheckPanel } from './MaterialCheckPanel';
 import { latePostingReason, type FirstOpen } from '../bills/postingNote';
+import { TdsLimitNote } from './TdsLimitNote';
 
 interface DeductionValues {
   key: number;
@@ -382,6 +383,7 @@ export function RaBillForm({
         </Card>
       )}
       {!ra && woId && preview.isPending && !preview.error && <LoadingState />}
+      {ra ? <TdsLimitNote note={ra.tdsLimitNote} section={ra.tdsSection} className="mb-4" /> : preview.data && <TdsLimitNote note={preview.data.tdsLimitNote} section={preview.data.tdsSection} className="mb-4" />}
       {basis && (
         <Terms
           key={`${woId}`}

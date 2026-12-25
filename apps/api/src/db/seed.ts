@@ -128,6 +128,9 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'tds.sections': { '194C-IND': 100, '194C-OTH': 200, '194J-PROF': 1000, '194J-TECH': 200, '194I-PM': 200, '194I-LB': 1000 },
   /** POs above ₹1,00,000 need the owner's approval; a manager approves the rest. */
   'po.owner_approval_threshold_paise': 10_000_000,
+  // Pass 12, 4.5: the 194C limits warn on RA bills; null until the CA confirms (CA to confirm: section 393 mapping).
+  'tds.194c_single_limit_paise': null,
+  'tds.194c_year_limit_paise': null,
   'grn.over_receipt_tolerance_pct': 5,
   'match.tolerance_pct': 1,
   'stock_audit.tolerance_pct': 2,

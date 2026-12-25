@@ -24,6 +24,7 @@ import {
   type RaBillCreate,
   type RaBillPatch,
   type TdsSection,
+  tdsLimitNote,
 } from '@aghora/shared';
 import { assertWorkOrderQuality } from '../quality/gate.js';
 import { systemAccount } from '../accounting/accounts.js';
@@ -384,6 +385,7 @@ export async function getRaBill(db: DbOrTx, id: string) {
     .orderBy(asc(measurementBooks.mbDate));
   return {
     ...h,
+    tdsLimitNote: await raTdsLimitNote(db, h),
     contractor: contractor!,
     site: site!,
     lines,
@@ -395,6 +397,26 @@ export async function getRaBill(db: DbOrTx, id: string) {
   };
 }
 export type RaBillDetail = Awaited<ReturnType<typeof getRaBill>>;
+
+/**
+ * Pass 12, 4.5: the note on a 194C bill against the limits in Settings (a warning only; the bill
+ * deducts at the section's rate). The year's total is the gross of the contractor's other posted
+ * RA bills in the bill date's financial year, up to its date, plus this one.
+ */
+export async function raTdsLimitNote(db: DbOrTx, b: { id?: string | null; contractorId: string; billDate: string; tdsSection?: string | null; grossPaise: number }): Promise<string | null> {
+  if (!b.tdsSection?.startsWith('194C')) return null;
+  const [single, year] = await Promise.all([
+    getSetting<number | null>(db, 'tds.194c_single_limit_paise').catch(() => null),
+    getSetting<number | null>(db, 'tds.194c_year_limit_paise').catch(() => null),
+  ]);
+  if (single == null || year == null) return null;
+  const [row] = await db
+    .select({ v: sql<number>`coalesce(sum(${raBills.grossPaise}), 0)::bigint`.mapWith(Number) })
+    .from(raBills)
+    .where(and(eq(raBills.contractorId, b.contractorId), eq(raBills.status, 'posted'), eq(raBills.fy, fyOf(b.billDate)), lte(raBills.billDate, b.billDate), b.id ? ne(raBills.id, b.id) : undefined));
+  return tdsLimitNote({ section: b.tdsSection, billGrossPaise: b.grossPaise, yearGrossPaise: row?.v ?? 0, singleLimitPaise: single, yearLimitPaise: year });
+}
+
 
 export async function listRaBills(db: DbOrTx, f: { status?: DocStatus; workOrderId?: string; contractorId?: string; projectId?: string }) {
   const conds: Array<SQL | undefined> = [
@@ -692,6 +714,7 @@ export async function raBillRoutes(app: FastifyInstance): Promise<void> {
       .orderBy(asc(measurementBooks.mbDate));
     return {
       ...p.header,
+      tdsLimitNote: await raTdsLimitNote(app.db, p.header),
       lines: p.lines.map((l) => ({
         ...l,
         contractQty: qtyOut(contract.get(l.woItemId) ?? '0')!,

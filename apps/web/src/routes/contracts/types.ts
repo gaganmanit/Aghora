@@ -416,6 +416,8 @@ export interface RaAmounts {
 }
 
 export interface RaDetail extends RaSummary, RaAmounts {
+  /** Pass 12, 4.5: the 194C limits in Settings against this bill (a warning only), or null. */
+  tdsLimitNote?: string | null;
   /** Pass 11, 3.8: the day the books take the bill (the bill date unless its month was locked). */
   postingDate?: string;
   updatedAt?: string;
@@ -459,6 +461,8 @@ export interface RaDetail extends RaSummary, RaAmounts {
 
 /** GET /api/work-orders/:id/ra-preview: the bill as it would be made today. */
 export interface RaPreview extends RaAmounts {
+  /** Pass 12, 4.5: the 194C limits in Settings against this bill (a warning only), or null. */
+  tdsLimitNote?: string | null;
   contractorId: string;
   interState: boolean;
   gstRegistered: boolean;
