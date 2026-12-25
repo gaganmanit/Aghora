@@ -48,6 +48,8 @@ const plusDays = (date: string, days: number) => new Date(Date.parse(`${date}T00
 export const periodText = periodLabel;
 
 export interface DueWithFiling extends DueItem {
+  /** Pass 11, 4.10: a month before the upgrade, tracked from a registration date, with no filing recorded yet. */
+  notRecorded?: true;
   filed: { filedOn: string; reference: string; filedByName: string | null } | null;
   /** Pass 10, 4.6: for the quarter's TDS certificates, how many are listed and still to give. */
   certificates?: { total: number; open: number; statementFiled: boolean };
@@ -62,10 +64,40 @@ export async function dueOptions(db: DbOrTx): Promise<DueOptions> {
   return { frequency, qrmpDays };
 }
 
-/** Due items of the months `from`–`to` (and the quarters that end in them), each with its filing record if one exists. */
-export async function complianceDue(db: DbOrTx, from: string, to: string): Promise<DueWithFiling[]> {
+/** Pass 11, 4.10: the first month tracked for each kind of return (each a YYYY-MM). */
+export interface TrackingStarts {
+  gst: string;
+  tds: string;
+  other: string;
+}
+const GST_KINDS: ReadonlySet<string> = new Set(['gstr1', 'gstr3b', 'iff']);
+const TDS_KINDS: ReadonlySet<string> = new Set(['tds_deposit', 'tds_return', 'tds_certificate']);
+const startOfKind = (s: TrackingStarts, kind: string) => (GST_KINDS.has(kind) ? s.gst : TDS_KINDS.has(kind) ? s.tds : s.other);
+
+/**
+ * Pass 11, 4.10 (research A4): GST kinds start at the earlier of `compliance.start_period` and the
+ * month of `company.gst_registered_on`; TDS kinds the same with `company.tan_allotted_on`; other kinds
+ * at `compliance.start_period`. A missing setting leaves the start as it was. CA to confirm.
+ */
+export async function trackingStarts(db: DbOrTx, today: string): Promise<TrackingStarts> {
+  const other = await startPeriod(db, today);
+  const monthOf = async (key: string) => ((await getSetting<string | null>(db, key).catch(() => null)) ?? null)?.slice(0, 7) ?? null;
+  const earlier = (m: string | null) => (m && m < other ? m : other);
+  return { gst: earlier(await monthOf('company.gst_registered_on')), tds: earlier(await monthOf('company.tan_allotted_on')), other };
+}
+const earliest = (s: TrackingStarts) => [s.gst, s.tds, s.other].sort()[0]!;
+
+/**
+ * Due items of the months `from`–`to` (and the quarters that end in them), each with its filing record if one exists.
+ * Pass 11, 4.10: with `starts`, each item is kept from its own kind's start, and an unfiled month before the
+ * upgrade month reads "not recorded", with no amount.
+ */
+export async function complianceDue(db: DbOrTx, from: string, to: string, starts?: TrackingStarts): Promise<DueWithFiling[]> {
   const opts = await dueOptions(db);
-  const items = monthsBetween(from, to).flatMap((m) => dueDates(m, opts));
+  const tagged = monthsBetween(from, to).flatMap((m) => dueDates(m, opts).map((i) => ({ item: i, month: m })));
+  const kept = starts ? tagged.filter(({ item, month }) => month >= startOfKind(starts, item.kind)) : tagged;
+  const before = new Set(starts ? kept.filter(({ month }) => month < starts.other).map(({ item }) => `${item.kind}:${item.period}`) : []);
+  const items = kept.map(({ item }) => item);
   const periods = [...new Set(items.map((i) => i.period))];
   const filings = periods.length
     ? await db
@@ -94,7 +126,7 @@ export async function complianceDue(db: DbOrTx, from: string, to: string): Promi
     }
     out.push({ ...i, filed });
   }
-  return out;
+  return before.size ? out.map((i) => (!i.filed && before.has(`${i.kind}:${i.period}`) ? { ...i, notRecorded: true as const, ...(i.amountPaise !== undefined ? { amountPaise: null } : {}) } : i)) : out;
 }
 
 /**
@@ -111,8 +143,9 @@ registerEscalationSource('statutory_due', {
   label: 'Return or deposit due',
   async list(db, _rule, now) {
     const today = todayIst(now);
-    const from = await startPeriod(db, today);
-    const items = await complianceDue(db, from, today.slice(0, 7));
+    // Pass 11, 4.10: from the earliest start, each kind from its own.
+    const starts = await trackingStarts(db, today);
+    const items = await complianceDue(db, earliest(starts), today.slice(0, 7), starts);
     // A quarterly return whose day is not entered yet has no date to count from (the due list asks for it).
     return items
       // Pass 10, 4.7: advance tax escalates only once the CA's estimate gives an amount to pay.
@@ -146,11 +179,42 @@ async function ownDatesDue(db: DbOrTx, today: string) {
 
 const dueQuery = z.object({ from: monthSchema, to: monthSchema }).strict().refine((q) => q.from <= q.to, { message: 'From must be before to', path: ['to'] });
 
+/** Months back that the tracked list keeps filed items for; an unfiled item stays until it is filed. */
+const RECENT_MONTHS = 3;
+const monthsBack = (ym: string, n: number) => {
+  const [y, m] = ym.split('-').map(Number) as [number, number];
+  const t = y * 12 + (m - 1) - n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+};
+
+/**
+ * Pass 11, 4.10: the due list as tracked, up to last month: from the earliest start, each kind from its
+ * own, keeping the last three months and anything still not filed.
+ */
+export async function trackedDue(db: DbOrTx, today: string): Promise<DueWithFiling[]> {
+  const starts = await trackingStarts(db, today);
+  const to = monthsBack(today.slice(0, 7), 1);
+  const from = earliest(starts);
+  if (from > to) return [];
+  const recent = monthsBack(today.slice(0, 7), RECENT_MONTHS);
+  const items = await complianceDue(db, from, to, starts);
+  const monthOfPeriod = (p: string) => {
+    const q = /^(\d{4})-Q([1-4])$/.exec(p);
+    if (!q) return p;
+    const fy = Number(q[1]);
+    return { '1': `${fy}-06`, '2': `${fy}-09`, '3': `${fy}-12`, '4': `${fy + 1}-03` }[q[2] as '1']!;
+  };
+  return items.filter((i) => !i.filed || monthOfPeriod(i.period) >= recent);
+}
+
 export async function statutoryDueRoutes(app: FastifyInstance): Promise<void> {
   await app.register(tdsCertificateRoutes);
   app.get('/api/compliance/due', { preHandler: [app.authenticate, requirePermission('reports.view')] }, async (req, reply) => {
-    const q = dueQuery.parse(req.query);
     reply.header('cache-control', 'no-store');
+    // Pass 11, 4.10: with no months asked for, the list as tracked from the registration dates.
+    const raw = (req.query ?? {}) as Record<string, unknown>;
+    if (raw.from === undefined && raw.to === undefined) return trackedDue(app.db, todayIst());
+    const q = dueQuery.parse(req.query);
     return complianceDue(app.db, q.from, q.to);
   });
 

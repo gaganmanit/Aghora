@@ -296,6 +296,9 @@ export const SETTING_SCHEMAS = {
   "labour.headcount_watch": z.number().int().min(1).max(1000),
   /** Pass 11, 4.8: the day of the last restore drill (owner); null until one is done. */
   "backup.restore_drill_on": dateSchema.nullable(),
+  /** Pass 11, 4.10: the GST registration date and the TAN allotment date (owner); null when not recorded. */
+  "company.gst_registered_on": dateSchema.nullable(),
+  "company.tan_allotted_on": dateSchema.nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**

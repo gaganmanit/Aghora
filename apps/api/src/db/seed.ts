@@ -187,6 +187,9 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'labour.headcount_watch': 10,
   // Pass 11, 4.8: the day of the last restore drill, typed by the owner (null until one is done).
   'backup.restore_drill_on': null,
+  // Pass 11, 4.10: tax dates are watched from the registration month when it is earlier than the upgrade.
+  'company.gst_registered_on': null,
+  'company.tan_allotted_on': null,
 };
 
 export interface SeedOptions {

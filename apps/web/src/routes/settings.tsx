@@ -274,7 +274,7 @@ const SECTIONS: Section[] = [
     title: 'Company',
     description: 'Your business details as printed on tax invoices.',
     icon: Building2,
-    keys: ['company.name', 'company.gstin', 'company.state_code', 'company.address', 'company.pan', 'company.tan'],
+    keys: ['company.name', 'company.gstin', 'company.state_code', 'company.address', 'company.pan', 'company.tan', 'company.gst_registered_on', 'company.tan_allotted_on'],
   },
   {
     id: 'tax',

@@ -22,6 +22,8 @@ export interface DueWithFiling {
   certificates?: { total: number; open: number; statementFiled: boolean; listNotMade?: boolean };
   /** Pass 10, 4.7: advance tax due by this instalment, from the CA's estimate. */
   amountPaise?: number | null;
+  /** Pass 11, 4.10: before the upgrade month, from a registration date; no filing recorded. */
+  notRecorded?: boolean;
 }
 
 export const COMPLIANCE_KEY = ['compliance'] as const;
@@ -42,17 +44,14 @@ export const setOffMonth = (period: string) => {
   const fy = Number(q[1]);
   return { '1': `${fy}-06`, '2': `${fy}-09`, '3': `${fy}-12`, '4': `${fy + 1}-03` }[q[2] as '1']!;
 };
-const addMonths = (ym: string, n: number) => {
-  const [y, m] = ym.split('-').map(Number) as [number, number];
-  const t = y * 12 + (m - 1) + n;
-  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
-};
 
 /**
  * The state of one item, from the filing record only: a return is "Filed" only when someone has
  * recorded its ARN; otherwise, once the date has passed, the portal is the place to check.
  */
 export function dueState(d: DueWithFiling, today: string): { text: string; tone: BadgeTone } {
+  // Pass 11, 4.10: a month before the upgrade, tracked from a registration date, and not filed yet.
+  if (!d.filed && d.notRecorded) return { text: 'Not recorded', tone: 'red' };
   if (!d.filed && d.dueOn === null) return { text: d.note ?? 'Enter the quarterly days in Settings', tone: 'amber' };
   if (d.filed && d.kind === 'tds_certificate') return { text: `All given, last on ${formatDate(d.filed.filedOn)}: ${d.filed.reference}`, tone: 'green' };
   if (d.filed) return { text: `${d.kind === 'tds_deposit' ? 'Deposited' : d.kind === 'advance_tax' ? 'Paid' : 'Filed'} ${formatDate(d.filed.filedOn)}, ${refName(d.kind)} ${d.filed.reference}`, tone: 'green' };
@@ -160,16 +159,17 @@ function CorrectFiling({ item, onClose }: { item: DueWithFiling & { filed: NonNu
   );
 }
 
-/** Pass 8, 4.6 (research D2), Pass 9, 4.5: return and deposit dates for the last three months, and the quarters ending in them. */
+/**
+ * Pass 8, 4.6 (research D2), Pass 9, 4.5: return and deposit dates for the last three months, and the quarters ending in them.
+ * Pass 11, 4.10: tracked from the registration dates, so an earlier month not filed stays listed as "Not recorded".
+ */
 export function DueDatesCard() {
   const me = useMe().data;
   const today = todayIst();
-  const thisMonth = today.slice(0, 7);
-  const from = addMonths(thisMonth, -3);
-  const to = addMonths(thisMonth, -1);
   const [marking, setMarking] = useState<DueWithFiling | null>(null);
   const [correcting, setCorrecting] = useState<(DueWithFiling & { filed: NonNullable<DueWithFiling['filed']> }) | null>(null);
-  const due = useQuery({ queryKey: [...COMPLIANCE_KEY, 'due', from, to], queryFn: () => api<DueWithFiling[]>(`/api/compliance/due?from=${from}&to=${to}`), enabled: !!me && can(me.role, 'reports.view') });
+  // Pass 11, 4.10: the list as tracked (from the registration dates), last three months and anything not filed.
+  const due = useQuery({ queryKey: [...COMPLIANCE_KEY, 'due', 'tracked'], queryFn: () => api<DueWithFiling[]>('/api/compliance/due'), enabled: !!me && can(me.role, 'reports.view') });
   if (!me || !can(me.role, 'reports.view')) return null;
   const canMark = can(me.role, 'gst.manage');
   const canCorrect = me.role === 'owner';

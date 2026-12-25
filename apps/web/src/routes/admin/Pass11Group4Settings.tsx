@@ -13,6 +13,17 @@ const dateOrNull = {
  */
 export const PASS11_GROUP4_SETTING_DEFS = {
   'backup.restore_drill_on': { label: 'Last restore drill', ...dateOrNull },
+  // 4.10 (research A4): return due dates are tracked from the registration month when it is earlier.
+  'company.gst_registered_on': {
+    label: 'GST registration date',
+    hint: 'YYYY-MM-DD, from the registration certificate. GST returns are tracked from this month. Filing frequency and registration: CA to confirm.',
+    ...dateOrNull,
+  },
+  'company.tan_allotted_on': {
+    label: 'TAN allotment date',
+    hint: 'YYYY-MM-DD, from the TAN letter. TDS deposits and statements are tracked from this month. Filing frequency and registration: CA to confirm.',
+    ...dateOrNull,
+  },
 } as const;
 
 /** Pass 11, Group 4's settings cards: the backup and the owner's own copy, for the owner only. */
