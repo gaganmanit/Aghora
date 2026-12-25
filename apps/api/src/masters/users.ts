@@ -178,7 +178,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
           .set({ ...fields, ...(passwordHash ? { passwordHash } : {}) })
           .where(eq(users.id, id))
           .returning();
-        if ((before.active && after!.active === false) || passwordHash) {
+        // Pass 11, 4.3: a new phone ends the sign-ins made with the old one, as a new password does.
+        const phoneChanged = fields.phone !== undefined && fields.phone !== before.phone;
+        if ((before.active && after!.active === false) || passwordHash || phoneChanged) {
           await revokeUserSessions(tx, id);
         }
         const user = publicUser(after!);

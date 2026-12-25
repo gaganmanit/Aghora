@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { api } from '../api';
-import { Ellipsis, FolderKanban, KeyRound, Plus, Power, ShieldCheck, UserRound, Users as UsersIcon } from 'lucide-react';
+import { Ellipsis, FolderKanban, KeyRound, LogOut, Pencil, Plus, Power, ShieldCheck, UserRound, Users as UsersIcon } from 'lucide-react';
 import { ErrorBanner } from '../components/ErrorBanner';
 import {
   Avatar,
@@ -30,6 +30,8 @@ import {
   type Column,
 } from '../components/ui';
 import type { Project } from './masters/types';
+import { PasswordResetDialog } from './PasswordResetDialog';
+import { UserEditDialog } from './UserEditDialog';
 
 const ROLE_TONE: Record<UserRow['role'], BadgeTone> = { owner: 'violet', manager: 'blue', accountant: 'green', supervisor: 'amber' };
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
@@ -201,6 +203,7 @@ function ProjectsForm({ user, projects, onDone, onCancel }: { user: UserRow; pro
 export function UsersPage() {
   const qc = useQueryClient();
   const [panel, setPanel] = useState<'new' | UserRow | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'edit' | 'reset'; user: UserRow } | null>(null);
   const [q, setQ] = useState('');
   const users = useQuery({ queryKey: ['users'], queryFn: () => api<UserRow[]>('/api/users') });
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => api<Project[]>('/api/projects') });
@@ -274,8 +277,11 @@ export function UsersPage() {
           label={`Actions for ${u.name}`}
           width="w-52"
           items={[
+            { label: 'Edit user', icon: Pencil, onSelect: () => setDialog({ kind: 'edit', user: u }) },
+            // An SSO owner has no ERP password to reset.
+            ...(u.ssoUsername === null ? [{ label: 'Reset password', icon: KeyRound, onSelect: () => setDialog({ kind: 'reset', user: u }) }] : []),
             ...(u.role === 'supervisor' ? [{ label: 'Assign projects', icon: FolderKanban, onSelect: () => setPanel(u) }] : []),
-            { label: 'Revoke sessions', icon: KeyRound, onSelect: () => revoke.mutate(u) },
+            { label: 'Revoke sessions', icon: LogOut, onSelect: () => revoke.mutate(u) },
             { type: 'separator' as const },
             { label: u.active ? 'Deactivate' : 'Activate', icon: Power, danger: u.active, onSelect: () => setActive.mutate(u) },
           ]}
@@ -337,6 +343,8 @@ export function UsersPage() {
           />
         </Drawer>
       )}
+      {dialog?.kind === 'edit' && <UserEditDialog user={dialog.user} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'reset' && <PasswordResetDialog user={dialog.user} onClose={() => setDialog(null)} />}
     </div>
   );
 }
