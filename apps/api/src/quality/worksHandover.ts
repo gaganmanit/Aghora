@@ -33,7 +33,7 @@ import { lockHandoverUnits } from './handoverLock.js';
  * 'works' for the booking: no unit is asked (the unit text is the booking number, so one live note
  * per job holds), no keys or meter readings; its checklist is the works one. Its defect repair months
  * start from what the quotation offered (source 'quotation'); fewer need a reason. The print lists
- * each job line's final quantity, the snags closed, the client's material still with us, the defect
+ * each job line's final quantity (the signed final account's, else measured up to the agreed), the snags closed, the client's material still with us, the defect
  * period and the client's signature line. No money on it, for any role.
  */
 
@@ -132,12 +132,17 @@ export async function worksNote(db: DbOrTx, id: string) {
     finalFrom: signed ? ('final_account' as const) : ('measured' as const),
     lines: lines.map((l) => {
       const fromFinal = signed && finals.has(l.id);
+      // Unsigned, the measured total counts up to the agreed quantity, as the final account does:
+      // an excess agreed as an extra is measured on its own line and printed there.
+      const measured = qtyToMilli(progress.get(l.id) ?? '0');
+      const agreed = qtyToMilli(l.agreedQty);
+      const upToAgreed = measured > agreed ? agreed : measured;
       return {
         lineNo: l.lineNo,
         trade: l.trade,
         description: l.description,
         unit: l.unit,
-        finalQty: milliToQty(qtyToMilli(fromFinal ? finals.get(l.id)! : (progress.get(l.id) ?? '0'))),
+        finalQty: milliToQty(fromFinal ? qtyToMilli(finals.get(l.id)!) : upToAgreed),
         from: fromFinal ? ('final_account' as const) : ('measured' as const),
       };
     }),

@@ -344,7 +344,9 @@ const qtyWords = (qty: string) => Number(qty).toLocaleString("en-IN", { maximumF
 export function extraLineText(l: Pick<ExtraLine, "description" | "unit" | "qty" | "ratePaise" | "amountPaise">): string {
   const less = Number(l.qty) < 0;
   const qty = qtyWords(String(Math.abs(Number(l.qty))));
-  return `${less ? "Less " : ""}${l.description}: ${qty} ${TRADE_UNIT_LABEL[l.unit]} at ${rupeesText(l.ratePaise)} = ${less ? "−" : ""}${rupeesText(Math.abs(l.amountPaise))}`;
+  // A reduction typed as "Less painting ..." is not read as "Less Less painting".
+  const prefix = less && !/^less\b/i.test(l.description.trim()) ? "Less " : "";
+  return `${prefix}${l.description}: ${qty} ${TRADE_UNIT_LABEL[l.unit]} at ${rupeesText(l.ratePaise)} = ${less ? "−" : ""}${rupeesText(Math.abs(l.amountPaise))}`;
 }
 
 /**

@@ -69,6 +69,16 @@ describe('a works completion note (3.11)', () => {
     expect(JSON.stringify(n)).not.toMatch(/paise|rate|₹/i);
   });
 
+  it('a line measured past its agreed quantity prints at most the agreed quantity, as the final account counts it', async () => {
+    // 1,020 sq ft measured on 1,000 agreed: the 20 over goes on an extra line of its own, so the note
+    // must not print them twice.
+    const j = await jobQuoting(0);
+    await verifiedSheet(w, j.booking.id, [wall(j.lines[0]!.id, '102')], today, 'Measured with the client; extra to follow');
+    const h = ok(await note(j.booking.id), 201);
+    const n = ok(await go(w.manager, 'GET', `/api/handovers/${h.id}/works-note`));
+    expect(n.lines).toEqual([expect.objectContaining({ lineNo: 1, finalQty: '1000.000', from: 'measured' })]);
+  });
+
   it('fewer months than quoted need a reason', async () => {
     const j = await jobQuoting(6);
     const r = refused(await note(j.booking.id, { dlpMonths: 3 }), 422, 'DLP_SHORTER_REASON');

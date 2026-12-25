@@ -58,7 +58,9 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
     toast.success(msg);
     setModal(null);
   };
-  if (b.stage !== 'booked' && extras.length === 0) return null;
+  // Pass 12, 3.6 and 3.11: a works job (converted as pre-booking) keeps its material list and its
+  // completion note at any stage but cancelled.
+  if (b.stage !== 'booked' && extras.length === 0 && !(works && b.stage !== 'cancelled')) return null;
   const agreed = b.extrasAgreedPaise ?? 0;
 
   return (
@@ -77,7 +79,7 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
               </Link>
             )}
             {/* Pass 12, 3.11: the job's completion note. */}
-            {works && b.stage === 'booked' && can(me.role, 'handover.manage') && (
+            {works && b.stage !== 'cancelled' && can(me.role, 'handover.manage') && (
               <Link to="/bookings/$id/works-handover" params={{ id: b.id }} className={buttonClass({ size: 'sm', variant: 'secondary' })}>
                 Hand over the job
               </Link>

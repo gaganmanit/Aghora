@@ -48,3 +48,13 @@ describe("the final account by trade (Pass 12, 2.4)", () => {
     expect(worksFinalAccountSaveSchema.safeParse({ lines: [{ jobLineId: id, finalQty: "-1" }] }).success).toBe(false);
   });
 });
+
+describe('extraLineText (Pass 12, 3.1)', () => {
+  it('a reduction reads "Less" once, even when its description already says so', async () => {
+    const { extraLineText } = await import('./works');
+    const base = { unit: 'sqft' as const, qty: '-50.000', ratePaise: 2_800, amountPaise: -140_000 };
+    expect(extraLineText({ ...base, description: 'Interior paint' })).toBe('Less Interior paint: 50 sq ft at ₹28 = −₹1,400');
+    expect(extraLineText({ ...base, description: 'Less painting in the store room' })).toBe('Less painting in the store room: 50 sq ft at ₹28 = −₹1,400');
+    expect(extraLineText({ ...base, description: 'less painting' })).toBe('less painting: 50 sq ft at ₹28 = −₹1,400');
+  });
+});

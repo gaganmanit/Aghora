@@ -1,4 +1,4 @@
-import { coverEndsOn, TRADE_LABEL, type Trade } from '@aghora/shared';
+import { coverEndsOn, TRADE_LABEL, TRADE_UNIT_LABEL, type Trade, type TradeUnit } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Printer, Save } from 'lucide-react';
@@ -208,7 +208,7 @@ export function WorksNotePage({ id }: { id: string }) {
         />
         <section>
           <h2 className="mb-2 font-semibold">Work done</h2>
-          <p className="mb-2 text-xs text-slate-600">{n.finalFrom === 'final_account' ? 'Quantities from the signed final account.' : 'Quantities as measured.'}</p>
+          <p className="mb-2 text-xs text-slate-600">{n.finalFrom === 'final_account' ? 'Quantities from the signed final account.' : 'Quantities as measured, up to the agreed quantity of each line.'}</p>
           <table className="w-full border-collapse">
             <thead>
               <tr>
@@ -224,7 +224,7 @@ export function WorksNotePage({ id }: { id: string }) {
                   <td className={`${cell} tabular-nums`}>{l.lineNo}</td>
                   <td className={cell}>{TRADE_LABEL[l.trade as Trade] ?? l.trade}</td>
                   <td className={cell}>{l.description}</td>
-                  <td className={`${cell} text-right tabular-nums`}>{`${num(l.finalQty)} ${l.unit}`}</td>
+                  <td className={`${cell} text-right tabular-nums`}>{`${num(l.finalQty)} ${TRADE_UNIT_LABEL[l.unit as TradeUnit] ?? l.unit}`}</td>
                 </tr>
               ))}
             </tbody>

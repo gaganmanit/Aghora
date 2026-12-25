@@ -84,6 +84,24 @@ it('an empty list says why once', async () => {
   expectEachMessageOnce(container);
 });
 
+it('a job whose normed lines are all measured says nothing is left to order', async () => {
+  const b = worksBooking({ stage: 'booked', agreementDate: '2026-12-16' });
+  serveBookingShell(server, b, 'manager');
+  server.use(
+    http.get(`/api/bookings/${b.id}/material-list`, () =>
+      HttpResponse.json({
+        bookingId: b.id, bookingNo: b.bookingNo, projectId: b.projectId, items: [],
+        lines: [{ jobLineId: newId(), lineNo: 1, tradeRateId: tileRate, trade: 'flooring_tiling', description: 'Vitrified tile flooring', unit: 'sqft', openQty: '0.000', status: 'norms', statusText: 'From its norms',
+          norms: [{ normId: tileNorm, name: 'Tiles per sq ft', itemId: tileItem, itemName: 'Vitrified tiles 600 x 600', uom: 'sqft', qtyPerUnit: '1.100', qty: '0.000', warning: null }] }],
+      }),
+    ),
+  );
+  renderApp(`/bookings/${b.id}/material-list`);
+  expect(await screen.findByText('The lines with norms are all measured, so nothing is left to order.')).toBeTruthy();
+  expect(screen.queryByText(/No line has a norm yet/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Draft indent' })).toBeNull();
+});
+
 it('the accountant sees the list but drafts no indent and sets no norms', async () => {
   const b = serve('accountant');
   renderApp(`/bookings/${b.id}/material-list`);

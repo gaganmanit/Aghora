@@ -628,5 +628,5 @@ export const ERROR_MESSAGES = {
   /** Pass 12, 3.11: the same check as DLP_SHORTER_REASON, against the works quotation. */
   DLP_SHORTER_THAN_QUOTED: (months: number, quoteNo: string) => `The quotation${quoteNo ? ` ${quoteNo}` : ''} offers ${months} months of defect repair. Say why this note gives fewer, in 5 to 300 characters.`,
   WORKS_HANDOVER_UNIT: "A job's completion note keeps the booking number in place of a unit, so the unit cannot be changed.",
-  MATERIAL_LIST_EMPTY: 'Nothing on this list has a norm, so there is nothing to put on an indent. Add norms to the list lines first.',
+  MATERIAL_LIST_EMPTY: 'Nothing is left to order: no line with work still open has a norm. Add norms to the list lines, or check what is measured.',
 } as const;

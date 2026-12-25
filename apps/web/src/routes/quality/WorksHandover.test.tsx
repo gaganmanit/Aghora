@@ -101,7 +101,8 @@ describe('Hand over the job (3.11)', () => {
     serve();
     const { container } = renderApp(`/handover/${HANDOVER}/works-note`);
     expect(await screen.findByText('Interior paint')).toBeTruthy();
-    expect(screen.getByText('200 sqft')).toBeTruthy();
+    expect(screen.getByText('200 sq ft')).toBeTruthy();
+    expect(screen.getByText('Quantities as measured, up to the agreed quantity of each line.')).toBeTruthy();
     expect(screen.getByText('No defect repair period.')).toBeTruthy();
     expect(screen.getByText(/Paint patch near the switchboard/)).toBeTruthy();
     expect(screen.getByText('4 box')).toBeTruthy();

@@ -51,7 +51,9 @@ export function MaterialListPage({ id }: { id: string }) {
       <div className="space-y-5">
         <Card title="Material to order" flush>
           {m.items.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-slate-600 md:px-5">No line has a norm yet, so there is nothing to order from this list.</p>
+            <p className="px-4 py-3 text-sm text-slate-600 md:px-5">
+              {m.lines.some((l) => l.status === 'norms') ? 'The lines with norms are all measured, so nothing is left to order.' : 'No line has a norm yet, so there is nothing to order from this list.'}
+            </p>
           ) : (
             <ul className="divide-y divide-slate-100" aria-label="Material to order">
               {m.items.map((i) => (
