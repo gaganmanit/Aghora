@@ -149,9 +149,10 @@ async function checkPostingDate(db: DbOrTx, input: RaBillCreate): Promise<string
   const postingDate = input.postingDate ?? input.billDate;
   if (postingDate < input.billDate) throw new DomainError('POSTING_BEFORE_BILL', 422, ERROR_MESSAGES.POSTING_BEFORE_BILL);
   if (postingDate !== input.billDate && postingDate > todayIst()) throw new DomainError('POSTING_AFTER_TODAY', 422, ERROR_MESSAGES.POSTING_AFTER_TODAY);
-  const { date: open, reason } = await firstOpenDayWithReason(db, postingDate);
-  // Review C-1: before the opening's start day, the bill posts on that day (its bill date stays).
-  if (reason === 'opening') throw new DomainError('BEFORE_OPENING', 422, ERROR_MESSAGES.BILL_BEFORE_OPENING(dateText(open)));
+  const { date: open, reason, openingAsOf } = await firstOpenDayWithReason(db, postingDate);
+  // Review C-1: before the opening's start day, the bill posts on that day (its bill date stays), or
+  // on the first open day after it when the opening's own month is locked.
+  if (reason === 'opening') throw new DomainError('BEFORE_OPENING', 422, ERROR_MESSAGES.BILL_BEFORE_OPENING(dateText(openingAsOf ?? open), dateText(open)));
   if (open !== postingDate) {
     const month = `${MONTH_NAMES[Number(postingDate.slice(5, 7)) - 1]} ${postingDate.slice(0, 4)}`;
     throw new DomainError('PERIOD_LOCKED', 422, ERROR_MESSAGES.BILL_MONTH_LOCKED(month, dateText(open)));

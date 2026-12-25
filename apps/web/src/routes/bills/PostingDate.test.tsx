@@ -142,4 +142,21 @@ describe('posting date on a bill', () => {
     expect(screen.queryByText(/is locked/)).toBeNull();
     expectEachMessageOnce(container);
   });
+
+  it("re-review nit: when the opening's own month is locked, the note gives the real start day", async () => {
+    server.use(
+      http.get('/api/periods/first-open', ({ request }) => {
+        const date = new URL(request.url).searchParams.get('date')!;
+        return HttpResponse.json(date < '2027-01-01' ? { date: '2027-01-01', reason: 'opening', openingAsOf: '2026-12-01' } : { date, reason: null, openingAsOf: '2026-12-01' });
+      }),
+    );
+    const { container } = renderWithQuery(<BillForm onSaved={vi.fn()} />);
+    const date = await screen.findByLabelText('Bill date');
+    await userEvent.clear(date);
+    await userEvent.type(date, '2026-11-05');
+    expect(await screen.findByText('Bill date 5 Nov 2026 · posted 1 Jan 2027')).toBeTruthy();
+    expect(screen.getByText(/The books start on 1 Dec 2026, but that month is locked, so this bill posts on 1 Jan 2027\./)).toBeTruthy();
+    expect(screen.queryByText(/The books start on 1 Jan 2027/)).toBeNull();
+    expectEachMessageOnce(container);
+  });
 });

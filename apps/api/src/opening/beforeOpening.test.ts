@@ -160,3 +160,18 @@ describe('after the opening is posted', () => {
     expect(early).toEqual([]);
   });
 });
+
+describe("when the opening's own month is locked (re-review nit)", () => {
+  it('a late bill is told the real start day and the first open day', async () => {
+    ok(await call(w.app, w.owner, 'POST', '/api/periods/2026-12/lock'));
+    const message = 'The books start on 1 Dec 2026, but that month is locked. Post this bill on 1 Jan 2027; its bill date stays as written.';
+    const res = await bill('OLD-19', '2026-11-06');
+    expect(res.statusCode, res.body).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'BEFORE_OPENING', message });
+    const wo = (w as BillWorld & { wo?: string }).wo!;
+    const ra = await call(w.app, w.accountant, 'POST', '/api/ra-bills', { workOrderId: wo, billDate: '2026-11-21', deductions: [] });
+    expect(ra.statusCode, ra.body).toBe(422);
+    expect(ra.json()).toMatchObject({ code: 'BEFORE_OPENING', message });
+    expect(ok(await call(w.app, w.accountant, 'GET', '/api/periods/first-open?date=2026-11-06'))).toEqual({ date: '2027-01-01', reason: 'opening', openingAsOf: '2026-12-01' });
+  });
+});
