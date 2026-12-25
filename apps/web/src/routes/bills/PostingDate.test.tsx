@@ -124,4 +124,22 @@ describe('posting date on a bill', () => {
     renderApp(`/bills/${b.id}`);
     expect(await screen.findByText(/This bill is dated in 25-26 and posts in 26-27\. CA to confirm\./)).toBeTruthy();
   });
+
+  it('review C-1: a bill dated before the opening posts on the start day, and says why', async () => {
+    server.use(
+      http.get('/api/periods/first-open', ({ request }) => {
+        const date = new URL(request.url).searchParams.get('date')!;
+        return HttpResponse.json(date < '2026-12-01' ? { date: '2026-12-01', reason: 'opening', openingAsOf: '2026-12-01' } : { date, reason: null, openingAsOf: '2026-12-01' });
+      }),
+    );
+    const { container } = renderWithQuery(<BillForm onSaved={vi.fn()} />);
+    const date = await screen.findByLabelText('Bill date');
+    await userEvent.clear(date);
+    await userEvent.type(date, '2026-11-05');
+    expect(await screen.findByText('Bill date 5 Nov 2026 · posted 1 Dec 2026')).toBeTruthy();
+    expect((screen.getByLabelText('Posting date') as HTMLInputElement).value).toBe('2026-12-01');
+    expect(screen.getByText(/The books start on 1 Dec 2026, so this bill posts on that day\./)).toBeTruthy();
+    expect(screen.queryByText(/is locked/)).toBeNull();
+    expectEachMessageOnce(container);
+  });
 });

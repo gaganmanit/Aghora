@@ -214,7 +214,7 @@ async function insertEntry(
  * Posts a balanced journal entry in the caller's transaction (READ COMMITTED). Every
  * rule is checked before anything is written; a failure throws a 422 DomainError
  * (UNBALANCED, TOO_FEW_LINES, BAD_LINE, BAD_DATE, UNKNOWN_REFERENCE, GROUP_ACCOUNT,
- * INACTIVE_ACCOUNT, PARTY_REQUIRED, PARTY_TYPE_MISMATCH, PROJECT_REQUIRED, PERIOD_LOCKED).
+ * INACTIVE_ACCOUNT, PARTY_REQUIRED, PARTY_TYPE_MISMATCH, PROJECT_REQUIRED, PERIOD_LOCKED, and BEFORE_OPENING before the posted opening's start day).
  * The entry number is the next gapless `{prefix}/{FY of date}/{seq}`.
  */
 export async function postEntry(tx: Tx, input: PostEntryInput, actor: Actor): Promise<PostedEntry> {
@@ -224,7 +224,7 @@ export async function postEntry(tx: Tx, input: PostEntryInput, actor: Actor): Pr
   const lines = normaliseLines(input.lines);
   assertBalanced(lines);
   const retention = await checkLines(tx, lines);
-  await assertPeriodOpen(tx, input.date);
+  await assertPeriodOpen(tx, input.date, { sourceType: input.sourceType });
   if (retention) await assertRetentionCovered(tx, retention.id, lines, input.date, 'post');
   return insertEntry(tx, { ...input, lines, reversalOf: null }, actor, 'post');
 }
@@ -267,7 +267,7 @@ export async function reverseEntry(
     .from(journalEntries)
     .where(eq(journalEntries.reversalOf, entryId));
   if (existing) throw alreadyReversed();
-  await assertPeriodOpen(tx, opts.date);
+  await assertPeriodOpen(tx, opts.date, { sourceType: original.sourceType });
 
   const originals = await tx
     .select({ line: journalLines, systemKey: accounts.systemKey })

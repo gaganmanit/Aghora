@@ -29,7 +29,8 @@ import {
   type DocSummary,
   type WorkflowDoc,
 } from '../approvals/workflow.js';
-import { firstOpenDay } from '../accounting/periods.js';
+import { firstOpenDayWithReason } from '../accounting/periods.js';
+import { assertBillNotInOpening } from '../opening/documents.js';
 import { dateText } from '../alerts/text.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -142,6 +143,7 @@ async function prepareBill(db: DbOrTx, input: PurchaseBillCreate, selfId?: strin
     )
     .limit(1);
   if (dup) throw duplicateBillNo(input.billNo);
+  await assertBillNotInOpening(db, party.id, input.billNo, input.billDate);
   const postingDate = await checkPostingDate(db, input);
 
   return {
@@ -198,7 +200,9 @@ async function checkPostingDate(db: DbOrTx, input: PurchaseBillCreate): Promise<
   const postingDate = input.postingDate ?? input.billDate;
   if (postingDate < input.billDate) throw new DomainError('POSTING_BEFORE_BILL', 422, ERROR_MESSAGES.POSTING_BEFORE_BILL);
   if (postingDate !== input.billDate && postingDate > todayIst()) throw new DomainError('POSTING_AFTER_TODAY', 422, ERROR_MESSAGES.POSTING_AFTER_TODAY);
-  const open = await firstOpenDay(db, postingDate);
+  const { date: open, reason } = await firstOpenDayWithReason(db, postingDate);
+  // Review C-1: before the opening's start day, the bill posts on that day (its bill date stays).
+  if (reason === 'opening') throw new DomainError('BEFORE_OPENING', 422, ERROR_MESSAGES.BILL_BEFORE_OPENING(dateText(open)));
   if (open !== postingDate) {
     const month = `${MONTH_NAMES[Number(postingDate.slice(5, 7)) - 1]} ${postingDate.slice(0, 4)}`;
     throw new DomainError('PERIOD_LOCKED', 422, ERROR_MESSAGES.BILL_MONTH_LOCKED(month, dateText(open)));

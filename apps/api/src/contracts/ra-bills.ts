@@ -27,7 +27,8 @@ import {
 } from '@aghora/shared';
 import { assertWorkOrderQuality } from '../quality/gate.js';
 import { systemAccount } from '../accounting/accounts.js';
-import { firstOpenDay } from '../accounting/periods.js';
+import { firstOpenDayWithReason } from '../accounting/periods.js';
+import { assertBillNotInOpening } from '../opening/documents.js';
 import { dateText } from '../alerts/text.js';
 import { postEntry, reverseEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import {
@@ -140,7 +141,9 @@ async function checkPostingDate(db: DbOrTx, input: RaBillCreate): Promise<string
   const postingDate = input.postingDate ?? input.billDate;
   if (postingDate < input.billDate) throw new DomainError('POSTING_BEFORE_BILL', 422, ERROR_MESSAGES.POSTING_BEFORE_BILL);
   if (postingDate !== input.billDate && postingDate > todayIst()) throw new DomainError('POSTING_AFTER_TODAY', 422, ERROR_MESSAGES.POSTING_AFTER_TODAY);
-  const open = await firstOpenDay(db, postingDate);
+  const { date: open, reason } = await firstOpenDayWithReason(db, postingDate);
+  // Review C-1: before the opening's start day, the bill posts on that day (its bill date stays).
+  if (reason === 'opening') throw new DomainError('BEFORE_OPENING', 422, ERROR_MESSAGES.BILL_BEFORE_OPENING(dateText(open)));
   if (open !== postingDate) {
     const month = `${MONTH_NAMES[Number(postingDate.slice(5, 7)) - 1]} ${postingDate.slice(0, 4)}`;
     throw new DomainError('PERIOD_LOCKED', 422, ERROR_MESSAGES.BILL_MONTH_LOCKED(month, dateText(open)));
@@ -155,6 +158,7 @@ async function prepareRa(db: DbOrTx, input: RaBillCreate, opts: { billId?: strin
   if (input.billDate < wo.woDate) throw new DomainError('BAD_DATE', 422, 'An RA bill cannot be dated before its work order');
   if (input.billDate > todayIst()) throw new DomainError('FUTURE_DATE', 422, 'An RA bill cannot be dated in the future');
   const postingDate = opts.preview ? (input.postingDate ?? input.billDate) : await checkPostingDate(db, input);
+  if (!opts.preview) await assertBillNotInOpening(db, wo.contractorId, input.contractorBillNo, input.billDate);
   const [contractor] = await db.select().from(parties).where(eq(parties.id, wo.contractorId));
   const [project] = await db.select().from(projects).where(eq(projects.id, wo.projectId));
 

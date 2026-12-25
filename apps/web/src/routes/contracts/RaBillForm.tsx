@@ -46,6 +46,7 @@ import {
   type WoSummary,
 } from './types';
 import { MaterialCheckPanel } from './MaterialCheckPanel';
+import { latePostingReason, type FirstOpen } from '../bills/postingNote';
 
 interface DeductionValues {
   key: number;
@@ -251,7 +252,7 @@ export function RaBillForm({
   const billDateOk = /^\d{4}-\d{2}-\d{2}$/.test(billDate);
   const firstOpen = useQuery({
     queryKey: ['first-open', billDate],
-    queryFn: () => api<{ date: string }>(`/api/periods/first-open?date=${billDate}`),
+    queryFn: () => api<FirstOpen>(`/api/periods/first-open?date=${billDate}`),
     enabled: billDateOk,
     staleTime: 60_000,
   });
@@ -261,7 +262,7 @@ export function RaBillForm({
     if (open !== billDate) setPostingDate((current) => (!current || current < open ? open : current));
     else setPostingDate((current) => (current && current <= billDate ? '' : current));
   }, [firstOpen.data, billDate, billDateOk]);
-  const lockedMonth = firstOpen.data && firstOpen.data.date !== billDate ? raMonthName(billDate) : null;
+  const lateReason = latePostingReason(firstOpen.data, billDate);
   const latePosting = postingDate && postingDate !== billDate ? postingDate : '';
   const [savedId, setSavedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -343,7 +344,7 @@ export function RaBillForm({
               <Field label="Posting date" hint={`Bill date ${formatDate(billDate)} · posted ${formatDate(latePosting)}`}>
                 <Input type="date" disabled={saving || !!savedId} value={postingDate} min={firstOpen.data?.date ?? billDate} max={todayIst()} onChange={(e) => setPostingDate(e.target.value)} />
               </Field>
-              <p className="mt-1 text-xs text-amber-800">{lockedMonth ? `${lockedMonth} is locked. ` : ''}CA to confirm which month the input tax and TDS fall in.</p>
+              <p className="mt-1 text-xs text-amber-800">{lateReason}CA to confirm which month the input tax and TDS fall in.</p>
               {lateBillYearNote(billDate, latePosting) && <p className="mt-1 text-xs text-amber-800">{lateBillYearNote(billDate, latePosting)}</p>}
             </div>
           )}
@@ -403,8 +404,6 @@ export function RaBillForm({
   );
 }
 
-const RA_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const raMonthName = (date: string) => `${RA_MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
 
 let dkey = 0;
 

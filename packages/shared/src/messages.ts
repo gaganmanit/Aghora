@@ -557,4 +557,8 @@ export const ERROR_MESSAGES = {
   PLAN_HAS_INSPECTION: (name: string) => `${name} has an inspection started, so it stays in the plan.`,
   PLAN_ROW_NOT_FOUND: 'This check is no longer in the plan. Reload the page.',
   STEP_NOT_OPTIONAL: 'This step is needed for every firm, so it cannot be marked not needed.',
+  // Pass 11 review fixes.
+  BEFORE_OPENING: (start: string) => `The books start on ${start}. Anything before that is in the opening balances. Date this on ${start} or later.`,
+  BILL_BEFORE_OPENING: (start: string) => `The books start on ${start}. Post this bill on ${start}; its bill date stays as written.`,
+  BILL_IN_OPENING: (billNo: string, opening: string) => `Bill ${billNo} of this party is already in the opening balances (${opening}). Do not enter it again; pay it against the opening.`,
 } as const;

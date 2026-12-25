@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ERROR_MESSAGES, OPENING_SECTIONS, type DocStatus, type OpeningSection } from '@aghora/shared';
+import { lockOpeningExclusive, OPENING_SOURCE_TYPE } from '../accounting/periods.js';
 import { postEntry, reverseEntry, type Actor, type PostLine } from '../accounting/posting.js';
 import { rupeesText } from '../alerts/text.js';
 import { historyOf, registerDocType, type DocSummary, type WorkflowDoc } from '../approvals/workflow.js';
@@ -17,7 +18,7 @@ import { DomainError } from '../errors.js';
  * "opening balance difference" ledger.
  */
 
-export const DOC_TYPE = 'opening_balance';
+export const DOC_TYPE = OPENING_SOURCE_TYPE;
 
 export interface OpeningRowRecord {
   id: string;
@@ -159,6 +160,8 @@ registerDocType<OpeningDoc>(DOC_TYPE, {
   },
 
   async beforeApprove(tx, doc) {
+    // Review C-1: postings in flight finish first and are seen here; later ones see the posted opening.
+    await lockOpeningExclusive(tx);
     await assertNoEarlierEntries(tx, doc.asOf);
     assertOpeningBalanced(await openingLines(tx, doc.id, doc.asOf));
   },

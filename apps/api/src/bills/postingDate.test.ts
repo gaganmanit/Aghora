@@ -56,7 +56,7 @@ describe('posting date of a late supplier bill', () => {
     await ok(await go(w.owner, 'POST', '/api/periods/2027-01/lock'));
     expect(await firstOpenDay(w.db, '2026-12-20')).toBe('2027-02-01');
     await ok(await go(w.owner, 'POST', '/api/periods/2027-01/unlock'));
-    expect(await ok(await go(w.accountant, 'GET', '/api/periods/first-open?date=2026-12-20'))).toEqual({ date: '2027-01-01' });
+    expect(await ok(await go(w.accountant, 'GET', '/api/periods/first-open?date=2026-12-20'))).toEqual({ date: '2027-01-01', reason: 'locked', openingAsOf: null });
     expect((await go(w.supervisor, 'GET', '/api/periods/first-open?date=2026-12-20')).statusCode).toBe(403);
   });
 

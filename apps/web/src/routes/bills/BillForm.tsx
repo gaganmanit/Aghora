@@ -7,6 +7,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { Button, Callout, Card, Field as FormField, formatDate, IconButton, Input, LoadingState, Select, StickyBar, Textarea } from '../../components/ui';
+import { latePostingReason, type FirstOpen } from './postingNote';
 import { accountLabel, bpsLabel, docSettings, useAccounts, useParties, useProjects, useSettings, type DocSettings } from '../../masterData';
 import { StateOptions, stateLabel } from '../../states';
 import { todayIst } from '../../workflow';
@@ -39,9 +40,6 @@ interface OpenGrn {
   valuePaise: number;
 }
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-/** 2026-12-20 → December 2026. */
-const monthName = (date: string) => `${MONTH_NAMES[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
 
 const defaultGst = (rates: number[]) => String(rates.includes(1800) ? 1800 : (rates[0] ?? 0));
 
@@ -359,7 +357,7 @@ function BillFormInner({
   const billDateOk = /^\d{4}-\d{2}-\d{2}$/.test(values.billDate ?? '');
   const firstOpen = useQuery({
     queryKey: ['first-open', values.billDate],
-    queryFn: () => api<{ date: string }>(`/api/periods/first-open?date=${values.billDate}`),
+    queryFn: () => api<FirstOpen>(`/api/periods/first-open?date=${values.billDate}`),
     enabled: billDateOk,
     staleTime: 60_000,
   });
@@ -371,7 +369,7 @@ function BillFormInner({
     else if (open === values.billDate && current && current <= values.billDate) setValue('postingDate', '');
   }, [firstOpen.data, values.billDate, billDateOk, getValues, setValue]);
   const postingDate = values.postingDate && values.postingDate !== values.billDate ? values.postingDate : '';
-  const lockedMonth = firstOpen.data && firstOpen.data.date !== values.billDate ? monthName(values.billDate) : null;
+  const lateReason = latePostingReason(firstOpen.data, values.billDate);
 
   const save = useMutation({
     mutationFn: (body: ReturnType<typeof billPayload>) =>
@@ -454,7 +452,7 @@ function BillFormInner({
                 <Input type="date" aria-invalid={!!errors.postingDate} {...register('postingDate')} />
               </FormField>
               <p className="mt-1 text-xs text-amber-800">
-                {lockedMonth ? `${lockedMonth} is locked. ` : ''}CA to confirm which month the input tax and TDS fall in.
+                {lateReason}CA to confirm which month the input tax and TDS fall in.
               </p>
               {lateBillYearNote(values.billDate, postingDate) && <p className="mt-1 text-xs text-amber-800">{lateBillYearNote(values.billDate, postingDate)}</p>}
             </div>

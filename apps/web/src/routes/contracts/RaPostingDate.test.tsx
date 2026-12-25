@@ -70,4 +70,29 @@ describe('RA bill posting date (Pass 11, 3.8)', () => {
     await waitFor(() => expect(created).not.toBeNull());
     expect(created).toMatchObject({ workOrderId: woId, billDate: '2026-11-28', postingDate: '2026-12-01' });
   });
+
+  it('review C-1: a bill dated before the opening posts on the start day, and says why', async () => {
+    server.use(
+      http.get('/api/me', () => HttpResponse.json(user('accountant'))),
+      http.get('/api/work-orders', () => HttpResponse.json([wo])),
+      http.get('/api/work-orders/:id/ra-preview', () => HttpResponse.json(preview)),
+      http.get('/api/wastage/recoverable', () => HttpResponse.json({ contractorId, totalPaise: 0, recoveries: [] })),
+      http.get('/api/periods/first-open', ({ request }) => {
+        const date = new URL(request.url).searchParams.get('date')!;
+        return HttpResponse.json(date < '2026-12-01' ? { date: '2026-12-01', reason: 'opening', openingAsOf: '2026-12-01' } : { date, reason: null, openingAsOf: '2026-12-01' });
+      }),
+    );
+    const qc = testQueryClient();
+    const root = createRootRoute({ component: () => <RaBillForm workOrderId={woId} onSaved={vi.fn()} /> });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }) });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(await screen.findByLabelText('Bill date'), { target: { value: '2026-11-28' } });
+    const posting = (await screen.findByLabelText('Posting date')) as HTMLInputElement;
+    expect(posting.value).toBe('2026-12-01');
+    expect(screen.getByText('The books start on 1 Dec 2026, so this bill posts on that day. CA to confirm which month the input tax and TDS fall in.')).toBeTruthy();
+  });
 });

@@ -1,5 +1,7 @@
 import { and, eq, lte, sql } from 'drizzle-orm';
+import { ERROR_MESSAGES, fyOf, normalizeBillNo } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
+import { DomainError } from '../errors.js';
 import { openingBalanceRows, openingBalances } from '../db/schema/accounting.js';
 import { parties, projects } from '../db/schema/masters.js';
 
@@ -67,4 +69,30 @@ export async function openingDocuments(
     createdAt: r.createdAt,
     amountPaise: side === 'payable' ? r.creditPaise : r.debitPaise,
   }));
+}
+
+/**
+ * Review C-1: 409 BILL_IN_OPENING when the party's bill `billNo` (of the same financial year as
+ * `billDate`) is already an old bill in the posted opening's party dues. The opening holds it, so
+ * entering it again would count it twice.
+ */
+export async function assertBillNotInOpening(db: DbOrTx, partyId: string, billNo: string | null | undefined, billDate: string): Promise<void> {
+  if (!billNo?.trim()) return;
+  const norm = normalizeBillNo(billNo);
+  const rows = await db
+    .select({ docNo: openingBalanceRows.docNo, docDate: openingBalanceRows.docDate, openingNo: openingBalances.docNo })
+    .from(openingBalanceRows)
+    .innerJoin(openingBalances, eq(openingBalances.id, openingBalanceRows.openingId))
+    .where(
+      and(
+        eq(openingBalances.status, 'posted'),
+        eq(openingBalanceRows.partyId, partyId),
+        eq(openingBalanceRows.section, 'party_dues'),
+        sql`${openingBalanceRows.ref}->>'kind' = 'bill'`,
+        sql`${openingBalanceRows.docNo} is not null`,
+      ),
+    );
+  const fy = fyOf(billDate);
+  const hit = rows.find((r) => normalizeBillNo(r.docNo!) === norm && (!r.docDate || fyOf(r.docDate) === fy));
+  if (hit) throw new DomainError('BILL_IN_OPENING', 409, ERROR_MESSAGES.BILL_IN_OPENING(billNo.trim(), hit.openingNo ?? 'the opening'));
 }
