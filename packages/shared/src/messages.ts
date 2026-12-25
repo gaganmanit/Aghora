@@ -613,5 +613,7 @@ export const ERROR_MESSAGES = {
   EXTRA_PLAN_CHANGE_ANSWER: 'This project is registered under RERA. Say whether the extra changes the sanctioned plan or specification.',
   EXTRA_PLAN_CHANGE_PAPERS: "Attach the allottee's signed consent and the architect's or engineer's note before agreeing. RERA consultant to confirm.",
   UNIT_NOT_LANDOWNER: "Only a unit of the land owner's share can be named. A unit for sale is booked, not quoted as works.",
+  /** Pass 12, 3.4: `job` is the other job's project code. */
+  ATTENDANCE_MORE_THAN_A_DAY: (name: string, job: string, date: string) => `${name} already has a full day on ${job} for ${date}.`,
   EXTRA_LINES_MEASURED: 'A line of this extra is already measured, so it cannot be withdrawn. Cancel those measurements first, or record a credit.',
 } as const;

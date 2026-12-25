@@ -152,6 +152,28 @@ export const attendance = pgTable(
   ],
 );
 
+/**
+ * Pass 12, 3.4 (0146): half a day on each of two jobs. The attendance row stays on the first job
+ * (made P, paid there once); this names the second job, where half that day's wage is costed.
+ */
+export const attendanceShares = pgTable(
+  'attendance_shares',
+  {
+    attendanceId: uuid('attendance_id')
+      .primaryKey()
+      .references(() => attendance.id),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id),
+    taskId: uuid('task_id').references(() => projectTasks.id),
+    markedBy: uuid('marked_by')
+      .notNull()
+      .references(() => users.id),
+    markedAt: timestamp('marked_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('attendance_shares_project_idx').on(t.projectId)],
+);
+
 export type AttendanceRow = typeof attendance.$inferSelect;
 
 /**

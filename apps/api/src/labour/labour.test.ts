@@ -159,7 +159,8 @@ describe('attendance', () => {
       422,
       'UNKNOWN_REFERENCE',
     );
-    expectCode(await mark(w.manager, day(1), [{ partyId: ramesh, status: 'P' }], {}, w.otherProjectId), 409, 'ATTENDANCE_CONFLICT');
+    // Pass 12, 3.4: a full day already on the first job: more than a day is refused.
+    expectCode(await mark(w.manager, day(1), [{ partyId: ramesh, status: 'P' }], {}, w.otherProjectId), 409, 'ATTENDANCE_MORE_THAN_A_DAY');
     // A bad body is 400 (OT on an absent day).
     expectCode(await mark(w.supervisor, day(1), [{ partyId: ramesh, status: 'A', otHours: 1 }]), 400, 'VALIDATION');
   });

@@ -953,6 +953,13 @@
       "when": 1797310100000,
       "tag": "0145_landowner_works",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1797310200000,
+      "tag": "0146_attendance_shares",
+      "breakpoints": true
     }
   ]
 }

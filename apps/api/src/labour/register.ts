@@ -77,6 +77,17 @@ export async function labourRegister(db: DbOrTx, q: { from: string; to: string; 
     left join worked w on w.party_id = pe.party_id
     left join money m on m.party_id = pe.party_id
     order by pa.name, pe.party_id`);
+  // Pass 12, 3.4: a day shared with another job is paid on this sheet; the other job is listed too.
+  const halves = await db.execute<{ party_id: string; code: string }>(sql`
+    select distinct a.party_id, p.code
+    from attendance_shares s
+    join attendance a on a.id = s.attendance_id
+    join wage_sheets ws on ws.id = a.wage_sheet_id
+    join projects p on p.id = s.project_id
+    where ws.status = 'posted' and ws.to_date between ${q.from} and ${q.to} ${site}
+    order by p.code`);
+  const halfSites = new Map<string, string[]>();
+  for (const h of halves.rows) halfSites.set(h.party_id, [...(halfSites.get(h.party_id) ?? []), `${h.code} (half day)`]);
   const rows: LabourRegisterRow[] = [];
   for (const r of res.rows) {
     const advancesPaise = Number(r.advances ?? 0);
@@ -87,7 +98,7 @@ export async function labourRegister(db: DbOrTx, q: { from: string; to: string; 
     rows.push({
       partyId: r.party_id,
       name: r.name,
-      sites: r.sites ?? [],
+      sites: [...(r.sites ?? []), ...(halfSites.get(r.party_id) ?? [])],
       days: qty(r.days),
       otHours: qty(r.ot_hours),
       earnedPaise,

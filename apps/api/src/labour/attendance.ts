@@ -1,10 +1,10 @@
 import { and, asc, between, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { ATTENDANCE_BACKDATE_DAYS, can, distanceMetres, type AttendanceMark, type AttendanceStatus } from '@aghora/shared';
+import { ATTENDANCE_BACKDATE_DAYS, can, distanceMetres, ERROR_MESSAGES, type AttendanceMark, type AttendanceStatus } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import { assertProjectAccess, projectIdsOf, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { attendance } from '../db/schema/labour.js';
+import { attendance, attendanceShares } from '../db/schema/labour.js';
 import { users } from '../db/schema/identity.js';
 import { projectTasks } from '../db/schema/site.js';
 import { parties, projects } from '../db/schema/masters.js';
@@ -68,9 +68,22 @@ async function assertTasks(db: DbOrTx, projectId: string, ids: ReadonlyArray<str
   }
 }
 
+/** Pass 12, 3.4: a labourer marked H here who is H on another job that day: one row, paid there once. */
+export interface SharedHalf {
+  partyId: string;
+  paidOnProjectId: string;
+  paidOnProjectCode: string;
+  /** "Half here and half on P-1: paid once on P-1". */
+  message: string;
+}
+
+const moreThanADay = (name: string, code: string, date: string) => new DomainError('ATTENDANCE_MORE_THAN_A_DAY', 409, ERROR_MESSAGES.ATTENDANCE_MORE_THAN_A_DAY(name, code, date));
+
 export interface MarkResult {
   projectId: string;
   date: string;
+  /** Pass 12, 3.4: the halves shared with another job's row in this marking. */
+  shared: SharedHalf[];
   entries: Array<{ partyId: string; status: AttendanceStatus; otHours: string; taskId: string | null; outsideGeofence: boolean }>;
   /** Labourers whose marking was made outside the project's geofence. */
   outsideGeofence: string[];
@@ -121,13 +134,46 @@ export async function markAttendance(
     .where(and(eq(attendance.date, date), inArray(attendance.partyId, partyIds)))
     .orderBy(asc(attendance.partyId))
     .for('update');
+  // Pass 12, 3.4: the half-day shares of these rows, and the codes of the other jobs.
+  const shareRows = existing.length
+    ? await tx.select().from(attendanceShares).where(inArray(attendanceShares.attendanceId, existing.map((r) => r.id))).for('update')
+    : [];
+  const shareOf = new Map(shareRows.map((x) => [x.attendanceId, x]));
+  const otherIds = [...new Set(existing.filter((r) => r.projectId !== projectId).map((r) => r.projectId))];
+  const codes = new Map(otherIds.length ? (await tx.select({ id: projects.id, code: projects.code }).from(projects).where(inArray(projects.id, otherIds))).map((p) => [p.id, p.code]) : []);
+  const entryOf = new Map(input.entries.map((e) => [e.partyId, e]));
+  /** Rows on another job made P with a share on this one. */
+  const toShare: typeof existing = [];
+  /** Rows on another job already shared with this one: marking H again changes nothing; A takes the share off. */
+  const alreadyShared = new Set<string>();
+  const unshare: typeof existing = [];
   for (const row of existing) {
     const name = names.get(row.partyId)!;
     if (row.projectId !== projectId) {
-      throw new DomainError('ATTENDANCE_CONFLICT', 409, `${name} is already marked on another project for ${date}`);
+      const entry = entryOf.get(row.partyId)!;
+      const share = shareOf.get(row.id);
+      const code = codes.get(row.projectId)!;
+      if (share?.projectId === projectId) {
+        if (row.wageSheetId) throw attendanceLocked(name);
+        if (entry.status === 'P') throw moreThanADay(name, code, date);
+        alreadyShared.add(row.partyId);
+        if (entry.status === 'A') unshare.push(row);
+        continue;
+      }
+      if (row.status === 'A' || entry.status === 'A') {
+        throw new DomainError('ATTENDANCE_CONFLICT', 409, `${name} is already marked on another project for ${date}`);
+      }
+      if (row.wageSheetId) throw attendanceLocked(name);
+      if (row.status === 'H' && entry.status === 'H' && !share) {
+        toShare.push(row);
+        continue;
+      }
+      throw moreThanADay(name, code, date);
     }
     if (row.wageSheetId) throw attendanceLocked(name);
   }
+  const elsewhere = new Set([...toShare.map((r) => r.partyId), ...alreadyShared]);
+  const here = input.entries.filter((e) => !elsewhere.has(e.partyId));
 
   const changed = () => conflict('ATTENDANCE_CHANGED');
   const byParty = new Map(existing.map(row => [row.partyId, row]));
@@ -142,7 +188,7 @@ export async function markAttendance(
 
   // A concurrently inserted row is invisible to the SELECT above. Keep the same observed
   // values in the upsert condition so that an insert conflict cannot overwrite that row.
-  const observedMatch = or(...input.entries.map(entry => {
+  const observedMatch = or(...here.map(entry => {
     if (entry.expected === null) return sql`false`;
     if (entry.expected === undefined) return eq(attendance.partyId, entry.partyId);
     return and(eq(attendance.partyId, entry.partyId), eq(attendance.status, entry.expected.status),
@@ -158,7 +204,7 @@ export async function markAttendance(
   const locationMissing = hasFence && !hasPosition;
 
   // Sorted by labourer so concurrent markings and wage sheets take row locks in one order.
-  const values = [...input.entries]
+  const values = [...here]
     .sort((a, b) => (a.partyId < b.partyId ? -1 : a.partyId > b.partyId ? 1 : 0))
     .map((e) => ({
     projectId,
@@ -176,7 +222,7 @@ export async function markAttendance(
   }));
   // A row inserted meanwhile by someone else is only overwritten if it is still free and
   // on this project; otherwise it is not returned and the marking is refused.
-  const saved = await tx
+  const saved = values.length === 0 ? [] : await tx
     .insert(attendance)
     .values(values)
     .onConflictDoUpdate({
@@ -201,12 +247,31 @@ export async function markAttendance(
       .where(and(eq(attendance.date, date), inArray(attendance.partyId, partyIds)))
       .orderBy(asc(attendance.partyId)).for('update');
     for (const row of raced) {
-      if (row.projectId !== projectId) throw new DomainError('ATTENDANCE_CONFLICT', 409,
+      if (row.projectId !== projectId && !elsewhere.has(row.partyId)) throw new DomainError('ATTENDANCE_CONFLICT', 409,
         `${names.get(row.partyId)!} is already marked on another project for ${date}`);
       if (row.wageSheetId) throw attendanceLocked(names.get(row.partyId)!);
     }
     if (input.entries.some(entry => entry.expected !== undefined)) throw changed();
     throw new DomainError('ATTENDANCE_CONFLICT', 409, 'Attendance for this day was changed meanwhile; reload and try again');
+  }
+
+  // Pass 12, 3.4: the first job's row becomes P with a share on this job; it is paid there once.
+  const actor = { id: currentActor.id, role: currentActor.role };
+  const shared: SharedHalf[] = [];
+  for (const row of toShare) {
+    const entry = entryOf.get(row.partyId)!;
+    await tx.update(attendance).set({ status: 'P' }).where(eq(attendance.id, row.id));
+    await tx.insert(attendanceShares).values({ attendanceId: row.id, projectId, taskId: entry.taskId ?? null, markedBy: currentActor.id });
+    await writeAudit(tx, { actor, ...audit, action: 'share', entity: 'attendance', entityId: row.id, before: { status: row.status }, after: { status: 'P', halfOnProjectId: projectId, taskId: entry.taskId ?? null } });
+  }
+  for (const row of existing.filter((r) => r.projectId !== projectId && elsewhere.has(r.partyId) && !unshare.includes(r))) {
+    const code = codes.get(row.projectId)!;
+    shared.push({ partyId: row.partyId, paidOnProjectId: row.projectId, paidOnProjectCode: code, message: `Half here and half on ${code}: paid once on ${code}` });
+  }
+  for (const row of unshare) await removeShare(tx, row.id, actor, audit);
+  // A shared row of this job marked anything but P here gives up its share.
+  for (const row of existing.filter((r) => r.projectId === projectId && shareOf.has(r.id))) {
+    if (entryOf.get(row.partyId)!.status !== 'P') await tx.delete(attendanceShares).where(eq(attendanceShares.attendanceId, row.id));
   }
 
   const entries = input.entries.map((e) => ({
@@ -228,10 +293,35 @@ export async function markAttendance(
   return {
     projectId,
     date,
+    shared,
     entries,
     outsideGeofence: outside ? partyIds : [],
     distanceM,
   };
+}
+
+/** Pass 12, 3.4: takes a half-day share off; the first job's row goes back to H. */
+async function removeShare(tx: Tx, attendanceId: string, actor: { id: string; role: AuthUser['role'] }, audit: AuditInfo): Promise<void> {
+  const [share] = await tx.delete(attendanceShares).where(eq(attendanceShares.attendanceId, attendanceId)).returning();
+  if (!share) return;
+  await tx.update(attendance).set({ status: 'H' }).where(eq(attendance.id, attendanceId));
+  await writeAudit(tx, { actor, ...audit, action: 'unshare', entity: 'attendance', entityId: attendanceId, before: { status: 'P', halfOnProjectId: share.projectId }, after: { status: 'H' } });
+}
+
+/**
+ * Pass 12, 3.4: the marker of either job takes a labourer's half-day share off, before the wage
+ * sheet holds the row (409 ATTENDANCE_LOCKED after). 404 when the labourer has no share that day
+ * on or from `projectId`.
+ */
+export async function unshareAttendance(tx: Tx, projectId: string, date: string, partyId: string, user: AuthUser, audit: AuditInfo = {}): Promise<{ status: AttendanceStatus }> {
+  assertMarkableDate(user, date);
+  const [row] = await tx.select().from(attendance).where(and(eq(attendance.partyId, partyId), eq(attendance.date, date))).for('update');
+  const [share] = row ? await tx.select().from(attendanceShares).where(eq(attendanceShares.attendanceId, row.id)).for('update') : [];
+  if (!row || !share || (share.projectId !== projectId && row.projectId !== projectId)) throw new DomainError('NOT_FOUND', 404, 'No half day on another job for this labourer and day');
+  const [p] = await tx.select({ name: parties.name }).from(parties).where(eq(parties.id, partyId));
+  if (row.wageSheetId) throw attendanceLocked(p?.name ?? 'This labourer');
+  await removeShare(tx, row.id, { id: user.id, role: user.role }, audit);
+  return { status: 'H' };
 }
 
 interface GridCell {
@@ -246,6 +336,10 @@ interface GridCell {
   markedBy: string;
   markedAt: Date;
   wageSheetId?: string | null;
+  /** Pass 12, 3.4: on the first job, the other half was worked on this job ("P (half on B)"). */
+  halfOn?: { projectId: string; projectCode: string };
+  /** Pass 12, 3.4: on the second job, the day is paid on this job ("H (paid on A)"). */
+  paidOn?: { projectId: string; projectCode: string };
 }
 
 interface GridLabourer {
@@ -277,9 +371,12 @@ export async function attendanceGrid(db: DbOrTx, projectId: string, from: string
       markedBy: attendance.markedBy,
       markedAt: attendance.markedAt,
       wageSheetId: attendance.wageSheetId,
+      halfOnId: attendanceShares.projectId,
+      halfOnCode: sql<string | null>`(select code from projects where id = ${attendanceShares.projectId})`,
     })
     .from(attendance)
     .innerJoin(parties, eq(parties.id, attendance.partyId))
+    .leftJoin(attendanceShares, eq(attendanceShares.attendanceId, attendance.id))
     .where(and(eq(attendance.projectId, projectId), between(attendance.date, from, to)))
     .orderBy(asc(parties.name), asc(attendance.partyId), asc(attendance.date));
 
@@ -300,7 +397,25 @@ export async function attendanceGrid(db: DbOrTx, projectId: string, from: string
       markedBy: r.markedBy,
       markedAt: r.markedAt,
       ...(withMoney ? { wageSheetId: r.wageSheetId } : {}),
+      ...(r.halfOnId ? { halfOn: { projectId: r.halfOnId, projectCode: r.halfOnCode! } } : {}),
     };
   }
+  // Pass 12, 3.4: labourers whose half day here is paid on another job's row.
+  const shared = await db
+    .select({ partyId: attendance.partyId, name: parties.name, dailyRatePaise: parties.dailyRatePaise, date: attendance.date, taskId: attendanceShares.taskId, markedBy: attendanceShares.markedBy, markedAt: attendanceShares.markedAt, paidOnId: projects.id, paidOnCode: projects.code })
+    .from(attendanceShares)
+    .innerJoin(attendance, eq(attendance.id, attendanceShares.attendanceId))
+    .innerJoin(parties, eq(parties.id, attendance.partyId))
+    .innerJoin(projects, eq(projects.id, attendance.projectId))
+    .where(and(eq(attendanceShares.projectId, projectId), between(attendance.date, from, to)));
+  for (const r of shared) {
+    let l = labourers.find((x) => x.partyId === r.partyId);
+    if (!l) {
+      l = { partyId: r.partyId, name: r.name, ...(withMoney ? { dailyRatePaise: r.dailyRatePaise } : {}), days: {} };
+      labourers.push(l);
+    }
+    l.days[r.date] = { status: 'H', otHours: '0', taskId: r.taskId, outsideGeofence: false, locationMissing: false, locked: true, markedBy: r.markedBy, markedAt: r.markedAt, paidOn: { projectId: r.paidOnId, projectCode: r.paidOnCode } };
+  }
+  labourers.sort((a, b) => a.name.localeCompare(b.name) || (a.partyId < b.partyId ? -1 : a.partyId > b.partyId ? 1 : 0));
   return { projectId, from, to, labourers };
 }

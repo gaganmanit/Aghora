@@ -253,6 +253,14 @@ function AttendanceDay({
       return refreshAttendanceDependants();
     },
   });
+  // Pass 12, 3.4: the second job's marker takes a half-day share off; the first job's row goes back to H.
+  const unshare = useMutation({
+    mutationFn: (partyId: string) => api(`/api/projects/${projectId}/attendance/${date}/shares/${partyId}/remove`, { method: 'POST', body: {} }),
+    onSuccess: async () => {
+      setResult(null);
+      await refreshAttendanceDependants();
+    },
+  });
   useBlocker({
     shouldBlockFn: () => save.isPending || !leaveContext(),
     enableBeforeUnload: dirty || groupPhotos.pending,
@@ -434,6 +442,7 @@ function AttendanceDay({
             )}
           </div>
 
+          <ErrorBanner error={unshare.error} />
           <ErrorBanner error={save.error} shownBelow={changedOnServer ? ['ATTENDANCE_CHANGED'] : undefined} />
           {restored && (
             <Callout role="status" title="Unsaved attendance restored">
@@ -549,11 +558,26 @@ function AttendanceDay({
                             <div className="truncate text-base font-semibold text-slate-900">{r.name}</div>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-slate-500">
                               {r.trade && <span>{r.trade}</span>}
-                              {locked && (
+                              {locked && !saved.get(r.id)?.paidOn && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/70 px-2 py-px text-micro font-semibold text-slate-700">
                                   <Lock className="size-3" aria-hidden="true" />
                                   On wage sheet
                                 </span>
+                              )}
+                              {saved.get(r.id)?.paidOn && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-px text-micro font-semibold text-amber-900">
+                                  H (paid on {saved.get(r.id)!.paidOn!.projectCode})
+                                </span>
+                              )}
+                              {saved.get(r.id)?.halfOn && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-px text-micro font-semibold text-amber-900">
+                                  P (half on {saved.get(r.id)!.halfOn!.projectCode})
+                                </span>
+                              )}
+                              {canMark && saved.get(r.id)?.paidOn && (
+                                <button type="button" className="py-1 text-micro font-medium text-blue-700 underline" disabled={unshare.isPending} onClick={() => unshare.mutate(r.id)}>
+                                  Take off this half
+                                </button>
                               )}
                               {!locked && outside && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-px text-micro font-semibold text-amber-900">
@@ -675,6 +699,15 @@ function AttendanceDay({
 
           {result && (
             <Callout tone="success" role="status" title={`Attendance saved for ${formatDate(result.date)}.`}>
+              {(result.res.shared ?? []).length > 0 && (
+                <ul aria-label="Half days on two jobs" className="mt-1 space-y-0.5">
+                  {result.res.shared!.map((x) => (
+                    <li key={x.partyId}>
+                      {names.get(x.partyId) ?? 'Labourer'}: {x.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
               {result.res.outsideGeofence.length > 0 && (
                 <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-amber-950">
                   <p className="font-medium">

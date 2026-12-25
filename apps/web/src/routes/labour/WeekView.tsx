@@ -34,6 +34,9 @@ export function weekTotals(days: Record<string, AttendanceCell>): { days: number
 
 const shortDate = (iso: string) => formatDate(iso).replace(/ \d{4}$/, '');
 
+/** Pass 12, 3.4: " (half on JOB-B)" or " (paid on P-1)" for a day split between two jobs. */
+export const shareText = (c: Pick<AttendanceCell, 'halfOn' | 'paidOn'>) => (c.halfOn ? ` (half on ${c.halfOn.projectCode})` : c.paidOn ? ` (paid on ${c.paidOn.projectCode})` : '');
+
 /**
  * Pass 9, 4.2 (research L2): one row per labourer for a Monday-to-Sunday week, a mark per day,
  * days worked and overtime hours. It reads the attendance range the day screen already uses and
@@ -93,8 +96,8 @@ export function WeekView({ projectId, initialMonday, today = todayIst() }: { pro
                     {dates.map((d, i) => {
                       const c = r.marks[d];
                       return (
-                        <td key={d} className="px-0.5 py-2 text-center" aria-label={`${DAY_NAMES[i]} ${shortDate(d)}: ${c ? WORD[c.status] : 'not marked'}`}>
-                          <span className={cn('inline-flex size-7 items-center justify-center rounded-md text-xs font-bold', c ? TONE[c.status] : 'text-slate-300')} aria-hidden="true">
+                        <td key={d} className="px-0.5 py-2 text-center" aria-label={`${DAY_NAMES[i]} ${shortDate(d)}: ${c ? `${WORD[c.status]}${shareText(c)}` : 'not marked'}`}>
+                          <span className={cn('inline-flex size-7 items-center justify-center rounded-md text-xs font-bold', c ? TONE[c.status] : 'text-slate-300', c && (c.halfOn || c.paidOn) && 'ring-1 ring-amber-400')} aria-hidden="true">
                             {c ? c.status : '·'}
                           </span>
                         </td>
@@ -107,7 +110,7 @@ export function WeekView({ projectId, initialMonday, today = todayIst() }: { pro
               </tbody>
             </table>
           </div>
-          <p className="border-t border-slate-100 px-3 py-2 text-micro text-slate-500">P is a full day, H half a day. Days already on a wage sheet are counted too.</p>
+          <p className="border-t border-slate-100 px-3 py-2 text-micro text-slate-500">P is a full day, H half a day. Days already on a wage sheet are counted too. A ringed mark is a day split with another job: it is paid once, on the first job.</p>
         </Card>
       )}
     </section>

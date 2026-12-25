@@ -17,6 +17,10 @@ export interface AttendanceCell {
   taskId?: string | null;
   /** Held by a wage sheet: no longer editable. */
   locked: boolean;
+  /** Pass 12, 3.4: on the first job, the other half was worked on this job: "P (half on B)". */
+  halfOn?: { projectId: string; projectCode: string };
+  /** Pass 12, 3.4: on the second job, the day is paid on this job: "H (paid on A)". */
+  paidOn?: { projectId: string; projectCode: string };
 }
 
 /** GET /api/projects/:id/attendance. A supervisor's copy has no rates or sheet ids. */
@@ -33,6 +37,8 @@ export interface MarkResult {
   /** Labourers marked outside the project's geofence. */
   outsideGeofence: string[];
   distanceM: number | null;
+  /** Pass 12, 3.4: halves shared with another job's row: "Half here and half on P-1: paid once on P-1". */
+  shared?: Array<{ partyId: string; paidOnProjectId: string; paidOnProjectCode: string; message: string }>;
 }
 
 export interface WageSheetSummary {

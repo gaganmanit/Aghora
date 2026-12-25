@@ -183,7 +183,8 @@ describe('attendance observations', () => {
     await mark([{ partyId: id, status: 'P' }]);
     const elsewhere = await mark([{ partyId: id, status: 'H', expected: null }], w.otherProjectId);
     expect(elsewhere.statusCode, elsewhere.body).toBe(409);
-    expect(elsewhere.json().code).toBe('ATTENDANCE_CONFLICT');
+    // Pass 12, 3.4: a full day on the first job: a half on another is more than a day.
+    expect(elsewhere.json().code).toBe('ATTENDANCE_MORE_THAN_A_DAY');
     const sheet = await call(w.app, w.accountant, 'POST', '/api/wage-sheets', { projectId: w.projectId, from: day, to: day });
     expect(sheet.statusCode, sheet.body).toBe(201);
     const held = await mark([{ partyId: id, status: 'H', expected: null }]);

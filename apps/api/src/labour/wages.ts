@@ -15,7 +15,7 @@ import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { users } from '../db/schema/identity.js';
-import { attendance, wageSheetLines, wageSheets } from '../db/schema/labour.js';
+import { attendance, attendanceShares, wageSheetLines, wageSheets } from '../db/schema/labour.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { voucherLines, vouchers, type VoucherLineRow } from '../db/schema/vouchers.js';
 import { createVoucher, getVoucher, registerVoucherGuard } from '../vouchers/service.js';
@@ -360,6 +360,21 @@ registerDocType<WageSheetDoc>(DOC_TYPE, {
     const sheet = await getWageSheet(tx, doc.id);
     const wages = await systemAccount(tx, '5200');
     const payable = await systemAccount(tx, '2120');
+    // Pass 12, 3.4: a day worked half here and half on another job is paid once on this sheet;
+    // half that day's wage is costed on the other job's project. The totals do not change.
+    const rate = new Map(sheet.lines.map((l) => [l.partyId, l.dailyRatePaise]));
+    const halves = await tx
+      .select({ partyId: attendance.partyId, projectId: attendanceShares.projectId })
+      .from(attendanceShares)
+      .innerJoin(attendance, eq(attendance.id, attendanceShares.attendanceId))
+      .where(eq(attendance.wageSheetId, sheet.id));
+    const elsewhere = new Map<string, number>();
+    for (const h of halves) elsewhere.set(h.projectId, (elsewhere.get(h.projectId) ?? 0) + Math.round((rate.get(h.partyId) ?? 0) / 2));
+    const movedPaise = [...elsewhere.values()].reduce((s, x) => s + x, 0);
+    const wageLines = [
+      { accountId: wages.id, projectId: sheet.projectId, debitPaise: sheet.totalPaise - movedPaise },
+      ...[...elsewhere].filter(([, paise]) => paise > 0).map(([projectId, paise]) => ({ accountId: wages.id, projectId, debitPaise: paise })),
+    ].filter((l) => l.debitPaise > 0);
     return postEntry(
       tx,
       {
@@ -369,7 +384,7 @@ registerDocType<WageSheetDoc>(DOC_TYPE, {
         sourceId: sheet.id,
         prefix: WAGE_SHEET_PREFIX,
         lines: [
-          { accountId: wages.id, projectId: sheet.projectId, debitPaise: sheet.totalPaise },
+          ...wageLines,
           ...sheet.lines.map((l) => ({ accountId: payable.id, partyId: l.partyId, creditPaise: l.amountPaise })),
         ],
       },

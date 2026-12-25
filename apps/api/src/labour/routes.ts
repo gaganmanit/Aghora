@@ -22,7 +22,7 @@ import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { labourerRequests } from '../db/schema/labour.js';
 import { DomainError, conflict } from '../errors.js';
-import { attendanceGrid, markAttendance } from './attendance.js';
+import { attendanceGrid, markAttendance, unshareAttendance } from './attendance.js';
 import { labourRegister, labourRegisterCsv } from './register.js';
 // Pass 10, 3.8: registers the wages_unpaid escalation source.
 import './wageEscalation.js';
@@ -73,6 +73,19 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
       const body = attendanceMarkSchema.parse(req.body);
       const { audit } = actorAndAudit(req);
       return app.db.transaction((tx) => markAttendance(tx, id, date, body, req.user, audit));
+    },
+  );
+
+  /** Pass 12, 3.4: either job's marker takes a half-day share off; the first job's row goes back to H. */
+  app.post(
+    '/api/projects/:id/attendance/:date/shares/:partyId/remove',
+    { preHandler: [app.authenticate, requirePermission('attendance.mark')] },
+    async (req) => {
+      const { id, date } = dayParams.parse({ id: (req.params as { id: string }).id, date: (req.params as { date: string }).date });
+      const partyId = z.string().uuid().parse((req.params as { partyId: string }).partyId);
+      assertProjectAccess(req.user, id);
+      const { audit } = actorAndAudit(req);
+      return app.db.transaction((tx) => unshareAttendance(tx, id, date, partyId, req.user, audit));
     },
   );
 
