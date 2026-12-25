@@ -39,6 +39,7 @@ import { QuotationChangesSection } from './QuotationChanges';
 import { QuotationCompanyNotice } from './QuotationCompany';
 import { QuotationPdfButton } from './pdf/QuotationPdfButton';
 import { canShareQuote, QuotationShareButton } from './QuotationShare';
+import { CopyNotes, CopyQuotationButton } from './CopyQuotation';
 import { bookingBlockReason, isWorksQuote, leadKey, quoteDisplayStatus, quoteKey, QUOTATIONS_PATH, QUOTES_KEY, SALES_ROOT, sqft, type LeadDetail, type QuoteDetail } from './types';
 
 const STEPS = { approve: 'Approved', cancel: 'Cancelled' };
@@ -215,6 +216,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                 Revise
               </Button>
             )}
+            {canQuote && works && quote.status !== 'cancelled' && <CopyQuotationButton quote={quote} />}
             {workflow.buttons}
             {canQuote && open && !quote.sentAt && (
               <Button icon={Send} loading={send.isPending} onClick={() => send.mutate()}>
@@ -243,6 +245,7 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
       <ErrorBanner error={send.error ?? revise.error} />
 
       <div className="-mt-1 mb-5 space-y-3 empty:hidden">
+        <CopyNotes id={quote.id} />
         <QuotationCompanyNotice quote={quote} />
         {needsOwner && (
           <Callout tone="info" title="Owner approval needed">

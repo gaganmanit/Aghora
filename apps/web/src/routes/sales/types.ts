@@ -244,6 +244,8 @@ export interface QuoteLine {
   marginBps?: number | null;
   /** Pass 12, 1.2: the rows behind the quantity (the office's screen; not on the print). */
   measures?: MeasureRow[];
+  /** 1.3: what the list says now, when it differs from the rate this line was priced at; null otherwise. */
+  listNow?: { sellRatePaise: number | null; active: boolean } | null;
 }
 
 export interface WorksTotals {

@@ -674,3 +674,8 @@ export type JvTrancheRef = z.infer<typeof jvTrancheRefSchema>;
 
 /** Shown on a land payment made before the ERP: it was recorded without the tranche's approvals gate. */
 export const PAID_BEFORE_ERP_NOTE = "Paid before the ERP; approvals not checked";
+
+// --- Pass 12, 1.3: copy a works quotation to another lead ---------------------------------------
+
+export const quoteCopySchema = z.object({ leadId: uuid }).strict();
+export type QuoteCopy = z.infer<typeof quoteCopySchema>;

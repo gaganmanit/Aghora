@@ -16,6 +16,7 @@ import {
   QUOTATION_PREFIX,
   quotationCreateSchema,
   quotationPatchSchema,
+  quoteCopySchema,
   quotationPricing,
   sameQuotationPricing,
   quoteAcceptSchema,
@@ -63,7 +64,7 @@ import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './c
 import { addFollowUp, advanceLead, logActivity } from './leads.js';
 import { revisionChanged } from '../db/revision.js';
 import { seesCost } from './tiers.js';
-import { extraSnaps, lineMeasuresOf, linkExtras, measureRowInput, prepareWorks, worksLinesOf, worksSnaps, type ExtraSnap, type PreparedMeasureRow, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
+import { copyLines, extraSnaps, lineMeasuresOf, linkExtras, listNowOf, measureRowInput, prepareWorks, worksLinesOf, worksSnaps, type ExtraSnap, type PreparedMeasureRow, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
 
 const DOC_TYPE = 'quotation';
 const idParams = z.object({ id: z.string().uuid() });
@@ -330,18 +331,21 @@ async function presentQuotation(db: DbOrTx, q: QuotationDetail, role: Role, prin
   const withNames = { ...(await withPeople(db, q)), companyMissing: await companyMissing(db, q) };
   // Pass 12, 1.2: the PDF and the print page carry quantities, not the rows behind them.
   if (print) return { ...withNames, lines: withNames.lines.map(({ measures: _m, ...l }) => l) };
-  if (!seesCost(role)) return withNames;
+  // 1.3: each line of the list says when the list has moved since it was priced (office screens only).
+  const now = q.kind === 'works' && q.status !== 'cancelled' ? await listNowOf(db, q.lines) : [];
+  const office = { ...withNames, lines: withNames.lines.map((l, i) => ({ ...l, listNow: now[i] ?? null })) };
+  if (!seesCost(role)) return office;
   const costs = await quotationCosts(db, q.id);
   // Pass 11, 2b.4: each works line's cost and margin, and the margin over the lines with a cost.
   const lineCosts = new Map(q.kind === 'works' ? (await worksLinesOf(db, q.id)).map((l) => [l.lineNo, l.costRatePaise]) : []);
-  const lines = q.lines.map((l) => {
+  const lines = office.lines.map((l) => {
     const costRatePaise = lineCosts.get(l.lineNo) ?? null;
     return { ...l, costRatePaise, marginBps: marginBps(l.ratePaise, costRatePaise) };
   });
   // 2b.5: an extra from the list carries our cost then.
   const extraCosts = await db.select({ lineNo: quotationExtras.lineNo, cost: quotationExtras.costRatePaise }).from(quotationExtras).where(eq(quotationExtras.quotationId, q.id)).orderBy(asc(quotationExtras.lineNo));
   return {
-    ...withNames,
+    ...office,
     extras: q.extras.map((e, i) => {
       const costRatePaise = extraCosts[i]?.cost ?? null;
       return { ...e, costRatePaise, marginBps: marginBps(e.ratePaise, costRatePaise) };
@@ -544,6 +548,32 @@ export async function updateQuotation(tx: Tx, id: string, patch: QuotationPatch,
 }
 
 /**
+ * Pass 12, 1.3: a copy of a works quotation for another lead: a new draft through createQuotation
+ * (no number, version 1, dated today with the usual validity, at today's GST rate), its list lines at
+ * today's list (copyLines), its stages, terms and note. The source is not changed; the copy is audited
+ * with the source's number and version.
+ */
+export async function copyQuotation(tx: Tx, sourceId: string, leadId: string, actor: Actor, audit: AuditInfo = {}) {
+  const source = await getQuotation(tx, sourceId);
+  if (source.kind !== 'works') throw new DomainError('COPY_WORKS_ONLY', 422, ERROR_MESSAGES.COPY_WORKS_ONLY);
+  const [lead] = await tx.select({ location: leads.location }).from(leads).where(eq(leads.id, leadId));
+  if (!lead) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown lead');
+  const { lines, copied } = await copyLines(tx, source.lines);
+  const days = await getSetting<number>(tx, 'sales.quote_validity_days');
+  const today = todayIst();
+  const created = await createQuotation(
+    tx,
+    // The site is the new lead's, never the source client's.
+    quotationCreateSchema.parse({ leadId, kind: 'works', quoteDate: today, validUntil: addDays(today, days), siteLocation: lead.location ?? null, lines, stages: source.stages, terms: source.terms, notes: source.notes }),
+    actor,
+    audit,
+  );
+  const from = { id: source.id, docNo: source.docNo, version: source.version };
+  await writeAudit(tx, { actor, ...audit, action: 'copy', entity: 'quotations', entityId: created.id, after: { from } });
+  return { created, copied, from };
+}
+
+/**
  * Sending books "Call about QT-0007 v2" for the lead's owner, QUOTE_FOLLOW_UP_DAYS later but
  * never after the validity date, unless an open call is already due by then (Pass 7, 2.3).
  * The caller holds the lead lock.
@@ -730,6 +760,16 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
       return createQuotation(tx, quotationCreateSchema.parse(input), actor, audit, { docNo: q.docNo!, version: q.version + 1, parentId: q.id });
     });
     return reply.status(201).send(await presentQuotation(app.db, created, req.user.role));
+  });
+
+  // Pass 12, 1.3: a works quotation copied to another lead at today's list.
+  app.post('/api/quotations/:id/copy', { preHandler: writers }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const { leadId } = quoteCopySchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const { created, copied, from } = await app.db.transaction((tx) => copyQuotation(tx, id, leadId, actor, audit));
+    const shown = await presentQuotation(app.db, created, req.user.role);
+    return reply.status(201).send({ ...shown, lines: shown.lines.map((l, i) => ({ ...l, ...copied[i]! })), copiedFrom: from });
   });
 
   // Pass 9, 2.1: the text that goes with the PDF on WhatsApp. Sending stays the /send step below.

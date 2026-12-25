@@ -33,7 +33,7 @@ import { fromDrafts, StagesEditor, stagesProblem, toDrafts } from './StagesEdito
 import { emptyMeasure, measureDrafts, measureInput, MeasureRows, measureTotals, totalText, type MeasureDraft } from './LineMeasures';
 import { TradeRatePicker } from './TradeRatePicker';
 import { LEADS_KEY, quoteKey, QUOTES_KEY, SALES_ROOT, type LeadRow, type QuoteDetail } from './types';
-import { WorksLineMargin, WorksMarginSummary } from './WorksLines';
+import { ListNowNote, WorksLineMargin, WorksMarginSummary } from './WorksLines';
 
 const QTY_OK = /^\d{1,9}(\.\d{1,3})?$/;
 let nextKey = 1;
@@ -54,6 +54,8 @@ export interface WorksLineDraft {
   /** Pass 12, 1.2: the rows behind the quantity; with rows, their total is the quantity. */
   measures: MeasureDraft[];
   measuring: boolean;
+  /** 1.3: what the list says now, when it moved since this line was priced. */
+  listNow?: { sellRatePaise: number | null; active: boolean } | null;
 }
 
 const rupees = (paise: number) => formatINR(paise).replace(/\.00$/, '');
@@ -116,6 +118,7 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
       gstBps: l.gstBps,
       measures: measureDrafts(l.measures ?? []),
       measuring: (l.measures ?? []).length > 0,
+      listNow: l.listNow ?? null,
     })),
   );
   const [stages, setStages] = useState(toDrafts(quote?.stages ?? (DEFAULT_WORKS_STAGES as PaymentStage[])));
@@ -401,6 +404,7 @@ function WorksLineRow({
           <WorksLineMargin ratePaise={rate} costRatePaise={l.costRatePaise} />
         </div>
       </div>
+      <ListNowNote className="pl-8" line={l} rate={rate} onUse={(ratePaise) => onChange({ ratePaise })} />
       <div className="pl-8">
         {l.measuring ? (
           <MeasureRows label={`Line ${n}`} unit={l.unit} rows={l.measures} onChange={(measures) => {
@@ -416,3 +420,4 @@ function WorksLineRow({
     </li>
   );
 }
+

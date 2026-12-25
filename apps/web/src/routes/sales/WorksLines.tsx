@@ -1,6 +1,6 @@
 import { bpsPct, formatINR, marginBps, TRADE_LABEL, TRADE_UNIT_LABEL, worksGstMismatches, worksMargin } from '@aghora/shared';
 import { useMe } from '../../auth';
-import { Card, cn } from '../../components/ui';
+import { Button, Card, cn } from '../../components/ui';
 import { marginText } from './tradeRateParts';
 import type { QuoteDetail, QuoteLine, WorksTotals } from './types';
 
@@ -126,6 +126,7 @@ export function WorksLinesView({ quote }: { quote: QuoteDetail & { works: WorksT
               <p className="font-semibold text-slate-900">{formatINR(l.amountPaise)}</p>
               <WorksLineMargin ratePaise={l.ratePaise} costRatePaise={l.costRatePaise} show />
             </div>
+            <ListNowNote className="sm:col-span-2" line={l} rate={l.ratePaise} />
           </li>
         ))}
       </ol>
@@ -141,5 +142,27 @@ export function WorksLinesView({ quote }: { quote: QuoteDetail & { works: WorksT
         <WorksMarginSummary lines={lines} show />
       </div>
     </Card>
+  );
+}
+
+/** 1.3: "The list now says ₹30 (this quote ₹28)" and Use list rate. Nothing changes until it is pressed. */
+export function ListNowNote({ line, rate, onUse, className }: { line: { listNow?: QuoteLine['listNow'] }; rate: number; onUse?: (ratePaise: number) => void; className?: string }) {
+  const now = line.listNow;
+  if (!now) return null;
+  if (!now.active || now.sellRatePaise == null) {
+    return <p className={cn('text-label text-amber-800', className)}>This line is no longer in use on the rate list. Its rate here stays as it is.</p>;
+  }
+  if (now.sellRatePaise === rate) return null;
+  return (
+    <p className={cn('flex flex-wrap items-center gap-2 text-label text-amber-800', className)}>
+      <span>
+        The list now says {rupees(now.sellRatePaise)} (this quote {rupees(rate)})
+      </span>
+      {onUse && (
+        <Button variant="ghost" size="sm" className="text-blue-700" onClick={() => onUse(now.sellRatePaise!)}>
+          Use list rate
+        </Button>
+      )}
+    </p>
   );
 }

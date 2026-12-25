@@ -220,3 +220,56 @@ export async function linkExtras(tx: Tx, extras: readonly QuoteExtra[], snaps: M
     return held ? { tradeRateId: rate.id, unit: held.unit, costRatePaise: held.costRatePaise } : { tradeRateId: rate.id, unit: TRADE_UNIT_LABEL[rate.unit], costRatePaise: rate.costRatePaise };
   });
 }
+
+// --- Pass 12, 1.3: a copy at today's list, and "the list has changed since" ---------------------
+
+/** What the copy of a line says about it: the source's rate when today's list differs, or that it was kept as typed. */
+export interface CopiedLine {
+  copiedRatePaise: number | null;
+  keptAsTyped: boolean;
+}
+
+/**
+ * The lines of a copy: a line of the list takes today's selling rate (and, when saved, today's cost);
+ * when that differs from the source line's rate, `copiedRatePaise` keeps the source's. A list line no
+ * longer active, or with no selling rate today, is kept as a typed line at the source's rate. A typed
+ * line keeps its rate. Measurement rows are not copied.
+ */
+export async function copyLines(db: DbOrTx, source: ReadonlyArray<{ tradeRateId: string | null; trade: Trade; description: string; unit: TradeUnit; qty: string; ratePaise: number }>): Promise<{ lines: WorksLine[]; copied: CopiedLine[] }> {
+  const ids = [...new Set(source.map((l) => l.tradeRateId).filter((x): x is string => !!x))];
+  const listed = new Map((ids.length ? await db.select().from(tradeRates).where(inArray(tradeRates.id, ids)) : []).map((r) => [r.id, r]));
+  const lines: WorksLine[] = [];
+  const copied: CopiedLine[] = [];
+  for (const l of source) {
+    const rate = l.tradeRateId ? listed.get(l.tradeRateId) : undefined;
+    if (rate && rate.active && rate.sellRatePaise != null) {
+      lines.push({ tradeRateId: rate.id, trade: rate.trade, description: l.description, unit: rate.unit, qty: l.qty, ratePaise: rate.sellRatePaise });
+      copied.push({ copiedRatePaise: rate.sellRatePaise !== l.ratePaise ? l.ratePaise : null, keptAsTyped: false });
+    } else {
+      lines.push({ tradeRateId: null, trade: l.trade, description: l.description, unit: l.unit, qty: l.qty, ratePaise: l.ratePaise });
+      copied.push({ copiedRatePaise: null, keptAsTyped: !!l.tradeRateId });
+    }
+  }
+  return { lines, copied };
+}
+
+/** What the list says now about a line of it, when that differs from what the quotation was priced at. */
+export interface ListNow {
+  sellRatePaise: number | null;
+  active: boolean;
+}
+
+/**
+ * For each line of the list on a quotation: the list's selling rate today and whether the line is in
+ * use, filled only when the selling rate differs from the line's list rate or the line is no longer
+ * active; null otherwise and for a typed line. Read only: nothing changes unless the user takes it.
+ */
+export async function listNowOf(db: DbOrTx, lines: ReadonlyArray<{ tradeRateId: string | null; listRatePaise: number | null }>): Promise<Array<ListNow | null>> {
+  const ids = [...new Set(lines.map((l) => l.tradeRateId).filter((x): x is string => !!x))];
+  const listed = new Map((ids.length ? await db.select({ id: tradeRates.id, sellRatePaise: tradeRates.sellRatePaise, active: tradeRates.active }).from(tradeRates).where(inArray(tradeRates.id, ids)) : []).map((r) => [r.id, r]));
+  return lines.map((l) => {
+    const r = l.tradeRateId ? listed.get(l.tradeRateId) : undefined;
+    if (!r || (r.active && r.sellRatePaise === l.listRatePaise)) return null;
+    return { sellRatePaise: r.sellRatePaise, active: r.active };
+  });
+}
