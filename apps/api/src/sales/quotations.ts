@@ -60,7 +60,7 @@ import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './c
 import { addFollowUp, advanceLead, logActivity } from './leads.js';
 import { revisionChanged } from '../db/revision.js';
 import { seesCost } from './tiers.js';
-import { prepareWorks, worksLinesOf, worksSnaps, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
+import { extraSnaps, linkExtras, prepareWorks, worksLinesOf, worksSnaps, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
 
 const DOC_TYPE = 'quotation';
 const idParams = z.object({ id: z.string().uuid() });
@@ -82,6 +82,8 @@ interface Prepared {
 interface Held {
   costs?: Map<QuoteTier, number | null>;
   works?: Map<string, WorksSnap>;
+  /** 2b.5: our cost per list line used as an extra. */
+  extras?: Map<string, number | null>;
 }
 
 type Input = Omit<QuotationCreate, 'leadId'>;
@@ -106,6 +108,7 @@ async function prepare(db: Tx, leadId: string, input: Input, held: Held = {}): P
   if (input.kind === 'works') return prepareWorksQuotation(db, input, gstBps, held.works);
   const builtUpSqft = sumAreas(input.floors.map((f) => f.areaSqft));
   const extras = input.extras ?? [];
+  const links = await linkExtras(db, extras, held.extras);
   const tiers = QUOTE_TIERS.map((tier) => {
     const list = card.get(tier);
     if (!list) throw new Error(`Rate card tier missing: ${tier}`);
@@ -147,7 +150,7 @@ async function prepare(db: Tx, leadId: string, input: Input, held: Held = {}): P
     },
     floors: input.floors.map((f, i) => ({ lineNo: i + 1, name: f.name, areaSqft: f.areaSqft })),
     tiers,
-    extras: extras.map((e, i) => ({ lineNo: i + 1, description: e.description, qty: e.qty, unit: e.unit, ratePaise: e.ratePaise, amountPaise: extraLinePaise(e) })),
+    extras: extras.map((e, i) => ({ lineNo: i + 1, description: e.description, qty: e.qty, unit: links[i]!.unit, ratePaise: e.ratePaise, amountPaise: extraLinePaise(e), tradeRateId: links[i]!.tradeRateId, costRatePaise: links[i]!.costRatePaise })),
     stages: input.stages.map((s, i) => ({ lineNo: i + 1, name: s.name, bps: s.bps })),
     lines: [],
   };
@@ -192,7 +195,7 @@ async function prepareWorksQuotation(db: Tx, input: Input, gstBps: number, snaps
 
 /** What a quotation holds now, for re-pricing it or a revision of it. */
 async function heldBy(db: DbOrTx, id: string): Promise<Held> {
-  return { costs: await quotationCosts(db, id), works: await worksSnaps(db, id) };
+  return { costs: await quotationCosts(db, id), works: await worksSnaps(db, id), extras: await extraSnaps(db, id) };
 }
 
 /** Check what the operator reviewed against the authoritative, locked master data. */
@@ -258,7 +261,7 @@ export async function getQuotation(db: DbOrTx, id: string) {
     floors: floors.map((f) => ({ name: f.name, areaSqft: areaOut(f.areaSqft)! })),
     // Our cost never travels with the commercial document (Pass 7, 2.2): see presentQuotation.
     tiers: tiers.map(({ id: _id, quotationId: _q, costRatePaise: _cost, ...t }) => t),
-    extras: extras.map((e) => ({ description: e.description, qty: areaOut(e.qty)!, unit: e.unit, ratePaise: e.ratePaise, amountPaise: e.amountPaise })),
+    extras: extras.map((e) => ({ tradeRateId: e.tradeRateId, description: e.description, qty: areaOut(e.qty)!, unit: e.unit, ratePaise: e.ratePaise, amountPaise: e.amountPaise })),
     stages: stages.map((s) => ({ name: s.name, bps: s.bps })),
     // Pass 11, 2b.3: a works quotation's lines (our cost travels only through presentQuotation) and totals.
     lines: lines.map(({ costRatePaise: _cost, ...l }) => l),
@@ -318,8 +321,14 @@ async function presentQuotation(db: DbOrTx, q: QuotationDetail, role: Role, prin
     const costRatePaise = lineCosts.get(l.lineNo) ?? null;
     return { ...l, costRatePaise, marginBps: marginBps(l.ratePaise, costRatePaise) };
   });
+  // 2b.5: an extra from the list carries our cost then.
+  const extraCosts = await db.select({ lineNo: quotationExtras.lineNo, cost: quotationExtras.costRatePaise }).from(quotationExtras).where(eq(quotationExtras.quotationId, q.id)).orderBy(asc(quotationExtras.lineNo));
   return {
     ...withNames,
+    extras: q.extras.map((e, i) => {
+      const costRatePaise = extraCosts[i]?.cost ?? null;
+      return { ...e, costRatePaise, marginBps: marginBps(e.ratePaise, costRatePaise) };
+    }),
     tiers: q.tiers.map((t) => {
       const costRatePaise = costs.get(t.tier) ?? null;
       return { ...t, costRatePaise, marginBps: marginBps(t.ratePaise, costRatePaise) };
@@ -341,7 +350,7 @@ function asInput(q: QuotationDetail): Input {
     siteLocation: q.siteLocation,
     floors: q.floors,
     tiers: q.tiers.map((t) => ({ tier: t.tier, ratePaise: t.ratePaise })),
-    extras: q.extras.map((e) => ({ description: e.description, qty: e.qty, unit: e.unit, ratePaise: e.ratePaise })),
+    extras: q.extras.map((e) => ({ tradeRateId: e.tradeRateId, description: e.description, qty: e.qty, unit: e.unit, ratePaise: e.ratePaise })),
     stages: q.stages,
     terms: q.terms,
     notes: q.notes,

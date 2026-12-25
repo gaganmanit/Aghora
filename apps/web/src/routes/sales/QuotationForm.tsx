@@ -14,11 +14,12 @@ import {
   sumAreas,
   tierAmounts,
   TIER_LABEL,
+  TRADE_UNIT_LABEL,
   type PaymentStage,
   type QuoteTier,
 } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, MapPin, Plus, ScrollText, Trash2 } from 'lucide-react';
+import { Layers, ListPlus, MapPin, Plus, ScrollText, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
 import { QuotationPricingReview } from './QuotationPricingReview';
@@ -27,7 +28,9 @@ import { MoneyInput } from '../../components/MoneyInput';
 import { Button, Callout, Card, cn, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea } from '../../components/ui';
 import { useSettings } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
-import { areaText, fieldErrors, orNull } from './form';
+import { areaText, fieldErrors, livePaise, orNull } from './form';
+import { TradeRatePicker } from './TradeRatePicker';
+import { WorksLineMargin } from './WorksLines';
 import { tierStyle, useTiers } from './parts';
 import { TierNotice } from './TierNotice';
 import { readPreview, rememberPreview, TierChoice } from './TierChoice';
@@ -43,6 +46,9 @@ interface FloorDraft {
 }
 interface ExtraDraft {
   key: number;
+  /** Pass 11, 2b.5: from the trade rate list, with our cost then (shown to the owner and the manager). */
+  tradeRateId: string | null;
+  costRatePaise: number | null;
   description: string;
   qty: string;
   unit: string;
@@ -129,11 +135,12 @@ function Inner({
     quote ? quote.floors.map((f) => ({ key: nextKey++, name: f.name, area: String(Number(f.areaSqft)) })) : [{ key: nextKey++, name: 'Ground floor', area: '' }, { key: nextKey++, name: 'First floor', area: '' }],
   );
   const [rates, setRates] = useState<Record<QuoteTier, number | null>>(() => Object.fromEntries(QUOTE_TIERS.map((t) => [t, quote?.tiers.find((x) => x.tier === t)?.ratePaise ?? listRate(t)])) as Record<QuoteTier, number | null>);
-  const [extras, setExtras] = useState<ExtraDraft[]>(quote ? quote.extras.map((e) => ({ key: nextKey++, description: e.description, qty: String(Number(e.qty)), unit: e.unit, ratePaise: e.ratePaise })) : []);
+  const [extras, setExtras] = useState<ExtraDraft[]>(quote ? quote.extras.map((e) => ({ key: nextKey++, tradeRateId: e.tradeRateId ?? null, costRatePaise: e.costRatePaise ?? null, description: e.description, qty: String(Number(e.qty)), unit: e.unit, ratePaise: e.ratePaise })) : []);
   const [stages, setStages] = useState(toDrafts(quote?.stages ?? defaultStages));
   const [terms, setTerms] = useState(quote?.terms ?? DEFAULT_QUOTE_TERMS);
   const [notes, setNotes] = useState(quote?.notes ?? '');
   const [tried, setTried] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   const pickLead = (id: string) => {
     setLeadId(id);
@@ -171,7 +178,7 @@ function Inner({
     siteLocation: orNull(siteLocation),
     floors: floors.map((f) => ({ name: f.name.trim(), areaSqft: areaText(f.area) })),
     tiers: QUOTE_TIERS.map((t) => ({ tier: t, ratePaise: rates[t] ?? 0 })),
-    extras: extras.map((e) => ({ description: e.description.trim(), qty: areaText(e.qty), unit: e.unit.trim(), ratePaise: e.ratePaise ?? 0 })),
+    extras: extras.map((e) => ({ ...(e.tradeRateId ? { tradeRateId: e.tradeRateId } : {}), description: e.description.trim(), qty: areaText(e.qty), unit: e.unit.trim(), ratePaise: e.ratePaise ?? 0 })),
     stages: fromDrafts(stages),
     terms: orNull(terms),
     notes: orNull(notes),
@@ -391,13 +398,14 @@ function Inner({
                     <Input inputMode="decimal" className="text-right tabular-nums" value={x.qty} onChange={(ev) => setExtra(x.key, { qty: ev.target.value })} />
                   </Field>
                   <Field compact label="Unit" error={e('unit')}>
-                    <Input value={x.unit} maxLength={20} onChange={(ev) => setExtra(x.key, { unit: ev.target.value })} />
+                    {x.tradeRateId ? <p className="pt-2 text-sm text-slate-700">{x.unit}</p> : <Input value={x.unit} maxLength={20} onChange={(ev) => setExtra(x.key, { unit: ev.target.value })} />}
                   </Field>
                   <Field compact label="Rate" error={e('ratePaise') && 'Enter the rate'}>
                     <MoneyInput align="right" value={x.ratePaise} onChange={(v) => setExtra(x.key, { ratePaise: v })} />
                   </Field>
                   <div className="sm:pt-6 sm:text-right">
                     <span className="text-sm font-medium text-slate-900 tabular-nums">{formatINR(amount)}</span>
+                    {x.tradeRateId && <WorksLineMargin ratePaise={livePaise(x.ratePaise)} costRatePaise={x.costRatePaise} />}
                   </div>
                   <IconButton icon={Trash2} label={`Remove extra ${i + 1}`} size="sm" className="sm:mt-6" onClick={() => setExtras((xs) => xs.filter((y) => y.key !== x.key))} />
                 </li>
@@ -406,8 +414,11 @@ function Inner({
           </ol>
         )}
         <div className="border-t border-slate-200 bg-slate-50/60 px-4 py-2 md:px-5">
-          <Button variant="ghost" size="sm" icon={Plus} className="text-blue-700" disabled={extras.length >= 30} onClick={() => setExtras((xs) => [...xs, { key: nextKey++, description: '', qty: '1', unit: 'lot', ratePaise: null }])}>
+          <Button variant="ghost" size="sm" icon={Plus} className="text-blue-700" disabled={extras.length >= 30} onClick={() => setExtras((xs) => [...xs, { key: nextKey++, tradeRateId: null, costRatePaise: null, description: '', qty: '1', unit: 'lot', ratePaise: null }])}>
             Add extra
+          </Button>
+          <Button variant="ghost" size="sm" icon={ListPlus} className="text-blue-700" disabled={extras.length >= 30} onClick={() => setPicking(true)}>
+            Add from the rate list
           </Button>
         </div>
       </Card>
@@ -442,6 +453,13 @@ function Inner({
           </Button>
         </div>
       </StickyBar>
+      {picking && (
+        <TradeRatePicker
+          picked={new Set(extras.map((x) => x.tradeRateId).filter((x): x is string => !!x))}
+          onPick={(r) => setExtras((xs) => (xs.length >= 30 ? xs : [...xs, { key: nextKey++, tradeRateId: r.id, costRatePaise: r.costRatePaise ?? null, description: r.description, qty: '1', unit: TRADE_UNIT_LABEL[r.unit], ratePaise: r.sellRatePaise }]))}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </form>
   );
 }

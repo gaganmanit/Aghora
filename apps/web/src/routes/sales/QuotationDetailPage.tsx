@@ -32,7 +32,7 @@ import { ConvertDrawer } from './ConvertDrawer';
 import { QuoteStatusBadge, TierChip, tierStyle } from './parts';
 import { QuotationForm } from './QuotationForm';
 import { WorksQuotationForm } from './WorksQuotationForm';
-import { WorksLinesView } from './WorksLines';
+import { WorksLineMargin, WorksLinesView } from './WorksLines';
 import { lostChoice, LostReasonPicker } from './LostReasons';
 import { readPreview, rememberPreview, TierChoice } from './TierChoice';
 import { QuotationChangesSection } from './QuotationChanges';
@@ -408,7 +408,10 @@ function QuoteView({ quote }: { quote: QuoteDetail }) {
                       <td className="px-3 py-2.5 text-right whitespace-nowrap text-slate-500 tabular-nums">
                         {Number(x.qty).toLocaleString('en-IN')} {x.unit} × {formatINR(x.ratePaise)}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-medium whitespace-nowrap text-slate-900 tabular-nums md:px-5">{formatINR(x.amountPaise)}</td>
+                      <td className="px-4 py-2.5 text-right font-medium whitespace-nowrap text-slate-900 tabular-nums md:px-5">
+                        {formatINR(x.amountPaise)}
+                        {x.tradeRateId && <WorksLineMargin ratePaise={x.ratePaise} costRatePaise={x.costRatePaise} show />}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

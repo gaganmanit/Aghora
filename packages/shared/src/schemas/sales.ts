@@ -121,6 +121,8 @@ export const followUpDoneSchema = z
 export const quoteFloorSchema = z.object({ name: text(40), areaSqft: areaSchema }).strict();
 export const quoteExtraSchema = z
   .object({
+    /** Pass 11, 2b.5: the line of the trade rate list this extra comes from; null when typed. */
+    tradeRateId: uuid.nullish(),
     description: text(200),
     qty: areaSchema,
     unit: text(20),

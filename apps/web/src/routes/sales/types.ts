@@ -208,6 +208,10 @@ export interface QuoteTierLine {
 }
 
 export interface QuoteExtra {
+  /** Pass 11, 2b.5: the line of the trade rate list it comes from; our cost reaches the owner and the manager only. */
+  tradeRateId?: string | null;
+  costRatePaise?: number | null;
+  marginBps?: number | null;
   description: string;
   qty: string;
   unit: string;

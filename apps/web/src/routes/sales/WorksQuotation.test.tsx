@@ -127,6 +127,32 @@ describe('a trade works quotation (Pass 11, 2b.3)', () => {
   });
 });
 
+describe('a whole-house quotation with trade extras (Pass 11, 2b.5)', () => {
+  it('the turnkey form adds an extra from the rate list', async () => {
+    serve('manager');
+    let sent: Record<string, any> | null = null;
+    server.use(http.post('/api/quotations', async ({ request }) => {
+      sent = (await request.json()) as Record<string, any>;
+      return HttpResponse.json({ code: 'VALIDATION', message: 'Stop here' }, { status: 422 });
+    }));
+    renderApp(`/quotations/new?leadId=${LEAD.id}`);
+    await screen.findByLabelText('Smart rate per sq ft');
+    await userEvent.type(screen.getByLabelText('Floor 1 area'), '1000');
+    await userEvent.type(screen.getByLabelText('Floor 2 area'), '800');
+    await userEvent.click(screen.getByRole('button', { name: 'Add from the rate list' }));
+    const picker = await screen.findByRole('dialog', { name: 'Add from the rate list' });
+    await userEvent.click(within(picker).getByRole('button', { name: 'Add Brickwork 9 inch in CM 1:6' }));
+    await userEvent.click(within(picker).getByRole('button', { name: 'Done' }));
+    // The rate comes from the list; the manager sees our cost, never printed.
+    expect(screen.getByDisplayValue('Brickwork 9 inch in CM 1:6')).toBeTruthy();
+    expect(screen.getByText('cu m')).toBeTruthy();
+    expect(screen.getByText('Our cost ₹6,000 · Margin 20%')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    expect(sent!.extras).toEqual([{ tradeRateId: RATES[1]!.id, description: 'Brickwork 9 inch in CM 1:6', qty: '1', unit: 'cu m', ratePaise: 750_000 }]);
+  });
+});
+
 const line = (p: Partial<QuoteLine>): QuoteLine => ({
   lineNo: 1, tradeRateId: PAINT.id, trade: 'painting', description: 'Plastic emulsion, 2 coats on putty', unit: 'sqft', qty: '1200.000',
   ratePaise: 2800, listRatePaise: 2800, sac: '9954', gstBps: 1800, amountPaise: 3_360_000, ...p,

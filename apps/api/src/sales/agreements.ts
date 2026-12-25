@@ -29,7 +29,8 @@ export function agreementQuoteSnapshot(q: QuotationDetail) {
     siteLocation: q.siteLocation, builtUpSqft: q.builtUpSqft, gstBps: q.gstBps,
     discountBps: q.discountBps, terms: q.terms,
     lead: { id: q.lead.id, name: client.name, phone: client.phone, email: client.email, location: client.location },
-    floors: q.floors, tiers: q.tiers, extras: q.extras, stages: q.stages,
+    // Pass 11, 2b.5: an extra's link to the rate list is internal; leaving it out keeps every saved basis the same.
+    floors: q.floors, tiers: q.tiers, extras: q.extras.map(({ tradeRateId: _list, ...e }) => e), stages: q.stages,
   };
 }
 
