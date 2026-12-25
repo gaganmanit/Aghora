@@ -47,6 +47,7 @@ import { worksRoutes } from './works/routes.js';
 import { worksBillRoutes } from './works/billRoutes.js';
 import { projectCodeRoutes } from './sales/projectCode.js';
 import { worksGroup3Routes } from './works/group3Routes.js';
+import { worksGroup4Routes } from './works/group4Routes.js';
 
 export async function buildApp(opts: { db: Db; config: Config; mailer?: Mailer }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -107,6 +108,7 @@ export async function buildApp(opts: { db: Db; config: Config; mailer?: Mailer }
   await app.register(worksBillRoutes);
   await app.register(projectCodeRoutes);
   await app.register(worksGroup3Routes);
+  await app.register(worksGroup4Routes);
 
   return app;
 }

@@ -471,3 +471,37 @@ export function suggestTrade(description: string): Trade | null {
   for (const [re, trade] of TRADE_WORDS) if (re.test(description)) return trade;
   return null;
 }
+
+// --- Group 4, 4.2: his rate beside our cost, in the line's unit -----------------------------------
+
+/** A contractor's typed unit read as a unit of the trade list ("sq m", "Sqm", "SQM" → sqm), or null. */
+export function unitOf(uom: string): TradeUnit | null {
+  const k = uom.toLowerCase().replace(/[\s.]/g, "");
+  const map: Record<string, TradeUnit> = {
+    sqft: "sqft", sft: "sqft", sf: "sqft", sqm: "sqm", sqmt: "sqm", m2: "sqm",
+    cum: "cum", cumt: "cum", m3: "cum", cft: "cft", cuft: "cft",
+    rft: "rft", ft: "rft", rmt: "rmt", rm: "rmt", m: "rmt", mtr: "rmt",
+    nos: "nos", no: "nos", each: "nos", point: "point", points: "point", pt: "point",
+    kg: "kg", kgs: "kg", mt: "mt", tonne: "mt", ton: "mt", lumpsum: "lump_sum", ls: "lump_sum", job: "lump_sum",
+  };
+  return map[k] ?? null;
+}
+
+/** Size of each unit in the smallest unit of its kind; units of one kind convert into each other. */
+const UNIT_SIZE: Partial<Record<TradeUnit, [string, number]>> = {
+  sqft: ["area", 1], sqm: ["area", 10.7639104],
+  cft: ["volume", 1], cum: ["volume", 35.3146667],
+  rft: ["length", 1], rmt: ["length", 3.2808399],
+  kg: ["weight", 1], mt: ["weight", 1000],
+};
+
+/**
+ * A rate per `from` as a rate per `to` (rounded paise), or null when the two cannot be compared:
+ * a different kind of unit, or a unit not known. The same unit compares as it is.
+ */
+export function ratePerUnit(ratePaise: number, from: TradeUnit, to: TradeUnit): number | null {
+  if (from === to) return ratePaise;
+  const a = UNIT_SIZE[from], b = UNIT_SIZE[to];
+  if (!a || !b || a[0] !== b[0]) return null;
+  return Math.round((ratePaise * b[1]) / a[1]);
+}

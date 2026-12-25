@@ -23,6 +23,7 @@ import { dmsDocuments } from './dms.js';
 import { items } from './procurement.js';
 import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
 import { TRADES } from '@aghora/shared';
+import { jobLines, jobMeasurements } from './sales.js';
 
 /**
  * Contractors (M8): the contract profile of a contractor party, material norms, rate cards,
@@ -222,9 +223,14 @@ export const workOrderItems = pgTable(
     sac: text('sac'),
     normId: uuid('norm_id').references(() => materialNorms.id),
     amountPaise: money('amount_paise'),
+    /** Pass 12, 4.2 (0155): the works job line this item does, and why his rate is above our cost. */
+    jobLineId: uuid('job_line_id').references(() => jobLines.id),
+    overCostReason: text('over_cost_reason'),
   },
   (t) => [
     unique('work_order_items_line_unique').on(t.workOrderId, t.lineNo),
+    check('work_order_items_over_cost_reason_check', sql`${t.overCostReason} is null or length(btrim(${t.overCostReason})) between 5 and 300`),
+    index('work_order_items_job_line_idx').on(t.jobLineId),
     check('work_order_items_qty_check', sql`${t.qty} > 0 and ${t.ratePaise} > 0 and ${t.amountPaise} >= 0`),
   ],
 );
@@ -306,6 +312,8 @@ export const measurementBooks = pgTable(
     status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
     raBillId: uuid('ra_bill_id').references((): AnyPgColumn => raBills.id),
+    /** Pass 12, 4.2 (0155): the verified client measurement this book is a copy of. */
+    jobMeasurementId: uuid('job_measurement_id').references(() => jobMeasurements.id),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -319,6 +327,7 @@ export const measurementBooks = pgTable(
     index('measurement_books_wo_idx').on(t.workOrderId),
     index('measurement_books_status_idx').on(t.status),
     index('measurement_books_ra_idx').on(t.raBillId),
+    uniqueIndex('measurement_books_job_copy_unique').on(t.workOrderId, t.jobMeasurementId).where(sql`${t.jobMeasurementId} is not null and ${t.status} <> 'cancelled'`),
   ],
 );
 

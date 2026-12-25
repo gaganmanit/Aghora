@@ -151,6 +151,8 @@ export async function getMeasurement(db: DbOrTx, id: string) {
       raBillId: measurementBooks.raBillId,
       raBillNo: raBills.docNo,
       raBillStatus: raBills.status,
+      /** Pass 12, 4.2: the client measurement this book is a copy of. */
+      jobMeasurementId: measurementBooks.jobMeasurementId,
       createdBy: measurementBooks.createdBy,
       createdAt: measurementBooks.createdAt,
       updatedAt: measurementBooks.updatedAt,
@@ -325,7 +327,7 @@ export async function updateMeasurement(tx: Tx, id: string, patch: MbPatch, user
   return after;
 }
 
-type MbDoc = WorkflowDoc & { mbDate: string; workOrderId: string; raBillId: string | null };
+type MbDoc = WorkflowDoc & { mbDate: string; workOrderId: string; raBillId: string | null; jobMeasurementId: string | null };
 
 const docColumns = {
   id: measurementBooks.id,
@@ -336,6 +338,7 @@ const docColumns = {
   createdBy: measurementBooks.createdBy,
   workOrderId: measurementBooks.workOrderId,
   raBillId: measurementBooks.raBillId,
+  jobMeasurementId: measurementBooks.jobMeasurementId,
 };
 
 registerDocType<MbDoc>(DOC_TYPE, {
@@ -354,7 +357,9 @@ registerDocType<MbDoc>(DOC_TYPE, {
   async beforeSubmit(tx, doc) {
     const [wo] = await tx.select().from(workOrders).where(eq(workOrders.id, doc.workOrderId));
     if (!wo || wo.status !== 'posted' || wo.workStatus !== 'open') throw notOpen();
-    if (!(await hasAttachment(tx, DOC_TYPE, doc.id))) {
+    // Pass 12, 4.2: a copy of the client's measurement is met by that sheet's photos.
+    const photographed = (await hasAttachment(tx, DOC_TYPE, doc.id)) || (!!doc.jobMeasurementId && (await hasAttachment(tx, 'job_measurement', doc.jobMeasurementId)));
+    if (!photographed) {
       throw new DomainError('PHOTO_REQUIRED', 422, 'Add at least one site photo of the measured work before submitting');
     }
   },

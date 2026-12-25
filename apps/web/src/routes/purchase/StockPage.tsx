@@ -368,11 +368,13 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
   const theirOrders = (siteOrders.data ?? []).filter((wo) => wo.contractorId === contractorId);
   const chooseOrder = !intent && theirOrders.length > 1;
   const orderError = chooseOrder && !theirOrders.some((wo) => wo.id === workOrderId) ? ERROR_MESSAGES.WORK_ORDER_REQUIRED : undefined;
-  // Pass 12, 3.7: on a works site, the trade the material is for; pre-picked from the item's norms.
+  // Pass 12, 3.7: on a works site, the trade the material is for; pre-picked from the item's norms,
+  // or (4.2) from the work order it is issued for.
   const [pickedTrade, setPickedTrade] = useState<string | null>(null);
+  const tradeOrderId = workOrderId || (theirOrders.length === 1 ? theirOrders[0]!.id : '');
   const tradeOptions = useQuery({
-    queryKey: [...STOCK_KEY, 'issue-trades', actorId, projectId, itemId],
-    queryFn: () => api<{ trades: Array<{ trade: string; label: string }>; suggested: string | null }>(`/api/stock/issue-trades?projectId=${projectId}${itemId ? `&itemId=${itemId}` : ''}`),
+    queryKey: [...STOCK_KEY, 'issue-trades', actorId, projectId, itemId, tradeOrderId],
+    queryFn: () => api<{ trades: Array<{ trade: string; label: string }>; suggested: string | null }>(`/api/stock/issue-trades?projectId=${projectId}${itemId ? `&itemId=${itemId}` : ''}${tradeOrderId ? `&workOrderId=${tradeOrderId}` : ''}`),
     enabled: !!projectId && !intent,
     retry: false,
   });

@@ -209,6 +209,10 @@ export const woItemSchema = z
     qty: positiveQtySchema,
     /** Defaults to the card's rate; a different rate is an override the owner must accept. */
     ratePaise: ratePaise.nullish(),
+    /** Pass 12, 4.2: the works job line this item does (an owner or a manager links it). */
+    jobLineId: uuid.nullish(),
+    /** Pass 12, 4.2: why his rate is above our cost on the line. */
+    overCostReason: z.string().trim().min(5, "Say why in 5 to 300 characters").max(300).nullish(),
   })
   .strict();
 export type WoItemInput = z.infer<typeof woItemSchema>;
@@ -614,3 +618,42 @@ export type WorkBeforeErp = z.infer<typeof workBeforeErpSchema>;
 
 /** Shown with the TDS of work settled before the ERP. */
 export const WORK_BEFORE_ERP_NOTE = "Work settled before the ERP is never billed, and nothing posts for it: the money is in the opening balances. Its TDS counts in the year's total only. CA to confirm.";
+
+// --- Pass 12, 4.2: a work order from a works job's lines ------------------------------------------
+
+/** One ticked job line: his rate card item, the quantity, and his rate when it differs from the card. */
+export const woFromJobLineSchema = z
+  .object({
+    jobLineId: uuid,
+    rateItemId: uuid,
+    qty: positiveQtySchema,
+    ratePaise: ratePaise.nullish(),
+    overCostReason: z.string().trim().min(5, "Say why in 5 to 300 characters").max(300).nullish(),
+  })
+  .strict();
+
+/** POST /api/bookings/:id/work-order: the work order's own fields, with the job's lines in place of items. */
+export const woFromJobSchema = z
+  .object({
+    contractorId: uuid,
+    /** Left out: the card of the items picked (they must all be on one card). */
+    rateCardId: uuid.nullish(),
+    contractModel: z.enum(CONTRACT_MODELS),
+    title: text(200),
+    scope: text(4000).nullish(),
+    woDate: dateSchema,
+    startDate: dateSchema.nullish(),
+    endDate: dateSchema.nullish(),
+    retentionBps: bps,
+    advancePaise: paise.default(0),
+    advanceRecoveryBps: bps.default(0),
+    tdsSection: z.enum(CONTRACT_TDS_SECTIONS).nullish(),
+    terms: text(4000).nullish(),
+    lines: z.array(woFromJobLineSchema).min(1, "Tick at least one line of the job").max(200),
+  })
+  .strict()
+  .superRefine(woRules);
+export type WoFromJob = z.infer<typeof woFromJobSchema>;
+
+/** POST /api/work-orders/:id/copy-job-measurement. */
+export const copyJobMeasurementSchema = z.object({ jobMeasurementId: uuid }).strict();

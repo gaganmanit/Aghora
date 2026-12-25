@@ -59,6 +59,7 @@ import { WoForm } from './WoForm';
 import { WoShareButton } from './ContractorShare';
 import { PayAdvanceButton } from './PayAdvanceDialog';
 import { WoBeforeErp } from './WoBeforeErp';
+import { CopyClientMeasurement, JobLineNote } from './WoJobLinks';
 import { CloseAcknowledge, FinalAccountCard, finalAccountKey } from './WoFinalAccount';
 import { openVariation, VariationsCard, VaryOrderButton } from './WoVariation';
 
@@ -207,6 +208,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
       cell: (i) => (
         <div className="min-w-44">
           <p className="font-medium text-slate-900">{i.description}</p>
+          <JobLineNote item={i} />
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-label text-slate-500">
             {[i.sac && `SAC ${i.sac}`, i.normName && `Norm: ${i.normName}`].filter(Boolean).join(' · ')}
             {i.rateOverride && (
@@ -479,6 +481,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-[15px] font-medium text-slate-900">{i.description}</p>
+                      <JobLineNote item={i} />
                       <p className="text-label text-slate-500">
                         {qtyUnit(i.qty, i.uom)}
                         {hasMoney ? ` @ ${formatINR(i.ratePaise ?? 0)}` : ''}
@@ -600,6 +603,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
               )}
             </Card>
           )}
+          {issued && wo.workStatus === 'open' && (me.role === 'owner' || me.role === 'manager') && wo.items.some((i) => i.jobLineId) && <CopyClientMeasurement woId={wo.id} />}
           {issued && office && <WoBeforeErp wo={wo} canEnter={wo.workStatus === 'open' && can(me.role, 'contracts.manage')} />}
           {issued && office && <FinalAccountCard woId={wo.id} />}
           <DocHistory title="Timeline" history={wo.history} created={{ at: wo.createdAt, by: wo.createdByName }} stepLabels={WO_STEPS} statusOf={woStatusOf} />

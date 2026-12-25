@@ -28,6 +28,8 @@ const WorksFinalAccountPrintPage = lazyPage(() => import('./routes/works/WorksFi
 // Pass 12, Group 3: the job's material list (3.6) and the client's material (3.9).
 const MaterialListPage = lazyPage(() => import('./routes/works/MaterialList'), 'MaterialListPage');
 const ClientMaterialPage = lazyPage(() => import('./routes/works/ClientMaterial'), 'ClientMaterialPage');
+// Pass 12, Group 4: cost and profit per line.
+const WoFromJobPage = lazyPage(() => import('./routes/works/WoFromJob'), 'WoFromJobPage');
 const WorksHandoverPage = lazyPage(() => import('./routes/quality/WorksHandover'), 'WorksHandoverPage');
 const WorksNotePage = lazyPage(() => import('./routes/quality/WorksHandover'), 'WorksNotePage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
@@ -1098,6 +1100,19 @@ const worksFinalAccountPrintRoute = detailRoute('/bookings/$id/works-final-accou
 const materialListRoute = detailRoute('/bookings/$id/material-list', '/bookings', MaterialListPage);
 // Pass 12, 3.9: material the client supplies, from the Job screen.
 const clientMaterialRoute = detailRoute('/jobs/$id/client-material', '/jobs', ClientMaterialPage);
+// Pass 12, 4.2: a work order from the job's lines (owner and manager: it shows our cost).
+const woFromJobRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/jobs/$id/work-order',
+  beforeLoad: ({ context }: { context: { queryClient: QueryClient } }) => {
+    const me = context.queryClient.getQueryData(meQuery.queryKey);
+    if (me && me.role !== 'owner' && me.role !== 'manager') throw redirect({ to: '/' });
+  },
+  component: function WoFromJobRoute() {
+    const { id } = woFromJobRoute.useParams();
+    return <WoFromJobPage key={id} id={id} />;
+  },
+});
 // Pass 12, 3.11: Hand over the job (a works booking's completion note) and its print.
 const worksHandoverRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -1159,6 +1174,7 @@ const routeTree = rootRoute.addChildren([
     worksFinalAccountPrintRoute,
     materialListRoute,
     clientMaterialRoute,
+    woFromJobRoute,
     worksHandoverRoute,
     worksNoteRoute,
     newRaRoute,

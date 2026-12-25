@@ -201,6 +201,11 @@ export interface WoItem {
   /** Pass 11, 3.4: done and settled before the ERP; counts towards the quantity, never billed. */
   beforeErpQty?: string;
   exceeds: boolean;
+  /** Pass 12, 4.2: the works job line this item does, and why his rate is above our cost (office). */
+  jobLineId?: string | null;
+  jobLineNo?: number | null;
+  jobLineDescription?: string | null;
+  overCostReason?: string | null;
 }
 
 export interface Milestone {

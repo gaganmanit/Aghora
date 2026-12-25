@@ -629,4 +629,9 @@ export const ERROR_MESSAGES = {
   DLP_SHORTER_THAN_QUOTED: (months: number, quoteNo: string) => `The quotation${quoteNo ? ` ${quoteNo}` : ''} offers ${months} months of defect repair. Say why this note gives fewer, in 5 to 300 characters.`,
   WORKS_HANDOVER_UNIT: "A job's completion note keeps the booking number in place of a unit, so the unit cannot be changed.",
   MATERIAL_LIST_EMPTY: 'Nothing is left to order: no line with work still open has a norm. Add norms to the list lines, or check what is measured.',
+  // Pass 12, Group 4: cost and profit per line.
+  /** 4.2: `line` is "Line 1 (Interior paint)"; `rate` and `cost` are "₹14.00 per sq ft". */
+  WO_RATE_ABOVE_COST_REASON: (line: string, rate: string, cost: string) => `${line}: his rate ${rate} is above our cost ${cost}. Say why it is agreed (5 to 300 characters), or lower the rate.`,
+  JOB_MEASUREMENT_COPIED: "This client measurement is already copied into the contractor's book for this order. Open that copy instead.",
+  NOTHING_TO_COPY: "Nothing on this client measurement can be copied: none of its lines is on this order in the same kind of unit. Link the job's lines to this order first.",
 } as const;

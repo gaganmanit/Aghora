@@ -5,6 +5,12 @@ import {
   ACTIONS,
   can,
   CONTRACTOR_ADVANCES_ACCOUNT,
+  ERROR_MESSAGES,
+  formatINR,
+  MEASURE_TYPE_OF_UNIT,
+  ratePerUnit,
+  TRADE_UNIT_LABEL,
+  unitOf,
   DOC_STATUSES,
   fyOf,
   milestoneAchieveSchema,
@@ -58,6 +64,7 @@ import { dailyReports, dprWork } from '../db/schema/site.js';
 import { assertFinalAccountClosable } from './finalAccount.js';
 import { DomainError, conflict } from '../errors.js';
 import { beforeErpQtyByItem } from './beforeErp.js';
+import { bookings, jobLines } from '../db/schema/sales.js';
 import { actorAndAudit, forbidden, loadContractor, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 import { variationsOf } from './variations.js';
@@ -143,6 +150,42 @@ interface PreparedWo {
  * card's active items (BAD_RATE_ITEM). A line's rate defaults to the card's; a different rate
  * is kept with the card rate beside it (an override the owner's approval must accept).
  */
+/**
+ * Pass 12, 4.2: the job lines an order's items name, each on a live works booking of the order's
+ * project (422 UNKNOWN_REFERENCE otherwise).
+ */
+async function linkedJobLines(db: DbOrTx, input: WoCreate) {
+  const ids = [...new Set(input.items.map((i) => i.jobLineId).filter((x): x is string => !!x))];
+  if (ids.length === 0) return new Map<string, typeof jobLines.$inferSelect>();
+  const rows = await db
+    .select({ line: jobLines, projectId: bookings.projectId, stage: bookings.stage })
+    .from(jobLines)
+    .innerJoin(bookings, eq(bookings.id, jobLines.bookingId))
+    .where(inArray(jobLines.id, ids));
+  const out = new Map(rows.filter((r) => r.projectId === input.projectId && r.stage !== 'cancelled').map((r) => [r.line.id, r.line]));
+  if (ids.some((id) => !out.has(id))) throw new DomainError('UNKNOWN_REFERENCE', 422, "A line ticked is not a line of this site's job");
+  return out;
+}
+
+/**
+ * Pass 12, 4.2: his rate on a job line may not be above our cost there without a reason
+ * (WO_RATE_ABOVE_COST_REASON). Compared per the line's unit, converted only between units of one
+ * kind (sq m to sq ft); units that do not compare, or a line with no cost, are not checked.
+ */
+function assertWithinCost(line: typeof jobLines.$inferSelect, item: typeof rateCardItems.$inferSelect, ratePaise: number) {
+  const his = woRateAgainstCost(line, item, ratePaise);
+  if (his === null || line.costRatePaise === null || his <= line.costRatePaise) return;
+  const unit = TRADE_UNIT_LABEL[line.unit];
+  throw new DomainError('WO_RATE_ABOVE_COST_REASON', 422, ERROR_MESSAGES.WO_RATE_ABOVE_COST_REASON(`Line ${line.lineNo} (${line.description})`, `${formatINR(his)} per ${unit}`, `${formatINR(line.costRatePaise)} per ${unit}`));
+}
+
+/** His rate per the job line's unit, or null when the units do not compare. */
+export function woRateAgainstCost(line: { unit: keyof typeof MEASURE_TYPE_OF_UNIT }, item: { uom: string; measureType: string }, ratePaise: number): number | null {
+  if (MEASURE_TYPE_OF_UNIT[line.unit] !== item.measureType) return null;
+  const his = unitOf(item.uom);
+  return his ? ratePerUnit(ratePaise, his, line.unit) : null;
+}
+
 async function prepareWo(db: DbOrTx, input: WoCreate, keepItems: string[] = []): Promise<PreparedWo> {
   const contractor = await loadContractor(db, input.contractorId);
   const [profile] = await db.select().from(contractorProfiles).where(eq(contractorProfiles.partyId, contractor.id));
@@ -161,12 +204,17 @@ async function prepareWo(db: DbOrTx, input: WoCreate, keepItems: string[] = []):
   if (new Set(rateItemIds).size !== rateItemIds.length) throw new DomainError('DUPLICATE_RATE_ITEM', 422, 'Each rate item can be on one scope line');
   const cardItems = await db.select().from(rateCardItems).where(inArray(rateCardItems.id, rateItemIds));
   const byId = new Map(cardItems.map((i) => [i.id, i]));
+  const linked = await linkedJobLines(db, input);
   const lines = input.items.map((i, n) => {
     const ri = byId.get(i.rateItemId);
     if (!ri || ri.rateCardId !== card.id) throw new DomainError('BAD_RATE_ITEM', 422, `Line ${n + 1} is not an item of rate card "${card.title}"`);
     if (!ri.active && !keepItems.includes(ri.id)) throw new DomainError('BAD_RATE_ITEM', 422, `Line ${n + 1}: ${ri.description} is no longer on the rate card`);
     const rate = i.ratePaise ?? ri.ratePaise;
+    const jobLine = i.jobLineId ? linked.get(i.jobLineId)! : null;
+    if (jobLine && !i.overCostReason) assertWithinCost(jobLine, ri, rate);
     return {
+      jobLineId: jobLine?.id ?? null,
+      overCostReason: i.overCostReason ?? null,
       lineNo: n + 1,
       rateItemId: ri.id,
       description: i.description ?? ri.description,
@@ -324,9 +372,15 @@ export async function getWorkOrder(db: DbOrTx, id: string) {
       normId: workOrderItems.normId,
       normName: materialNorms.name,
       amountPaise: workOrderItems.amountPaise,
+      // Pass 12, 4.2: the job line this item does ("Line 1: Interior paint"), and why above our cost.
+      jobLineId: workOrderItems.jobLineId,
+      jobLineNo: jobLines.lineNo,
+      jobLineDescription: jobLines.description,
+      overCostReason: workOrderItems.overCostReason,
     })
     .from(workOrderItems)
     .leftJoin(materialNorms, eq(materialNorms.id, workOrderItems.normId))
+    .leftJoin(jobLines, eq(jobLines.id, workOrderItems.jobLineId))
     .where(eq(workOrderItems.workOrderId, id))
     .orderBy(asc(workOrderItems.lineNo));
   const progress = await itemProgress(db, rows.map((r) => r.id));
@@ -432,7 +486,7 @@ export async function listWorkOrders(
 }
 
 const MONEY_HEADER = ['valuePaise', 'advancePaise', 'advanceRecoveryBps', 'retentionBps', 'tdsSection', 'billedGrossPaise', 'retentionHeldPaise', 'verifiedValuePaise', 'advanceRecoveredPaise', 'advanceOutstandingPaise', 'advancePaidPaise', 'hasRateOverride', 'terms'];
-const MONEY_ITEM = ['ratePaise', 'cardRatePaise', 'amountPaise', 'verifiedValuePaise', 'rateOverride', 'gstBps', 'sac'];
+const MONEY_ITEM = ['ratePaise', 'cardRatePaise', 'amountPaise', 'verifiedValuePaise', 'rateOverride', 'gstBps', 'sac', 'overCostReason'];
 
 /** A work order as a supervisor sees it: scope and quantities, no rates, values or bills. */
 export function woWithoutMoney(wo: WorkOrderDetail) {
@@ -460,12 +514,17 @@ function asInput(wo: WorkOrderDetail): WoCreate {
     advanceRecoveryBps: wo.advanceRecoveryBps,
     tdsSection: wo.tdsSection as WoCreate['tdsSection'],
     terms: wo.terms,
-    items: wo.items.map((i) => ({ rateItemId: i.rateItemId, description: i.description, qty: i.qty, ratePaise: i.ratePaise })),
+    items: wo.items.map((i) => ({ rateItemId: i.rateItemId, description: i.description, qty: i.qty, ratePaise: i.ratePaise, jobLineId: i.jobLineId, overCostReason: i.overCostReason })),
     milestones: wo.milestones.map((m) => ({ name: m.name, dueDate: m.dueDate, shareBps: m.shareBps })),
   };
 }
 
 const snapshot = (wo: WorkOrderDetail) => omit(wo, ['attachments', 'history', 'measurements', 'raBills', 'variations']);
+
+/** Pass 12, 4.2: only an owner or a manager links a job line (they see our cost); 403 for others. */
+function assertMayLinkJobLines(user: AuthUser, items: ReadonlyArray<{ jobLineId?: string | null }>) {
+  if (items.some((i) => i.jobLineId) && user.role !== 'owner' && user.role !== 'manager') throw forbidden();
+}
 
 export async function createWorkOrder(tx: Tx, input: WoCreate, actor: Actor, audit: AuditInfo = {}) {
   const p = await prepareWo(tx, input);
@@ -686,6 +745,7 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/work-orders', { preHandler: writers }, async (req, reply) => {
     const body = woCreateSchema.parse(req.body);
+    assertMayLinkJobLines(req.user, body.items);
     const expected = writeExpectation(req.headers, true),
       { audit } = actorAndAudit(req);
     assertOperator(req.user, expected.operatorId);
@@ -699,6 +759,7 @@ export async function workOrderRoutes(app: FastifyInstance): Promise<void> {
   app.patch('/api/work-orders/:id', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
     const patch = woPatchSchema.parse(req.body);
+    assertMayLinkJobLines(req.user, patch.items ?? []);
     const expected = writeExpectation(req.headers),
       { audit } = actorAndAudit(req);
     return app.db.transaction(async (tx) => {

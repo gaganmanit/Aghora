@@ -28,8 +28,8 @@ import { assertPeriodOpen, lockOpeningShared } from '../accounting/periods.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { materialNorms, workOrders } from '../db/schema/contracts.js';
-import { tradeRateNorms, tradeRates } from '../db/schema/sales.js';
+import { materialNorms, rateCardItems, workOrderItems, workOrders } from '../db/schema/contracts.js';
+import { jobLines, tradeRateNorms, tradeRates } from '../db/schema/sales.js';
 import { jobTradesOf } from '../site/tasks.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
@@ -386,9 +386,22 @@ export async function materialCostByTrade(db: DbOrTx, projectId: string): Promis
  * the job's only trade whose list lines have a norm for the item (3.6). Later, the work order's
  * items (4.2) pick it too. No money.
  */
-export async function issueTrades(db: DbOrTx, projectId: string, itemId: string | undefined) {
+export async function issueTrades(db: DbOrTx, projectId: string, itemId: string | undefined, workOrderId?: string) {
   const trades = await jobTradesOf(db, projectId);
   let suggested: Trade | null = null;
+  // Pass 12, 4.2: material for a work order whose items are all of one of the job's trades (the job
+  // line's trade, else the rate card item's) takes that trade.
+  if (workOrderId && trades.length > 0) {
+    const tagged = await db
+      .selectDistinct({ trade: sql<Trade | null>`coalesce(${jobLines.trade}, ${rateCardItems.trade})` })
+      .from(workOrderItems)
+      .innerJoin(workOrders, eq(workOrders.id, workOrderItems.workOrderId))
+      .leftJoin(jobLines, eq(jobLines.id, workOrderItems.jobLineId))
+      .leftJoin(rateCardItems, eq(rateCardItems.id, workOrderItems.rateItemId))
+      .where(and(eq(workOrderItems.workOrderId, workOrderId), eq(workOrders.projectId, projectId)));
+    const found = tagged.map((t) => t.trade);
+    if (found.length === 1 && found[0] && trades.includes(found[0])) return { trades: trades.map((trade) => ({ trade, label: TRADE_LABEL[trade] })), suggested: found[0] };
+  }
   if (itemId && trades.length > 0) {
     const hits = await db
       .selectDistinct({ trade: tradeRates.trade })
@@ -688,9 +701,9 @@ export async function stockRoutes(app: FastifyInstance): Promise<void> {
 
   // Pass 12, 3.7: the trades an issue on a works site can name, and the one to pre-pick.
   app.get('/api/stock/issue-trades', { preHandler: [app.authenticate, requirePermission('stock.issue')] }, async (req) => {
-    const q = z.object({ projectId: z.string().uuid().transform((id) => id.toLowerCase()), itemId: z.string().uuid().transform((id) => id.toLowerCase()).optional() }).parse(req.query);
+    const q = z.object({ projectId: z.string().uuid().transform((id) => id.toLowerCase()), itemId: z.string().uuid().transform((id) => id.toLowerCase()).optional(), workOrderId: z.string().uuid().transform((id) => id.toLowerCase()).optional() }).parse(req.query);
     assertProjectAccess(req.user, q.projectId);
-    return issueTrades(app.db, q.projectId, q.itemId);
+    return issueTrades(app.db, q.projectId, q.itemId, q.workOrderId);
   });
 
   app.get('/api/stock/balances', { preHandler: app.authenticate }, async (req) => {
