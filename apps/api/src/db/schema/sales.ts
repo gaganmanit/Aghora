@@ -7,6 +7,7 @@ import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { DOC_STATUSES, vouchers } from './vouchers.js';
 import { dmsDocuments } from './dms.js';
+import { materialNorms } from './contracts.js';
 
 const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
 const area = (name: string) => numeric(name, { precision: 14, scale: 3 });
@@ -766,6 +767,24 @@ export const bookingExtraLines = pgTable(
     check('booking_extra_lines_sign_check', sql`${t.qty} <> 0 and ((${t.qty} < 0) = (${t.reducesJobLineId} is not null)) and ${t.ratePaise} > 0 and (${t.costRatePaise} is null or ${t.costRatePaise} >= 0)`),
     index('booking_extra_lines_extra_idx').on(t.extraId),
   ],
+);
+
+/** Pass 12, 3.6 (0148): the material norms of a list line, for the job's material list. */
+export const tradeRateNorms = pgTable(
+  'trade_rate_norms',
+  {
+    tradeRateId: uuid('trade_rate_id')
+      .notNull()
+      .references(() => tradeRates.id),
+    normId: uuid('norm_id')
+      .notNull()
+      .references(() => materialNorms.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.tradeRateId, t.normId] }), index('trade_rate_norms_norm_idx').on(t.normId)],
 );
 
 /**

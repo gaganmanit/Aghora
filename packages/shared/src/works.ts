@@ -367,3 +367,40 @@ export function extraLinesShareText(e: { clientName: string; description: string
   }
   return [head, ...shown, tail].join("\n");
 }
+
+// --- Pass 12, 3.6: a material list from the job ---------------------------------------------------
+
+/** The norms of a list line (norms.manage). An empty list clears them. */
+export const tradeRateNormsSchema = z
+  .object({ normIds: z.array(z.string().uuid()).max(20) })
+  .strict()
+  .refine((b) => new Set(b.normIds.map((x) => x.toLowerCase())).size === b.normIds.length, "Each norm can appear once");
+export type TradeRateNorms = z.infer<typeof tradeRateNormsSchema>;
+
+/** Draft indent from the job's material list. The same request id again returns the first draft. */
+export const materialListIndentSchema = z
+  .object({ requiredBy: dateSchema, note: z.string().trim().max(500).nullish(), requestId: z.string().uuid().optional() })
+  .strict();
+export type MaterialListIndent = z.infer<typeof materialListIndentSchema>;
+
+/** A job line's place on the material list: its norms, a list line with none, or a typed line. */
+export type MaterialListStatus = "norms" | "no_norm" | "typed";
+export const MATERIAL_LIST_STATUS_TEXT: Record<MaterialListStatus, string> = {
+  norms: "From its norms",
+  no_norm: "No norm",
+  typed: "Typed line: no norm",
+};
+
+/** A norm kept on a list line of another unit: the office checks the figure. */
+export const normUnitWarning = (normUnit: string, lineUnit: TradeUnit) =>
+  `The norm is per ${normUnit}; this line is per ${TRADE_UNIT_LABEL[lineUnit]}. Check the figure.`;
+
+/** The norm's activity unit read as a trade unit ("sq ft", "sqft", "Sq.Ft"), or null. */
+export function normTradeUnit(activityUom: string): TradeUnit | null {
+  const t = activityUom.trim().toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ").trim();
+  const keys = Object.keys(TRADE_UNIT_LABEL) as TradeUnit[];
+  return keys.find((k) => k === t || k === t.replace(/ /g, "") || TRADE_UNIT_LABEL[k].toLowerCase() === t) ?? null;
+}
+
+/** The material list's note on the indent it drafts. */
+export const MATERIAL_LIST_INDENT_NOTE = (bookingNo: string) => `Drafted from the material list of job ${bookingNo}. Check the quantities before submitting.`;

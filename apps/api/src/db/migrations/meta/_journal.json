@@ -967,6 +967,13 @@
       "when": 1797310300000,
       "tag": "0147_trade_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1797310400000,
+      "tag": "0148_trade_rate_norms",
+      "breakpoints": true
     }
   ]
 }

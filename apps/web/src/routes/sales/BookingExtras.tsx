@@ -67,7 +67,19 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
       aria-label="Client extras"
       title="Client extras"
       description={agreed > 0 ? `Extras agreed ${rupeesText(agreed)}` : 'Work the client asks for after the agreement, priced before GST.'}
-      actions={canAdd ? <Button size="sm" variant="secondary" icon={Plus} onClick={() => setModal('add')}>Add extra</Button> : undefined}
+      actions={
+        canAdd || works ? (
+          <div className="flex flex-wrap gap-2">
+            {/* Pass 12, 3.6: the job's material list, for the office. */}
+            {works && (
+              <Link to="/bookings/$id/material-list" params={{ id: b.id }} className={buttonClass({ size: 'sm', variant: 'secondary' })}>
+                Material list
+              </Link>
+            )}
+            {canAdd && <Button size="sm" variant="secondary" icon={Plus} onClick={() => setModal('add')}>Add extra</Button>}
+          </div>
+        ) : undefined
+      }
     >
       {extras.length === 0 ? (
         <p className="px-4 py-6 text-center text-sm text-slate-500 md:px-5">No extras yet.</p>

@@ -25,6 +25,8 @@ const NewJobMeasurementPage = lazyPage(() => import('./routes/works/JobMeasureme
 const JobMeasurementPage = lazyPage(() => import('./routes/works/JobMeasurementPage'), 'JobMeasurementPage');
 const RunningBillPage = lazyPage(() => import('./routes/works/RunningBill'), 'RunningBillPage');
 const WorksFinalAccountPrintPage = lazyPage(() => import('./routes/works/WorksFinalAccountPrint'), 'WorksFinalAccountPrintPage');
+// Pass 12, Group 3: the job's material list (3.6) and the client's material (3.9).
+const MaterialListPage = lazyPage(() => import('./routes/works/MaterialList'), 'MaterialListPage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
 const NotificationsPage = lazyPage(() => import('./routes/alerts/notifications'), 'NotificationsPage');
 const AnalyticsPage = lazyPage(() => import('./routes/analytics/AnalyticsPage'), 'AnalyticsPage');
@@ -1089,6 +1091,8 @@ const runningBillRoute = createRoute({
 });
 // Pass 12, 2.4: the final account by trade of a works booking, on A4.
 const worksFinalAccountPrintRoute = detailRoute('/bookings/$id/works-final-account/print', '/bookings', WorksFinalAccountPrintPage);
+// Pass 12, 3.6: the job's material list and its draft indent (office).
+const materialListRoute = detailRoute('/bookings/$id/material-list', '/bookings', MaterialListPage);
 
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -1137,6 +1141,7 @@ const routeTree = rootRoute.addChildren([
     jobMeasurementRoute,
     runningBillRoute,
     worksFinalAccountPrintRoute,
+    materialListRoute,
     newRaRoute,
     raDetailRoute,
     raPrintRoute,
