@@ -1,6 +1,7 @@
 import { aliasedTable, and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import { DEPRECIATION_NOTE, ERROR_MESSAGES, fyRange, voucherCreateSchema, type DepreciationInput, type VoucherLine } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
+import { OPENING_SOURCE_TYPE } from '../accounting/periods.js';
 import type { Actor } from '../accounting/posting.js';
 import { hasAttachment } from '../approvals/workflow.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -63,7 +64,8 @@ async function assetLedgers(db: DbOrTx) {
  * count as neither additions nor sales. Review I-3: an entry of the year reversed by the year end,
  * and its reversal, count as neither (a cancelled bill or journal never bought or sold anything); a
  * reversal in the year of an entry from an earlier year takes it off the opening block
- * (`earlierReversedPaise`). The rates, blocks and half-rate rule are the CA's: the sheet applies them.
+ * (`earlierReversedPaise`). Review M-4: the opening balances' assets, dated the opening's start day,
+ * are part of the opening block. The rates, blocks and half-rate rule are the CA's: the sheet applies them.
  */
 export async function depreciationSheet(db: DbOrTx, fy: string, input: DepreciationInput): Promise<DepreciationSheet> {
   const year = shortFy(fy);
@@ -85,7 +87,7 @@ export async function depreciationSheet(db: DbOrTx, fy: string, input: Depreciat
   // date of the entry it reverses.
   const original = aliasedTable(journalEntries, 'original');
   const reversedOn = sql<string | null>`(select min(r.date)::text from journal_entries r where r.reversal_of = ${journalEntries.id})`;
-  type YearLine = { id: string; accountId: string; date: string; debitPaise: number; creditPaise: number; reversedOn: string | null; originalDate: string | null };
+  type YearLine = { id: string; accountId: string; date: string; debitPaise: number; creditPaise: number; reversedOn: string | null; originalDate: string | null; sourceType: string };
   const year_lines: YearLine[] = ids.length
     ? await db
         .select({
@@ -96,6 +98,7 @@ export async function depreciationSheet(db: DbOrTx, fy: string, input: Depreciat
           creditPaise: journalLines.creditPaise,
           reversedOn,
           originalDate: original.date,
+          sourceType: journalEntries.sourceType,
         })
         .from(journalLines)
         .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
@@ -110,9 +113,14 @@ export async function depreciationSheet(db: DbOrTx, fy: string, input: Depreciat
 
   const rateOf = new Map(input.rates.map((r) => [r.accountId, r.rateBps]));
   const half = new Set(input.halfRate);
+  // Review M-4: the opening's own lines (dated its start day, inside the year) are the block the year
+  // starts with, as a written-down value, not additions of the year. CA to confirm.
+  const fromOpening = (y: YearLine) => y.sourceType === OPENING_SOURCE_TYPE && y.originalDate === null;
   const rows = ledgers.map((l): DepreciationRow => {
-    const openingPaise = opening.find((o) => o.accountId === l.id)?.paise ?? 0;
-    const mine = counted.filter((y) => y.accountId === l.id && y.originalDate === null);
+    const openingPaise =
+      (opening.find((o) => o.accountId === l.id)?.paise ?? 0) +
+      counted.filter((y) => y.accountId === l.id && fromOpening(y)).reduce((s, y) => s + y.debitPaise - y.creditPaise, 0);
+    const mine = counted.filter((y) => y.accountId === l.id && y.originalDate === null && !fromOpening(y));
     const additions = mine.filter((y) => y.debitPaise > 0).map((y) => ({ lineId: y.id, date: y.date, amountPaise: y.debitPaise, halfRate: half.has(y.id) }));
     const salesPaise = mine.reduce((s, y) => s + y.creditPaise, 0);
     const earlierReversedPaise = earlier.filter((y) => y.accountId === l.id).reduce((s, y) => s + y.creditPaise - y.debitPaise, 0);
