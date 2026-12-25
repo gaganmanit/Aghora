@@ -137,11 +137,11 @@ describe('My account', () => {
     expect(await screen.findByText('Off')).toBeTruthy();
   });
 
-  it('shows "You sign in with urjaai SSO" instead of the password and two-step sections for an SSO owner', async () => {
+  it('shows "You can sign in with urjaai SSO" instead of the password and two-step sections for an SSO owner', async () => {
     serveMe('owner');
     server.use(http.get('/api/me', () => HttpResponse.json({ ...user('owner'), phone: null, ssoUsername: 'gagan' })));
     renderApp('/account');
-    expect(await screen.findByText(/You sign in with urjaai SSO/)).toBeTruthy();
+    expect(await screen.findByText(/You can sign in with urjaai SSO/)).toBeTruthy();
     expect(screen.getByText('gagan')).toBeTruthy();
     expect(screen.queryByText('Change password')).toBeNull();
     expect(screen.queryByText('Two-step sign-in')).toBeNull();

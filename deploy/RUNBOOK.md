@@ -213,13 +213,13 @@ How it works: the vhost protects only `location = /api/auth/sso` with the SSO (`
 
    Last, confirm the access log keeps the secret out: after a test sign-in, `dc logs caddy | grep -ci sso-secret` must print `0` (and `dc logs caddy | grep -c 'sso#code'` too).
 
-Turning it off: empty `SSO_OWNER_USERNAME` or `SSO_PROXY_SECRET` and `dc up -d api`. To change the secret, change it in both `deploy/.env` and the vhost, reload nginx, then `dc up -d api`. The owner's ERP sessions are ordinary sessions: **Users -> Revoke sessions** and `revoke-all-sessions` end them as usual, and an SSO owner cannot use a password (password sign-in, My account's password and authenticator sections are not available to them).
+Turning it off: empty `SSO_OWNER_USERNAME` or `SSO_PROXY_SECRET` and `dc up -d api`. To change the secret, change it in both `deploy/.env` and the vhost, reload nginx, then `dc up -d api`. The owner's ERP sessions are ordinary sessions: **Users -> Revoke sessions** and `revoke-all-sessions` end them as usual, and an SSO owner cannot use a password, only the SSO or an [email code](#sign-in-by-email) (password sign-in, My account's password and authenticator sections are not available to them).
 
 **The ERP session is independent of the SSO session.** It lasts up to 30 days and renews itself while used. Signing out of the SSO, changing the password there, or losing the owner role in the SSO does **not** end it. After an SSO compromise, or on a lost device, end it yourself: **My account** (sign out other devices), **Users -> Revoke sessions**, or `dc exec api npm run -s revoke-all-sessions`.
 
 **An existing phone-based owner.** `link-sso-owner` always creates a *new* owner, so an owner who already signs in with phone and password would have history under two users. Once SSO works, deactivate the old one (Users) or keep it deliberately as a break-glass login (below).
 
-**Break-glass when the SSO is down or misconfigured.** A user with an SSO username cannot use password sign-in at all, so `reset-password` on the SSO owner does nothing (it needs a phone), and giving that user a phone does not help (the login refuses any user with an SSO username). What works: add a phone-based owner from the server and use it until the SSO is back, then deactivate it:
+**Break-glass when the SSO is down or misconfigured.** A user with an SSO username cannot use password sign-in at all, so `reset-password` on the SSO owner does nothing (it needs a phone), and giving that user a phone does not help (the login refuses any user with an SSO username). What works: an [email code](#sign-in-by-email), if the owner added an email before. Otherwise add a phone-based owner from the server and use it until the SSO is back, then deactivate it:
 
 ```sh
 dc exec api npm run -s create-owner -- 9876543210 "Gaggan Sharma (break-glass)"
@@ -238,6 +238,19 @@ The ERP also answers on `erp.aghorabuildcon.com`, from the same containers and d
 5. **Check.** `curl -s https://erp.aghorabuildcon.com/api/auth/sso/enabled` answers with `"url":"https://erp.urjaai.in/api/auth/sso?app=1"`; the same request on `erp.urjaai.in` answers `{"enabled":true}` only. Then sign in as the owner on the new address.
 
 An installed phone app belongs to the address it was installed from: install it again from the new one. Browsers keep sign-ins and unsent drafts per address too, so send drafts before changing over.
+
+## Sign-in by email
+
+Anyone with an email on their account, the SSO owner included, can choose **Email me a code** on the sign-in page and type the 6-digit code they receive. Phone and password, and the SSO, keep working. A user with two-step sign-in is still asked for the authenticator code.
+
+1. **Mailbox.** Use one made for this only (`erp@aghorabuildcon.com` in mailcow), not a person's.
+2. **Settings.** In `deploy/.env`: `SMTP_HOST=mail.urjaai.in`, `SMTP_USER=erp@aghorabuildcon.com` and `SMTP_PASSWORD='...'`, then `dc up -d api`. If any is empty, email sign-in is off.
+3. **Check.** `curl -s https://erp.aghorabuildcon.com/api/auth/email/enabled` answers `{"enabled":true}`.
+4. **Each person** adds their email under **My account -> Sign in with email**; a code sent there proves it is theirs. An email the owner typed in when adding a user works at once, so check its spelling: whoever reads that inbox can sign in.
+
+No code arrives: `dc logs api | grep "not sent"` shows a refusal by the mail server. Nothing there means that the email is not on an active account, or the code is in the spam folder. One address gets at most 5 codes in 15 minutes and 20 in a day. Restarting the api cancels codes not yet used.
+
+If someone loses control of their inbox, deactivate the user or change their email, then **Users -> Revoke sessions**.
 
 ## Website enquiries
 

@@ -87,7 +87,7 @@ function CreateUserForm({ onDone, onCancel }: { onDone: () => void; onCancel: ()
         <FormField label="Name" error={errors.name?.message}>
           <Input aria-invalid={!!errors.name} {...register('name')} />
         </FormField>
-        <FormField label="Email (optional)" error={errors.email?.message}>
+        <FormField label="Email (optional)" hint="They can sign in with a code sent here, so check the spelling." error={errors.email?.message}>
           <Input type="email" aria-invalid={!!errors.email} {...register('email')} />
         </FormField>
         <FormField label="Role" hint={ROLE_HELP[role as UserRow['role']]} error={errors.role?.message}>
