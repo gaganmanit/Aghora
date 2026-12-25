@@ -108,3 +108,25 @@ it('print has two signature lines', async () => {
   expect(within(doc).getByText('GST at 18%: CA to confirm')).toBeTruthy();
   expect(within(doc).getByRole('table', { name: 'Floor sheet' })).toBeTruthy();
 });
+
+it('review I-2: money received before the ERP is its own line, and counts', async () => {
+  fa = { ...fa, current: { ...FIGURES, receivedPaise: 400_000_000, receivedBeforeErpPaise: 150_000_000, beforeErpOpeningNo: 'OB/26-27/00001' } };
+  renderApp(`/bookings/${b.id}`);
+  const c = await card();
+  const before = await within(c).findByText('Received before the ERP (opening OB/26-27/00001)');
+  expect(before.closest('div')!.textContent).toContain('₹15,00,000');
+  expect(within(c).getByText('Received in the app').closest('div')!.textContent).toContain('₹25,00,000');
+  expect(within(c).getByText('Balance').closest('div')!.textContent).toContain('₹4,36,800');
+});
+
+it('review I-1: a trade works booking says the final account by trade comes later', async () => {
+  b = { ...b, quotation: { ...b.quotation!, kind: 'works' } };
+  let asked = false;
+  server.use(http.get(`/api/bookings/${b.id}/final-account`, () => { asked = true; return HttpResponse.json(fa); }));
+  const { container } = renderApp(`/bookings/${b.id}`);
+  const c = await card();
+  expect(await within(c).findByText('The final account by trade comes in a later pass. For trade works, work out the balance from the quotation lines by hand.')).toBeTruthy();
+  expect(within(c).queryByRole('button', { name: 'Measure' })).toBeNull();
+  expect(asked).toBe(false);
+  expectEachMessageOnce(container);
+});

@@ -1,4 +1,4 @@
-import { can, finalAccountShareText, formatINR, rupeesText, sumAreas } from '@aghora/shared';
+import { can, ERROR_MESSAGES, finalAccountShareText, formatINR, rupeesText, sumAreas } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { CircleCheck, MessageCircle, Pencil, Plus, Printer, RotateCcw, Trash2 } from 'lucide-react';
@@ -33,6 +33,9 @@ export interface FinalFigures {
   totalPaise: number;
   demandedPaise: number;
   receivedPaise: number;
+  /** Review I-2: of the received, money taken before the ERP (absent in figures signed before the fix). */
+  receivedBeforeErpPaise?: number;
+  beforeErpOpeningNo?: string | null;
   tdsPaise: number;
   balancePaise: number;
   agreedValuePaise: number;
@@ -49,7 +52,8 @@ export interface FinalAccountData {
 }
 
 export const finalAccountKey = (bookingId: string) => [...SALES_ROOT, 'final-account', bookingId] as const;
-export const useFinalAccount = (bookingId: string) => useQuery({ queryKey: finalAccountKey(bookingId), queryFn: () => api<FinalAccountData>(`/api/bookings/${bookingId}/final-account`), retry: false });
+export const useFinalAccount = (bookingId: string, enabled = true) =>
+  useQuery({ queryKey: finalAccountKey(bookingId), queryFn: () => api<FinalAccountData>(`/api/bookings/${bookingId}/final-account`), retry: false, enabled });
 
 const sqft = (a: string) => `${Number(a).toLocaleString('en-IN', { maximumFractionDigits: 3 })} sq ft`;
 
@@ -61,6 +65,15 @@ export function differenceText(f: Pick<FinalFigures, 'differencePaise'>): string
 
 /** The figures in order, for the card and the print. */
 export function figureRows(f: FinalFigures): { label: string; value: string; strong?: boolean; sub?: string }[] {
+  const tds = f.tdsPaise > 0 ? `of which TDS deducted by the client ${formatINR(f.tdsPaise)}` : undefined;
+  const before = f.receivedBeforeErpPaise ?? 0;
+  // Review I-2: money received before the ERP is on its own line, naming the opening it is in.
+  const received = before > 0
+    ? [
+        { label: f.beforeErpOpeningNo ? `Received before the ERP (opening ${f.beforeErpOpeningNo})` : 'Received before the ERP', value: formatINR(before) },
+        { label: 'Received in the app', value: formatINR(f.receivedPaise - before), sub: tds },
+      ]
+    : [{ label: 'Received', value: formatINR(f.receivedPaise), sub: tds }];
   return [
     { label: `Measured area ${sqft(f.totalAreaSqft)} at ${formatINR(f.ratePaise)} per sq ft`, value: formatINR(f.measuredValuePaise) },
     { label: 'Add: agreed extras', value: formatINR(f.extrasPaise) },
@@ -68,7 +81,7 @@ export function figureRows(f: FinalFigures): { label: string; value: string; str
     { label: 'Value before GST', value: formatINR(f.beforeGstPaise), strong: true },
     { label: f.gstNote, value: formatINR(f.gstPaise) },
     { label: 'Total', value: formatINR(f.totalPaise), strong: true },
-    { label: 'Received', value: formatINR(f.receivedPaise), sub: f.tdsPaise > 0 ? `of which TDS deducted by the client ${formatINR(f.tdsPaise)}` : undefined },
+    ...received,
     { label: f.balancePaise < 0 ? 'Refund due' : 'Balance', value: formatINR(Math.abs(f.balancePaise)), strong: true },
   ];
 }
@@ -85,8 +98,17 @@ export function FinalAccount({ b, writable }: { b: BookingDetail; writable: bool
   const me = useMe().data!;
   const qc = useQueryClient();
   const [modal, setModal] = useState<Modal>(null);
-  const q = useFinalAccount(b.id);
+  // Review I-1: a trade works booking has no floors to measure; its final account by trade comes later.
+  const byTrade = b.quotation?.kind === 'works';
+  const q = useFinalAccount(b.id, !byTrade);
   if (b.stage !== 'booked') return null;
+  if (byTrade) {
+    return (
+      <Card aria-label="Final account" title="Final account" description="At handover: the work done, with extras, credits and GST, against what is received.">
+        <p className="text-sm text-slate-600">{ERROR_MESSAGES.FINAL_ACCOUNT_BY_TRADE_LATER}</p>
+      </Card>
+    );
+  }
   const fa = q.data;
   const signed = fa?.saved?.status === 'signed';
   const f = fa ? (fa.snapshot ?? fa.current) : null;

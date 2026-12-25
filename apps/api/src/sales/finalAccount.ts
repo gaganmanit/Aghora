@@ -5,8 +5,9 @@ import { areaToMilli, areaValuePaise, ERROR_MESSAGES, finalAccountReopenSchema, 
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
-import { bookingFinalAccounts, bookings, quotationFloors, type FinalAccountFloor } from '../db/schema/sales.js';
+import { bookingFinalAccounts, bookings, quotationFloors, quotations, type FinalAccountFloor } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
+import { beforeErpOf } from './beforeErp.js';
 import { getBooking } from './bookings.js';
 import { actorAndAudit, addDays, areaOut, notFound, officeOnly } from './common.js';
 import { bookingDocument } from './credits.js';
@@ -35,8 +36,12 @@ export interface FinalFigures {
   totalPaise: number;
   /** Posted demands less posted credit notes, with GST. */
   demandedPaise: number;
-  /** Everything credited to the client: posted token and payment receipts, TDS included. */
+  /** Everything credited to the client: posted token and payment receipts, TDS included, and (review I-2) money received before the ERP. */
   receivedPaise: number;
+  /** Review I-2: of the received, the stage money and advances taken before the ERP (the posted opening's client stages). */
+  receivedBeforeErpPaise: number;
+  /** The opening those rows are in (OB/…), or null when there are none. */
+  beforeErpOpeningNo: string | null;
   /** Of the received, TDS deducted by the client. */
   tdsPaise: number;
   /** Negative: a refund is due. */
@@ -58,6 +63,7 @@ const rateOf = (valuePaise: number, area: string): number => {
  */
 export async function finalAccount(db: DbOrTx, bookingId: string) {
   const b = await getBooking(db, bookingId);
+  if (b.quotation?.kind === 'works') throw byTradeLater();
   const [saved] = await db.select().from(bookingFinalAccounts).where(eq(bookingFinalAccounts.bookingId, bookingId));
   const quotedFloors = b.quotationId
     ? await db.select({ name: quotationFloors.name, areaSqft: quotationFloors.areaSqft }).from(quotationFloors).where(eq(quotationFloors.quotationId, b.quotationId)).orderBy(asc(quotationFloors.lineNo))
@@ -77,7 +83,11 @@ export async function finalAccount(db: DbOrTx, bookingId: string) {
   const { gstPaise } = gstOn(beforeGstPaise, b.gstBps);
   const totalPaise = beforeGstPaise + gstPaise;
   const posted = b.receipts.filter((r) => (r.kind === 'token' || r.kind === 'payment') && r.voucherStatus === 'posted');
-  const receivedPaise = posted.reduce((s, r) => s + r.amountPaise, 0);
+  // Review I-2: money received before the ERP counts as received, the same way the booking's money adds it.
+  const before = await beforeErpOf(db, bookingId);
+  const receivedBeforeErpPaise = before.receivedPaise + before.advancePaise;
+  const beforeErpOpeningNo = [...before.stages.values(), ...before.advances].find((r) => r.posted)?.openingNo ?? null;
+  const receivedPaise = posted.reduce((s, r) => s + r.amountPaise, 0) + receivedBeforeErpPaise;
   const tdsPaise = posted.reduce((s, r) => s + r.tdsPaise, 0);
   const current: FinalFigures = {
     agreementNo: b.dates.agreementNo,
@@ -95,6 +105,8 @@ export async function finalAccount(db: DbOrTx, bookingId: string) {
     totalPaise,
     demandedPaise: b.money.demandedPaise - b.money.creditedPaise,
     receivedPaise,
+    receivedBeforeErpPaise,
+    beforeErpOpeningNo,
     tdsPaise,
     balancePaise: totalPaise - receivedPaise,
     agreedValuePaise: b.agreementValuePaise,
@@ -113,10 +125,20 @@ export async function finalAccount(db: DbOrTx, bookingId: string) {
 }
 export type FinalAccount = Awaited<ReturnType<typeof finalAccount>>;
 
+/**
+ * Review I-1: a trade works booking has no floors or rate per sq ft, so the final account by area
+ * would value its work at nothing. It is refused (409) until the final account by trade is built.
+ */
+const byTradeLater = () => refuse('FINAL_ACCOUNT_BY_TRADE_LATER', 409);
+
 async function lockBooking(db: DbOrTx, id: string) {
   const [b] = await db.select().from(bookings).where(eq(bookings.id, id)).for('update');
   if (!b) throw notFound('Booking');
   if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
+  if (b.quotationId) {
+    const [q] = await db.select({ kind: quotations.kind }).from(quotations).where(eq(quotations.id, b.quotationId));
+    if (q?.kind === 'works') throw byTradeLater();
+  }
   const [fa] = await db.select().from(bookingFinalAccounts).where(eq(bookingFinalAccounts.bookingId, id)).for('update');
   return { b, fa };
 }

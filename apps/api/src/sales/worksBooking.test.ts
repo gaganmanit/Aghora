@@ -132,4 +132,15 @@ describe('accepting and booking a works quotation (Pass 11, 2b.6)', () => {
     expect(state.editable).toBe(false);
     refused(await go(w.owner, 'PUT', `/api/quotations/${sent.id}/agreement`, { revision: 0, basis: state.basis, draft: defaultAgreement('smart') }), 422, 'AGREEMENT_TURNKEY_ONLY');
   });
+
+  it('review I-1: the final account by area is not offered for trade works', async () => {
+    const sent = await approvedWorks('Mrs N. Saxena (fictional)', '9826000407');
+    ok(await go(w.accountant, 'POST', `/api/quotations/${sent.id}/accept`, {}));
+    const b = ok(await go(w.accountant, 'POST', `/api/leads/${sent.leadId}/convert`, conversion(sent)), 201);
+    expect(ok(await uploadSignedAgreement(w.app, w.manager, b.id, signedFields(sent, b))).stage).toBe('booked');
+    // By area it would value ₹2,50,000 of work at nothing and show a refund.
+    refused(await go(w.accountant, 'GET', `/api/bookings/${b.id}/final-account`), 409, 'FINAL_ACCOUNT_BY_TRADE_LATER');
+    refused(await go(w.accountant, 'PUT', `/api/bookings/${b.id}/final-account`, { floors: [{ name: 'As agreed', areaSqft: '0.001' }], ratePaise: 100 }), 409, 'FINAL_ACCOUNT_BY_TRADE_LATER');
+    refused(await go(w.owner, 'POST', `/api/bookings/${b.id}/final-account/sign`, { signedOn: today }), 409, 'FINAL_ACCOUNT_BY_TRADE_LATER');
+  });
 });
