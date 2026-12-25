@@ -549,3 +549,28 @@ export interface ProjectCess {
   updatedAt: string | null;
   updatedByName: string | null;
 }
+
+// --- Pass 11, 3.3: a rate card copied from another contractor's, or brought in from a list -----
+
+/** The list header of a rate card's lines: rate in rupees, GST as a percentage. */
+export const RATE_CARD_IMPORT_HEADER = ["description", "uom", "measure_type", "rate", "gst_pct", "sac"] as const;
+
+/** A copy of a card for another contractor (or the same one); `name` is the new card's title. */
+export const rateCardCopySchema = z
+  .object({ contractorId: uuid, name: text(150).nullish(), requestId: z.string().uuid() })
+  .strict();
+export type RateCardCopy = z.infer<typeof rateCardCopySchema>;
+
+/** A new card from a list: the card's head, the list and the request id the screen holds. */
+export const rateCardImportSchema = z
+  .object({
+    contractorId: uuid,
+    title: text(150),
+    validFrom: dateSchema.optional(),
+    notes: text(1000).nullish(),
+    csv: z.string().min(1).max(500_000),
+    createAnyway: z.array(z.number().int().min(1)).max(500).optional(),
+    requestId: z.string().uuid(),
+  })
+  .strict();
+export type RateCardImport = z.infer<typeof rateCardImportSchema>;

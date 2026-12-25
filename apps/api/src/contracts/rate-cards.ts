@@ -2,13 +2,27 @@ import type { FastifyInstance } from 'fastify';
 import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  ERROR_MESSAGES,
+  MEASURE_TYPES,
   normCreateSchema,
   normPatchSchema,
+  RATE_CARD_IMPORT_HEADER,
+  rateCardCopySchema,
   rateCardCreateSchema,
+  rateCardImportSchema,
   rateCardPatchSchema,
+  rateItemSchema,
+  readCsvList,
+  rupeesToPaise,
+  type ImportResult,
+  type ImportRowResult,
+  type MeasureType,
   type NormCreate,
   type RateItemInput,
 } from '@aghora/shared';
+import { todayIst } from '../approvals/workflow.js';
+import { importFingerprint, ImportHasErrors, runImport, sendImportErrors } from '../imports/importRuns.js';
+import { getSetting } from '../masters/settings.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertGstRates } from '../bills/common.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
@@ -23,6 +37,9 @@ import type { Actor } from '../accounting/posting.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const cardListQuery = z.object({ contractorId: z.string().uuid().optional() });
+
+// The screen sends the card's head with the list; the preview reads the list only.
+const importParams = z.object({ csv: z.string().min(1).max(500_000) });
 
 const cardNotFound = () => new DomainError('RATE_CARD_NOT_FOUND', 404, 'Rate card not found');
 const normNotFound = () => new DomainError('NORM_NOT_FOUND', 404, 'Norm not found');
@@ -205,6 +222,79 @@ export async function updateRateCard(tx: Tx, id: string, patch: z.infer<typeof r
   return after;
 }
 
+// --- Pass 11, 3.3: copy a card, or make one from a list ---------------------------------------------
+
+/** What the import runner keeps for a copy or a list: the card it made. */
+type CardRun = ImportResult & { cardId: string };
+
+/**
+ * A new card for `contractorId` with every active line of `sourceId` (description, unit, measure
+ * type, rate, GST, SAC and norm). The source is not changed. Audited with `copiedFrom`. A retry
+ * with the same request id returns the first card; the same id with another copy gets 409.
+ */
+export async function copyRateCard(tx: Tx, sourceId: string, input: z.infer<typeof rateCardCopySchema>, actor: Actor, audit: AuditInfo) {
+  const scope = `copy:${sourceId.toLowerCase()}`;
+  const fingerprint = importFingerprint({ kind: 'rate_card', scope, csv: JSON.stringify({ contractorId: input.contractorId.toLowerCase(), name: input.name ?? null }) });
+  const run = (await runImport(tx, { kind: 'rate_card', scope, requestId: input.requestId, fingerprint, actor }, async () => {
+    const source = await getRateCard(tx, sourceId);
+    const lines = source.items.filter((l) => l.active);
+    await loadContractor(tx, input.contractorId);
+    const [card] = await tx
+      .insert(rateCards)
+      .values({ contractorId: input.contractorId, title: input.name ?? `${source.title} (copy)`, validFrom: todayIst(), notes: source.notes, createdBy: actor.id })
+      .returning({ id: rateCards.id });
+    if (lines.length > 0) {
+      await tx.insert(rateCardItems).values(
+        lines.map((l, n) => ({ rateCardId: card!.id, lineNo: n + 1, description: l.description, uom: l.uom, measureType: l.measureType, ratePaise: l.ratePaise, gstBps: l.gstBps, sac: l.sac, normId: l.normId, active: true })),
+      );
+    }
+    const after = await getRateCard(tx, card!.id);
+    await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'rate_cards', entityId: card!.id, after: { ...after, copiedFrom: sourceId } });
+    // One row per line copied, so the run's counts add up (import_runs_counts_check).
+    const rows: ImportRowResult[] = lines.map((l, n) => ({ row: n + 1, status: 'new', label: l.description }));
+    return { rows, added: lines.length, skipped: 0, cardId: card!.id } as CardRun;
+  })) as CardRun & { replayed?: true };
+  return { card: await getRateCard(tx, run.cardId), replayed: run.replayed === true };
+}
+
+type CheckedLine = ImportRowResult & { line?: RateItemInput };
+
+/** Checks a list of rate card lines: a known measure type, a rate above zero, a GST rate in Settings. */
+async function checkRateCardList(db: DbOrTx, csv: string): Promise<CheckedLine[]> {
+  const read = readCsvList(csv, RATE_CARD_IMPORT_HEADER, 300);
+  if (read.error) throw new DomainError('IMPORT_BAD_LIST', 422, read.error);
+  const rates = await getSetting<number[]>(db, 'gst.rates');
+  const firstRow = new Map<string, number>();
+  return read.rows.map(({ row, cells, error }) => {
+    const label = cells.description;
+    if (error) return { row, label, status: 'error', message: error };
+    const measure = cells.measure_type.toLowerCase();
+    if (!MEASURE_TYPES.includes(measure as MeasureType)) return { row, label, status: 'error', message: ERROR_MESSAGES.RATE_CARD_IMPORT_MEASURE(cells.measure_type) };
+    let ratePaise = 0;
+    try {
+      ratePaise = rupeesToPaise(cells.rate);
+    } catch {
+      ratePaise = 0;
+    }
+    if (ratePaise <= 0) return { row, label, status: 'error', message: ERROR_MESSAGES.RATE_CARD_IMPORT_RATE };
+    if (!/^\d{1,3}(\.\d{1,2})?$/.test(cells.gst_pct)) return { row, label, status: 'error', message: ERROR_MESSAGES.RATE_CARD_IMPORT_GST };
+    const gstBps = Math.round(Number(cells.gst_pct) * 100);
+    if (!rates.includes(gstBps)) return { row, label, status: 'error', message: ERROR_MESSAGES.IMPORT_GST_RATE(cells.gst_pct) };
+    const parsed = rateItemSchema.safeParse({ description: cells.description, uom: cells.uom, measureType: measure, ratePaise, gstBps, sac: cells.sac || null });
+    if (!parsed.success) {
+      const field = String(parsed.error.issues[0]?.path[0] ?? '');
+      return { row, label, status: 'error', message: field === 'sac' ? ERROR_MESSAGES.RATE_CARD_IMPORT_SAC : field === 'ratePaise' ? ERROR_MESSAGES.RATE_CARD_IMPORT_RATE : ERROR_MESSAGES.RATE_CARD_IMPORT_LINE };
+    }
+    const key = `${parsed.data.description.toLowerCase()}|${parsed.data.uom.toLowerCase()}`;
+    const earlier = firstRow.get(key);
+    if (earlier) return { row, label, status: 'error', message: ERROR_MESSAGES.RATE_CARD_IMPORT_SAME_IN_LIST(earlier) };
+    firstRow.set(key, row);
+    return { row, label, status: 'new', line: parsed.data };
+  });
+}
+
+const shownLines = (rows: CheckedLine[]): ImportRowResult[] => rows.map(({ line: _l, ...r }) => r);
+
 /**
  * Material norms (everyone reads; norms.manage writes) and contractor rate cards (the office
  * reads, contracts.manage writes).
@@ -274,6 +364,46 @@ export async function rateCardRoutes(app: FastifyInstance): Promise<void> {
     const body = rateCardCreateSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     return reply.status(201).send(await app.db.transaction((tx) => createRateCard(tx, body, actor, audit)));
+  });
+
+  // Pass 11, 3.3: a copy of another contractor's card, and a new card from a list.
+  app.post('/api/rate-cards/:id/copy', { preHandler: writers }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const body = rateCardCopySchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const out = await app.db.transaction((tx) => copyRateCard(tx, id, body, actor, audit));
+    return reply.status(out.replayed ? 200 : 201).send(out.card);
+  });
+
+  app.post('/api/rate-cards/import/preview', { preHandler: writers }, async (req) => {
+    const { csv } = importParams.parse(req.body);
+    return { rows: shownLines(await checkRateCardList(app.db, csv)) };
+  });
+
+  app.post('/api/rate-cards/import', { preHandler: writers }, async (req, reply) => {
+    const body = rateCardImportSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    const scope = `new:${body.contractorId.toLowerCase()}`;
+    const fingerprint = importFingerprint({ kind: 'rate_card', scope, csv: JSON.stringify({ title: body.title, validFrom: body.validFrom ?? null, notes: body.notes ?? null, csv: body.csv }), createAnyway: body.createAnyway });
+    try {
+      const result = (await app.db.transaction((tx) =>
+        runImport(tx, { kind: 'rate_card', scope, requestId: body.requestId, fingerprint, actor }, async () => {
+          const rows = await checkRateCardList(tx, body.csv);
+          if (rows.some((r) => r.status === 'error')) throw new ImportHasErrors(shownLines(rows), ERROR_MESSAGES.IMPORT_LIST_HAS_ERRORS);
+          const card = await createRateCard(
+            tx,
+            { contractorId: body.contractorId, title: body.title, validFrom: body.validFrom ?? todayIst(), notes: body.notes ?? null, items: rows.map((r) => r.line!) },
+            actor,
+            audit,
+          );
+          return { rows: shownLines(rows), added: rows.length, skipped: 0, cardId: card.id } as CardRun;
+        }),
+      )) as CardRun & { replayed?: true };
+      return reply.status(result.replayed ? 200 : 201).send(result);
+    } catch (err) {
+      if (err instanceof ImportHasErrors) return sendImportErrors(reply, err);
+      throw err;
+    }
   });
 
   app.patch('/api/rate-cards/:id', { preHandler: writers }, async (req) => {

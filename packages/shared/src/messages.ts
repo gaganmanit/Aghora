@@ -521,4 +521,10 @@ export const ERROR_MESSAGES = {
   OPENING_ASSET_ITEM: (row: number) => `Row ${row}: the item must be a tool or a machinery item.`,
   OPENING_ASSET_BELOW_THRESHOLD: (row: number, threshold: string) => `Row ${row}: Tools under ${threshold} a piece are not capitalised. Enter them as opening stock.`,
   OPENING_ASSETS_MOVED: (tags: string) => `${tags} has moved, changed hands or been checked since the opening, so the opening cannot be cancelled. Correct it with a voucher instead.`,
+  RATE_CARD_IMPORT_LINE: 'Enter the description (up to 300 letters) and the unit (up to 20).',
+  RATE_CARD_IMPORT_MEASURE: (text: string) => `Measure type "${text}" is not on the list. Use area, volume, length, count or direct.`,
+  RATE_CARD_IMPORT_RATE: 'Enter the rate in rupees above zero, like 180 or 45.50.',
+  RATE_CARD_IMPORT_GST: 'Enter GST as a percentage, like 18 or 0.',
+  RATE_CARD_IMPORT_SAC: 'SAC: 4 to 8 digits, or leave it blank.',
+  RATE_CARD_IMPORT_SAME_IN_LIST: (row: number) => `Row ${row} of this list is the same line. Keep one of them.`,
 } as const;

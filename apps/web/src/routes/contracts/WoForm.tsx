@@ -40,6 +40,7 @@ import { todayIst } from '../../workflow';
 import type { Project } from '../masters/types';
 import { cleanQty } from '../purchase/parts';
 import { useContractors, useRateCards } from './parts';
+import { MakeRateCardButton } from './RateCardDrawer';
 import { CONTRACT_KEYS, CONTRACTORS_PATH, woKey, type ContractorRow, type RateCard, type WoDetail } from './types';
 
 const QTY_RE = /^\d{1,11}(\.\d{1,3})?$/;
@@ -851,9 +852,7 @@ function Inner({
                 label="Rate card"
                 className="sm:col-span-2"
                 error={tried ? headErr.rateCardId : undefined}
-                hint={
-                  contractorId && contractorCards.length === 0 ? 'This contractor has no rate card yet: add one on their page' : undefined
-                }
+                hint={contractorId && contractorCards.length === 0 ? 'This contractor has no rate card yet.' : undefined}
               >
                 <Select
                   value={rateCardId}
@@ -871,6 +870,12 @@ function Inner({
                     </option>
                   ))}
                 </Select>
+                {/* Pass 11, 3.3: make the card here; the order's typed lines and details stay. */}
+                {contractorId && contractorCards.length === 0 && (
+                  <div className="mt-2">
+                    <MakeRateCardButton contractorId={contractorId} onSaved={(made) => setRateCardId(made.id)} />
+                  </div>
+                )}
               </Field>
               <div className="sm:col-span-2">
                 <span className="mb-1.5 block text-sm font-medium text-slate-700">Contract model</span>
