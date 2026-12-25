@@ -1,4 +1,4 @@
-import { BookUser, CalendarCheck, FileSpreadsheet, ListChecks, Scale } from 'lucide-react';
+import { BookUser, CalendarCheck, FileSpreadsheet, ListChecks, Scale, Users } from 'lucide-react';
 import { useMe } from '../../auth';
 import { TabLinks } from '../../components/ui';
 import { LABOUR_PATH } from './types';
@@ -21,6 +21,8 @@ export function LabourTabs({ className }: { className?: string }) {
               { to: '/labour/balances', label: 'Balances', icon: Scale },
               // Pass 10, 3.7: the register of wages and attendance per labourer.
               { to: '/labour/register', label: 'Register', icon: BookUser },
+              // Pass 11, 3.5: several labourers in one go, each with a daily rate.
+              { to: '/labour/gang', label: 'Add a gang', icon: Users },
             ]
           : []),
       ]}

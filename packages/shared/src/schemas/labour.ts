@@ -128,3 +128,41 @@ export type NewLabourer = z.infer<typeof newLabourerSchema>;
 
 /** Body of PUT /api/labourers/:id/rate (the office). */
 export const labourerRateSchema = z.object({ dailyRatePaise: z.number().int().min(1, "Enter a daily rate above zero").max(10_000_000) }).strict();
+
+// --- Pass 11, 3.5 (research L1): a gang in one go, with rates -------------------------------------
+
+/** Rows of a gang the office adds at once. */
+export const GANG_MAX_ROWS = 50;
+
+/** The list header of labourers: the daily rate is in rupees; the skill as on the party form. */
+export const LABOUR_IMPORT_HEADER = ["name", "skill", "phone", "daily_rate"] as const;
+
+/**
+ * One row of the gang grid as typed. Each row is checked on the server and a mistake is shown on its
+ * row (a missing rate, an unknown skill), so the shape here is loose.
+ */
+export const gangRowSchema = z
+  .object({
+    name: z.string().max(150),
+    skill: z.string().max(40),
+    phone: z.string().max(20).nullish(),
+    dailyRatePaise: z.number().int().min(0).max(10_000_000).nullish(),
+  })
+  .strict();
+export type GangRow = z.infer<typeof gangRowSchema>;
+
+export const gangSchema = z
+  .object({
+    requestId: z.string().uuid(),
+    rows: z.array(gangRowSchema).min(1, "Add at least one labourer").max(GANG_MAX_ROWS, `Up to ${GANG_MAX_ROWS} labourers at a time`),
+    /** Row numbers of possible duplicates to add anyway. */
+    createAnyway: z.array(z.number().int().min(1)).max(GANG_MAX_ROWS).optional(),
+  })
+  .strict();
+export type Gang = z.infer<typeof gangSchema>;
+
+/** "Semi skilled", "semi-skilled" and "SEMI_SKILLED" are all semi_skilled; anything else is null. */
+export function readSkill(text: string): (typeof LABOUR_SKILLS)[number] | null {
+  const key = text.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return (LABOUR_SKILLS as readonly string[]).includes(key) ? (key as (typeof LABOUR_SKILLS)[number]) : null;
+}

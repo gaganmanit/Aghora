@@ -1,11 +1,13 @@
-import { formatINR } from '@aghora/shared';
+import { formatINR, LABOUR_SKILL_LABEL, type LabourSkill } from '@aghora/shared';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { Banknote, HandCoins, Scale, Wallet } from 'lucide-react';
+import { Banknote, HandCoins, IndianRupee, Scale, Wallet } from 'lucide-react';
+import { useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { Avatar, Badge, Callout, DataTable, FootCell, formatRupees, PageHeader, StatCard, type Column } from '../../components/ui';
+import { Avatar, Badge, Button, Callout, DataTable, FootCell, formatRupees, PageHeader, StatCard, type Column } from '../../components/ui';
 import type { Party } from '../masters/types';
 import { LabourTabs } from './LabourTabs';
+import { RATE_TO_SET_KEY, SetRateDialog } from './SetRateDialog';
 import type { LabourBalance } from './types';
 
 type Row = { party: Party; balance?: LabourBalance; error?: unknown };
@@ -61,6 +63,7 @@ export function BalancesPage() {
     <div className="space-y-4 md:space-y-5">
       <PageHeader title="Labour" description="What each labourer has earned, been paid and is owed." tabs={<LabourTabs className="mb-0" />} flush />
       <ErrorBanner error={labourers.error} />
+      <RatesToSet />
       {/* Pass 10, 3.8 (research L2): the time limits the wages_unpaid alert follows. */}
       <Callout tone="info">
         Pay a weekly or fortnightly sheet within two days of its last day, a monthly one by the 7th of the next month, and a labourer who leaves within two working days. Code on Wages 2019, section 17. CA to confirm.
@@ -105,5 +108,42 @@ export function BalancesPage() {
         )}
       />
     </div>
+  );
+}
+
+interface RateToSet {
+  id: string;
+  name: string;
+  phone: string | null;
+  skill: LabourSkill | null;
+  createdAt: string;
+}
+
+/** Pass 11, 3.5: "Rates to set: n", the labourers added on site without a daily rate, each with Set rate. */
+function RatesToSet() {
+  const q = useQuery({ queryKey: RATE_TO_SET_KEY, queryFn: () => api<RateToSet[]>('/api/labourers/rate-to-set') });
+  const [setting, setSetting] = useState<RateToSet | null>(null);
+  if (!q.data?.length) return <ErrorBanner error={q.error} />;
+  const title = `Rates to set: ${q.data.length}`;
+  return (
+    <section aria-label={title}>
+      <Callout tone="warning" title={title}>
+        <p>Added on site without a daily rate. Their wage sheets wait until each has one.</p>
+        <ul className="mt-2 divide-y divide-amber-200/70">
+          {q.data.map((l) => (
+            <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0">
+                <span className="font-medium">{l.name}</span>
+                <span className="text-label text-amber-900/80"> · {l.skill ? LABOUR_SKILL_LABEL[l.skill] : 'Skill not given'}</span>
+              </span>
+              <Button size="sm" variant="secondary" icon={IndianRupee} aria-label={`Set rate for ${l.name}`} onClick={() => setSetting(l)}>
+                Set rate
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </Callout>
+      {setting && <SetRateDialog labourer={setting} onClose={() => setSetting(null)} />}
+    </section>
   );
 }

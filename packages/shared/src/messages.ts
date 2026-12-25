@@ -533,4 +533,9 @@ export const ERROR_MESSAGES = {
   BEFORE_ERP_EXISTS: (item: string) => `${item} already has work entered as before the ERP. Enter each line once.`,
   BEFORE_ERP_MORE_THAN_ORDER: (item: string, qty: string, uom: string) => `${item}: more than the ${qty} ${uom} ordered. Enter at most the order's quantity.`,
   BEFORE_ERP_TDS_MORE: 'The TDS deducted cannot be more than the amount settled.',
+  LABOUR_GANG_NAME: "Enter the labourer's name, at least 2 letters.",
+  LABOUR_GANG_SKILL: 'Skill must be unskilled, semi-skilled, skilled or highly skilled.',
+  LABOUR_GANG_PHONE: 'Phone: 10 to 15 digits, or leave it blank.',
+  LABOUR_GANG_RATE: 'Enter the daily rate in rupees above zero, like 500.',
+  LABOUR_BELOW_MINIMUM: (skill: string, minimum: string) => `Below the minimum for ${skill} (${minimum}).`,
 } as const;

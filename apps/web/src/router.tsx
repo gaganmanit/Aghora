@@ -475,6 +475,9 @@ const wageRegisterRoute = createRoute({
 });
 
 const balancesRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/balances', beforeLoad: guardOffice, component: BalancesPage });
+// Pass 11, 3.5: a gang in one go (the office).
+const NewGangPage = lazyPage(() => import('./routes/labour/NewGang'), 'NewGangPage');
+const newGangRoute = createRoute({ getParentRoute: () => appRoute, path: '/labour/gang', beforeLoad: guardOffice, component: NewGangPage });
 
 // --- Contracts (stream A): contractors, work orders, measurement book, RA bills ---------------
 
@@ -1137,6 +1140,7 @@ const routeTree = rootRoute.addChildren([
     projectFileRoute,
     openingRoute,
     openingDetailRoute,
+    newGangRoute,
     notFoundRoute,
   ]),
 ]);
