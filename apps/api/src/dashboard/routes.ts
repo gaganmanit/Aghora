@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { dashboardDesignSchema, dashboardRoleDefaultSchema, dateSchema, designServesRole, ERROR_MESSAGES, type DashboardRoleDefaults, type Role } from '@aghora/shared';
+import { dashboardDesignSchema, dashboardRoleDefaultSchema, dateSchema, designServesRole, ERROR_MESSAGES, JOB_STATUSES, TRADES, type DashboardRoleDefaults, type Role } from '@aghora/shared';
 import { DomainError } from '../errors.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
@@ -11,6 +11,7 @@ import { dashboardSummary } from './summary.js';
 import { supplierReview } from './supplierReview.js';
 import { collections } from './collections.js';
 import { handoverReadiness } from './handoverReadiness.js';
+import { worksJobsBoard } from './worksJobs.js';
 import { assertOptional, gettingStarted, NOT_NEEDED_KEY, notNeededSchema, setupRunning, type NotNeeded } from './gettingStarted.js';
 
 /** Today's date in India (IST, UTC+5:30) as YYYY-MM-DD. */
@@ -85,6 +86,16 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
     reply.header('Cache-Control', 'no-store');
     z.object({}).strict().parse(req.query);
     return app.db.transaction((tx) => gettingStarted(tx, req.user, todayIst()), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  });
+
+  /** Pass 12, 4.9: design 12 "Works jobs", for every role (a supervisor gets his jobs, with no money). */
+  app.get('/api/dashboard/works-jobs', { preHandler: app.authenticate }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const q = z
+      .object({ status: z.enum([...JOB_STATUSES, 'all']).optional(), trade: z.enum(TRADES).optional(), supervisorId: z.string().uuid().optional(), q: z.string().trim().max(100).optional() })
+      .strict()
+      .parse(req.query);
+    return app.db.transaction((tx) => worksJobsBoard(tx, req.user, todayIst(), q), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 
   /** The owner marks an optional step not needed, with a reason (or takes the mark off with `reason: null`). */

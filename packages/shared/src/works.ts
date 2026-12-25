@@ -536,3 +536,52 @@ export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   settled: "Settled",
   closed: "Closed",
 };
+
+/**
+ * Pass 12, 4.9: design 12, "Works jobs" (docs/research/dashboards/pass-12.md). The next thing to do
+ * on a job, the first that applies, in this order.
+ */
+export const WORKS_NEXT = ["assign_supervisor", "measure", "bill", "collect", "pay_labour", "final_account", "close_project", "nothing_due"] as const;
+export type WorksNext = (typeof WORKS_NEXT)[number];
+export const WORKS_NEXT_LABEL: Record<WorksNext, string> = {
+  assign_supervisor: "Assign a supervisor",
+  measure: "Measure",
+  bill: "Bill",
+  collect: "Collect",
+  pay_labour: "Pay labour",
+  final_account: "Final account",
+  close_project: "Close the project",
+  nothing_due: "Nothing due",
+};
+
+/** "Interior paint 900 of 1,450 sq ft": a supervisor's line on design 12, with no money. */
+export const jobLineProgressText = (l: { description: string; measuredQty: string; agreedQty: string; unit: TradeUnit }) =>
+  `${l.description} ${qtyWords(l.measuredQty)} of ${qtyWords(l.agreedQty)} ${TRADE_UNIT_LABEL[l.unit]}`;
+
+/** The words of design 12. */
+export const WORKS_BOARD_TEXT = {
+  title: "Works jobs",
+  myJobs: "My jobs",
+  empty: "No trade works jobs yet",
+  askOffice: "Ask the office",
+  notYet: "Not yet",
+  cannotCheck: "Cannot check",
+  /** A figure whose read failed: that cell, with Retry. */
+  failed: "Cannot check: this figure could not be read. Retry.",
+  noCostRate: "Cannot check: a line has no cost rate",
+  shared: "Cannot check: shared, not split",
+  overQuoted: "over quoted: add an extra",
+  estimate: "estimate",
+  actual: "actual",
+  waiting: (n: number) => (n === 1 ? "1 accepted works quotation waits to be booked" : `${n} accepted works quotations wait to be booked`),
+  leavesOut: (n: number) => (n === 1 ? "Leaves out 1 job it could not check" : `Leaves out ${n} jobs it could not check`),
+  /** The limits written on the screen. */
+  limits: [
+    "Quoted and measured are before GST; billed and to collect are with GST.",
+    "A demand can be net of a client credit, so Billed can be below the stage amount.",
+    "Received includes tax the client deducted.",
+    "Cost is only what has been posted: unpaid wages and unbilled labour are not in it.",
+    "Cost by trade is only as good as the trades recorded on issues, attendance and cash buys; the rest is Not assigned.",
+    "If a project holds more than one live booking, its cost reads Shared, not split.",
+  ],
+} as const;

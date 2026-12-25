@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -291,7 +291,7 @@ describe('Supervisor sites', () => {
 describe('Design 7', () => {
   it('design 7 is listed and renders', async () => {
     expect(designById('site-day')).toMatchObject({ id: 'site-day', name: 'Site day', pass: 7, sources: 'docs/research/dashboards/pass-07.md' });
-    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11]);
+    expect(DESIGNS.map((d) => d.pass)).toEqual([0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12]);
     renderApp('/settings');
     const card = await screen.findByRole('listitem', { name: 'Site day design' });
     expect(within(card).getByText('Pass 7')).toBeTruthy();
@@ -373,7 +373,7 @@ describe('Design 10', () => {
     expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=handover-readiness');
     // Every earlier design and Classic stay selectable.
     for (const d of DESIGNS) expect(screen.getByRole('listitem', { name: `${d.name} design` })).toBeTruthy();
-    expect(DESIGNS).toHaveLength(11);
+    expect(DESIGNS).toHaveLength(12);
   });
 
   it('renders Handover readiness as the chosen design', async () => {
@@ -417,5 +417,55 @@ describe('Design 11', () => {
     renderApp('/');
     expect(await screen.findByRole('heading', { name: 'Getting started' })).toBeTruthy();
     expect(await screen.findByText('0 of 17 done')).toBeTruthy();
+  });
+});
+
+describe('Design 12', () => {
+  it('design 12 is listed and renders', async () => {
+    expect(designById('works-jobs')).toMatchObject({ id: 'works-jobs', name: 'Works jobs', pass: 12, sources: 'docs/research/dashboards/pass-12.md', thumbnail: '/dashboard-designs/works-jobs.svg' });
+    expect(designById('works-jobs').roles).toEqual(['owner', 'manager', 'accountant', 'supervisor']);
+    renderApp('/settings');
+    const card = await screen.findByRole('listitem', { name: 'Works jobs design' });
+    expect(within(card).getByText('Pass 12')).toBeTruthy();
+    expect(within(card).getByRole('link', { name: 'Preview' }).getAttribute('href')).toBe('/?design=works-jobs');
+    await userEvent.click(await within(card).findByRole('button', { name: 'Use this design' }));
+    await waitFor(() => expect(puts).toContainEqual({ url: '/api/dashboard/design', body: { designId: 'works-jobs' } }));
+    cleanup();
+    design = { userDesign: 'works-jobs', companyDefault: 'classic', effective: 'works-jobs' };
+    server.use(
+      http.get('/api/dashboard/works-jobs', () =>
+        HttpResponse.json({
+          view: 'office', date: '2026-12-25', title: 'Works jobs', jobs: [], waitingQuotations: 0, waitingText: null, limits: [],
+          counters: { running: { count: 0 }, toBill: { paise: 0, jobs: 0, leftOut: 0, leftOutText: null }, toCollect: { paise: 0, jobs: 0, leftOut: 0, leftOutText: null }, toPayLabour: { paise: 0, jobs: 0, leftOut: 0, leftOutText: null } },
+          empty: { text: 'No trade works jobs yet', link: '/quotations' },
+        }),
+      ),
+    );
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Works jobs' })).toBeTruthy();
+    expect(await screen.findByText('No trade works jobs yet')).toBeTruthy();
+  });
+
+  it('every earlier design is still selectable and a chosen design is restored', async () => {
+    expect(DESIGNS.map((d) => d.id)).toEqual([
+      'classic', 'procurement-control', 'project-performance', 'sales-follow-up', 'site-quality-handover', 'supplier-review',
+      'site-day', 'month-close', 'collections', 'handover-readiness', 'getting-started', 'works-jobs',
+    ]);
+    // A user who chose Handover readiness is not moved by design 12.
+    design = { userDesign: 'handover-readiness', companyDefault: 'classic', effective: 'handover-readiness' };
+    server.use(
+      http.get('/api/dashboard/handover-readiness', () =>
+        HttpResponse.json({ asOf: '2026-12-25', projectId: null, canAct: true, hasBookings: false, projects: [], doFirst: [], afterHandover: [], datesAhead: [] }),
+      ),
+    );
+    renderApp('/settings');
+    for (const d of DESIGNS) {
+      const card = await screen.findByRole('listitem', { name: `${d.name} design` });
+      if (d.id === 'handover-readiness') expect(await within(card).findByRole('button', { name: 'In use' })).toBeTruthy();
+      else expect(await within(card).findByRole('button', { name: 'Use this design' })).toBeTruthy();
+    }
+    cleanup();
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Handover readiness' })).toBeTruthy();
   });
 });

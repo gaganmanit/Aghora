@@ -11,6 +11,7 @@ import { MonthClose } from './MonthClose';
 import { Collections } from './Collections';
 import { HandoverReadiness } from './HandoverReadiness';
 import { GettingStarted } from './GettingStarted';
+import { WorksJobs } from './WorksJobs';
 
 /**
  * Every dashboard design the app can show. Each pass may add one; none is ever removed, so
@@ -138,6 +139,15 @@ export const DESIGNS: readonly DashboardDesign[] = [
     thumbnail: '/dashboard-designs/getting-started.svg',
     roles: DESIGN_ROLES['getting-started']!,
     component: GettingStarted,
+  },
+  {
+    id: 'works-jobs', name: 'Works jobs', pass: 12,
+    description: 'Each small trade job: quoted, measured, billed and received, what labour is owed, the margin against our cost rate, and the next thing to do. Every figure from the records, or Cannot check. A supervisor sees his jobs by quantity, with no money.',
+    highlights: ['Running, To bill, To collect and To pay labour', 'Per job: Measured % and Billed %, never 0% before a measurement', 'Next: Assign a supervisor, Measure, Bill, Collect, Pay labour, Final account or Close'],
+    sources: 'docs/research/dashboards/pass-12.md',
+    thumbnail: '/dashboard-designs/works-jobs.svg',
+    roles: DESIGN_ROLES['works-jobs']!,
+    component: WorksJobs,
   },
 ];
 
