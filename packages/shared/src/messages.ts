@@ -477,4 +477,12 @@ export const ERROR_MESSAGES = {
     "The firm's GSTIN is not in Settings. A quotation that adds GST then goes out only when its approver confirms it. Whether a firm without a GSTIN may show GST on a quotation: CA to confirm.",
   QUOTE_GSTIN_UNCONFIRMED:
     "This quotation adds GST, and the firm's GSTIN is not in Settings. Enter the GSTIN in Settings, or confirm that it goes out without one. CA to confirm.",
+  OPENING_STAGE_ROW: (row: number) => `Row ${row}: choose a booking that is not cancelled, and for a stage, one of its stages.`,
+  OPENING_STAGE_DOCUMENT: (row: number) => `Row ${row}: give the old demand or receipt number and its date, on or before the start date.`,
+  OPENING_STAGE_AMOUNT: (row: number) => `Row ${row}: a stage carries what was demanded less what was received; money with no demand carries what was received.`,
+  RECEIVED_MORE_THAN_DEMANDED: (row: number) => `Row ${row}: more is received than was demanded. Enter the extra as money received with no demand.`,
+  BEFORE_ERP_NEEDS_PROOF: (row: number, where: string) => `Row ${row}: choose the proof, filed in Documents on ${where}.`,
+  STAGE_BEFORE_ERP_EXISTS: (row: number) => `Row ${row}: this stage is already entered as before the ERP. Enter each stage once.`,
+  BEFORE_ERP_ALREADY_DEMANDED: (row: number) => `Row ${row}: this stage already has a demand in the app. Leave it out here, or cancel that demand first.`,
+  STAGE_BEFORE_ERP: 'This stage was demanded before the ERP and is in the opening balances, so it is not demanded again.',
 } as const;

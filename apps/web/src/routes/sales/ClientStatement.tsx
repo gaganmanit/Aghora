@@ -10,6 +10,7 @@ import { todayIst } from '../../workflow';
 import { whatsappHref } from '../../components/share';
 import { statementWhatsAppHref, usePartyStatement } from '../reports/PartyStatementPage';
 import type { BookingCredit } from './types';
+import { beforeErpLine } from './BeforeErp';
 
 /** GET /api/bookings/:id/stage-payments (Pass 8, 2.4). */
 export interface DemandPayments {
@@ -28,6 +29,8 @@ export interface DemandPayments {
     outstandingPaise: number;
     paid: boolean;
     overdue: boolean;
+    /** Pass 11, 2.3: demanded before the ERP; left out by older servers. */
+    beforeErp?: { docNo: string; date: string; receivedPaise: number; posted: boolean } | null;
   }>;
 }
 
@@ -58,6 +61,12 @@ const head = 'border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-[11px] fon
 const FROM = '2000-04-01';
 
 function paidLabel(r: DemandPayments['rows'][number]): string {
+  // Pass 11, 2.3: a stage demanded before the ERP carries its old number and date.
+  if (r.beforeErp) {
+    const line = beforeErpLine(r.beforeErp);
+    if (!r.beforeErp.posted) return `${line}. Waiting for the opening's approval`;
+    return r.paid ? `${line}. Paid` : `${line}. ${rupeesText(r.outstandingPaise)} due${r.overdue ? ', overdue' : ''}`;
+  }
   if (!r.invoiceId) return 'Not demanded';
   if (r.paid) return 'Paid';
   return `${rupeesText(r.outstandingPaise)} due${r.overdue ? ', overdue' : ''}`;

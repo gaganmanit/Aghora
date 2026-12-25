@@ -11,6 +11,7 @@ import { parties } from '../db/schema/masters.js';
 import { bookingExtras, bookings, bookingStages } from '../db/schema/sales.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { DomainError } from '../errors.js';
+import { beforeErpOf, type BeforeErpRow } from './beforeErp.js';
 import { notFound, officeOnly } from './common.js';
 
 const query = z.object({ asOf: dateSchema.optional() });
@@ -104,6 +105,8 @@ export interface DemandPayment {
   outstandingPaise: number;
   paid: boolean;
   overdue: boolean;
+  /** Pass 11, 2.3: the stage was demanded before the ERP (its old number and date); counted once the opening posts. */
+  beforeErp?: { docNo: string; date: string; receivedPaise: number; posted: boolean } | null;
 }
 
 /**
@@ -122,7 +125,7 @@ export async function bookingDemandPayments(db: DbOrTx, bookingId: string, today
   if (!b) throw notFound('Booking');
   const open = new Map((await openInvoices(db, b.projectId)).filter((d) => d.partyId === b.clientPartyId).map((d) => [d.id, d.outstandingPaise]));
   const stages = await db
-    .select({ lineNo: bookingStages.lineNo, name: bookingStages.name, amountPaise: bookingStages.amountPaise, dueDate: bookingStages.dueDate, invoiceId: salesInvoices.id, invoiceNo: salesInvoices.docNo, status: salesInvoices.status, invoiceDate: salesInvoices.invoiceDate, totalPaise: salesInvoices.totalPaise })
+    .select({ id: bookingStages.id, lineNo: bookingStages.lineNo, name: bookingStages.name, amountPaise: bookingStages.amountPaise, dueDate: bookingStages.dueDate, invoiceId: salesInvoices.id, invoiceNo: salesInvoices.docNo, status: salesInvoices.status, invoiceDate: salesInvoices.invoiceDate, totalPaise: salesInvoices.totalPaise })
     .from(bookingStages)
     .leftJoin(salesInvoices, eq(salesInvoices.id, bookingStages.salesInvoiceId))
     .where(eq(bookingStages.bookingId, bookingId))
@@ -149,8 +152,18 @@ export async function bookingDemandPayments(db: DbOrTx, bookingId: string, today
       overdue: posted && outstandingPaise > 0 && !!dueDate && dueDate < today,
     };
   };
+  // Pass 11, 2.3: a stage demanded before the ERP is an old due from its own date (its unpaid part is an opening row).
+  const before = (await beforeErpOf(db, bookingId)).stages;
+  const oldDue = (s: (typeof stages)[number], e: BeforeErpRow): DemandPayment => {
+    const outstandingPaise = e.posted ? (open.get(e.rowId) ?? 0) : 0;
+    return {
+      kind: 'stage', name: s.name, label: `stage ${s.name}`, amountPaise: e.demandedPaise, invoiceId: null, invoiceNo: e.docNo,
+      demandedOn: e.date, dueDate: e.date, outstandingPaise, paid: e.posted && outstandingPaise === 0, overdue: outstandingPaise > 0 && e.date < today,
+      beforeErp: { docNo: e.docNo, date: e.date, receivedPaise: e.receivedPaise, posted: e.posted },
+    };
+  };
   const rows = [
-    ...stages.map((s) => row('stage', s.name, `stage ${s.name}`, s.amountPaise, s, s.dueDate)),
+    ...stages.map((s) => (before.has(s.id) ? oldDue(s, before.get(s.id)!) : row('stage', s.name, `stage ${s.name}`, s.amountPaise, s, s.dueDate))),
     ...extras.map((e) => row('extra', `Extra ${e.extraNo}: ${e.description}`, `extra ${e.extraNo} (${e.description})`, e.amountPaise, e, e.dueDate)),
   ];
   const balanceDuePaise = rows.filter((r) => r.dueDate && r.dueDate <= today).reduce((s, r) => s + r.outstandingPaise, 0);

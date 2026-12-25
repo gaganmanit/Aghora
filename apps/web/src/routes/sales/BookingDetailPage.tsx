@@ -66,6 +66,7 @@ import { BookingCredits } from './BookingCredits';
 import { FinalAccount } from './FinalAccount';
 import { BookingHandoverPapers } from '../quality/HandoverPapers';
 import { ReceiptCashWarning } from './ReceiptCashWarning';
+import { BeforeErpAdvances, BeforeErpStageNote } from './BeforeErp';
 import { reminderHref, useReminder, useStagePayments } from './ClientStatement';
 import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
@@ -266,6 +267,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                       </p>
                     )}
                     {s.siteDone !== undefined && <DoneWhen stage={s} onEdit={live && canLink && s.state === 'pending' ? () => setLinking(s) : undefined} />}
+                    {s.beforeErp && <BeforeErpStageNote entry={s.beforeErp} />}
                   </div>
                   <div className="ml-11 flex flex-wrap items-center gap-3 sm:ml-0">
                     {s.invoiceId ? (
@@ -279,7 +281,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                       <Button size="sm" variant={s === nextStage ? 'primary' : 'secondary'} icon={Receipt} onClick={() => setModal({ demand: s })}>
                         Raise demand
                       </Button>
-                    ) : !s.invoiceStatus ? (
+                    ) : !s.invoiceStatus && !s.beforeErp ? (
                       <span className="text-label text-slate-400">Not demanded</span>
                     ) : null}
                   </div>
@@ -296,7 +298,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
 
           <Card flush aria-label="Receipts" title="Receipts" description="Each becomes a voucher for the accountant to check and post.">
             {b.receipts.length === 0 ? (
-              <p className="px-4 py-6 text-center text-sm text-slate-500 md:px-5">No money recorded yet.</p>
+              !b.beforeErp?.length && <p className="px-4 py-6 text-center text-sm text-slate-500 md:px-5">No money recorded yet.</p>
             ) : (
               <ul className="divide-y divide-slate-100">
                 {b.receipts.map((r) => (
@@ -327,6 +329,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                 ))}
               </ul>
             )}
+            <BeforeErpAdvances b={b} />
           </Card>
         </div>
 

@@ -456,7 +456,7 @@ describe('Sales screens', () => {
     expect(row.textContent).toContain('₹2,50,000');
     expect(row.textContent).toContain('₹1,00,000');
     expect(row.textContent).toContain('₹3,50,000');
-    expect(within(row).getByRole('link', { name: /Ledger/ }).getAttribute('href')).toContain(`partyId=${partyId}`);
+    expect((await within(row).findByRole('link', { name: /Ledger/ })).getAttribute('href')).toContain(`partyId=${partyId}`);
   });
 
   it('follow-ups open on the overdue list and say how late each call is', async () => {

@@ -10,6 +10,7 @@ import type { DbOrTx } from '../db/client.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { bookings, bookingStages } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
+import { stageBeforeErpSql } from './beforeErp.js';
 import { siteEvidence } from './bookings.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 
@@ -92,6 +93,8 @@ export async function readyToDemand(db: DbOrTx, opts: { projectId?: string } = {
     .where(and(
       ne(bookings.stage, 'cancelled'),
       sql`(${bookingStages.salesInvoiceId} is null or ${salesInvoices.status} = 'cancelled')`,
+      // Pass 11, 2.3: a stage demanded before the ERP is not demanded again.
+      sql`not ${stageBeforeErpSql(bookingStages.id)}`,
       opts.projectId ? eq(bookings.projectId, opts.projectId) : undefined,
     ))
     .orderBy(asc(bookings.bookingNo), asc(bookingStages.lineNo));

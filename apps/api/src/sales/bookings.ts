@@ -59,6 +59,7 @@ import { assertDevelopment, unitPrice } from './units.js';
 import { bookingExtrasOf } from './extras.js';
 import { datesOf, watchedCompletionSql } from './bookingDates.js';
 import { applyCreditsToStage, bookingCreditsOf, creditsForLastDemand } from './credits.js';
+import { assertNotBeforeErp, beforeErpOf } from './beforeErp.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const stageParams = z.object({ id: z.string().uuid(), stageId: z.string().uuid() });
@@ -204,6 +205,11 @@ export async function siteEvidence(db: DbOrTx, projectId: string): Promise<(stag
 
 const moneySum = (expr: SQL) => sql<number>`coalesce(${expr}, 0)::bigint`.mapWith(Number);
 
+/** Pass 11, 2.3: a sum over the booking's rows before the ERP in a posted opening (zero when none). */
+const beforeErpSum = (key: 'demandedPaise' | 'receivedPaise', where: string) => sql`coalesce((select sum((obr.ref->>${key})::bigint) from opening_balance_rows obr
+  join opening_balances ob on ob.id = obr.opening_id
+  where ob.status = 'posted' and obr.section = 'client_stages' and obr.ref->>'bookingId' = "bookings"."id"::text and ${sql.raw(where)}), 0)`;
+
 /** Bookings with client, project, unit, partner, and what is demanded (posted invoices) and received (posted receipts). */
 export async function listBookings(db: DbOrTx, f: z.infer<typeof listQuery>) {
   return db
@@ -233,8 +239,10 @@ export async function listBookings(db: DbOrTx, f: z.infer<typeof listQuery>) {
       watchedCompletionOn: sql<string | null>`(select ${watchedCompletionSql} from bookings b where b.id = "bookings"."id")`,
       demandedPaise: moneySum(sql`(select sum(si.total_paise) from sales_invoices si where si.status = 'posted' and si.id in (
         select s.sales_invoice_id from booking_stages s where s.booking_id = "bookings"."id"
-        union all select e.sales_invoice_id from booking_extras e where e.booking_id = "bookings"."id"))`),
-      receivedPaise: moneySum(sql`(select sum(r.amount_paise) from booking_receipts r join vouchers v on v.id = r.voucher_id where r.booking_id = "bookings"."id" and r.kind in ('token', 'payment') and v.status = 'posted')`),
+        union all select e.sales_invoice_id from booking_extras e where e.booking_id = "bookings"."id"))
+        + ${beforeErpSum('demandedPaise', "obr.ref->>'kind' = 'stage'")}`),
+      receivedPaise: moneySum(sql`(select sum(r.amount_paise) from booking_receipts r join vouchers v on v.id = r.voucher_id where r.booking_id = "bookings"."id" and r.kind in ('token', 'payment') and v.status = 'posted')
+        + ${beforeErpSum('receivedPaise', 'true')}`),
       createdAt: bookings.createdAt,
     })
     .from(bookings)
@@ -292,9 +300,11 @@ export async function getBooking(db: DbOrTx, id: string) {
   const posted = (kind: string) => receipts.filter((r) => r.kind === kind && r.voucherStatus === 'posted').reduce((s, r) => s + r.amountPaise, 0);
   // Pass 8, 2.1: an agreed extra's posted demand is due from the client like a stage's.
   const { extras, extrasAgreedPaise } = await bookingExtrasOf(db, id);
-  const demandedPaise = [...stages, ...extras].filter((s) => s.invoiceStatus === 'posted').reduce((s, x) => s + (x.invoiceTotalPaise ?? 0), 0);
-  const receivedPaise = posted('payment');
-  const tokenPaise = posted('token');
+  // Pass 11, 2.3: stages demanded before the ERP and money received with no demand, once the opening posts.
+  const before = await beforeErpOf(db, id);
+  const demandedPaise = [...stages, ...extras].filter((s) => s.invoiceStatus === 'posted').reduce((s, x) => s + (x.invoiceTotalPaise ?? 0), 0) + before.demandedPaise;
+  const receivedPaise = posted('payment') + before.receivedPaise;
+  const tokenPaise = posted('token') + before.advancePaise;
   const adjustedPaise = posted('advance_adjustment');
   const gst = gstOn(b.agreementValuePaise, b.gstBps);
   // Pass 10, 2.2: agreed credits lower the contract; posted credit notes lower what is due.
@@ -302,14 +312,17 @@ export async function getBooking(db: DbOrTx, id: string) {
   const doneOnSite = await siteEvidence(db, b.projectId);
   const stageRows = stages.map((s) => {
     const live = s.invoiceId && s.invoiceStatus !== 'cancelled';
+    const beforeErp = before.stages.get(s.id);
     const g = gstOn(s.amountPaise, b.gstBps);
     return {
       ...s,
       gstPaise: g.gstPaise,
       /** When the site recorded this stage as done, if it has (Pass 7, 2.5). */
       siteDone: doneOnSite(s),
-      /** pending: not demanded; demanded: invoice in approval; invoiced: invoice posted. */
-      state: !live ? 'pending' : s.invoiceStatus === 'posted' ? 'invoiced' : 'demanded',
+      /** pending: not demanded; demanded: invoice in approval; invoiced: invoice posted; before_erp: demanded before the ERP (Pass 11, 2.3). */
+      state: (beforeErp ? 'before_erp' : !live ? 'pending' : s.invoiceStatus === 'posted' ? 'invoiced' : 'demanded') as 'pending' | 'demanded' | 'invoiced' | 'before_erp',
+      /** Pass 11, 2.3: "Received before the ERP: {doc no}, {date}"; counted once the opening posts. */
+      beforeErp: beforeErp ? { docNo: beforeErp.docNo, date: beforeErp.date, demandedPaise: beforeErp.demandedPaise, receivedPaise: beforeErp.receivedPaise, openingNo: beforeErp.openingNo, posted: beforeErp.posted } : null,
     };
   });
   const signed = b.kind === 'turnkey' && b.quotationId ? await signedAgreementDetails(db, b.id, b.quotationId) : null;
@@ -332,6 +345,8 @@ export async function getBooking(db: DbOrTx, id: string) {
     /** Pass 10, 2.2: agreed credits and how each stands. */
     credits,
     receipts,
+    /** Pass 11, 2.3: money received before the ERP with no demand (a token), as advance once the opening posts. */
+    beforeErp: before.advances.map((a) => ({ kind: a.kind, docNo: a.docNo, date: a.date, receivedPaise: a.receivedPaise, openingNo: a.openingNo, posted: a.posted })),
     commission: commission ?? null,
     /** Codes the booking page explains. COMMISSION_ALREADY_PAID: paid, then the last signed copy was withdrawn. */
     warnings: b.stage === 'pre_booking' && commission?.status === 'paid' ? ['COMMISSION_ALREADY_PAID' as const] : [],
@@ -351,7 +366,7 @@ export async function getBooking(db: DbOrTx, id: string) {
       creditsWaitingPaise,
       /** Pass 10, 2.2: posted credit notes on the booking's demands, with GST. */
       creditedPaise,
-      /** Everything received so far, token included. */
+      /** Everything received so far, token included (and money received before the ERP, Pass 11, 2.3). */
       collectedPaise: receivedPaise + tokenPaise,
     },
   };
@@ -746,6 +761,8 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         const [inv] = await tx.select({ status: salesInvoices.status }).from(salesInvoices).where(eq(salesInvoices.id, s.salesInvoiceId));
         if (inv && inv.status !== 'cancelled') throw new DomainError('ALREADY_DEMANDED', 409, `The ${s.name} stage is already demanded`);
       }
+      // Pass 11, 2.3: a stage demanded before the ERP is in the opening, and is not demanded again.
+      await assertNotBeforeErp(tx, s.id);
       if (body.dueDate && body.dueDate < body.invoiceDate) throw new DomainError('BAD_DATE', 422, 'The due date cannot be before the demand date');
       // A stage the site has not recorded as done needs a reason, kept with the demand (Pass 7, 2.5).
       const early = (await siteEvidence(tx, b.projectId))(s) ? null : (body.earlyReason?.trim() ?? '');

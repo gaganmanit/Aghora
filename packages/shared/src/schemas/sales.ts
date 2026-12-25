@@ -588,3 +588,29 @@ export type ClientTdsSeen = z.infer<typeof clientTdsSeenSchema>;
 /** 2.5: the typed estimate of the cost to finish a turnkey booking, at 31 March. */
 export const wipEstimateSchema = z.object({ toFinishPaise: paise }).strict();
 export type WipEstimate = z.infer<typeof wipEstimateSchema>;
+
+// --- Pass 11, 2.3: stage money taken before the ERP ---------------------------------------------
+
+/** A row of the opening's client stages section: a stage demanded before the ERP, or money received with no demand. */
+export const CLIENT_STAGE_KINDS = ["stage", "advance"] as const;
+export type ClientStageKind = (typeof CLIENT_STAGE_KINDS)[number];
+
+/**
+ * The `ref` of a client stages row. `stage`: what was demanded and what of it was received
+ * (the row posts the unpaid part to 1130 as an old due); `advance`: received with no demand
+ * (posts to 2160). The proof is filed in Documents on the client or the project.
+ */
+export const clientStageRefSchema = z
+  .object({
+    bookingId: uuid,
+    stageId: uuid.nullable(),
+    kind: z.enum(CLIENT_STAGE_KINDS),
+    demandedPaise: paise,
+    receivedPaise: paise,
+    proofDocumentId: uuid,
+  })
+  .strict();
+export type ClientStageRef = z.infer<typeof clientStageRefSchema>;
+
+/** Shown beside money taken before the ERP. */
+export const BEFORE_ERP_CA_NOTE = "Whether that money was taxed and how it is carried: CA to confirm.";

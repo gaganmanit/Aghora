@@ -17,7 +17,8 @@ export interface OpeningDocumentRow {
 
 /**
  * The rows of a posted opening that carry a document number: old bills owed to suppliers and
- * contractors (payable) or old invoices owed by clients (receivable). `openBills`, `openInvoices`
+ * contractors (payable) or old invoices owed by clients (receivable), with the unpaid part of a
+ * stage demanded before the ERP (Pass 11, 2.3). `openBills`, `openInvoices`
  * and `openPayables` allocate over them with the app's own documents, first in first out, so an old
  * bill is listed and aged from its own date. `asOf` leaves out an opening that starts after it.
  */
@@ -45,9 +46,12 @@ export async function openingDocuments(
     .where(
       and(
         eq(openingBalances.status, 'posted'),
-        eq(openingBalanceRows.section, 'party_dues'),
         sql`${openingBalanceRows.docNo} is not null`,
-        side === 'payable' ? sql`${openingBalanceRows.ref}->>'kind' = 'bill'` : sql`${openingBalanceRows.ref}->>'kind' = 'invoice'`,
+        side === 'payable'
+          ? sql`${openingBalanceRows.section} = 'party_dues' and ${openingBalanceRows.ref}->>'kind' = 'bill'`
+          : // Pass 11, 2.3: a stage part-paid before the ERP is an old due of the client, like an old invoice.
+            sql`((${openingBalanceRows.section} = 'party_dues' and ${openingBalanceRows.ref}->>'kind' = 'invoice')
+              or (${openingBalanceRows.section} = 'client_stages' and ${openingBalanceRows.ref}->>'kind' = 'stage' and ${openingBalanceRows.debitPaise} > 0))`,
         q.asOf ? and(lte(openingBalances.asOf, q.asOf), lte(openingBalanceRows.docDate, q.asOf)) : undefined,
         q.partyId ? eq(openingBalanceRows.partyId, q.partyId) : undefined,
         q.vendorsOnly ? eq(parties.type, 'vendor') : undefined,

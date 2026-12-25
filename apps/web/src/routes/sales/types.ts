@@ -333,6 +333,27 @@ export interface BookingDates {
   actualCompletionOn: string | null;
 }
 
+/** Pass 11, 2.3: a stage demanded before the ERP, from a row of the opening's client stages section. */
+export interface BeforeErpStage {
+  docNo: string;
+  date: string;
+  demandedPaise: number;
+  receivedPaise: number;
+  /** The opening's number once posted. */
+  openingNo: string | null;
+  posted: boolean;
+}
+
+/** Pass 11, 2.3: money received before the ERP with no demand (a token). */
+export interface BeforeErpAdvance {
+  kind: 'advance';
+  docNo: string;
+  date: string;
+  receivedPaise: number;
+  openingNo: string | null;
+  posted: boolean;
+}
+
 export interface BookingStageRow {
   id: string;
   lineNo: number;
@@ -347,7 +368,9 @@ export interface BookingStageRow {
   invoiceStatus: DocStatus | null;
   invoiceDate: string | null;
   invoiceTotalPaise: number | null;
-  state: 'pending' | 'demanded' | 'invoiced';
+  state: 'pending' | 'demanded' | 'invoiced' | 'before_erp';
+  /** Pass 11, 2.3: demanded before the ERP (its old number and date); counted once the opening posts. */
+  beforeErp?: BeforeErpStage | null;
   /** When the site recorded the stage as done (Pass 7, 2.5); left out by older servers. */
   siteDone?: { source: 'milestone' | 'inspection'; date: string } | null;
   /** Pass 9, 2.3: the site milestones that finish this stage; null: matched by name. */
@@ -514,6 +537,8 @@ export interface BookingDetail {
   /** Pass 10, 2.2; left out by older servers. */
   credits?: BookingCredit[];
   receipts: BookingReceipt[];
+  /** Pass 11, 2.3: money received before the ERP with no demand; left out by older servers. */
+  beforeErp?: BeforeErpAdvance[];
   commission: (Omit<Commission, 'bookingNo' | 'bookingStage' | 'projectCode' | 'unitNo' | 'clientName'> & { tdsBps: number }) | null;
   /** COMMISSION_ALREADY_PAID: the partner was paid, then the last signed copy was withdrawn. */
   warnings?: Array<'COMMISSION_ALREADY_PAID'>;
