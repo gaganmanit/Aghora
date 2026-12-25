@@ -563,4 +563,6 @@ export const ERROR_MESSAGES = {
   DEMANDED_MORE_THAN_STAGE: (row: number, most: string) => `Row ${row}: more is demanded than this stage's amount with GST (${most}). Check the figure.`,
   FINAL_ACCOUNT_BY_TRADE_LATER: 'The final account by trade comes in a later pass. For trade works, work out the balance from the quotation lines by hand.',
   BILL_IN_OPENING: (billNo: string, opening: string) => `Bill ${billNo} of this party is already in the opening balances (${opening}). Do not enter it again; pay it against the opening.`,
+  OPENING_BILLS_IN_APP: (bills: string) =>
+    `These old bills are also entered in the app: ${bills}. Each would be counted twice. Take it out of the old dues, or cancel the bill in the app, then approve the opening.`,
 } as const;

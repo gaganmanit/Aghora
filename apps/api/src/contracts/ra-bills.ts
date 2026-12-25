@@ -27,7 +27,7 @@ import {
 } from '@aghora/shared';
 import { assertWorkOrderQuality } from '../quality/gate.js';
 import { systemAccount } from '../accounting/accounts.js';
-import { firstOpenDayWithReason } from '../accounting/periods.js';
+import { firstOpenDayWithReason, lockOpeningShared } from '../accounting/periods.js';
 import { assertBillNotInOpening } from '../opening/documents.js';
 import { dateText } from '../alerts/text.js';
 import { postEntry, reverseEntry, type Actor, type PostLine } from '../accounting/posting.js';
@@ -600,6 +600,10 @@ registerDocType<RaDoc>(DOC_TYPE, {
   async beforeApprove(tx, doc) {
     const [wo] = await tx.select({ id: workOrders.id, projectId: workOrders.projectId, contractorId: workOrders.contractorId })
       .from(workOrders).where(eq(workOrders.id, doc.workOrderId));
+    // Re-review N-1: an opening approved since the bill was entered may hold the contractor's bill.
+    const [own] = await tx.select({ contractorBillNo: raBills.contractorBillNo, billDate: raBills.billDate }).from(raBills).where(eq(raBills.id, doc.id));
+    await lockOpeningShared(tx);
+    await assertBillNotInOpening(tx, wo!.contractorId, own!.contractorBillNo, own!.billDate);
     const stages = await tx.select({ name: workOrderMilestones.name }).from(workOrderMilestones)
       .where(and(eq(workOrderMilestones.workOrderId, doc.workOrderId), eq(workOrderMilestones.status, 'achieved')));
     await assertWorkOrderQuality(tx, wo!, stages.map((s) => s.name));

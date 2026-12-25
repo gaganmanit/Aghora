@@ -8,6 +8,7 @@ import { historyOf, registerDocType, type DocSummary, type WorkflowDoc } from '.
 import type { DbOrTx, Tx } from '../db/client.js';
 import { journalEntries, openingBalanceRows, openingBalances } from '../db/schema/accounting.js';
 import { DomainError } from '../errors.js';
+import { assertOpeningBillsNotInApp } from './documents.js';
 
 /**
  * Pass 11, 1.1: the firm's one opening document. Every amount that exists on the day the books
@@ -163,6 +164,8 @@ registerDocType<OpeningDoc>(DOC_TYPE, {
     // Review C-1: postings in flight finish first and are seen here; later ones see the posted opening.
     await lockOpeningExclusive(tx);
     await assertNoEarlierEntries(tx, doc.asOf);
+    // Re-review N-1: an old bill also in the app (posted, in approval or a draft) would count twice.
+    await assertOpeningBillsNotInApp(tx, doc.id);
     assertOpeningBalanced(await openingLines(tx, doc.id, doc.asOf));
   },
 

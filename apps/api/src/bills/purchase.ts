@@ -29,7 +29,7 @@ import {
   type DocSummary,
   type WorkflowDoc,
 } from '../approvals/workflow.js';
-import { firstOpenDayWithReason } from '../accounting/periods.js';
+import { firstOpenDayWithReason, lockOpeningShared } from '../accounting/periods.js';
 import { assertBillNotInOpening } from '../opening/documents.js';
 import { dateText } from '../alerts/text.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
@@ -655,6 +655,10 @@ registerDocType<BillDoc>(DOC_TYPE, {
    */
   async beforeApprove(tx, doc, comment, actor) {
     const bill = await getPurchaseBill(tx, doc.id);
+    // Re-review N-1: an opening approved since the bill was entered may hold it. The shared lock
+    // waits for an approval in flight, so its posted opening is seen here.
+    await lockOpeningShared(tx);
+    await assertBillNotInOpening(tx, bill.partyId, bill.billNo, bill.billDate);
     // Recheck legacy verified rows too; a match comment cannot move received stock to another site.
     await checkPoLink(tx, asInput(bill), bill.partyId, 'approve');
     if (!bill.match || bill.match.status === 'matched') return;

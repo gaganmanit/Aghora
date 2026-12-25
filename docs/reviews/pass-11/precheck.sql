@@ -116,6 +116,50 @@ join opening_balance_rows r on r.section = 'party_dues' and r.party_id = b.party
   and upper(regexp_replace(r.doc_no, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(b.bill_no, '[^A-Za-z0-9]', '', 'g'))
 join opening_balances o on o.id = r.opening_id and o.status = 'posted'
 where b.status = 'posted';
+-- Re-review N-1: the opening's approval refuses (409 OPENING_BILLS_IN_APP) while one of its old bills
+-- is also in the app, and a bill's approval refuses one the posted opening holds (BILL_IN_OPENING).
+-- This lists them for an opening that is not cancelled (a draft too), and bills in any state but
+-- cancelled: supplier bills, and RA bills by the contractor's own bill number. The same party, bill
+-- number and financial year, as the app matches them. Run it before approving the opening.
+\echo '== 4f. After the deploy: bills in the app that are also old bills in the opening''s dues (N-1; expect 0)'
+select count(*) as bill_in_opening_dues_expect_0 from (
+  select b.id
+  from purchase_bills b
+  join opening_balance_rows r on r.section = 'party_dues' and r.party_id = b.party_id and r.ref->>'kind' = 'bill'
+    and upper(regexp_replace(r.doc_no, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(b.bill_no, '[^A-Za-z0-9]', '', 'g'))
+    and (r.doc_date is null or to_char(r.doc_date - interval '3 months', 'YY') || '-' || to_char(r.doc_date + interval '9 months', 'YY')
+                             = to_char(b.bill_date - interval '3 months', 'YY') || '-' || to_char(b.bill_date + interval '9 months', 'YY'))
+  join opening_balances o on o.id = r.opening_id and o.status <> 'cancelled'
+  where b.status <> 'cancelled'
+  union all
+  select b.id
+  from ra_bills b
+  join work_orders w on w.id = b.work_order_id
+  join opening_balance_rows r on r.section = 'party_dues' and r.party_id = w.contractor_id and r.ref->>'kind' = 'bill'
+    and upper(regexp_replace(r.doc_no, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(b.contractor_bill_no, '[^A-Za-z0-9]', '', 'g'))
+    and (r.doc_date is null or to_char(r.doc_date - interval '3 months', 'YY') || '-' || to_char(r.doc_date + interval '9 months', 'YY')
+                             = to_char(b.bill_date - interval '3 months', 'YY') || '-' || to_char(b.bill_date + interval '9 months', 'YY'))
+  join opening_balances o on o.id = r.opening_id and o.status <> 'cancelled'
+  where b.status <> 'cancelled' and coalesce(btrim(b.contractor_bill_no), '') <> ''
+) m;
+select 'supplier bill' as kind, b.bill_no, b.bill_date, b.status, p.name as party, r.doc_no as opening_doc_no, o.status as opening_status
+from purchase_bills b join parties p on p.id = b.party_id
+join opening_balance_rows r on r.section = 'party_dues' and r.party_id = b.party_id and r.ref->>'kind' = 'bill'
+  and upper(regexp_replace(r.doc_no, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(b.bill_no, '[^A-Za-z0-9]', '', 'g'))
+  and (r.doc_date is null or to_char(r.doc_date - interval '3 months', 'YY') || '-' || to_char(r.doc_date + interval '9 months', 'YY')
+                           = to_char(b.bill_date - interval '3 months', 'YY') || '-' || to_char(b.bill_date + interval '9 months', 'YY'))
+join opening_balances o on o.id = r.opening_id and o.status <> 'cancelled'
+where b.status <> 'cancelled'
+union all
+select 'RA bill', b.contractor_bill_no, b.bill_date, b.status, p.name, r.doc_no, o.status
+from ra_bills b join work_orders w on w.id = b.work_order_id join parties p on p.id = w.contractor_id
+join opening_balance_rows r on r.section = 'party_dues' and r.party_id = w.contractor_id and r.ref->>'kind' = 'bill'
+  and upper(regexp_replace(r.doc_no, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(b.contractor_bill_no, '[^A-Za-z0-9]', '', 'g'))
+  and (r.doc_date is null or to_char(r.doc_date - interval '3 months', 'YY') || '-' || to_char(r.doc_date + interval '9 months', 'YY')
+                           = to_char(b.bill_date - interval '3 months', 'YY') || '-' || to_char(b.bill_date + interval '9 months', 'YY'))
+join opening_balances o on o.id = r.opening_id and o.status <> 'cancelled'
+where b.status <> 'cancelled' and coalesce(btrim(b.contractor_bill_no), '') <> ''
+order by 5, 2;
 \endif
 
 -- 5. 1.1 bank ledgers: a new bank account is added under 1120 on the next free code from 1121.

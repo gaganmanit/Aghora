@@ -54,9 +54,18 @@ export async function lockOpeningExclusive(tx: Tx): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('opening_balances'))`);
 }
 
+/**
+ * The shared side of the opening's lock. Take it before any other lock a posting takes (the month
+ * lock, a stock lock), so every transaction takes them in the same order as the opening's approval
+ * (re-review N-3). Taking it again in the same transaction is free.
+ */
+export async function lockOpeningShared(tx: Tx): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext('opening_balances'))`);
+}
+
 /** 422 BEFORE_OPENING when `date` is before the posted opening's start day. */
 async function assertAfterOpening(tx: Tx, date: string): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext('opening_balances'))`);
+  await lockOpeningShared(tx);
   const start = await openingStart(tx);
   if (start && date < start) throw new DomainError('BEFORE_OPENING', 422, ERROR_MESSAGES.BEFORE_OPENING(dateText(start)));
 }

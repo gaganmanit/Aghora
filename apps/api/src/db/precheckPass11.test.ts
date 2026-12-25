@@ -14,7 +14,8 @@ import { systemAccount } from '../accounting/accounts.js';
 /**
  * Pass 11 review I-3: the sections of docs/reviews/pass-11/precheck.sql that must find something
  * when it is there, run as written: the phone clash pairs 0128 leaves (M-6), entries before the
- * posted opening and supplier bills already in its old dues (C-1), and RA bills whose journal is
+ * posted opening and supplier bills already in its old dues (C-1), bills in the app that an opening
+ * not yet approved also lists (re-review N-1), and RA bills whose journal is
  * not on their posting date after a roll-forward from a Pass 10 image (M-14). Names are fictional.
  */
 const PRECHECK = fileURLToPath(new URL('../../../../docs/reviews/pass-11/precheck.sql', import.meta.url));
@@ -83,7 +84,7 @@ describe('the Pass 11 pre-check', () => {
     raEntryId = posted.journalEntryId;
   });
 
-  it('4d and 4e find an entry before the opening and a bill already in its old dues (expect 0 otherwise)', async () => {
+  it('4d, 4e and 4f find an entry before the opening and a bill already in its old dues (expect 0 otherwise)', async () => {
     const [before] = section('4d');
     const [inOpening] = section('4e');
     // A bill dated after the start day, posted before the opening that also lists it.
@@ -100,11 +101,32 @@ describe('the Pass 11 pre-check', () => {
     };
     await put('cash_bank', [{ accountId: bank!.id, debitPaise: 2_000_000 }]);
     await put('party_dues', [{ partyId: w.mhVendorId, creditPaise: 2_000_000, docNo: 'OLD 9', docDate: '2026-11-01', ref: { kind: 'bill' } }]);
-    for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) {
+    for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify']] as const) {
       ok(await call(w.app, user, 'POST', `/api/opening-balances/${openingId}/${action}`, {}));
     }
+    // Re-review N-1: before the approval, 4f lists the posted OLD-9 that the opening also holds, and
+    // the approval refuses it.
+    const [inDues, inDuesList] = section('4f');
+    const duesCount = async () => Number((await run(inDues!))[0]!.bill_in_opening_dues_expect_0);
+    expect(await duesCount()).toBe(1);
+    expect(await run(inDuesList!)).toMatchObject([{ kind: 'supplier bill', bill_no: 'OLD-9', status: 'posted', opening_doc_no: 'OLD 9', opening_status: 'verified' }]);
+    const refused = await call(w.app, w.owner, 'POST', `/api/opening-balances/${openingId}/approve`, {});
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().code).toBe('OPENING_BILLS_IN_APP');
+    // The state code before N-1 could leave: the opening approved with OLD-9 in the app. The old due's
+    // number is moved away for the approval and back after it, with triggers off, as a superuser can.
+    const docNo = (to: string) =>
+      w.db.transaction(async (tx) => {
+        await tx.execute(sql`set local session_replication_role = replica`);
+        await tx.execute(sql`update opening_balance_rows set doc_no = ${to} where opening_id = ${openingId} and section = 'party_dues'`);
+      });
+    await docNo('OLD 9 ELSEWHERE');
+    expect(await duesCount()).toBe(0);
+    ok(await call(w.app, w.owner, 'POST', `/api/opening-balances/${openingId}/approve`, {}));
+    await docNo('OLD 9');
     expect(Number((await run(before!))[0]!.before_opening_expect_0)).toBe(0);
     expect(Number((await run(inOpening!))[0]!.bill_in_opening_expect_0)).toBe(1);
+    expect(await duesCount()).toBe(1);
     // An entry dated before the start day, as the code before C-1 let through. Entries are immutable,
     // so the row is moved with triggers off, as a superuser can.
     await w.db.transaction(async (tx) => {
