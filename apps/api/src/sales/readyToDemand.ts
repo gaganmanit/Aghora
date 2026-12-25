@@ -11,7 +11,8 @@ import { parties, projects } from '../db/schema/masters.js';
 import { bookings, bookingStages } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { stageBeforeErpSql } from './beforeErp.js';
-import { siteEvidence } from './bookings.js';
+import { siteEvidence, type SiteDone } from './bookings.js';
+import { isAdvanceStage, worksEvidence, type WorksStage } from '../works/stages.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 
 /**
@@ -84,6 +85,9 @@ export async function readyToDemand(db: DbOrTx, opts: { projectId?: string } = {
       stageName: bookingStages.name,
       amountPaise: bookingStages.amountPaise,
       siteMilestones: bookingStages.siteMilestones,
+      worksTrigger: bookingStages.worksTrigger,
+      billingMode: bookings.billingMode,
+      works: sql<boolean>`exists (select 1 from quotations q where q.id = ${bookings.quotationId} and q.kind = 'works')`,
     })
     .from(bookingStages)
     .innerJoin(bookings, eq(bookings.id, bookingStages.bookingId))
@@ -98,13 +102,17 @@ export async function readyToDemand(db: DbOrTx, opts: { projectId?: string } = {
       opts.projectId ? eq(bookings.projectId, opts.projectId) : undefined,
     ))
     .orderBy(asc(bookings.bookingNo), asc(bookingStages.lineNo));
-  const evidence = new Map<string, Awaited<ReturnType<typeof siteEvidence>>>();
+  const evidence = new Map<string, (stage: WorksStage) => SiteDone>();
   const out: ReadyToDemandRow[] = [];
   for (const r of rows) {
-    if (!evidence.has(r.projectId)) evidence.set(r.projectId, await siteEvidence(db, r.projectId));
-    const done = evidence.get(r.projectId)!({ name: r.stageName, siteMilestones: r.siteMilestones });
+    // Pass 12, 2.1: a works booking billed by measurement demands only its advance stages; the rest is running bills.
+    if (r.works && r.billingMode === 'measurement' && !isAdvanceStage(r)) continue;
+    // A works booking's stages are read by their triggers, per booking; any other by the project's names.
+    const key = r.works ? `booking:${r.bookingId}` : `project:${r.projectId}`;
+    if (!evidence.has(key)) evidence.set(key, r.works ? await worksEvidence(db, r.bookingId) : await siteEvidence(db, r.projectId));
+    const done = evidence.get(key)!({ name: r.stageName, siteMilestones: r.siteMilestones, worksTrigger: r.worksTrigger });
     if (!done) continue;
-    const { gstBps, ...row } = r;
+    const { gstBps, worksTrigger: _t, billingMode: _m, works: _w, ...row } = r;
     out.push({ ...row, gstPaise: gstOn(r.amountPaise, gstBps).gstPaise, siteDoneOn: done.date });
   }
   return out.sort((a, b) => a.siteDoneOn.localeCompare(b.siteDoneOn) || a.bookingNo.localeCompare(b.bookingNo) || a.lineNo - b.lineNo);

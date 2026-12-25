@@ -112,3 +112,30 @@ export type JobMeasurementPatch = z.infer<typeof jobMeasurementPatchSchema>;
 /** POST /api/job-measurements/:id/signed-copy: the client's signed sheet, filed in Documents. */
 export const jobMeasurementSignedCopySchema = z.object({ documentId: uuid }).strict();
 export type JobMeasurementSignedCopy = z.infer<typeof jobMeasurementSignedCopySchema>;
+
+// --- 2.1: works stages read from the site's records, and how the job is billed -----------------
+
+/**
+ * What finishes a works booking's stage on site: the booking itself, the first day of work (an
+ * attendance row, a verified client measurement or a daily report sent in), or every job line
+ * measured to its agreed quantity. A stage with none is matched by name, as before.
+ */
+export const WORKS_STAGE_TRIGGERS = ["on_booking", "start_of_work", "all_measured"] as const;
+export type WorksTrigger = (typeof WORKS_STAGE_TRIGGERS)[number];
+export const WORKS_TRIGGER_LABEL: Record<WorksTrigger, string> = {
+  on_booking: "On booking",
+  start_of_work: "On the first day of work (attendance, measurement or daily report)",
+  all_measured: "When every line is measured",
+};
+/** A stage with one of these triggers is an advance: demanded as a stage even when the job is billed by measurement. */
+export const ADVANCE_TRIGGERS: readonly WorksTrigger[] = ["on_booking", "start_of_work"];
+
+/** How a works booking is billed: its payment stages, or running bills from the measurement (2.2). */
+export const BILLING_MODES = ["stages", "measurement"] as const;
+export type BillingMode = (typeof BILLING_MODES)[number];
+export const BILLING_MODE_LABEL: Record<BillingMode, string> = { stages: "by stages", measurement: "by measurement" };
+
+/** PUT /api/bookings/:id/stages/:stageId/works-trigger: null goes back to the name match. */
+export const worksTriggerSchema = z.object({ trigger: z.enum(WORKS_STAGE_TRIGGERS).nullable() }).strict();
+/** PUT /api/bookings/:id/billing-mode. */
+export const billingModeSchema = z.object({ mode: z.enum(BILLING_MODES) }).strict();

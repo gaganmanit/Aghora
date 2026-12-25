@@ -15,6 +15,7 @@ import {
   CLIENT_ADVANCES_ACCOUNT,
   CLIENT_DEBTORS_ACCOUNT,
   DEFAULT_SAC,
+  billingModeSchema,
   demandCreateSchema,
   ERROR_MESSAGES,
   normalizeMilestone,
@@ -31,6 +32,7 @@ import {
   TDS_RECEIVABLE_ACCOUNT,
   TIER_LABEL,
   unitBookingCreateSchema,
+  worksTriggerSchema,
   type BookingClient,
   type PaymentStage,
   type QuoteTier,
@@ -60,7 +62,8 @@ import { bookingExtrasOf } from './extras.js';
 import { datesOf, watchedCompletionSql } from './bookingDates.js';
 import { applyCreditsToStage, bookingCreditsOf, creditsForLastDemand } from './credits.js';
 import { assertNotBeforeErp, beforeErpOf } from './beforeErp.js';
-import { createJobLines } from '../works/jobLines.js';
+import { createJobLines, isWorksBooking, notWorks } from '../works/jobLines.js';
+import { billedByMeasurement, billingModeLock, billingModeLocked, billingOf, evidenceFor, isAdvanceStage, triggerForStageName } from '../works/stages.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const stageParams = z.object({ id: z.string().uuid(), stageId: z.string().uuid() });
@@ -160,7 +163,8 @@ async function insertBooking(tx: Tx, b: NewBooking, actor: Actor, audit: AuditIn
   return id;
 }
 
-export type SiteDone = { source: 'milestone' | 'inspection'; date: string } | null;
+/** Pass 12, 2.1: a works stage may also be done by the booking, attendance, a verified measurement or a daily report. */
+export type SiteDone = { source: 'milestone' | 'inspection' | 'booking' | 'attendance' | 'measurement' | 'report'; date: string } | null;
 
 /** A booking stage as site evidence sees it: its name, and the milestones it is linked to (Pass 9, 2.3). */
 export interface EvidenceStage {
@@ -279,6 +283,7 @@ export async function getBooking(db: DbOrTx, id: string) {
       amountPaise: bookingStages.amountPaise,
       dueDate: bookingStages.dueDate,
       siteMilestones: bookingStages.siteMilestones,
+      worksTrigger: bookingStages.worksTrigger,
       demandedAt: bookingStages.demandedAt,
       invoiceId: bookingStages.salesInvoiceId,
       invoiceNo: salesInvoices.docNo,
@@ -312,7 +317,9 @@ export async function getBooking(db: DbOrTx, id: string) {
   const gst = gstOn(b.agreementValuePaise, b.gstBps);
   // Pass 10, 2.2: agreed credits lower the contract; posted credit notes lower what is due.
   const { credits, creditsAgreedPaise, creditsWaitingPaise, creditedPaise } = await bookingCreditsOf(db, id);
-  const doneOnSite = await siteEvidence(db, b.projectId);
+  // Pass 12, 2.1: a works booking's stages are done by their triggers.
+  const doneOnSite = await evidenceFor(db, b);
+  const works = quote?.kind === 'works';
   const stageRows = stages.map((s) => {
     const live = s.invoiceId && s.invoiceStatus !== 'cancelled';
     const beforeErp = before.stages.get(s.id);
@@ -334,6 +341,8 @@ export async function getBooking(db: DbOrTx, id: string) {
     ...(signed ?? {}),
     /** Pass 10, 2.1: promised (from the agreement), revised and actual dates. */
     dates: await datesOf(db, b, signed?.agreementRevision ?? 0),
+    /** Pass 12, 2.1: how a works booking is billed and whether that may change now; null for any other booking. */
+    billing: works ? await billingOf(db, b) : null,
     client: client!,
     project: project!,
     unit: unit ? { ...unit, areaSqft: areaOut(unit.areaSqft)!, carpetAreaSqft: areaOut(unit.carpetAreaSqft), listPricePaise: unitPrice(unit) } : null,
@@ -584,7 +593,16 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         audit,
       );
       // Pass 12, 1.1: a works booking keeps its own copy of the quoted lines.
-      if (works) await createJobLines(tx, bookingId);
+      if (works) {
+        await createJobLines(tx, bookingId);
+        // Pass 12, 2.1: its stages are done by the site's records, and it is billed by measurement.
+        const rows = await tx.select({ id: bookingStages.id, name: bookingStages.name }).from(bookingStages).where(eq(bookingStages.bookingId, bookingId));
+        for (const r of rows) {
+          const worksTrigger = triggerForStageName(r.name);
+          if (worksTrigger) await tx.update(bookingStages).set({ worksTrigger }).where(eq(bookingStages.id, r.id));
+        }
+        await tx.update(bookings).set({ billingMode: 'measurement' }).where(eq(bookings.id, bookingId));
+      }
       return bookingId;
     });
     return reply.status(201).send(await getBooking(app.db, id));
@@ -780,11 +798,14 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         const [inv] = await tx.select({ status: salesInvoices.status }).from(salesInvoices).where(eq(salesInvoices.id, s.salesInvoiceId));
         if (inv && inv.status !== 'cancelled') throw new DomainError('ALREADY_DEMANDED', 409, `The ${s.name} stage is already demanded`);
       }
+      // Pass 12, 2.1: billed by measurement, only the advance stages are demanded as stages.
+      const works = await isWorksBooking(tx, id);
+      if (works && b.billingMode === 'measurement' && !isAdvanceStage(s)) throw billedByMeasurement();
       // Pass 11, 2.3: a stage demanded before the ERP is in the opening, and is not demanded again.
       await assertNotBeforeErp(tx, s.id);
       if (body.dueDate && body.dueDate < body.invoiceDate) throw new DomainError('BAD_DATE', 422, 'The due date cannot be before the demand date');
       // A stage the site has not recorded as done needs a reason, kept with the demand (Pass 7, 2.5).
-      const early = (await siteEvidence(tx, b.projectId))(s) ? null : (body.earlyReason?.trim() ?? '');
+      const early = (await evidenceFor(tx, b))(s) ? null : (body.earlyReason?.trim() ?? '');
       if (early !== null && early.length < 5) throw new DomainError('STAGE_NOT_DONE_ON_SITE', 422, ERROR_MESSAGES.STAGE_NOT_DONE_ON_SITE);
       const earlyNote = early ? `Raised before site completion: ${early}` : null;
       // Pass 10, 2.2: the last stage's demand is raised less the agreed credits waiting for it.
@@ -814,5 +835,50 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       return { invoiceId: invoice.id };
     });
     return reply.status(201).send(out);
+  });
+
+  /** Pass 12, 2.1: what finishes a works stage on site (bills.create or crm.manage, as the site link), until it is demanded. */
+  app.put('/api/bookings/:id/stages/:stageId/works-trigger', {
+    preHandler: [app.authenticate, async (req) => {
+      if (!can(req.user.role, 'bills.create') && !can(req.user.role, 'crm.manage')) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+    }],
+  }, async (req) => {
+    const { id, stageId } = stageParams.parse(req.params);
+    const { trigger } = worksTriggerSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction(async (tx) => {
+      await lockBooking(tx, id);
+      if (!(await isWorksBooking(tx, id))) throw notWorks();
+      const [s] = await tx.select().from(bookingStages).where(and(eq(bookingStages.id, stageId), eq(bookingStages.bookingId, id))).for('update');
+      if (!s) throw notFound('Stage');
+      const [inv] = s.salesInvoiceId ? await tx.select({ status: salesInvoices.status }).from(salesInvoices).where(eq(salesInvoices.id, s.salesInvoiceId)) : [];
+      if (inv && inv.status !== 'cancelled') throw new DomainError('ALREADY_DEMANDED', 409, `The ${s.name} stage is already demanded`);
+      await tx.update(bookingStages).set({ worksTrigger: trigger }).where(eq(bookingStages.id, stageId));
+      await writeAudit(tx, { actor, ...audit, action: 'works_trigger', entity: 'booking_stages', entityId: stageId, before: { worksTrigger: s.worksTrigger }, after: { worksTrigger: trigger } });
+    });
+    return getBooking(app.db, id);
+  });
+
+  /**
+   * Pass 12, 2.1: bill a works booking by its stages or by measurement (running bills, 2.2). To
+   * measurement while no stage other than an advance has a live demand; to stages while no running
+   * bill is live (409 BILLING_MODE_LOCKED, naming what holds it).
+   */
+  app.put('/api/bookings/:id/billing-mode', { preHandler: writers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const { mode } = billingModeSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction(async (tx) => {
+      const b = await lockBooking(tx, id);
+      if (!(await isWorksBooking(tx, id))) throw notWorks();
+      if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
+      const before = b.billingMode ?? 'stages';
+      if (before === mode) return;
+      const held = await billingModeLock(tx, id, mode);
+      if (held) throw billingModeLocked(held);
+      await tx.update(bookings).set({ billingMode: mode, updatedAt: new Date() }).where(eq(bookings.id, id));
+      await writeAudit(tx, { actor, ...audit, action: 'billing_mode', entity: 'bookings', entityId: id, before: { billingMode: before }, after: { billingMode: mode } });
+    });
+    return getBooking(app.db, id);
   });
 }

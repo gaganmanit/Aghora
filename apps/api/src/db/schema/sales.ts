@@ -1,4 +1,4 @@
-import { JOB_LINE_SOURCES, QUOTATION_KINDS, TRADES, TRADE_UNITS, type AgreementDraft } from '@aghora/shared';
+import { BILLING_MODES, JOB_LINE_SOURCES, QUOTATION_KINDS, TRADES, TRADE_UNITS, WORKS_STAGE_TRIGGERS, type AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
@@ -504,6 +504,8 @@ export const bookings = pgTable(
     revisedCompletionNote: text('revised_completion_note'),
     actualStartOn: date('actual_start_on'),
     actualCompletionOn: date('actual_completion_on'),
+    /** Pass 12, 2.1 (0139): how a works booking is billed; null: by stages, as before. */
+    billingMode: text('billing_mode', { enum: BILLING_MODES }),
     ...created(),
   },
   (t) => [
@@ -515,6 +517,7 @@ export const bookings = pgTable(
     check('bookings_value_check', sql`${t.agreementValuePaise} > 0`),
     check('bookings_revised_note_check', sql`(${t.revisedCompletionOn} is null) = (${t.revisedCompletionNote} is null)`),
     check('bookings_actual_dates_check', sql`${t.actualCompletionOn} is null or ${t.actualStartOn} is null or ${t.actualCompletionOn} >= ${t.actualStartOn}`),
+    check('bookings_billing_mode_check', sql`${t.billingMode} is null or ${t.billingMode} in ('stages','measurement')`),
     index('bookings_project_idx').on(t.projectId),
     index('bookings_client_idx').on(t.clientPartyId),
   ],
@@ -538,11 +541,14 @@ export const bookingStages = pgTable(
     dueDate: date('due_date'),
     /** Pass 9, 2.3: the site milestones that finish this stage (all of them); null: matched by name. */
     siteMilestones: text('site_milestones').array(),
+    /** Pass 12, 2.1 (0139): the site record that finishes a works stage; null: matched by name. */
+    worksTrigger: text('works_trigger', { enum: WORKS_STAGE_TRIGGERS }),
   },
   (t) => [
     unique('booking_stages_line_unique').on(t.bookingId, t.lineNo),
     check('booking_stages_bps_check', sql`${t.bps} > 0 and ${t.bps} <= 10000`),
     check('booking_stages_demand_check', sql`(${t.salesInvoiceId} is null) = (${t.demandedAt} is null)`),
+    check('booking_stages_works_trigger_check', sql`${t.worksTrigger} is null or ${t.worksTrigger} in ('on_booking','start_of_work','all_measured')`),
   ],
 );
 

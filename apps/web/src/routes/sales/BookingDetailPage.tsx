@@ -1,4 +1,4 @@
-import { bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, RERA_RECEIPT_NOTICE, TDS_2025_NOTE, tdsSectionLabel, TIER_LABEL, type BookingReceiptKind, type ReceiptTdsSection, RECOVERY } from '@aghora/shared';
+import { ADVANCE_TRIGGERS, bpsPct, BOOKING_RECEIPT_KINDS, can, ERROR_MESSAGES, formatINR, RERA_RECEIPT_NOTICE, TDS_2025_NOTE, tdsSectionLabel, TIER_LABEL, type BookingReceiptKind, type ReceiptTdsSection, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -73,6 +73,8 @@ import { BookingStageBadge, CommissionBadge, Fact, Meter } from './parts';
 import { bookingKey, BOOKINGS_PATH, SALES_ROOT, sqft, type BookingDetail, type BookingStageRow } from './types';
 
 import { BookingMoneyCheck, BookingMoneyFeedback, readBookingMoneyRequest, useBookingMoneyRequest } from './bookingMoneyRecovery';
+import { BillingModeCard, SITE_SOURCE_LABEL, StageTrigger, StageTriggerDialog } from '../works/BillingMode';
+import type { WorksBookingDetail, WorksStageRow } from '../works/billTypes';
 
 const RECEIPT_LABEL: Record<BookingReceiptKind, string> = { token: 'Token / booking amount', payment: 'Stage payment', advance_adjustment: 'Advance adjusted' };
 
@@ -111,6 +113,11 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
   const canDemand = can(me.role, 'bills.create');
   const canLink = canDemand || can(me.role, 'crm.manage');
   const [linking, setLinking] = useState<BookingStageRow | null>(null);
+  // Pass 12, 2.1: a works booking's stages are done by site records, and it may be billed by measurement.
+  const works = b.quotation?.kind === 'works';
+  const wb = b as unknown as WorksBookingDetail;
+  const byMeasurement = works && wb.billing?.mode === 'measurement';
+  const [triggering, setTriggering] = useState<WorksStageRow | null>(null);
   const m = b.money;
   const nextStage = b.stages.find((s) => s.state === 'pending');
   // Pass 8, 2.4: offered only when a demand is overdue (the server answers NOTHING_OVERDUE otherwise).
@@ -226,6 +233,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
           {b.stage !== 'cancelled' && <ProjectSetupCard projectId={b.projectId} />}
+          {works && wb.billing && <BillingModeCard bookingId={b.id} billing={wb.billing} canManage={live && canManage && writable} />}
           <Card
             flush
             title="Payment schedule"
@@ -251,8 +259,11 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
               </div>
             }
           >
-            <ol className="divide-y divide-slate-100">
-              {b.stages.map((s) => (
+            <ol aria-label="Payment stages" className="divide-y divide-slate-100">
+              {b.stages.map((s) => {
+                const ws = s as unknown as WorksStageRow;
+                const runningBills = byMeasurement && !(ws.worksTrigger && ADVANCE_TRIGGERS.includes(ws.worksTrigger));
+                return (
                 <li key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 md:px-5">
                   <span
                     className={cn(
@@ -268,12 +279,16 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                       {bpsPct(s.bps)} · {formatINR(s.amountPaise)} + GST {formatINR(s.gstPaise)}
                       {s.dueDate ? ` · due ${formatDate(s.dueDate)}` : ''}
                     </p>
-                    {s.siteDone !== undefined && (
-                      <p className={cn('text-label', s.siteDone ? 'text-emerald-700' : 'text-slate-500')} title={s.siteDone ? (s.siteDone.source === 'milestone' ? 'Work-order stage marked done' : 'Passed inspection') : undefined}>
-                        {s.siteDone ? `Done on site ${formatDateShort(s.siteDone.date)}` : 'Not done on site yet'}
+                    {ws.siteDone !== undefined && (
+                      <p className={cn('text-label', ws.siteDone ? 'text-emerald-700' : 'text-slate-500')} title={ws.siteDone ? (ws.siteDone.source === 'milestone' ? 'Work-order stage marked done' : ws.siteDone.source === 'inspection' ? 'Passed inspection' : `Shown by the ${SITE_SOURCE_LABEL[ws.siteDone.source]}`) : undefined}>
+                        {ws.siteDone ? `Done on site ${formatDateShort(ws.siteDone.date)}${works ? ` (${SITE_SOURCE_LABEL[ws.siteDone.source]})` : ''}` : 'Not done on site yet'}
                       </p>
                     )}
-                    {s.siteDone !== undefined && <DoneWhen stage={s} onEdit={live && canLink && s.state === 'pending' ? () => setLinking(s) : undefined} />}
+                    {works ? (
+                      <StageTrigger stage={ws} onEdit={live && canLink && writable && s.state === 'pending' ? () => setTriggering(ws) : undefined} />
+                    ) : (
+                      s.siteDone !== undefined && <DoneWhen stage={s} onEdit={live && canLink && s.state === 'pending' ? () => setLinking(s) : undefined} />
+                    )}
                     {s.beforeErp && <BeforeErpStageNote entry={s.beforeErp} />}
                   </div>
                   <div className="ml-11 flex flex-wrap items-center gap-3 sm:ml-0">
@@ -284,7 +299,9 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                       </Link>
                     ) : null}
                     {s.invoiceStatus && <StatusBadge status={s.invoiceStatus} size="sm" />}
-                    {s.state === 'pending' && live && canDemand ? (
+                    {s.state === 'pending' && runningBills ? (
+                      <span className="text-label text-slate-500">Billed by running bills</span>
+                    ) : s.state === 'pending' && live && canDemand ? (
                       <Button size="sm" variant={s === nextStage ? 'primary' : 'secondary'} icon={Receipt} onClick={() => setModal({ demand: s })}>
                         Raise demand
                       </Button>
@@ -293,7 +310,8 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                     ) : null}
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ol>
           </Card>
 
@@ -458,6 +476,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           onDone={() => done(`${modal.demand.name} demand raised as a draft invoice`)}
         />
       )}
+      {triggering && <StageTriggerDialog bookingId={b.id} stage={triggering} onClose={() => setTriggering(null)} />}
       {linking && <StageSiteLinkDialog bookingId={b.id} projectId={b.projectId} stage={linking} onClose={() => setLinking(null)} />}
       {modal === 'cancel' && <CancelDialog b={b} onClose={() => setModal(null)} onDone={() => done('Booking cancelled')} />}
       {modal === 'receipt' && <ReceiptDialog b={b} writable={writable} onClose={() => setModal(null)} onDone={() => done('Receipt sent to the accountant as a draft voucher')} />}

@@ -579,4 +579,8 @@ export const ERROR_MESSAGES = {
   LINE_ROWS_NOT_ABOVE_ZERO: (line: number) => `Line ${line}: the rows come to zero or less. Check the deductions, or remove the rows and type the quantity.`,
   NOT_VERIFIED: 'Only a verified measurement can take the client\'s signed copy. Have the sheet verified first.',
   SIGNED_COPY_NOT_FILED: "File the client's signed sheet in Documents, under this client or this job's site, then choose it here.",
+  // Pass 12, Group 2: running and final bills by measurement.
+  STAGE_BILLED_BY_MEASUREMENT: 'This job is billed by measurement. Raise a running bill instead.',
+  /** `held`: "The On completion stage is already demanded", or "Running bill 1 is raised". */
+  BILLING_MODE_LOCKED: (held: string) => `${held}, so how this job is billed cannot change now. Cancel it first, then change the billing.`,
 } as const;
