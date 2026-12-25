@@ -368,6 +368,16 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
   const theirOrders = (siteOrders.data ?? []).filter((wo) => wo.contractorId === contractorId);
   const chooseOrder = !intent && theirOrders.length > 1;
   const orderError = chooseOrder && !theirOrders.some((wo) => wo.id === workOrderId) ? ERROR_MESSAGES.WORK_ORDER_REQUIRED : undefined;
+  // Pass 12, 3.7: on a works site, the trade the material is for; pre-picked from the item's norms.
+  const [pickedTrade, setPickedTrade] = useState<string | null>(null);
+  const tradeOptions = useQuery({
+    queryKey: [...STOCK_KEY, 'issue-trades', actorId, projectId, itemId],
+    queryFn: () => api<{ trades: Array<{ trade: string; label: string }>; suggested: string | null }>(`/api/stock/issue-trades?projectId=${projectId}${itemId ? `&itemId=${itemId}` : ''}`),
+    enabled: !!projectId && !intent,
+    retry: false,
+  });
+  const jobTrades = tradeOptions.data?.trades ?? [];
+  const trade = pickedTrade ?? tradeOptions.data?.suggested ?? '';
   const contractors = [...new Map((siteOrders.data ?? []).map((wo) => [wo.contractorId, wo.contractorName])).entries()];
   if (intent?.contractorId && !contractors.some(([id]) => id === intent.contractorId)) contractors.push([intent.contractorId, intent.contractorName ?? 'Contractor']);
   const adopt = (record: StockIssueIntent) => {
@@ -417,6 +427,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
         projectId: record.projectId, itemId: record.itemId, date: record.date, qty: record.qty, note: record.note,
         ...(record.contractorId ? { contractorId: record.contractorId } : {}),
         ...(record.workOrderId ? { workOrderId: record.workOrderId } : {}),
+        ...(trade && jobTrades.some((t) => t.trade === trade) ? { trade } : {}),
         requestId: record.requestId, expectedOperatorId: actorId,
       } });
       await confirmed(receipt, record);
@@ -496,7 +507,7 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
       <ErrorBanner error={check.error ?? save.error ?? contextError} />
       {!reveal && <p className="text-sm text-slate-600">{RECOVERY.checkingAccess('stock issue')}</p>}
       {reveal && <form id={formId} onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
-        <Field label="Site" error={err('projectId')}><Select value={projectId} disabled={frozen} aria-invalid={!!err('projectId')} onChange={event => { setProjectId(event.target.value); setItemId(''); setContractorId(''); setWorkOrderId(''); }}>
+        <Field label="Site" error={err('projectId')}><Select value={projectId} disabled={frozen} aria-invalid={!!err('projectId')} onChange={event => { setProjectId(event.target.value); setItemId(''); setContractorId(''); setWorkOrderId(''); setPickedTrade(null); }}>
           <option value="">Choose the site</option>{availableSites.map(p => <option key={p.id} value={p.id}>{p.code} {p.name}</option>)}
         </Select></Field>
         <Field label="Date"><Input type="date" value={date} disabled={frozen} max={todayIst()} onChange={event => setDate(event.target.value)} /></Field>
@@ -524,6 +535,13 @@ function IssueDialog({ actorId, balances, projects, contextError, start, initial
           </Select>
         </Field>}
         {intent?.workOrderNo && <p className="text-sm text-slate-600 sm:col-span-2">For work order {intent.workOrderNo}</p>}
+        {!intent && jobTrades.length > 0 && <Field label="For which trade?" className="sm:col-span-2"
+          hint={!pickedTrade && tradeOptions.data?.suggested ? "Picked from the item's norms. Change it if the material is for other work." : 'Material cost is shown by trade on the job.'}>
+          <Select value={trade} disabled={frozen} onChange={event => setPickedTrade(event.target.value)}>
+            <option value="">Not assigned</option>
+            {jobTrades.map((t) => <option key={t.trade} value={t.trade}>{t.label}</option>)}
+          </Select>
+        </Field>}
       </form>}
     </div>
   </Dialog>;

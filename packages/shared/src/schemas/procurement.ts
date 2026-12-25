@@ -365,6 +365,11 @@ export const stockIssueSchema = z
     workOrderId: uuid.transform((id) => id.toLowerCase()).nullish(),
     requestId: uuid.transform((id) => id.toLowerCase()).optional(),
     expectedOperatorId: uuid.transform((id) => id.toLowerCase()).optional(),
+    /**
+     * Pass 12, 3.7: the works job's trade the material is for (a TRADES key); absent or null is
+     * "Not assigned". The API refuses a trade that is not on the site's job (TRADE_NOT_ON_JOB).
+     */
+    trade: z.string().trim().min(1).max(40).nullish(),
   })
   .strict();
 export type StockIssue = z.infer<typeof stockIssueSchema>;

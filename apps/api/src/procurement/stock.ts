@@ -11,6 +11,9 @@ import {
   SITE_STOCK_ACCOUNT,
   STOCK_ENTRY_PREFIX,
   stockIssueSchema,
+  TRADE_LABEL,
+  TRADES,
+  type Trade,
   stockIssueReturnSchema,
   stockIssueSlipSchema,
   trimQty,
@@ -25,7 +28,9 @@ import { assertPeriodOpen, lockOpeningShared } from '../accounting/periods.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { workOrders } from '../db/schema/contracts.js';
+import { materialNorms, workOrders } from '../db/schema/contracts.js';
+import { tradeRateNorms, tradeRates } from '../db/schema/sales.js';
+import { jobTradesOf } from '../site/tasks.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { items, stockMovements } from '../db/schema/procurement.js';
@@ -121,9 +126,16 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
   assertStockIssueOperator(user, input.expectedOperatorId);
   assertProjectAccess(user, input.projectId);
   const replay = await replayStockIssueRequest(tx, input, user);
-  if (replay) return issueView(replay);
+  if (replay) {
+    // Pass 12, 3.7: the trade is not in the request's fingerprint; a retry naming another trade is another request.
+    if (input.trade !== undefined && (input.trade ?? null) !== replay.trade) throw conflict('STOCK_ISSUE_CHANGED');
+    return issueView(replay);
+  }
   const [project] = await tx.select({ code: projects.code, status: projects.status }).from(projects).where(eq(projects.id, input.projectId));
   if (!project) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
+  if (input.trade && !(await jobTradesOf(tx, input.projectId)).includes(input.trade as Trade)) {
+    throw new DomainError('TRADE_NOT_ON_JOB', 422, ERROR_MESSAGES.TRADE_NOT_ON_JOB);
+  }
   const item = (await loadItems(tx, [input.itemId], { allowInactive: [input.itemId] })).get(input.itemId)!;
   const workOrderId = await issueWorkOrderFor(tx, input.projectId, input.contractorId, input.workOrderId);
   await lockStock(tx, input.projectId, input.itemId);
@@ -176,6 +188,7 @@ export async function issueStock(tx: Tx, input: StockIssue, user: AuthUser, audi
       contractorId: input.contractorId ?? null,
       workOrderId,
       slipId,
+      trade: (input.trade as Trade | null | undefined) ?? null,
       createdBy: user.id,
       ...stockIssueRequestFields(input, user.id),
     })
@@ -339,6 +352,8 @@ export async function returnIssue(tx: Tx, movementId: string, input: StockIssueR
       contractorId: issue.contractorId,
       workOrderId: issue.workOrderId,
       returnsMovementId: issue.id,
+      // Pass 12, 3.7: a return takes its issue's trade.
+      trade: issue.trade,
       ...request,
       createdBy: user.id,
     })
@@ -346,6 +361,44 @@ export async function returnIssue(tx: Tx, movementId: string, input: StockIssueR
   const view = issueView(mv!);
   await writeAudit(tx, { actor, ...audit, action: 'return', entity: 'stock_movements', entityId: id, after: view });
   return view;
+}
+
+/**
+ * Pass 12, 3.7: material cost of a project by trade (read by the job's money, 4.7): the value of
+ * its issues less their returns, by the issue's trade. Untagged issues are "Not assigned", a row of
+ * their own, so the rows add up to the material the issues put in the books.
+ */
+export async function materialCostByTrade(db: DbOrTx, projectId: string): Promise<Array<{ trade: Trade | null; label: string; paise: number }>> {
+  const rows = await db
+    .select({ trade: stockMovements.trade, paise: sql<string>`(-sum(${stockMovements.valuePaise}))::text` })
+    .from(stockMovements)
+    .where(and(eq(stockMovements.projectId, projectId), inArray(stockMovements.type, ['ISSUE', 'RETURN'])))
+    .groupBy(stockMovements.trade);
+  const order = (t: string | null) => (t === null ? TRADES.length : TRADES.indexOf(t as Trade));
+  return rows
+    .map((r) => ({ trade: (r.trade as Trade | null) ?? null, label: r.trade ? TRADE_LABEL[r.trade as Trade] : 'Not assigned', paise: Number(r.paise ?? 0) }))
+    .filter((r) => r.paise !== 0 || r.trade === null)
+    .sort((a, b) => order(a.trade) - order(b.trade));
+}
+
+/**
+ * Pass 12, 3.7: the trades an issue on this site can name (the works job's), and the one to pre-pick:
+ * the job's only trade whose list lines have a norm for the item (3.6). Later, the work order's
+ * items (4.2) pick it too. No money.
+ */
+export async function issueTrades(db: DbOrTx, projectId: string, itemId: string | undefined) {
+  const trades = await jobTradesOf(db, projectId);
+  let suggested: Trade | null = null;
+  if (itemId && trades.length > 0) {
+    const hits = await db
+      .selectDistinct({ trade: tradeRates.trade })
+      .from(tradeRateNorms)
+      .innerJoin(tradeRates, eq(tradeRates.id, tradeRateNorms.tradeRateId))
+      .innerJoin(materialNorms, eq(materialNorms.id, tradeRateNorms.normId))
+      .where(and(eq(materialNorms.itemId, itemId), eq(materialNorms.active, true), inArray(tradeRates.trade, trades)));
+    if (hits.length === 1) suggested = hits[0]!.trade;
+  }
+  return { trades: trades.map((trade) => ({ trade, label: TRADE_LABEL[trade] })), suggested };
 }
 
 /** On-hand quantity and value per project and item (non-zero rows), with the reorder flag. */
@@ -631,6 +684,13 @@ export async function stockRoutes(app: FastifyInstance): Promise<void> {
     const movement = await app.db.transaction((tx) => findStockIssueRequest(tx, requestId, projectId, req.user));
     const view = issueView(movement);
     return req.user.role === 'supervisor' ? noMoney(view) : view;
+  });
+
+  // Pass 12, 3.7: the trades an issue on a works site can name, and the one to pre-pick.
+  app.get('/api/stock/issue-trades', { preHandler: [app.authenticate, requirePermission('stock.issue')] }, async (req) => {
+    const q = z.object({ projectId: z.string().uuid().transform((id) => id.toLowerCase()), itemId: z.string().uuid().transform((id) => id.toLowerCase()).optional() }).parse(req.query);
+    assertProjectAccess(req.user, q.projectId);
+    return issueTrades(app.db, q.projectId, q.itemId);
   });
 
   app.get('/api/stock/balances', { preHandler: app.authenticate }, async (req) => {

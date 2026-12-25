@@ -61,15 +61,7 @@ async function assertProject(db: DbOrTx, id: string) {
  * is kept, and given the trade if it has none. Returns how many it added.
  */
 export async function ensureTradeTasks(tx: DbOrTx, projectId: string, userId: string): Promise<number> {
-  const rows = await tx.execute<{ trade: Trade }>(sql`
-    select distinct j.trade
-    from job_lines j
-    join bookings b on b.id = j.booking_id
-    left join booking_extra_lines el on el.id = j.extra_line_id
-    left join booking_extras e on e.id = el.extra_id
-    where b.project_id = ${projectId} and b.stage <> 'cancelled' and (e.id is null or e.status <> 'withdrawn')
-    order by j.trade`);
-  const trades = rows.rows.map((r) => r.trade);
+  const trades = await jobTradesOf(tx, projectId);
   if (trades.length === 0) return 0;
   const added = await tx
     .insert(projectTasks)
@@ -80,6 +72,19 @@ export async function ensureTradeTasks(tx: DbOrTx, projectId: string, userId: st
     await tx.update(projectTasks).set({ trade }).where(and(eq(projectTasks.projectId, projectId), eq(projectTasks.name, TRADE_LABEL[trade]), isNull(projectTasks.trade)));
   }
   return added.length;
+}
+
+/** The trades of the live works job lines of a project (none for a project with no works job), in key order. */
+export async function jobTradesOf(tx: DbOrTx, projectId: string): Promise<Trade[]> {
+  const rows = await tx.execute<{ trade: Trade }>(sql`
+    select distinct j.trade
+    from job_lines j
+    join bookings b on b.id = j.booking_id
+    left join booking_extra_lines el on el.id = j.extra_line_id
+    left join booking_extras e on e.id = el.extra_id
+    where b.project_id = ${projectId} and b.stage <> 'cancelled' and (e.id is null or e.status <> 'withdrawn')
+    order by j.trade`);
+  return rows.rows.map((r) => r.trade);
 }
 
 /** A project's tasks with the labour days marked on each (P = 1, H = ½). */
