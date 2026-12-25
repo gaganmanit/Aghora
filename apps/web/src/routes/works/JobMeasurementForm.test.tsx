@@ -6,7 +6,7 @@ import { ERROR_MESSAGES } from '@aghora/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { expectEachMessageOnce, renderApp } from '../../test-utils';
-import { BOOKING_ID, PAINT_LINE, serveShell, sheet } from './worksFixtures';
+import { BOOKING_ID, PAINT_LINE, SCOPE, serveShell, sheet } from './worksFixtures';
 
 /** Pass 12, 1.4: a supervisor records the client's measurement on the job's lines. Fictional names. */
 const server = setupServer();
@@ -53,9 +53,22 @@ describe('the client measurement form (Pass 12, 1.4)', () => {
     expectEachMessageOnce(container);
   });
 
-  it('the starting rows are the quoted rows of a line not measured yet', async () => {
+  it('a line measured already does not repeat its quoted rows', async () => {
     serveShell(server);
     server.use(
+      http.get('/api/bookings/:id/job-measurements/start-rows', () =>
+        HttpResponse.json([{ jobLineId: PAINT_LINE, place: 'Hall', nos: '1.000', length: '12.000', breadth: null, height: '10.000', qty: '120.000', deduction: false }]),
+      ),
+    );
+    await openForm();
+    // Line 1 already has 900 sq ft verified, so its quoted rows are not repeated.
+    expect(screen.queryByLabelText('Line 1 row 1 place')).toBeNull();
+  });
+
+  it('a line with nothing measured starts from its quoted rows', async () => {
+    serveShell(server);
+    server.use(
+      http.get('/api/jobs/:id/scope', () => HttpResponse.json({ ...SCOPE, lines: SCOPE.lines.map((l) => ({ ...l, measuredQty: '0.000', waitingQty: '0.000' })) })),
       http.get('/api/bookings/:id/job-measurements/start-rows', () =>
         HttpResponse.json([{ jobLineId: PAINT_LINE, place: 'Hall', nos: '1.000', length: '12.000', breadth: null, height: '10.000', qty: '120.000', deduction: false }]),
       ),

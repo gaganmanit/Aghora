@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, desc, eq, inArray, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, lte, ne, sql } from 'drizzle-orm';
 import {
   ERROR_MESSAGES,
   fyOf,
@@ -137,7 +137,9 @@ export async function getJobMeasurement(db: DbOrTx, id: string) {
     .select({ jobLineId: jobMeasurementRows.jobLineId, qty: sql<string>`sum(${jobMeasurementRows.qty})::numeric(14,3)::text` })
     .from(jobMeasurementRows)
     .innerJoin(jobMeasurements, eq(jobMeasurements.id, jobMeasurementRows.measurementId))
-    .where(and(eq(jobMeasurements.bookingId, h.bookingId), eq(jobMeasurements.status, 'posted'), ne(jobMeasurements.id, id)))
+    // Before this sheet: every other verified sheet while it waits; once verified, those verified before it,
+    // so a printed sheet's "to date" stays as it was when it was verified.
+    .where(and(eq(jobMeasurements.bookingId, h.bookingId), eq(jobMeasurements.status, 'posted'), ne(jobMeasurements.id, id), h.verifiedAt ? lt(jobMeasurements.verifiedAt, h.verifiedAt) : undefined))
     .groupBy(jobMeasurementRows.jobLineId);
   const beforeBy = new Map(before.map((b) => [b.jobLineId, qtyToMilli(b.qty)]));
   const thisBy = new Map<string, bigint>();

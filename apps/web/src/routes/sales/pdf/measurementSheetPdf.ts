@@ -127,7 +127,7 @@ export function buildMeasurementSheetPdf(s: JobSheet, company: SheetCompany, rat
       ...rows.map((r, i) => [
         String(i + 1),
         `${r.deduction ? 'Less: ' : ''}${clean(r.place ?? '')}`,
-        type === 'direct' ? '' : dimsText(type, r),
+        type === 'direct' || type === 'count' ? '' : dimsText(type, { ...r, nos: '1' }),
         r.nos && Number(r.nos) !== 1 ? qty(r.nos) : '1',
         { content: qty(r.qty), styles: { halign: 'right' as const } },
         ...(priced ? ['', ''] : []),

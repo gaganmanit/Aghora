@@ -76,6 +76,15 @@ describe("the client's measurement book (1.4)", () => {
     expect((await jobProgress(w.db, j.booking.id))[0]).toMatchObject({ measuredQty: '550.000', waitingQty: '50.000' });
   });
 
+  it("a verified sheet's to date is as it was when verified", async () => {
+    const j = await job();
+    const first = await verified(j.booking.id, [wall(j.lines[0]!.id, '30')]);
+    await verified(j.booking.id, [wall(j.lines[0]!.id, '25', 'Bedroom 1')]);
+    // The first sheet, printed later, still reads 300 to date: the later sheet is not "before" it.
+    const again = ok(await go(w.supervisor, 'GET', `/api/job-measurements/${first.id}`));
+    expect(again.lines[0]).toMatchObject({ previousQty: '0.000', thisQty: '300.000', toDateQty: '300.000' });
+  });
+
   it('the maker cannot verify their own sheet', async () => {
     const j = await job();
     const m = ok(await go(w.manager, 'POST', '/api/job-measurements', sheet(j.booking.id, [wall(j.lines[0]!.id, '30')])), 201);

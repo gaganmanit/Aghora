@@ -48,9 +48,15 @@ export function NewJobMeasurementPage({ bookingId }: { bookingId: string }) {
 
 type Drafts = Record<string, MeasureDraft[]>;
 
+/**
+ * A draft's own rows; for a new sheet, the quoted rows of each line nothing has been measured on yet
+ * (not verified, and not on another sheet waiting), so a second sheet does not repeat the first.
+ */
 function initialDrafts(scope: JobScope, sheet?: JobSheet, startRows: readonly StartRow[] = []): Drafts {
-  const source = sheet ? sheet.rows : startRows;
-  return Object.fromEntries(scope.lines.map((l) => [l.jobLineId, measureDrafts(source.filter((r) => r.jobLineId === l.jobLineId))]));
+  const fresh = (l: JobScope['lines'][number]) => Number(l.measuredQty) === 0 && Number(l.waitingQty) === 0;
+  return Object.fromEntries(
+    scope.lines.map((l) => [l.jobLineId, measureDrafts((sheet ? sheet.rows : fresh(l) ? startRows : []).filter((r) => r.jobLineId === l.jobLineId))]),
+  );
 }
 
 /**
