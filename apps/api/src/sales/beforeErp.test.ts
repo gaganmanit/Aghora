@@ -141,6 +141,15 @@ describe('stage money taken before the ERP (Pass 11, 2.3)', () => {
     fails(await putSection(w, 'client_stages', [noProof]), 422, 'BEFORE_ERP_NEEDS_PROOF');
   });
 
+  it('review M-16: a demand above the stage amount with GST is refused', async () => {
+    const w = await world();
+    // Stage 1 is 10% of ₹17,00,000: ₹1,70,000, ₹2,00,600 with GST at 18%. A slip of a nought is refused.
+    fails(await putSection(w, 'client_stages', [stageRow(w, { demanded: 200_600_000, received: 10_000_000 })]), 422, 'DEMANDED_MORE_THAN_STAGE');
+    const res = await putSection(w, 'client_stages', [stageRow(w, { demanded: 200_600_000, received: 10_000_000 })]);
+    expect(res.json().message).toContain('₹2,00,600');
+    ok(await putSection(w, 'client_stages', [stageRow(w, { demanded: 20_060_000, received: 10_000_000 })]));
+  });
+
   it('a demand on that stage is refused', async () => {
     const w = await world();
     ok(await putSection(w, 'client_stages', [stageRow(w, { received: 10_000_000 })]));

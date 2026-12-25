@@ -44,9 +44,13 @@ export function sendImportErrors(reply: FastifyReply, err: ImportHasErrors) {
 }
 
 export async function runImport(tx: Tx, run: ImportRun, work: () => Promise<ImportResult>): Promise<ImportResult & { replayed?: true }> {
+  const requestId = run.requestId.toLowerCase();
+  // Review M-9: one request id of one person at a time, whatever the kind, so a second run under the
+  // same id waits and then sees the first (409 IMPORT_REQUEST_CHANGED for another kind or list).
+  // Taken before the kind's lock, always in this order.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`import-request:${run.actor.id}:${requestId}`}))`);
   // One list of a kind at a time: two at once must not both add the same row.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`import:${run.kind}`}))`);
-  const requestId = run.requestId.toLowerCase();
   const [first] = await tx.select().from(importRuns).where(and(eq(importRuns.createdBy, run.actor.id), eq(importRuns.requestId, requestId)));
   if (first) {
     if (first.requestFingerprint !== run.fingerprint || first.kind !== run.kind) throw conflict('IMPORT_REQUEST_CHANGED');

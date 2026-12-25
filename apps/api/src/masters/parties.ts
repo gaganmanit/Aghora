@@ -103,10 +103,8 @@ export async function partyDuplicates(
   p: { type: PartyType; name: string; phone?: string | null; gstin?: string | null; pan?: string | null; excludeId?: string },
 ) {
   const pan = panOf(p);
-  const name = normalisePartyName(p.name);
-  const tail = phoneTail(p.phone);
   const rows = await db
-    .select({ id: parties.id, name: parties.name, type: parties.type, gstin: parties.gstin, pan: parties.pan, phone: parties.phone })
+    .select(poolColumns)
     .from(parties)
     .where(
       or(
@@ -114,9 +112,30 @@ export async function partyDuplicates(
         pan ? or(eq(parties.pan, pan), sql`substr(${parties.gstin}, 3, 10) = ${pan}`) : undefined,
         eq(parties.type, p.type),
       ),
-    )
-    .orderBy(sql`${parties.gstin} is not distinct from ${p.gstin ?? null} desc`, parties.name);
-  const rank = (r: (typeof rows)[number]) => (p.gstin && r.gstin === p.gstin ? 0 : pan && panOf(r) === pan ? 1 : 2);
+    );
+  return duplicatesAmong(rows, p);
+}
+
+const poolColumns = { id: parties.id, name: parties.name, type: parties.type, gstin: parties.gstin, pan: parties.pan, phone: parties.phone };
+export type PoolParty = { id: string; name: string; type: PartyType; gstin: string | null; pan: string | null; phone: string | null };
+
+/** Review M-10: every party, read once for a whole list and matched in memory row by row. */
+export async function partyPool(db: DbOrTx): Promise<PoolParty[]> {
+  return (await db.select(poolColumns).from(parties)) as PoolParty[];
+}
+
+/**
+ * `partyDuplicates` over parties already read: the same GSTIN first, then the same PAN, then (same
+ * type) the same name or phone, each group by name.
+ */
+export function duplicatesAmong(
+  rows: readonly PoolParty[],
+  p: { type: PartyType; name: string; phone?: string | null; gstin?: string | null; pan?: string | null; excludeId?: string },
+) {
+  const pan = panOf(p);
+  const name = normalisePartyName(p.name);
+  const tail = phoneTail(p.phone);
+  const rank = (r: PoolParty) => (p.gstin && r.gstin === p.gstin ? 0 : pan && panOf(r) === pan ? 1 : 2);
   return rows
     .filter((r) => r.id !== p.excludeId)
     .filter(
@@ -124,7 +143,7 @@ export async function partyDuplicates(
         rank(r) < 2 ||
         (r.type === p.type && ((name !== '' && normalisePartyName(r.name) === name) || (tail !== null && phoneTail(r.phone) === tail))),
     )
-    .sort((a, b) => rank(a) - rank(b));
+    .sort((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 /** Pass 11, 1.8: the warning names why: the same GSTIN or PAN, else the same name or phone. */
@@ -352,6 +371,8 @@ async function checkPartyList(db: DbOrTx, csv: string) {
   const read = readPartyList(csv);
   if (read.error) throw new DomainError('IMPORT_BAD_LIST', 422, read.error);
   const out: Array<{ row: number; type: string; name: string; status: PartyRowStatus; message?: string; party?: NonNullable<(typeof read.rows)[number]['party']> }> = [];
+  // Review M-10: the parties are read once for the list, not once per row.
+  const pool = await partyPool(db);
   for (const r of read.rows) {
     const base = { row: r.row, type: r.type, name: r.name };
     if (r.error || !r.party) {
@@ -359,7 +380,7 @@ async function checkPartyList(db: DbOrTx, csv: string) {
       continue;
     }
     const party = await withDefaultState(db, r.party);
-    const matches = await partyDuplicates(db, party);
+    const matches = duplicatesAmong(pool, party);
     const there = matches.find(
       (m) =>
         m.type === party.type &&

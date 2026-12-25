@@ -21,7 +21,7 @@ import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { parties } from '../db/schema/masters.js';
 import { importFingerprint, ImportHasErrors, runImport, sendImportErrors } from '../imports/importRuns.js';
-import { partyDuplicates } from '../masters/parties.js';
+import { duplicatesAmong, partyPool } from '../masters/parties.js';
 import { getSetting } from '../masters/settings.js';
 import { belowMinimum } from './wages.js';
 
@@ -45,6 +45,8 @@ async function checkGang(db: DbOrTx, rows: Array<{ row: number; input: GangRow; 
   const minimum = await getSetting<MinDailyWage | null>(db, 'labour.min_daily_wage').catch(() => null);
   const firstRow = new Map<string, number>();
   const out: Checked[] = [];
+  // Review M-10: the parties are read once for the gang, not once per row.
+  const pool = await partyPool(db);
   for (const { row, input, error } of rows) {
     const name = input.name.trim().replace(/\s+/g, ' ');
     const base = { row, label: name, name };
@@ -74,7 +76,7 @@ async function checkGang(db: DbOrTx, rows: Array<{ row: number; input: GangRow; 
     const low = belowMinimum(minimum, skill, rate);
     const warning = low ? ERROR_MESSAGES.LABOUR_BELOW_MINIMUM(LABOUR_SKILL_LABEL[low.skill].toLowerCase(), rupeesText(low.minimumPaise)) : undefined;
     const party = { name, skill: skill!, phone, dailyRatePaise: rate };
-    const matches = await partyDuplicates(db, { type: 'labour', name, phone });
+    const matches = duplicatesAmong(pool, { type: 'labour', name, phone });
     if (matches.length > 0) {
       out.push({ ...base, status: 'possible_duplicate', message: ERROR_MESSAGES.PARTY_SAME_NAME_OR_PHONE(matches.map((m) => m.name).join(', ')), ...(warning ? { warning } : {}), party });
       continue;

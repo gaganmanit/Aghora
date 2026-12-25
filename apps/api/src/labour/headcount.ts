@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { ERROR_MESSAGES, headcountAnswerSchema } from '@aghora/shared';
 import { registerEscalationSource } from '../alerts/escalations.js';
 import { dateText } from '../alerts/text.js';
@@ -26,21 +27,34 @@ import { getSetting } from '../masters/settings.js';
 
 const startOfIstDay = (date: string) => new Date(Date.parse(`${date}T00:00:00+05:30`));
 
-/** Per project and day: labourers marked present (P or H) plus contractors' workers on a live daily report. */
-const DAY_COUNTS = sql`
+/**
+ * Per project and day: labourers marked present (P or H) plus contractors' workers on a live daily
+ * report. Review M-8: the filters are applied inside each scan, so a reading for one site, or up to
+ * one day, reads only that site's rows and those days.
+ */
+const dayCounts = (f: { projectId?: string; from?: string; to?: string } = {}) => sql`
   select project_id, day, sum(n)::int as n from (
     select a.project_id, a.date as day, count(*)::int as n
-      from attendance a where a.status in ('P', 'H') group by a.project_id, a.date
+      from attendance a where a.status in ('P', 'H')
+       ${f.projectId ? sql`and a.project_id = ${f.projectId}` : sql``}
+       ${f.from ? sql`and a.date >= ${f.from}::date` : sql``}
+       ${f.to ? sql`and a.date <= ${f.to}::date` : sql``}
+     group by a.project_id, a.date
     union all
     select d.project_id, d.report_date as day, sum(m.headcount)::int as n
       from dpr_manpower m join daily_reports d on d.id = m.dpr_id
      where m.source = 'contractor' and d.status not in ('draft', 'cancelled')
+       ${f.projectId ? sql`and d.project_id = ${f.projectId}` : sql``}
+       ${f.from ? sql`and d.report_date >= ${f.from}::date` : sql``}
+       ${f.to ? sql`and d.report_date <= ${f.to}::date` : sql``}
      group by d.project_id, d.report_date
   ) c group by project_id, day`;
 
-/** The headcount of a project on a day (see DAY_COUNTS). */
+const idParams = z.object({ id: z.string().uuid() });
+
+/** The headcount of a project on a day (see dayCounts). */
 export async function headcountOn(db: DbOrTx, projectId: string, date: string): Promise<number> {
-  const r = await db.execute<{ n: number }>(sql`select coalesce(sum(n), 0)::int as n from (${DAY_COUNTS}) x where project_id = ${projectId} and day = ${date}`);
+  const r = await db.execute<{ n: number }>(sql`select coalesce(sum(n), 0)::int as n from (${dayCounts({ projectId, from: date, to: date })}) x`);
   return Number(r.rows[0]?.n ?? 0);
 }
 
@@ -49,11 +63,11 @@ async function watchOf(db: DbOrTx): Promise<number> {
 }
 
 /** The first day each project (or one) reached the watch, with that day's count. */
-async function firstReached(db: DbOrTx, watch: number, projectId?: string) {
+async function firstReached(db: DbOrTx, watch: number, projectId?: string, to?: string) {
   const r = await db.execute<{ project_id: string; code: string; day: string; n: number }>(sql`
     select distinct on (x.project_id) x.project_id, p.code, to_char(x.day, 'YYYY-MM-DD') as day, x.n
-      from (${DAY_COUNTS}) x join projects p on p.id = x.project_id
-     where x.n >= ${watch} ${projectId ? sql`and x.project_id = ${projectId}` : sql``}
+      from (${dayCounts({ projectId, to })}) x join projects p on p.id = x.project_id
+     where x.n >= ${watch}
      order by x.project_id, x.day`);
   return r.rows.map((row) => ({ projectId: row.project_id, code: row.code, day: row.day, n: Number(row.n) }));
 }
@@ -65,7 +79,7 @@ registerEscalationSource('headcount_reached', {
     const today = todayIst(now);
     const answered = new Set((await db.select({ id: headcountAnswers.projectId }).from(headcountAnswers)).map((a) => a.id));
     const active = new Set((await db.select({ id: projects.id }).from(projects).where(eq(projects.status, 'active'))).map((p) => p.id));
-    return (await firstReached(db, watch))
+    return (await firstReached(db, watch, undefined, today))
       .filter((r) => active.has(r.projectId) && !answered.has(r.projectId) && r.day <= today)
       .map((r) => ({
         entityType: 'project',
@@ -82,8 +96,9 @@ export async function headcountRoutes(app: FastifyInstance): Promise<void> {
   const office = [app.authenticate, requireRole('owner', 'manager', 'accountant')];
   const answerers = [app.authenticate, requireRole('owner', 'manager')];
 
-  app.get<{ Params: { id: string } }>('/api/projects/:id/headcount', { preHandler: office }, async (req) => {
-    const [project] = await app.db.select({ id: projects.id, code: projects.code, name: projects.name }).from(projects).where(eq(projects.id, req.params.id));
+  app.get('/api/projects/:id/headcount', { preHandler: office }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const [project] = await app.db.select({ id: projects.id, code: projects.code, name: projects.name }).from(projects).where(eq(projects.id, id));
     if (!project) throw new DomainError('PROJECT_NOT_FOUND', 404, 'Project not found');
     const watch = await watchOf(app.db);
     const [reached] = await firstReached(app.db, watch, project.id);
@@ -91,10 +106,11 @@ export async function headcountRoutes(app: FastifyInstance): Promise<void> {
     return { project, watch, reachedOn: reached?.day ?? null, reachedCount: reached?.n ?? null, answer: answer ?? null };
   });
 
-  app.post<{ Params: { id: string } }>('/api/projects/:id/headcount-answer', { preHandler: answerers }, async (req, reply) => {
+  app.post('/api/projects/:id/headcount-answer', { preHandler: answerers }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
     const body = headcountAnswerSchema.parse(req.body);
     const saved = await app.db.transaction(async (tx) => {
-      const [project] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, req.params.id)).for('update');
+      const [project] = await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, id)).for('update');
       if (!project) throw new DomainError('PROJECT_NOT_FOUND', 404, 'Project not found');
       const [done] = await tx.select().from(headcountAnswers).where(eq(headcountAnswers.projectId, project.id));
       if (done) throw new DomainError('HEADCOUNT_ANSWERED', 409, ERROR_MESSAGES.HEADCOUNT_ANSWERED);

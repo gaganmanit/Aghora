@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONFLICT_MESSAGES } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
+import { postEntry, reverseEntry } from '../accounting/posting.js';
+import { projects } from '../db/schema/masters.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { cashHeld } from './siteCash.js';
+import { cashHeld, floatGiven } from './siteCash.js';
 
 /** Pass 11, 3.7 (research R4, U11): the site's first cash, and saying when cash runs short. */
 let w: BillWorld;
@@ -71,5 +73,18 @@ describe('site float', () => {
     const site = ok(await go(w.supervisor, 'GET', `/api/projects/${w.projectId}/site-cash`));
     // The ₹500 spend still waiting is within the float now.
     expect(site).toMatchObject({ cashHeldPaise: 1_000_000, cashShortPaise: 0, floatGiven: true });
+  });
+
+  it('review M-7: a float that was reversed is not a float given', async () => {
+    const [site] = await w.db.insert(projects).values({ code: 'P-F7', name: 'Float reversed site (fictional)', type: 'turnkey', siteAddress: 'Bhopal', stateCode: '23' }).returning({ id: projects.id });
+    const entry = await w.db.transaction((tx) =>
+      postEntry(tx, {
+        date: '2026-12-20', prefix: 'CV', sourceType: 'imprest_fixture', sourceId: randomUUID(), narration: 'Float to the site (fictional)',
+        lines: [{ accountId: A['1160']!, projectId: site!.id, debitPaise: 500_000 }, { accountId: A['1110']!, creditPaise: 500_000 }],
+      }, w.owner),
+    );
+    expect(await floatGiven(w.db, site!.id)).toBe(true);
+    await w.db.transaction((tx) => reverseEntry(tx, entry.entryId, { date: '2026-12-21', reason: 'Given to the wrong site' }, w.owner));
+    expect(await floatGiven(w.db, site!.id)).toBe(false);
   });
 });

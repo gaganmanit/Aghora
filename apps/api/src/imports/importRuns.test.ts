@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { call, voucherWorld, type VoucherWorld } from '../test/fixtures.js';
+import { runImport } from './importRuns.js';
 
 /** Pass 11, 1.6: a list comes in once per request id. */
 let w: VoucherWorld;
@@ -56,5 +57,21 @@ describe('import runs', () => {
 
   it('a request id is required', async () => {
     expect((await call(w.app, w.accountant, 'POST', '/api/items/import', { csv: LIST })).statusCode).toBe(400);
+  });
+
+  it('review M-9: one request id for two kinds at once gives 409, not 500', async () => {
+    const requestId = randomUUID();
+    const actor = { id: w.accountant.id, role: w.accountant.role };
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const result = { rows: [], added: 0, skipped: 0 };
+    // The first run (items) holds its transaction open while the second (parties) starts.
+    const first = w.db.transaction((tx) => runImport(tx, { kind: 'items', scope: null, requestId, fingerprint: 'a'.repeat(64), actor }, async () => { await held; return result; }));
+    await new Promise((r) => setTimeout(r, 100));
+    const second = w.db.transaction((tx) => runImport(tx, { kind: 'parties', scope: null, requestId, fingerprint: 'b'.repeat(64), actor }, async () => result));
+    await new Promise((r) => setTimeout(r, 100));
+    release();
+    await expect(first).resolves.toMatchObject({ added: 0 });
+    await expect(second).rejects.toMatchObject({ code: 'IMPORT_REQUEST_CHANGED', status: 409 });
   });
 });

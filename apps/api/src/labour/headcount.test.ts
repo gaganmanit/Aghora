@@ -113,4 +113,17 @@ describe('a headcount that may need a registration', () => {
     expect(res.statusCode).toBe(422);
     expect(res.json().code).toBe('HEADCOUNT_ANSWER_BEFORE');
   });
+
+  it('review M-8: a malformed site id is a 400, not a 500', async () => {
+    for (const [method, url] of [['GET', '/api/projects/abc/headcount'], ['POST', '/api/projects/abc/headcount-answer']] as const) {
+      const res = await call(w.app, w.owner, method, url, method === 'POST' ? { answer: 'Not needed yet, says the consultant.', answeredOn: '2026-12-18' } : undefined);
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.json().code).toBe('VALIDATION');
+    }
+  });
+
+  it("review M-8: a day's count reads only that site and day", async () => {
+    expect(await headcountOn(w.db, w.projectId, '2026-12-09')).toBe(10);
+    expect(await headcountOn(w.db, w.projectId, '2026-12-01')).toBe(0);
+  });
 });

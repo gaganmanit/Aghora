@@ -36,7 +36,7 @@ import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
-import { accounts, journalLines } from '../db/schema/accounting.js';
+import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { siteCashEntries } from '../db/schema/site.js';
 import { DomainError, conflict } from '../errors.js';
@@ -94,13 +94,26 @@ export async function cashShortPaise(db: DbOrTx, projectId: string): Promise<num
   return Math.max(0, Number(waiting?.paise ?? 0) - (await cashHeld(db, projectId)));
 }
 
-/** Pass 11, 3.7: whether the site has ever been given cash (any debit on Site Imprest for it). */
+/**
+ * Pass 11, 3.7: whether the site has been given cash: a debit on Site Imprest for it. Review M-7: an
+ * entry that was reversed (a cancelled float, or a cancelled opening) and a reversal itself do not
+ * count. The posted opening's site cash does: it is cash the site holds.
+ */
 export async function floatGiven(db: DbOrTx, projectId: string): Promise<boolean> {
   const imprest = await systemAccount(db, SITE_IMPREST_ACCOUNT);
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(journalLines)
-    .where(and(eq(journalLines.accountId, imprest.id), eq(journalLines.projectId, projectId), sql`${journalLines.debitPaise} > 0`));
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+    .where(
+      and(
+        eq(journalLines.accountId, imprest.id),
+        eq(journalLines.projectId, projectId),
+        sql`${journalLines.debitPaise} > 0`,
+        sql`${journalEntries.reversalOf} is null`,
+        sql`not exists (select 1 from journal_entries r where r.reversal_of = ${journalEntries.id})`,
+      ),
+    );
   return (row?.n ?? 0) > 0;
 }
 

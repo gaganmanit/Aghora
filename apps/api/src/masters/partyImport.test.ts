@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
+import pg from 'pg';
 import { parties } from '../db/schema/masters.js';
 import { call, voucherWorld, type VoucherWorld } from '../test/fixtures.js';
 
@@ -111,5 +112,21 @@ describe('party import', () => {
     const csv = [HEADER, 'vendor,Fictional Formula Co,,,=HYPERLINK("x"),,,,'].join('\r\n');
     const r = ok(await call(w.app, w.accountant, 'POST', '/api/parties/import/preview', { csv }));
     expect(r.rows[0]).toMatchObject({ status: 'error', message: 'A cell starts like a spreadsheet formula (=, +, - or @). Remove that character.' });
+  });
+
+  it('review M-10: the parties are read once per list, not once per row', async () => {
+    const reads: string[] = [];
+    const query = pg.Client.prototype.query;
+    pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+      const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string })?.text ?? '';
+      if (/from "parties"/.test(text)) reads.push(text);
+      return (query as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof query;
+    try {
+      ok(await call(w.app, w.accountant, 'POST', '/api/parties/import/preview', { csv: twenty() }));
+    } finally {
+      pg.Client.prototype.query = query;
+    }
+    expect(reads.length).toBeLessThanOrEqual(2);
   });
 });

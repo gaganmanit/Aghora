@@ -1,7 +1,8 @@
 import { and, asc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
-import { CLIENT_ADVANCES_ACCOUNT, CLIENT_DEBTORS_ACCOUNT, clientStageRefSchema, ERROR_MESSAGES, type ClientStageKind, type ClientStageRef } from '@aghora/shared';
+import { CLIENT_ADVANCES_ACCOUNT, CLIENT_DEBTORS_ACCOUNT, clientStageRefSchema, ERROR_MESSAGES, gstOn, type ClientStageKind, type ClientStageRef } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import type { PostLine } from '../accounting/posting.js';
+import { rupeesText } from '../alerts/text.js';
 import type { DbOrTx } from '../db/client.js';
 import { openingBalanceRows, openingBalances } from '../db/schema/accounting.js';
 import { salesInvoices } from '../db/schema/bills.js';
@@ -124,7 +125,7 @@ registerOpeningSection({
     const refs = rows.map((r) => r.ref as ClientStageRef);
     const bookingIds = [...new Set(refs.map((r) => r.bookingId))];
     const booked = new Map(
-      (await db.select({ id: bookings.id, stage: bookings.stage, clientPartyId: bookings.clientPartyId, projectId: bookings.projectId }).from(bookings).where(inArray(bookings.id, bookingIds))).map((b) => [b.id, b]),
+      (await db.select({ id: bookings.id, stage: bookings.stage, clientPartyId: bookings.clientPartyId, projectId: bookings.projectId, gstBps: bookings.gstBps }).from(bookings).where(inArray(bookings.id, bookingIds))).map((b) => [b.id, b]),
     );
     const stageIds = refs.map((r) => r.stageId).filter((s): s is string => !!s);
     const stages = new Map(
@@ -132,7 +133,7 @@ registerOpeningSection({
         ? []
         : (
             await db
-              .select({ id: bookingStages.id, bookingId: bookingStages.bookingId, invoiceId: bookingStages.salesInvoiceId, invoiceStatus: salesInvoices.status })
+              .select({ id: bookingStages.id, bookingId: bookingStages.bookingId, amountPaise: bookingStages.amountPaise, invoiceId: bookingStages.salesInvoiceId, invoiceStatus: salesInvoices.status })
               .from(bookingStages)
               .leftJoin(salesInvoices, eq(salesInvoices.id, bookingStages.salesInvoiceId))
               .where(inArray(bookingStages.id, stageIds))
@@ -167,6 +168,9 @@ registerOpeningSection({
       const s = ref.stageId ? stages.get(ref.stageId) : undefined;
       if (!s || s.bookingId !== b.id) throw bad('OPENING_STAGE_ROW', ERROR_MESSAGES.OPENING_STAGE_ROW(n));
       if (ref.receivedPaise > ref.demandedPaise) throw bad('RECEIVED_MORE_THAN_DEMANDED', ERROR_MESSAGES.RECEIVED_MORE_THAN_DEMANDED(n));
+      // Review M-16: a demand is at most the stage's amount with GST, so a slip of a nought is caught.
+      const most = s.amountPaise + gstOn(s.amountPaise, b.gstBps).gstPaise;
+      if (ref.demandedPaise > most) throw bad('DEMANDED_MORE_THAN_STAGE', ERROR_MESSAGES.DEMANDED_MORE_THAN_STAGE(n, rupeesText(most)));
       if (ref.demandedPaise <= 0 || r.creditPaise !== 0 || r.debitPaise !== ref.demandedPaise - ref.receivedPaise) throw bad('OPENING_STAGE_AMOUNT', ERROR_MESSAGES.OPENING_STAGE_AMOUNT(n));
       if (seen.has(s.id) || elsewhere.has(s.id)) throw new DomainError('STAGE_BEFORE_ERP_EXISTS', 409, ERROR_MESSAGES.STAGE_BEFORE_ERP_EXISTS(n));
       seen.add(s.id);
