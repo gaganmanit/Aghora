@@ -21,7 +21,7 @@ import {
 import { docNotFound, todayIst } from '../approvals/workflow.js';
 import { systemAccount } from '../accounting/accounts.js';
 import { postEntry, type Actor } from '../accounting/posting.js';
-import { assertPeriodOpen } from '../accounting/periods.js';
+import { assertPeriodOpen, lockOpeningShared } from '../accounting/periods.js';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -54,8 +54,14 @@ function issueView(movement: typeof stockMovements.$inferSelect) {
   return { ...row, qty: qtyOut(row.qty)!, ...(requestId ? { requestId } : {}) };
 }
 
-/** Serialises stock changes of one project + item (balance reads and the movement that follows). */
+/**
+ * Serialises stock changes of one project + item (balance reads and the movement that follows).
+ * Re-review N-3: the opening lock is taken shared first. A stock movement's posting takes it later
+ * anyway, and the opening's approval takes it exclusive before the stock locks of its opening stock,
+ * so both take the two locks in the same order and cannot deadlock.
+ */
 export async function lockStock(tx: Tx, projectId: string, itemId: string): Promise<void> {
+  await lockOpeningShared(tx);
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`stock:${projectId}:${itemId}`}))`);
 }
 
