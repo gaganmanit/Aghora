@@ -45,6 +45,33 @@ async function ownerApi(playwright: { request: { newContext: (o: object) => Prom
   return call;
 }
 
+/**
+ * The draft opening, dated so the shared database takes it: the books must start on or before the
+ * first entry already posted (422 OPENING_AFTER_ENTRIES names that day). Today when nothing is
+ * posted; otherwise the day the refusal names. Nothing here posts.
+ */
+async function startOpening(playwright: { request: { newContext: (o: object) => Promise<APIRequestContext> } }, info: TestInfo) {
+  const baseURL = info.project.use.baseURL;
+  const anon = await playwright.request.newContext({ baseURL });
+  const login = await anon.post('/api/auth/login', {
+    data: { phone: process.env.E2E_OWNER_PHONE ?? '9800000001', password: process.env.E2E_OWNER_PASSWORD ?? 'owner-pass-123', device: 'Pass 11 browser checks' },
+  });
+  const api = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { authorization: 'Bearer ' + (await login.json()).accessToken } });
+  await anon.dispose();
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const first = await api.post('/api/opening-balances', { data: { asOf: today, requestId: randomUUID() } });
+  if (first.status() !== 201) {
+    const refused = await first.json();
+    expect(refused.code, JSON.stringify(refused)).toBe('OPENING_AFTER_ENTRIES');
+    const [, day, mon, year] = /from (\d{1,2}) ([A-Z][a-z]{2}) (\d{4})/.exec(refused.message)!;
+    const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(mon!) + 1;
+    const asOf = `${year}-${String(month).padStart(2, '0')}-${day!.padStart(2, '0')}`;
+    const second = await api.post('/api/opening-balances', { data: { asOf, requestId: randomUUID() } });
+    expect(second.status(), await second.text()).toBe(201);
+  }
+  await api.dispose();
+}
+
 async function signIn(page: Page) {
   await page.goto('/login');
   await page.getByLabel('Phone number').fill(process.env.E2E_OWNER_PHONE ?? '9800000001');
@@ -283,7 +310,7 @@ test('Group 3: opening stock on a site, from the grid and from a list, and the t
   const cement = await call<Row>('items', { code: 'G3CEM' + r, name: 'Fictional cement OPC 53 ' + r, category: 'material', uom: 'bag', hsnSac: '2523', gstBps: 2800 });
   await call('items', { code: 'G3TMT' + r, name: 'Fictional TMT bar 12 mm ' + r, category: 'material', uom: 'kg', hsnSac: '7214', gstBps: 1800 });
   const current = await call<{ opening: Row | null }>('opening-balances/current');
-  if (!current.opening) await call('opening-balances', { asOf: '2026-12-01', requestId: randomUUID() });
+  if (!current.opening) await startOpening(playwright, info);
   await signIn(page);
   await page.goto('/opening-balances');
   await page.getByRole('tab', { name: /Opening stock/ }).click();

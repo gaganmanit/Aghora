@@ -41,6 +41,9 @@ test('reserves a unit once, releases a cancelled hold and recovers a committed b
       code: 'UR-' + run, name: 'Fictional unit recovery ' + run,
       type: 'development', stateCode: '23', siteAddress: 'Fictional site, Bhopal',
     });
+    // Pass 11, 2.5: units on a development project are booked once it has a RERA number.
+    const rera = await api.put('/api/projects/' + project.id + '/rera', { data: { reraNo: 'P-BPL-' + run, reraAccountId: null } });
+    expect(rera.status(), await rera.text()).toBe(200);
     await call(api, '/api/units/bulk', {
       projectId: project.id,
       units: ['F-101', 'F-102'].map(unitNo => ({ unitNo, unitType: '2BHK', areaSqft: '1000', ratePaise: 400000 })),

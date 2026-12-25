@@ -181,7 +181,8 @@ test('issued purchase order records a photographed delivery into valued site sto
   await page.getByRole('button', { name: 'Add vendor', exact: true }).click();
   const vendor = page.getByRole('dialog', { name: 'Add vendor', exact: true });
   await vendor.getByLabel('Name', { exact: true }).fill(vendorName);
-  await vendor.getByLabel('State code', { exact: true }).fill('23');
+  // Pass 11, Group 4: the party form picks the state from a list.
+  await vendor.getByRole('combobox', { name: 'State', exact: true }).selectOption('23');
   await vendor.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(vendor).toBeHidden();
   // The new supplier can sort beyond the first page on a reused test database.

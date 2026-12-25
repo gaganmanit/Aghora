@@ -118,6 +118,8 @@ test('C-1: a handover waits while the last demand is still in approval', async (
     const id = run();
     const today = istToday();
     const project = await call('projects', { code: 'HO-' + id, name: 'Fictional towers ' + id, type: 'development', siteAddress: 'Bhopal', stateCode: '23' });
+    // Pass 11, 2.5: units on a development project are booked once it has a RERA number.
+    await call('projects/' + project.id + '/rera', { reraNo: 'P-BPL-' + id, reraAccountId: null }, 'PUT');
     await call('units/bulk', { projectId: project.id, units: [{ unitNo: 'H-101', unitType: '2BHK', areaSqft: '1000', ratePaise: 400000 }] });
     const [unit] = await call<Row[]>('units?projectId=' + project.id);
     const booking = await call<Row>('bookings', {
@@ -170,6 +172,7 @@ test('N-1: a manager cannot move a handover to another unit\'s booking', async (
     const id = run();
     const today = istToday();
     const project = await call('projects', { code: 'HL-' + id, name: 'Fictional link towers ' + id, type: 'development', siteAddress: 'Bhopal', stateCode: '23' });
+    await call('projects/' + project.id + '/rera', { reraNo: 'P-BPL-' + id, reraAccountId: null }, 'PUT');
     await call('units/bulk', { projectId: project.id, units: [{ unitNo: 'H-201', unitType: '2BHK', areaSqft: '1000', ratePaise: 600000 }, { unitNo: 'H-202', unitType: '2BHK', areaSqft: '1000', ratePaise: 600000 }] });
     const units = await call<Array<Row & { unitNo: string }>>('units?projectId=' + project.id);
     const book = async (unitNo: string) => {

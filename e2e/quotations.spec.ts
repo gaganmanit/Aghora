@@ -104,6 +104,9 @@ for (const [choice, total, contract, width] of [
     await expect(dialog.getByLabel(/Contract value/)).toHaveValue(contract);
     await dialog.getByLabel(/Project code/).fill('QA-' + run.toUpperCase());
     await button('Create booking').click();
+    // Pass 11, 2.4: the drawer shows the new booking and its setup list; the booking is one click on.
+    await expect(page.getByRole('dialog', { name: /Booking .+ created/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Go to the booking' }).click();
     await expect(page.getByText('Turnkey house, ' + choice)).toBeVisible();
     expect(errors).toEqual([]);
   });

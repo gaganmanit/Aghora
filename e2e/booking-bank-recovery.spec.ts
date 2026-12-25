@@ -18,6 +18,8 @@ async function sale(page: Page, baseURL?: string) {
   const project = await request('projects', {
     code: 'AR-' + tag, name: 'Example site ' + tag, type: 'development', stateCode: '23', siteAddress: 'Fictional site',
   });
+  // Pass 11, 2.5: units on a development project are booked once it has a RERA number.
+  await request('projects/' + project.id + '/rera', { reraNo: 'P-BPL-' + tag, reraAccountId: null }, 'PUT');
   const unit = await request('units', { projectId: project.id, unitNo: 'AR-' + tag, unitType: 'Example flat', areaSqft: '100', ratePaise: 10000 });
   const booking = await request<{ id: string; stages: { id: string }[] }>('bookings', {
     unitId: unit.id, client: { name: 'Example customer ' + tag, stateCode: '23' }, bookingDate: today,

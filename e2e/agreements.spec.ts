@@ -217,6 +217,9 @@ test('negotiates products, services and sections and records a checked copy afte
   await booking.getByLabel(/Contract value \(before GST\)/).scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('agreement-booking-mobile.png') });
   await booking.getByRole('button', { name: 'Create booking', exact: true }).click();
+  // Pass 11, 2.4: the drawer shows the new booking and its setup list; the booking is one click on.
+  await expect(page.getByRole('dialog', { name: /Booking .+ created/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Go to the booking' }).click();
   await expect(page.getByText('Turnkey house, Premium')).toBeVisible();
   await page.getByRole('link', { name: 'View agreement', exact: true }).click();
   await expect(page.getByLabel('Agreement total')).toContainText('₹40,35,600.00');

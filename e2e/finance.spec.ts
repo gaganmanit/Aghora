@@ -15,11 +15,11 @@ async function login(page: Page) {
   await expect(page).not.toHaveURL(/\/login/);
 }
 
-async function api(page: Page, path: string, data?: unknown) {
+async function api(page: Page, path: string, data?: unknown, method: 'POST' | 'PUT' = 'POST') {
   const token = await page.evaluate(() => JSON.parse(localStorage.getItem('aghora.session')!).accessToken as string);
   const response = data === undefined
     ? await page.request.get(path, { headers: { authorization: `Bearer ${token}` } })
-    : await page.request.post(path, { data, headers: { authorization: `Bearer ${token}` } });
+    : await page.request.fetch(path, { method, data, headers: { authorization: `Bearer ${token}` } });
   expect(response.ok(), await response.text()).toBeTruthy();
   return response.json();
 }
@@ -143,6 +143,8 @@ test('finance invoice, receipt, books, GST and bank statement workflows', async 
 test('development unit booking, channel partner commission and JV land workflows', async ({ page }, testInfo) => {
   await login(page);
   const project = await api(page, '/api/projects', { code: `DEV-${run}`.slice(0, 20), name: `Development ${run}`, type: 'development', stateCode: '23', siteAddress: 'Bhopal' });
+  // Pass 11, 2.5: units on a development project are booked once it has a RERA number.
+  await api(page, `/api/projects/${project.id}/rera`, { reraNo: `P-BPL-${run}`, reraAccountId: null }, 'PUT');
   await page.goto('/channel-partners');
   await page.getByRole('button', { name: 'New partner', exact: true }).click();
   const partner = page.getByRole('dialog', { name: 'New channel partner' });

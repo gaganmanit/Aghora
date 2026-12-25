@@ -147,6 +147,8 @@ test('a client extra is demanded only after "Client agreed" with the reply filed
     const id = run();
     const today = istToday();
     const project = await call('projects', { code: 'EX-' + id, name: 'Fictional towers ' + id, type: 'development', siteAddress: 'Bhopal', stateCode: '23' });
+    // Pass 11, 2.5: units on a development project are booked once it has a RERA number.
+    await call('projects/' + project.id + '/rera', { reraNo: 'P-BPL-' + id, reraAccountId: null }, 'PUT');
     await call('units/bulk', { projectId: project.id, units: [{ unitNo: 'E-101', unitType: '2BHK', areaSqft: '1000', ratePaise: 400000 }] });
     const [unit] = await call<Row[]>('units?projectId=' + project.id);
     const booking = await call<Row & { bookingNo: string }>('bookings', {

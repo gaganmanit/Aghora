@@ -127,6 +127,8 @@ async function topUp(call: Call, account: (code: string) => string, projectId: s
 /** A development project with one unit booked by a new fictional client: 90% at structure, 10% on handover. */
 async function bookedHouse(call: Call, id: string, today: string, gstBps = 0) {
   const project = await call<Row & { code: string }>('projects', { code: 'PT-' + id, name: 'Fictional towers ' + id, type: 'development', siteAddress: 'Bhopal', stateCode: '23' });
+  // Pass 11, 2.5: units on a development project are booked once it has a RERA number.
+  await call('projects/' + project.id + '/rera', { reraNo: 'P-BPL-' + id, reraAccountId: null }, 'PUT');
   await call('units/bulk', { projectId: project.id, units: [{ unitNo: 'H-101', unitType: '2BHK', areaSqft: '1000', ratePaise: 400000 }] });
   const [unit] = await call<Row[]>('units?projectId=' + project.id);
   const client = await call<Row>('parties', { type: 'client', name: 'Fictional buyer ' + id, stateCode: '23' });
@@ -158,7 +160,8 @@ test('a late supplier bill is posted on the first open day, and shows both dates
     // Posting on the bill date is refused early, naming the first open day.
     const refused = await call<{ code: string; message: string }>('purchase-bills', bill, 'POST', 422);
     expect(refused).toMatchObject({ code: 'PERIOD_LOCKED', message: expect.stringContaining(shown(firstOpen)) });
-    expect(await call<{ date: string }>('periods/first-open?date=' + billDate)).toEqual({ date: firstOpen });
+    // Pass 11 review C-1: the answer also says why the day moved (a locked month here, no opening).
+    expect(await call<{ date: string }>('periods/first-open?date=' + billDate)).toEqual({ date: firstOpen, reason: 'locked', openingAsOf: null });
 
     // The form offers the first open day when the bill date's month is locked.
     await ownerPage(page);
