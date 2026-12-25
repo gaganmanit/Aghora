@@ -33,6 +33,7 @@ import {
   type QuoteTier,
   type Role,
   TRADE_LABEL,
+  worksMargin,
 } from '@aghora/shared';
 import { nextNumber } from '../accounting/numbering.js';
 import type { Actor } from '../accounting/posting.js';
@@ -311,12 +312,20 @@ async function presentQuotation(db: DbOrTx, q: QuotationDetail, role: Role, prin
   const withNames = { ...(await withPeople(db, q)), companyMissing: await companyMissing(db, q) };
   if (print || !seesCost(role)) return withNames;
   const costs = await quotationCosts(db, q.id);
+  // Pass 11, 2b.4: each works line's cost and margin, and the margin over the lines with a cost.
+  const lineCosts = new Map(q.kind === 'works' ? (await worksLinesOf(db, q.id)).map((l) => [l.lineNo, l.costRatePaise]) : []);
+  const lines = q.lines.map((l) => {
+    const costRatePaise = lineCosts.get(l.lineNo) ?? null;
+    return { ...l, costRatePaise, marginBps: marginBps(l.ratePaise, costRatePaise) };
+  });
   return {
     ...withNames,
     tiers: q.tiers.map((t) => {
       const costRatePaise = costs.get(t.tier) ?? null;
       return { ...t, costRatePaise, marginBps: marginBps(t.ratePaise, costRatePaise) };
     }),
+    lines,
+    ...(q.kind === 'works' ? { worksMargin: worksMargin(lines) } : {}),
   };
 }
 

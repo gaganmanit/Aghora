@@ -88,5 +88,6 @@ export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: 
 /** The lines of quotation `id` in order, as stored (our cost included: the caller decides who sees it). */
 export async function worksLinesOf(db: DbOrTx, id: string) {
   const rows = await db.select().from(quotationLines).where(eq(quotationLines.quotationId, id)).orderBy(asc(quotationLines.lineNo));
-  return rows.map(({ id: _id, quotationId: _q, lineNo: _n, qty, ...l }) => ({ ...l, qty: areaOut(qty)! }));
+  return rows.map(({ id: _id, quotationId: _q, qty, ...l }) => ({ ...l, qty: areaOut(qty)! }));
 }
+

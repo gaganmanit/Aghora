@@ -165,3 +165,33 @@ describe('a works quotation (Pass 11, 2b.3)', () => {
     expect(freshRow).toMatchObject({ costRatePaise: 2_600, listRatePaise: 3_400 });
   });
 });
+
+describe('our cost and the margin on a works quotation (Pass 11, 2b.4)', () => {
+  it('the owner and the manager see cost and margin; the accountant and the print do not', async () => {
+    const l = await lead('Mrs B. Saxena (fictional)', '9826000212');
+    const painting = rates.find((r) => r.trade === 'painting')!;
+    const q = ok(await go(w.accountant, 'POST', '/api/quotations', works(l.id, [fromList(painting, '1200'), { trade: 'other', description: 'Site cleaning', unit: 'lump_sum', qty: '1', ratePaise: 500_000 }])), 201);
+    // The accountant who made it reads no cost.
+    expect(JSON.stringify(q)).not.toMatch(/costRatePaise|worksMargin/);
+    for (const user of [w.owner, w.manager]) {
+      const seen = ok(await go(user, 'GET', `/api/quotations/${q.id}`));
+      expect(seen.lines[0]).toMatchObject({ costRatePaise: 1800, marginBps: 3571 });
+      expect(seen.lines[1]).toMatchObject({ costRatePaise: null, marginBps: null });
+      expect(seen.worksMargin).toEqual({ salePaise: 3_360_000, costPaise: 2_160_000, marginPaise: 1_200_000, marginBps: 3571, linesWithoutCost: 1 });
+    }
+    expect(JSON.stringify(ok(await go(w.accountant, 'GET', `/api/quotations/${q.id}`)))).not.toMatch(/costRatePaise|worksMargin/);
+    expect(JSON.stringify(ok(await go(w.owner, 'GET', `/api/quotations/${q.id}?print=1`)))).not.toMatch(/costRatePaise|worksMargin/);
+  });
+
+  it('a line below cost saves and approves', async () => {
+    const l = await lead('Mr C. Dubey (fictional)', '9826000213');
+    const painting = rates.find((r) => r.trade === 'painting')!;
+    // ₹17 against our cost of ₹18: below cost, and it still saves. It is 39% below the list, so the owner approves.
+    const q = ok(await go(w.accountant, 'POST', '/api/quotations', works(l.id, [fromList(painting, '100', 1700)])), 201);
+    const seen = ok(await go(w.owner, 'GET', `/api/quotations/${q.id}`));
+    expect(seen.lines[0].marginBps).toBe(-588);
+    expect(seen.worksMargin.marginPaise).toBe(-10_000);
+    ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/submit`, {}));
+    expect(ok(await go(w.owner, 'POST', `/api/quotations/${q.id}/approve`, {})).status).toBe('posted');
+  });
+});
