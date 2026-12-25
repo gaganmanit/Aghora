@@ -1,3 +1,4 @@
+import { ERROR_MESSAGES } from '@aghora/shared';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -43,7 +44,8 @@ it('explains a failed company refresh without exporting stale information or rec
   try {
     renderWithQuery(<QuotationPdfButton quote={quote} />);
     await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh company details');
+    // Pass 11, 3.9: a read that got no answer says "No connection" (api.ts), before the export's own wording.
+    expect((await screen.findByRole('alert')).textContent).toContain(ERROR_MESSAGES.NO_CONNECTION);
     expect(screen.queryByRole('button', { name: 'Reload quotation' })).toBeNull();
     expect(save).not.toHaveBeenCalled();
   } finally {

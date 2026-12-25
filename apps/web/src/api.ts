@@ -1,3 +1,4 @@
+import { ERROR_MESSAGES } from '@aghora/shared';
 /** API client: bearer auth, single-flight token refresh, one retry after a 401. */
 
 import { clearAttendanceDrafts } from './routes/labour/attendanceDraft';
@@ -145,11 +146,29 @@ async function send(path: string, init: ApiInit, accessToken: string | null): Pr
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   if (body !== undefined && !isForm) h.set('content-type', 'application/json');
   if (accessToken) h.set('authorization', `Bearer ${accessToken}`);
-  return fetch(`${location.origin}${path}`, {
-    ...rest,
-    headers: h,
-    body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
-  });
+  try {
+    return await fetch(`${location.origin}${path}`, {
+      ...rest,
+      headers: h,
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+    });
+  } catch (e) {
+    throw noConnection(e, body !== undefined);
+  }
+}
+
+/**
+ * Pass 11, 3.9: a request that got no answer at all. A read says "No connection". A save says "Not
+ * saved" when the phone itself reports no connection, so it never left the phone; the form keeps
+ * its fields and its request id, so Save again is safe. Nothing is queued (known gap). A save cut
+ * off while the phone is online may have reached the server, so it stays the original error: the
+ * screens that check what was saved before trying again still do. A cancelled request is left as it is.
+ */
+function noConnection(e: unknown, isSave: boolean): unknown {
+  if (e instanceof DOMException && e.name === 'AbortError') return e;
+  if (!isSave) return new ApiError(0, 'NO_CONNECTION', ERROR_MESSAGES.NO_CONNECTION);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return new ApiError(0, 'NOT_SAVED_NO_CONNECTION', ERROR_MESSAGES.NOT_SAVED_NO_CONNECTION);
+  return e;
 }
 
 async function parse<T>(res: Response): Promise<T> {

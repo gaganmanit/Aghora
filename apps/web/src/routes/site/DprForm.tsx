@@ -407,6 +407,9 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
       if (!mounted.current) return;
       if (stage.current === 'upload' && error instanceof ApiError && [413, 415, 422].includes(error.status)) pendingFile.current = null;
       const validation = error instanceof ApiError && error.status === 422 && ['create', 'patch'].includes(stage.current);
+      // Pass 11, 3.9: the phone had no connection, so the save never left it: say "Not saved" once, with no check to make.
+      const notSent = error instanceof ApiError && error.code === 'NOT_SAVED_NO_CONNECTION' && ['create', 'patch'].includes(stage.current);
+      if (notSent) { setReason(null); setReview(null); setUnsavedReady(false); return; }
       setReason(validation ? null : error instanceof ApiError && error.code === 'DPR_CHANGED' ? 'changed' : 'needed'); setReview(null); setUnsavedReady(false);
     },
     onSuccess: async ({ saved, submit }) => {

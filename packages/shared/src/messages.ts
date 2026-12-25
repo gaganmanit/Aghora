@@ -547,4 +547,6 @@ export const ERROR_MESSAGES = {
   SITE_FLOAT_FROM: 'Give the float from the office cash or a bank account, not from site cash.',
   SITE_CASH_SHORT: (amount: string) => `Cash short ${amount}. The office gives a float.`,
   SITE_NO_FLOAT: 'No cash given to this site yet.',
+  NOT_SAVED_NO_CONNECTION: 'Not saved: the phone has no connection. Your entry is still on this screen. Press Save again when there is signal.',
+  NO_CONNECTION: "No connection. Check the phone's signal and try again.",
 } as const;
