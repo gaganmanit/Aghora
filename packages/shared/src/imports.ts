@@ -1,7 +1,20 @@
 import { z } from "zod";
 import { parseCsv } from "./bankcsv";
 import { ERROR_MESSAGES } from "./messages";
+import { normaliseIndianMobile } from "./phone";
 import { CSV_FORMULA_RE } from "./schemas/procurement";
+
+/**
+ * Review M-1: a phone cell as a contact list or our own export writes it: +91 and spaces or dashes,
+ * maybe with the apostrophe `csvCell` puts before a leading +. Such a cell is not a formula.
+ */
+const PHONE_CELL_RE = /^'?\+?[\d\s-]+$/;
+
+/** A phone cell as read from a list: the apostrophe dropped, and an Indian mobile as its ten digits. */
+export function importPhone(cell: string): string {
+  const v = cell.trim().replace(/^'/, "");
+  return v ? normaliseIndianMobile(v) : "";
+}
 
 /** Pass 11, 1.6: the lists that come in through one import, with a preview and a retry-safe run. */
 export const IMPORT_KINDS = ["items", "parties", "labourers", "opening_stock", "rate_card", "trade_rates"] as const;
@@ -38,7 +51,8 @@ export interface ImportResult {
 /**
  * Reads a CSV list whose first line starts with `header` in order (columns after it are ignored).
  * Blank lines are skipped; rows are numbered from 1, the first line after the header. A cell that
- * starts like a spreadsheet formula is an error on its row (a plain negative number is not).
+ * starts like a spreadsheet formula is an error on its row (a plain negative number is not, nor, in
+ * a `phone` column, a number like +91 98260 00111: review M-1 reads it as the ten digits).
  */
 export function readCsvList<H extends string>(
   csv: string,
@@ -53,8 +67,9 @@ export function readCsvList<H extends string>(
   if (body.length > maxRows) return { error: ERROR_MESSAGES.IMPORT_TOO_MANY(maxRows), rows: [] };
   return {
     rows: body.map((raw, i) => {
-      const cells = Object.fromEntries(header.map((h, j) => [h, (raw[j] ?? "").trim()])) as Record<H, string>;
-      const formula = raw.slice(0, header.length).some((c) => CSV_FORMULA_RE.test(c) && !/^-?\d+(\.\d+)?$/.test(c.trim()));
+      const isPhone = (j: number) => header[j] === "phone" && PHONE_CELL_RE.test((raw[j] ?? "").trim());
+      const cells = Object.fromEntries(header.map((h, j) => [h, isPhone(j) ? importPhone(raw[j] ?? "") : (raw[j] ?? "").trim()])) as Record<H, string>;
+      const formula = raw.slice(0, header.length).some((c, j) => !isPhone(j) && CSV_FORMULA_RE.test(c) && !/^-?\d+(\.\d+)?$/.test(c.trim()));
       return formula ? { row: i + 1, cells, error: ERROR_MESSAGES.IMPORT_FORMULA } : { row: i + 1, cells };
     }),
   };

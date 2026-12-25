@@ -91,4 +91,25 @@ describe('party import', () => {
     expect((await call(w.app, w.supervisor, 'POST', '/api/parties/import', { csv: twenty(), requestId: randomUUID() })).statusCode).toBe(403);
     expect((await call(w.app, w.supervisor, 'POST', '/api/parties/import/preview', { csv: twenty() })).statusCode).toBe(403);
   });
+
+  it('review M-1: phones with +91 come in, and an export with them goes back in', async () => {
+    const csv = [HEADER, 'vendor,Fictional Tiles Mart,,,+919826000111,,,,', 'vendor,Fictional Sand Co,,,+91 98260 00112,,,,'].join('\r\n');
+    const added = ok(await call(w.app, w.accountant, 'POST', '/api/parties/import', { csv, requestId: randomUUID() }), 201);
+    expect(added.added).toBe(2);
+    const [tiles] = await w.db.select().from(parties).where(eq(parties.name, 'Fictional Tiles Mart'));
+    expect(tiles!.phone).toBe('9826000111');
+    // A phone saved with +91 is written with an apostrophe by the export, and read back without it.
+    await w.db.insert(parties).values({ type: 'vendor', name: 'Fictional Steel House', phone: '+919826000113' });
+    const res = await call(w.app, w.owner, 'GET', '/api/parties/export?type=vendor');
+    expect(res.body).toContain("'+919826000113");
+    const back = ok(await call(w.app, w.accountant, 'POST', '/api/parties/import', { csv: res.body, requestId: randomUUID() }), 201);
+    expect(back.added).toBe(0);
+    expect(back.rows.every((r: { status: string }) => r.status === 'already_there')).toBe(true);
+  });
+
+  it('review M-1: a formula in the phone column is still refused', async () => {
+    const csv = [HEADER, 'vendor,Fictional Formula Co,,,=HYPERLINK("x"),,,,'].join('\r\n');
+    const r = ok(await call(w.app, w.accountant, 'POST', '/api/parties/import/preview', { csv }));
+    expect(r.rows[0]).toMatchObject({ status: 'error', message: 'A cell starts like a spreadsheet formula (=, +, - or @). Remove that character.' });
+  });
 });

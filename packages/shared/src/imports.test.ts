@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { importRequestSchema, readCsvList } from "./imports";
+import { ERROR_MESSAGES } from "./messages";
 import { CSV_FORMULA_RE } from "./schemas/procurement";
 
 /** Pass 11, 1.6: one way to read a list. */
@@ -33,5 +34,19 @@ describe("readCsvList", () => {
   it("a request carries a request id", () => {
     expect(importRequestSchema.safeParse({ csv: "code,name\na,b" }).success).toBe(false);
     expect(importRequestSchema.safeParse({ csv: "code,name\na,b", requestId: "00000000-0000-4000-8000-000000000001", createAnyway: [2] }).success).toBe(true);
+  });
+});
+
+describe("review M-1: phone cells", () => {
+  it("reads +91, spaces and the export's apostrophe as ten digits, and still refuses a formula", () => {
+    const csv = ["name,phone", "A,+919826000111", "B,+91 98260 00112", "C,'+919826000113", "D,=1+1", "E,+44 20 7946 0000"].join("\n");
+    const read = readCsvList(csv, ["name", "phone"] as const, 10);
+    expect(read.rows.map((r) => [r.cells.phone, r.error ?? null])).toEqual([
+      ["9826000111", null],
+      ["9826000112", null],
+      ["9826000113", null],
+      ["=1+1", ERROR_MESSAGES.IMPORT_FORMULA],
+      ["+442079460000", null],
+    ]);
   });
 });

@@ -97,4 +97,13 @@ describe('a gang in one go', () => {
     const [lokesh] = await w.db.select().from(parties).where(and(eq(parties.name, 'Lokesh Helper (fictional)'), isNull(parties.phone)));
     expect(lokesh).toMatchObject({ skill: 'semi_skilled', dailyRatePaise: 48_000 });
   });
+
+  it('review M-1: a gang list with +91 phones comes in', async () => {
+    const csv = ['name,skill,phone,daily_rate', 'Mukesh Mason (fictional),skilled,+91 98260 22222,700', "Ramu Helper (fictional),unskilled,'+919826033333,450"].join('\n');
+    const added = ok(await call(w.app, w.accountant, 'POST', '/api/labourers/import', { csv, requestId: randomUUID() }), 201);
+    expect(added.added).toBe(2);
+    const [mukesh] = await w.db.select().from(parties).where(eq(parties.name, 'Mukesh Mason (fictional)'));
+    const [ramu] = await w.db.select().from(parties).where(eq(parties.name, 'Ramu Helper (fictional)'));
+    expect([mukesh!.phone, ramu!.phone]).toEqual(['9826022222', '9826033333']);
+  });
 });
