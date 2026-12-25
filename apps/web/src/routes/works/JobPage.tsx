@@ -1,7 +1,7 @@
 import { can, TRADE_LABEL, TRADE_UNIT_LABEL } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { HardHat, MapPin, NotebookPen, PackageOpen, Ruler, TriangleAlert } from 'lucide-react';
+import { HardHat, IndianRupee, MapPin, NotebookPen, PackageOpen, Ruler, TriangleAlert } from 'lucide-react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
@@ -13,7 +13,8 @@ import { scopeKey, sheetsKey, type JobScope, type JobSheetRow, type ScopeLine } 
 /**
  * Pass 12, 1.6: the Job screen. The client and the address, then one card per job line ("Interior
  * paint · 900 of 1,450 sq ft · Hall, Bedroom 1"), the agreed extras and the sheets measured so far.
- * Measure is one tap away and needs no work order. No rate, amount or bill for any role.
+ * Measure is one tap away and needs no work order. No rate, amount or bill for any role; the office
+ * gets a Money link to 4.7's page (the exception).
  */
 export function JobPage({ id }: { id: string }) {
   const scope = useQuery({ queryKey: scopeKey(id), queryFn: () => api<JobScope>(`/api/jobs/${id}/scope`) });
@@ -61,6 +62,13 @@ export function JobPage({ id }: { id: string }) {
           <Link to="/dpr/new" search={{ projectId: j.projectId }} className={buttonClass({ variant: 'secondary', className: big })}>
             <NotebookPen className="size-4" aria-hidden="true" />
             Daily report
+          </Link>
+        )}
+        {/* Pass 12, 4.7: the job's money, for the office only (the Job screen itself shows no money). */}
+        {(me.role === 'owner' || me.role === 'manager' || me.role === 'accountant') && (
+          <Link to="/jobs/$id/money" params={{ id }} className={buttonClass({ variant: 'secondary', className: big })}>
+            <IndianRupee className="size-4" aria-hidden="true" />
+            Money
           </Link>
         )}
         {/* Pass 12, 3.9: material the client supplies. */}

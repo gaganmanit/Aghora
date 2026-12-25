@@ -505,3 +505,18 @@ export function ratePerUnit(ratePaise: number, from: TradeUnit, to: TradeUnit): 
   if (!a || !b || a[0] !== b[0]) return null;
   return Math.round((ratePaise * b[1]) / a[1]);
 }
+
+/** Pass 12, 4.7: the words of one job's money (`GET /api/bookings/:id/money`). */
+export const JOB_MONEY_TEXT = {
+  /** Before the ledger figure on the total row. */
+  matchesBooks: "Matches the books:",
+  /** Cost of a project with more than one live booking. */
+  shared: "Shared, not split",
+  /** The cost tagged to trades is more than the books hold for the project. */
+  overTagged: "Cannot check: tagged cost is more than the books",
+  /** A line with no cost rate: its estimated margin. */
+  cannotCheck: "Cannot check",
+  /** A trade's margin while the job runs (the final account not signed). */
+  soFar: "actual so far",
+  notAssigned: "Not assigned",
+} as const;

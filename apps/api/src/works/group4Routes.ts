@@ -5,6 +5,8 @@ import { requirePermission, requireRole } from '../auth/guard.js';
 import { withPeople } from '../approvals/workflow.js';
 import { actorAndAudit } from '../sales/common.js';
 import { payBillsRoutes } from '../contracts/payBills.js';
+import { officeOnly } from '../sales/common.js';
+import { jobMoney } from './jobMoney.js';
 import { copyableJobMeasurements, copyJobMeasurement, workOrderFromJob } from './workOrderFromJob.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -39,5 +41,13 @@ export async function worksGroup4Routes(app: FastifyInstance): Promise<void> {
     const { audit } = actorAndAudit(req);
     const out = await app.db.transaction((tx) => copyJobMeasurement(tx, id, jobMeasurementId, req.user, audit));
     return reply.status(201).send(out);
+  });
+
+  // --- 4.7: one job's money, by line and trade (owner, manager, accountant; a supervisor gets 403) ---
+
+  app.get('/api/bookings/:id/money', { preHandler: officeOnly(app) }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const { id } = idParams.parse(req.params);
+    return app.db.transaction((tx) => jobMoney(tx, req.user, id), { isolationLevel: 'repeatable read', accessMode: 'read only' });
   });
 }

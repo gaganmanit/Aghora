@@ -30,6 +30,7 @@ const MaterialListPage = lazyPage(() => import('./routes/works/MaterialList'), '
 const ClientMaterialPage = lazyPage(() => import('./routes/works/ClientMaterial'), 'ClientMaterialPage');
 // Pass 12, Group 4: cost and profit per line.
 const WoFromJobPage = lazyPage(() => import('./routes/works/WoFromJob'), 'WoFromJobPage');
+const JobMoneyPage = lazyPage(() => import('./routes/works/JobMoney'), 'JobMoneyPage');
 const WorksHandoverPage = lazyPage(() => import('./routes/quality/WorksHandover'), 'WorksHandoverPage');
 const WorksNotePage = lazyPage(() => import('./routes/quality/WorksHandover'), 'WorksNotePage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
@@ -1113,6 +1114,19 @@ const woFromJobRoute = createRoute({
     return <WoFromJobPage key={id} id={id} />;
   },
 });
+// Pass 12, 4.7: one job's money, by line and trade (owner, manager, accountant).
+const jobMoneyRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/jobs/$id/money',
+  beforeLoad: ({ context }: { context: { queryClient: QueryClient } }) => {
+    const me = context.queryClient.getQueryData(meQuery.queryKey);
+    if (me && me.role !== 'owner' && me.role !== 'manager' && me.role !== 'accountant') throw redirect({ to: '/' });
+  },
+  component: function JobMoneyRoute() {
+    const { id } = jobMoneyRoute.useParams();
+    return <JobMoneyPage key={id} id={id} />;
+  },
+});
 // Pass 12, 3.11: Hand over the job (a works booking's completion note) and its print.
 const worksHandoverRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -1175,6 +1189,7 @@ const routeTree = rootRoute.addChildren([
     materialListRoute,
     clientMaterialRoute,
     woFromJobRoute,
+    jobMoneyRoute,
     worksHandoverRoute,
     worksNoteRoute,
     newRaRoute,
