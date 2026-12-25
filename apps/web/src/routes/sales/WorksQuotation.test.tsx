@@ -127,6 +127,33 @@ describe('a trade works quotation (Pass 11, 2b.3)', () => {
   });
 });
 
+describe('Pass 11 review M-3 and M-17 on the works form', () => {
+  it('one line cut deep names that line for the owner, and a line with another GST is named', async () => {
+    serve('accountant');
+    const TILES = rate({ trade: 'flooring_tiling', description: 'Vitrified tiles, laying only', costRatePaise: 2500, sellRatePaise: 3500, gstBps: 1200 });
+    server.use(http.get('/api/trade-rates', () => HttpResponse.json([...RATES, TILES])));
+    const { container } = await startWorks();
+    await userEvent.click(screen.getByRole('button', { name: 'Add from the rate list' }));
+    const picker = await screen.findByRole('dialog', { name: 'Add from the rate list' });
+    await userEvent.click(within(picker).getByRole('button', { name: 'Add Vitrified tiles, laying only' }));
+    await userEvent.click(within(picker).getByRole('button', { name: 'Done' }));
+    await userEvent.type(screen.getByLabelText('Line 1 quantity'), '1000');
+    await userEvent.type(screen.getByLabelText('Line 2 quantity'), '1000');
+    // Painting 25% below the list; tiles 20% above it. Overall the cut is small, but line 1 needs the owner.
+    const paint = screen.getByLabelText('Line 1 rate') as HTMLInputElement;
+    await userEvent.clear(paint);
+    await userEvent.type(paint, '21');
+    fireEvent.blur(paint);
+    const tiles = screen.getByLabelText('Line 2 rate') as HTMLInputElement;
+    await userEvent.clear(tiles);
+    await userEvent.type(tiles, '42');
+    fireEvent.blur(tiles);
+    expect(await screen.findByText(/Line 1 is 25% below the list, above the 3% managers may approve, so only the owner can approve it\./)).toBeTruthy();
+    expect(screen.getByText('Line 2: the list says 12%, this quotation charges 18%.')).toBeTruthy();
+    expectEachMessageOnce(container);
+  });
+});
+
 describe('a whole-house quotation with trade extras (Pass 11, 2b.5)', () => {
   it('the turnkey form adds an extra from the rate list', async () => {
     serve('manager');
@@ -183,6 +210,15 @@ describe('a works quotation page (Pass 11, 2b.3 and 2b.4)', () => {
     expect(screen.queryByRole('link', { name: 'Agreement' })).toBeNull();
     // Half at the start of work: ₹16,800.
     expect(screen.getAllByText('₹16,800.00').length).toBe(2);
+    expectEachMessageOnce(container);
+  });
+
+  it('review M-17: a line whose list GST differs is named on the quote', async () => {
+    serve('accountant');
+    const q = worksQuote([line({}), line({ lineNo: 2, gstBps: 1200, description: 'Vitrified tiles, laying only' })]);
+    server.use(http.get(`/api/quotations/${q.id}`, () => HttpResponse.json(q)), http.get('/api/quotations/:id/changes', () => HttpResponse.json([])));
+    const { container } = renderApp(`/quotations/${q.id}`);
+    expect(await screen.findByText('Line 2: the list says 12%, this quotation charges 18%.')).toBeTruthy();
     expectEachMessageOnce(container);
   });
 

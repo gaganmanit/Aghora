@@ -1,4 +1,4 @@
-import { bpsPct, formatINR, marginBps, TRADE_LABEL, TRADE_UNIT_LABEL, worksMargin } from '@aghora/shared';
+import { bpsPct, formatINR, marginBps, TRADE_LABEL, TRADE_UNIT_LABEL, worksGstMismatches, worksMargin } from '@aghora/shared';
 import { useMe } from '../../auth';
 import { Card, cn } from '../../components/ui';
 import { marginText } from './tradeRateParts';
@@ -105,6 +105,13 @@ export function WorksLinesView({ quote }: { quote: QuoteDetail & { works: WorksT
       </ol>
       <div className="border-t border-slate-200 px-4 py-3 md:px-5">
         <WorksTotalsList works={quote.works} gstBps={quote.gstBps} />
+        {/* Review M-17: say where the list's GST differs from the one rate charged here. */}
+        {worksGstMismatches(lines, quote.gstBps).length > 0 && (
+          <ul aria-label="GST on the list" className="mt-2 space-y-0.5 text-label text-amber-800">
+            {worksGstMismatches(lines, quote.gstBps).map((n) => <li key={n}>{n}</li>)}
+            <li>One rate is charged on the total. CA to confirm.</li>
+          </ul>
+        )}
         <WorksMarginSummary lines={lines} show />
       </div>
     </Card>

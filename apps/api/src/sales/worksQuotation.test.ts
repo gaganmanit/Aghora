@@ -166,6 +166,35 @@ describe('a works quotation (Pass 11, 2b.3)', () => {
   });
 });
 
+describe('Pass 11 review: the list does not move a quote, and each line is checked', () => {
+  it("M-2: a change of the list's unit, trade, SAC or GST does not change a draft quote's line", async () => {
+    const l = await lead('Mr V. Iyer (fictional)', '9826000212');
+    const putty = ok(await go(w.owner, 'POST', '/api/trade-rates', { trade: 'painting', description: 'Wall putty, 2 coats (fictional rate)', unit: 'sqft', costRatePaise: 900, sellRatePaise: 1_400, sac: '995472', gstBps: 1800 }), 201);
+    const q = ok(await go(w.accountant, 'POST', '/api/quotations', works(l.id, [fromList(putty, '800')])), 201);
+    expect(q.lines[0]).toMatchObject({ trade: 'painting', unit: 'sqft', sac: '995472', gstBps: 1800 });
+    const now = ok(await go(w.owner, 'GET', '/api/trade-rates')).find((r: { id: string }) => r.id === putty.id);
+    ok(await go(w.owner, 'PATCH', `/api/trade-rates/${putty.id}`, { unit: 'rft', trade: 'plaster', sac: '995473', gstBps: 1200, expectedUpdatedAt: now.updatedAt }));
+    const saved = ok(await go(w.accountant, 'PATCH', `/api/quotations/${q.id}`, { notes: 'Saved again after the list changed', expectedUpdatedAt: q.updatedAt }));
+    expect(saved.lines[0]).toMatchObject({ trade: 'painting', unit: 'sqft', sac: '995472', gstBps: 1800, qty: '800.000', ratePaise: 1_400 });
+    // A new quotation takes the list as it is now.
+    const fresh = ok(await go(w.accountant, 'POST', '/api/quotations', works(l.id, [fromList({ ...putty, trade: 'plaster', unit: 'rft' }, '800')])), 201);
+    expect(fresh.lines[0]).toMatchObject({ trade: 'plaster', unit: 'rft', sac: '995473', gstBps: 1200 });
+  });
+
+  it('M-3: one line cut deep goes to the owner even when another line is above the list', async () => {
+    await setSetting(w.db, 'sales.manager_discount_limit_bps', 1000);
+    const l = await lead('Mrs W. Joshi (fictional)', '9826000213');
+    const painting = rates.find((r) => r.trade === 'painting')!;
+    const flooring = rates.find((r) => r.trade === 'flooring_tiling')!;
+    // Painting 25% below the list (₹21 for ₹28); flooring 20% above it (₹42 for ₹35).
+    const q = ok(await go(w.accountant, 'POST', '/api/quotations', works(l.id, [fromList(painting, '1000', 2_100), fromList(flooring, '1000', 4_200)])), 201);
+    expect(q.discountBps).toBe(2500);
+    ok(await go(w.accountant, 'POST', `/api/quotations/${q.id}/submit`, {}));
+    expect((await go(w.manager, 'POST', `/api/quotations/${q.id}/approve`, {})).statusCode).toBe(403);
+    expect(ok(await go(w.owner, 'POST', `/api/quotations/${q.id}/approve`, {})).status).toBe('posted');
+  });
+});
+
 describe('our cost and the margin on a works quotation (Pass 11, 2b.4)', () => {
   it('the owner and the manager see cost and margin; the accountant and the print do not', async () => {
     const l = await lead('Mrs B. Saxena (fictional)', '9826000212');

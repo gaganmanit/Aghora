@@ -1,5 +1,5 @@
 import { asc, eq, inArray } from 'drizzle-orm';
-import { areaValuePaise, discountBps, ERROR_MESSAGES, TRADE_UNIT_LABEL, worksAmounts, type QuoteExtra, type WorksLine } from '@aghora/shared';
+import { ERROR_MESSAGES, TRADE_UNIT_LABEL, worksAmounts, worksDeepestCut, type QuoteExtra, type Trade, type TradeUnit, type WorksLine } from '@aghora/shared';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { quotationExtras, quotationLines, tradeRates } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
@@ -12,10 +12,18 @@ import { areaOut } from './common.js';
  * submit and a revision, as a tier keeps its cost (Pass 7, 2.2). Nothing here writes the list.
  */
 
-/** What a quotation already holds for a line of the list: the list's selling rate and our cost then. */
+/**
+ * What a quotation already holds for a line of the list: the list's selling rate and our cost then,
+ * and (review M-2) the trade, unit, SAC and GST rate it had, so a later edit of the list does not
+ * change the quote's line.
+ */
 export interface WorksSnap {
   listRatePaise: number | null;
   costRatePaise: number | null;
+  trade?: Trade;
+  unit?: TradeUnit;
+  sac?: string | null;
+  gstBps?: number | null;
 }
 
 export type PreparedWorksLine = Omit<typeof quotationLines.$inferInsert, 'id' | 'quotationId'>;
@@ -33,19 +41,32 @@ export interface PreparedWorks {
 /** The list rate and cost each line of the list had on quotation `id`, by trade rate. */
 export async function worksSnaps(db: DbOrTx, id: string): Promise<Map<string, WorksSnap>> {
   const rows = await db
-    .select({ tradeRateId: quotationLines.tradeRateId, listRatePaise: quotationLines.listRatePaise, costRatePaise: quotationLines.costRatePaise })
+    .select({
+      tradeRateId: quotationLines.tradeRateId,
+      listRatePaise: quotationLines.listRatePaise,
+      costRatePaise: quotationLines.costRatePaise,
+      trade: quotationLines.trade,
+      unit: quotationLines.unit,
+      sac: quotationLines.sac,
+      gstBps: quotationLines.gstBps,
+    })
     .from(quotationLines)
     .where(eq(quotationLines.quotationId, id))
     .orderBy(asc(quotationLines.lineNo));
   const out = new Map<string, WorksSnap>();
-  for (const r of rows) if (r.tradeRateId && !out.has(r.tradeRateId)) out.set(r.tradeRateId, { listRatePaise: r.listRatePaise, costRatePaise: r.costRatePaise });
+  for (const r of rows) {
+    if (!r.tradeRateId || out.has(r.tradeRateId)) continue;
+    out.set(r.tradeRateId, { listRatePaise: r.listRatePaise, costRatePaise: r.costRatePaise, trade: r.trade as Trade, unit: r.unit as TradeUnit, sac: r.sac, gstBps: r.gstBps });
+  }
   return out;
 }
 
 /**
  * Prices a works quotation's lines at `gstBps`. A line of the list must exist (422
  * UNKNOWN_REFERENCE) and be in use (422 TRADE_RATE_INACTIVE), unless this quotation (or the one it
- * revises) already holds it. `discountBps` is the cut of the listed lines below their list value.
+ * revises) already holds it. `discountBps` is the deepest cut of any listed line below its list rate
+ * (review M-3: one deep cut is not hidden by a line priced above the list), as a turnkey quotation
+ * takes its deepest tier.
  */
 export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: number, snaps: Map<string, WorksSnap> = new Map()): Promise<PreparedWorks> {
   const ids = [...new Set(lines.map((l) => l.tradeRateId).filter((x): x is string => !!x))];
@@ -53,8 +74,6 @@ export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: 
   const listed = ids.length ? await tx.select().from(tradeRates).where(inArray(tradeRates.id, ids)).orderBy(asc(tradeRates.id)).for('share') : [];
   const byId = new Map(listed.map((r) => [r.id, r]));
   const amounts = worksAmounts(lines, gstBps);
-  let listValue = 0;
-  let quotedValue = 0;
   const prepared = lines.map((l, i): PreparedWorksLine => {
     const amountPaise = amounts.linePaise[i]!;
     if (!l.tradeRateId) {
@@ -65,13 +84,10 @@ export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: 
     const held = snaps.get(l.tradeRateId);
     if (!rate.active && !held) throw new DomainError('TRADE_RATE_INACTIVE', 422, ERROR_MESSAGES.TRADE_RATE_INACTIVE(i + 1));
     const snap = held ?? { listRatePaise: rate.sellRatePaise, costRatePaise: rate.costRatePaise };
-    if (snap.listRatePaise != null) {
-      listValue += areaValuePaise(l.qty, snap.listRatePaise);
-      quotedValue += amountPaise;
-    }
     return {
-      lineNo: i + 1, tradeRateId: rate.id, trade: rate.trade, description: l.description, unit: rate.unit, qty: l.qty, ratePaise: l.ratePaise,
-      listRatePaise: snap.listRatePaise, costRatePaise: snap.costRatePaise, sac: rate.sac, gstBps: rate.gstBps, amountPaise,
+      lineNo: i + 1, tradeRateId: rate.id, trade: held?.trade ?? rate.trade, description: l.description, unit: held?.unit ?? rate.unit, qty: l.qty, ratePaise: l.ratePaise,
+      listRatePaise: snap.listRatePaise, costRatePaise: snap.costRatePaise,
+      sac: held && held.sac !== undefined ? held.sac : rate.sac, gstBps: held && held.gstBps !== undefined ? held.gstBps : rate.gstBps, amountPaise,
     };
   });
   return {
@@ -81,7 +97,7 @@ export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: 
     sgstPaise: amounts.sgstPaise,
     roundOffPaise: amounts.roundOffPaise,
     totalPaise: amounts.totalPaise,
-    discountBps: listValue > 0 ? discountBps(listValue, quotedValue) : 0,
+    discountBps: worksDeepestCut(prepared.map((l) => ({ listRatePaise: l.listRatePaise ?? null, ratePaise: l.ratePaise }))).bps,
   };
 }
 
@@ -93,15 +109,21 @@ export async function worksLinesOf(db: DbOrTx, id: string) {
 
 // --- 2b.5: a turnkey quotation's extras from the trade rate list --------------------------------
 
-/** Our cost each line of the list had as an extra on quotation `id`, by trade rate. */
-export async function extraSnaps(db: DbOrTx, id: string): Promise<Map<string, number | null>> {
+/** What an extra from the list holds on quotation `id`, by trade rate: our cost then, and (review M-2) its unit. */
+export interface ExtraSnap {
+  costRatePaise: number | null;
+  unit: string;
+}
+
+/** Our cost and the unit each line of the list had as an extra on quotation `id`, by trade rate. */
+export async function extraSnaps(db: DbOrTx, id: string): Promise<Map<string, ExtraSnap>> {
   const rows = await db
-    .select({ tradeRateId: quotationExtras.tradeRateId, costRatePaise: quotationExtras.costRatePaise })
+    .select({ tradeRateId: quotationExtras.tradeRateId, costRatePaise: quotationExtras.costRatePaise, unit: quotationExtras.unit })
     .from(quotationExtras)
     .where(eq(quotationExtras.quotationId, id))
     .orderBy(asc(quotationExtras.lineNo));
-  const out = new Map<string, number | null>();
-  for (const r of rows) if (r.tradeRateId && !out.has(r.tradeRateId)) out.set(r.tradeRateId, r.costRatePaise);
+  const out = new Map<string, ExtraSnap>();
+  for (const r of rows) if (r.tradeRateId && !out.has(r.tradeRateId)) out.set(r.tradeRateId, { costRatePaise: r.costRatePaise, unit: r.unit });
   return out;
 }
 
@@ -109,9 +131,9 @@ export async function extraSnaps(db: DbOrTx, id: string): Promise<Map<string, nu
  * Pass 11, 2b.5: the list's part of each extra. An extra from the list must name a line that
  * exists (422 UNKNOWN_REFERENCE) and is in use (422 TRADE_RATE_INACTIVE) unless this quotation
  * already holds it. Its unit is the list's label; its description and rate stay the quotation's.
- * Our cost is the list's the first time, then kept. A typed extra is as before.
+ * Our cost and (review M-2) the unit are the list's the first time, then kept. A typed extra is as before.
  */
-export async function linkExtras(tx: Tx, extras: readonly QuoteExtra[], snaps: Map<string, number | null> = new Map()): Promise<Array<{ tradeRateId: string | null; unit: string; costRatePaise: number | null }>> {
+export async function linkExtras(tx: Tx, extras: readonly QuoteExtra[], snaps: Map<string, ExtraSnap> = new Map()): Promise<Array<{ tradeRateId: string | null; unit: string; costRatePaise: number | null }>> {
   const ids = [...new Set(extras.map((e) => e.tradeRateId).filter((x): x is string => !!x))];
   const listed = ids.length ? await tx.select().from(tradeRates).where(inArray(tradeRates.id, ids)).orderBy(asc(tradeRates.id)).for('share') : [];
   const byId = new Map(listed.map((r) => [r.id, r]));
@@ -119,8 +141,8 @@ export async function linkExtras(tx: Tx, extras: readonly QuoteExtra[], snaps: M
     if (!e.tradeRateId) return { tradeRateId: null, unit: e.unit, costRatePaise: null };
     const rate = byId.get(e.tradeRateId);
     if (!rate) throw new DomainError('UNKNOWN_REFERENCE', 422, `Extra ${i + 1}: unknown trade rate`);
-    const held = snaps.has(e.tradeRateId);
+    const held = snaps.get(e.tradeRateId);
     if (!rate.active && !held) throw new DomainError('TRADE_RATE_INACTIVE', 422, ERROR_MESSAGES.TRADE_RATE_INACTIVE(i + 1));
-    return { tradeRateId: rate.id, unit: TRADE_UNIT_LABEL[rate.unit], costRatePaise: held ? (snaps.get(e.tradeRateId) ?? null) : rate.costRatePaise };
+    return held ? { tradeRateId: rate.id, unit: held.unit, costRatePaise: held.costRatePaise } : { tradeRateId: rate.id, unit: TRADE_UNIT_LABEL[rate.unit], costRatePaise: rate.costRatePaise };
   });
 }

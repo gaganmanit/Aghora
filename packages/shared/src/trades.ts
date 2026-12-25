@@ -2,7 +2,7 @@ import { z } from "zod";
 import { readCsvList } from "./imports";
 import { ERROR_MESSAGES } from "./messages";
 import { roundDiv } from "./money";
-import { areaValuePaise, gstOn, marginBps } from "./sales";
+import { areaValuePaise, discountBps, gstOn, marginBps } from "./sales";
 
 /**
  * Pass 11, Group 2b: trade-wise quotations. The saved trade rate list holds our cost and our
@@ -350,4 +350,30 @@ export function worksByTrade<L extends { trade: Trade; amountPaise: number }>(li
     const of = lines.filter((l) => l.trade === trade);
     return { trade, lines: of, subtotalPaise: of.reduce((s, l) => s + l.amountPaise, 0) };
   });
+}
+
+/**
+ * Review M-3: the deepest cut of any line of the list below its list rate, in basis points, and the
+ * line it is on (1-based). The approval limit is checked against it, as against a turnkey quotation's
+ * deepest tier, so one deep cut is not hidden by another line priced above the list.
+ */
+export function worksDeepestCut(lines: ReadonlyArray<{ listRatePaise: number | null; ratePaise: number }>): { bps: number; lineNo: number | null } {
+  let best = { bps: 0, lineNo: null as number | null };
+  lines.forEach((l, i) => {
+    if (l.listRatePaise == null) return;
+    const bps = discountBps(l.listRatePaise, l.ratePaise);
+    if (bps > best.bps) best = { bps, lineNo: i + 1 };
+  });
+  return best;
+}
+
+const pctText = (bps: number) => `${Number((bps / 100).toFixed(2))}%`;
+
+/**
+ * Review M-17: one sentence per line whose list GST rate differs from the rate this quotation
+ * charges on its total ("Line 3: the list says 12%, this quotation charges 18%."). Per-line GST
+ * waits for the CA.
+ */
+export function worksGstMismatches(lines: ReadonlyArray<{ gstBps: number | null }>, gstBps: number): string[] {
+  return lines.flatMap((l, i) => (l.gstBps != null && l.gstBps !== gstBps ? [`Line ${i + 1}: the list says ${pctText(l.gstBps)}, this quotation charges ${pctText(gstBps)}.`] : []));
 }

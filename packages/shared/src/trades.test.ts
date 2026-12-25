@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readRupees, readTrade, readTradeRateList, readTradeUnit, STARTER_TRADE_RATES, TRADE_RATE_IMPORT_HEADER, tradeLineKey, worksMargin } from "./trades";
+import { readRupees, readTrade, readTradeRateList, readTradeUnit, STARTER_TRADE_RATES, TRADE_RATE_IMPORT_HEADER, tradeLineKey, worksDeepestCut, worksGstMismatches, worksMargin } from "./trades";
 
 /** Pass 11, 2b: the trade rate list's reading rules. */
 describe("reading a trade rate list", () => {
@@ -92,5 +92,15 @@ describe('worksByTrade (Pass 11, 2b.7)', () => {
       { trade: 'painting' as const, amountPaise: 25 },
     ]);
     expect(groups.map((g) => [g.trade, g.lines.length, g.subtotalPaise])).toEqual([['brickwork', 1, 50], ['painting', 2, 125]]);
+  });
+});
+
+describe("Pass 11 review M-3 and M-17", () => {
+  it("the deepest cut is per line, not hidden by a line above the list", () => {
+    expect(worksDeepestCut([{ listRatePaise: 2_800, ratePaise: 2_100 }, { listRatePaise: 3_500, ratePaise: 4_200 }, { listRatePaise: null, ratePaise: 1 }])).toEqual({ bps: 2500, lineNo: 1 });
+    expect(worksDeepestCut([{ listRatePaise: 2_800, ratePaise: 3_000 }])).toEqual({ bps: 0, lineNo: null });
+  });
+  it("names each line whose list GST differs from the quotation's", () => {
+    expect(worksGstMismatches([{ gstBps: 1800 }, { gstBps: null }, { gstBps: 1200 }], 1800)).toEqual(["Line 3: the list says 12%, this quotation charges 18%."]);
   });
 });

@@ -3,7 +3,6 @@ import {
   bpsPct,
   DEFAULT_WORKS_STAGES,
   DEFAULT_WORKS_TERMS,
-  discountBps,
   formatINR,
   OPEN_LEAD_STAGES,
   quotationCreateSchema,
@@ -13,6 +12,8 @@ import {
   TRADES,
   WORKS_MAX_LINES,
   worksAmounts,
+  worksDeepestCut,
+  worksGstMismatches,
   type PaymentStage,
   type Trade,
   type TradeRate,
@@ -126,11 +127,11 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
   // Live money: a line mid-typing counts as zero until its quantity and rate parse.
   const live = lines.map((l) => ({ qty: QTY_OK.test(areaText(l.qty)) ? areaText(l.qty) : '0', ratePaise: livePaise(l.ratePaise) }));
   const money = worksAmounts(live, gstBps);
-  const listed = lines.map((l, i) => ({ l, v: live[i]! })).filter(({ l }) => l.listRatePaise != null);
-  const listValue = worksAmounts(listed.map(({ l, v }) => ({ qty: v.qty, ratePaise: l.listRatePaise! })), 0).taxablePaise;
-  const quotedValue = worksAmounts(listed.map(({ v }) => v), 0).taxablePaise;
-  const cut = listValue > 0 ? discountBps(listValue, Math.min(quotedValue, listValue)) : 0;
-  const otherGst = lines.some((l) => l.gstBps != null && l.gstBps !== gstBps);
+  // Review M-3: the approval limit is checked against the deepest cut on any line of the list.
+  const deepest = worksDeepestCut(lines.map((l, i) => ({ listRatePaise: l.listRatePaise, ratePaise: live[i]!.ratePaise > 0 ? live[i]!.ratePaise : (l.listRatePaise ?? 0) })));
+  const cut = deepest.bps;
+  // Review M-17: each line whose list GST differs from the one rate this quotation charges.
+  const gstNotes = worksGstMismatches(lines, gstBps);
 
   const body = {
     leadId,
@@ -263,15 +264,16 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
         </div>
       </Card>
 
-      {otherGst && (
+      {gstNotes.length > 0 && (
         <Callout tone="info" title="GST on this quotation">
-          Some lines carry another GST rate on the list. A works contract is usually one supply at one rate, so this quotation adds {bpsPct(gstBps)} on the total. CA to confirm.
+          <ul className="list-disc pl-4">{gstNotes.map((n) => <li key={n}>{n}</li>)}</ul>
+          <p className="mt-1">A works contract is usually one supply at one rate, so this quotation adds {bpsPct(gstBps)} on the total. CA to confirm.</p>
         </Callout>
       )}
       {cut > 0 && (limit == null || cut > limit) && (
         <Callout tone="info" title="Owner approval needed">
           <p>
-            The rates are {bpsPct(cut)} below the list in all
+            Line {deepest.lineNo} is {bpsPct(cut)} below the list
             {limit == null ? '; every discounted quotation goes to the owner.' : `, above the ${bpsPct(limit)} managers may approve, so only the owner can approve it.`}
           </p>
         </Callout>

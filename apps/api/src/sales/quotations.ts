@@ -62,7 +62,7 @@ import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './c
 import { addFollowUp, advanceLead, logActivity } from './leads.js';
 import { revisionChanged } from '../db/revision.js';
 import { seesCost } from './tiers.js';
-import { extraSnaps, linkExtras, prepareWorks, worksLinesOf, worksSnaps, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
+import { extraSnaps, linkExtras, prepareWorks, worksLinesOf, worksSnaps, type ExtraSnap, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
 
 const DOC_TYPE = 'quotation';
 const idParams = z.object({ id: z.string().uuid() });
@@ -85,7 +85,7 @@ interface Held {
   costs?: Map<QuoteTier, number | null>;
   works?: Map<string, WorksSnap>;
   /** 2b.5: our cost per list line used as an extra. */
-  extras?: Map<string, number | null>;
+  extras?: Map<string, ExtraSnap>;
 }
 
 type Input = Omit<QuotationCreate, 'leadId'>;

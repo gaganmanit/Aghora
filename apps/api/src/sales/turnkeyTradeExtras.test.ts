@@ -75,4 +75,16 @@ describe('trade lines as extras on a whole-house quotation (Pass 11, 2b.5)', () 
       await w.db.update(tradeRates).set({ active: true }).where(eq(tradeRates.id, wp.id));
     }
   });
+
+  it("review M-2: a change of the list's unit does not change an extra already on a quote", async () => {
+    const lead = ok(await go(w.accountant, 'POST', '/api/leads', { name: 'Mr H. Bose (fictional)', phone: '9826000305', source: 'referral' }), 201);
+    const q = ok(await go(w.accountant, 'POST', '/api/quotations', turnkey(lead.id, [{ tradeRateId: wp.id, description: wp.description, qty: '300', unit: 'sq ft', ratePaise: 6_500 }])), 201);
+    await w.db.update(tradeRates).set({ unit: 'rft' }).where(eq(tradeRates.id, wp.id));
+    try {
+      const saved = ok(await go(w.accountant, 'PATCH', `/api/quotations/${q.id}`, { notes: 'Saved after the list changed', expectedUpdatedAt: q.updatedAt }));
+      expect(saved.extras[0]).toMatchObject({ unit: 'sq ft', qty: '300.000' });
+    } finally {
+      await w.db.update(tradeRates).set({ unit: 'sqft' }).where(eq(tradeRates.id, wp.id));
+    }
+  });
 });
