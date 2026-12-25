@@ -1,2 +1,0 @@
-ALTER TABLE "contractor_recoveries" ADD COLUMN "voucher_id" uuid;--> statement-breakpoint
-ALTER TABLE "contractor_recoveries" ADD CONSTRAINT "contractor_recoveries_voucher_id_vouchers_id_fk" FOREIGN KEY ("voucher_id") REFERENCES "public"."vouchers"("id") ON DELETE no action ON UPDATE no action;

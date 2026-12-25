@@ -1,4 +1,0 @@
-ALTER TABLE "stock_transfers" ADD COLUMN "request_id" uuid;--> statement-breakpoint
-ALTER TABLE "stock_transfers" ADD COLUMN "request_fingerprint" text;--> statement-breakpoint
-CREATE UNIQUE INDEX "stock_transfers_request_unique" ON "stock_transfers" USING btree ("created_by","request_id") WHERE "stock_transfers"."request_id" is not null;--> statement-breakpoint
-ALTER TABLE "stock_transfers" ADD CONSTRAINT "stock_transfers_request_check" CHECK (("stock_transfers"."request_id" is null and "stock_transfers"."request_fingerprint" is null) or ("stock_transfers"."request_id" is not null and "stock_transfers"."request_fingerprint" is not null and "stock_transfers"."request_fingerprint" ~ '^[a-f0-9]{64}$'));

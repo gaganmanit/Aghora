@@ -1,4 +1,0 @@
-ALTER TABLE "booking_receipts" ADD COLUMN "request_id" uuid;--> statement-breakpoint
-ALTER TABLE "booking_receipts" ADD COLUMN "request_fingerprint" text;--> statement-breakpoint
-CREATE UNIQUE INDEX "booking_receipts_request_unique" ON "booking_receipts" USING btree ("booking_id","created_by","request_id") WHERE "booking_receipts"."request_id" is not null;--> statement-breakpoint
-ALTER TABLE "booking_receipts" ADD CONSTRAINT "booking_receipts_request_check" CHECK (("booking_receipts"."request_id" is null and "booking_receipts"."request_fingerprint" is null) or ("booking_receipts"."request_id" is not null and "booking_receipts"."request_fingerprint" is not null and "booking_receipts"."request_fingerprint" ~ '^[0-9a-f]{64}$'));

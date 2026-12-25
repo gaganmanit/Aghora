@@ -1,4 +1,0 @@
-ALTER TABLE "jv_tranche_payments" ADD COLUMN "request_id" uuid;--> statement-breakpoint
-ALTER TABLE "jv_tranche_payments" ADD COLUMN "request_fingerprint" text;--> statement-breakpoint
-CREATE UNIQUE INDEX "jv_tranche_payments_request_unique" ON "jv_tranche_payments" USING btree ("tranche_id","created_by","request_id") WHERE "jv_tranche_payments"."request_id" is not null;--> statement-breakpoint
-ALTER TABLE "jv_tranche_payments" ADD CONSTRAINT "jv_tranche_payments_request_check" CHECK (("jv_tranche_payments"."request_id" is null and "jv_tranche_payments"."request_fingerprint" is null) or ("jv_tranche_payments"."request_id" is not null and "jv_tranche_payments"."request_fingerprint" is not null));

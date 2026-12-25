@@ -1,4 +1,0 @@
-ALTER TABLE "attachments" ADD COLUMN "request_id" uuid;--> statement-breakpoint
-ALTER TABLE "attachments" ADD COLUMN "request_sha256" text;--> statement-breakpoint
-CREATE UNIQUE INDEX "attachments_request_unique" ON "attachments" USING btree ("doc_type","doc_id","uploaded_by","request_id") WHERE "attachments"."request_id" is not null;--> statement-breakpoint
-ALTER TABLE "attachments" ADD CONSTRAINT "attachments_request_check" CHECK (("attachments"."request_id" is null and "attachments"."request_sha256" is null) or ("attachments"."request_id" is not null and "attachments"."request_sha256" is not null and "attachments"."request_sha256" ~ '^[a-f0-9]{64}$'));

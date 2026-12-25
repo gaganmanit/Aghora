@@ -1,1 +1,0 @@
-ALTER TABLE "asset_writeoffs" ADD COLUMN "transfer_revision" uuid;
