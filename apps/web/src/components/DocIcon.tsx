@@ -37,6 +37,7 @@ export const DOC_ICON: Record<DocType, LucideIcon> = {
   site_cash: Wallet,
   lead: Handshake,
   opening_balance: Scale,
+  job_measurement: Ruler,
 };
 
 /** Soft tint per document type, so lists of mixed documents scan quickly. */
@@ -74,6 +75,7 @@ export const DOC_TONE: Record<DocType, string> = {
   site_cash: 'bg-emerald-50 text-emerald-600',
   lead: 'bg-sky-50 text-sky-600',
   opening_balance: 'bg-blue-50 text-blue-600',
+  job_measurement: 'bg-cyan-50 text-cyan-700',
 };
 
 /** The document type's icon in a tinted square. */
