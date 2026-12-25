@@ -107,6 +107,14 @@ describe('login page and the SSO', () => {
     expect(link.getAttribute('href')).toBe('/api/auth/sso');
   });
 
+  it('starts the SSO sign-in on the address the server names', async () => {
+    const url = 'https://erp.sso.example/api/auth/sso?app=1';
+    server.use(http.get('/api/auth/sso/enabled', () => HttpResponse.json({ enabled: true, url })));
+    renderApp('/login');
+    const link = await screen.findByRole('link', { name: 'Owner: sign in with urjaai SSO' });
+    expect(link.getAttribute('href')).toBe(url);
+  });
+
   it('hides the SSO link when SSO is disabled', async () => {
     let asked = false;
     server.use(http.get('/api/auth/sso/enabled', () => ((asked = true), HttpResponse.json({ enabled: false }))));

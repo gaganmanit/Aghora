@@ -47,4 +47,11 @@ describe('loadConfig', () => {
     }
     expect(loadConfig({ ...base, SSO_PROXY_SECRET: 'Ab_-'.repeat(10) }).SSO_PROXY_SECRET).toBe('Ab_-'.repeat(10));
   });
+
+  it('takes only bare https addresses for APP_URL and SSO_URL, and a long WEBSITE_ENQUIRY_KEY', () => {
+    expect(loadConfig({ ...base, APP_URL: '', SSO_URL: '', WEBSITE_ENQUIRY_KEY: '' })).toMatchObject({ APP_URL: undefined, SSO_URL: undefined, WEBSITE_ENQUIRY_KEY: undefined });
+    expect(loadConfig({ ...base, APP_URL: 'https://erp.firm.example' }).APP_URL).toBe('https://erp.firm.example');
+    for (const bad of ['http://erp.firm.example', 'https://erp.firm.example/', 'erp.firm.example']) expect(() => loadConfig({ ...base, APP_URL: bad })).toThrow(/https/);
+    expect(() => loadConfig({ ...base, WEBSITE_ENQUIRY_KEY: 'short' })).toThrow(/at least 32/);
+  });
 });

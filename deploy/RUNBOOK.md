@@ -227,6 +227,25 @@ dc exec api npm run -s create-owner -- 9876543210 "Gaggan Sharma (break-glass)"
 
 Better still, create one such owner right after the first SSO sign-in works, and keep its password sealed. If an owner already signs in by phone, `reset-password` works for that one as usual.
 
+## A second address for the ERP (outside the SSO's domain)
+
+The ERP also answers on `erp.aghorabuildcon.com`, from the same containers and database. Staff sign in there as usual. The urjaai SSO cookie exists only on `*.urjaai.in`, so the owner's sign-in link on the new address opens `https://erp.urjaai.in/api/auth/sso?app=1` and comes back to `https://erp.aghorabuildcon.com/sso` with the single-use code. **Keep `erp.urjaai.in` running**: without it the owner cannot sign in.
+
+1. **DNS.** An A record for `erp.aghorabuildcon.com` to this server's public IP.
+2. **Certificate.** Install only the `listen 80` server block of `deploy/nginx/erp.aghorabuildcon.com.conf` first, reload nginx, then `sudo certbot certonly --webroot -w /var/www/letsencrypt -d erp.aghorabuildcon.com --deploy-hook "systemctl reload nginx"`.
+3. **Vhost.** `sudo cp deploy/nginx/erp.aghorabuildcon.com.conf /etc/nginx/conf.d/ && sudo nginx -t && sudo systemctl reload nginx`
+4. **Settings.** In `deploy/.env`: `APP_URL=https://erp.aghorabuildcon.com` and `SSO_URL=https://erp.urjaai.in`, then `dc up -d api`.
+5. **Check.** `curl -s https://erp.aghorabuildcon.com/api/auth/sso/enabled` answers with `"url":"https://erp.urjaai.in/api/auth/sso?app=1"`; the same request on `erp.urjaai.in` answers `{"enabled":true}` only. Then sign in as the owner on the new address.
+
+An installed phone app belongs to the address it was installed from: install it again from the new one. Browsers keep sign-ins and unsent drafts per address too, so send drafts before changing over.
+
+## Website enquiries
+
+The form on aghorabuildcon.com sends each enquiry from its own server to `POST /api/website-enquiries`. It becomes a new lead with the source "Website enquiry", assigned to the first active owner. Sending the same enquiry twice does not add a second lead.
+
+- **Key.** `openssl rand -hex 32` into `WEBSITE_ENQUIRY_KEY` in `deploy/.env`, then `dc up -d api`. The same value goes into `aghora-private/erp_key` (mode 600) on the website's server. Empty means off (404).
+- **If the ERP cannot be reached,** the website keeps the enquiry in `aghora-private/erp-queue/`, says so in the alert email, writes the reason to `aghora-private/alert-errors.log`, and tries again when the next enquiry comes in.
+
 ## Everyday commands
 
 | Task | Command |
