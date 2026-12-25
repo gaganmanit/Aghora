@@ -488,4 +488,8 @@ export const ERROR_MESSAGES = {
   RERA_REGISTRATION_MISSING: 'Book units only after the project is registered with MP RERA, or record why it is exempt. CA or RERA consultant to confirm.',
   RERA_NUMBER_OR_EXEMPT: 'Enter the RERA number or the reason the project is exempt, not both.',
   RERA_EXEMPT_DOCUMENT: 'Choose a paper filed on this project in Documents.',
+  OPENING_TRANCHE_ROW: (row: number) => `Row ${row}: choose a land payment of a JV agreement linked to a project, with that project.`,
+  OPENING_TRANCHE_AMOUNT: (row: number) => `Row ${row}: enter the amount paid, the date it was paid (on or before the start date) and its cheque or transfer reference.`,
+  TRANCHE_BEFORE_ERP_EXISTS: (row: number) => `Row ${row}: this land payment is already entered as paid before the ERP. Enter each one once.`,
+  TRANCHE_EXCEEDED_ROW: (row: number, leftRupees: string) => `Row ${row}: only ${leftRupees} of this land payment is left to pay.`,
 } as const;

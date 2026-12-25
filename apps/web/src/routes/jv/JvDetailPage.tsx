@@ -1,4 +1,4 @@
-import { bpsPct, can, formatINR, JV_APPROVAL_KINDS, JV_APPROVAL_LABEL, trancheInputSchema, type JvApprovalKind, RECOVERY } from '@aghora/shared';
+import { bpsPct, can, formatINR, JV_APPROVAL_KINDS, PAID_BEFORE_ERP_NOTE, JV_APPROVAL_LABEL, trancheInputSchema, type JvApprovalKind, RECOVERY } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Banknote, CalendarDays, CalendarRange, ChevronRight, FileText, FolderKanban, Lock, MapPin, Paperclip, Pencil, Plus, Ruler, Scale, Trash2, UserRound } from 'lucide-react';
@@ -167,7 +167,7 @@ function JvView({ jv }: { jv: JvDetail }) {
                           {canManage && !closed && (
                             <>
                               <IconButton icon={Pencil} size="sm" label={`Edit ${t.name}`} onClick={() => setTranche(t)} />
-                              {t.payments.length === 0 && <IconButton icon={Trash2} size="sm" label={`Remove ${t.name}`} onClick={() => remove.mutate(t)} />}
+                              {t.payments.length === 0 && !t.beforeErp && <IconButton icon={Trash2} size="sm" label={`Remove ${t.name}`} onClick={() => remove.mutate(t)} />}
                             </>
                           )}
                         </div>
@@ -192,6 +192,17 @@ function JvView({ jv }: { jv: JvDetail }) {
                               <span key={k}>{chip}</span>
                             );
                           })}
+                        </div>
+                      )}
+                      {t.beforeErp && (
+                        <div className="mt-2 text-label">
+                          <p className="font-medium text-slate-700 tabular-nums">
+                            {`Paid before the ERP: ${t.beforeErp.reference}, ${formatDate(t.beforeErp.paidOn)}`}
+                            <span className="ml-1.5 font-normal text-slate-500">
+                              {`· ${formatINR(t.beforeErp.amountPaise)} · ${t.beforeErp.posted ? `in opening ${t.beforeErp.openingNo ?? ''}`.trim() : "waiting for the opening's approval"}`}
+                            </span>
+                          </p>
+                          <p className="text-slate-500">{PAID_BEFORE_ERP_NOTE}</p>
                         </div>
                       )}
                       {t.payments.length > 0 && (

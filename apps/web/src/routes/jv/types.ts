@@ -73,6 +73,8 @@ export interface Tranche {
   paidPaise: number;
   pendingPaise: number;
   payments: TranchePayment[];
+  /** Pass 11, 2.6: the payment made before the ERP, from the opening. */
+  beforeErp?: { amountPaise: number; paidOn: string; reference: string; openingNo: string | null; posted: boolean } | null;
   state: TrancheState;
   blockedBy: JvApprovalKind[];
 }

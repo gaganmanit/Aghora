@@ -60,6 +60,7 @@ import { createVoucher, registerVoucherGuard, type VoucherDoc } from '../voucher
 import { assertPaymentOperator, findPaymentRequest, paymentRequestFields, registerPaymentRequestLookup } from './paymentRequest.js';
 import { reraRoutes } from './rera.js';
 import './trancheEscalation.js';
+import { tranchesBeforeErp } from './beforeErp.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 
 const DOC_TYPE = 'jv_approval';
@@ -116,16 +117,21 @@ async function tranchesOf(db: DbOrTx, agreementIds: string[], today: string) {
     .select({ agreementId: jvApprovals.agreementId, kind: jvApprovals.kind, status: jvApprovals.status })
     .from(jvApprovals)
     .where(inArray(jvApprovals.agreementId, agreementIds));
+  // Pass 11, 2.6: a land payment made before the ERP is paid once its opening posts, and in approval until then.
+  const before = await tranchesBeforeErp(db, rows.map((r) => r.id));
   return rows.map((t) => {
     const mine = pays.filter((p) => p.trancheId === t.id);
-    const paidPaise = mine.filter((p) => p.status === 'posted').reduce((s, p) => s + p.amountPaise, 0);
-    const pendingPaise = mine.filter((p) => ['draft', 'submitted', 'verified'].includes(p.status)).reduce((s, p) => s + p.amountPaise, 0);
+    const old = before.find((b) => b.trancheId === t.id);
+    const paidPaise = mine.filter((p) => p.status === 'posted').reduce((s, p) => s + p.amountPaise, 0) + (old?.posted ? old.amountPaise : 0);
+    const pendingPaise = mine.filter((p) => ['draft', 'submitted', 'verified'].includes(p.status)).reduce((s, p) => s + p.amountPaise, 0) + (old && !old.posted ? old.amountPaise : 0);
     const blockedBy = (t.requires as JvApprovalKind[]).filter((k) => !signed.some((a) => a.agreementId === t.agreementId && a.kind === k && a.status === 'posted'));
     return {
       ...t,
       paidPaise,
       pendingPaise,
       payments: mine,
+      /** Pass 11, 2.6: the payment made before the ERP, from the opening (null when none). */
+      beforeErp: old ? { amountPaise: old.amountPaise, paidOn: old.paidOn, reference: old.reference, openingNo: old.openingNo, posted: old.posted } : null,
       state: trancheState({ dueDate: t.dueDate, amountPaise: t.amountPaise, paidPaise }, today),
       /** Approvals still to be signed off before a payout. */
       blockedBy,
@@ -559,7 +565,8 @@ export async function jvRoutes(app: FastifyInstance): Promise<void> {
     const agreementId = await app.db.transaction(async (tx) => {
       const { tranche: t } = await lockTranche(tx, id);
       const [any] = await tx.select({ id: jvTranchePayments.id }).from(jvTranchePayments).where(eq(jvTranchePayments.trancheId, id)).limit(1);
-      if (any) throw new DomainError('TRANCHE_HAS_PAYMENTS', 409, 'Payments were raised against this tranche; it cannot be removed');
+      // Pass 11, 2.6: a payment entered in the opening as made before the ERP counts too.
+      if (any || (await tranchesBeforeErp(tx, [id])).length > 0) throw new DomainError('TRANCHE_HAS_PAYMENTS', 409, 'Payments were raised against this tranche; it cannot be removed');
       await tx.delete(jvTranches).where(eq(jvTranches.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'delete_tranche', entity: 'jv_tranches', entityId: id, before: t });
       return t.agreementId;

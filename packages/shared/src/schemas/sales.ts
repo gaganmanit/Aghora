@@ -618,3 +618,20 @@ export type ClientStageRef = z.infer<typeof clientStageRefSchema>;
 
 /** Shown beside money taken before the ERP. */
 export const BEFORE_ERP_CA_NOTE = "Whether that money was taxed and how it is carried: CA to confirm.";
+
+/**
+ * Pass 11, 2.6: a land payment (JV tranche) made before the ERP, a row of the opening's JV tranches
+ * section. The amount is the row's debit on 1400 or 1410, like a payment made in the app.
+ */
+export const jvTrancheRefSchema = z
+  .object({
+    trancheId: uuid,
+    paidOn: dateSchema,
+    reference: z.string().trim().min(1, "Enter the cheque or transfer reference").max(60),
+    proofDocumentId: uuid,
+  })
+  .strict();
+export type JvTrancheRef = z.infer<typeof jvTrancheRefSchema>;
+
+/** Shown on a land payment made before the ERP: it was recorded without the tranche's approvals gate. */
+export const PAID_BEFORE_ERP_NOTE = "Paid before the ERP; approvals not checked";

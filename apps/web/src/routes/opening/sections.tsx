@@ -2,6 +2,7 @@ import type { OpeningSection } from '@aghora/shared';
 import type { ComponentType } from 'react';
 import { CashBankSection } from './CashBankSection';
 import { ClientStagesSection } from './ClientStagesSection';
+import { JvTranchesSection } from './JvTranchesSection';
 import { LedgersSection } from './LedgersSection';
 import { PartnersSection } from './PartnersSection';
 import { PartyDuesSection } from './PartyDuesSection';
@@ -18,4 +19,5 @@ export const OPENING_SECTION_VIEWS: ReadonlyArray<{ key: OpeningSection; Compone
   { key: 'partners', Component: PartnersSection },
   { key: 'ledgers', Component: LedgersSection },
   { key: 'client_stages', Component: ClientStagesSection },
+  { key: 'jv_tranches', Component: JvTranchesSection },
 ];

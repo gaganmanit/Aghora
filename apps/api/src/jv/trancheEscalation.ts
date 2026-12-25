@@ -5,6 +5,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { jvAgreements, jvApprovals, jvTranchePayments, jvTranches } from '../db/schema/jv.js';
 import { vouchers } from '../db/schema/vouchers.js';
 import { addDays } from '../sales/common.js';
+import { tranchesBeforeErp } from './beforeErp.js';
 
 /** Days before a land payment falls due that it starts to escalate. */
 const WARN_DAYS = 7;
@@ -35,8 +36,10 @@ registerEscalationSource('jv_tranche_due', {
       .select({ agreementId: jvApprovals.agreementId, kind: jvApprovals.kind })
       .from(jvApprovals)
       .where(and(inArray(jvApprovals.agreementId, [...new Set(rows.map((r) => r.agreementId))]), eq(jvApprovals.status, 'posted')));
+    // Pass 11, 2.6: a land payment made before the ERP counts as paid once its opening posts.
+    const before = (await tranchesBeforeErp(db, ids)).filter((b) => b.posted);
     return rows.flatMap((t) => {
-      const paidPaise = paid.filter((p) => p.trancheId === t.id).reduce((s, p) => s + p.amountPaise, 0);
+      const paidPaise = [...paid, ...before].filter((p) => p.trancheId === t.id).reduce((s, p) => s + p.amountPaise, 0);
       const blocked = (t.requires as string[]).some((k) => !signed.some((a) => a.agreementId === t.agreementId && a.kind === k));
       if (paidPaise >= t.amountPaise || blocked) return [];
       const due = t.dueDate!;
