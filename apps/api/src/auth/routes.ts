@@ -48,13 +48,19 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   /**
    * The user with the ten digits, else one saved exactly as typed (a pair that clashed when
-   * 0128 moved phones to ten digits was left as it was, and still signs in as saved).
+   * 0128 moved phones to ten digits was left as it was, and still signs in as saved). Review M-6:
+   * when the ten-digit user's password does not match and another user is saved exactly as typed,
+   * that user's password is tried too, so the second of a clashing pair is not locked out.
    */
-  async function userByPhone(phone: string, typed: string) {
+  async function userByPhone(phone: string, typed: string, password: string) {
     const [user] = await app.db.select().from(users).where(eq(users.phone, phone));
-    if (user || typed.trim() === phone) return user;
-    const [asTyped] = await app.db.select().from(users).where(eq(users.phone, typed.trim()));
-    return asTyped;
+    const exact = typed.trim();
+    const passwordOk = await verifyPassword(user?.passwordHash ?? (await dummyHash), password);
+    if ((user && passwordOk) || exact === phone) return { user, passwordOk };
+    const [asTyped] = await app.db.select().from(users).where(eq(users.phone, exact));
+    if (!asTyped || asTyped.id === user?.id) return { user, passwordOk };
+    if (!user) return { user: asTyped, passwordOk: await verifyPassword(asTyped.passwordHash, password) };
+    return (await verifyPassword(asTyped.passwordHash, password)) ? { user: asTyped, passwordOk: true } : { user, passwordOk: false };
   }
 
   app.post('/api/auth/login', async (req) => {
@@ -67,8 +73,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       throw new DomainError('RATE_LIMITED', 429, 'Too many login attempts; try again in 15 minutes');
     }
 
-    const user = await userByPhone(phone, body.phone);
-    const passwordOk = await verifyPassword(user?.passwordHash ?? (await dummyHash), body.password);
+    const { user, passwordOk } = await userByPhone(phone, body.phone, body.password);
     // An owner linked to the urjaai SSO has no usable password: it is the SSO or an email code.
     if (!user || !passwordOk || !user.active || user.ssoUsername !== null) throw invalidCredentials();
 
