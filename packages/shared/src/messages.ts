@@ -451,4 +451,9 @@ export const ERROR_MESSAGES = {
     `Debits and credits differ by ${difference}. The opening posts only when they agree. Check the rows, or the partners' capital. Nothing is parked in a difference account.`,
   OPENING_IN_USE: 'Entries have been posted since the opening. Correct it with a voucher instead.',
   OPENING_SECTION_UNKNOWN: 'This part of the opening is not ready yet.',
+  SYSTEM_LEDGER_LOCKED: "This ledger is one the app posts to itself (or a partner's own), so it cannot be renamed or made inactive.",
+  LEDGER_GROUP_LOCKED: 'This is a group of ledgers. Rename or retire the ledgers under it instead.',
+  LEDGER_HAS_BALANCE: (balance: string) => `This ledger still has a balance of ${balance}. Move it to another ledger with a journal voucher first, then make it inactive.`,
+  BANK_CODES_FULL: 'There is no free code left for a bank ledger (1121 to 1149). Make an unused bank ledger inactive, or ask for help.',
+  BANK_ACCOUNT_EXISTS: (name: string) => `${name} is already in the books with these last digits. Use it, or check the number.`,
 } as const;

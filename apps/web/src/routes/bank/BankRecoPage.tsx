@@ -37,6 +37,7 @@ import { ImportDialog } from './ImportDialog';
 import { useRereadAfterRemount } from '../../remount';
 import { bankExpected, bankReadObserver, cancelledLink, lineKey, readBankLine, readBankLines, useBankFocusGuard, useBankLineCheck, type BankPin } from './bankSafety';
 import { ReleaseVoucherDialog } from './ReleaseVoucherDialog';
+import { AddBankButton } from '../masters/AddBankDialog';
 import { BANK_KEY, LINE_STATUS, type BankAccount, type BookLine, type Brs, type LineStatus, type Statement, type StatementLine } from './types';
 import { CsvButton } from '../reports/controls';
 
@@ -558,11 +559,15 @@ export function BankRecoPage() {
           bordered
           icon={Landmark}
           title="No bank ledger yet"
-          description="Add each bank account as a ledger under 1120 Bank Accounts in Masters → Accounts, then import its statement here."
+          description="Add each bank account as a ledger under 1120 Bank Accounts, then import its statement here."
           action={
-            <Link to={MASTERS_PATH} className="text-sm font-medium text-blue-600 hover:underline">
-              Open Masters
-            </Link>
+            me && can(me.role, 'masters.write') ? (
+              <AddBankButton variant="primary" size="md" />
+            ) : (
+              <Link to={MASTERS_PATH} className="text-sm font-medium text-blue-600 hover:underline">
+                Open Masters
+              </Link>
+            )
           }
         />
       </div>

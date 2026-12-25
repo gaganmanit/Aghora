@@ -43,6 +43,9 @@ export const accounts = pgTable(
     /** Set for per-party ledgers (e.g. a partner's capital / current account). */
     partyId: uuid('party_id').references(() => parties.id),
     active: boolean('active').notNull().default(true),
+    /** Pass 11, 1.2 (0114): a bank ledger's IFSC and the last digits of its account number. */
+    bankIfsc: text('bank_ifsc'),
+    bankLastDigits: text('bank_last_digits'),
   },
   (t) => [
     check('accounts_kind_check', sql`${t.kind} in ('asset', 'liability', 'equity', 'income', 'expense')`),
@@ -51,6 +54,8 @@ export const accounts = pgTable(
       sql`${t.controlPartyType} is null or ${t.controlPartyType} ~ '^(client|vendor|contractor|labour|partner)(,(client|vendor|contractor|labour|partner))*$'`,
     ),
     index('accounts_parent_idx').on(t.parentId),
+    check('accounts_bank_ifsc_check', sql`${t.bankIfsc} is null or ${t.bankIfsc} ~ '^[A-Z]{4}0[A-Z0-9]{6}$'`),
+    check('accounts_bank_last_digits_check', sql`${t.bankLastDigits} is null or ${t.bankLastDigits} ~ '^[0-9]{4,6}$'`),
   ],
 );
 

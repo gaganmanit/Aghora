@@ -1,10 +1,12 @@
 import type { FastifyInstance } from 'fastify';
-import { eq } from 'drizzle-orm';
-import { accountCreateSchema } from '@aghora/shared';
+import { and, eq, gte, lte, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { accountCreateSchema, accountPatchSchema, bankAccountCreateSchema, ERROR_MESSAGES } from '@aghora/shared';
+import { rupeesText } from '../alerts/text.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
-import { accounts, type Account } from '../db/schema/accounting.js';
+import { accounts, journalLines, type Account } from '../db/schema/accounting.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 
 /**
@@ -66,5 +68,67 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
       }
       throw err;
     }
+  });
+
+  /**
+   * Pass 11, 1.2: rename a ledger, or make it inactive. It keeps its id, so every report and statement
+   * keeps its history under the new name. A ledger the app posts to itself (system key) and a
+   * partner's own ledger are locked; a group is renamed through its ledgers. A ledger is made
+   * inactive only once its balance is zero (posting already refuses an inactive ledger).
+   */
+  app.patch('/api/accounts/:id', { preHandler: [app.authenticate, requirePermission('masters.write')] }, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const patch = accountPatchSchema.parse(req.body);
+    return app.db.transaction(async (tx) => {
+      const [before] = await tx.select().from(accounts).where(eq(accounts.id, id)).for('update');
+      if (!before) throw new DomainError('ACCOUNT_NOT_FOUND', 404, 'Account not found');
+      if (before.systemKey || before.partyId) throw new DomainError('SYSTEM_LEDGER_LOCKED', 422, ERROR_MESSAGES.SYSTEM_LEDGER_LOCKED);
+      if (before.isGroup) throw new DomainError('GROUP_ACCOUNT', 422, ERROR_MESSAGES.LEDGER_GROUP_LOCKED);
+      if (patch.active === false && before.active) {
+        const [row] = await tx
+          .select({ net: sql<number>`coalesce(sum(${journalLines.debitPaise} - ${journalLines.creditPaise}), 0)::bigint`.mapWith(Number) })
+          .from(journalLines)
+          .where(eq(journalLines.accountId, id));
+        const net = row?.net ?? 0;
+        if (net !== 0) throw new DomainError('LEDGER_HAS_BALANCE', 409, ERROR_MESSAGES.LEDGER_HAS_BALANCE(`${rupeesText(Math.abs(net))} ${net > 0 ? 'Dr' : 'Cr'}`));
+      }
+      const [after] = await tx
+        .update(accounts)
+        .set({ ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.active !== undefined ? { active: patch.active } : {}) })
+        .where(eq(accounts.id, id))
+        .returning();
+      await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'accounts', entityId: id, before, after });
+      return after!;
+    });
+  });
+
+  /**
+   * Pass 11, 1.2: a bank account as a cash-or-bank ledger under 1120 Bank Accounts, named
+   * "{bankName} ••{lastDigits}", with the first free code from 1121 to 1149 (422 BANK_CODES_FULL).
+   * The same last digits and IFSC again: 409 BANK_ACCOUNT_EXISTS.
+   */
+  app.post('/api/accounts/bank', { preHandler: [app.authenticate, requirePermission('masters.write')] }, async (req, reply) => {
+    const body = bankAccountCreateSchema.parse(req.body);
+    const created = await app.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('bank-ledger-codes'))`);
+      const group = await systemAccount(tx, '1120');
+      const ifsc = body.ifsc ?? null;
+      const [same] = await tx
+        .select({ name: accounts.name })
+        .from(accounts)
+        .where(and(eq(accounts.bankLastDigits, body.lastDigits), sql`${accounts.bankIfsc} is not distinct from ${ifsc}`));
+      if (same) throw new DomainError('BANK_ACCOUNT_EXISTS', 409, ERROR_MESSAGES.BANK_ACCOUNT_EXISTS(same.name));
+      const taken = new Set((await tx.select({ code: accounts.code }).from(accounts).where(and(gte(accounts.code, '1121'), lte(accounts.code, '1149')))).map((a) => a.code));
+      let code: string | undefined;
+      for (let n = 1121; n <= 1149 && !code; n++) if (!taken.has(String(n))) code = String(n);
+      if (!code) throw new DomainError('BANK_CODES_FULL', 422, ERROR_MESSAGES.BANK_CODES_FULL);
+      const [row] = await tx
+        .insert(accounts)
+        .values({ code, name: `${body.bankName} ••${body.lastDigits}`, kind: group.kind, parentId: group.id, isGroup: false, isCashBank: true, bankIfsc: ifsc, bankLastDigits: body.lastDigits })
+        .returning();
+      await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'accounts', entityId: row!.id, after: row });
+      return row!;
+    });
+    return reply.status(201).send(created);
   });
 }

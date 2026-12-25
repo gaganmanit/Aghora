@@ -39,3 +39,20 @@ it('0113 runs twice and keeps the opening rules', async () => {
     await drop();
   }
 });
+
+/** Pass 11, 1.2: 0114 adds the bank details twice without harm, and refuses a malformed IFSC or last digits. */
+it('0114 runs twice and checks the bank details', async () => {
+  const { db, drop } = await createTestDb();
+  try {
+    const file = readFileSync(join(MIGRATIONS_DIR, '0114_bank_ledger_details.sql'), 'utf8');
+    for (const s of file.split('--> statement-breakpoint')) if (s.trim()) await db.execute(sql.raw(s));
+    const group = (await db.execute<{ id: string }>(sql`insert into accounts(code,name,kind,is_group) values('1120','Fictional bank group','asset',true) returning id`)).rows[0]!.id;
+    const add = (code: string, ifsc: string | null, digits: string | null) =>
+      db.execute(sql`insert into accounts(code,name,kind,parent_id,is_cash_bank,bank_ifsc,bank_last_digits) values(${code},${'Fictional bank ' + code},'asset',${group},true,${ifsc},${digits})`);
+    await add('1121', 'HDFC0001234', '4321');
+    expect(await refusal(add('1122', 'hdfc0001234', '4321'))).toMatch(/accounts_bank_ifsc_check/);
+    expect(await refusal(add('1123', null, '12'))).toMatch(/accounts_bank_last_digits_check/);
+  } finally {
+    await drop();
+  }
+});

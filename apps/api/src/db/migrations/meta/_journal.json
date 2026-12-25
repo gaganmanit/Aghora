@@ -757,6 +757,13 @@
       "when": 1797306900000,
       "tag": "0113_opening_balances",
       "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1797307000000,
+      "tag": "0114_bank_ledger_details",
+      "breakpoints": true
     }
   ]
 }

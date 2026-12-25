@@ -12,6 +12,7 @@ import {
   Checkbox,
   cn,
   DataTable,
+  Dialog,
   Drawer,
   Field as FormField,
   FormActions,
@@ -25,6 +26,69 @@ import {
   type Column,
 } from '../../components/ui';
 import type { Account } from './types';
+import { AddBankButton } from './AddBankDialog';
+
+/** Pass 11, 1.2: a ledger the firm made may be renamed or retired; system and partner ledgers may not. */
+const mayChange = (a: Account) => !a.isGroup && !a.systemKey && !a.partyId;
+
+function RenameDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [name, setName] = useState(account.name);
+  const save = useMutation({
+    mutationFn: () => api<Account>(`/api/accounts/${account.id}`, { method: 'PATCH', body: { name: name.trim() } }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success('Ledger renamed', 'Its entries and reports keep their history under the new name.');
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      title={`Rename ${account.code}`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={save.isPending} disabled={name.trim().length < 2 || name.trim() === account.name} onClick={() => save.mutate()}>
+            Rename
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <FormField label="Name">
+          <Input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+        </FormField>
+        <ErrorBanner error={save.error} />
+      </div>
+    </Dialog>
+  );
+}
+
+function LedgerActions({ account, onRename }: { account: Account; onRename: () => void }) {
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: () => api<Account>(`/api/accounts/${account.id}`, { method: 'PATCH', body: { active: !account.active } }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success(account.active ? 'Ledger made inactive' : 'Ledger made active', `${account.code} ${account.name}`);
+    },
+    onError: (e) => toast.error(account.active ? 'Not made inactive' : 'Not made active', e instanceof Error ? e.message : undefined),
+  });
+  if (!mayChange(account)) return null;
+  return (
+    <span className="inline-flex gap-2">
+      <Button size="sm" variant="ghost" onClick={onRename}>
+        Rename
+      </Button>
+      <Button size="sm" variant="ghost" loading={toggle.isPending} onClick={() => toggle.mutate()}>
+        {account.active ? 'Make inactive' : 'Make active'}
+      </Button>
+    </span>
+  );
+}
 
 interface AccountValues {
   code: string;
@@ -112,6 +176,7 @@ const KIND_TONE: Record<Account['kind'], BadgeTone> = { asset: 'blue', liability
 
 export function AccountsTab() {
   const [adding, setAdding] = useState(false);
+  const [renaming, setRenaming] = useState<Account | null>(null);
   const [q, setQ] = useState('');
   const [kind, setKind] = useState('');
   const list = useQuery({ queryKey: ['accounts'], queryFn: () => api<Account[]>('/api/accounts') });
@@ -140,11 +205,17 @@ export function AccountsTab() {
             <span className="size-4" aria-hidden="true" />
           )}
           {a.name}
+          {!a.active && (
+            <Badge tone="slate" size="sm">
+              Inactive
+            </Badge>
+          )}
         </span>
       ),
     },
     { header: 'Kind', cell: (a) => <Badge tone={KIND_TONE[a.kind]} size="sm">{a.kind[0]!.toUpperCase() + a.kind.slice(1)}</Badge> },
     { header: 'Type', cell: (a) => <span className="text-slate-600">{a.isGroup ? 'Group' : a.isCashBank ? 'Cash / bank' : 'Ledger'}</span> },
+    { header: 'Actions', cell: (a) => <LedgerActions account={a} onRename={() => setRenaming(a)} /> },
   ];
 
   return (
@@ -169,13 +240,17 @@ export function AccountsTab() {
                 ))}
               </Select>
             </div>
-            <Button icon={Plus} onClick={() => setAdding(true)}>
-              Add ledger
-            </Button>
+            <div className="flex gap-2">
+              <AddBankButton size="md" />
+              <Button icon={Plus} onClick={() => setAdding(true)}>
+                Add ledger
+              </Button>
+            </div>
           </TableToolbar>
         }
         empty={{ icon: BookOpen, title: searching ? 'No accounts match' : 'No accounts.' }}
       />
+      {renaming && <RenameDialog account={renaming} onClose={() => setRenaming(null)} />}
       {adding && (
         <Drawer title="New ledger" description="Add a ledger under an existing group." onClose={() => setAdding(false)}>
           <AccountForm groups={groups} onDone={() => setAdding(false)} />

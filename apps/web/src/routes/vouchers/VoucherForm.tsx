@@ -1,6 +1,6 @@
 import type { PartyType, VoucherType } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { Controller, useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { formatINR, RETENTION_PAYABLE_ACCOUNT, SITE_IMPREST_ACCOUNT } from '@aghora/shared';
@@ -12,6 +12,7 @@ import { accountLabel, useAccounts, useParties, useProjects } from '../../master
 import { todayIst } from '../../workflow';
 import { cashBankAccounts, instrumentError, instrumentOf, InstrumentField, ProjectOptions, type Refs } from './fields';
 import { RetentionPreview } from './RetentionPreview';
+import { AddBankButton, hasBankLedger } from '../masters/AddBankDialog';
 import { VoucherEdit } from './VoucherEdit';
 import { LinesForm } from './LinesForm';
 import {
@@ -251,6 +252,14 @@ function SimpleVoucherForm({
           ? 'Required for site cash'
           : 'Optional';
   const resetRelease = () => setValue('releaseRetention', false);
+  // Pass 11, 1.2: a bank added from here is picked once the refreshed chart has it.
+  const [newBankId, setNewBankId] = useState<string | null>(null);
+  useEffect(() => {
+    if (newBankId && cashAccounts.some((a) => a.id === newBankId)) {
+      setValue('cashAccountId', newBankId, { shouldValidate: true });
+      setNewBankId(null);
+    }
+  }, [newBankId, cashAccounts, setValue]);
   const amountOk = typeof values.amountPaise === 'number' && values.amountPaise > 0;
   const cash = accounts.find((a) => a.id === values.cashAccountId);
   const preview =
@@ -284,6 +293,11 @@ function SimpleVoucherForm({
               ))}
             </Select>
           </FormField>
+          {!hasBankLedger(accounts) && (
+            <div className="flex items-end">
+              <AddBankButton onCreated={(a) => setNewBankId(a.id)} />
+            </div>
+          )}
         </FormSection>
 
         <FormSection
