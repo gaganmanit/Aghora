@@ -201,6 +201,13 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     after: 'After: the office checks each spend.',
     next: { label: 'Record a cash spend', to: '/site-cash/new', permission: 'site_cash.record' },
   },
+  // Pass 12, 1.6: trade works jobs.
+  '/jobs': {
+    what: 'Each trade works job: its lines, how much is measured, and the places named. No rates or amounts.',
+    before: 'Before: the office books the quotation.',
+    after: 'After: a measurement sheet is verified and the client signs it.',
+    next: { label: 'Daily reports', to: '/dpr' },
+  },
   // Quality.
   '/quality': {
     what: 'Checks at each stage of building, in the order they are built. A failed check holds the stage bill.',

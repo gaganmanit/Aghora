@@ -11,7 +11,7 @@ const OFFICE = [
   'Indents', 'Purchase orders', 'Deliveries', 'Vendors', 'Items',
   'Site stock', 'Stock control', 'Site assets',
   'Contractors', 'Work orders', 'Measurements', 'RA bills',
-  'Daily reports', 'Labour', 'Site cash',
+  'Daily reports', 'Labour', 'Site cash', 'Jobs',
   'Inspections', 'Snags', 'Handover & DLP',
   'Masters', 'Rate card', 'Opening balances', 'Trade rates',
 ];
@@ -19,7 +19,7 @@ const OFFICE = [
 describe('visibleNav', () => {
   it('shows supervisors their site screens', () =>
     expect(labels('supervisor')).toEqual([
-      'Documents', 'Indents', 'Deliveries', 'Site stock', 'Stock control', 'Site assets', 'Work orders', 'Measurements', 'Daily reports', 'Labour', 'Site cash', 'Inspections', 'Snags', 'Handover & DLP',
+      'Documents', 'Indents', 'Deliveries', 'Site stock', 'Stock control', 'Site assets', 'Work orders', 'Measurements', 'Daily reports', 'Labour', 'Site cash', 'Jobs', 'Inspections', 'Snags', 'Handover & DLP',
     ]));
   it('shows the owner everything', () => expect(labels('owner')).toHaveLength(OFFICE.length + 3));
   // Pass 11, 4.9: the audit log is for the owner and the accountant.

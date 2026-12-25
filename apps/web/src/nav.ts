@@ -31,6 +31,7 @@ import {
   NotebookPen,
   Package,
   PackageCheck,
+  PaintRoller,
   ReceiptIndianRupee,
   ReceiptText,
   Ruler,
@@ -102,6 +103,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Labour', path: '/labour', group: 'Site', icon: HardHat, allowed: (r) => can(r, 'attendance.mark') || can(r, 'wages.create') },
   // Pass 8, 3.7: spends and kharchi from the site imprest.
   { label: 'Site cash', path: '/site-cash', group: 'Site', icon: Wallet, allowed: (r) => office(r) || can(r, 'site_cash.record') },
+  // Pass 12, 1.6: trade works jobs, what each includes, with no money (every role; under More on a phone).
+  { label: 'Jobs', path: '/jobs', group: 'Site', icon: PaintRoller, allowed: () => true },
   // Quality: inspections through handover.
   { label: 'Inspections', path: '/quality', group: 'Quality', icon: ClipboardPen, allowed: () => true },
   { label: 'Snags', path: '/snags', group: 'Quality', icon: ListChecks, allowed: () => true },

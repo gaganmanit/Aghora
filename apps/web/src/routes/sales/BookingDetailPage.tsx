@@ -149,6 +149,11 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
         }
         actions={
           <>
+            {b.quotation?.kind === 'works' && b.stage !== 'cancelled' && (
+              <Link to="/jobs/$id" params={{ id: b.id }} className={buttonClass({ variant: 'secondary' })}>
+                Job: lines and measurements
+              </Link>
+            )}
             {b.kind === 'turnkey' && b.quotationId && (
               <Link to="/quotations/$id/agreement" params={{ id: b.quotationId }} className={buttonClass({ variant: 'secondary' })}>
                 <FileSignature className="size-4" aria-hidden="true" />

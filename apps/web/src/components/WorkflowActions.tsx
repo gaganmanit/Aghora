@@ -91,7 +91,7 @@ const DONE: Record<Action, string> = {
 };
 const NEGATIVE = new Set<Action>(['reject', 'cancel', 'discard']);
 /** Documents that post no ledger entry, so cancelling one reverses nothing. */
-const NO_ENTRY_DOCS = new Set<DocType>(['indent', 'purchase_order', 'work_order', 'measurement', 'dpr', 'qa_inspection', 'handover', 'rectification', 'quotation']);
+const NO_ENTRY_DOCS = new Set<DocType>(['indent', 'purchase_order', 'work_order', 'measurement', 'dpr', 'qa_inspection', 'handover', 'rectification', 'quotation', 'job_measurement']);
 
 /** Words for a step's confirm dialog, to ask for a comment (e.g. approving a bill that does not match its order). */
 export interface StepDialog {

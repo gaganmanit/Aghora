@@ -18,6 +18,11 @@ import { lazyPage } from './lazyPage';
 // Pages load on first use (route-level code splitting); see lazyPage.tsx.
 const WordsPage = lazyPage(() => import('./routes/help/WordsPage'), 'WordsPage');
 const AuditPage = lazyPage(() => import('./routes/audit/AuditPage'), 'AuditPage');
+// Pass 12, Group 1: trade works jobs and the client's measurement book.
+const JobsPage = lazyPage(() => import('./routes/works/JobsPage'), 'JobsPage');
+const JobPage = lazyPage(() => import('./routes/works/JobPage'), 'JobPage');
+const NewJobMeasurementPage = lazyPage(() => import('./routes/works/JobMeasurementForm'), 'NewJobMeasurementPage');
+const JobMeasurementPage = lazyPage(() => import('./routes/works/JobMeasurementPage'), 'JobMeasurementPage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
 const NotificationsPage = lazyPage(() => import('./routes/alerts/notifications'), 'NotificationsPage');
 const AnalyticsPage = lazyPage(() => import('./routes/analytics/AnalyticsPage'), 'AnalyticsPage');
@@ -241,6 +246,7 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/rate-card': RateCardPage,
   '/trade-rates': TradeRatesPage,
   '/audit': AuditPage,
+  '/jobs': JobsPage,
 };
 
 /** Sends the user home when their role may not open the nav section at `sectionPath`. */
@@ -1038,6 +1044,37 @@ const tdsCertificatesRoute = createRoute({
   },
 });
 
+// Pass 12, 1.4 and 1.6: one job, a new client measurement from it, and one sheet.
+const jobRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/jobs/$id',
+  beforeLoad: guardSection('/jobs'),
+  component: function JobRoute() {
+    const { id } = jobRoute.useParams();
+    return <JobPage key={id} id={id} />;
+  },
+});
+
+const jobMeasureRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/jobs/$id/measure',
+  beforeLoad: guardCreate('/jobs', 'mb.record'),
+  component: function JobMeasureRoute() {
+    const { id } = jobMeasureRoute.useParams();
+    return <NewJobMeasurementPage key={id} bookingId={id} />;
+  },
+});
+
+const jobMeasurementRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/job-measurements/$id',
+  beforeLoad: guardSection('/jobs'),
+  component: function JobMeasurementRoute() {
+    const { id } = jobMeasurementRoute.useParams();
+    return <JobMeasurementPage key={id} id={id} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   loginRoute,
   ssoRoute,
@@ -1080,6 +1117,9 @@ const routeTree = rootRoute.addChildren([
     woPrintRoute,
     newMbRoute,
     mbDetailRoute,
+    jobRoute,
+    jobMeasureRoute,
+    jobMeasurementRoute,
     newRaRoute,
     raDetailRoute,
     raPrintRoute,
