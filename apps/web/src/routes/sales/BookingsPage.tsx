@@ -70,7 +70,11 @@ export function BookingsPage() {
         <div className="min-w-40">
           <p className="flex items-center gap-1.5 text-slate-800">
             {b.kind === 'turnkey' ? <Home className="size-3.5 text-slate-400" aria-hidden="true" /> : <Building2 className="size-3.5 text-slate-400" aria-hidden="true" />}
-            {b.kind === 'turnkey' ? `Turnkey house${b.tier ? `, ${b.tier[0]!.toUpperCase()}${b.tier.slice(1)}` : ''}` : `Unit ${b.unitNo} · ${b.unitType}`}
+            {b.kind === 'turnkey'
+              ? b.quotationKind === 'works'
+                ? 'Trade works'
+                : `Turnkey house${b.tier ? `, ${b.tier[0]!.toUpperCase()}${b.tier.slice(1)}` : ''}`
+              : `Unit ${b.unitNo} · ${b.unitType}`}
           </p>
           <p className="mt-0.5 truncate text-label text-slate-500">
             {b.projectCode} {b.projectName}

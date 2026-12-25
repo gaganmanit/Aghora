@@ -34,6 +34,9 @@ const PARTY_WORD: Record<string, string> = { client: 'Client', vendor: 'Vendor',
 const VOUCHER_WORD: Record<string, string> = { payment: 'Payment', receipt: 'Receipt', contra: 'Contra', journal: 'Journal' };
 const partyLink = (type: string, id: string) => (type === 'vendor' ? `/vendors/${id}` : type === 'contractor' ? `/contractors/${id}` : '/masters');
 
+/** Review M-13: a narration with every number (an amount, with ₹ or Rs.) cut to "…". */
+export const withoutNumbers = (text: string): string => text.replace(/(?:₹|\bRs\.?|\bINR)?\s*\d[\d,]*(?:\.\d+)?/gi, ' …').replace(/\s+/g, ' ').replace(/^ /, '');
+
 export async function search(db: DbOrTx, user: { id: string; role: Role }, raw: string): Promise<SearchResult[]> {
   const q = raw.trim().slice(0, 100);
   if (q.length < MIN_LENGTH) return [];
@@ -110,7 +113,16 @@ export async function search(db: DbOrTx, user: { id: string; role: Role }, raw: 
       .where(or(ilike(vouchers.docNo, like), ilike(vouchers.narration, like), ilike(vouchers.instrumentRef, like)))
       .orderBy(desc(vouchers.createdAt))
       .limit(SEARCH_LIMIT);
-    out.push(...rows.map((v) => ({ kind: 'voucher' as const, id: v.id, title: v.docNo ?? `Draft ${VOUCHER_WORD[v.type]?.toLowerCase() ?? 'voucher'}`, subtitle: `${VOUCHER_WORD[v.type] ?? v.type} · ${v.date} · ${v.narration.slice(0, 60)}`, link: `/vouchers/${v.id}` })));
+    // Review M-13: narrations are free text and often carry amounts. Numbers are cut out, and a role
+    // that cannot open vouchers (the manager reads reports) sees no narration at all.
+    const narrate = can(r, 'vouchers.create');
+    out.push(...rows.map((v) => ({
+      kind: 'voucher' as const,
+      id: v.id,
+      title: v.docNo ?? `Draft ${VOUCHER_WORD[v.type]?.toLowerCase() ?? 'voucher'}`,
+      subtitle: [VOUCHER_WORD[v.type] ?? v.type, v.date, narrate ? withoutNumbers(v.narration).slice(0, 60) : ''].filter(Boolean).join(' · '),
+      link: `/vouchers/${v.id}`,
+    })));
   }
   // Projects: every project for the office, and a supervisor's own.
   const own = office ? null : await projectIdsOf(db, user.id);

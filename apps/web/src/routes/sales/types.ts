@@ -363,6 +363,8 @@ export interface BookingRow {
   receivedPaise: number;
   /** Pass 10, 2.1: the revised completion date, or else the agreement's. */
   watchedCompletionOn?: string | null;
+  /** Review M-12: the kind of the quotation it was booked on ('works' for trade works). */
+  quotationKind?: QuotationKind | null;
   createdAt: string;
 }
 

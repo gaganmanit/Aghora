@@ -14,7 +14,8 @@ interface Saved {
   quotationId: string;
   revision: number;
   taxablePaise: number;
-  tier: QuoteTier;
+  /** Null for a trade works quotation's signed copy (0122). */
+  tier: QuoteTier | null;
   savedAt: string;
   signedCopyOnFile?: boolean;
   cancelled?: boolean;
@@ -32,15 +33,17 @@ export function AgreementsPage() {
   const filtered = (quotes.data ?? [])
     .filter(
       (q) =>
-        (byId.has(q.id) || (q.latest && q.status !== 'cancelled' && q.outcome !== 'declined')) &&
+        // Review M-11: a works quotation has no in-app agreement; only its signed copy is listed.
+        (byId.has(q.id) || (q.kind !== 'works' && q.latest && q.status !== 'cancelled' && q.outcome !== 'declined')) &&
         matches(search, q.leadName, q.location, q.docNo, q.leadNo),
     )
     .sort((a, b) => (byId.get(b.id)?.savedAt ?? '').localeCompare(byId.get(a.id)?.savedAt ?? ''));
   const rows = filtered.filter((q) => filter === 'all' || (filter === 'signed' ? byId.get(q.id)?.signedCopyOnFile : byId.has(q.id) === (filter === 'saved')));
   const label = (q: QuoteRow) => {
     const a = byId.get(q.id);
-    if (a?.signedCopyOnFile) return (a.cancelled?'Cancelled · ':'') + 'Signed copy · ' + TIER_LABEL[a.tier] + (a.revision ? ' · r'+a.revision : '');
-    return a ? 'Revision ' + a.revision + ' · ' + TIER_LABEL[a.tier] : 'Open agreement';
+    const what = a?.tier ? TIER_LABEL[a.tier] : 'Trade works';
+    if (a?.signedCopyOnFile) return (a.cancelled ? 'Cancelled · ' : '') + 'Signed copy · ' + what + (a.revision ? ' · r' + a.revision : '');
+    return a ? 'Revision ' + a.revision + ' · ' + what : 'Open agreement';
   };
   const columns: Column<QuoteRow>[] = [
     {

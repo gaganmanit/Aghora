@@ -142,5 +142,8 @@ describe('accepting and booking a works quotation (Pass 11, 2b.6)', () => {
     refused(await go(w.accountant, 'GET', `/api/bookings/${b.id}/final-account`), 409, 'FINAL_ACCOUNT_BY_TRADE_LATER');
     refused(await go(w.accountant, 'PUT', `/api/bookings/${b.id}/final-account`, { floors: [{ name: 'As agreed', areaSqft: '0.001' }], ratePaise: 100 }), 409, 'FINAL_ACCOUNT_BY_TRADE_LATER');
     refused(await go(w.owner, 'POST', `/api/bookings/${b.id}/final-account/sign`, { signedOn: today }), 409, 'FINAL_ACCOUNT_BY_TRADE_LATER');
+    // Review M-12: the bookings list says it is trade works.
+    const listed = ok(await go(w.accountant, 'GET', '/api/bookings')).find((r: { id: string }) => r.id === b.id);
+    expect(listed).toMatchObject({ kind: 'turnkey', tier: null, quotationKind: 'works' });
   });
 });

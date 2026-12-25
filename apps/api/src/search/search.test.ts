@@ -22,6 +22,7 @@ beforeAll(async () => {
   // Seven vendors with one word in common, for the limit.
   for (let i = 1; i <= 7; i++) await w.db.insert(parties).values({ type: 'vendor', name: `Khanna Hardware ${i} (fictional)` });
   await w.db.insert(vouchers).values({ type: 'payment', date: '2026-12-01', narration: 'Paid Khanna Hardware (fictional)', createdBy: w.accountant.id });
+  await w.db.insert(vouchers).values({ type: 'payment', date: '2026-12-02', narration: 'Paid 25,000 to Verma (fictional), Rs. 1,250.50 more on 3 Dec', createdBy: w.accountant.id });
   const [other] = await w.db.insert(projects).values({ code: 'KH-02', name: 'Khanna second site (fictional)', type: 'turnkey', siteAddress: 'Indore', stateCode: '23' }).returning();
   otherProjectId = other!.id;
 }, 60_000);
@@ -66,5 +67,13 @@ describe('search', () => {
   it('needs a sign-in', async () => {
     const res = await w.app.inject({ method: 'GET', url: '/api/search?q=khanna' });
     expect(res.statusCode).toBe(401);
+  });
+
+  it('review M-13: a narration shows no amounts, and none at all to a role that cannot open vouchers', async () => {
+    const accountant = (await find(w.accountant, 'verma')).find((r) => r.kind === 'voucher')!;
+    expect(accountant.subtitle).toContain('Paid … to Verma (fictional)');
+    expect((accountant.subtitle ?? '').split(' · ').slice(2).join(' · ')).not.toMatch(/\d/);
+    const manager = (await find(w.manager, 'verma')).find((r) => r.kind === 'voucher')!;
+    expect(manager.subtitle).toBe('Payment · 2026-12-02');
   });
 });

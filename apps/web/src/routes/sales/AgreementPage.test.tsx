@@ -302,3 +302,16 @@ it('uses a booked agreement snapshot for the comparison without restoring edit c
   expect(screen.queryByLabelText('Included per unit')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Save agreement' })).toBeNull();
 });
+
+it('review M-11: a works agreement reads Trade works, and an open works quote is not listed', async () => {
+  const works = { ...q, id: 'works-signed', docNo: 'QT/26-27/0091', kind: 'works', leadName: 'Mrs W. Works (fictional)', latest: true };
+  const open = { ...q, id: 'works-open', docNo: 'QT/26-27/0092', kind: 'works', leadName: 'Mr O. Open (fictional)', latest: true };
+  server.use(
+    http.get('/api/agreements', () => HttpResponse.json([{ quotationId: works.id, revision: 0, savedAt: '2026-12-20', taxablePaise: 25_000_000, tier: null, signedCopyOnFile: true }])),
+    http.get('/api/quotations', () => HttpResponse.json([works, open])),
+  );
+  const { container } = renderApp('/agreements');
+  expect(await screen.findByText('Signed copy · Trade works')).toBeTruthy();
+  expect(container.textContent).not.toContain('undefined');
+  expect(screen.queryByText('Mr O. Open (fictional)')).toBeNull();
+});
