@@ -28,6 +28,7 @@ import {
 import { bpsLabel, docSettings, useSettings } from '../../masterData';
 import { useItems } from './parts';
 import { ItemImportButton } from './ItemImport';
+import { STARTER_EMPTY_TEXT, StarterItemsButton } from './StarterItems';
 import { CATEGORY_LABEL, fmtQty, itemKey, ITEMS_KEY, type Item, type ItemDetail } from './types';
 
 type Tab = ItemCategory | '';
@@ -41,6 +42,8 @@ export function ItemsPage() {
   const [adding, setAdding] = useState(false);
   const list = useItems();
   const canAdd = !!me && can(me.role, 'purchase.manage');
+  // Pass 11, 1.4: the starter list is for the owner and the accountant.
+  const canLoadStarters = me?.role === 'owner' || me?.role === 'accountant';
 
   const all = (list.data ?? []).filter((i) => matches(q, i.name, i.code, i.hsnSac));
   const rows = all.filter((i) => !tab || i.category === tab);
@@ -126,12 +129,17 @@ export function ItemsPage() {
             ? { icon: Boxes, title: 'No items match', description: 'Try another category or search.' }
             : {
                 icon: Boxes,
-                title: 'No items yet',
-                description: 'Add the materials you buy, or load the starter list with the seed-items command.',
-                action: canAdd && (
-                  <Button icon={Plus} onClick={() => setAdding(true)}>
-                    New item
-                  </Button>
+                title: 'Start the item list',
+                description: canLoadStarters ? STARTER_EMPTY_TEXT : 'No items yet. Add the materials you buy.',
+                action: (canAdd || canLoadStarters) && (
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {canLoadStarters && <StarterItemsButton />}
+                    {canAdd && (
+                      <Button icon={Plus} onClick={() => setAdding(true)}>
+                        New item
+                      </Button>
+                    )}
+                  </div>
                 ),
               }
         }

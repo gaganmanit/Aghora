@@ -207,6 +207,21 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  // Pass 11, 1.4: the starter list loads from the screen. Idempotent by item code; one audit row for a press that adds.
+  const starters = [app.authenticate, requireRole('owner', 'accountant')];
+  app.get('/api/items/starter', { preHandler: starters }, async () => {
+    const taken = new Set((await app.db.select({ code: items.code }).from(items)).map((r) => r.code));
+    return { items: STARTER_ITEMS.map((it) => ({ code: it.code, name: it.name, category: it.category, uom: it.uom, hsnSac: it.hsnSac ?? null, gstBps: it.gstBps, alreadyThere: taken.has(it.code) })) };
+  });
+  app.post('/api/items/starter', { preHandler: starters }, async (req) => {
+    return app.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('item-import'))`);
+      const added = await seedStarterItems(tx);
+      if (added > 0) await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'items', entityId: 'starter-list', after: { added, listed: STARTER_ITEMS.length } });
+      return { added };
+    });
+  });
+
   // Pass 9, 1.10: add items from a list (CSV): a preview marks each row, then one transaction adds them.
   const importers = [app.authenticate, requirePermission('masters.write'), requirePermission('purchase.manage')];
   app.post('/api/items/import/preview', { preHandler: importers }, async (req) => {
