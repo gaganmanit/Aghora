@@ -102,8 +102,9 @@ export function FinalAccount({ b, writable }: { b: BookingDetail; writable: bool
   // Review I-1: a trade works booking has no floors to measure; Pass 12, 2.4 gives it its own final account by trade.
   const byTrade = b.quotation?.kind === 'works';
   const q = useFinalAccount(b.id, !byTrade);
+  // Pass 12, 2.4: a works job bills and settles by measurement whether or not its signed quotation is recorded yet.
+  if (byTrade) return b.stage === 'cancelled' ? null : <WorksFinalAccount b={b} writable={writable} />;
   if (b.stage !== 'booked') return null;
-  if (byTrade) return <WorksFinalAccount b={b} writable={writable} />;
   const fa = q.data;
   const signed = fa?.saved?.status === 'signed';
   const f = fa ? (fa.snapshot ?? fa.current) : null;

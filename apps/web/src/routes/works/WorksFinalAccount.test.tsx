@@ -102,6 +102,15 @@ describe('the final account by trade (2.4)', () => {
     expect(await within(c).findByText('Settled')).toBeTruthy();
   });
 
+  it('a works job whose signed quotation is not recorded yet still has it', async () => {
+    b = { ...b, stage: 'pre_booking' };
+    serve('accountant');
+    renderApp(`/bookings/${b.id}`);
+    const c = await card();
+    expect(await within(c).findByRole('list', { name: 'Painting' })).toBeTruthy();
+    expect(within(c).queryByRole('button', { name: 'Mark signed' })).toBeNull();
+  });
+
   it('390 px: one card per line', async () => {
     vi.stubGlobal('innerWidth', 390);
     serve();
