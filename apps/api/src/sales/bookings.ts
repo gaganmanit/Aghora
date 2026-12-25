@@ -572,23 +572,31 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       if (body.supervisorUserId && !(await activeSupervisor(tx, body.supervisorUserId))) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Choose an active supervisor');
       const clientPartyId = await resolveClient(tx, body.client, actor, audit);
       let projectId: string;
-      // Pass 12, 2.6: a taken code is refused, naming the next free one. The insert runs in a savepoint
-      // so the free code can still be read after a clash.
-      const taken = () => nextFreeProjectCode(tx, body.project.code).then((next) => new DomainError('DUPLICATE_CODE', 409, ERROR_MESSAGES.DUPLICATE_CODE(body.project.code, next)));
-      try {
-        const [p] = await tx.transaction((sp) =>
-          sp
-            .insert(projects)
-            .values({ code: body.project.code, name: body.project.name, type: 'turnkey', clientPartyId, siteAddress: body.project.siteAddress, stateCode: body.project.stateCode })
-            .returning({ id: projects.id }),
-        );
-        projectId = p!.id;
-      } catch (err) {
-        if (isUniqueViolation(err, 'projects_code_unique')) throw await taken();
-        throw err;
+      // Pass 12, 3.3: a land owner's works job is booked in the unit's project; no project is made.
+      const [forUnit] = q.forUnitId ? await tx.select({ projectId: units.projectId }).from(units).where(eq(units.id, q.forUnitId)) : [];
+      if (forUnit) {
+        projectId = forUnit.projectId;
+      } else {
+        const project = body.project;
+        if (!project) throw new DomainError('VALIDATION', 422, 'Enter the new project: its code, name, site address and state');
+        // Pass 12, 2.6: a taken code is refused, naming the next free one. The insert runs in a savepoint
+        // so the free code can still be read after a clash.
+        const taken = () => nextFreeProjectCode(tx, project.code).then((next) => new DomainError('DUPLICATE_CODE', 409, ERROR_MESSAGES.DUPLICATE_CODE(project.code, next)));
+        try {
+          const [p] = await tx.transaction((sp) =>
+            sp
+              .insert(projects)
+              .values({ code: project.code, name: project.name, type: 'turnkey', clientPartyId, siteAddress: project.siteAddress, stateCode: project.stateCode })
+              .returning({ id: projects.id }),
+          );
+          projectId = p!.id;
+        } catch (err) {
+          if (isUniqueViolation(err, 'projects_code_unique')) throw await taken();
+          throw err;
+        }
+        await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'projects', entityId: projectId, after: { ...project, type: 'turnkey', clientPartyId } });
       }
-      await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'projects', entityId: projectId, after: { ...body.project, type: 'turnkey', clientPartyId } });
-      if (body.supervisorUserId) {
+      if (body.supervisorUserId && !forUnit) {
         await tx.insert(userProjects).values({ userId: body.supervisorUserId, projectId });
         await writeAudit(tx, { actor, ...audit, action: 'update', entity: 'user_projects', entityId: body.supervisorUserId, before: null, after: { projectIds: [projectId], atConversion: true } });
       }
@@ -613,6 +621,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         actor,
         audit,
       );
+      if (forUnit) await tx.update(bookings).set({ forUnitId: q.forUnitId }).where(eq(bookings.id, bookingId));
       // Pass 12, 1.1: a works booking keeps its own copy of the quoted lines.
       if (works) {
         await createJobLines(tx, bookingId);

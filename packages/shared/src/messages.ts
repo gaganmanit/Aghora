@@ -612,5 +612,6 @@ export const ERROR_MESSAGES = {
   EXTRA_BILLED_BY_MEASUREMENT: 'This job is billed by measurement, so this extra is billed with its lines on a running bill. Measure its lines, then raise a running bill.',
   EXTRA_PLAN_CHANGE_ANSWER: 'This project is registered under RERA. Say whether the extra changes the sanctioned plan or specification.',
   EXTRA_PLAN_CHANGE_PAPERS: "Attach the allottee's signed consent and the architect's or engineer's note before agreeing. RERA consultant to confirm.",
+  UNIT_NOT_LANDOWNER: "Only a unit of the land owner's share can be named. A unit for sale is booked, not quoted as works.",
   EXTRA_LINES_MEASURED: 'A line of this extra is already measured, so it cannot be withdrawn. Cancel those measurements first, or record a credit.',
 } as const;

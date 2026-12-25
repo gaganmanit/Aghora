@@ -55,10 +55,10 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quotationLineMeasures, quotationLines, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
+import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quotationLineMeasures, quotationLines, quotations, quotationStages, quotationTiers, quoteTiers, units } from '../db/schema/sales.js';
 import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
-import { settings } from '../db/schema/masters.js';
+import { projects, settings } from '../db/schema/masters.js';
 import { users } from '../db/schema/identity.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
 import { addFollowUp, advanceLead, logActivity } from './leads.js';
@@ -163,7 +163,7 @@ async function prepare(db: Tx, leadId: string, input: Input, held: Held = {}): P
   };
 }
 
-const NO_WORKS_TOTALS = { worksTaxablePaise: null, worksCgstPaise: null, worksSgstPaise: null, worksRoundOffPaise: null, worksTotalPaise: null };
+const NO_WORKS_TOTALS = { worksTaxablePaise: null, worksCgstPaise: null, worksSgstPaise: null, worksRoundOffPaise: null, worksTotalPaise: null, forUnitId: null };
 
 /**
  * Pass 11, 2b.3: a works quotation: priced lines, GST at `sales.gst_bps` on the total, no floors,
@@ -172,6 +172,11 @@ const NO_WORKS_TOTALS = { worksTaxablePaise: null, worksCgstPaise: null, worksSg
  */
 async function prepareWorksQuotation(db: Tx, input: Input, gstBps: number, snaps?: Map<string, WorksSnap>): Promise<Prepared> {
   const w = await prepareWorks(db, input.lines, gstBps, snaps);
+  // Pass 12, 3.3: only a unit of the land owner's share may be named.
+  if (input.forUnitId) {
+    const [u] = await db.select({ share: units.share }).from(units).where(eq(units.id, input.forUnitId));
+    if (u?.share !== 'landowner') throw new DomainError('UNIT_NOT_LANDOWNER', 422, ERROR_MESSAGES.UNIT_NOT_LANDOWNER);
+  }
   return {
     header: {
       quoteDate: input.quoteDate,
@@ -191,6 +196,7 @@ async function prepareWorksQuotation(db: Tx, input: Input, gstBps: number, snaps
       worksSgstPaise: w.sgstPaise,
       worksRoundOffPaise: w.roundOffPaise,
       worksTotalPaise: w.totalPaise,
+      forUnitId: input.forUnitId ?? null,
     },
     floors: [],
     tiers: [],
@@ -268,7 +274,12 @@ export async function getQuotation(db: DbOrTx, id: string) {
     .where(eq(bookings.quotationId, id))
     .orderBy(sql`${bookings.stage} = 'cancelled'`, desc(bookings.createdAt), desc(bookings.id)).limit(1);
   const { worksTaxablePaise, worksCgstPaise, worksSgstPaise, worksRoundOffPaise, worksTotalPaise, ...header } = q;
+  // Pass 12, 3.3: "Work for the land owner in unit 201 of {project}".
+  const [forUnit] = q.forUnitId
+    ? await db.select({ id: units.id, unitNo: units.unitNo, projectId: units.projectId, projectName: projects.name }).from(units).innerJoin(projects, eq(projects.id, units.projectId)).where(eq(units.id, q.forUnitId))
+    : [];
   return {
+    forUnit: forUnit ?? null,
     ...header,
     plotAreaSqft: areaOut(q.plotAreaSqft),
     builtUpSqft: areaOut(q.builtUpSqft)!,
@@ -378,6 +389,7 @@ function asInput(q: QuotationDetail): Input {
     stages: q.stages,
     terms: q.terms,
     notes: q.notes,
+    forUnitId: q.forUnitId,
   };
 }
 

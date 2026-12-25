@@ -138,11 +138,13 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
   const [partnerId, setPartnerId] = useState(lead.channelPartnerId ?? '');
   const [tried, setTried] = useState(false);
 
+  // Pass 12, 3.3: a land owner's works job is booked in the unit's project; no project is made.
+  const forUnit = (quote as { forUnit?: { unitNo: string; projectName: string } | null }).forUnit ?? null;
   const body = {
     quotationId: quote.id,
     ...(tier.tier ? { tier: tier.tier } : {}),
     client: clientBody(client),
-    project: { code: code.trim().toUpperCase(), name: projectName.trim(), siteAddress: siteAddress.trim(), stateCode },
+    ...(forUnit ? {} : { project: { code: code.trim().toUpperCase(), name: projectName.trim(), siteAddress: siteAddress.trim(), stateCode } }),
     channelPartnerId: partnerId || null,
     bookingDate,
     agreementValuePaise: value,
@@ -291,6 +293,13 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
               <ClientFields value={client} onChange={setClient} errors={errors} />
             </FormSection>
 
+            {forUnit ? (
+              <FormSection title="Project" icon={FolderKanban} description="No new project is opened.">
+                <p className="text-sm text-slate-700 sm:col-span-2">
+                  Work for the land owner in unit {forUnit.unitNo} of {forUnit.projectName}. The job is booked on {forUnit.projectName}, so its costs land there; the unit stays the land owner's and is never offered for sale. How the work is taxed: CA to confirm.
+                </p>
+              </FormSection>
+            ) : (
             <FormSection title="Project" icon={FolderKanban} description="A turnkey project is opened for the site; costs and bills book to it.">
               <Field label="Project code" required error={errors['project.code']}>
                 <Input value={code} className="uppercase" maxLength={30} onChange={(e) => setCode(e.target.value)} />
@@ -336,6 +345,7 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
                 </Select>
               </Field>
             </FormSection>
+            )}
 
             <FormSection title="Contract" icon={CalendarDays}>
               <Field label="Contract value (before GST)" required error={errors.agreementValuePaise} hint={negotiated ? `From agreement revision ${agreement.revision}. Edit the agreement to change this value.` : value !== tier.taxablePaise ? `Quoted ${formatINR(tier.taxablePaise)}` : `As quoted: ${quotedAs}`}>

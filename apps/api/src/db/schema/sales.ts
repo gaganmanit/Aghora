@@ -1,6 +1,6 @@
 import { BILLING_MODES, JOB_LINE_SOURCES, QUOTATION_KINDS, TRADES, TRADE_UNITS, WORKS_STAGE_TRIGGERS, type AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
 import { salesCreditNotes, salesInvoices } from './bills.js';
 import { users } from './identity.js';
@@ -270,10 +270,13 @@ export const quotations = pgTable(
     worksSgstPaise: bigint('works_sgst_paise', { mode: 'number' }),
     worksRoundOffPaise: bigint('works_round_off_paise', { mode: 'number' }),
     worksTotalPaise: bigint('works_total_paise', { mode: 'number' }),
+    /** Pass 12, 3.3 (0145): a works quotation for a land owner's own unit (share 'landowner'). */
+    forUnitId: uuid('for_unit_id').references((): AnyPgColumn => units.id),
     ...created(),
   },
   (t) => [
     statusCheck('quotations_status_check', t.status),
+    check('quotations_for_unit_check', sql`${t.forUnitId} is null or ${t.kind} = 'works'`),
     check('quotations_kind_check', sql`${t.kind} in ('turnkey','works')`),
     check('quotations_works_total_check', sql`(${t.kind} = 'works') = (${t.worksTotalPaise} is not null) and (${t.worksTotalPaise} is null) = (${t.worksTaxablePaise} is null)`),
     check('quotations_gstin_missing_ok_check', sql`(${t.gstinMissingOkBy} is null) = (${t.gstinMissingOkAt} is null)`),
@@ -506,10 +509,13 @@ export const bookings = pgTable(
     actualCompletionOn: date('actual_completion_on'),
     /** Pass 12, 2.1 (0139): how a works booking is billed; null: by stages, as before. */
     billingMode: text('billing_mode', { enum: BILLING_MODES }),
+    /** Pass 12, 3.3 (0145): a land owner's works job, booked in the unit's project; the unit is not sold. */
+    forUnitId: uuid('for_unit_id').references((): AnyPgColumn => units.id),
     ...created(),
   },
   (t) => [
     check('bookings_kind_check', sql`${t.kind} in ('turnkey', 'unit')`),
+    check('bookings_for_unit_check', sql`${t.forUnitId} is null or ${t.kind} = 'turnkey'`),
     check('bookings_stage_check', sql`${t.stage} in ('pre_booking', 'booked', 'cancelled')`),
     check('bookings_unit_check', sql`(${t.kind} = 'unit') = (${t.unitId} is not null)`),
     check('bookings_agreement_check', sql`${t.stage} <> 'booked' or ${t.agreementDate} is not null`),

@@ -215,9 +215,11 @@ const quotationFields = {
   stages: paymentStagesSchema,
   terms: text(4000).nullish(),
   notes: text(1000).nullish(),
+  /** Pass 12, 3.3: a works quotation for a land owner's own unit (a unit of the land owner's share). */
+  forUnitId: uuid.nullish(),
 };
 
-function quoteRules(q: { quoteDate?: string; validUntil?: string; kind?: string; floors?: unknown[]; tiers?: unknown[]; lines?: unknown[] }, ctx: z.RefinementCtx): void {
+function quoteRules(q: { quoteDate?: string; validUntil?: string; kind?: string; floors?: unknown[]; tiers?: unknown[]; lines?: unknown[]; forUnitId?: string | null }, ctx: z.RefinementCtx): void {
   if (q.quoteDate && q.validUntil && q.validUntil < q.quoteDate) {
     ctx.addIssue({ code: "custom", path: ["validUntil"], message: "Valid-until cannot be before the quotation date" });
   }
@@ -230,6 +232,7 @@ function quoteRules(q: { quoteDate?: string; validUntil?: string; kind?: string;
     if (floors === 0) ctx.addIssue({ code: "custom", path: ["floors"], message: "Add the built-up area of at least one floor" });
     if (tiers !== 3) ctx.addIssue({ code: "custom", path: ["tiers"], message: "Price all three tiers" });
     if (lines > 0) ctx.addIssue({ code: "custom", path: ["lines"], message: "A whole-house quotation has no trade lines; add them as extras" });
+    if (q.forUnitId) ctx.addIssue({ code: "custom", path: ["forUnitId"], message: "Only a trade works quotation is for a land owner's unit" });
   }
 }
 
@@ -349,7 +352,8 @@ export const leadConvertSchema = z
     /** The accepted tier; none for a trade works quotation (Pass 11, 2b.6). */
     tier: z.enum(QUOTE_TIERS).optional(),
     client: bookingClientSchema,
-    project: z.object({ code: text(30), name: text(150), siteAddress: text(500), stateCode }).strict(),
+    /** Pass 12, 3.3: none for a land owner's works quotation, which is booked in the unit's project. */
+    project: z.object({ code: text(30), name: text(150), siteAddress: text(500), stateCode }).strict().optional(),
     channelPartnerId: uuid.nullish(),
     bookingDate: dateSchema,
     agreementRevision: z.number().int().positive().optional(),

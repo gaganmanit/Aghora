@@ -77,6 +77,9 @@ export const lineFromRate = (r: TradeRate): WorksLineDraft => ({
 
 const typedLine = (): WorksLineDraft => ({ key: nextKey++, tradeRateId: null, trade: 'other', description: '', unit: 'sqft', qty: '', ratePaise: null, listRatePaise: null, costRatePaise: null, gstBps: null, measures: [], measuring: false });
 
+/** Pass 12, 3.3: a unit as the land owner's unit picker reads it. */
+interface LandownerUnit { id: string; unitNo: string; projectId: string; projectName: string; share: 'sale' | 'landowner' }
+
 /**
  * Pass 11, 2b.3: a trade works quotation. The client and the site, then priced lines: from the
  * trade rate list (the selling rate is copied and may be changed here) or typed. One GST rate on
@@ -124,6 +127,11 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
   const [stages, setStages] = useState(toDrafts(quote?.stages ?? (DEFAULT_WORKS_STAGES as PaymentStage[])));
   const [terms, setTerms] = useState(quote?.terms ?? DEFAULT_WORKS_TERMS);
   const [notes, setNotes] = useState(quote?.notes ?? '');
+  // Pass 12, 3.3: work for a land owner in their own unit of a JV project.
+  const [forUnitId, setForUnitId] = useState<string>((quote as { forUnitId?: string | null } | undefined)?.forUnitId ?? '');
+  const ownerUnits = useQuery({ queryKey: ['units', 'landowner'], queryFn: () => api<LandownerUnit[]>('/api/units') });
+  const landownerUnits = (ownerUnits.data ?? []).filter((u) => u.share === 'landowner');
+  const forUnit = landownerUnits.find((u) => u.id === forUnitId);
   const [picking, setPicking] = useState(false);
   const [tried, setTried] = useState(false);
 
@@ -157,6 +165,7 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
     stages: fromDrafts(stages),
     terms: orNull(terms),
     notes: orNull(notes),
+    forUnitId: forUnitId || null,
   };
   const parsed = quotationCreateSchema.safeParse(body);
   const errors = tried ? fieldErrors(parsed.error) : {};
@@ -215,6 +224,20 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
           <Field label="Site" className="sm:col-span-2 lg:col-span-4" error={errors.siteLocation}>
             <Input icon={MapPin} value={siteLocation} placeholder="House no., colony, city" onChange={(e) => setSite(e.target.value)} />
           </Field>
+          {(landownerUnits.length > 0 || forUnitId) && (
+            <Field
+              label="For a land owner's unit"
+              className="sm:col-span-2 lg:col-span-4"
+              hint={forUnit ? `Work for the land owner in unit ${forUnit.unitNo} of ${forUnit.projectName}. It is booked on that project; the unit stays the land owner's.` : 'Optional. Only units of the land owner\'s share are listed.'}
+            >
+              <Select aria-label="For a land owner's unit" value={forUnitId} onChange={(e) => setForUnitId(e.target.value)}>
+                <option value="">Not for a land owner's unit</option>
+                {landownerUnits.map((u) => (
+                  <option key={u.id} value={u.id}>{`Unit ${u.unitNo} · ${u.projectName}`}</option>
+                ))}
+              </Select>
+            </Field>
+          )}
         </div>
       </Card>
 
