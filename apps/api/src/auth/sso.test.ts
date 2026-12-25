@@ -265,3 +265,33 @@ describe('safeEqual', () => {
     expect(safeEqual('', '')).toBe(true);
   });
 });
+
+describe('an ERP address outside the SSO domain', () => {
+  const APP = 'https://erp.firm.example';
+  let two: Awaited<ReturnType<typeof testApp>>;
+  beforeAll(async () => {
+    two = await testApp({ SSO_OWNER_USERNAME: 'gagan', SSO_PROXY_SECRET: SECRET, APP_URL: APP, SSO_URL: 'https://erp.sso.example' });
+    await linkSsoOwner(two.db, { ssoUsername: 'gagan', name: 'Gaggan' });
+  });
+  afterAll(async () => two.close());
+  const get = (url: string, headers: Record<string, string>) => two.app.inject({ method: 'GET', url, headers });
+
+  it('names the sign-in address only on the new address', async () => {
+    expect((await get('/api/auth/sso/enabled', { host: 'erp.firm.example' })).json()).toEqual({ enabled: true, url: 'https://erp.sso.example/api/auth/sso?app=1' });
+    expect((await get('/api/auth/sso/enabled', { host: 'erp.sso.example' })).json()).toEqual({ enabled: true });
+  });
+
+  it('comes back to the new address with a code that signs the owner in', async () => {
+    const res = await get('/api/auth/sso?app=1', GOOD);
+    const [base, code] = String(res.headers.location).split('/sso#code=');
+    expect(base).toBe(APP);
+    const swap = await two.app.inject({ method: 'POST', url: '/api/auth/sso/exchange', headers: { host: 'erp.firm.example' }, payload: { code } });
+    expect(swap.json().user).toMatchObject({ role: 'owner', ssoUsername: 'gagan' });
+  });
+
+  it('returns a refusal to the new address, and never to an address from the request', async () => {
+    expect((await get('/api/auth/sso?app=1', NAV)).headers.location).toBe(`${APP}${FAILED}`);
+    expect((await get('/api/auth/sso?app=https://evil.example', GOOD)).headers.location).toMatch(/^\/sso#code=/);
+    expect((await get('/api/auth/sso', GOOD)).headers.location).toMatch(/^\/sso#code=/);
+  });
+});

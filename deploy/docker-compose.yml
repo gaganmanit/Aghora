@@ -56,6 +56,11 @@ services:
       # Owner sign-in through the urjaai SSO: off unless both are set (RUNBOOK.md).
       SSO_OWNER_USERNAME: ${SSO_OWNER_USERNAME:-}
       SSO_PROXY_SECRET: ${SSO_PROXY_SECRET:-}
+      # A second address outside the SSO's domain (RUNBOOK.md, "A second address for the ERP").
+      APP_URL: ${APP_URL:-}
+      SSO_URL: ${SSO_URL:-}
+      # Enquiries from the website become leads: off unless set (RUNBOOK.md, "Website enquiries").
+      WEBSITE_ENQUIRY_KEY: ${WEBSITE_ENQUIRY_KEY:-}
       # Caddy is the only client and it overwrites X-Forwarded-For, so trusting it is safe.
       TRUST_PROXY: ${TRUST_PROXY:-true}
       LOG_LEVEL: ${LOG_LEVEL:-info}
