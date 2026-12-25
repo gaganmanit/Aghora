@@ -1,7 +1,7 @@
 import type { ProjectSetup } from '@aghora/shared';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setTokens } from '../../api';
@@ -45,7 +45,8 @@ beforeEach(() => {
     http.get('/api/quotations/:id/changes', () => HttpResponse.json({ against: null, changes: [] })),
     http.get(`/api/quotations/${quote.id}`, () => HttpResponse.json(quote)),
     http.get(`/api/leads/${quote.leadId}`, () => HttpResponse.json({ ...quote.lead, followUps: [], activities: [], quotations: [], bookings: [] })),
-    http.get(`/api/quotations/${quote.id}/agreement`, () => HttpResponse.json({ basis: 'basis', editable: true, stale: false, revision: 0, draft: null, savedAt: null, savedBy: null, history: [] })),
+    // The agreement is fetched again after the booking is made (the drawer must not lose its result).
+    http.get(`/api/quotations/${quote.id}/agreement`, async () => (await delay(30), HttpResponse.json({ basis: 'basis', editable: true, stale: false, revision: 0, draft: null, savedAt: null, savedBy: null, history: [] }))),
     http.post(`/api/leads/${quote.leadId}/convert`, () => HttpResponse.json(booking, { status: 201 })),
     http.get(`/api/projects/${booking.projectId}/setup`, () => HttpResponse.json(SETUP)),
   );
@@ -55,8 +56,7 @@ describe('the setup list after conversion', () => {
   it('convert ends on the list', async () => {
     const { container } = renderApp(`/quotations/${quote.id}`);
     await userEvent.click(await screen.findByRole('button', { name: 'Convert to booking' }));
-    const dialog = await screen.findByRole('dialog');
-    await userEvent.click(await within(dialog).findByRole('button', { name: 'Create booking' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Create booking' }));
     const list = await within(screen.getByRole('dialog')).findByRole('list', { name: 'Project setup' });
     expect(within(screen.getByRole('dialog')).getByText('Set up: 1 of 5')).toBeTruthy();
     const items = within(list).getAllByRole('listitem');
