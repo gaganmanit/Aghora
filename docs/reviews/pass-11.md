@@ -2,7 +2,7 @@
 
 Pass 11 started from Pass 10 (76ec54d) at migration 0112. Release-1, which is live, has since moved to bb061b8 (Pass 10, plus website enquiries, plus email sign-in), and this branch has it merged. The question behind it: **what will stop, confuse or mislead a person who is using this part for the first time?** In the next weeks the owner sets up the firm, the accountant brings in what already exists (balances, dues, stock, tools, work half done), a supervisor signs in on a new phone for the first villa, and everyone has to find things. The [research](../research/erp-crm/pass-11.md) found 33 gaps across the 13 modules. The [implementation checklist](../superpowers/plans/2026-12-25-pass-11.md) turned each one into a test-first item for four groups, and Group 2b added trade-wise quotations on the owner's ask of 25 Dec. An [independent review](../../.superpowers/review-pass-11.md) found 1 Critical, 3 Important and 17 Minor findings. All of them are fixed, each from a test that failed on the old code, apart from one half of M-5, which is kept with the reason [below](#review-and-fixes).
 
-The work is on branch `pass-11`: 63 commits from a306bbc to e42b633 for the plan and the groups (two of them, 3b88f2a and 97a82b5, came in with release-1), then the review fixes from dc7086f, the pre-check, the stale browser checks and this document. Nothing has been deployed: release-1 (bb061b8) is still live. Migrations 0113 to 0132 (0116 and 0117 are not used) all run on the next deploy. Run the [pre-check](#before-deploying-run-the-pre-check) first.
+The work is on branch `pass-11`: 63 commits from a306bbc to e42b633 for the plan and the groups (two of them, 3b88f2a and 97a82b5, came in with release-1), then the review fixes from dc7086f, the pre-check, the stale browser checks and this document, then the [re-review](#re-review) fixes from 8d8dce5. Nothing has been deployed: release-1 (bb061b8) is still live. Migrations 0113 to 0133 (0116 and 0117 are not used) all run on the next deploy. Run the [pre-check](#before-deploying-run-the-pre-check) first.
 
 ## Research
 
@@ -28,7 +28,7 @@ The work is on branch `pass-11`: 63 commits from a306bbc to e42b633 for the plan
 | 12 · Documents and escalation | An alert never goes to nobody (4.6). The waiting count on the app icon and the tab (4.7). Is the data backed up? (4.8). Who changed this? (4.9, migration 0131). | b4fc593, 341f272, 271a4c4, e8c118b, 8c3e44b |
 | 13 · Analytics and dashboards | One search box, and a shorter menu at first (4.11). A line of help on each screen, and a word list (4.12). Design 11, Getting started (4.13, below). Review fix M-13. | b01d4ec, ef78d4d, 25bb43d, af44108 |
 
-Plan: a306bbc, with Group 2b added in d9f38a2. Adoption and browser walks: 9a730c4, 4fffcf1, 2549a85, e4e6222, 35df7c4, e507ffc, 1354691, e42b633. The release-1 merges brought in 3b88f2a (website enquiries) and 97a82b5 (email sign-in). Review fixes: dc7086f to 4f423fb, and the stale browser checks after them.
+Plan: a306bbc, with Group 2b added in d9f38a2. Adoption and browser walks: 9a730c4, 4fffcf1, 2549a85, e4e6222, 35df7c4, e507ffc, 1354691, e42b633. The release-1 merges brought in 3b88f2a (website enquiries) and 97a82b5 (email sign-in). Review fixes: dc7086f to 4f423fb, and the stale browser checks after them. Re-review fixes: 8d8dce5 to f43c741.
 
 ### Group 2b: trade-wise quotations (Gaggan, 25 Dec)
 
@@ -163,13 +163,28 @@ The [review](../../.superpowers/review-pass-11.md) read bb061b8..e42b633, ran th
 | **M-12** The bookings list called a works booking "Turnkey house" | It reads "Trade works", as the booking page does. `GET /api/bookings` carries the quotation's kind. | af44108 |
 | **M-13** Search showed voucher narrations | Numbers are cut out of a narration, and only those who can open vouchers see it. | af44108 |
 | **M-14** Rolling back the image after 0126 left RA bill posting dates behind | Migration 0132 replaces 0126's fill function: when the bill date changes, the posting date is unchanged and the bill was on its own date, the posting date follows, unless the writer sets posting dates itself (this pass's code marks its transaction with `aghora.ra_posting_date_aware`). A bill posted late keeps its posting date. The pre-check's section 7g lists RA bills whose journal date differs from their posting date (expect 0). Test: `db/raPostingDateFollow.test.ts` (4). | 1eb1ecd |
-| **M-15** Migration numbers 0116 and 0117 are skipped | Documentation only: the files are 0113 to 0132, 18 files, and 0116 and 0117 are not used. `_journal.json` idx is consecutive and `when` strictly rising, so the migrator is unaffected. | this document |
+| **M-15** Migration numbers 0116 and 0117 are skipped | Documentation only: the files are 0113 to 0132, 18 files (0133 came with the re-review), and 0116 and 0117 are not used. `_journal.json` idx is consecutive and `when` strictly rising, so the migrator is unaffected. | this document |
 | **M-16** A before-ERP client stage's demand was not checked against the stage | A demand above the stage's amount plus GST is refused (422 `DEMANDED_MORE_THAN_STAGE`, naming the most). | 2e0e5ee |
 | **M-17** The trade list's GST per line was stored and shown but never charged | Decision 28 stands (one rate on the total, CA to confirm). The form and the quote name each line whose list GST differs ("Line 3: the list says 12%, this quotation charges 18%."). | 4f39c86 |
 | **e2e** 14 stale browser checks | Nine development projects get a RERA number before a unit is booked. Quotations (×2) and agreements press **Go to the booking** in the "Booking X created" drawer and then check the booking page as before. The vendor form picks **State** from the list. Pass 10's late bill check also expects why the first open day moved (C-1 added it to the answer). The opening stock check dates its draft opening on or before the first entry already in the shared database. No assertion was removed or loosened. | 4bb4f36 |
 
 **Kept:**
 - **M-5, second half** (an opening contractor advance on 1140 is not offered for recovery on the work order's RA bills). Linking it means choosing a work order for an opening row and changing how RA bills find advances to recover. Owner ruling 9 already refuses a new advance while old unlinked ones remain, and an unlinked opening advance would block in the same way. Production has no opening yet. Until it is built, the office recovers an opening advance with a journal voucher. Listed as a known gap.
+
+## Re-review
+
+The [re-review](../../.superpowers/review-pass-11.md) read e42b633..21e0ef8: the fixes above, the pre-check and the e2e changes. It found C-1, I-1, I-2, I-3 and the Minor findings fixed (M-5's second half kept, as above), the migrations clean and in order, and no e2e assertion loosened. It found three new issues and three nits. Each was first reproduced as a failing test, then fixed.
+
+**Verdict: ready.** Nothing from the re-review is left open. Its deploy note for N-1 (an owner rule and a query to run before approving the opening) is no longer needed, because the app now refuses the double count itself; its note on section 10 is no longer needed either, because the file is corrected. The office note on M-5 stays (deploy note 9 below).
+
+| Finding | Fix | Commit |
+| --- | --- | --- |
+| **N-1** (Important) An old bill was still counted twice when it reached the app before the opening was approved: a bill waiting in approval and approved after the opening, or a late bill already posted on or after the start day | **Both directions are checked.** The opening's approval, after its exclusive lock, refuses (409 `OPENING_BILLS_IN_APP`) while an old bill in its party dues is also in the app, as a supplier bill or as an RA bill by the contractor's own bill number, and is not cancelled: posted, waiting in approval or a draft. It matches as `BILL_IN_OPENING` does (the same party, bill number and financial year), and names each bill: "These old bills are also entered in the app: supplier bill OLD-30 of Verma Traders (verified). Each would be counted twice. Take it out of the old dues, or cancel the bill in the app, then approve the opening." The purchase bill's and the RA bill's approval repeat the `BILL_IN_OPENING` check after taking the opening lock shared, so a bill entered while the opening was being approved is refused at its own approval. The pre-check's new section 4f lists such bills (expect 0), before the opening is approved too. Tests: `opening/openingBillsEntered.test.ts` (the reviewer's probe; a supplier bill and an RA bill posted before the opening; a bill entered during the approval), and `db/precheckPass11.test.ts` now expects the refusal. | 8d8dce5 |
+| **N-2** Pre-check section 10 counted every quotation with no outcome as "would fail" | The count is 0122's check itself: `not coalesce(case when kind = 'works' then accepted_tier is null else (outcome = 'accepted') = (accepted_tier is not null) end, true)`. The line the re-review suggested would still have counted every accepted works quotation after the deploy, since those have no tier. `kind` is read through `to_jsonb`, so the same line runs before 0122 and after it. Test: section 10 as written, in `db/precheckPass11.test.ts`. | f31c360 |
+| **N-3** A stock issue and the opening's approval took their locks in opposite orders, so PostgreSQL could abort one with a deadlock | `lockStock` takes the opening lock shared before the stock lock, so every transaction takes them in the order opening, then stock. The reviewer's two-session case, run again with psql on the exact keys: before, "deadlock detected"; after, the issue waits for the approval and both finish. Test: `procurement/stockLockOrder.test.ts`. | 07596a9 |
+| Nit: a late bill's refusal named the first open day as the start day when the opening's own month is locked | The API message and the forms' note give both days: "The books start on 1 Dec 2026, but that month is locked. Post this bill on 1 Jan 2027; its bill date stays as written." Tests: `opening/beforeOpening.test.ts`, `PostingDate.test.tsx`. | 1f8f360 |
+| Nit: handover readiness said "Final account: not signed" for a works booking | It says "Final account by trade: comes later". Test: `sales/worksBooking.test.ts`. | 444bad0 |
+| Nit: 0128 left a phone saved with spaces (`+91 98000 00008`) as it was | Migration 0133 takes out spaces, dashes and brackets, as sign-in does, and moves an Indian mobile to its ten digits unless another user has (or would get) the same ten digits. A clash is left as it is and listed by the pre-check's 2b, which now reads these phones as their ten digits too; 2a counts them. Tests: `db/phoneSpacesMigration.test.ts`, `db/precheckPass11.test.ts`. | f43c741 |
 
 ## Bundle size
 
@@ -193,9 +208,9 @@ Walk-through screenshots by group, at 1280 and 390 px:
 
 ![A nine-trade works quotation with the owner's margin](pass-11/group-2b/1280-nine-trades-quotation-owner-margin.png)
 
-## Migrations 0113 to 0132
+## Migrations 0113 to 0133
 
-0116 and 0117 are not used (review M-15): 18 files. Every file is hand-written, can be re-run, and is in `db/pass8MigrationsRerun.test.ts`. 0132 was added after the review; no pushed migration's SQL was changed (0132's own comment was corrected before it was deployed anywhere).
+0116 and 0117 are not used (review M-15): 19 files. Every file is hand-written, can be re-run, and is in `db/pass8MigrationsRerun.test.ts`. 0132 was added after the review and 0133 after the re-review; no pushed migration's SQL was changed (0132's own comment was corrected before it was deployed anywhere).
 
 | Migration | What it does |
 | --- | --- |
@@ -217,8 +232,9 @@ Walk-through screenshots by group, at 1280 and 390 px:
 | 0130 | `project_inspection_plan` (4.5). |
 | 0131 | An index on `audit_log (actor_id, at)` (4.9). |
 | 0132 | Review M-14: the RA bill fill function follows a changed bill date (journal idx 124, `when` 1797308800000). |
+| 0133 | Re-review nit: a mobile saved with spaces, dashes or brackets becomes its ten digits, clashes left as they are (journal idx 125, `when` 1797308900000). |
 
-`_journal.json`: release-1's 107 entries are unchanged, idx runs from 107 to 124 without a gap, and `when` rises strictly.
+`_journal.json`: release-1's 107 entries are unchanged, idx runs from 107 to 125 without a gap, and `when` rises strictly.
 
 ## Before deploying: run the pre-check
 
@@ -230,36 +246,48 @@ docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f -
 
 It lists:
 - where the database is, and which Pass 11 changes are there yet;
-- row counts of the tables 0113 to 0132 change or read, and whether the new tables exist;
-- users by how their phone is saved, and **the phone clash pairs 0128 would leave (expect 0)**, by name and role;
+- row counts of the tables 0113 to 0133 change or read, and whether the new tables exist;
+- users by how their phone is saved (with spaces, dashes or brackets too), and **the phone clash pairs 0128 and 0133 would leave (expect 0)**, by name and role;
 - attendance rows (each gets `location_missing` false);
 - **posted journal entries and the earliest date** (an opening must be on or before it), by source;
 - bank ledgers under 1120 and the codes 1121 to 1149 in use;
 - projects with stock movements (opening stock is refused there), and movements the 0123 check would refuse (expect 0);
 - **the RA bills 0126 back-fills**, by year and status, those that could stop it (expect 0), those dated in a locked month, and posted ones whose journal is not on their bill date (expect 0);
 - **development projects with bookings but no RERA number** (and, after the deploy, no exemption);
-- quote tiers with no cost rate; quotations the 0122 accepted check would refuse (expect 0);
+- quote tiers with no cost rate; quotations the 0122 accepted check would refuse (expect 0; a quotation with no outcome yet, and an accepted works quotation, pass it: re-review N-2);
 - the company settings design 11 reads (set or not; values are not printed);
 - escalation levels whose role has no active user (their alerts now go to the owner), and the `headcount_reached` rule;
 - the `audit_log` rows and its new index;
 - the company's default design, the role defaults, and users with their own design;
 - snags, inspections and active QA templates; import runs the 0121 check would refuse (expect 0);
-- after the deploy: the opening by status, **entries dated before the posted opening other than its own (C-1, expect 0)**, posted supplier bills already in its old dues (C-1, expect 0), attendance with no location, RA bills with no posting date or one before the bill date (expect 0), the fill trigger and its 0132 function, and **RA bills whose journal date differs from their posting date (M-14 roll-forward, expect 0)**, listed.
+- after the deploy: the opening by status, **entries dated before the posted opening other than its own (C-1, expect 0)**, posted supplier bills already in its old dues (C-1, expect 0), **bills in the app, not cancelled, that an opening not cancelled also lists in its old dues (N-1, expect 0; run it before approving the opening too)**, listed, attendance with no location, RA bills with no posting date or one before the bill date (expect 0), the fill trigger and its 0132 function, and **RA bills whose journal date differs from their posting date (M-14 roll-forward, expect 0)**, listed.
 
 It was run on a database built from origin/release-1's 107 migrations (0000 to 0112, byte-identical to this branch's), seeded with the chart of accounts and settings, and live-like fictional rows: six users with phones saved as `+91…`, `91…`, `0…`, ten digits and a foreign number, including the clash pair `9800000003` and `+919800000003`; a client, a contractor, a turnkey project and two development projects, one without a RERA number and with a held unit booking; a work order with a posted RA bill (its journal on the bill date, in a locked month) and a draft one; an attendance row; and a dashboard design chosen by one user. **Before (0112):** exit 0, ended in ROLLBACK; 107 migrations; every "expect 0" at 0 except the clash pairs, which listed the one pair by name (as it should); earliest entry 20 Oct 2026; D-001 listed with one live booking; the RA bills by status and the one in a locked month. This branch's migrator then took the database from 107 to 125 entries with no error, and each file from 0113 was run a second time by hand, one transaction per file, with no error. **After (0132):** exit 0, ended in ROLLBACK; every new table present; phones moved to ten digits except the clash pair; one `headcount_reached` rule; the audit index present; RA bills with no posting date 0, before the bill date 0, trigger and 0132 function true, journal date not on posting date 0; C-1 checks 0. `db/precheckPass11.test.ts` runs sections 2b, 4d, 4e and 7g against rows that should and should not be found.
+
+**After the re-review fixes** it was run again on a new database built the same way from origin/release-1's 107 migrations, with the chart of accounts, settings and the first owner from release-1's own seed, and live-like fictional rows: eleven users with phones saved as ten digits, `+91…`, `91…`, `0…`, `+91 98000 00008` (spaces), `98000-00009` (dashes) and a foreign number, with the clash pair `9800000003` / `+919800000003` and a spaced clash pair `9800000006` / `+91 98000 00006`; a contractor, a vendor, a client and a labourer; a turnkey and a development project; a work order with two posted RA bills (journals on their bill dates, one in a locked October) and a draft one; a posted supplier bill; an attendance row; and two leads, one with a **draft quotation with no outcome** and one with a quotation accepted on a tier. **Before (0112):** exit 0, ended in ROLLBACK; 107 migrations; every `has_*` false; 2a counts three phones with spaces or dashes; 2b lists both clash pairs by name (2, as it should); **section 10: 0** (N-2); 7b and 7d 0. This branch's migrator took it from 107 to 126 entries with no error, and 0133 run a second time by hand changed nothing. **After (0133):** exit 0, ended in ROLLBACK; every `has_*` true; the spaced and dashed phones are ten digits, the clash pairs and the foreign number are as they were; 4d, 4e and **4f** 0; 7e 0/0/0, 7f true/true, 7g 0; section 10 0; one `headcount_reached` rule; the audit index present; 16 0. Inside a transaction that was rolled back, a draft opening listing the supplier bill and an RA bill by the contractor's number made 4f count 2 and list both, and an old bill of the year before with the same number was not counted.
 
 ### Deploy notes
 
 1. **Merge the latest release-1 into `pass-11` first.** Other threads deploy to the same VPS, so release-1 may have moved since bb061b8. Re-run the three suites after the merge.
 2. Take the usual encrypted backup, and tag the running images `pre-<sha>` (the live SHA) for rollback.
-3. Run `precheck.sql` on production **before** the deploy, and keep the output. Every "expect 0" must be 0. If section 2b lists a clash pair, the owner changes one phone of each pair first (M-6: both can still sign in, but each person should have their own number). Note the earliest entry date (4a): the opening's start date must be on or before it.
-4. **Stop the app while 0113 to 0132 run** (18 files; 0116 and 0117 do not exist). 0126 and 0132 update every RA bill and add a NOT NULL, a CHECK and a trigger (ACCESS EXCLUSIVE on `ra_bills`). 0123 re-adds the `stock_movements` check with a full scan. 0128 updates users and adds a column to `attendance`. 0131 builds a plain (not concurrent) index on `audit_log`. The test run took under half a second.
+3. Run `precheck.sql` on production **before** the deploy, and keep the output. Every "expect 0" must be 0. If section 2b lists a clash pair, the owner changes one phone of each pair first (M-6: both can still sign in, but each person should have their own number). Section 2b also lists the clashes of phones saved with spaces or dashes, which 0133 leaves as they are. Note the earliest entry date (4a): the opening's start date must be on or before it.
+4. **Stop the app while 0113 to 0133 run** (19 files; 0116 and 0117 do not exist). 0126 and 0132 update every RA bill and add a NOT NULL, a CHECK and a trigger (ACCESS EXCLUSIVE on `ra_bills`). 0123 re-adds the `stock_movements` check with a full scan. 0128 and 0133 update users, and 0128 adds a column to `attendance`. 0131 builds a plain (not concurrent) index on `audit_log`. The test run took under half a second.
 5. Run `precheck.sql` again **after** the deploy, and keep the output: every "expect 0" at 0, the trigger and the 0132 function true, one `headcount_reached` rule.
 6. **Backup status:** the host's cron runs `deploy/backup.sh` from the repository, so the new script takes effect with the deploy. Settings → Backup shows **"Not reported"** until the next nightly run writes the status file. That is expected for the first night.
 7. **Rollback:** restoring the database is the clean rollback, because Pass 10 does not read the new tables. With an image-only rollback to bb061b8: users still sign in, but phones are now stored as ten digits, so a user who types +91 on Pass 10 code is not found (tell staff to type ten digits); RA bills still save and post, and 0132 keeps their posting dates following the bill date. Before rolling forward again, run section 7g of `precheck.sql` (M-14, expect 0) and correct any RA bill it lists.
-8. The review's office notes 6 and 7 (enter nothing before the opening's date; do not use the final account on a works booking or one with money before the ERP) are no longer needed as rules: C-1 and I-2 are fixed in code, and I-1 is refused with a plain note.
+8. The review's office notes 6 and 7 (enter nothing before the opening's date; do not use the final account on a works booking or one with money before the ERP) are no longer needed as rules: C-1 and I-2 are fixed in code, and I-1 is refused with a plain note. The re-review's owner rule for N-1 is not needed either: the opening's approval refuses an old bill that is also in the app, and names it. Section 4f lists such bills before the approval.
+9. **Office note for the skipped half of M-5:** an opening advance to a contractor on a site blocks Pay advance, and closing that contractor's work orders on that site (409 `ADVANCE_UNLINKED`, owner ruling 9), until a journal voucher recovers it: credit 1140 for that contractor and site.
 
 ## Verification
+
+After the re-review fixes, as one full run after the last code change (f43c741):
+- `pnpm typecheck`: green.
+- `pnpm -r --workspace-concurrency=1 test`: **4,823 tests, all green.** API 360 files and 2,618 tests, web 267 files and 1,727 tests, shared 36 files and 478 tests. The re-review counted API 2,610, web 1,726 and shared 478 before these fixes.
+- `pnpm build`: green. The web entry is 132,981 bytes, and the precache 365 entries (5,540.14 KiB).
+- `docs/reviews/pass-11/precheck.sql` at 0112 (built from origin/release-1, with phones saved with spaces and dashes) and again at 0133: exit 0, ends in ROLLBACK (see [the pre-check](#before-deploying-run-the-pre-check)).
+- `e2e/pass-11.spec.ts` on a production build and a fresh database (the built API on 3997, `vite preview` on 5997, `company.gstin` 23AAAFA1234B1Z9, an address, `approval.owner_self_approve` on, `E2E_P3_RECORDS`, `E2E_P4_RECORDS` and `E2E_P5_RECORDS` set to `disposable-company`, `E2E_BACKUP_STATUS_FILE` naming the API's status file): **21 passed out of 21**.
+
+New tests for the re-review: `opening/openingBillsEntered.test.ts` (N-1, 3 tests), `procurement/stockLockOrder.test.ts` (N-3), `db/phoneSpacesMigration.test.ts` (0133), and new cases in `db/precheckPass11.test.ts` (sections 2a, 2b, 4f and 10), `opening/beforeOpening.test.ts`, `sales/worksBooking.test.ts` and `PostingDate.test.tsx`.
 
 After the review fixes, as one full run after the last code change (4bb4f36):
 - `pnpm typecheck`: green.
@@ -294,4 +322,4 @@ The first full run, before two last spec fixes, had 157 passed and 3 failed: the
 
 ## Release status
 
-Built on `pass-11`, not deployed. Release-1 (bb061b8) is still live at migration 0112. The deploy needs the owner's go-ahead, the latest release-1 merged in, the pre-check run on production, and the app stopped while 0113 to 0132 run.
+Built on `pass-11`, not deployed. Release-1 (bb061b8) is still live at migration 0112. The deploy needs the owner's go-ahead, the latest release-1 merged in, the pre-check run on production, and the app stopped while 0113 to 0133 run.
