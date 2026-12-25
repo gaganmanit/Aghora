@@ -47,6 +47,7 @@ function LineCard({ l }: { l: RunningBillLine }) {
       <p className="font-medium text-slate-900">
         <span className="text-slate-500">Line {l.lineNo} · </span>
         {TRADE_LABEL[l.trade]}: {l.description}
+        <span className="ml-2 text-label font-normal text-slate-500 tabular-nums">SAC {l.sac}</span>
       </p>
       <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-6">
         <Figure label="Agreed" value={qtyUnitText(l.agreedQty, l.unit)} />

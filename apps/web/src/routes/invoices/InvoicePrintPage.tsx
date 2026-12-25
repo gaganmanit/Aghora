@@ -8,6 +8,7 @@ import { bpsLabel, byId, docSettings, useParties, useProjects, useSettings } fro
 import { stateLabel } from '../../states';
 import { formatDate } from '../../components/ui';
 import { PayToBlock, type ClientBank } from './DemandShare';
+import { TaxSummaryTable } from './InvoiceTotals';
 import { invoiceKey, type InvoiceDetail } from './types';
 
 const cell = 'border border-slate-300 px-2.5 py-1.5 align-top print:border-slate-500';
@@ -154,6 +155,7 @@ export function InvoicePrintPage({ id }: { id: string }) {
             ))}
           </tbody>
         </table>
+        <TaxSummaryTable lines={inv.lines} interState={inv.interState} cellClass={cell} numClass={num} headClass={head} />
 
         <div className="mt-4 flex items-start justify-between gap-6">
           <div className="min-w-0 flex-1 space-y-2 pt-1">

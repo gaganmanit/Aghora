@@ -200,3 +200,34 @@ export function splitByAmount(amounts: readonly number[], total: number): number
   }
   return parts;
 }
+
+/** Pass 12, 2.3: one row of an invoice's tax summary. */
+export interface TaxSummaryRow {
+  sac: string;
+  gstBps: number;
+  taxablePaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  totalPaise: number;
+}
+
+/**
+ * Pass 12, 2.3: an invoice's tax by SAC and rate, one row for each pair, in SAC order and then by
+ * rate. The invoice print shows it under the lines when there is more than one row. SAC codes and
+ * rates: CA to confirm.
+ */
+export function taxSummary(lines: ReadonlyArray<{ sac: string; gstBps: number; taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number }>): TaxSummaryRow[] {
+  const rows = new Map<string, TaxSummaryRow>();
+  for (const l of lines) {
+    const key = `${l.sac}|${l.gstBps}`;
+    const r = rows.get(key) ?? { sac: l.sac, gstBps: l.gstBps, taxablePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, totalPaise: 0 };
+    r.taxablePaise += l.taxablePaise;
+    r.cgstPaise += l.cgstPaise;
+    r.sgstPaise += l.sgstPaise;
+    r.igstPaise += l.igstPaise;
+    r.totalPaise += l.taxablePaise + l.cgstPaise + l.sgstPaise + l.igstPaise;
+    rows.set(key, r);
+  }
+  return [...rows.values()].sort((a, b) => (a.sac === b.sac ? a.gstBps - b.gstBps : a.sac < b.sac ? -1 : 1));
+}

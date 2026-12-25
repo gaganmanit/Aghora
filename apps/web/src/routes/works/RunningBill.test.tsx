@@ -46,6 +46,7 @@ describe('the running bill screen (2.2)', () => {
     expect(within(paint!).getByText('Billed before').nextSibling!.textContent).toBe('400 sq ft');
     expect(within(paint!).getByText('This bill').nextSibling!.textContent).toBe('250 sq ft');
     expect(within(paint!).getByText('Amount').nextSibling!.textContent).toBe('₹3,000.00');
+    expect(within(paint!).getByText('SAC 9954')).toBeTruthy();
     expect(tiles!.textContent).toContain('Over quoted by 70 sq ft: add an extra');
     expect(screen.getByText('Advance recovered').nextSibling!.textContent).toBe('− ₹1,500.00');
     expect(screen.getByText('Taxable value').nextSibling!.textContent).toBe('₹4,500.00');

@@ -309,7 +309,7 @@ export interface WorksBillLineInput {
 
 /**
  * Writes a works bill (running or final) and its draft sales invoice: one invoice line per job line
- * with a taxable value above zero, at the booking's GST rate (2.3: the job line's SAC), place of
+ * with a taxable value above zero, at the booking's GST rate and the job line's SAC (2.3), place of
  * supply the project's state.
  */
 export async function writeWorksBill(
@@ -335,7 +335,8 @@ export async function writeWorksBill(
       notes: title,
       lines: onInvoice.map((l) => ({
         description: `${TRADE_LABEL[l.line.trade]}: ${l.line.description}, ${numberText(l.qty)} ${TRADE_UNIT_LABEL[l.line.unit]} at ${formatINR(l.line.ratePaise)} (${l.basis})${l.recoveredPaise > 0 ? `, less ${formatINR(l.recoveredPaise)} billed in advance` : ''}`.slice(0, 300),
-        sac: DEFAULT_SAC,
+        // The list's SAC as kept on the quote; the booking's one GST rate (CA to confirm).
+        sac: l.line.sac ?? DEFAULT_SAC,
         taxablePaise: l.amountPaise - l.recoveredPaise,
         gstBps: b.gstBps,
       })),
