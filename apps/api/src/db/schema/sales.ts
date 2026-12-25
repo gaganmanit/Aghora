@@ -1,4 +1,4 @@
-import { QUOTATION_KINDS, TRADES, TRADE_UNITS, type AgreementDraft } from '@aghora/shared';
+import { JOB_LINE_SOURCES, QUOTATION_KINDS, TRADES, TRADE_UNITS, type AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { journalEntries } from './accounting.js';
@@ -837,5 +837,45 @@ export const bookingChoices = pgTable(
     check('booking_choices_chosen_check', sql`${t.status} <> 'chosen' or (${t.choice} is not null and ${t.replyDocumentId} is not null)`),
     unique('booking_choices_line_unique').on(t.bookingId, t.lineNo),
     index('booking_choices_booking_idx').on(t.bookingId),
+  ],
+);
+
+/**
+ * Pass 12, 1.1 (0134): a works booking's own copy of the quoted lines, made when it is booked, and
+ * (3.1) the lines of agreed extras. Measured, billed and costed; the quotation is never read again.
+ */
+export const jobLines = pgTable(
+  'job_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    lineNo: integer('line_no').notNull(),
+    source: text('source', { enum: JOB_LINE_SOURCES }).notNull(),
+    quotationLineId: uuid('quotation_line_id').references(() => quotationLines.id),
+    /** 3.1 (0144) adds its foreign key to booking_extra_lines. */
+    extraLineId: uuid('extra_line_id'),
+    trade: text('trade', { enum: TRADES }).notNull(),
+    description: text('description').notNull(),
+    unit: text('unit', { enum: TRADE_UNITS }).notNull(),
+    /** The quantity agreed for this line. */
+    qty: area('qty').notNull(),
+    /** The quoted (or agreed) rate before GST. */
+    ratePaise: money('rate_paise'),
+    /** Our cost then: never printed, never to a supervisor. */
+    costRatePaise: bigint('cost_rate_paise', { mode: 'number' }),
+    sac: text('sac'),
+    gstBps: integer('gst_bps'),
+    amountPaise: money('amount_paise'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('job_lines_line_unique').on(t.bookingId, t.lineNo),
+    check('job_lines_source_check', sql`${t.source} in ('quoted','extra')`),
+    check('job_lines_link_check', sql`((${t.source} = 'quoted') = (${t.quotationLineId} is not null)) and ((${t.source} = 'extra') = (${t.extraLineId} is not null))`),
+    check('job_lines_trade_check', sql.raw(`"trade" in (${TRADES.map((x) => `'${x}'`).join(', ')})`)),
+    check('job_lines_unit_check', sql.raw(`"unit" in (${TRADE_UNITS.map((x) => `'${x}'`).join(', ')})`)),
+    check('job_lines_values_check', sql`${t.qty} > 0 and ${t.ratePaise} > 0 and ${t.amountPaise} >= 0 and (${t.costRatePaise} is null or ${t.costRatePaise} >= 0)`),
+    uniqueIndex('job_lines_quoted_unique').on(t.bookingId, t.quotationLineId).where(sql`${t.quotationLineId} is not null`),
+    index('job_lines_booking_idx').on(t.bookingId),
   ],
 );

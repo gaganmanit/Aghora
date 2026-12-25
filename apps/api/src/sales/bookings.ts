@@ -60,6 +60,7 @@ import { bookingExtrasOf } from './extras.js';
 import { datesOf, watchedCompletionSql } from './bookingDates.js';
 import { applyCreditsToStage, bookingCreditsOf, creditsForLastDemand } from './credits.js';
 import { assertNotBeforeErp, beforeErpOf } from './beforeErp.js';
+import { createJobLines } from '../works/jobLines.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const stageParams = z.object({ id: z.string().uuid(), stageId: z.string().uuid() });
@@ -561,7 +562,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         throw err;
       }
       await writeAudit(tx, { actor, ...audit, action: 'create', entity: 'projects', entityId: projectId, after: { ...body.project, type: 'turnkey', clientPartyId } });
-      return insertBooking(
+      const bookingId = await insertBooking(
         tx,
         {
           kind: 'turnkey',
@@ -582,6 +583,9 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         actor,
         audit,
       );
+      // Pass 12, 1.1: a works booking keeps its own copy of the quoted lines.
+      if (works) await createJobLines(tx, bookingId);
+      return bookingId;
     });
     return reply.status(201).send(await getBooking(app.db, id));
   });

@@ -1,0 +1,52 @@
+import type { MeasureType } from "./schemas/contracts";
+import type { Trade, TradeUnit } from "./trades";
+
+/**
+ * Pass 12: running a trade works job. A works booking keeps its own copy of the quoted lines (the
+ * job's lines, 1.1); the client's measurement book (1.4), the supervisor's Job screen (1.6) and
+ * later groups' bills, extras and costs work on them. Later groups add their constants and schemas
+ * at the end of this file.
+ */
+
+/** Where a job line came from: the quotation at booking, or an agreed extra (3.1). */
+export const JOB_LINE_SOURCES = ["quoted", "extra"] as const;
+export type JobLineSource = (typeof JOB_LINE_SOURCES)[number];
+
+/**
+ * How a line in each unit is measured, with the contract book's `measuredQty`: an area is any two
+ * of length, breadth and height (a wall L × H, a floor L × B), a volume all three, a running length
+ * the length, a count the number, and weight or a lump sum a direct quantity.
+ */
+export const MEASURE_TYPE_OF_UNIT: Record<TradeUnit, MeasureType> = {
+  sqft: "area",
+  sqm: "area",
+  cum: "volume",
+  cft: "volume",
+  rft: "length",
+  rmt: "length",
+  nos: "count",
+  point: "count",
+  kg: "direct",
+  mt: "direct",
+  lump_sum: "direct",
+};
+
+/** A job line as the API returns it to the office. Our cost only to roles that see cost. */
+export interface JobLine {
+  id: string;
+  lineNo: number;
+  source: JobLineSource;
+  trade: Trade;
+  description: string;
+  unit: TradeUnit;
+  qty: string;
+  /** The quantity agreed: the line's quantity, plus agreed changes (3.1). */
+  agreedQty: string;
+  ratePaise: number;
+  costRatePaise: number | null;
+  sac: string | null;
+  gstBps: number | null;
+  amountPaise: number;
+  quotationLineId: string | null;
+  extraLineId: string | null;
+}

@@ -569,4 +569,6 @@ export const ERROR_MESSAGES = {
   BILL_IN_OPENING: (billNo: string, opening: string) => `Bill ${billNo} of this party is already in the opening balances (${opening}). Do not enter it again; pay it against the opening.`,
   OPENING_BILLS_IN_APP: (bills: string) =>
     `These old bills are also entered in the app: ${bills}. Each would be counted twice. Take it out of the old dues, or cancel the bill in the app, then approve the opening.`,
+  // Pass 12, Group 1: the job's lines, the client's measurement book and the Job screen.
+  JOB_NOT_WORKS: 'This booking is not trade works. Job lines and measurements are only for bookings made from a trade works quotation.',
 } as const;
