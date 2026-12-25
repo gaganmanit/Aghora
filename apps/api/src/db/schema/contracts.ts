@@ -15,7 +15,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import { journalEntries } from './accounting.js';
+import { journalEntries, openingBalanceRows } from './accounting.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
 import { contractorRecoveries } from './inventory.js';
@@ -556,5 +556,34 @@ export const projectCess = pgTable(
     check('project_cess_status_check', sql`${t.status} in ('applies', 'exempt', 'ca_to_confirm')`),
     check('project_cess_exempt_reason_check', sql`${t.status} <> 'exempt' or length(btrim(coalesce(${t.reason}, ''))) > 0`),
     check('project_cess_rate_check', sql`${t.rateBps} between 0 and 10000`),
+  ],
+);
+
+/**
+ * Pass 12, 4.3 (0156): an advance of the posted opening (1140, the contractor, this site or none)
+ * applied to one work order: it counts as agreed and paid on the order and is recovered from its RA
+ * bills, at the order's share or, when the order has none, at `recovery_bps`.
+ */
+export const workOrderOpeningAdvances = pgTable(
+  'work_order_opening_advances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workOrderId: uuid('work_order_id')
+      .notNull()
+      .references(() => workOrders.id),
+    openingRowId: uuid('opening_row_id')
+      .notNull()
+      .references(() => openingBalanceRows.id),
+    amountPaise: money('amount_paise'),
+    recoveryBps: integer('recovery_bps').notNull(),
+    appliedBy: uuid('applied_by')
+      .notNull()
+      .references(() => users.id),
+    appliedAt: timestamp('applied_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('work_order_opening_advances_amount_check', sql`${t.amountPaise} > 0 and ${t.recoveryBps} between 1 and 10000`),
+    index('work_order_opening_advances_order_idx').on(t.workOrderId),
+    index('work_order_opening_advances_row_idx').on(t.openingRowId),
   ],
 );

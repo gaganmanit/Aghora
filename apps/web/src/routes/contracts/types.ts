@@ -261,6 +261,9 @@ export interface WoDetail extends WoSummary {
   advanceRecoveredPaise?: number;
   advanceOutstandingPaise?: number;
   advancePaidPaise?: number;
+  /** Pass 12, 4.3: advances from before the ERP applied to this order (office only). */
+  openingAdvanceAppliedPaise?: number;
+  openingAdvances?: Array<{ id: string; openingRowId: string; amountPaise: number; recoveryBps: number; appliedAt: string }>;
   hasRateOverride?: boolean;
   /** Office only: the order's variations, oldest first (Pass 7, 4.3). */
   variations?: WoVariation[];

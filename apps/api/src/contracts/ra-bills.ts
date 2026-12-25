@@ -54,6 +54,7 @@ import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { actorAndAudit, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { advanceRecovered } from './work-orders.js';
+import { openingApplied } from './openingApplied.js';
 import { materialCheck } from './materialCheck.js';
 import { assertNoPaymentWaiting, draftPayablePayment, payableFor, payStatuses } from '../bills/payables.js';
 import { recoveriesByIds, recoveriesOnLiveBills, reopenRaBillRecoveries, settleRaBillRecoveries } from '../inventory/recoveries.js';
@@ -215,9 +216,12 @@ async function prepareRa(db: DbOrTx, input: RaBillCreate, opts: { billId?: strin
   const lineInputs = billItems.map((i) => ({ qty: milliToQty(thisBy.get(i.id)!), ratePaise: i.ratePaise, gstBps: i.gstBps }));
   const gross = raBillAmounts(lineInputs, { interState, gstRegistered, retentionBps: 0, tdsBps: 0, advanceRecoveryPaise: 0, deductionsPaise: 0 }).totals.grossPaise;
 
-  const outstanding = Math.max(0, wo.advancePaise - (await advanceRecovered(db, wo.id, opts.billId)));
+  // Pass 12, 4.3: an opening advance applied to the order is recovered with its own, at the order's
+  // share or, when it has none, at the largest share given when applied.
+  const opening = await openingApplied(db, wo.id);
+  const outstanding = Math.max(0, wo.advancePaise + opening.appliedPaise - (await advanceRecovered(db, wo.id, opts.billId)));
   const onLedger = Math.max(0, await partyBalance(db, CONTRACTOR_ADVANCES_ACCOUNT, wo.contractorId));
-  const defaultPaise = defaultAdvanceRecovery(gross, wo.advanceRecoveryBps, Math.min(outstanding, onLedger));
+  const defaultPaise = defaultAdvanceRecovery(gross, wo.advanceRecoveryBps || opening.recoveryBps, Math.min(outstanding, onLedger));
   const advance = input.advanceRecoveryPaise ?? defaultPaise;
   if (advance > outstanding) {
     throw new DomainError('ADVANCE_EXCEEDS_OUTSTANDING', 422, `Only ₹${(outstanding / 100).toLocaleString('en-IN')} of the work order's advance is still to be recovered`);
@@ -276,7 +280,7 @@ async function prepareRa(db: DbOrTx, input: RaBillCreate, opts: { billId?: strin
     })),
     deductions: deductions.map((d, n) => ({ lineNo: n + 1, kind: d.kind, reason: d.reason, amountPaise: d.amountPaise, recoveryId: d.recoveryId ?? null })),
     mbIds,
-    advance: { agreedPaise: wo.advancePaise, outstandingPaise: outstanding, onLedgerPaise: onLedger, defaultPaise },
+    advance: { agreedPaise: wo.advancePaise + opening.appliedPaise, outstandingPaise: outstanding, onLedgerPaise: onLedger, defaultPaise },
   };
 }
 
@@ -550,7 +554,7 @@ async function recheckAdvance(tx: Tx, b: RaBillDetail): Promise<void> {
     throw new DomainError('ADVANCE_NOT_PAID', 422, `The contractor's advance ledger (1140) now shows only ${formatINR(onLedger)} to recover; send the bill back and reduce its advance recovery`);
   }
   const [wo] = await tx.select({ advancePaise: workOrders.advancePaise }).from(workOrders).where(eq(workOrders.id, b.workOrderId));
-  const outstanding = Math.max(0, wo!.advancePaise - (await advanceRecovered(tx, b.workOrderId, b.id)));
+  const outstanding = Math.max(0, wo!.advancePaise + (await openingApplied(tx, b.workOrderId)).appliedPaise - (await advanceRecovered(tx, b.workOrderId, b.id)));
   if (b.advanceRecoveryPaise > outstanding) {
     throw new DomainError('ADVANCE_EXCEEDS_OUTSTANDING', 422, `Only ${formatINR(outstanding)} of the work order's advance is still to be recovered`);
   }

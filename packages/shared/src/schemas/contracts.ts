@@ -657,3 +657,17 @@ export type WoFromJob = z.infer<typeof woFromJobSchema>;
 
 /** POST /api/work-orders/:id/copy-job-measurement. */
 export const copyJobMeasurementSchema = z.object({ jobMeasurementId: uuid }).strict();
+
+// --- Pass 12, 4.3: an opening contractor advance applied to a work order ---------------------------
+
+/** POST /api/work-orders/:id/opening-advance. `recoveryBps` is used when the order's own share is 0 (10% when left out). */
+export const openingAdvanceApplySchema = z
+  .object({
+    openingRowId: uuid,
+    amountPaise: z.number().int().min(1).max(MAX_LINE_PAISE),
+    recoveryBps: z.number().int().min(1).max(10000).optional(),
+  })
+  .strict();
+export type OpeningAdvanceApply = z.infer<typeof openingAdvanceApplySchema>;
+/** The recovery share offered when the order has none of its own. */
+export const OPENING_ADVANCE_DEFAULT_RECOVERY_BPS = 1000;

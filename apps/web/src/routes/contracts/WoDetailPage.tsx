@@ -60,6 +60,7 @@ import { WoShareButton } from './ContractorShare';
 import { PayAdvanceButton } from './PayAdvanceDialog';
 import { WoBeforeErp } from './WoBeforeErp';
 import { CopyClientMeasurement, JobLineNote } from './WoJobLinks';
+import { OpeningAdvanceCard } from './OpeningAdvance';
 import { CloseAcknowledge, FinalAccountCard, finalAccountKey } from './WoFinalAccount';
 import { openVariation, VariationsCard, VaryOrderButton } from './WoVariation';
 
@@ -604,6 +605,7 @@ function WoView({ wo, edit, onConflict }: { wo: WoDetail; edit: () => void; onCo
             </Card>
           )}
           {issued && wo.workStatus === 'open' && (me.role === 'owner' || me.role === 'manager') && wo.items.some((i) => i.jobLineId) && <CopyClientMeasurement woId={wo.id} />}
+          {issued && hasMoney && <OpeningAdvanceCard wo={wo} canApply={wo.workStatus === 'open' && (me.role === 'owner' || me.role === 'accountant')} canRemove={me.role === 'owner'} />}
           {issued && office && <WoBeforeErp wo={wo} canEnter={wo.workStatus === 'open' && can(me.role, 'contracts.manage')} />}
           {issued && office && <FinalAccountCard woId={wo.id} />}
           <DocHistory title="Timeline" history={wo.history} created={{ at: wo.createdAt, by: wo.createdByName }} stepLabels={WO_STEPS} statusOf={woStatusOf} />

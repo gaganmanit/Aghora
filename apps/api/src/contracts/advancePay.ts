@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { CONTRACTOR_ADVANCES_ACCOUNT, ERROR_MESSAGES, payablePaySchema, voucherCreateSchema, type PayablePay } from '@aghora/shared';
+import { CONTRACTOR_ADVANCES_ACCOUNT, ERROR_MESSAGES, OPENING_ADVANCE_DEFAULT_RECOVERY_BPS, openingAdvanceApplySchema, payablePaySchema, voucherCreateSchema, type OpeningAdvanceApply, type PayablePay } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import type { Actor } from '../accounting/posting.js';
 import { rupeesText } from '../alerts/text.js';
@@ -9,8 +9,10 @@ import { docNotFound, withPeople } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
-import { workOrders } from '../db/schema/contracts.js';
+import { accounts, journalEntries, journalLines, openingBalanceRows, openingBalances } from '../db/schema/accounting.js';
+import { workOrderOpeningAdvances, workOrders } from '../db/schema/contracts.js';
+import { appliedByRow, openingApplied } from './openingApplied.js';
+import { advanceRecovered } from './work-orders.js';
 import { voucherLines, vouchers } from '../db/schema/vouchers.js';
 import { DomainError } from '../errors.js';
 import { cashWarningsFor } from '../vouchers/cashLimits.js';
@@ -20,6 +22,7 @@ import { actorAndAudit, type AuditInfo } from './common.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const linkBody = z.object({ workOrderId: z.string().uuid() }).strict();
+const applyParams = z.object({ id: z.string().uuid(), applyId: z.string().uuid() });
 
 /** The agreed advance of a work order: what is paid, what waits for approval, and what Pay advance would pay now. */
 export interface AdvancePayable {
@@ -38,11 +41,12 @@ interface AdvanceOrder {
   contractorId: string;
   projectId: string;
   advancePaise: number;
+  advanceRecoveryBps?: number;
 }
 
 async function loadOrder(db: DbOrTx, id: string, lock = false): Promise<AdvanceOrder> {
   const q = db
-    .select({ id: workOrders.id, docNo: workOrders.docNo, status: workOrders.status, contractorId: workOrders.contractorId, projectId: workOrders.projectId, advancePaise: workOrders.advancePaise })
+    .select({ id: workOrders.id, docNo: workOrders.docNo, status: workOrders.status, contractorId: workOrders.contractorId, projectId: workOrders.projectId, advancePaise: workOrders.advancePaise, advanceRecoveryBps: workOrders.advanceRecoveryBps })
     .from(workOrders)
     .where(eq(workOrders.id, id));
   const [wo] = lock ? await q.for('update') : await q;
@@ -90,15 +94,98 @@ export async function advancePayable(db: DbOrTx, wo: AdvanceOrder): Promise<Adva
         eq(voucherLines.accountId, advances.id),
       ),
     );
-  const paidPaise = Math.max(0, Number(paid?.v ?? 0));
+  // Pass 12, 4.3: an opening advance applied to this order counts as agreed and paid on it; one
+  // applied to any order of the contractor on this site no longer counts as not linked.
+  const { appliedPaise } = await openingApplied(db, wo.id);
+  const [onSite] = await db
+    .select({ v: sql<string>`coalesce(sum(${workOrderOpeningAdvances.amountPaise}), 0)::text` })
+    .from(workOrderOpeningAdvances)
+    .innerJoin(openingBalanceRows, eq(openingBalanceRows.id, workOrderOpeningAdvances.openingRowId))
+    .where(and(eq(openingBalanceRows.partyId, wo.contractorId), eq(openingBalanceRows.projectId, wo.projectId)));
+  const paidPaise = Math.max(0, Number(paid?.v ?? 0)) + appliedPaise;
   const waitingPaise = Math.max(0, Number(waiting?.v ?? 0));
+  const agreedPaise = wo.advancePaise + appliedPaise;
   return {
-    agreedPaise: wo.advancePaise,
+    agreedPaise,
     paidPaise,
     waitingPaise,
-    payNowPaise: Math.max(0, wo.advancePaise - paidPaise - waitingPaise),
-    unlinkedPaise: Math.max(0, Number(unlinked?.v ?? 0)),
+    payNowPaise: Math.max(0, agreedPaise - paidPaise - waitingPaise),
+    unlinkedPaise: Math.max(0, Number(unlinked?.v ?? 0) - Number(onSite?.v ?? 0)),
   };
+}
+
+// --- Pass 12, 4.3: an opening contractor advance applied to a work order --------------------------
+
+/** An advance to the contractor in the posted opening, with what is applied to orders and what is left. */
+export interface OpeningAdvanceRow {
+  openingRowId: string;
+  openingNo: string | null;
+  asOf: string;
+  projectId: string | null;
+  amountPaise: number;
+  appliedPaise: number;
+  leftPaise: number;
+}
+
+/**
+ * The rows of the posted opening that are advances paid (1140) to `contractorId`, on `projectId` or
+ * on no project, each with what is left: the row's amount less what is applied to any work order.
+ */
+export async function openingAdvancesOf(db: DbOrTx, contractorId: string, projectId: string): Promise<OpeningAdvanceRow[]> {
+  const advances = await systemAccount(db, CONTRACTOR_ADVANCES_ACCOUNT);
+  const rows = await db
+    .select({ id: openingBalanceRows.id, docNo: openingBalances.docNo, asOf: openingBalances.asOf, projectId: openingBalanceRows.projectId, amount: sql<number>`(${openingBalanceRows.debitPaise} - ${openingBalanceRows.creditPaise})`.mapWith(Number) })
+    .from(openingBalanceRows)
+    .innerJoin(openingBalances, eq(openingBalances.id, openingBalanceRows.openingId))
+    .where(
+      and(
+        eq(openingBalances.status, 'posted'),
+        eq(openingBalanceRows.partyId, contractorId),
+        sql`(${openingBalanceRows.projectId} is null or ${openingBalanceRows.projectId} = ${projectId})`,
+        sql`((${openingBalanceRows.section} = 'party_dues' and ${openingBalanceRows.ref}->>'kind' = 'advance_paid') or ${openingBalanceRows.accountId} = ${advances.id})`,
+        sql`${openingBalanceRows.debitPaise} > ${openingBalanceRows.creditPaise}`,
+      ),
+    )
+    .orderBy(asc(openingBalanceRows.lineNo));
+  const applied = await appliedByRow(db, rows.map((r) => r.id));
+  return rows.map((r) => {
+    const a = applied.get(r.id) ?? 0;
+    return { openingRowId: r.id, openingNo: r.docNo, asOf: r.asOf, projectId: r.projectId, amountPaise: r.amount, appliedPaise: a, leftPaise: Math.max(0, r.amount - a) };
+  });
+}
+
+/**
+ * Applies part or all of an opening advance to an issued work order (owner or accountant). The order
+ * and the opening row are locked; the row must be an advance of the order's contractor in the posted
+ * opening, on the order's site or none (ADVANCE_LINK_NOT_ADVANCE), and the amount not above what is
+ * left (OPENING_ADVANCE_MORE_THAN_LEFT). The voucher, the opening and its entry are not changed.
+ */
+export async function applyOpeningAdvance(tx: Tx, woId: string, input: OpeningAdvanceApply, actor: Actor, audit: AuditInfo = {}) {
+  const wo = await loadOrder(tx, woId, true);
+  if (wo.status !== 'posted') throw new DomainError('ADVANCE_NOT_ISSUED', 409, ERROR_MESSAGES.ADVANCE_NOT_ISSUED);
+  const [locked] = await tx.select({ id: openingBalanceRows.id }).from(openingBalanceRows).where(eq(openingBalanceRows.id, input.openingRowId)).for('update');
+  const row = locked ? (await openingAdvancesOf(tx, wo.contractorId, wo.projectId)).find((r) => r.openingRowId === locked.id) : undefined;
+  if (!row) throw new DomainError('ADVANCE_LINK_NOT_ADVANCE', 422, ERROR_MESSAGES.ADVANCE_LINK_NOT_ADVANCE);
+  if (input.amountPaise > row.leftPaise) throw new DomainError('OPENING_ADVANCE_MORE_THAN_LEFT', 422, ERROR_MESSAGES.OPENING_ADVANCE_MORE_THAN_LEFT(rupeesText(row.leftPaise)));
+  const recoveryBps = input.recoveryBps ?? (wo.advanceRecoveryBps ? wo.advanceRecoveryBps : OPENING_ADVANCE_DEFAULT_RECOVERY_BPS);
+  const [made] = await tx.insert(workOrderOpeningAdvances).values({ workOrderId: wo.id, openingRowId: row.openingRowId, amountPaise: input.amountPaise, recoveryBps, appliedBy: actor.id }).returning();
+  await writeAudit(tx, { actor, ...audit, action: 'apply_opening_advance', entity: 'work_orders', entityId: wo.id, after: { ...made, workOrderNo: wo.docNo, openingNo: row.openingNo } });
+  return { applied: made!, payable: await advancePayable(tx, wo) };
+}
+
+/**
+ * Takes an applied opening advance off the order (owner), only while none of it is recovered: the
+ * order's recoveries must still fit in what is paid on it without this amount (OPENING_ADVANCE_RECOVERED).
+ */
+export async function removeOpeningAdvance(tx: Tx, woId: string, applyId: string, actor: Actor, audit: AuditInfo = {}) {
+  const wo = await loadOrder(tx, woId, true);
+  const [a] = await tx.select().from(workOrderOpeningAdvances).where(and(eq(workOrderOpeningAdvances.id, applyId), eq(workOrderOpeningAdvances.workOrderId, wo.id)));
+  if (!a) throw docNotFound();
+  const due = await advancePayable(tx, wo);
+  if ((await advanceRecovered(tx, wo.id)) > due.paidPaise - a.amountPaise) throw new DomainError('OPENING_ADVANCE_RECOVERED', 409, ERROR_MESSAGES.OPENING_ADVANCE_RECOVERED);
+  await tx.delete(workOrderOpeningAdvances).where(eq(workOrderOpeningAdvances.id, a.id));
+  await writeAudit(tx, { actor, ...audit, action: 'remove_opening_advance', entity: 'work_orders', entityId: wo.id, before: a });
+  return advancePayable(tx, wo);
 }
 
 /** A posted payment of an advance to the order's contractor on its site that names no work order. */
@@ -242,6 +329,26 @@ export async function advancePayRoutes(app: FastifyInstance): Promise<void> {
     reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
     return unlinkedAdvancePayments(app.db, await loadOrder(app.db, id));
+  });
+
+  /** Pass 12, 4.3: the contractor's advances from before the ERP that this order can take (left above 0). */
+  app.get('/api/work-orders/:id/opening-advances', { preHandler: [app.authenticate, requireRole('owner', 'manager', 'accountant')] }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const wo = await loadOrder(app.db, idParams.parse(req.params).id);
+    return (await openingAdvancesOf(app.db, wo.contractorId, wo.projectId)).filter((r) => r.leftPaise > 0);
+  });
+
+  app.post('/api/work-orders/:id/opening-advance', { preHandler: [app.authenticate, requireRole('owner', 'accountant')] }, async (req, reply) => {
+    const { id } = idParams.parse(req.params);
+    const body = openingAdvanceApplySchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    return reply.status(201).send(await app.db.transaction((tx) => applyOpeningAdvance(tx, id, body, actor, audit)));
+  });
+
+  app.delete('/api/work-orders/:id/opening-advance/:applyId', { preHandler: [app.authenticate, requireRole('owner')] }, async (req) => {
+    const { id, applyId } = applyParams.parse(req.params);
+    const { actor, audit } = actorAndAudit(req);
+    return app.db.transaction((tx) => removeOpeningAdvance(tx, id, applyId, actor, audit));
   });
 
   /** Re-review: "Link to work order" on an advance paid the old way (owner and accountant). */

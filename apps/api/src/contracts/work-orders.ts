@@ -65,6 +65,7 @@ import { assertFinalAccountClosable } from './finalAccount.js';
 import { DomainError, conflict } from '../errors.js';
 import { beforeErpQtyByItem } from './beforeErp.js';
 import { bookings, jobLines } from '../db/schema/sales.js';
+import { openingApplied } from './openingApplied.js';
 import { actorAndAudit, forbidden, loadContractor, omit, partyBalance, qtyOut, type AuditInfo } from './common.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
 import { variationsOf } from './variations.js';
@@ -432,6 +433,8 @@ export async function getWorkOrder(db: DbOrTx, id: string) {
     .orderBy(desc(raBills.raSeq));
   const posted = bills.filter((b) => b.status === 'posted');
   const recovered = await advanceRecovered(db, id);
+  // Pass 12, 4.3: advances from before the ERP applied to this order.
+  const opening = await openingApplied(db, id);
   return {
     ...h,
     contractor: contractor!,
@@ -444,7 +447,9 @@ export async function getWorkOrder(db: DbOrTx, id: string) {
     retentionHeldPaise: posted.reduce((s, b) => s + b.retentionPaise, 0),
     verifiedValuePaise: items.reduce((s, i) => s + i.verifiedValuePaise, 0),
     advanceRecoveredPaise: recovered,
-    advanceOutstandingPaise: Math.max(0, h.advancePaise - recovered),
+    advanceOutstandingPaise: Math.max(0, h.advancePaise + opening.appliedPaise - recovered),
+    openingAdvanceAppliedPaise: opening.appliedPaise,
+    openingAdvances: opening.rows,
     advancePaidPaise: Math.max(0, await partyBalance(db, CONTRACTOR_ADVANCES_ACCOUNT, h.contractorId)),
     hasRateOverride: items.some((i) => i.rateOverride),
     /** Variations not discarded (Pass 7, 4.3): approved ones changed the items above. */
@@ -485,7 +490,7 @@ export async function listWorkOrders(
     .then((rows) => rows.map((r) => ({ ...r, billedGrossPaise: Number(r.billedGrossPaise) })));
 }
 
-const MONEY_HEADER = ['valuePaise', 'advancePaise', 'advanceRecoveryBps', 'retentionBps', 'tdsSection', 'billedGrossPaise', 'retentionHeldPaise', 'verifiedValuePaise', 'advanceRecoveredPaise', 'advanceOutstandingPaise', 'advancePaidPaise', 'hasRateOverride', 'terms'];
+const MONEY_HEADER = ['valuePaise', 'advancePaise', 'advanceRecoveryBps', 'retentionBps', 'tdsSection', 'billedGrossPaise', 'retentionHeldPaise', 'verifiedValuePaise', 'advanceRecoveredPaise', 'advanceOutstandingPaise', 'advancePaidPaise', 'hasRateOverride', 'terms', 'openingAdvanceAppliedPaise', 'openingAdvances'];
 const MONEY_ITEM = ['ratePaise', 'cardRatePaise', 'amountPaise', 'verifiedValuePaise', 'rateOverride', 'gstBps', 'sac', 'overCostReason'];
 
 /** A work order as a supervisor sees it: scope and quantities, no rates, values or bills. */

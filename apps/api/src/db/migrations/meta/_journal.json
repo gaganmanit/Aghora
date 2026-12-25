@@ -1009,6 +1009,13 @@
       "when": 1797311100000,
       "tag": "0155_work_order_job_lines",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1797311200000,
+      "tag": "0156_work_order_opening_advances",
+      "breakpoints": true
     }
   ]
 }

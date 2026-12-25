@@ -633,5 +633,8 @@ export const ERROR_MESSAGES = {
   /** 4.2: `line` is "Line 1 (Interior paint)"; `rate` and `cost` are "₹14.00 per sq ft". */
   WO_RATE_ABOVE_COST_REASON: (line: string, rate: string, cost: string) => `${line}: his rate ${rate} is above our cost ${cost}. Say why it is agreed (5 to 300 characters), or lower the rate.`,
   JOB_MEASUREMENT_COPIED: "This client measurement is already copied into the contractor's book for this order. Open that copy instead.",
+  /** 4.3: `left` is "₹4,000". */
+  OPENING_ADVANCE_MORE_THAN_LEFT: (left: string) => `Only ${left} of this advance from before the ERP is left to apply. Apply ${left} or less.`,
+  OPENING_ADVANCE_RECOVERED: "Part of this advance is already recovered on an RA bill, so it cannot be taken off the order. It is recovered on the order's next bills.",
   NOTHING_TO_COPY: "Nothing on this client measurement can be copied: none of its lines is on this order in the same kind of unit. Link the job's lines to this order first.",
 } as const;
