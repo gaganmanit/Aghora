@@ -176,9 +176,11 @@ export async function markAttendance(
   const here = input.entries.filter((e) => !elsewhere.has(e.partyId));
 
   const changed = () => conflict('ATTENDANCE_CHANGED');
-  const byParty = new Map(existing.map(row => [row.partyId, row]));
+  // Pass 12, 3.4: what the screen showed is checked against this job's rows only; a half day
+  // shared from another job is guarded by that row's lock above.
+  const byParty = new Map(existing.filter((row) => row.projectId === projectId).map(row => [row.partyId, row]));
   for (const entry of input.entries) {
-    if (entry.expected === undefined) continue;
+    if (entry.expected === undefined || elsewhere.has(entry.partyId)) continue;
     const row = byParty.get(entry.partyId);
     if (entry.expected === null) {
       if (row) throw changed();

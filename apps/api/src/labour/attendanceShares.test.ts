@@ -70,6 +70,17 @@ describe('half a day on each of two jobs (3.4)', () => {
     expect(wages.reduce((s, l) => s + l.debit, 0)).toBe(sheet.totalPaise);
   });
 
+  it('marked from the screen, which showed no row here, the half is shared', async () => {
+    const suresh = await labourer();
+    ok(await mark(w.projectId, '2026-03-13', suresh, 'H'));
+    // The attendance screen sends what it showed for this job: no row (expected null).
+    const res = ok(await go(w.manager, 'PUT', `/api/projects/${jobB}/attendance/2026-03-13`, { entries: [{ partyId: suresh, status: 'H', otHours: '0', expected: null }] }));
+    expect(res.shared).toEqual([expect.objectContaining({ partyId: suresh, paidOnProjectId: w.projectId })]);
+    // A screen that showed a row here which is gone is still refused as changed.
+    const other = await labourer();
+    refused(await go(w.manager, 'PUT', `/api/projects/${jobB}/attendance/2026-03-13`, { entries: [{ partyId: other, status: 'P', otHours: '0', expected: { status: 'P', otHours: '0', taskId: null } }] }), 409, 'ATTENDANCE_CHANGED');
+  });
+
   it('a third row is refused', async () => {
     const suresh = await labourer();
     ok(await mark(w.projectId, '2026-03-05', suresh, 'H'));
