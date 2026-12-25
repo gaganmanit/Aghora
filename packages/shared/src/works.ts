@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dateSchema } from "./schemas/accounting";
 import { mbLineSchema, type MeasureType } from "./schemas/contracts";
 import type { Trade, TradeUnit } from "./trades";
 
@@ -76,3 +77,32 @@ export interface MeasureRow {
   qty: string;
   deduction: boolean;
 }
+
+// --- 1.4: the client's measurement book against the job's lines -------------------------------
+
+/** A verified sheet's number: JM/{fy}/{seq}. */
+export const JOB_MEASUREMENT_PREFIX = "JM";
+
+const uuid = z.string().uuid();
+
+/** One row of a client's measurement sheet: a measurement row on one of the job's lines. */
+export const jobMeasureRowSchema = measureRowSchema.extend({ jobLineId: uuid }).strict();
+export type JobMeasureRowInput = z.infer<typeof jobMeasureRowSchema>;
+
+const jobMeasurementFields = {
+  measuredOn: dateSchema,
+  note: z.string().trim().min(1).max(1000).nullish(),
+  rows: z.array(jobMeasureRowSchema).min(1, "Record at least one measurement").max(300, "Up to 300 rows on one sheet"),
+};
+
+/** POST /api/job-measurements. A phone may send it twice: the request id returns the first sheet. */
+export const jobMeasurementCreateSchema = z.object({ bookingId: uuid, ...jobMeasurementFields, requestId: uuid }).strict();
+export type JobMeasurementCreate = z.infer<typeof jobMeasurementCreateSchema>;
+
+/** PATCH /api/job-measurements/:id (the maker, while a draft); `rows` replaces all rows. */
+export const jobMeasurementPatchSchema = z
+  .object(jobMeasurementFields)
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, "Nothing to update");
+export type JobMeasurementPatch = z.infer<typeof jobMeasurementPatchSchema>;

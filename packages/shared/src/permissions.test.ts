@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIONS, can, canTransition, checkDocTransition, checkTransition, DOC_STATUSES, PERMISSIONS, ROLES, type Action, type Permission, type Role } from "./permissions";
+import { ACTIONS, can, canTransition, checkDocTransition, checkTransition, DOC_CREATE_PERMISSION, DOC_STATUSES, pendingAction, PERMISSIONS, ROLES, type Action, type Permission, type Role } from "./permissions";
 
 const EXPECTED: Record<Permission, Role[]> = {
   "masters.write": ["owner", "manager", "accountant"],
@@ -178,5 +178,25 @@ describe("site cash (Pass 8, 3.7): a manager checks, the owner or accountant app
     expect(checkDocTransition("site_cash", "manager", "verify", { ...base, creatorRole: "manager", status: "submitted", isCreator: true })).toMatchObject({ ok: false, code: "SELF_VERIFY" });
     expect(checkDocTransition("site_cash", "owner", "approve", { ...base, creatorRole: "owner", status: "verified", isCreator: true })).toMatchObject({ ok: false, code: "SELF_APPROVE" });
     expect(checkDocTransition("site_cash", "accountant", "approve", { ...base, status: "submitted" })).toMatchObject({ ok: false, code: "INVALID_TRANSITION" });
+  });
+});
+
+describe("Pass 12, 1.4: the client's measurement book", () => {
+  it("a job measurement follows the measurement book's rules", () => {
+    for (const role of ROLES) {
+      for (const action of ACTIONS) {
+        for (const status of DOC_STATUSES) {
+          for (const isCreator of [true, false]) {
+            for (const ownerSelfApprove of [true, false]) {
+              const c = { status, isCreator, ownerSelfApprove };
+              expect(checkDocTransition("job_measurement", role, action, c), `${role} ${action} ${status}`).toEqual(checkDocTransition("measurement", role, action, c));
+            }
+          }
+        }
+      }
+    }
+    expect(DOC_CREATE_PERMISSION.job_measurement).toBe("mb.record");
+    expect(pendingAction("job_measurement", "submitted")).toBe("approve");
+    expect(pendingAction("job_measurement", "draft")).toBeUndefined();
   });
 });

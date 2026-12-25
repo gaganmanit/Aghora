@@ -133,6 +133,8 @@ export const DOC_TYPES = [
   "sales_credit_note",
   // Pass 11, 1.1: the firm's one opening document (balances on the day the books start).
   "opening_balance",
+  // Pass 12, 1.4: the client's measurement book against a works job's lines.
+  "job_measurement",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -171,6 +173,7 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   lead: "crm.manage",
   sales_credit_note: "bills.create",
   opening_balance: "vouchers.create",
+  job_measurement: "mb.record",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
@@ -444,6 +447,7 @@ export function checkDocTransition(docType: DocType, role: Role, action: Action,
   switch (docType) {
     case "indent":
     case "measurement":
+    case "job_measurement":
     case "dpr":
       // One check by an owner or manager who did not make it: verify-and-lock (measurement), review (DPR).
       return checkIndent(role, action, c);
@@ -478,7 +482,7 @@ export function canDocTransition(docType: DocType, role: Role, action: Action, c
 /** The step a document waiting in `status` needs next (for the approval inbox), if any. */
 export function pendingAction(docType: DocType, status: DocStatus): Action | undefined {
   if (docType === "grn" || docType === "vendor_verification" || docType === "attendance_day" || docType === "asset_verification" || docType === "channel_partner" || NO_WORKFLOW_DOCS.includes(docType)) return undefined;
-  if (docType === "indent" || docType === "measurement" || docType === "dpr" || docType === "quotation" || (SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return status === "submitted" ? "approve" : undefined;
+  if (docType === "indent" || docType === "measurement" || docType === "job_measurement" || docType === "dpr" || docType === "quotation" || (SITE_APPROVAL_DOCS as readonly DocType[]).includes(docType)) return status === "submitted" ? "approve" : undefined;
   return status === "submitted" ? "verify" : status === "verified" ? "approve" : undefined;
 }
 

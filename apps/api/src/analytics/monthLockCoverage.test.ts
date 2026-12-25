@@ -46,6 +46,10 @@ describe('posting document types come from the registry', () => {
       if (/\bpostEntry\)?\(/.test(getDocType(t).post.toString())) expect(posting, t).toContain(t);
     }
     expect(posting).toEqual(expect.arrayContaining(['voucher', 'purchase_bill', 'sales_invoice', 'wage_sheet', 'grn', 'ra_bill', 'debit_note', 'wastage', 'stock_audit', 'asset_writeoff', 'site_cash', 'stock_transfer', 'opening_balance']));
+    // Pass 12, 1.4: the client's measurement book numbers and locks a sheet; it posts nothing.
+    expect(isRegisteredDocType('job_measurement')).toBe(true);
+    expect(getDocType('job_measurement').postsToLedger).toBe(false);
+    expect(posting).not.toContain('job_measurement');
   });
 
   it('every posting type links to its own page', () => {

@@ -151,6 +151,8 @@ export const CONFLICT_MESSAGES = {
   TRADE_RATE_CHANGED: RECOVERY.changed('trade rate') + ' Check its rates first.',
   // Pass 11, Group 3.
   SITE_FLOAT_REQUEST_CHANGED: RECOVERY.savedDifferently('site float'),
+  // Pass 12, Group 1.
+  JOB_MEASUREMENT_REQUEST_CHANGED: RECOVERY.savedDifferently('measurement'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -572,5 +574,7 @@ export const ERROR_MESSAGES = {
   // Pass 12, Group 1: the job's lines, the client's measurement book and the Job screen.
   JOB_NOT_WORKS: 'This booking is not trade works. Job lines and measurements are only for bookings made from a trade works quotation.',
   COPY_WORKS_ONLY: 'Only a trade works quotation can be copied to another lead. Make a new whole-house quotation for that lead instead.',
+  /** `lines`: "Interior paint: 1,520 of 1,450 sq ft", one per line, joined with "; ". */
+  JOB_MEASURE_OVER_QUOTED: (lines: string) => `${lines}. Say why it is accepted, and add an extra for the excess.`,
   LINE_ROWS_NOT_ABOVE_ZERO: (line: number) => `Line ${line}: the rows come to zero or less. Check the deductions, or remove the rows and type the quantity.`,
 } as const;

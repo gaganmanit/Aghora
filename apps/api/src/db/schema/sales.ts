@@ -902,3 +902,60 @@ export const jobLines = pgTable(
     index('job_lines_booking_idx').on(t.bookingId),
   ],
 );
+
+/**
+ * Pass 12, 1.4 (0136): the client's measurement book against the job's lines. A sheet is verified
+ * (JM/{fy}/{seq}) by an owner or a manager who did not make it; 1.5 files the client's signed copy.
+ */
+export const jobMeasurements = pgTable(
+  'job_measurements',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    docNo: text('doc_no').unique('job_measurements_doc_no_unique'),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    projectId: uuid('project_id').notNull().references(() => projects.id),
+    measuredOn: date('measured_on').notNull(),
+    note: text('note'),
+    status: text('status', { enum: DOC_STATUSES }).notNull().default('draft'),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    /** 1.5: the client's signed sheet, filed in Documents. */
+    signedDocumentId: uuid('signed_document_id').references(() => dmsDocuments.id),
+    signedBy: uuid('signed_by').references(() => users.id),
+    signedAt: timestamp('signed_at', { withTimezone: true }),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
+    ...created(),
+  },
+  (t) => [
+    statusCheck('job_measurements_status_check', t.status),
+    check('job_measurements_numbered_check', sql`${t.status} <> 'posted' or (${t.docNo} is not null and ${t.verifiedAt} is not null)`),
+    check('job_measurements_signed_check', sql`((${t.signedDocumentId} is null) = (${t.signedAt} is null)) and ((${t.signedAt} is null) = (${t.signedBy} is null)) and (${t.signedDocumentId} is null or ${t.status} = 'posted')`),
+    check('job_measurements_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+    uniqueIndex('job_measurements_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
+    index('job_measurements_booking_idx').on(t.bookingId, t.status),
+  ],
+);
+
+/** Pass 12, 1.4 (0136): a sheet's rows, each on one job line; the quantity is worked out by the API. */
+export const jobMeasurementRows = pgTable(
+  'job_measurement_rows',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    measurementId: uuid('measurement_id').notNull().references(() => jobMeasurements.id),
+    rowNo: integer('row_no').notNull(),
+    jobLineId: uuid('job_line_id').notNull().references(() => jobLines.id),
+    place: text('place'),
+    nos: numeric('nos', { precision: 12, scale: 3 }).notNull().default('1'),
+    length: numeric('length', { precision: 12, scale: 3 }),
+    breadth: numeric('breadth', { precision: 12, scale: 3 }),
+    height: numeric('height', { precision: 12, scale: 3 }),
+    /** Signed: a deduction is negative. */
+    qty: area('qty').notNull(),
+    deduction: boolean('deduction').notNull().default(false),
+  },
+  (t) => [
+    unique('job_measurement_rows_row_unique').on(t.measurementId, t.rowNo),
+    check('job_measurement_rows_sign_check', sql`(${t.deduction} and ${t.qty} < 0) or (not ${t.deduction} and ${t.qty} > 0)`),
+    index('job_measurement_rows_line_idx').on(t.jobLineId),
+  ],
+);

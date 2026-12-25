@@ -1,7 +1,8 @@
 import { expect } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
 import { addDays } from '../sales/common.js';
-import { call, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { call, SAMPLE, upload, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { userProjects } from '../db/schema/identity.js';
 
 /** Pass 12: a works quotation drafted, approved, sent, accepted and converted. Fictional names and rates. */
 const ok = (res: { statusCode: number; body: string; json(): any }, status = 200) => {
@@ -50,4 +51,15 @@ export async function bookedTurnkey(world: VoucherWorld, name: string, phone: st
     project: { code: `TK-${phone.slice(-4)}`, name: 'Fictional house', siteAddress: 'Bhopal', stateCode: '23' }, bookingDate: todayIst(),
   }), 201);
   return { quotation: q, booking: b };
+}
+
+/** Puts `userId` on the site `projectId` (a supervisor sees only their sites). */
+export async function onSite(world: VoucherWorld, userId: string, projectId: string) {
+  await world.db.insert(userProjects).values({ userId, projectId }).onConflictDoNothing();
+}
+
+/** A site photo on a draft document, uploaded as `user`. */
+export async function photo(world: VoucherWorld, user: Signed, docType: string, docId: string) {
+  const res = await upload(world.app, user, { docType, docId }, { filename: 'site.jpg', content: SAMPLE.jpeg, contentType: 'image/jpeg' });
+  expect(res.statusCode, res.body).toBe(201);
 }

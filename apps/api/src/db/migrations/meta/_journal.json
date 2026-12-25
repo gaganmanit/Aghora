@@ -897,6 +897,13 @@
       "when": 1797309100000,
       "tag": "0135_quotation_line_measures",
       "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1797309200000,
+      "tag": "0136_job_measurements",
+      "breakpoints": true
     }
   ]
 }
