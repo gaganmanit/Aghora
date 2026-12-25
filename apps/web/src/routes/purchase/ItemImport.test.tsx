@@ -57,7 +57,7 @@ describe('add items from a list', () => {
     expectEachMessageOnce(dialog);
     await userEvent.click(within(table).getByRole('checkbox', { name: 'Add row 2 anyway' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add 2 items' }));
-    await waitFor(() => expect(imported).toEqual({ csv: CSV, createAnyway: [2] }));
+    await waitFor(() => expect(imported).toEqual({ csv: CSV, createAnyway: [2], requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 

@@ -146,6 +146,7 @@ export const CONFLICT_MESSAGES = {
   // Pass 11, Group 1.
   OPENING_REQUEST_CHANGED: RECOVERY.savedDifferently('opening balances'),
   OPENING_CHANGED: RECOVERY.changed('opening balances') + ' Check the rows and totals first.',
+  IMPORT_REQUEST_CHANGED: RECOVERY.savedDifferently('list'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -457,4 +458,9 @@ export const ERROR_MESSAGES = {
   BANK_CODES_FULL: 'There is no free code left for a bank ledger (1121 to 1149). Make an unused bank ledger inactive, or ask for help.',
   BANK_ACCOUNT_EXISTS: (name: string) => `${name} is already in the books with these last digits. Use it, or check the number.`,
   TAN_INVALID: 'A TAN is 4 letters, 5 digits and a letter, like BPLA12345C.',
+  IMPORT_HEADER: (header: string) => `The first line must start with ${header}`,
+  IMPORT_NO_ROWS: 'The list has no rows under the first line',
+  IMPORT_TOO_MANY: (max: number) => `Up to ${max} rows at a time. Split the list.`,
+  IMPORT_FORMULA: 'A cell starts like a spreadsheet formula (=, +, - or @). Remove that character.',
+  IMPORT_LIST_HAS_ERRORS: 'Some rows of the list have mistakes. Correct them, then add the list again.',
 } as const;

@@ -430,7 +430,8 @@ export interface ItemImportRow {
 }
 
 /** Text a spreadsheet would run as a formula (the same guard as csvCell, on the way in). */
-const FORMULA_RE = /^[\t\r\n]|^\s*[=+\-@]/;
+export const CSV_FORMULA_RE = /^[\t\r\n]|^\s*[=+\-@]/;
+const FORMULA_RE = CSV_FORMULA_RE;
 
 /**
  * Reads the item list. Header problems refuse the whole list; each row is checked on its own
