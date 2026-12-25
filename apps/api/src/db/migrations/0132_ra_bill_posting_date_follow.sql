@@ -6,7 +6,8 @@
 -- Also, when the bill date changes, the posting date is unchanged and the bill was posted on its own
 -- date, the posting date follows the bill date, unless the writer sets posting dates itself (this
 -- pass's code sets aghora.ra_posting_date_aware for its transaction). A bill posted late keeps its
--- posting date. Only the function changes; the trigger from 0126 stays. Re-runnable.
+-- posting date. The function is replaced and the 0126 trigger made again on it, so the file runs on
+-- its own. Re-runnable.
 CREATE OR REPLACE FUNCTION ra_bills_fill_posting_date() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

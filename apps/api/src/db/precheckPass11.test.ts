@@ -1,0 +1,116 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq, sql } from 'drizzle-orm';
+import { postedBill } from '../bills/testing.js';
+import { accounts } from './schema/accounting.js';
+import { raBills } from './schema/contracts.js';
+import { users } from './schema/identity.js';
+import { billWorld, call, type BillWorld } from '../test/fixtures.js';
+import { contractor, issuedWorkOrder, postedRaBill, verifiedMeasurement } from '../test/workOrders.js';
+import { systemAccount } from '../accounting/accounts.js';
+
+/**
+ * Pass 11 review I-3: the sections of docs/reviews/pass-11/precheck.sql that must find something
+ * when it is there, run as written: the phone clash pairs 0128 leaves (M-6), entries before the
+ * posted opening and supplier bills already in its old dues (C-1), and RA bills whose journal is
+ * not on their posting date after a roll-forward from a Pass 10 image (M-14). Names are fictional.
+ */
+const PRECHECK = fileURLToPath(new URL('../../../../docs/reviews/pass-11/precheck.sql', import.meta.url));
+const FILE = readFileSync(PRECHECK, 'utf8');
+
+/** The statements of a pre-check section, from its `\echo '== id.` line to the next psql line. */
+function section(id: string): string[] {
+  const lines = FILE.split('\n');
+  const start = lines.findIndex((l) => l.startsWith(`\\echo '== ${id}.`));
+  expect(start, `section ${id}`).toBeGreaterThan(-1);
+  const end = lines.findIndex((l, i) => i > start && (l.startsWith('\\') || l.startsWith('rollback;')));
+  return lines.slice(start + 1, end).join('\n').split(/;\s*\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('--'));
+}
+
+const ok = (res: { statusCode: number; body: string }, status = 200) => {
+  expect(res.statusCode, res.body).toBe(status);
+  return JSON.parse(res.body);
+};
+
+let w: BillWorld;
+let raEntryId: string;
+const run = async (q: string) => (await w.db.execute(sql.raw(q))).rows as Array<Record<string, unknown>>;
+
+beforeAll(async () => {
+  w = await billWorld();
+}, 120_000);
+afterAll(async () => {
+  await w?.ctx.close();
+});
+
+describe('the Pass 11 pre-check', () => {
+  it('is read-only and ends in ROLLBACK', () => {
+    expect(FILE).toMatch(/^begin transaction isolation level repeatable read read only;$/m);
+    expect(FILE.trim().endsWith('rollback;')).toBe(true);
+    expect(FILE).not.toMatch(/^\s*(insert|update|delete|alter|create|drop|truncate)\b/im);
+  });
+
+  it('2b lists a phone clash pair 0128 leaves as it is (expect 0 otherwise)', async () => {
+    const [count, list] = section('2b');
+    const counted = async () => Number((await run(count!))[0]!.clash_pairs_expect_0);
+    expect(await counted()).toBe(0);
+    await w.db.insert(users).values([
+      { name: 'Clash A (fictional)', phone: '9800000003', role: 'supervisor', passwordHash: 'x' },
+      { name: 'Clash B (fictional)', phone: '+919800000003', role: 'supervisor', passwordHash: 'x' },
+    ]);
+    expect(await counted()).toBe(1);
+    expect(await run(list!)).toMatchObject([
+      { ten_digits: '9800000003', name: 'Clash A (fictional)', saved_as: '9800000003' },
+      { ten_digits: '9800000003', name: 'Clash B (fictional)', saved_as: '+919800000003' },
+    ]);
+  });
+
+  it('7g finds an RA bill whose journal is not on its posting date (expect 0 otherwise)', async () => {
+    const [count, list] = section('7g');
+    const counted = async () => Number((await run(count!))[0]!.journal_not_on_posting_date_expect_0);
+    const mistri = await contractor(w, 'Ramesh Mistri (fictional)', 'ABCPR1234K');
+    const wo = await issuedWorkOrder(w, mistri, 'Brickwork', { woDate: '2026-12-02' });
+    await verifiedMeasurement(w, wo, '2026-12-05', '10');
+    const posted = await postedRaBill(w, wo.id, '2026-12-10');
+    expect(await counted()).toBe(0);
+    // The reviewer's M-14 row: the journal on the bill date (10 Dec), the posting date left on 15 Dec.
+    await w.db.update(raBills).set({ postingDate: '2026-12-15' }).where(eq(raBills.id, posted.id));
+    expect(await counted()).toBe(1);
+    expect(await run(list!)).toMatchObject([{ id: posted.id, bill_date: '2026-12-10', posting_date: '2026-12-15', journal_date: '2026-12-10' }]);
+    await w.db.update(raBills).set({ postingDate: '2026-12-10' }).where(eq(raBills.id, posted.id));
+    raEntryId = posted.journalEntryId;
+  });
+
+  it('4d and 4e find an entry before the opening and a bill already in its old dues (expect 0 otherwise)', async () => {
+    const [before] = section('4d');
+    const [inOpening] = section('4e');
+    // A bill dated after the start day, posted before the opening that also lists it.
+    await postedBill(w, w.mhVendorId, 'OLD-9', '2026-12-05', 1_000_000);
+    const group = await systemAccount(w.db, '1120');
+    const [bank] = await w.db
+      .insert(accounts)
+      .values({ code: '1121', name: 'HDFC Bank ••4321 (fictional)', kind: 'asset', parentId: group.id, isCashBank: true })
+      .returning({ id: accounts.id });
+    const openingId = ok(await call(w.app, w.accountant, 'POST', '/api/opening-balances', { asOf: '2026-12-01', requestId: randomUUID() }), 201).opening.id;
+    const put = async (section: string, rows: unknown[]) => {
+      const current = ok(await call(w.app, w.accountant, 'GET', '/api/opening-balances/current'));
+      ok(await call(w.app, w.accountant, 'PUT', `/api/opening-balances/${openingId}/sections/${section}`, { rows, expectedRevision: current.opening.updatedAt }));
+    };
+    await put('cash_bank', [{ accountId: bank!.id, debitPaise: 2_000_000 }]);
+    await put('party_dues', [{ partyId: w.mhVendorId, creditPaise: 2_000_000, docNo: 'OLD 9', docDate: '2026-11-01', ref: { kind: 'bill' } }]);
+    for (const [user, action] of [[w.accountant, 'submit'], [w.manager, 'verify'], [w.owner, 'approve']] as const) {
+      ok(await call(w.app, user, 'POST', `/api/opening-balances/${openingId}/${action}`, {}));
+    }
+    expect(Number((await run(before!))[0]!.before_opening_expect_0)).toBe(0);
+    expect(Number((await run(inOpening!))[0]!.bill_in_opening_expect_0)).toBe(1);
+    // An entry dated before the start day, as the code before C-1 let through. Entries are immutable,
+    // so the row is moved with triggers off, as a superuser can.
+    await w.db.transaction(async (tx) => {
+      await tx.execute(sql`set local session_replication_role = replica`);
+      await tx.execute(sql`update journal_entries set date = '2026-11-28' where id = ${raEntryId}`);
+    });
+    expect(Number((await run(before!))[0]!.before_opening_expect_0)).toBe(1);
+  });
+});
