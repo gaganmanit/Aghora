@@ -30,6 +30,7 @@ import {
   marginBps,
   OPEN_LEAD_STAGES,
   QUOTE_FOLLOW_UP_DAYS,
+  type MeasureRow,
   type QuoteTier,
   type Role,
   TRADE_LABEL,
@@ -53,7 +54,7 @@ import {
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quotationLines, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
+import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quotationLineMeasures, quotationLines, quotations, quotationStages, quotationTiers, quoteTiers } from '../db/schema/sales.js';
 import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { settings } from '../db/schema/masters.js';
@@ -62,7 +63,7 @@ import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './c
 import { addFollowUp, advanceLead, logActivity } from './leads.js';
 import { revisionChanged } from '../db/revision.js';
 import { seesCost } from './tiers.js';
-import { extraSnaps, linkExtras, prepareWorks, worksLinesOf, worksSnaps, type ExtraSnap, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
+import { extraSnaps, lineMeasuresOf, linkExtras, measureRowInput, prepareWorks, worksLinesOf, worksSnaps, type ExtraSnap, type PreparedMeasureRow, type PreparedWorksLine, type WorksSnap } from './worksQuotations.js';
 
 const DOC_TYPE = 'quotation';
 const idParams = z.object({ id: z.string().uuid() });
@@ -78,6 +79,8 @@ interface Prepared {
   stages: Array<Omit<typeof quotationStages.$inferInsert, 'id' | 'quotationId'>>;
   /** Pass 11, 2b.3: a works quotation's priced lines (none on a turnkey quotation). */
   lines: PreparedWorksLine[];
+  /** Pass 12, 1.2: each line's measurement rows, by position. */
+  measures: PreparedMeasureRow[][];
 }
 
 /** What a quotation already holds, kept on a later save, the submit and a revision: each tier's cost, and each list line's rates. */
@@ -155,6 +158,7 @@ async function prepare(db: Tx, leadId: string, input: Input, held: Held = {}): P
     extras: extras.map((e, i) => ({ lineNo: i + 1, description: e.description, qty: e.qty, unit: links[i]!.unit, ratePaise: e.ratePaise, amountPaise: extraLinePaise(e), tradeRateId: links[i]!.tradeRateId, costRatePaise: links[i]!.costRatePaise })),
     stages: input.stages.map((s, i) => ({ lineNo: i + 1, name: s.name, bps: s.bps })),
     lines: [],
+    measures: [],
   };
 }
 
@@ -192,6 +196,7 @@ async function prepareWorksQuotation(db: Tx, input: Input, gstBps: number, snaps
     extras: [],
     stages: input.stages.map((s, i) => ({ lineNo: i + 1, name: s.name, bps: s.bps })),
     lines: w.lines,
+    measures: w.measures,
   };
 }
 
@@ -216,12 +221,18 @@ function assertSameGst(p: Prepared, savedGstBps: number): void {
 }
 
 async function saveChildren(tx: Tx, id: string, p: Prepared): Promise<void> {
+  // 1.2: a line's rows go before the line.
+  await tx.delete(quotationLineMeasures).where(inArray(quotationLineMeasures.quotationLineId, tx.select({ id: quotationLines.id }).from(quotationLines).where(eq(quotationLines.quotationId, id))));
   for (const t of [quotationFloors, quotationTiers, quotationExtras, quotationStages, quotationLines]) await tx.delete(t).where(eq(t.quotationId, id));
   if (p.floors.length) await tx.insert(quotationFloors).values(p.floors.map((f) => ({ ...f, quotationId: id })));
   if (p.tiers.length) await tx.insert(quotationTiers).values(p.tiers.map((t) => ({ ...t, quotationId: id })));
   if (p.extras.length) await tx.insert(quotationExtras).values(p.extras.map((e) => ({ ...e, quotationId: id })));
   await tx.insert(quotationStages).values(p.stages.map((s) => ({ ...s, quotationId: id })));
-  if (p.lines.length) await tx.insert(quotationLines).values(p.lines.map((l) => ({ ...l, quotationId: id })));
+  if (!p.lines.length) return;
+  const saved = await tx.insert(quotationLines).values(p.lines.map((l) => ({ ...l, quotationId: id }))).returning({ id: quotationLines.id, lineNo: quotationLines.lineNo });
+  const lineId = new Map(saved.map((l) => [l.lineNo, l.id]));
+  const rows = p.measures.flatMap((m, i) => m.map((r) => ({ ...r, quotationLineId: lineId.get(i + 1)! })));
+  if (rows.length) await tx.insert(quotationLineMeasures).values(rows);
 }
 
 const tierOrder = sql`array_position(array['essential','smart','premium']::text[], ${quotationTiers.tier})`;
@@ -239,6 +250,7 @@ export async function getQuotation(db: DbOrTx, id: string) {
   const extras = await db.select().from(quotationExtras).where(eq(quotationExtras.quotationId, id)).orderBy(asc(quotationExtras.lineNo));
   const stages = await db.select().from(quotationStages).where(eq(quotationStages.quotationId, id)).orderBy(asc(quotationStages.lineNo));
   const lines = q.kind === 'works' ? await worksLinesOf(db, id) : [];
+  const measures = q.kind === 'works' ? await lineMeasuresOf(db, id) : new Map<number, MeasureRow[]>();
   const versions = q.docNo
     ? await db
         .select({ id: quotations.id, version: quotations.version, status: quotations.status, outcome: quotations.outcome, quoteDate: quotations.quoteDate, createdAt: quotations.createdAt, sentAt: quotations.sentAt, validUntil: quotations.validUntil })
@@ -266,7 +278,8 @@ export async function getQuotation(db: DbOrTx, id: string) {
     extras: extras.map((e) => ({ tradeRateId: e.tradeRateId, description: e.description, qty: areaOut(e.qty)!, unit: e.unit, ratePaise: e.ratePaise, amountPaise: e.amountPaise })),
     stages: stages.map((s) => ({ name: s.name, bps: s.bps })),
     // Pass 11, 2b.3: a works quotation's lines (our cost travels only through presentQuotation) and totals.
-    lines: lines.map(({ costRatePaise: _cost, ...l }) => l),
+    // Pass 12, 1.2: with the rows behind each quantity (the office's screen; never printed).
+    lines: lines.map(({ costRatePaise: _cost, ...l }) => ({ ...l, measures: measures.get(l.lineNo) ?? [] })),
     works:
       q.kind === 'works'
         ? { taxablePaise: worksTaxablePaise!, cgstPaise: worksCgstPaise!, sgstPaise: worksSgstPaise!, roundOffPaise: worksRoundOffPaise!, totalPaise: worksTotalPaise! }
@@ -315,7 +328,9 @@ async function quotationCosts(db: DbOrTx, id: string): Promise<Map<QuoteTier, nu
  */
 async function presentQuotation(db: DbOrTx, q: QuotationDetail, role: Role, print = false) {
   const withNames = { ...(await withPeople(db, q)), companyMissing: await companyMissing(db, q) };
-  if (print || !seesCost(role)) return withNames;
+  // Pass 12, 1.2: the PDF and the print page carry quantities, not the rows behind them.
+  if (print) return { ...withNames, lines: withNames.lines.map(({ measures: _m, ...l }) => l) };
+  if (!seesCost(role)) return withNames;
   const costs = await quotationCosts(db, q.id);
   // Pass 11, 2b.4: each works line's cost and margin, and the margin over the lines with a cost.
   const lineCosts = new Map(q.kind === 'works' ? (await worksLinesOf(db, q.id)).map((l) => [l.lineNo, l.costRatePaise]) : []);
@@ -343,7 +358,10 @@ async function presentQuotation(db: DbOrTx, q: QuotationDetail, role: Role, prin
 function asInput(q: QuotationDetail): Input {
   return {
     kind: q.kind,
-    lines: q.lines.map((l) => ({ tradeRateId: l.tradeRateId, trade: l.trade, description: l.description, unit: l.unit, qty: l.qty, ratePaise: l.ratePaise })),
+    lines: q.lines.map((l) => ({
+      tradeRateId: l.tradeRateId, trade: l.trade, description: l.description, unit: l.unit, qty: l.qty, ratePaise: l.ratePaise,
+      ...(l.measures.length ? { measures: l.measures.map((m) => measureRowInput(l.unit, m)) } : {}),
+    })),
     quoteDate: q.quoteDate,
     validUntil: q.validUntil,
     plotAreaSqft: q.plotAreaSqft,

@@ -10,6 +10,7 @@ import type {
   LeadSource,
   LeadStage,
   LostReason,
+  MeasureRow,
   PaymentStage,
   QuoteOutcome,
   QuoteTier,
@@ -241,6 +242,8 @@ export interface QuoteLine {
   amountPaise: number;
   costRatePaise?: number | null;
   marginBps?: number | null;
+  /** Pass 12, 1.2: the rows behind the quantity (the office's screen; not on the print). */
+  measures?: MeasureRow[];
 }
 
 export interface WorksTotals {

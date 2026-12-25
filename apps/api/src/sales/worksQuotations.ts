@@ -1,9 +1,10 @@
 import { asc, eq, inArray } from 'drizzle-orm';
-import { ERROR_MESSAGES, TRADE_UNIT_LABEL, worksAmounts, worksDeepestCut, type QuoteExtra, type Trade, type TradeUnit, type WorksLine } from '@aghora/shared';
+import { ERROR_MESSAGES, MEASURE_TYPE_OF_UNIT, measureDimensions, measuredQty, milliToQty, qtyToMilli, TRADE_UNIT_LABEL, worksAmounts, worksDeepestCut, type MeasureRow, type MeasureRowInput, type QuoteExtra, type Trade, type TradeUnit, type WorksLine } from '@aghora/shared';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { quotationExtras, quotationLines, tradeRates } from '../db/schema/sales.js';
+import { quotationExtras, quotationLineMeasures, quotationLines, tradeRates } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { areaOut } from './common.js';
+import { qtyOut } from '../procurement/common.js';
 
 /**
  * Pass 11, 2b.3: a works quotation's lines. A line from the trade rate list takes its trade and
@@ -28,8 +29,13 @@ export interface WorksSnap {
 
 export type PreparedWorksLine = Omit<typeof quotationLines.$inferInsert, 'id' | 'quotationId'>;
 
+/** Pass 12, 1.2: a measurement row ready to save under its line. */
+export type PreparedMeasureRow = Omit<typeof quotationLineMeasures.$inferInsert, 'id' | 'quotationLineId'>;
+
 export interface PreparedWorks {
   lines: PreparedWorksLine[];
+  /** 1.2: each line's measurement rows, by position (none for a typed quantity). */
+  measures: PreparedMeasureRow[][];
   taxablePaise: number;
   cgstPaise: number;
   sgstPaise: number;
@@ -73,25 +79,34 @@ export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: 
   // Keep the list lines read stable until this save commits.
   const listed = ids.length ? await tx.select().from(tradeRates).where(inArray(tradeRates.id, ids)).orderBy(asc(tradeRates.id)).for('share') : [];
   const byId = new Map(listed.map((r) => [r.id, r]));
-  const amounts = worksAmounts(lines, gstBps);
-  const prepared = lines.map((l, i): PreparedWorksLine => {
-    const amountPaise = amounts.linePaise[i]!;
-    if (!l.tradeRateId) {
-      return { lineNo: i + 1, tradeRateId: null, trade: l.trade, description: l.description, unit: l.unit, qty: l.qty, ratePaise: l.ratePaise, listRatePaise: null, costRatePaise: null, sac: null, gstBps: null, amountPaise };
-    }
+  // Each line's list part (checked) and its unit, then (1.2) its quantity from its rows when it has any.
+  const resolved = lines.map((l, i) => {
+    if (!l.tradeRateId) return { line: l, rate: null, held: undefined, unit: l.unit };
     const rate = byId.get(l.tradeRateId);
     if (!rate) throw new DomainError('UNKNOWN_REFERENCE', 422, `Line ${i + 1}: unknown trade rate`);
     const held = snaps.get(l.tradeRateId);
     if (!rate.active && !held) throw new DomainError('TRADE_RATE_INACTIVE', 422, ERROR_MESSAGES.TRADE_RATE_INACTIVE(i + 1));
+    return { line: l, rate, held, unit: held?.unit ?? rate.unit };
+  });
+  const measures = resolved.map((r, i) => measureRows(i + 1, r.unit, r.line.measures ?? []));
+  const qtys = resolved.map((r, i) => (measures[i]!.length ? milliToQty(measures[i]!.reduce((s, m) => s + qtyToMilli(m.qty), 0n)) : r.line.qty));
+  const amounts = worksAmounts(lines.map((l, i) => ({ qty: qtys[i]!, ratePaise: l.ratePaise })), gstBps);
+  const prepared = resolved.map(({ line: l, rate, held, unit }, i): PreparedWorksLine => {
+    const amountPaise = amounts.linePaise[i]!;
+    const qty = qtys[i]!;
+    if (!rate) {
+      return { lineNo: i + 1, tradeRateId: null, trade: l.trade, description: l.description, unit: l.unit, qty, ratePaise: l.ratePaise, listRatePaise: null, costRatePaise: null, sac: null, gstBps: null, amountPaise };
+    }
     const snap = held ?? { listRatePaise: rate.sellRatePaise, costRatePaise: rate.costRatePaise };
     return {
-      lineNo: i + 1, tradeRateId: rate.id, trade: held?.trade ?? rate.trade, description: l.description, unit: held?.unit ?? rate.unit, qty: l.qty, ratePaise: l.ratePaise,
+      lineNo: i + 1, tradeRateId: rate.id, trade: held?.trade ?? rate.trade, description: l.description, unit, qty, ratePaise: l.ratePaise,
       listRatePaise: snap.listRatePaise, costRatePaise: snap.costRatePaise,
       sac: held && held.sac !== undefined ? held.sac : rate.sac, gstBps: held && held.gstBps !== undefined ? held.gstBps : rate.gstBps, amountPaise,
     };
   });
   return {
     lines: prepared,
+    measures,
     taxablePaise: amounts.taxablePaise,
     cgstPaise: amounts.cgstPaise,
     sgstPaise: amounts.sgstPaise,
@@ -99,6 +114,65 @@ export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: 
     totalPaise: amounts.totalPaise,
     discountBps: worksDeepestCut(prepared.map((l) => ({ listRatePaise: l.listRatePaise ?? null, ratePaise: l.ratePaise }))).bps,
   };
+}
+
+/**
+ * Pass 12, 1.2: a line's rows with each row's quantity worked out from its dimensions by the unit's
+ * measure type (the contract book's rules): a missing dimension is 422 MISSING_DIMENSION, a row that
+ * measures to nothing 422 ZERO_MEASUREMENT, and rows whose total is zero or less 422
+ * LINE_ROWS_NOT_ABOVE_ZERO.
+ */
+export function measureRows(lineNo: number, unit: TradeUnit, rows: readonly MeasureRowInput[]): PreparedMeasureRow[] {
+  const type = MEASURE_TYPE_OF_UNIT[unit];
+  const out = rows.map((r, j): PreparedMeasureRow => {
+    let qty: string;
+    let dims: Array<'length' | 'breadth' | 'height' | 'qty'>;
+    try {
+      dims = measureDimensions(type, r);
+      qty = measuredQty(type, r);
+    } catch (e) {
+      throw new DomainError('MISSING_DIMENSION', 422, `Line ${lineNo}, row ${j + 1}: ${(e as Error).message.toLowerCase()}`);
+    }
+    if (qtyToMilli(qty) === 0n) throw new DomainError('ZERO_MEASUREMENT', 422, `Line ${lineNo}, row ${j + 1} measures to zero`);
+    const needs = (d: 'length' | 'breadth' | 'height') => dims.includes(d);
+    return {
+      rowNo: j + 1,
+      place: r.place ?? null,
+      nos: type === 'direct' ? '1' : r.nos,
+      length: needs('length') ? r.length ?? null : null,
+      breadth: needs('breadth') ? r.breadth ?? null : null,
+      height: needs('height') ? r.height ?? null : null,
+      qty,
+      deduction: r.deduction,
+    };
+  });
+  if (out.length && out.reduce((s, m) => s + qtyToMilli(m.qty), 0n) <= 0n) {
+    throw new DomainError('LINE_ROWS_NOT_ABOVE_ZERO', 422, ERROR_MESSAGES.LINE_ROWS_NOT_ABOVE_ZERO(lineNo));
+  }
+  return out;
+}
+
+/** 1.2: each line's rows of quotation `id`, by line number. */
+export async function lineMeasuresOf(db: DbOrTx, id: string): Promise<Map<number, MeasureRow[]>> {
+  const rows = await db
+    .select({ lineNo: quotationLines.lineNo, m: quotationLineMeasures })
+    .from(quotationLineMeasures)
+    .innerJoin(quotationLines, eq(quotationLines.id, quotationLineMeasures.quotationLineId))
+    .where(eq(quotationLines.quotationId, id))
+    .orderBy(asc(quotationLines.lineNo), asc(quotationLineMeasures.rowNo));
+  const out = new Map<number, MeasureRow[]>();
+  for (const { lineNo, m } of rows) {
+    const list = out.get(lineNo) ?? [];
+    list.push({ rowNo: m.rowNo, place: m.place, nos: qtyOut(m.nos)!, length: qtyOut(m.length), breadth: qtyOut(m.breadth), height: qtyOut(m.height), qty: qtyOut(m.qty)!, deduction: m.deduction });
+    out.set(lineNo, list);
+  }
+  return out;
+}
+
+/** 1.2: a stored row as the input it came from (for a revision or an edit of the draft). */
+export function measureRowInput(unit: TradeUnit, m: MeasureRow): MeasureRowInput {
+  const direct = MEASURE_TYPE_OF_UNIT[unit] === 'direct';
+  return { place: m.place, nos: m.nos, length: m.length, breadth: m.breadth, height: m.height, qty: direct ? m.qty.replace('-', '') : null, deduction: m.deduction };
 }
 
 /** The lines of quotation `id` in order, as stored (our cost included: the caller decides who sees it). */

@@ -19,6 +19,7 @@ import { dateSchema } from "./accounting";
 import { bankSchema, gstinSchema, panSchema } from "./masters";
 import { paymentStagesSchema } from "./stages";
 import { QUOTATION_KINDS, TRADE_UNITS, TRADES, WORKS_MAX_LINES } from "../trades";
+import { measureRowSchema } from "../works";
 
 export { paymentStagesSchema };
 
@@ -144,6 +145,8 @@ export const worksLineSchema = z
     unit: z.enum(TRADE_UNITS),
     qty: areaSchema,
     ratePaise: z.number().int().min(1, "Enter the rate").max(10_000_000_000),
+    /** Pass 12, 1.2: the rows behind the quantity. With rows, the server takes the quantity from them. */
+    measures: z.array(measureRowSchema).max(50, "Up to 50 rows on one line").optional(),
   })
   .strict();
 export type WorksLine = z.infer<typeof worksLineSchema>;

@@ -46,6 +46,31 @@ export function WorksMarginSummary({ lines, show }: { lines: ReadonlyArray<{ qty
   );
 }
 
+const qtyText = (q: string) => Number(q).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+const dims = (m: NonNullable<QuoteLine['measures']>[number]) => [m.length, m.breadth, m.height].filter((d): d is string => d != null).map(qtyText).join(' × ');
+
+/** Pass 12, 1.2: how the quantity was reached, on the office's screen only (never printed). */
+function LineRows({ line }: { line: QuoteLine }) {
+  const rows = line.measures ?? [];
+  return (
+    <details className="mt-1 text-label text-slate-600">
+      <summary className="cursor-pointer text-blue-700">Measured in {rows.length} {rows.length === 1 ? 'row' : 'rows'}</summary>
+      <ul aria-label={`Rows of line ${line.lineNo}`} className="mt-1 space-y-0.5 tabular-nums">
+        {rows.map((m) => (
+          <li key={m.rowNo} className="flex justify-between gap-3">
+            <span className="min-w-0 wrap-anywhere">
+              {m.deduction ? 'Less ' : ''}
+              {m.place ?? `Row ${m.rowNo}`}
+              {dims(m) && <span className="text-slate-400"> · {Number(m.nos) !== 1 ? `${qtyText(m.nos)} × ` : ''}{dims(m)}</span>}
+            </span>
+            <span>{qtyText(m.qty)} {TRADE_UNIT_LABEL[line.unit]}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 /** The money of a works quotation, as on its page. */
 export function WorksTotalsList({ works, gstBps }: { works: WorksTotals; gstBps: number }) {
   return (
@@ -90,6 +115,7 @@ export function WorksLinesView({ quote }: { quote: QuoteDetail & { works: WorksT
                 {TRADE_LABEL[l.trade]}
               </p>
               <p className="text-sm font-medium text-slate-900 wrap-anywhere">{l.description}</p>
+              {(l.measures ?? []).length > 0 && <LineRows line={l} />}
             </div>
             <div className="text-sm tabular-nums sm:text-right">
               <p className="text-slate-600">

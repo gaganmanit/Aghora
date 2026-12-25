@@ -1,4 +1,5 @@
-import type { MeasureType } from "./schemas/contracts";
+import { z } from "zod";
+import { mbLineSchema, type MeasureType } from "./schemas/contracts";
 import type { Trade, TradeUnit } from "./trades";
 
 /**
@@ -49,4 +50,29 @@ export interface JobLine {
   amountPaise: number;
   quotationLineId: string | null;
   extraLineId: string | null;
+}
+
+// --- 1.2: length, breadth and height on a quoted line -----------------------------------------
+
+/**
+ * One measurement row: the contract book's row (its rules and messages) without the description,
+ * with the place ("Hall, north wall") in place of the location.
+ */
+export const measureRowSchema = mbLineSchema
+  .omit({ woItemId: true, description: true, location: true })
+  .extend({ place: z.string().trim().min(1).max(150).nullish() })
+  .strict();
+export type MeasureRowInput = z.infer<typeof measureRowSchema>;
+
+/** A measurement row as the API returns it: dimensions as entered, the signed quantity it gives. */
+export interface MeasureRow {
+  rowNo: number;
+  place: string | null;
+  nos: string;
+  length: string | null;
+  breadth: string | null;
+  height: string | null;
+  /** Negative for a deduction. */
+  qty: string;
+  deduction: boolean;
 }

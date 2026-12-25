@@ -20,7 +20,7 @@ import {
   type TradeUnit,
 } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Layers, ListPlus, MapPin, PenLine, ScrollText, Trash2 } from 'lucide-react';
+import { Layers, ListPlus, MapPin, PenLine, Ruler, ScrollText, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api, ApiError } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -30,6 +30,7 @@ import { useSettings } from '../../masterData';
 import { shiftDays, todayIst } from '../../workflow';
 import { areaText, fieldErrors, livePaise, orNull } from './form';
 import { fromDrafts, StagesEditor, stagesProblem, toDrafts } from './StagesEditor';
+import { emptyMeasure, measureDrafts, measureInput, MeasureRows, measureTotals, totalText, type MeasureDraft } from './LineMeasures';
 import { TradeRatePicker } from './TradeRatePicker';
 import { LEADS_KEY, quoteKey, QUOTES_KEY, SALES_ROOT, type LeadRow, type QuoteDetail } from './types';
 import { WorksLineMargin, WorksMarginSummary } from './WorksLines';
@@ -50,6 +51,9 @@ export interface WorksLineDraft {
   listRatePaise: number | null;
   costRatePaise: number | null;
   gstBps: number | null;
+  /** Pass 12, 1.2: the rows behind the quantity; with rows, their total is the quantity. */
+  measures: MeasureDraft[];
+  measuring: boolean;
 }
 
 const rupees = (paise: number) => formatINR(paise).replace(/\.00$/, '');
@@ -65,9 +69,11 @@ export const lineFromRate = (r: TradeRate): WorksLineDraft => ({
   listRatePaise: r.sellRatePaise,
   costRatePaise: r.costRatePaise ?? null,
   gstBps: r.gstBps,
+  measures: [],
+  measuring: false,
 });
 
-const typedLine = (): WorksLineDraft => ({ key: nextKey++, tradeRateId: null, trade: 'other', description: '', unit: 'sqft', qty: '', ratePaise: null, listRatePaise: null, costRatePaise: null, gstBps: null });
+const typedLine = (): WorksLineDraft => ({ key: nextKey++, tradeRateId: null, trade: 'other', description: '', unit: 'sqft', qty: '', ratePaise: null, listRatePaise: null, costRatePaise: null, gstBps: null, measures: [], measuring: false });
 
 /**
  * Pass 11, 2b.3: a trade works quotation. The client and the site, then priced lines: from the
@@ -108,6 +114,8 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
       listRatePaise: l.listRatePaise,
       costRatePaise: l.costRatePaise ?? null,
       gstBps: l.gstBps,
+      measures: measureDrafts(l.measures ?? []),
+      measuring: (l.measures ?? []).length > 0,
     })),
   );
   const [stages, setStages] = useState(toDrafts(quote?.stages ?? (DEFAULT_WORKS_STAGES as PaymentStage[])));
@@ -139,7 +147,10 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
     quoteDate,
     validUntil,
     siteLocation: orNull(siteLocation),
-    lines: lines.map((l) => ({ tradeRateId: l.tradeRateId, trade: l.trade, description: l.description.trim(), unit: l.unit, qty: areaText(l.qty), ratePaise: l.ratePaise ?? 0 })),
+    lines: lines.map((l) => ({
+      tradeRateId: l.tradeRateId, trade: l.trade, description: l.description.trim(), unit: l.unit, qty: areaText(l.qty), ratePaise: l.ratePaise ?? 0,
+      ...(l.measures.length ? { measures: l.measures.map((m) => measureInput(l.unit, m)) } : {}),
+    })),
     stages: fromDrafts(stages),
     terms: orNull(terms),
     notes: orNull(notes),
@@ -363,8 +374,8 @@ function WorksLineRow({
         <IconButton icon={Trash2} label={`Remove line ${n}`} size="sm" className="mt-1" onClick={onRemove} />
       </div>
       <div className="grid grid-cols-2 gap-3 pl-8 sm:grid-cols-[7rem_8rem_10rem_minmax(0,1fr)] sm:items-start">
-        <Field compact label="Quantity" error={errors('qty') && 'Enter the quantity'}>
-          <Input aria-label={`Line ${n} quantity`} inputMode="decimal" className="text-right tabular-nums" value={l.qty} onChange={(e) => onChange({ qty: e.target.value })} />
+        <Field compact label="Quantity" error={errors('qty') && 'Enter the quantity'} hint={l.measures.length ? 'From the rows' : undefined}>
+          <Input aria-label={`Line ${n} quantity`} inputMode="decimal" className="text-right tabular-nums" readOnly={l.measures.length > 0} value={l.qty} onChange={(e) => onChange({ qty: e.target.value })} />
         </Field>
         <Field compact label="Unit" error={errors('unit')}>
           {l.tradeRateId ? (
@@ -389,6 +400,18 @@ function WorksLineRow({
           </span>
           <WorksLineMargin ratePaise={rate} costRatePaise={l.costRatePaise} />
         </div>
+      </div>
+      <div className="pl-8">
+        {l.measuring ? (
+          <MeasureRows label={`Line ${n}`} unit={l.unit} rows={l.measures} onChange={(measures) => {
+            const total = measureTotals(l.unit, measures).totalMilli;
+            onChange({ measures, ...(measures.length && total > 0n ? { qty: totalText(total) } : {}) });
+          }} />
+        ) : (
+          <Button variant="ghost" size="sm" icon={Ruler} className="text-blue-700" aria-label={`Measure line ${n}`} onClick={() => onChange({ measuring: true, measures: l.measures.length ? l.measures : [emptyMeasure()] })}>
+            Measure
+          </Button>
+        )}
       </div>
     </li>
   );

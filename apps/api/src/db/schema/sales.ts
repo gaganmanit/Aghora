@@ -392,6 +392,29 @@ export const quotationLines = pgTable(
   ],
 );
 
+/** Pass 12, 1.2 (0135): the rows behind a works line's quantity. Kept in the app, never printed. */
+export const quotationLineMeasures = pgTable(
+  'quotation_line_measures',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    quotationLineId: uuid('quotation_line_id').notNull().references(() => quotationLines.id),
+    rowNo: integer('row_no').notNull(),
+    /** "Hall, north wall". */
+    place: text('place'),
+    nos: numeric('nos', { precision: 12, scale: 3 }).notNull().default('1'),
+    length: numeric('length', { precision: 12, scale: 3 }),
+    breadth: numeric('breadth', { precision: 12, scale: 3 }),
+    height: numeric('height', { precision: 12, scale: 3 }),
+    /** Signed: a deduction is negative. Computed by the API. */
+    qty: area('qty').notNull(),
+    deduction: boolean('deduction').notNull().default(false),
+  },
+  (t) => [
+    unique('quotation_line_measures_row_unique').on(t.quotationLineId, t.rowNo),
+    check('quotation_line_measures_sign_check', sql`(${t.deduction} and ${t.qty} < 0) or (not ${t.deduction} and ${t.qty} > 0)`),
+  ],
+);
+
 export const quotationStages = pgTable(
   'quotation_stages',
   {
