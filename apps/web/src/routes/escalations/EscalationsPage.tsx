@@ -24,6 +24,8 @@ interface Rule {
   level3Role: Role;
   active: boolean;
   openTickets: number;
+  /** Pass 11, 4.6: roles of the rule with no active user; their alerts go to the owner. */
+  unfilledRoles?: Role[];
 }
 interface Ticket {
   id: string;
@@ -67,6 +69,7 @@ function Ladder({ r }: { r: Rule }) {
           <span className={cn('rounded-md px-2 py-1 text-label ring-1 ring-inset', i === 0 ? 'bg-amber-50 text-amber-900 ring-amber-200' : i === 1 ? 'bg-violet-50 text-violet-900 ring-violet-200' : 'bg-red-50 text-red-900 ring-red-200')}>
             <span className="font-semibold">L{i + 1}</span> {ROLE_LABEL[role]} · {hours(h)}
           </span>
+          {r.unfilledRoles?.includes(role) && <span className="text-label font-medium text-amber-800">No active {ROLE_LABEL[role].toLowerCase()}: goes to the owner</span>}
         </li>
       ))}
     </ol>

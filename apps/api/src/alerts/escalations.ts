@@ -81,13 +81,18 @@ const roleAt = (rule: EscalationRule, level: number) => [rule.level1Role, rule.l
 
 async function alertLevel(db: DbOrTx, ticket: Pick<typeof escalationTickets.$inferSelect, 'id' | 'title' | 'link' | 'projectId' | 'entityType' | 'entityId'>, rule: EscalationRule, level: number, ageHours: number) {
   const role = roleAt(rule, level);
-  const recipients = ticket.entityType === 'dms_document'
-    ? await documentViewers(db, ticket.entityId, role)
-    : await activeUsersWithRoles(db, [role], ticket.projectId);
+  const holders = (r: Role) => (ticket.entityType === 'dms_document' ? documentViewers(db, ticket.entityId, r) : activeUsersWithRoles(db, [r], ticket.projectId));
+  let recipients = await holders(role);
+  // Pass 11, 4.6 (research D1): a level whose role has nobody active goes to the active owners.
+  let note = '';
+  if (recipients.length === 0 && role !== 'owner') {
+    recipients = await holders('owner');
+    note = ` (no active ${role}: sent to the owner)`;
+  }
   return notify(db, recipients, {
     kind: 'escalation',
     severity: level >= 3 ? 'critical' : 'warning',
-    title: `Escalation level ${level}: ${ticket.title}`,
+    title: `Escalation level ${level}: ${ticket.title}${note}`,
     body: `${rule.name} · pending ${ageHours >= 48 ? `${Math.floor(ageHours / 24)} days` : `${Math.floor(ageHours)} hours`}`,
     link: ticket.link ?? '/escalations',
     entityType: 'escalation_ticket',
@@ -317,7 +322,15 @@ export async function escalationRoutes(app: FastifyInstance): Promise<void> {
       .where(and(eq(escalationTickets.status, 'open'), ticketScope(req.user.id)))
       .groupBy(escalationTickets.ruleId);
     const byRule = new Map(open.map((o) => [o.ruleId, o.n]));
-    return rules.map((r) => ({ ...r, openTickets: byRule.get(r.id) ?? 0 }));
+    // Pass 11, 4.6: roles of a rule with no active user; their alerts go to the owner.
+    const filled = new Set(
+      (await app.db.selectDistinct({ role: users.role }).from(users).where(eq(users.active, true))).map((u) => u.role as string),
+    );
+    return rules.map((r) => ({
+      ...r,
+      openTickets: byRule.get(r.id) ?? 0,
+      unfilledRoles: [...new Set([r.level1Role, r.level2Role, r.level3Role])].filter((role) => !filled.has(role)),
+    }));
   });
 
   const checkSource = (source: string) => {
