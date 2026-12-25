@@ -1,4 +1,4 @@
-import type { QaStage } from '@aghora/shared';
+import type { QaStage, Trade } from '@aghora/shared';
 import { eq } from 'drizzle-orm';
 import type { Tx } from '../db/client.js';
 import { qaTemplateItems, qaTemplates } from '../db/schema/quality.js';
@@ -9,6 +9,8 @@ interface StarterTemplate {
   name: string;
   stage: QaStage;
   description: string;
+  /** Pass 12, 3.10: the trade it checks; null for the whole-house check. */
+  trade: Trade | null;
   items: Check[];
 }
 
@@ -20,6 +22,7 @@ interface StarterTemplate {
 export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   {
     code: 'EXC',
+    trade: 'earthwork',
     name: 'Excavation',
     stage: 'excavation',
     description: 'Before PCC is laid in footing pits or trenches.',
@@ -36,6 +39,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'PCC',
+    trade: 'pcc',
     name: 'PCC bed',
     stage: 'pcc',
     description: 'Plain cement concrete bed under footings, plinth or flooring.',
@@ -50,6 +54,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'RCC-FTG',
+    trade: 'rcc',
     name: 'RCC footing with bar bending check',
     stage: 'rcc_footing',
     description: 'Before and during the footing pour. Check the steel against the bar bending schedule (BBS).',
@@ -66,6 +71,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'RCC-COL',
+    trade: 'rcc',
     name: 'RCC column',
     stage: 'rcc_column',
     description: 'Column steel, shuttering and pour, floor by floor.',
@@ -82,6 +88,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'RCC-SLAB',
+    trade: 'rcc',
     name: 'RCC beam & slab with bar bending check',
     stage: 'rcc_slab',
     description: 'Check before the slab pour is allowed to start.',
@@ -100,6 +107,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'BRICK',
+    trade: 'brickwork',
     name: 'Brickwork',
     stage: 'brickwork',
     description: 'Walls in burnt clay or fly ash bricks (IS 2212).',
@@ -115,6 +123,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'PLASTER',
+    trade: 'plaster',
     name: 'Plaster',
     stage: 'plaster',
     description: 'Internal and external cement plaster (IS 1661).',
@@ -129,6 +138,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'PLUMB-PT',
+    trade: 'plumbing',
     name: 'Plumbing pressure test',
     stage: 'plumbing',
     description: 'Concealed water lines before they are covered by plaster or flooring.',
@@ -143,6 +153,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'ELEC',
+    trade: 'electrical',
     name: 'Electrical conduit and wiring',
     stage: 'electrical',
     description: 'Before plaster (conduits) and before handover (wiring tests).',
@@ -158,6 +169,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'WPF',
+    trade: 'waterproofing',
     name: 'Waterproofing',
     stage: 'waterproofing',
     description: 'Bathrooms, balconies, terrace and water tanks.',
@@ -173,6 +185,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'FLOOR',
+    trade: 'flooring_tiling',
     name: 'Flooring and tiling',
     stage: 'flooring',
     description: 'Floor and wall tiles, stone flooring.',
@@ -187,6 +200,7 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
   },
   {
     code: 'FINISH',
+    trade: null,
     name: 'Finishing before handover',
     stage: 'finishing',
     description: 'Walk-through of a finished unit before the snag list is closed.',
@@ -199,6 +213,69 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
       { text: 'Glass, fittings and floors cleaned; debris removed' },
     ],
   },
+  // Pass 12, 3.10: checklists for the trades a works job is quoted in. A first draft for the firm's engineer to edit.
+  {
+    code: 'PAINT',
+    trade: 'painting',
+    name: 'Painting',
+    stage: 'finishing',
+    description: 'Before and after each coat of interior or exterior paint.',
+    items: [
+      { text: 'Surface dry and sound: no dampness, loose plaster or efflorescence', critical: true, hint: 'Check damp patches with the back of the hand; new plaster cured at least 28 days' },
+      { text: 'Cracks and holes filled; putty applied and sanded smooth' },
+      { text: 'Primer coat applied evenly on the whole surface', critical: true },
+      { text: 'Two finish coats, with an even shade and no brush or roller marks', critical: true },
+      { text: 'Edges cut clean at ceilings, skirting, switches and frames' },
+      { text: 'No runs, drips or patches seen in daylight' },
+      { text: 'Floor, fittings, glass and frames protected before painting and cleaned after' },
+    ],
+  },
+  {
+    code: 'FCEIL',
+    trade: 'false_ceiling',
+    name: 'False ceiling',
+    stage: 'finishing',
+    description: 'Gypsum or POP false ceiling, before boards are closed and after finishing.',
+    items: [
+      { text: 'Ceiling level marked on all walls and checked with a water level or laser', critical: true },
+      { text: 'Hangers and channels at the spacing in the maker\u2019s guide, fixed to the slab with anchors', critical: true, hint: 'Usually not more than 1.2 m apart' },
+      { text: 'Electrical conduits, light cut-outs and AC openings in place before the boards are fixed' },
+      { text: 'Boards screwed at the given spacing; joints taped and filled' },
+      { text: 'Surface level with no sag or waves along a straight edge' },
+      { text: 'Access panels where valves or junction boxes sit above the ceiling' },
+    ],
+  },
+  {
+    code: 'DOORWIN',
+    trade: 'doors_windows',
+    name: 'Doors and windows',
+    stage: 'finishing',
+    description: 'Frames, shutters and fittings of doors and windows.',
+    items: [
+      { text: 'Frames plumb, square and at the right level, fixed with holdfasts or anchors', critical: true },
+      { text: 'Gap between frame and wall filled and sealed' },
+      { text: 'Shutters open and close freely with an even gap all round' },
+      { text: 'Hinges, locks, handles, tower bolts and stoppers fitted and working', critical: true },
+      { text: 'Window tracks clean; sliding shutters run smoothly and lock' },
+      { text: 'Glass fixed without cracks; beading and sealant complete' },
+      { text: 'Rain test on outside windows: no water comes in' },
+    ],
+  },
+  {
+    code: 'DEMO',
+    trade: 'demolition',
+    name: 'Demolition',
+    stage: 'other',
+    description: 'Before and during breaking work in an occupied or neighbouring building.',
+    items: [
+      { text: 'Water, power and gas lines in the area cut off or rerouted', critical: true },
+      { text: 'Support checked: no beam, column or load-bearing wall removed without the engineer\u2019s say', critical: true },
+      { text: 'Area barricaded; neighbours and the occupants told of the dates and hours' },
+      { text: 'Floors, fittings and neighbours\u2019 walls protected from falling debris and water' },
+      { text: 'Workers wear helmets, gloves, goggles and shoes' },
+      { text: 'Debris removed from site daily to the agreed dump, not left on the road' },
+    ],
+  },
 ];
 
 /** Adds each starter checklist whose code is not there yet (an edited or retired one is left alone). Returns how many were added. */
@@ -207,7 +284,7 @@ export async function seedQaTemplates(tx: Tx): Promise<number> {
   for (const t of STARTER_TEMPLATES) {
     const [row] = await tx
       .insert(qaTemplates)
-      .values({ code: t.code, name: t.name, stage: t.stage, description: t.description })
+      .values({ code: t.code, name: t.name, stage: t.stage, description: t.description, trade: t.trade })
       .onConflictDoNothing({ target: qaTemplates.code })
       .returning({ id: qaTemplates.id });
     if (!row) continue;

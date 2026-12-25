@@ -624,5 +624,6 @@ export const ERROR_MESSAGES = {
   /** Pass 12, 3.9: `held` is "30 boxes". */
   CLIENT_MATERIAL_MORE_THAN_HELD: (held: string) => `Only ${held} of the client's material is with us. Record what was received first, or lower the quantity.`,
   CLIENT_MATERIAL_PHOTO: "Received and broken material need a photo. Take one and file it in this site's Documents.",
+  UNKNOWN_TRADE: 'Choose a trade from the list, or leave it empty for a whole-house check.',
   MATERIAL_LIST_EMPTY: 'Nothing on this list has a norm, so there is nothing to put on an indent. Add norms to the list lines first.',
 } as const;

@@ -1,4 +1,4 @@
-import type { AssigneeType, DefectStatus, DocStatus, QaItemResult, QaResult, QaStage, Severity, SnagCategory, WarrantyCategory } from '@aghora/shared';
+import type { AssigneeType, DefectStatus, DocStatus, QaItemResult, QaResult, QaStage, Severity, SnagCategory, Trade, WarrantyCategory } from '@aghora/shared';
 import type { Attachment, DocCreator, HistoryStep } from '../../workflow';
 
 export const QUALITY_PATH: string = '/quality';
@@ -16,6 +16,8 @@ export interface TemplateRow {
   stage: QaStage;
   description: string | null;
   active: boolean;
+  /** Pass 12, 3.10: the trade it checks; null for a whole-house check. */
+  trade?: Trade | null;
   itemCount: number;
   criticalCount: number;
   inspectionCount: number;

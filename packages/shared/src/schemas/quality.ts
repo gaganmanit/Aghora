@@ -120,6 +120,11 @@ const templateFields = {
   stage: z.enum(QA_STAGES),
   description: text(500).nullish(),
   items: z.array(qaTemplateItemSchema).min(1, "A checklist needs at least one check").max(80),
+  /**
+   * Pass 12, 3.10: the trade the checklist checks (a TRADES key), so a works job proposes it;
+   * null for a whole-house check. The API refuses a key that is not a trade.
+   */
+  trade: z.string().trim().min(1).max(40).nullish(),
 };
 
 export const qaTemplateCreateSchema = z.object(templateFields).strict();
@@ -462,3 +467,8 @@ export const placePatchSchema = z
   .strict()
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");
 export type PlacePatch = z.infer<typeof placePatchSchema>;
+
+// --- Pass 12, 3.10: checklists by trade -------------------------------------------------------
+
+/** Shown on the checklist page: the starter checks are a first draft. */
+export const STARTER_CHECKLIST_NOTE = "The starter checks are a first draft for the firm's engineer to edit.";

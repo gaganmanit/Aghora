@@ -1,6 +1,6 @@
-import { QA_STAGE_LABEL, type QaStage } from '@aghora/shared';
+import { QA_STAGE_LABEL, TRADE_LABEL, type QaStage, type Trade } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ListChecks, X } from 'lucide-react';
+import { HardHat, ListChecks, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -49,6 +49,14 @@ export function InspectionPlan({ projectId }: { projectId: string }) {
   });
   const rows = plan.data?.rows ?? [];
   const suggested = plan.data?.suggested ?? [];
+  // Pass 12, 3.10: on a works site, the checklists of the job's trades, saved through the plan in one tap.
+  const jobs = useQuery({
+    queryKey: [...planKey(projectId), 'by-trade'],
+    queryFn: () => api<{ trades: Trade[]; templates: Array<{ id: string; code: string; name: string; stage: QaStage; trade: Trade }> }>(`/api/projects/${projectId}/inspection-plan/suggested`),
+    enabled: editor && !!plan.data && plan.data.rows.length === 0,
+    retry: false,
+  });
+  const jobChecklists = jobs.data?.templates ?? [];
   const picked = chosen ?? new Set(suggested.map((s) => s.id));
   const toggle = (id: string) => {
     const n = new Set(picked);
@@ -82,6 +90,15 @@ export function InspectionPlan({ projectId }: { projectId: string }) {
           </ol>
         ) : editor ? (
           <fieldset>
+            {jobChecklists.length > 0 && (
+              <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 p-3">
+                <p className="text-sm font-medium text-slate-900">{`This job's trades: ${jobs.data!.trades.map((t) => TRADE_LABEL[t]).join(', ')}`}</p>
+                <p className="mt-0.5 text-label text-slate-600">{`Checklists: ${jobChecklists.map((t) => t.name).join(', ')}. None of them holds up the work.`}</p>
+                <Button className="mt-2" size="sm" icon={HardHat} loading={save.isPending} onClick={() => save.mutate(jobChecklists.map((t) => t.id))}>
+                  Use the job's checklists
+                </Button>
+              </div>
+            )}
             <legend className="mb-2 text-sm font-semibold text-slate-900">Choose the checks for this project, in the order they are built</legend>
             <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
               {suggested.map((t) => (

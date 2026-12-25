@@ -981,6 +981,13 @@
       "when": 1797310500000,
       "tag": "0149_client_material",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1797310600000,
+      "tag": "0150_qa_template_trade",
+      "breakpoints": true
     }
   ]
 }

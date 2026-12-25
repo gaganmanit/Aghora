@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { TRADES } from '@aghora/shared';
 import {
   bigint,
   boolean,
@@ -63,10 +64,15 @@ export const qaTemplates = pgTable(
     stage: text('stage', { enum: QA_STAGES }).notNull(),
     description: text('description'),
     active: boolean('active').notNull().default(true),
+    /** Pass 12, 3.10 (0150): the trade it checks; null for a whole-house check. */
+    trade: text('trade', { enum: TRADES }),
     createdAt: at('created_at').notNull().defaultNow(),
     updatedAt: at('updated_at').notNull().defaultNow(),
   },
-  (t) => [check('qa_templates_stage_check', sql`${t.stage} in (${inList(QA_STAGES)})`)],
+  (t) => [
+    check('qa_templates_stage_check', sql`${t.stage} in (${inList(QA_STAGES)})`),
+    check('qa_templates_trade_check', sql`${t.trade} is null or ${t.trade} in (${inList(TRADES)})`),
+  ],
 );
 
 export const qaTemplateItems = pgTable(

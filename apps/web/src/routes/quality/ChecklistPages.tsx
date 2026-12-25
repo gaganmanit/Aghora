@@ -1,4 +1,4 @@
-import { can, QA_STAGE_LABEL, QA_STAGES, type QaStage } from '@aghora/shared';
+import { can, QA_STAGE_LABEL, QA_STAGES, STARTER_CHECKLIST_NOTE, TRADE_LABEL, TRADES, type QaStage, type Trade } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowDown, ArrowUp, ClipboardList, Pencil, Plus, Save, Trash2 } from 'lucide-react';
@@ -112,6 +112,8 @@ export function ChecklistDetailPage({ id }: { id: string }) {
             <span aria-hidden="true">·</span>
             <span>{QA_STAGE_LABEL[t.stage]}</span>
             <span aria-hidden="true">·</span>
+            <span>{t.trade ? TRADE_LABEL[t.trade] : 'Whole house'}</span>
+            <span aria-hidden="true">·</span>
             <span>Used in {t.inspectionCount} inspections</span>
           </>
         }
@@ -123,7 +125,8 @@ export function ChecklistDetailPage({ id }: { id: string }) {
           )
         }
       />
-      {t.description && <p className="mb-5 max-w-3xl text-sm text-slate-600">{t.description}</p>}
+      {t.description && <p className="mb-2 max-w-3xl text-sm text-slate-600">{t.description}</p>}
+      <p className="mb-5 max-w-3xl text-label text-slate-500">{STARTER_CHECKLIST_NOTE}</p>
       <Card flush title={`${t.items.length} checks`}>
         <ol className="divide-y divide-slate-100">
           {t.items.map((i) => (
@@ -169,6 +172,7 @@ function ChecklistForm({ initial, onDone }: { initial?: TemplateDetail; onDone?:
   const [name, setName] = useState(initial?.name ?? '');
   const [stage, setStage] = useState<QaStage>(initial?.stage ?? 'rcc_slab');
   const [description, setDescription] = useState(initial?.description ?? '');
+  const [trade, setTrade] = useState<Trade | ''>(initial?.trade ?? '');
   const [active, setActive] = useState(initial?.active ?? true);
   const [rows, setRows] = useState<Row[]>(() => (initial ? initial.items.map((i) => ({ key: ++seq, text: i.text, critical: i.critical, hint: i.hint ?? '' })) : [blank(), blank(), blank()]));
   const [tried, setTried] = useState(false);
@@ -186,8 +190,8 @@ function ChecklistForm({ initial, onDone }: { initial?: TemplateDetail; onDone?:
   const save = useMutation({
     mutationFn: () =>
       initial
-        ? api<TemplateDetail>(`/api/qa-templates/${initial.id}`, { method: 'PATCH', body: { name: name.trim(), stage, description: description.trim() || null, active, items } })
-        : api<TemplateDetail>('/api/qa-templates', { method: 'POST', body: { code: code.trim(), name: name.trim(), stage, description: description.trim() || null, items } }),
+        ? api<TemplateDetail>(`/api/qa-templates/${initial.id}`, { method: 'PATCH', body: { name: name.trim(), stage, description: description.trim() || null, trade: trade || null, active, items } })
+        : api<TemplateDetail>('/api/qa-templates', { method: 'POST', body: { code: code.trim(), name: name.trim(), stage, description: description.trim() || null, trade: trade || null, items } }),
     onSuccess: async (t) => {
       await qc.invalidateQueries({ queryKey: KEY });
       toast.success(initial ? 'Checklist saved' : 'Checklist added');
@@ -217,7 +221,17 @@ function ChecklistForm({ initial, onDone }: { initial?: TemplateDetail; onDone?:
                 ))}
               </Select>
             </Field>
-            <Field label="Description (optional)" className="md:col-span-3">
+            <Field label="Trade" hint="A works job with this trade is offered this checklist.">
+              <Select value={trade} onChange={(e) => setTrade(e.target.value as Trade | '')}>
+                <option value="">Whole house (no trade)</option>
+                {TRADES.map((x) => (
+                  <option key={x} value={x}>
+                    {TRADE_LABEL[x]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Description (optional)" className="md:col-span-2">
               <Textarea rows={2} maxLength={500} value={description} onChange={(e) => setDescription(e.target.value)} />
             </Field>
             {initial && <Checkbox label="In use (untick to retire it: no new inspections from it)" checked={active} onChange={(e) => setActive(e.target.checked)} />}

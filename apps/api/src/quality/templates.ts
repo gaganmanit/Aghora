@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { asc, eq, sql } from 'drizzle-orm';
-import { qaTemplateCreateSchema, qaTemplatePatchSchema } from '@aghora/shared';
+import { ERROR_MESSAGES, qaTemplateCreateSchema, qaTemplatePatchSchema, TRADES, type Trade } from '@aghora/shared';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
@@ -9,6 +9,13 @@ import { DomainError, isUniqueViolation } from '../errors.js';
 import { idParams } from '../inventory/common.js';
 
 const notFound = () => new DomainError('NOT_FOUND', 404, 'Checklist not found');
+
+/** Pass 12, 3.10: a checklist's trade is one of TRADES, or none. */
+function tradeOf(trade: string | null | undefined): Trade | null | undefined {
+  if (trade === undefined || trade === null) return trade;
+  if (!(TRADES as readonly string[]).includes(trade)) throw new DomainError('UNKNOWN_TRADE', 422, ERROR_MESSAGES.UNKNOWN_TRADE);
+  return trade as Trade;
+}
 
 export async function getTemplate(db: DbOrTx, id: string) {
   // Callers keep this shared lock through the checks read; replacements take UPDATE first.
@@ -40,6 +47,7 @@ export async function qaTemplateRoutes(app: FastifyInstance): Promise<void> {
         stage: qaTemplates.stage,
         description: qaTemplates.description,
         active: qaTemplates.active,
+        trade: qaTemplates.trade,
         itemCount: sql<number>`(select count(*)::int from ${qaTemplateItems} i where i.template_id = "qa_templates"."id")`,
         criticalCount: sql<number>`(select count(*)::int from ${qaTemplateItems} i where i.template_id = "qa_templates"."id" and i.critical)`,
         inspectionCount: sql<number>`(select count(*)::int from ${qaInspections} q where q.template_id = "qa_templates"."id")`,
@@ -57,7 +65,7 @@ export async function qaTemplateRoutes(app: FastifyInstance): Promise<void> {
     const body = qaTemplateCreateSchema.parse(req.body);
     try {
       const id = await app.db.transaction(async (tx) => {
-        const [t] = await tx.insert(qaTemplates).values({ code: body.code, name: body.name, stage: body.stage, description: body.description ?? null }).returning();
+        const [t] = await tx.insert(qaTemplates).values({ code: body.code, name: body.name, stage: body.stage, description: body.description ?? null, trade: tradeOf(body.trade) ?? null }).returning();
         await tx.insert(qaTemplateItems).values(body.items.map((c, i) => ({ templateId: t!.id, lineNo: i + 1, text: c.text, critical: c.critical, hint: c.hint ?? null })));
         await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'qa_templates', entityId: t!.id, after: body });
         return t!.id;
@@ -77,7 +85,8 @@ export async function qaTemplateRoutes(app: FastifyInstance): Promise<void> {
       const [locked] = await tx.select({ id: qaTemplates.id }).from(qaTemplates).where(eq(qaTemplates.id, id)).for('update');
       if (!locked) throw notFound();
       const before = await getTemplate(tx, id);
-      const { items, ...head } = patch;
+      const { items, trade, ...rest } = patch;
+      const head = { ...rest, ...(trade !== undefined ? { trade: tradeOf(trade) } : {}) };
       if (Object.keys(head).length > 0) await tx.update(qaTemplates).set({ ...head, updatedAt: new Date() }).where(eq(qaTemplates.id, id));
       if (items) {
         await tx.delete(qaTemplateItems).where(eq(qaTemplateItems.templateId, id));

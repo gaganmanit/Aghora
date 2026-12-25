@@ -1,0 +1,4 @@
+ALTER TABLE "dms_documents" ADD COLUMN "request_id" uuid;--> statement-breakpoint
+ALTER TABLE "dms_documents" ADD COLUMN "request_fingerprint" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "dms_documents_request_unique" ON "dms_documents" USING btree ("created_by","request_id") WHERE "dms_documents"."request_id" is not null;--> statement-breakpoint
+ALTER TABLE "dms_documents" ADD CONSTRAINT "dms_documents_request_check" CHECK (("dms_documents"."request_id" is null and "dms_documents"."request_fingerprint" is null) or ("dms_documents"."request_id" is not null and "dms_documents"."request_fingerprint" is not null and "dms_documents"."request_fingerprint" ~ '^[a-f0-9]{64}$'));

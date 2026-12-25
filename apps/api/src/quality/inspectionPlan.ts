@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, QA_STAGES, type QaStage } from '@aghora/shared';
+import { ERROR_MESSAGES, QA_STAGES, type QaStage, type Trade } from '@aghora/shared';
 import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -9,6 +9,7 @@ import { projectInspectionPlan, qaInspections, qaTemplates } from '../db/schema/
 import { DomainError } from '../errors.js';
 import { activeProject, idParams } from '../inventory/common.js';
 import { actorAndAudit } from '../procurement/common.js';
+import { jobTradesOf } from '../site/tasks.js';
 
 /**
  * Pass 11, 4.5 (research QA2): the checks planned for a site, in the order they are built.
@@ -70,6 +71,23 @@ export async function inspectionPlan(db: DbOrTx, projectId: string) {
   return { projectId, rows: out, suggested };
 }
 
+/**
+ * Pass 12, 3.10: on a works site, the active checklists whose trade is one of the job lines'
+ * trades, in build order (breaking work first). The office saves them through the plan; nothing is
+ * a gate.
+ */
+export async function suggestedByTrade(db: DbOrTx, projectId: string) {
+  const trades = await jobTradesOf(db, projectId);
+  if (trades.length === 0) return { projectId, trades, templates: [] };
+  const rows = await db
+    .select({ id: qaTemplates.id, code: qaTemplates.code, name: qaTemplates.name, stage: qaTemplates.stage, trade: qaTemplates.trade })
+    .from(qaTemplates)
+    .where(and(eq(qaTemplates.active, true), inArray(qaTemplates.trade, trades)));
+  const first = (t: Trade | null) => (t === 'demolition' ? 0 : 1);
+  rows.sort((a, b) => first(a.trade) - first(b.trade) || stageRank(a.stage) - stageRank(b.stage) || a.code.localeCompare(b.code));
+  return { projectId, trades, templates: rows };
+}
+
 const hasInspection = (name: string) => new DomainError('PLAN_HAS_INSPECTION', 409, ERROR_MESSAGES.PLAN_HAS_INSPECTION(name));
 
 /** Live rows of a site with their template name and whether a live inspection is linked, locked. */
@@ -109,6 +127,13 @@ export async function inspectionPlanRoutes(app: FastifyInstance): Promise<void> 
     const { id } = idParams.parse(req.params);
     assertProjectAccess(req.user, id);
     return inspectionPlan(app.db, id);
+  });
+
+  // Pass 12, 3.10: the job's checklists, for "Use the job's checklists" (owner and manager).
+  app.get('/api/projects/:id/inspection-plan/suggested', { preHandler: managers }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    assertProjectAccess(req.user, id);
+    return suggestedByTrade(app.db, id);
   });
 
   app.put('/api/projects/:id/inspection-plan', { preHandler: managers }, async (req) => {
