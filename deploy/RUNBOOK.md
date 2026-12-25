@@ -429,6 +429,20 @@ Set it up once:
 
 The user that runs cron must be in the `docker` group (step 2 of the first deploy).
 
+### Backup status in Settings
+
+Every run of `deploy/backup.sh` ends by writing a status file through the api container, to `/data/files/_system/backup-status.json` on the files volume (the API reads it from `BACKUP_STATUS_FILE` if that is set). The owner sees it under **Settings → Backup**. The file holds only when the run finished, whether it worked, the size, whether the copy off the server was made, and the step a failed run stopped at. It holds no remote name, key, recipient or path. The files routes never serve it, and the files backup leaves `_system/` out.
+
+| Settings says | Meaning | What to do |
+| --- | --- | --- |
+| **Good** | A backup finished within 36 hours and was copied off the server. | Nothing. |
+| **On this server only** | The backup finished, but `BACKUP_REMOTE` is not set or rclone failed. | Set up or fix the off-site copy (step 3 above); read the log. |
+| **Old** ("No backup for n hours") | The last good backup is more than 36 hours old. | Check cron and `/var/log/aghora-backup.log`. |
+| **Failed** | The last run stopped at a step (database, files, check, save). | Read the log for that night and run `deploy/backup.sh` by hand. |
+| **Not reported** | No status file yet (it appears after the first nightly run of this script), or it cannot be read. | Wait for the next run, or run `deploy/backup.sh` once. |
+
+Settings never shows Good from the cron schedule alone, only from a run that reported success.
+
 ## Restore drill (do this monthly)
 
 A backup you have never restored is not a backup. The drill restores into a scratch database, prints counts, and deletes the scratch copy. The live system is not touched.
@@ -443,6 +457,7 @@ shred -u /tmp/key.txt
 ```
 
 It should end with "drill passed". Compare the counts with what you expect (users, posted entries, attachments).
+Then record the day under **Settings → Backup → Last restore drill**, so the owner can see when a backup was last proven.
 The script first decrypts and reads both backup files to the end. If one is damaged or the key is wrong, it stops with an error before it changes anything.
 
 ## Full restore (disaster)

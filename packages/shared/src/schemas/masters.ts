@@ -294,6 +294,8 @@ export const SETTING_SCHEMAS = {
   "company.tan": tanSchema.nullable(),
   /** Pass 11, 3.6: the headcount on a day that prompts "ask your labour consultant about registration" (the owner sets it). */
   "labour.headcount_watch": z.number().int().min(1).max(1000),
+  /** Pass 11, 4.8: the day of the last restore drill (owner); null until one is done. */
+  "backup.restore_drill_on": dateSchema.nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**

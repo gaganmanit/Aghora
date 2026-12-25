@@ -11,6 +11,7 @@ import { CLIENT_BANK_DEFS, ClientBankSettings } from './sales/ClientBankSettings
 import { GROUP4_SETTING_DEFS, Group4Settings } from './escalations/Group4Settings';
 import { PASS10_GROUP1_SETTING_DEFS, Group1Settings } from './gst/Group1Settings';
 import { PASS11_GROUP1_SETTING_DEFS } from './reports/companyTaxSettings';
+import { PASS11_GROUP4_SETTING_DEFS, Pass11Group4Settings } from './admin/Pass11Group4Settings';
 import { Button, Checkbox, Field, Input, LoadingState, PageHeader, StickyBar, Textarea } from '../components/ui';
 
 type Key = keyof typeof SETTING_SCHEMAS;
@@ -248,6 +249,7 @@ const DEFS: Record<Key, Def> = {
   ...GROUP4_SETTING_DEFS,
   ...PASS10_GROUP1_SETTING_DEFS,
   ...PASS11_GROUP1_SETTING_DEFS,
+  ...PASS11_GROUP4_SETTING_DEFS,
   // Pass 11, 3.6: the headcount that prompts "ask your labour consultant about registration".
   'labour.headcount_watch': {
     label: 'Ask about registration at (workers on a day)',
@@ -553,6 +555,7 @@ export function SettingsPage() {
           <ClientBankSettings />
           <Group4Settings />
           <Group1Settings />
+          <Pass11Group4Settings />
 
           <section id="dashboard-design" aria-labelledby="settings-dashboard-design" className="scroll-mt-20 rounded-xl border border-slate-200 bg-white shadow-card">
             <div className="grid gap-5 p-4 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)] md:gap-8 md:p-6">

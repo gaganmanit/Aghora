@@ -185,6 +185,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'company.tan': null,
   // Pass 11, 3.6: the headcount on a day that prompts "ask your labour consultant about registration".
   'labour.headcount_watch': 10,
+  // Pass 11, 4.8: the day of the last restore drill, typed by the owner (null until one is done).
+  'backup.restore_drill_on': null,
 };
 
 export interface SeedOptions {
