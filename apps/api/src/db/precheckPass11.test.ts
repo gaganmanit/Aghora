@@ -53,7 +53,7 @@ describe('the Pass 11 pre-check', () => {
     expect(FILE).not.toMatch(/^\s*(insert|update|delete|alter|create|drop|truncate)\b/im);
   });
 
-  it('2b lists a phone clash pair 0128 leaves as it is (expect 0 otherwise)', async () => {
+  it('2b lists a phone clash pair 0128 or 0133 leaves as it is (expect 0 otherwise)', async () => {
     const [count, list] = section('2b');
     const counted = async () => Number((await run(count!))[0]!.clash_pairs_expect_0);
     expect(await counted()).toBe(0);
@@ -66,6 +66,20 @@ describe('the Pass 11 pre-check', () => {
       { ten_digits: '9800000003', name: 'Clash A (fictional)', saved_as: '9800000003' },
       { ten_digits: '9800000003', name: 'Clash B (fictional)', saved_as: '+919800000003' },
     ]);
+    // Re-review nit (0133): a phone saved with spaces is read as its ten digits too, so its clash is listed.
+    await w.db.insert(users).values([
+      { name: 'Clash C (fictional)', phone: '9800000017', role: 'supervisor', passwordHash: 'x' },
+      { name: 'Clash D (fictional)', phone: '+91 98000 00017', role: 'supervisor', passwordHash: 'x' },
+      { name: 'Spaced alone (fictional)', phone: '+91 98000 00018', role: 'supervisor', passwordHash: 'x' },
+    ]);
+    expect(await counted()).toBe(2);
+    expect((await run(list!)).slice(2)).toMatchObject([
+      { ten_digits: '9800000017', name: 'Clash C (fictional)', saved_as: '9800000017' },
+      { ten_digits: '9800000017', name: 'Clash D (fictional)', saved_as: '+91 98000 00017' },
+    ]);
+    const [byForm] = section('2a');
+    const spaced = (await run(byForm!)).find((r) => r.saved_as === 'spaces, dashes or brackets (0133: ten digits)');
+    expect(Number(spaced?.users)).toBe(2);
   });
 
   it('10 counts only quotations the accepted check refuses: not an open one, nor an accepted works one (expect 0 otherwise)', async () => {

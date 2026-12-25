@@ -1,5 +1,6 @@
--- Pass 11 production pre-check (plan's review checklist, and the review of 25 Dec 2026: C-1, I-3,
--- M-6 and M-14; migrations 0113-0132; there is no 0116 or 0117).
+-- Pass 11 production pre-check (plan's review checklist, the review of 25 Dec 2026: C-1, I-3, M-6
+-- and M-14, and its re-review: N-1, N-2 and the phone nit; migrations 0113-0133; there is no 0116 or
+-- 0117).
 -- READ ONLY. Run before deploying, against the database as it is (production is at 0112), e.g.
 --   docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f - < precheck.sql
 -- Run it again after the deploy: the parts that read a later table or column check first whether
@@ -28,10 +29,10 @@ select :'has_0113' as has_0113_opening, :'has_0114' as has_0114_bank_ifsc, :'has
        :'has_0125' as has_0125_headcount, :'has_0126' as has_0126_ra_posting_date, :'has_0128' as has_0128_phones,
        :'has_0129' as has_0129_places, :'has_0131' as has_0131_audit_index, :'has_0132' as has_0132_ra_follow;
 
--- 1. Row counts of the tables 0113-0132 change or read. 0126 and 0132 rewrite and lock ra_bills
---    (stop the app). 0123 re-adds the stock_movements type check with a full scan. 0128 updates
---    users and adds a column to attendance. 0129 adds place_id to snags and qa_inspections. 0131
---    builds a plain (not concurrent) index on audit_log. 0114 adds two columns to accounts, 0118 and
+-- 1. Row counts of the tables 0113-0133 change or read. 0126 and 0132 rewrite and lock ra_bills
+--    (stop the app). 0123 re-adds the stock_movements type check with a full scan. 0128 and 0133
+--    update users, and 0128 adds a column to attendance. 0129 adds place_id to snags and
+--    qa_inspections. 0131 builds a plain (not concurrent) index on audit_log. 0114 adds two columns to accounts, 0118 and
 --    0122 add columns to quotations and widen its accepted check, 0119 adds two to quote_tiers, 0120
 --    two to projects, 0123 one to site_assets, and 0125 adds one escalation rule.
 \echo '== 1. Row counts of the tables the migrations touch'
@@ -63,25 +64,27 @@ order by 1;
 -- 2. 0128 (review M-6). An Indian mobile saved as +91..., 91... (12 digits) or 0... becomes its ten
 --    digits, unless another user has (or would get) the same ten digits. Such a pair is left as it
 --    is. Sign-in tries both, so neither is locked out, but the owner should change one phone before
---    the deploy so each person has their own number.
+--    the deploy so each person has their own number. 0133 (re-review nit) does the same for a mobile
+--    saved with spaces, dashes or brackets ("+91 98000 00008"), so 2b reads those as their ten digits too.
 \echo '== 2a. Users by how their phone is saved'
 select case when phone is null then 'no phone'
             when phone ~ '^[6-9][0-9]{9}$' then 'ten digits'
             when phone ~ '^\+91[6-9][0-9]{9}$' then '+91 and ten digits'
             when phone ~ '^91[6-9][0-9]{9}$' then '91 and ten digits'
             when phone ~ '^0[6-9][0-9]{9}$' then '0 and ten digits'
+            when regexp_replace(phone, '[[:space:]()-]', '', 'g') ~ '^(\+?91|0)?[6-9][0-9]{9}$' then 'spaces, dashes or brackets (0133: ten digits)'
             else 'other (kept as it is)' end as saved_as,
        count(*) as users, count(*) filter (where active) as active_users
 from users group by 1 order by 1;
-\echo '== 2b. Phone clash pairs 0128 would leave (expect 0; otherwise change one phone of each pair first)'
+\echo '== 2b. Phone clash pairs 0128 and 0133 would leave (expect 0; otherwise change one phone of each pair first)'
 with mobile as (
   select id, name, role, active, phone, right(regexp_replace(phone, '\D', '', 'g'), 10) as ten
-  from users where phone ~ '^(\+?91|0)?[6-9][0-9]{9}$'
+  from users where regexp_replace(phone, '[[:space:]()-]', '', 'g') ~ '^(\+?91|0)?[6-9][0-9]{9}$'
 )
 select count(*) as clash_pairs_expect_0 from (select ten from mobile group by ten having count(*) > 1) c;
 with mobile as (
   select id, name, role, active, phone, right(regexp_replace(phone, '\D', '', 'g'), 10) as ten
-  from users where phone ~ '^(\+?91|0)?[6-9][0-9]{9}$'
+  from users where regexp_replace(phone, '[[:space:]()-]', '', 'g') ~ '^(\+?91|0)?[6-9][0-9]{9}$'
 )
 select m.ten as ten_digits, m.name, m.role, m.active, m.phone as saved_as
 from mobile m where m.ten in (select ten from mobile group by ten having count(*) > 1)
