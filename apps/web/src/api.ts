@@ -237,6 +237,26 @@ export async function fetchSsoUrl(): Promise<string | null> {
   return res.enabled === true ? (res.url ?? '/api/auth/sso') : null;
 }
 
+/** Whether the server can email sign-in codes. */
+export async function fetchEmailSignIn(): Promise<boolean> {
+  return (await api<{ enabled: boolean }>('/api/auth/email/enabled', { anonymous: true })).enabled === true;
+}
+
+/** Asks for a sign-in code by email. The answer does not say whether the email belongs to a user. */
+export async function requestEmailCode(email: string): Promise<string> {
+  const res = await api<{ requestId: string }>('/api/auth/email/code', { method: 'POST', anonymous: true, body: { email } });
+  return res.requestId;
+}
+
+export async function loginWithEmailCode(input: { requestId: string; code: string; totp?: string }): Promise<void> {
+  const res = await api<Tokens & { user: SessionUser }>('/api/auth/email/verify', {
+    method: 'POST',
+    anonymous: true,
+    body: { ...input, totp: input.totp || undefined, device: deviceName() },
+  });
+  setTokens({ accessToken: res.accessToken, refreshToken: res.refreshToken });
+}
+
 /** Swaps the single-use code from the SSO redirect (/sso#code=...) for a session. */
 export async function exchangeSsoCode(code: string): Promise<void> {
   // A different session already stored in this browser (e.g. a staff user) would be dropped

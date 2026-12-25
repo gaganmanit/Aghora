@@ -6,6 +6,7 @@ import pg from 'pg';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../app.js';
 import type { Config } from '../config.js';
+import type { Mailer } from '../mail.js';
 import { closeDb, createDb, type Db, type Tx } from '../db/client.js';
 import { MIGRATIONS_DIR, runMigrations } from '../db/migrate.js';
 
@@ -80,6 +81,7 @@ export async function createTestDb(
 
 export async function testApp(
   overrides: Partial<Config> = {},
+  mailer?: Mailer,
 ): Promise<{ app: FastifyInstance; db: Db; close(): Promise<void> }> {
   const t = await createTestDb();
   const filesDir = mkdtempSync(join(tmpdir(), 'aghora-files-'));
@@ -93,7 +95,7 @@ export async function testApp(
   };
   let app: FastifyInstance;
   try {
-    app = await buildApp({ db: t.db, config });
+    app = await buildApp({ db: t.db, config, mailer });
     await app.ready();
   } catch (err) {
     await t.drop();

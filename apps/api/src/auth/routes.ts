@@ -5,6 +5,7 @@ import { sessions, users } from '../db/schema/identity.js';
 import { DomainError } from '../errors.js';
 import { publicUser } from '../masters/users.js';
 import { accountRoutes, ssoAccount } from './account.js';
+import { emailAuthRoutes } from './email.js';
 import { LoginRateLimiter } from './rate-limit.js';
 import { hashPassword, verifyPassword } from './password.js';
 import { startSession } from './session.js';
@@ -54,7 +55,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     const [user] = await app.db.select().from(users).where(eq(users.phone, body.phone));
     const passwordOk = await verifyPassword(user?.passwordHash ?? (await dummyHash), body.password);
-    // An owner linked to the urjaai SSO has no usable password and signs in only through it.
+    // An owner linked to the urjaai SSO has no usable password: it is the SSO or an email code.
     if (!user || !passwordOk || !user.active || user.ssoUsername !== null) throw invalidCredentials();
 
     if (user.totpEnabled && user.totpSecret) {
@@ -139,4 +140,5 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   await app.register(accountRoutes);
   await app.register(ssoRoutes);
+  await app.register(emailAuthRoutes);
 }

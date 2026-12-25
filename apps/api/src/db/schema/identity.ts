@@ -10,15 +10,16 @@ export const users = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     name: text('name').notNull(),
-    /** Phone + password sign-in. Null for an owner who signs in only through the urjaai SSO. */
+    /** Phone + password sign-in. Null for an owner linked to the urjaai SSO. */
     phone: text('phone').unique(),
+    /** Also a way to sign in: a code is sent to it (auth/email.ts). */
     email: text('email').unique(),
     /**
      * argon2 hash. An SSO-only owner gets the hash of 32 random bytes nobody knows (unusable);
      * password sign-in also refuses any user with an sso_username.
      */
     passwordHash: text('password_hash').notNull(),
-    /** urjaai SSO username (X-SSO-User); such a user signs in only through GET /api/auth/sso. */
+    /** urjaai SSO username (X-SSO-User); such a user has no ERP password. */
     ssoUsername: text('sso_username').unique(),
     role: text('role', { enum: ROLES }).notNull(),
     /** base32 TOTP secret; set by /auth/totp/setup, in force only once totp_enabled. */

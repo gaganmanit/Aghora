@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { Config } from './config.js';
 import type { Db } from './db/client.js';
 import { registerErrorHandler } from './errors.js';
+import { createMailer, type Mailer } from './mail.js';
 import { registerGuard } from './auth/guard.js';
 import { authRoutes } from './auth/routes.js';
 import { userRoutes } from './masters/users.js';
@@ -37,13 +38,14 @@ import { bankRoutes } from './bank/routes.js';
 import { dmsRoutes } from './dms/routes.js';
 import { analyticsRoutes } from './analytics/routes.js';
 
-export async function buildApp(opts: { db: Db; config: Config }): Promise<FastifyInstance> {
+export async function buildApp(opts: { db: Db; config: Config; mailer?: Mailer }): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.config.LOG_LEVEL ? { level: opts.config.LOG_LEVEL } : false,
     trustProxy: opts.config.TRUST_PROXY ?? false,
   });
   app.decorate('db', opts.db);
   app.decorate('config', opts.config);
+  app.decorate('mailer', opts.mailer ?? createMailer(opts.config));
   registerErrorHandler(app);
   registerGuard(app);
 
@@ -93,5 +95,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     db: Db;
     config: Config;
+    /** Null when the SMTP_* settings are not set. */
+    mailer: Mailer | null;
   }
 }
