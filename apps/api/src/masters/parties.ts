@@ -127,6 +127,15 @@ export async function partyDuplicates(
     .sort((a, b) => rank(a) - rank(b));
 }
 
+/** Pass 11, 1.8: the warning names why: the same GSTIN or PAN, else the same name or phone. */
+function duplicateMessage(p: { gstin?: string | null; pan?: string | null }, matches: Array<{ name: string; gstin: string | null; pan: string | null }>): string {
+  const pan = panOf(p);
+  const byTax = matches.filter((m) => (!!p.gstin && m.gstin === p.gstin) || (!!pan && panOf(m) === pan));
+  return byTax.length > 0
+    ? ERROR_MESSAGES.PARTY_POSSIBLE_DUPLICATE(byTax.map((m) => m.name).join(', '))
+    : ERROR_MESSAGES.PARTY_SAME_NAME_OR_PHONE(matches.map((m) => m.name).join(', '));
+}
+
 /** Pass 11, 1.5: the parties a GST state matters for. */
 const STATE_DEFAULT_TYPES: readonly PartyType[] = ['vendor', 'contractor', 'client'];
 
@@ -226,7 +235,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
       // A warning, not a refusal: branches can share a PAN. The screen asks "Create anyway?".
       return reply.status(409).send({
         code: 'PARTY_POSSIBLE_DUPLICATE',
-        message: ERROR_MESSAGES.PARTY_POSSIBLE_DUPLICATE(matches.map((m) => m.name).join(', ')),
+        message: duplicateMessage(body, matches),
         details: { matches },
       });
     }
@@ -357,7 +366,7 @@ async function checkPartyList(db: DbOrTx, csv: string) {
         ((!!party.gstin && m.gstin === party.gstin) || (normalisePartyName(m.name) === normalisePartyName(party.name) && phoneTail(m.phone) === phoneTail(party.phone))),
     );
     if (there) out.push({ ...base, party, status: 'already_there' as PartyRowStatus, message: ERROR_MESSAGES.PARTY_ALREADY_THERE });
-    else if (matches.length > 0) out.push({ ...base, party, status: 'possible_duplicate' as PartyRowStatus, message: ERROR_MESSAGES.PARTY_POSSIBLE_DUPLICATE(matches.map((m) => m.name).join(', ')) });
+    else if (matches.length > 0) out.push({ ...base, party, status: 'possible_duplicate' as PartyRowStatus, message: duplicateMessage(party, matches) });
     else if (r.sameAsRow !== undefined) out.push({ ...base, party, status: 'possible_duplicate' as PartyRowStatus, message: ERROR_MESSAGES.PARTY_IMPORT_SAME_IN_LIST(r.sameAsRow) });
     else out.push({ ...base, party, status: 'new' as PartyRowStatus });
   }

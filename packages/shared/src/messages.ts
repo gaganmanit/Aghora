@@ -470,4 +470,5 @@ export const ERROR_MESSAGES = {
   PARTY_IMPORT_GSTIN: (gstin: string, reason: string) => `GSTIN ${gstin}: ${reason}. A GSTIN has 15 characters, like 23ABCDE1234F1Z5.`,
   PARTY_IMPORT_SAME_IN_LIST: (row: number) => `Row ${row} of this list has the same name.`,
   PARTY_ALREADY_THERE: 'Already in the books with this name and phone, or this GSTIN.',
+  PARTY_SAME_NAME_OR_PHONE: (names: string) => `${names} has the same name or phone. Check it is not the same party before you create another.`,
 } as const;

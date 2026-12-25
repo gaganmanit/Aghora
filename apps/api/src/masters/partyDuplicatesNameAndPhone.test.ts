@@ -32,7 +32,7 @@ describe('party duplicates by name and phone', () => {
   it("'ram  traders' after 'Ram Traders' warns", async () => {
     const r = ok(await add({ type: 'vendor', name: 'ram  traders' }), 409);
     expect(r.code).toBe('PARTY_POSSIBLE_DUPLICATE');
-    expect(r.message).toContain('Ram Traders');
+    expect(r.message).toBe('Ram Traders has the same name or phone. Check it is not the same party before you create another.');
   });
 
   it('the same phone with +91 warns', async () => {
