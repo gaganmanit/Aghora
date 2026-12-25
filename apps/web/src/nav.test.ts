@@ -21,8 +21,9 @@ describe('visibleNav', () => {
     expect(labels('supervisor')).toEqual([
       'Documents', 'Indents', 'Deliveries', 'Site stock', 'Stock control', 'Site assets', 'Work orders', 'Measurements', 'Daily reports', 'Labour', 'Site cash', 'Inspections', 'Snags', 'Handover & DLP',
     ]));
-  it('shows the owner everything', () => expect(labels('owner')).toHaveLength(OFFICE.length + 2));
-  it('hides Users and Settings from accountants', () => expect(labels('accountant')).toEqual(OFFICE));
+  it('shows the owner everything', () => expect(labels('owner')).toHaveLength(OFFICE.length + 3));
+  // Pass 11, 4.9: the audit log is for the owner and the accountant.
+  it('hides Users and Settings from accountants', () => expect(labels('accountant')).toEqual([...OFFICE, 'Audit log']));
   it('gives managers the office sections', () => expect(labels('manager')).toEqual(OFFICE));
 });
 

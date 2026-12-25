@@ -862,6 +862,13 @@
       "when": 1797308600000,
       "tag": "0130_inspection_plan",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1797308700000,
+      "tag": "0131_audit_log_actor_index",
+      "breakpoints": true
     }
   ]
 }

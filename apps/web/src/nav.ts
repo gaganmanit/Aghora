@@ -18,6 +18,7 @@ import {
   ScrollText,
   FileText,
   FolderOpen,
+  History,
   HandCoins,
   Handshake,
   Hammer,
@@ -114,6 +115,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Opening balances', path: '/opening-balances', group: 'Setup', icon: Scale, allowed: office },
   // Pass 11, 2b.1: our cost and selling rate per trade, for trade-wise quotations.
   { label: 'Trade rates', path: '/trade-rates', group: 'Setup', icon: Hammer, allowed: office },
+  // Pass 11, 4.9: who changed what (the owner and the accountant only).
+  { label: 'Audit log', path: '/audit', group: 'Setup', icon: History, allowed: (r) => r === 'owner' || r === 'accountant' },
 ];
 
 export const visibleNav = (role: Role): NavItem[] => NAV_ITEMS.filter((i) => i.allowed(role));

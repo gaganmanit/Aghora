@@ -16,6 +16,7 @@ import { validateNewIndentSearch, validateQuarterSearch } from './routes/searchP
 import { lazyPage } from './lazyPage';
 
 // Pages load on first use (route-level code splitting); see lazyPage.tsx.
+const AuditPage = lazyPage(() => import('./routes/audit/AuditPage'), 'AuditPage');
 const AccountPage = lazyPage(() => import('./routes/account/AccountPage'), 'AccountPage');
 const NotificationsPage = lazyPage(() => import('./routes/alerts/notifications'), 'NotificationsPage');
 const AnalyticsPage = lazyPage(() => import('./routes/analytics/AnalyticsPage'), 'AnalyticsPage');
@@ -238,6 +239,7 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/jv': JvListPage,
   '/rate-card': RateCardPage,
   '/trade-rates': TradeRatesPage,
+  '/audit': AuditPage,
 };
 
 /** Sends the user home when their role may not open the nav section at `sectionPath`. */

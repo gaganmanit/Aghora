@@ -1,6 +1,7 @@
 import type { Action } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
 import { CircleCheck, CircleSlash, CircleX, Clock, FilePlus2, History, Send, ShieldCheck, Trash2, Undo2 } from 'lucide-react';
+import { Link, useRouter } from '@tanstack/react-router';
 import { useMe } from '../auth';
 import { ACTION_LABEL, formatIstDateTime, type HistoryStep } from '../workflow';
 import { Card } from './ui/Card';
@@ -35,6 +36,36 @@ function Step({ icon: Icon, tone, last, children }: { icon: LucideIcon; tone: st
   );
 }
 
+/**
+ * Pass 11, 4.9: the audit trail's name for the record a detail page shows ("/bills/…" → purchase_bills),
+ * so **All changes** can open `/audit` filtered to it. A page may also pass `audit` itself.
+ */
+const AUDIT_ENTITY: Array<[RegExp, string]> = [
+  [/^\/vouchers\/([^/]+)$/, 'vouchers'],
+  [/^\/bills\/([^/]+)$/, 'purchase_bills'],
+  [/^\/debit-notes\/([^/]+)$/, 'debit_notes'],
+  [/^\/invoices\/([^/]+)$/, 'sales_invoices'],
+  [/^\/credit-notes\/([^/]+)$/, 'sales_credit_notes'],
+  [/^\/indents\/([^/]+)$/, 'indents'],
+  [/^\/purchase-orders\/([^/]+)$/, 'purchase_orders'],
+  [/^\/deliveries\/([^/]+)$/, 'grns'],
+  [/^\/quotations\/([^/]+)$/, 'quotations'],
+  [/^\/channel-partners\/([^/]+)$/, 'channel_partners'],
+  [/^\/labour\/wage-sheets\/([^/]+)$/, 'wage_sheets'],
+  [/^\/quality\/([^/]+)$/, 'qa_inspections'],
+  [/^\/handover\/([^/]+)$/, 'handovers'],
+  [/^\/assets\/write-offs\/([^/]+)$/, 'asset_writeoffs'],
+  [/^\/stock-control\/audits\/([^/]+)$/, 'stock_audits'],
+  [/^\/jv\/approvals\/([^/]+)$/, 'jv_approvals'],
+];
+export function auditTargetFor(pathname: string): { entity: string; entityId: string } | null {
+  for (const [re, entity] of AUDIT_ENTITY) {
+    const m = re.exec(pathname);
+    if (m) return { entity, entityId: m[m.length - 1]! };
+  }
+  return null;
+}
+
 /** Steps outside the shared workflow (e.g. a purchase order's short-close). */
 const EXTRA_STEP: Record<string, { icon: LucideIcon; tone: string; label: string }> = {
   short_close: { icon: CircleSlash, tone: 'bg-slate-100 text-slate-600 ring-slate-200', label: 'Short-closed' },
@@ -50,6 +81,7 @@ export function DocHistory({
   title = 'Approval history',
   stepLabels,
   statusOf,
+  audit,
 }: {
   history: HistoryStep[];
   created?: { at: string; by?: string | null };
@@ -58,10 +90,25 @@ export function DocHistory({
   stepLabels?: Partial<Record<string, string>>;
   /** The status pill to show for a step's new status (e.g. posted → approved). */
   statusOf?: (status: string) => string;
+  /** The record in the audit trail, when the page's address does not name it. */
+  audit?: { entity: string; entityId: string };
 }) {
   const me = useMe().data;
+  // Some tests render a page without a router: then there is no link to follow.
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | null;
+  const target = audit ?? (router ? auditTargetFor(router.state.location.pathname) : null);
+  const allChanges = router && target && (me?.role === 'owner' || me?.role === 'accountant');
   return (
-    <Card title={title} titleId="history-h" actions={<History className="size-4 text-slate-400" aria-hidden="true" />} className="print:hidden" aria-labelledby="history-h">
+    <Card title={title} titleId="history-h" actions={
+        allChanges ? (
+          <Link to={'/audit' as never} search={target as never} className="inline-flex items-center gap-1 text-sm font-medium text-blue-700 hover:underline">
+            <History className="size-4" aria-hidden="true" />
+            All changes
+          </Link>
+        ) : (
+          <History className="size-4 text-slate-400" aria-hidden="true" />
+        )
+      } className="print:hidden" aria-labelledby="history-h">
       {history.length === 0 && !created ? (
         <p className="text-sm text-slate-500">Not submitted yet.</p>
       ) : (

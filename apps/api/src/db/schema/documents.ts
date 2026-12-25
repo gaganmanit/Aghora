@@ -37,5 +37,10 @@ export const auditLog = pgTable(
     device: text('device'),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('audit_log_entity_idx').on(t.entity, t.entityId), index('audit_log_at_idx').on(t.at)],
+  (t) => [
+    index('audit_log_entity_idx').on(t.entity, t.entityId),
+    index('audit_log_at_idx').on(t.at),
+    // Pass 11, 4.9 (0131): the audit page filters by person and date.
+    index('audit_log_actor_at_idx').on(t.actorId, t.at),
+  ],
 );

@@ -67,7 +67,16 @@ export function BackupStatus() {
           </div>
         </div>
         <div className="space-y-4">
-          <ErrorBanner error={status.error ?? save.error} />
+          {/* A failed read is said in this card's own words, so a page-wide "No connection" is not said twice. */}
+          {status.isError && !s && (
+            <p className="text-sm text-slate-600">
+              Cannot read the backup status just now.{' '}
+              <button type="button" className="font-medium text-blue-700 hover:underline" onClick={() => void status.refetch()}>
+                Retry
+              </button>
+            </p>
+          )}
+          <ErrorBanner error={save.error} />
           {s && (
             <>
               <div className="flex flex-wrap items-center gap-2">
