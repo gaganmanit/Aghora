@@ -43,11 +43,14 @@ export const phoneSchema = z
   .regex(/^\+?\d{10,15}$/, 'Phone must be 10 to 15 digits');
 export const passwordSchema = z.string().min(8, 'Password must be at least 8 characters').max(200);
 
+/** Lower-cased: email sign-in ignores case, so two users must not differ only in it. */
+export const emailSchema = z.string().trim().toLowerCase().email('Enter a valid email address').max(200);
+
 const createBody = z
   .object({
     name: z.string().trim().min(1).max(100),
     phone: phoneSchema,
-    email: z.string().trim().email().nullish(),
+    email: emailSchema.nullish(),
     password: passwordSchema,
     role: z.enum(ROLES),
   })
@@ -57,7 +60,7 @@ const patchBody = z
   .object({
     name: z.string().trim().min(1).max(100),
     phone: phoneSchema,
-    email: z.string().trim().email().nullable(),
+    email: emailSchema.nullable(),
     password: passwordSchema,
     role: z.enum(ROLES),
     active: z.boolean(),

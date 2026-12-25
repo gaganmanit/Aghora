@@ -73,6 +73,14 @@ const schema = z.object({
       .regex(/^[A-Za-z0-9_-]{32,}$/, 'WEBSITE_ENQUIRY_KEY must be at least 32 characters of letters, digits, _ or -')
       .optional(),
   ),
+  /**
+   * The mailbox the ERP sends from (sign-in codes). Email sign-in is off unless host, user and
+   * password are all set. The sender address is SMTP_USER.
+   */
+  SMTP_HOST: z.preprocess(blankIsUnset, z.string().trim().min(1).optional()),
+  SMTP_PORT: z.preprocess(blankIsUnset, z.coerce.number().int().positive().optional()),
+  SMTP_USER: z.preprocess(blankIsUnset, z.string().trim().email().optional()),
+  SMTP_PASSWORD: z.preprocess(blankIsUnset, z.string().min(1).optional()),
 });
 
 export type Config = z.infer<typeof schema>;

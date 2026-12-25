@@ -1,8 +1,8 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { KeyRound, Mail, ShieldCheck, Smartphone } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type SessionUser } from '../../api';
+import { api, fetchEmailSignIn, type SessionUser } from '../../api';
 import { ME_KEY, useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { DesignPicker } from '../../dashboards/DesignPicker';
@@ -18,6 +18,7 @@ export function AccountPage() {
       <PageHeader title="My account" description="Your profile and how you sign in." />
       <div className="space-y-5">
         {me && <ProfileCard me={me} />}
+        {me && <EmailCard me={me} />}
         {me?.ssoUsername ? (
           <SsoCard username={me.ssoUsername} />
         ) : (
@@ -68,9 +69,126 @@ function SsoCard({ username }: { username: string }) {
           <ShieldCheck className="size-[18px]" aria-hidden="true" />
         </span>
         <p className="text-sm leading-relaxed text-slate-700">
-          You sign in with urjaai SSO (as <strong className="font-semibold text-slate-900">{username}</strong>). Your password and two-step sign-in are
+          You can sign in with urjaai SSO (as <strong className="font-semibold text-slate-900">{username}</strong>). Your password and two-step sign-in are
           managed there, not in this app.
         </p>
+      </div>
+    </Card>
+  );
+}
+
+/** The email for signing in with a code: saved only once a code sent to it is typed in here. */
+function EmailCard({ me }: { me: SessionUser }) {
+  const qc = useQueryClient();
+  const enabled = useQuery({ queryKey: ['email-sign-in'], queryFn: fetchEmailSignIn, retry: false, staleTime: 5 * 60_000 }).data;
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [editing, setEditing] = useState(!me.email);
+  const [done, setDone] = useState(false);
+
+  const send = useMutation({
+    mutationFn: () =>
+      api<{ requestId: string }>('/api/auth/email/change', { method: 'POST', body: { email, password: password || undefined } }),
+    onSuccess: () => {
+      setPassword('');
+      setCode('');
+    },
+  });
+  const confirm = useMutation({
+    mutationFn: () => api('/api/auth/email/confirm', { method: 'POST', body: { requestId: send.data!.requestId, code } }),
+    onSuccess: async () => {
+      setDone(true);
+      close();
+      await qc.invalidateQueries({ queryKey: ME_KEY });
+    },
+  });
+
+  if (!enabled) return null;
+  const waiting = send.data !== undefined;
+
+  function close() {
+    setEditing(false);
+    setEmail('');
+    setPassword('');
+    setCode('');
+    send.reset();
+    confirm.reset();
+  }
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setDone(false);
+    if (waiting) confirm.mutate();
+    else send.mutate();
+  }
+
+  return (
+    <Card
+      aria-labelledby="email-title"
+      title="Sign in with email"
+      titleId="email-title"
+      description="Get a 6-digit code by email instead of typing a password."
+      actions={
+        <Badge tone={me.email ? 'green' : 'slate'} dot>
+          {me.email ? 'On' : 'Off'}
+        </Badge>
+      }
+    >
+      <div className="space-y-4">
+        {done && (
+          <Callout tone="success" role="status">
+            Saved. On the sign-in page, choose “Email me a code”.
+          </Callout>
+        )}
+        {!editing ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="flex min-w-0 items-center gap-2 text-sm text-slate-700">
+              <Mail className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
+              <span className="break-all">{me.email}</span>
+            </p>
+            <Button variant="secondary" onClick={() => (setDone(false), setEditing(true))}>
+              Change email
+            </Button>
+          </div>
+        ) : (
+          <form onSubmit={onSubmit} className="space-y-4">
+            {waiting ? (
+              <FormField label="Code from the email" hint={`Sent to ${email}. It works for 10 minutes.`} className="sm:max-w-[calc(50%-0.5rem)]">
+                <Input key="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus value={code} onChange={(e) => setCode(e.target.value)} />
+              </FormField>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField label="Your email" hint="Use an inbox only you can open.">
+                  <Input key="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+                </FormField>
+                {!me.ssoUsername && (
+                  <FormField label="Your ERP password">
+                    <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+                  </FormField>
+                )}
+              </div>
+            )}
+            <ErrorBanner error={waiting ? confirm.error : send.error} />
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              {(waiting || me.email) && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    setEditing(!me.email);
+                  }}
+                >
+                  Cancel
+                </Button>
+              )}
+              <Button type="submit" icon={waiting ? undefined : Mail} loading={send.isPending || confirm.isPending}>
+                {waiting ? 'Save email' : 'Send code'}
+              </Button>
+            </div>
+          </form>
+        )}
       </div>
     </Card>
   );

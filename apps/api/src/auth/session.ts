@@ -16,7 +16,7 @@ export interface SignInResult {
 
 /**
  * Opens a session (refresh-token family) for `user` and issues its first token pair. Used by
- * password sign-in and by the SSO sign-in; `audit`, when given, is written in the same
+ * password, SSO and email-code sign-in; `audit`, when given, is written in the same
  * transaction as the session row.
  */
 export async function startSession(

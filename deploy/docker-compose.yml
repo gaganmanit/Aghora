@@ -61,6 +61,11 @@ services:
       SSO_URL: ${SSO_URL:-}
       # Enquiries from the website become leads: off unless set (RUNBOOK.md, "Website enquiries").
       WEBSITE_ENQUIRY_KEY: ${WEBSITE_ENQUIRY_KEY:-}
+      # The mailbox sign-in codes are sent from: email sign-in is off unless set (RUNBOOK.md, "Sign-in by email").
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       # Caddy is the only client and it overwrites X-Forwarded-For, so trusting it is safe.
       TRUST_PROXY: ${TRUST_PROXY:-true}
       LOG_LEVEL: ${LOG_LEVEL:-info}
