@@ -1,0 +1,53 @@
+import type { FastifyInstance } from 'fastify';
+import { constructionAgreementRoutes } from './agreements.js';
+import { bookingRoutes } from './bookings.js';
+import { bookingDateRoutes } from './bookingDates.js';
+import { bookingCreditRoutes } from './credits.js';
+import { salesCreditNoteRoutes } from './creditNotes.js';
+import { commissionRoutes } from './commissions.js';
+import { bookingExtraRoutes } from './extras.js';
+import { finalAccountRoutes } from './finalAccount.js';
+import { clientTdsRoutes } from './clientTds.js';
+import { wipRoutes } from './wip.js';
+import { followUpQueueRoutes } from './followUpQueue.js';
+import { leadRoutes } from './leads.js';
+import { websiteEnquiryRoutes } from './websiteEnquiry.js';
+import { partnerRoutes } from './partners.js';
+import { projectSetupRoutes } from './projectSetup.js';
+import { quotationRoutes } from './quotations.js';
+import { bookingChoiceRoutes } from './choices.js';
+import { demandShareRoutes } from './demandShare.js';
+import { readyToDemandRoutes } from './readyToDemand.js';
+import { receivableRoutes } from './receivables.js';
+import { salesSummaryRoutes } from './summary.js';
+import { tierRoutes } from './tiers.js';
+import { tradeRateRoutes } from './tradeRates.js';
+import { unitRoutes } from './units.js';
+
+/** Sales: rate card, leads and follow-ups, quotations, channel partners, units, bookings, commission, receivables, KPIs. */
+export async function salesRoutes(app: FastifyInstance): Promise<void> {
+  await app.register(tierRoutes);
+  await app.register(tradeRateRoutes);
+  await app.register(leadRoutes);
+  await app.register(websiteEnquiryRoutes);
+  await app.register(followUpQueueRoutes);
+  await app.register(partnerRoutes);
+  await app.register(quotationRoutes);
+  await app.register(constructionAgreementRoutes);
+  await app.register(unitRoutes);
+  await app.register(bookingRoutes);
+  await app.register(bookingExtraRoutes);
+  await app.register(bookingDateRoutes);
+  await app.register(bookingCreditRoutes);
+  await app.register(salesCreditNoteRoutes);
+  await app.register(finalAccountRoutes);
+  await app.register(clientTdsRoutes);
+  await app.register(wipRoutes);
+  await app.register(commissionRoutes);
+  await app.register(receivableRoutes);
+  await app.register(readyToDemandRoutes);
+  await app.register(demandShareRoutes);
+  await app.register(bookingChoiceRoutes);
+  await app.register(salesSummaryRoutes);
+  await app.register(projectSetupRoutes);
+}

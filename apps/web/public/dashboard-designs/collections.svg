@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500" role="img" aria-labelledby="title">
+  <title id="title">Collections preview with example figures</title>
+  <rect width="800" height="500" fill="#f8fafc"/>
+  <g fill="#0f172a" font-family="Arial, sans-serif">
+    <text x="24" y="43" font-size="28" font-weight="bold">Collections</text>
+    <text x="560" y="42" font-size="16" fill="#475569">22 Dec 2026 · All projects</text>
+    <g transform="translate(24 66)">
+      <rect width="176" height="70" rx="11" fill="white" stroke="#fecaca"/>
+      <text x="12" y="25" font-size="14" fill="#475569">Overdue</text>
+      <text x="12" y="55" font-size="20" font-weight="bold" fill="#b91c1c">₹14.2 L · 5 buyers</text>
+    </g>
+    <g transform="translate(212 66)">
+      <rect width="176" height="70" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="12" y="25" font-size="14" fill="#475569">Due in 30 days</text>
+      <text x="12" y="55" font-size="20" font-weight="bold">₹22.0 L</text>
+    </g>
+    <g transform="translate(400 66)">
+      <rect width="176" height="70" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="12" y="25" font-size="14" fill="#475569">Collected in Dec</text>
+      <text x="12" y="55" font-size="20" font-weight="bold">₹18.5 L</text>
+    </g>
+    <g transform="translate(588 66)">
+      <rect width="188" height="70" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="12" y="25" font-size="14" fill="#475569">Done, not demanded</text>
+      <text x="12" y="55" font-size="20" font-weight="bold">7</text>
+    </g>
+    <g transform="translate(24 152)">
+      <rect width="470" height="200" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="14" y="28" font-size="15" font-weight="bold">Overdue demands</text>
+      <text x="14" y="62" font-size="13">Buyer A · Slab · 51 days late</text><text x="380" y="62" font-size="13" font-weight="bold">₹4,10,000</text>
+      <text x="14" y="94" font-size="13">Buyer B · Plinth · 34 days late</text><text x="380" y="94" font-size="13" font-weight="bold">₹2,80,000</text>
+      <text x="14" y="126" font-size="13">Buyer C · Walls · 12 days late</text><text x="380" y="126" font-size="13" font-weight="bold">₹3,05,000</text>
+      <rect x="14" y="150" width="140" height="30" rx="7" fill="#dcfce7"/><text x="24" y="170" font-size="12" fill="#166534">Remind on WhatsApp</text>
+    </g>
+    <g transform="translate(506 152)">
+      <rect width="270" height="200" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="14" y="28" font-size="15" font-weight="bold">Collected, last 6 months</text>
+      <rect x="20" y="130" width="26" height="40" fill="#93c5fd"/><rect x="60" y="110" width="26" height="60" fill="#93c5fd"/>
+      <rect x="100" y="95" width="26" height="75" fill="#93c5fd"/><rect x="140" y="120" width="26" height="50" fill="#93c5fd"/>
+      <rect x="180" y="80" width="26" height="90" fill="#93c5fd"/><rect x="220" y="105" width="26" height="65" fill="#2563eb"/>
+    </g>
+    <g transform="translate(24 368)">
+      <rect width="752" height="112" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="14" y="28" font-size="15" font-weight="bold">Projects</text>
+      <text x="14" y="60" font-size="13">PRJ-A · 12 sold, 4 booked, 1 held, 7 free</text>
+      <text x="420" y="60" font-size="13">RERA: required ₹42 L · balance ₹38 L</text>
+      <text x="420" y="88" font-size="13" font-weight="bold" fill="#b91c1c">Short ₹4 L (CA to confirm)</text>
+    </g>
+  </g>
+</svg>

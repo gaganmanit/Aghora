@@ -1,0 +1,18 @@
+# Build context for deploy/*.Dockerfile is the repo root; keep it small and secret-free.
+**/node_modules
+**/dist
+**/.turbo
+**/coverage
+**/*.log
+.git
+.github
+.superpowers
+docs
+e2e
+test-results
+playwright-report
+files
+backups
+.env
+**/.env
+deploy/.env

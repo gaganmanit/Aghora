@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500" role="img" aria-labelledby="title">
+  <title id="title">Getting started preview with example steps</title>
+  <rect width="800" height="500" fill="#f8fafc"/>
+  <g fill="#0f172a" font-family="Arial, sans-serif">
+    <text x="24" y="43" font-size="28" font-weight="bold">Getting started</text>
+    <text x="560" y="42" font-size="16" fill="#475569">25 Dec 2026 · 5 of 17 done</text>
+    <g transform="translate(24 62)">
+      <rect width="752" height="72" rx="11" fill="#eff6ff" stroke="#bfdbfe"/>
+      <text x="16" y="24" font-size="12" font-weight="bold" fill="#1d4ed8">NEXT</text>
+      <text x="16" y="48" font-size="18" font-weight="bold">A bank ledger</text>
+      <text x="200" y="48" font-size="14" fill="#334155">To do. The accountant does this.</text>
+      <text x="620" y="48" font-size="15" font-weight="bold" fill="#1d4ed8">Add bank account →</text>
+    </g>
+    <g transform="translate(24 148)" font-size="14">
+      <rect width="752" height="132" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="16" y="26" font-size="13" font-weight="bold" fill="#334155">FIRM</text><text x="660" y="26" fill="#64748b">2 of 3</text>
+      <text x="16" y="58">Name, address, GSTIN</text><text x="250" y="58" fill="#15803d">Done</text><text x="560" y="58" fill="#475569">Owner</text>
+      <text x="16" y="88">Client payment bank details</text><text x="250" y="88" fill="#b45309">To do</text><text x="560" y="88" fill="#475569">Owner</text>
+      <text x="16" y="118">Tax tracking start</text><text x="250" y="118" fill="#15803d">Done: 2026-12</text><text x="360" y="118" fill="#64748b">CA to confirm</text><text x="560" y="118" fill="#475569">Owner</text>
+    </g>
+    <g transform="translate(24 294)" font-size="14">
+      <rect width="752" height="102" rx="11" fill="white" stroke="#dbe3ef"/>
+      <text x="16" y="26" font-size="13" font-weight="bold" fill="#334155">LISTS</text><text x="660" y="26" fill="#64748b">1 of 3</text>
+      <text x="16" y="58">Rate card checked</text><text x="250" y="58" fill="#b45309">To do: 1 of 3 tiers</text><text x="560" y="58" fill="#475569">Owner</text>
+      <text x="16" y="88">Enter our trade rates</text><text x="250" y="88" fill="#b45309">To do: 4 of 12 lines have our rates</text><text x="560" y="88" fill="#475569">Owner</text>
+    </g>
+    <g transform="translate(24 410)" font-size="14">
+      <rect width="752" height="38" rx="11" fill="white" stroke="#dbe3ef"/><text x="16" y="25" font-size="13" font-weight="bold" fill="#334155">PEOPLE</text><text x="640" y="25" fill="#15803d">3 of 3 · Done</text>
+      <rect y="46" width="752" height="38" rx="11" fill="white" stroke="#dbe3ef"/><text x="16" y="71" font-size="13" font-weight="bold" fill="#334155">FIRST PROJECT</text><text x="640" y="71" fill="#64748b">0 of 5</text>
+    </g>
+  </g>
+</svg>
