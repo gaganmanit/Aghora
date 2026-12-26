@@ -41,6 +41,8 @@ export const SHARE_TEXTS = {
   demand_due: { en: ', due by {date}', hi: ', {date} तक देय' },
   demand_pay: { en: 'Pay to {accountName}, A/c {accountNo}, IFSC {ifsc}{upi}', hi: 'भुगतान करें: {accountName}, खाता {accountNo}, IFSC {ifsc}{upi}' },
   demand_upi: { en: ', UPI {upi}', hi: ', UPI {upi}' },
+  // Pass 13, 2.3: added after the demand text only when it goes with the UPI QR code.
+  demand_scan: { en: 'Scan to pay {amount} by UPI.', hi: 'UPI से {amount} भुगतान करने के लिए स्कैन करें।' },
   // Wage slip (labour/wages.ts).
   wage_slip: {
     en: 'Wages {from}–{to} at {site}: {days} days, OT {ot} h, wages {wages}{paid}',

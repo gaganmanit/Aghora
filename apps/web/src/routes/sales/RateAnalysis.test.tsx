@@ -89,7 +89,7 @@ describe('rate analysis (Pass 13, 2.2)', () => {
   it('a norm never bought reads No price yet and the cost is Incomplete', async () => {
     serve('manager', [TILE]);
     const a = analysis({ workedPaise: null, status: 'incomplete', costMayBeOld: false });
-    a.rows[1] = { ...a.rows[1]!, ratePaise: null, priceDate: null, poNo: null, priceText: 'No price yet', amountPaise: null };
+    (a.rows as Array<Record<string, unknown>>)[1] = { ...a.rows[1]!, ratePaise: null, priceDate: null, poNo: null, priceText: 'No price yet', amountPaise: null };
     server.use(http.get(`/api/trade-rates/${TILE.id}/analysis`, () => HttpResponse.json(a)));
     renderApp('/trade-rates');
     await userEvent.click(await screen.findByRole('button', { name: 'Rate analysis of Vitrified tile flooring' }));

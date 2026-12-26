@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, formatINR } from '@aghora/shared';
+import { ERROR_MESSAGES, formatINR, upiPayUri } from '@aghora/shared';
+import { openInvoices } from '../analytics/outstanding.js';
 import type { DbOrTx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { parties } from '../db/schema/masters.js';
@@ -32,9 +33,13 @@ const rupees = (paise: number) => formatINR(paise).replace(/\.00$/, '');
  * An agreed extra reads "your agreed extra {description}". A draft gets INVOICE_NOT_POSTED, an
  * invoice not raised from a booking NOT_A_DEMAND, and no bank details CLIENT_BANK_MISSING.
  */
-export async function demandShareText(db: DbOrTx, invoiceId: string, asked?: ShareLang): Promise<{ phone: string | null; text: string; lang: ShareLang }> {
+export async function demandShareText(
+  db: DbOrTx,
+  invoiceId: string,
+  asked?: ShareLang,
+): Promise<{ phone: string | null; text: string; lang: ShareLang; docNo: string | null; unpaidPaise: number; upiUri: string | null; qrText: string | null }> {
   const [inv] = await db
-    .select({ id: salesInvoices.id, status: salesInvoices.status, partyId: salesInvoices.partyId, taxablePaise: salesInvoices.taxablePaise, totalPaise: salesInvoices.totalPaise })
+    .select({ id: salesInvoices.id, status: salesInvoices.status, partyId: salesInvoices.partyId, projectId: salesInvoices.projectId, docNo: salesInvoices.docNo, taxablePaise: salesInvoices.taxablePaise, totalPaise: salesInvoices.totalPaise })
     .from(salesInvoices)
     .where(eq(salesInvoices.id, invoiceId));
   if (!inv) throw notFound('Invoice');
@@ -67,10 +72,38 @@ export async function demandShareText(db: DbOrTx, invoiceId: string, asked?: Sha
     pay,
     company,
   });
-  return { phone: client!.phone, text: clipShare(text, lang), lang };
+  // Pass 13, 2.3 (research B1): a UPI QR code for what is still unpaid (Claude's call: not the
+  // invoice total, as part payments are common). A paid demand, or no UPI ID, has none, and the
+  // text above is unchanged; the QR's own text adds "Scan to pay …".
+  const { unpaidPaise, upiUri } = await upiOf(db, inv, bank, company);
+  const qrText = upiUri ? clipShare(`${text} ${shareText(lang, 'demand_scan', { amount: rupees(unpaidPaise) })}`, lang) : null;
+  return { phone: client!.phone, text: clipShare(text, lang), lang, docNo: inv.docNo, unpaidPaise, upiUri, qrText };
+}
+
+/** The unpaid amount of a posted invoice (FIFO, as the Collections board) and its UPI link. */
+async function upiOf(db: DbOrTx, inv: { id: string; projectId: string | null; docNo: string | null }, bank: ClientBank | null, company: string) {
+  const unpaidPaise = (await openInvoices(db, inv.projectId ?? undefined)).find((o) => o.id === inv.id)?.outstandingPaise ?? 0;
+  return { unpaidPaise, upiUri: upiPayUri({ pa: bank?.upiId, pn: company, amountPaise: unpaidPaise, tn: inv.docNo ?? '' }) };
+}
+
+/**
+ * Pass 13, 2.3: the UPI QR code of any posted sales invoice for the print (a demand or a works
+ * running bill). Null link for a draft, a paid invoice, or no UPI ID in Settings.
+ */
+export async function invoiceUpi(db: DbOrTx, invoiceId: string): Promise<{ unpaidPaise: number; upiUri: string | null }> {
+  const [inv] = await db
+    .select({ id: salesInvoices.id, status: salesInvoices.status, projectId: salesInvoices.projectId, docNo: salesInvoices.docNo })
+    .from(salesInvoices)
+    .where(eq(salesInvoices.id, invoiceId));
+  if (!inv) throw notFound('Invoice');
+  if (inv.status !== 'posted') return { unpaidPaise: 0, upiUri: null };
+  const bank = await getSetting<ClientBank | null>(db, 'company.client_bank').catch(() => null);
+  const company = (await getSetting<string | null>(db, 'company.name').catch(() => null)) || 'Aghora Buildcon';
+  return upiOf(db, inv, bank, company);
 }
 
 export async function demandShareRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/sales-invoices/:id/upi', { preHandler: officeOnly(app) }, async (req) => invoiceUpi(app.db, z.object({ id: z.string().uuid() }).parse(req.params).id));
   app.get('/api/sales-invoices/:id/demand-text', { preHandler: officeOnly(app) }, async (req) =>
     demandShareText(app.db, z.object({ id: z.string().uuid() }).parse(req.params).id, shareLangQuery.parse(req.query ?? {}).lang));
 }

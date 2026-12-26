@@ -22,6 +22,13 @@ const head = 'border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-[11px] fon
 export function InvoicePrintPage({ id }: { id: string }) {
   const q = useQuery({ queryKey: invoiceKey(id), queryFn: () => api<InvoiceDetail>(`/api/sales-invoices/${id}`) });
   const settingsQ = useSettings();
+  // Pass 13, 2.3: a posted demand or running bill prints the UPI QR code of what is unpaid.
+  const upiQ = useQuery({
+    queryKey: [...invoiceKey(id), 'upi'],
+    queryFn: () => api<{ unpaidPaise: number; upiUri: string | null }>(`/api/sales-invoices/${id}/upi`),
+    enabled: q.data?.status === 'posted',
+    retry: false,
+  });
   const partiesQ = useParties();
   const projectsQ = useProjects();
 
@@ -163,7 +170,10 @@ export function InvoicePrintPage({ id }: { id: string }) {
               <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Amount in words</p>
               <p className="mt-0.5 font-medium">{words}</p>
             </div>
-            <PayToBlock bank={settingsQ.data.get('company.client_bank') as ClientBank | null | undefined} />
+            <PayToBlock
+              bank={settingsQ.data.get('company.client_bank') as ClientBank | null | undefined}
+              upi={upiQ.data?.upiUri ? { uri: upiQ.data.upiUri, amountPaise: upiQ.data.unpaidPaise } : null}
+            />
             <p>Tax payable on reverse charge: No</p>
             {inv.notes && <p className="whitespace-pre-wrap text-slate-700">{inv.notes}</p>}
           </div>

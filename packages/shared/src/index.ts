@@ -39,3 +39,4 @@ export * from "./schemas/partyImport";
 export * from "./trades";
 export * from "./phone";
 export * from "./works";
+export * from "./upi";
