@@ -7,11 +7,12 @@ import { payableFor } from '../bills/payables.js';
 import type { DbOrTx } from '../db/client.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
+import { clipShare, pickLanguage, SHARE_LANGS, shareLangQuery, shareText, type ShareLang } from '../messages/shareTexts.js';
 import { getRaBill } from './ra-bills.js';
 import { getWorkOrder } from './work-orders.js';
 
 const idParams = z.object({ id: z.string().uuid() });
-const woShareQuery = z.object({ rates: z.enum(['0', '1']).optional() });
+const woShareQuery = z.object({ rates: z.enum(['0', '1']).optional(), lang: z.enum(SHARE_LANGS).optional() });
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** 2026-12-24 → 24 Dec 2026 */
@@ -27,19 +28,32 @@ async function companyName(db: DbOrTx): Promise<string> {
  * with its quantity and unit, and the start and finish dates. Rates only when the office asks
  * (`withRates`). The screen keeps it within 1,000 characters (share.ts).
  */
-export async function workOrderShareText(db: DbOrTx, id: string, withRates: boolean): Promise<{ phone: string | null; text: string }> {
+export async function workOrderShareText(
+  db: DbOrTx,
+  id: string,
+  withRates: boolean,
+  asked?: ShareLang,
+): Promise<{ phone: string | null; text: string; lang: ShareLang }> {
   const wo = await getWorkOrder(db, id);
   if (wo.status !== 'posted') throw new DomainError('WO_NOT_ISSUED', 409, ERROR_MESSAGES.WO_NOT_ISSUED);
-  const dates = [wo.startDate ? `Start ${indianDate(wo.startDate)}` : '', wo.endDate ? `finish by ${indianDate(wo.endDate)}` : ''].filter(Boolean).join(', ');
-  const lines = wo.items.map((i, n) => `${n + 1}. ${i.description}: ${qty(i.qty)} ${i.uom}${withRates ? ` at ${rupeesText(i.ratePaise)} per ${i.uom}` : ''}`);
+  // Pass 13, 1.7: in the contractor's language unless the screen asks for the other one.
+  const lang = await pickLanguage(db, wo.contractorId, asked);
+  const dates = [
+    wo.startDate ? shareText(lang, 'wo_start', { date: indianDate(wo.startDate) }) : '',
+    wo.endDate ? shareText(lang, 'wo_finish', { date: indianDate(wo.endDate) }) : '',
+  ].filter(Boolean).join(', ');
+  const lines = wo.items.map((i, n) => {
+    const values = { n: n + 1, description: i.description, qty: qty(i.qty), uom: i.uom, rate: rupeesText(i.ratePaise) };
+    return shareText(lang, withRates ? 'wo_line_rate' : 'wo_line', values);
+  });
   const text = [
-    `Work order ${wo.docNo} from ${await companyName(db)}`,
-    `Site: ${wo.site.code} ${wo.site.name}`,
-    `Work: ${wo.title}`,
+    shareText(lang, 'wo_head', { docNo: wo.docNo ?? '', company: await companyName(db) }),
+    shareText(lang, 'wo_site', { code: wo.site.code, name: wo.site.name }),
+    shareText(lang, 'wo_work', { title: wo.title }),
     ...(dates ? [dates.charAt(0).toUpperCase() + dates.slice(1)] : []),
     ...lines,
   ].join('\n');
-  return { phone: wo.contractor.phone ?? null, text };
+  return { phone: wo.contractor.phone ?? null, text: clipShare(text, lang), lang };
 }
 
 /**
@@ -47,24 +61,26 @@ export async function workOrderShareText(db: DbOrTx, id: string, withRates: bool
  * recovered, other deductions, TDS (with the section 393 note), the net, and "Paid" or "To be
  * paid ₹x" from the first-in-first-out allocation (payableFor).
  */
-export async function raBillShareText(db: DbOrTx, id: string): Promise<{ phone: string | null; text: string }> {
+export async function raBillShareText(db: DbOrTx, id: string, asked?: ShareLang): Promise<{ phone: string | null; text: string; lang: ShareLang }> {
   const ra = await getRaBill(db, id);
   if (ra.status !== 'posted') throw new DomainError('RA_NOT_POSTED', 409, ERROR_MESSAGES.RA_NOT_POSTED);
+  const lang = await pickLanguage(db, ra.contractorId, asked);
   const due = await payableFor(db, 'ra_bill', id);
   const gst = ra.cgstPaise + ra.sgstPaise + ra.igstPaise;
+  const t = (key: Parameters<typeof shareText>[1], values?: Record<string, string | number>) => shareText(lang, key, values);
   const rows: string[] = [
-    `RA bill ${ra.docNo} (running bill ${ra.raSeq}) from ${await companyName(db)}`,
-    `Work order ${ra.woNo}, site ${ra.site.code} ${ra.site.name}, dated ${indianDate(ra.billDate)}`,
-    `Gross: ${rupeesText(ra.grossPaise)}`,
-    ...(gst > 0 ? [`GST: ${rupeesText(gst)}`] : []),
-    ...(ra.retentionPaise > 0 ? [`Retention held: ${rupeesText(ra.retentionPaise)}`] : []),
-    ...(ra.advanceRecoveryPaise > 0 ? [`Advance recovered: ${rupeesText(ra.advanceRecoveryPaise)}`] : []),
-    ...(ra.deductionsPaise > 0 ? [`Other deductions: ${rupeesText(ra.deductionsPaise)}`] : []),
-    ...(ra.tdsSection && ra.tdsPaise > 0 ? [`TDS ${tdsSectionLabel(ra.tdsSection)}: ${rupeesText(ra.tdsPaise)}`] : []),
-    `Net: ${rupeesText(ra.netPayablePaise)}`,
-    due.status === 'paid' ? 'Paid' : `To be paid ${rupeesText(due.openPaise)}`,
+    t('ra_head', { docNo: ra.docNo ?? '', seq: ra.raSeq, company: await companyName(db) }),
+    t('ra_wo', { woNo: ra.woNo ?? '', code: ra.site.code, name: ra.site.name, date: indianDate(ra.billDate) }),
+    t('ra_gross', { amount: rupeesText(ra.grossPaise) }),
+    ...(gst > 0 ? [t('ra_gst', { amount: rupeesText(gst) })] : []),
+    ...(ra.retentionPaise > 0 ? [t('ra_retention', { amount: rupeesText(ra.retentionPaise) })] : []),
+    ...(ra.advanceRecoveryPaise > 0 ? [t('ra_advance', { amount: rupeesText(ra.advanceRecoveryPaise) })] : []),
+    ...(ra.deductionsPaise > 0 ? [t('ra_deductions', { amount: rupeesText(ra.deductionsPaise) })] : []),
+    ...(ra.tdsSection && ra.tdsPaise > 0 ? [t('ra_tds', { section: tdsSectionLabel(ra.tdsSection), amount: rupeesText(ra.tdsPaise) })] : []),
+    t('ra_net', { amount: rupeesText(ra.netPayablePaise) }),
+    due.status === 'paid' ? t('ra_paid') : t('ra_to_pay', { amount: rupeesText(due.openPaise) }),
   ];
-  return { phone: ra.contractor.phone ?? null, text: rows.join('\n') };
+  return { phone: ra.contractor.phone ?? null, text: clipShare(rows.join('\n'), lang), lang };
 }
 
 /** Office only; the screens put the text through share.ts (wa.me or the phone's share sheet). */
@@ -74,13 +90,13 @@ export async function contractorShareRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/work-orders/:id/share-text', { preHandler: office }, async (req, reply) => {
     reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
-    const { rates } = woShareQuery.parse(req.query);
-    return workOrderShareText(app.db, id, rates === '1');
+    const { rates, lang } = woShareQuery.parse(req.query);
+    return workOrderShareText(app.db, id, rates === '1', lang);
   });
 
   app.get('/api/ra-bills/:id/share-text', { preHandler: office }, async (req, reply) => {
     reply.header('cache-control', 'no-store');
     const { id } = idParams.parse(req.params);
-    return raBillShareText(app.db, id);
+    return raBillShareText(app.db, id, shareLangQuery.parse(req.query ?? {}).lang);
   });
 }

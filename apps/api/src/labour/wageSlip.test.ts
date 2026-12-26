@@ -91,4 +91,26 @@ describe('wage slip', () => {
     const res = await go(w.supervisor, 'GET', `/api/wage-sheets/${sheetId}/slip-text/${b}`);
     expect(res.statusCode).toBe(403);
   });
+
+  // Pass 13, 1.7 (research D1).
+  it('a labourer set to Hindi gets the Hindi slip; ?lang=en overrides', async () => {
+    const en = ok(await go(w.accountant, 'GET', `/api/wage-sheets/${sheetId}/slip-text/${b}`));
+    expect(en.lang).toBe('en');
+    await w.db.update(parties).set({ language: 'hi' }).where(eq(parties.id, b));
+    try {
+      const hi = ok(await go(w.accountant, 'GET', `/api/wage-sheets/${sheetId}/slip-text/${b}`));
+      expect(hi.lang).toBe('hi');
+      expect(hi.text).toContain('मज़दूरी');
+      expect(hi.text).toContain('4 दिन');
+      expect(hi.text).toContain('Verma House');
+      // The same rupee figures as the English slip.
+      expect(hi.text.match(/₹[\d,]+/g)).toEqual(en.text.match(/₹[\d,]+/g));
+      const back = ok(await go(w.accountant, 'GET', `/api/wage-sheets/${sheetId}/slip-text/${b}?lang=en`));
+      expect(back.lang).toBe('en');
+      expect(back.text).toBe(en.text);
+      expect((await go(w.accountant, 'GET', `/api/wage-sheets/${sheetId}/slip-text/${b}?lang=fr`)).statusCode).toBe(400);
+    } finally {
+      await w.db.update(parties).set({ language: 'en' }).where(eq(parties.id, b));
+    }
+  });
 });

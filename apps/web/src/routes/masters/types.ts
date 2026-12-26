@@ -19,6 +19,8 @@ export interface Party {
   creditDays?: number | null;
   msmeType?: 'micro' | 'small' | 'medium' | null;
   udyamNo?: string | null;
+  /** Pass 13, 1.7: the language WhatsApp messages go out in. */
+  language?: 'en' | 'hi';
   verificationStatus?: 'unverified' | 'verified' | 'rejected';
   /** Pass 9, 1.8: last confirmed active on the GST portal. */
   gstinCheckedOn?: string | null;

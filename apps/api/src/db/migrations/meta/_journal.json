@@ -1079,6 +1079,13 @@
       "when": 1797312100000,
       "tag": "0165_grn_line_quality",
       "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "7",
+      "when": 1797312200000,
+      "tag": "0166_party_language",
+      "breakpoints": true
     }
   ]
 }

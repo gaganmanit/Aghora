@@ -2,9 +2,11 @@ import { can } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Landmark, Send } from 'lucide-react';
+import { useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { langParam, ShareLangSwitch, type ShareLang } from '../../components/ShareLang';
 import { clipText, whatsappHref } from '../../components/share';
 import { ButtonContent, buttonClass } from '../../components/ui';
 import type { InvoiceDetail } from './types';
@@ -31,11 +33,14 @@ export const demandTextKey = (invoiceId: string) => ['sales-invoices', invoiceId
  */
 export function DemandShareButton({ inv }: { inv: InvoiceDetail }) {
   const me = useMe().data;
+  // Pass 13, 1.7: the client's language, or the other one for this message only.
+  const [lang, setLang] = useState<ShareLang | undefined>();
   const q = useQuery({
-    queryKey: demandTextKey(inv.id),
-    queryFn: () => api<{ phone: string | null; text: string }>(`/api/sales-invoices/${inv.id}/demand-text`),
+    queryKey: [...demandTextKey(inv.id), lang ?? 'own'],
+    queryFn: () => api<{ phone: string | null; text: string; lang?: ShareLang }>(`/api/sales-invoices/${inv.id}/demand-text${langParam(lang)}`),
     enabled: inv.status === 'posted',
     retry: false,
+    placeholderData: (prev) => prev,
   });
   if (inv.status !== 'posted') return null;
   const code = q.error instanceof ApiError ? q.error.code : null;
@@ -60,9 +65,12 @@ export function DemandShareButton({ inv }: { inv: InvoiceDetail }) {
     );
   if (!q.data) return null;
   return (
-    <a href={whatsappHref(q.data.phone, clipText(q.data.text))} target="_blank" rel="noopener noreferrer" className={buttonClass({ variant: 'secondary' })}>
-      <ButtonContent icon={Send}>Send demand on WhatsApp</ButtonContent>
-    </a>
+    <>
+      <a href={whatsappHref(q.data.phone, clipText(q.data.text))} target="_blank" rel="noopener noreferrer" className={buttonClass({ variant: 'secondary' })}>
+        <ButtonContent icon={Send}>Send demand on WhatsApp</ButtonContent>
+      </a>
+      <ShareLangSwitch value={lang} shown={q.data.lang} onChange={setLang} />
+    </>
   );
 }
 

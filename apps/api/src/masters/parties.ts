@@ -308,6 +308,7 @@ export async function partyRoutes(app: FastifyInstance): Promise<void> {
         dailyRatePaise: before.dailyRatePaise,
         profitShareBps: before.profitShareBps,
         skill: before.skill,
+        language: before.language,
         active: before.active,
         ...patch,
       }));

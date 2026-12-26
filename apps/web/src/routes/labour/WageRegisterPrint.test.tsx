@@ -88,3 +88,33 @@ it("each labourer's slip opens WhatsApp with their own number", async () => {
   expect(String(open.mock.calls[0]![0])).toMatch(/^https:\/\/wa\.me\/919876500011\?text=Wages/);
   open.mockRestore();
 });
+
+// Pass 13, 1.7 (research D1): the switch sends one slip in Hindi; the next goes in the labourer's own language.
+it('the हिंदी switch sends the next slip in Hindi, then goes back to their language', async () => {
+  window.innerWidth = 390;
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  const asked: string[] = [];
+  server.use(
+    http.get('/api/wage-sheets/:id/slip-text/:partyId', ({ request }) => {
+      const lang = new URL(request.url).searchParams.get('lang');
+      asked.push(lang ?? 'own');
+      return HttpResponse.json(lang === 'hi'
+        ? { text: 'मज़दूरी 14 Dec 2026–20 Dec 2026, Shivaji Nagar Villa: 7 दिन', phone: '9876500011', lang: 'hi' }
+        : { text: 'Wages 14 Dec 2026–20 Dec 2026 at Shivaji Nagar Villa: 7 days', phone: '9876500011', lang: 'en' });
+    }),
+  );
+  await register();
+  const group = screen.getByRole('radiogroup', { name: 'Language of this message' });
+  expect(within(group).getByRole('radio', { name: 'Their language' }).getAttribute('aria-checked')).toBe('true');
+  await userEvent.click(within(group).getByRole('radio', { name: 'हिंदी' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Send slip to Fictional Bablu on WhatsApp' }));
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  expect(decodeURIComponent(String(open.mock.calls[0]![0]))).toContain('मज़दूरी');
+  // One message only: the switch is back on the labourer's own language.
+  await vi.waitFor(() => expect(within(group).getByRole('radio', { name: 'Their language' }).getAttribute('aria-checked')).toBe('true'));
+  await userEvent.click(screen.getByRole('button', { name: 'Send slip to Fictional Bablu on WhatsApp' }));
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+  expect(asked).toEqual(['hi', 'own']);
+  expectEachMessageOnce(document.body);
+  open.mockRestore();
+});

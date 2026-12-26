@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { shareLangQuery } from '../messages/shareTexts.js';
 import {
   ACTIONS,
   DOC_STATUSES,
@@ -231,7 +232,8 @@ export async function labourRoutes(app: FastifyInstance): Promise<void> {
     if (!doc) throw docNotFound();
     assertCanRead(def, req.user, doc);
     reply.header('cache-control', 'no-store');
-    return wageSlip(app.db, id, partyId);
+    const { lang } = shareLangQuery.parse(req.query ?? {});
+    return wageSlip(app.db, id, partyId, lang);
   });
 
   app.post('/api/wage-sheets/:id/:action', { preHandler: office }, async (req) => {

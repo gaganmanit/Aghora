@@ -52,6 +52,25 @@ describe('PartyForm', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(body).toMatchObject({ type: 'vendor', name: 'Shree Traders', gstin: '27ABCDE1234F1Z5', stateCode: '27' }));
   });
+
+  // Pass 13, 1.7 (research D1): a party's messages can go in Hindi; English by default.
+  it("sends the party's message language", async () => {
+    let body: Record<string, unknown> | undefined;
+    server.use(
+      http.post('/api/parties', async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    wrap(<PartyForm type="labour" onDone={() => {}} />);
+    const select = screen.getByLabelText('Messages in') as HTMLSelectElement;
+    expect(select.value).toBe('en');
+    await userEvent.type(screen.getByLabelText('Name'), 'Fictional Ramu');
+    await userEvent.type(screen.getByLabelText(/Daily rate/), '600');
+    await userEvent.selectOptions(select, 'hi');
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(body).toMatchObject({ type: 'labour', name: 'Fictional Ramu', language: 'hi' }));
+  });
 });
 
 describe('PartyForm invalid numeric input', () => {

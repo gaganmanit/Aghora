@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { formatINR, GST_PORTAL_SEARCH_URL, GSTIN_RE, gstinCheckCharacterOk, GST_STATE_CODES, LABOUR_SKILL_LABEL, LABOUR_SKILLS, PARTY_STATE_NOTE, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, partyEditSchema, gstinPanMismatch, ERROR_MESSAGES, type LabourSkill, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
+import { formatINR, GST_PORTAL_SEARCH_URL, GSTIN_RE, gstinCheckCharacterOk, GST_STATE_CODES, LABOUR_SKILL_LABEL, LABOUR_SKILLS, PARTY_STATE_NOTE, MIN_WAGE_NOTE, MSME_TYPE_LABEL, MSME_TYPES, partyCreateSchema, partyEditSchema, gstinPanMismatch, ERROR_MESSAGES, type LabourSkill, type PartyLanguage, type MinDailyWage, type MsmeType, type PartyType } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Controller, useForm, useWatch, type Control, type Resolver } from 'react-hook-form';
@@ -32,6 +32,8 @@ interface PartyValues {
   /** '' when the supplier is not registered under MSME. */
   msmeType: MsmeType | '';
   udyamNo: string | null;
+  /** Pass 13, 1.7: the language WhatsApp messages go out in. */
+  language: PartyLanguage;
   bank: { accountName: string; accountNo: string; ifsc: string; bankName: string };
 }
 
@@ -59,6 +61,7 @@ export function toPartyPayload(v: PartyValues) {
     creditDays: isSupplier(v.type) && v.creditDays.trim() !== '' ? Number(v.creditDays.trim()) : null,
     msmeType: isSupplier(v.type) && v.msmeType ? v.msmeType : null,
     udyamNo: isSupplier(v.type) ? blank(v.udyamNo) : null,
+    ...(v.type === 'partner' ? {} : { language: v.language }),
     bank: bankUsed
       ? {
           ...(blank(b.accountName) ? { accountName: b.accountName.trim() } : {}),
@@ -118,6 +121,7 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
       creditDays: party?.creditDays != null ? String(party.creditDays) : '',
       msmeType: party?.msmeType ?? '',
       udyamNo: party?.udyamNo ?? '',
+      language: party?.language ?? 'en',
       bank: {
         accountName: party?.bank?.accountName ?? '',
         accountNo: party?.bank?.accountNo ?? '',
@@ -259,6 +263,14 @@ export function PartyForm({ type, party, onDone }: { type: PartyType; party?: Pa
         <FormField label="Phone" error={errors.phone?.message}>
           <Input inputMode="tel" aria-invalid={!!errors.phone} {...register('phone')} />
         </FormField>
+        {type !== 'partner' && (
+          <FormField label="Messages in" hint="The language of WhatsApp messages from the app. Each share screen can switch one message." error={err('language')}>
+            <Select {...register('language')}>
+              <option value="en">English</option>
+              <option value="hi" lang="hi">हिंदी (Hindi)</option>
+            </Select>
+          </FormField>
+        )}
         <FormField label="Address" error={errors.address?.message} className="sm:col-span-2">
           <Textarea rows={2} aria-invalid={!!errors.address} {...register('address')} />
         </FormField>

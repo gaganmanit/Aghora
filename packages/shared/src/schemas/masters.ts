@@ -73,6 +73,10 @@ export const bankSchema = z
   })
   .strict();
 
+/** Pass 13, 1.7 (0166): the language a party's WhatsApp texts go out in. */
+export const PARTY_LANGUAGES = ["en", "hi"] as const;
+export type PartyLanguage = (typeof PARTY_LANGUAGES)[number];
+
 const partyFields = {
   name: text(150),
   gstin: gstinSchema.nullish(),
@@ -93,6 +97,8 @@ const partyFields = {
   /** Labour only: the skill the minimum wage is checked against (Pass 8, 4.2). */
   skill: z.enum(LABOUR_SKILLS).nullish(),
   profitShareBps: z.number().int().min(0).max(10000).nullish(),
+  /** Pass 13, 1.7: English unless set to Hindi. */
+  language: z.enum(PARTY_LANGUAGES).optional(),
   active: z.boolean().optional(),
 };
 

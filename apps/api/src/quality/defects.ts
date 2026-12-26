@@ -43,6 +43,7 @@ import { parties, projects } from '../db/schema/masters.js';
 import { dlpTickets, handovers, rectifications, snags } from '../db/schema/quality.js';
 import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
+import { SHARE_LANGS, shareText, type ShareLang } from '../messages/shareTexts.js';
 import { actionBody, actionParams, activeProject, idParams } from '../inventory/common.js';
 import { actorAndAudit } from '../procurement/common.js';
 
@@ -184,9 +185,16 @@ const SHARE_LIMIT = 1000;
  * due-date order (no date last), at most 1,000 characters, ending "…and N more in the list" when
  * cut. No money. With the contractor's phone, for a wa.me link.
  */
-export async function snagShareText(db: DbOrTx, projectId: string, contractorId: string): Promise<{ text: string; phone: string | null; count: number }> {
-  const [party] = await db.select({ name: parties.name, phone: parties.phone, type: parties.type }).from(parties).where(eq(parties.id, contractorId));
+export async function snagShareText(
+  db: DbOrTx,
+  projectId: string,
+  contractorId: string,
+  asked?: ShareLang,
+): Promise<{ text: string; phone: string | null; count: number; lang: ShareLang }> {
+  const [party] = await db.select({ name: parties.name, phone: parties.phone, type: parties.type, language: parties.language }).from(parties).where(eq(parties.id, contractorId));
   if (!party || party.type !== 'contractor') throw notFound('Contractor');
+  // Pass 13, 1.7: in the contractor's language unless the screen asks for the other one.
+  const lang: ShareLang = asked ?? (party.language === 'hi' ? 'hi' : 'en');
   const [project] = await db.select({ code: projects.code, name: projects.name }).from(projects).where(eq(projects.id, projectId));
   if (!project) throw notFound('Project');
   const rows = await db
@@ -194,18 +202,24 @@ export async function snagShareText(db: DbOrTx, projectId: string, contractorId:
     .from(snags)
     .where(and(eq(snags.projectId, projectId), eq(snags.assigneeContractorId, contractorId), eq(snags.status, 'open')))
     .orderBy(sql`${snags.dueDate} asc nulls last`, snags.docNo);
-  const head = rows.length
-    ? `Snag list for ${party.name} at ${project.name} (${project.code}), ${rows.length} open:`
-    : `No open snags for ${party.name} at ${project.name} (${project.code}).`;
-  const lines = rows.map((r, i) => `${i + 1}. ${r.docNo} · ${r.unit} · ${r.location}: ${r.description}${r.dueDate ? ` (by ${dateText(r.dueDate)})` : ''}`);
+  const where = { contractor: party.name, site: project.name, code: project.code };
+  const head = rows.length ? shareText(lang, 'snag_head', { ...where, count: rows.length }) : shareText(lang, 'snag_none', where);
+  const lines = rows.map((r, i) => shareText(lang, 'snag_line', {
+    n: i + 1,
+    docNo: r.docNo,
+    unit: r.unit,
+    location: r.location,
+    description: r.description,
+    by: r.dueDate ? shareText(lang, 'snag_by', { date: dateText(r.dueDate) }) : '',
+  }));
   let text = [head, ...lines].join('\n');
   if (text.length > SHARE_LIMIT) {
     let shown = lines.length;
-    const tail = (left: number) => `\n…and ${left} more in the list`;
+    const tail = (left: number) => `\n${shareText(lang, 'snag_more', { n: left })}`;
     while (shown > 0 && [head, ...lines.slice(0, shown)].join('\n').length + tail(lines.length - shown).length > SHARE_LIMIT) shown--;
     text = [head, ...lines.slice(0, shown)].join('\n') + tail(lines.length - shown);
   }
-  return { text, phone: party.phone, count: rows.length };
+  return { text, phone: party.phone, count: rows.length, lang };
 }
 
 /** Records that the contractor's open snags on the site were sent (the button was pressed). */
@@ -448,10 +462,10 @@ export async function defectRoutes(app: FastifyInstance): Promise<void> {
 
   /** Pass 8, 4.4: a contractor's open snags on a site, as WhatsApp text (anyone on the site). */
   app.get('/api/snags/share-text', { preHandler: app.authenticate }, async (req, reply) => {
-    const q = shareQuery.parse(req.query);
+    const q = shareQuery.extend({ lang: z.enum(SHARE_LANGS).optional() }).parse(req.query);
     assertProjectAccess(req.user, q.projectId);
     reply.header('cache-control', 'no-store');
-    return snagShareText(app.db, q.projectId, q.contractorId);
+    return snagShareText(app.db, q.projectId, q.contractorId, q.lang);
   });
 
   /** Pass 8, 4.4: the list was sent on WhatsApp: records when and by whom on each open snag. */

@@ -1,9 +1,11 @@
 import { formatINR } from '@aghora/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { MessageCircle, Printer } from 'lucide-react';
+import { useState } from 'react';
 import { api } from '../../api';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { langParam, ShareLangSwitch, type ShareLang } from '../../components/ShareLang';
 import { BackLink, Button, formatDate, LoadingState, LogoMark } from '../../components/ui';
 import { docSettings, useSettings } from '../../masterData';
 import { whatsappHref } from '../../components/share';
@@ -26,9 +28,14 @@ export function wageSlipHref(slip: { text: string; phone: string | null }): stri
 export function WageRegisterPrint({ id }: { id: string }) {
   const q = useQuery({ queryKey: wageSheetKey(id), queryFn: () => api<WageSheetDetail>(`/api/wage-sheets/${id}`) });
   const settingsQ = useSettings();
+  // Pass 13, 1.7: each labourer's own language, or one language for the next slip only.
+  const [lang, setLang] = useState<ShareLang | undefined>();
   const slip = useMutation({
-    mutationFn: (partyId: string) => api<{ text: string; phone: string | null }>(`/api/wage-sheets/${id}/slip-text/${partyId}`),
-    onSuccess: (s) => window.open(wageSlipHref(s), '_blank', 'noopener'),
+    mutationFn: (partyId: string) => api<{ text: string; phone: string | null }>(`/api/wage-sheets/${id}/slip-text/${partyId}${langParam(lang)}`),
+    onSuccess: (s) => {
+      setLang(undefined);
+      window.open(wageSlipHref(s), '_blank', 'noopener');
+    },
   });
   if (q.error) return <DocLoadError error={q.error} backTo="/labour/wage-sheets" backLabel="All wage sheets" />;
   if (settingsQ.error) return <ErrorBanner error={settingsQ.error} />;
@@ -56,6 +63,10 @@ export function WageRegisterPrint({ id }: { id: string }) {
           This sheet has no payment voucher yet, so the advance set off and net paid columns are blank. Press Pay on the sheet first to fill them.
         </p>
       )}
+      <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600 print:hidden">
+        <span>WhatsApp slips in</span>
+        <ShareLangSwitch value={lang} onChange={setLang} own />
+      </div>
       <ErrorBanner error={slip.error} />
 
       <article

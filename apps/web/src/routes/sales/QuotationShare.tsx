@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
+import { useState } from 'react';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { langParam, ShareLangSwitch, type ShareLang } from '../../components/ShareLang';
 import { shareFile } from '../../components/share';
 import { Button, toast } from '../../components/ui';
 import { docSettings, useSettings } from '../../masterData';
@@ -22,11 +24,13 @@ export function canShareQuote(quote: QuoteDetail, today: string): boolean {
 export function QuotationShareButton({ quote }: { quote: QuoteDetail }) {
   const qc = useQueryClient();
   const settings = useSettings();
+  // Pass 13, 1.7: a lead has no language yet, so English unless Hindi is chosen for this message.
+  const [lang, setLang] = useState<ShareLang | undefined>();
   const send = useMutation({
     mutationFn: async () => {
       const [{ buildQuotationPdf }, share, current] = await Promise.all([
         import('./pdf/quotationPdf'),
-        api<{ phone: string | null; text: string; filename: string }>(`/api/quotations/${quote.id}/share-text`),
+        api<{ phone: string | null; text: string; filename: string }>(`/api/quotations/${quote.id}/share-text${langParam(lang)}`),
         api<QuoteDetail>(quotePrintPath(quote.id)).then((q) => checkQuotationId(quote.id, q)),
       ]);
       const company = current.documentContacts
@@ -38,6 +42,7 @@ export function QuotationShareButton({ quote }: { quote: QuoteDetail }) {
       return api<QuoteDetail>(`/api/quotations/${quote.id}/send`, { method: 'POST', body: {} });
     },
     onSuccess: async (sent) => {
+      setLang(undefined);
       if (sent) {
         qc.setQueryData(quoteKey(sent.id), sent);
         toast.success('Sent on WhatsApp and marked sent');
@@ -54,6 +59,7 @@ export function QuotationShareButton({ quote }: { quote: QuoteDetail }) {
       <Button variant="secondary" icon={Send} loading={send.isPending} onClick={() => send.mutate()}>
         Send on WhatsApp
       </Button>
+      <ShareLangSwitch value={lang} shown="en" onChange={setLang} />
       {send.error && (
         <div className="basis-full">
           <ErrorBanner error={send.error} />

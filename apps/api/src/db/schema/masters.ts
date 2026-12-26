@@ -69,10 +69,13 @@ export const parties = pgTable(
     /** Pass 9, 1.8 (0079): last confirmed active on the GST portal, and by whom (FK to users in the migration). Cleared when the GSTIN changes. */
     gstinCheckedOn: date('gstin_checked_on'),
     gstinCheckedBy: uuid('gstin_checked_by'),
+    /** Pass 13, 1.7 (0166): the language share texts go out in ('en' or 'hi'). */
+    language: text('language', { enum: ['en', 'hi'] }).notNull().default('en'),
     active: boolean('active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check('parties_language_check', sql`${t.language} in ('en', 'hi')`),
     check('parties_type_check', sql`${t.type} in ('client', 'vendor', 'contractor', 'labour', 'partner')`),
     check('parties_daily_rate_check', sql`${t.dailyRatePaise} is null or ${t.dailyRatePaise} >= 0`),
     check('parties_msme_type_check', sql`${t.msmeType} is null or ${t.msmeType} in ('micro', 'small', 'medium')`),

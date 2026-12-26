@@ -13,6 +13,7 @@ import {
 } from '../approvals/workflow.js';
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
+import { clipShare, shareText, type ShareLang } from '../messages/shareTexts.js';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { users } from '../db/schema/identity.js';
 import { attendance, attendanceShares, wageSheetLines, wageSheets } from '../db/schema/labour.js';
@@ -248,16 +249,35 @@ async function paymentSplit(db: DbOrTx, voucherId: string) {
  * Pass 8, 4.1 (research L1): one labourer's wage slip as plain text for WhatsApp, with their own
  * figures only, and their phone. 404 when the labourer is not on the sheet.
  */
-export async function wageSlip(db: DbOrTx, sheetId: string, partyId: string): Promise<{ text: string; phone: string | null }> {
+export async function wageSlip(
+  db: DbOrTx,
+  sheetId: string,
+  partyId: string,
+  asked?: ShareLang,
+): Promise<{ text: string; phone: string | null; lang: ShareLang }> {
   const sheet = await getWageSheet(db, sheetId);
   const line = sheet.lines.find((l) => l.partyId === partyId);
   if (!line) throw new DomainError('NOT_ON_WAGE_SHEET', 404, ERROR_MESSAGES.NOT_ON_WAGE_SHEET);
-  const [party] = await db.select({ phone: parties.phone }).from(parties).where(eq(parties.id, partyId));
-  const head = `Wages ${dateText(sheet.fromDate)}–${dateText(sheet.toDate)} at ${sheet.projectName}: ${Number(line.days)} days, OT ${line.otHours} h, wages ${rupeesText(line.amountPaise)}`;
+  const [party] = await db.select({ phone: parties.phone, language: parties.language }).from(parties).where(eq(parties.id, partyId));
+  // Pass 13, 1.7: in the labourer's language unless the screen asks for the other one.
+  const lang: ShareLang = asked ?? (party?.language === 'hi' ? 'hi' : 'en');
   const paid = line.netPaidPaise === null
-    ? ', not paid yet.'
-    : `, advance set off ${rupeesText(line.setOffPaise ?? 0)}, paid ${rupeesText(line.netPaidPaise)}${sheet.paymentVoucher?.status === 'posted' ? '' : ' (payment awaiting approval)'}.`;
-  return { text: `${head}${paid}`, phone: party?.phone ?? null };
+    ? shareText(lang, 'wage_unpaid')
+    : shareText(lang, 'wage_paid', {
+      setOff: rupeesText(line.setOffPaise ?? 0),
+      paid: rupeesText(line.netPaidPaise),
+      awaiting: sheet.paymentVoucher?.status === 'posted' ? '' : shareText(lang, 'wage_awaiting'),
+    });
+  const text = shareText(lang, 'wage_slip', {
+    from: dateText(sheet.fromDate),
+    to: dateText(sheet.toDate),
+    site: sheet.projectName,
+    days: Number(line.days),
+    ot: line.otHours,
+    wages: rupeesText(line.amountPaise),
+    paid,
+  });
+  return { text: clipShare(text, lang), phone: party?.phone ?? null, lang };
 }
 
 function snapshot(sheet: WageSheetDetail) {

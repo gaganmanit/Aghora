@@ -9,6 +9,7 @@ import { uploadAttachment } from '../../components/Attachments';
 import { DocLoadError } from '../../components/DocLoadError';
 import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { langParam, ShareLangSwitch, type ShareLang } from '../../components/ShareLang';
 import { BackLink, Badge, buttonClass, Button, Card, DataTable, DetailList, Dialog, DocPageSkeleton, Field, formatDate, formatIstDate, Input, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, Tabs, Textarea, toast, type Column } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { ContractorSelect, PersonSelect, PhotoPicker, PhotosCard, SiteSelect, useSites } from '../site/parts';
@@ -191,13 +192,18 @@ export function SnagsPage() {
  */
 function SendToContractor({ projectId, contractorId, name, open, canSend }: { projectId: string; contractorId: string; name: string; open: SnagRow[]; canSend: boolean }) {
   const qc = useQueryClient();
+  // Pass 13, 1.7: the contractor's language, or the other one for this message only.
+  const [lang, setLang] = useState<ShareLang | undefined>();
   const send = useMutation({
     mutationFn: async () => {
-      const share = await api<{ text: string; phone: string | null; count: number }>(`/api/snags/share-text?projectId=${projectId}&contractorId=${contractorId}`);
+      const share = await api<{ text: string; phone: string | null; count: number }>(`/api/snags/share-text?projectId=${projectId}&contractorId=${contractorId}${langParam(lang, true)}`);
       window.open(whatsappHref(share.phone, share.text), '_blank', 'noopener');
       await api('/api/snags/notified', { method: 'POST', body: { projectId, contractorId } });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: listKey('snag') }),
+    onSuccess: () => {
+      setLang(undefined);
+      return qc.invalidateQueries({ queryKey: listKey('snag') });
+    },
   });
   const last = open.reduce<SnagRow | null>((m, s) => (s.notifiedAt && (!m || s.notifiedAt > m.notifiedAt!) ? s : m), null);
   return (
@@ -215,6 +221,7 @@ function SendToContractor({ projectId, contractorId, name, open, canSend }: { pr
         )}
         <ErrorBanner error={send.error} />
       </div>
+      {canSend && projectId && open.length > 0 && <ShareLangSwitch value={lang} onChange={setLang} own />}
       {canSend && projectId && open.length > 0 && (
         <Button icon={MessageCircle} loading={send.isPending} aria-label={`Send ${name} their ${open.length} ${open.length === 1 ? 'snag' : 'snags'} on WhatsApp`} onClick={() => send.mutate()}>
           Send on WhatsApp

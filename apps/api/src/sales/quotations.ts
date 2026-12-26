@@ -58,6 +58,7 @@ import type { DbOrTx, Tx } from '../db/client.js';
 import { bookings, leadFollowUps, leads, quotationExtras, quotationFloors, quotationLineMeasures, quotationLines, quotations, quotationStages, quotationTiers, quoteTiers, units } from '../db/schema/sales.js';
 import { DomainError, conflict } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
+import { clipShare, shareLangQuery, shareText, type ShareLang } from '../messages/shareTexts.js';
 import { projects, settings } from '../db/schema/masters.js';
 import { users } from '../db/schema/identity.js';
 import { actorAndAudit, addDays, areaOut, officeOnly, type AuditInfo } from './common.js';
@@ -788,7 +789,8 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // Pass 9, 2.1: the text that goes with the PDF on WhatsApp. Sending stays the /send step below.
-  app.get('/api/quotations/:id/share-text', { preHandler: readers }, async (req) => quoteShareText(app.db, idParams.parse(req.params).id));
+  app.get('/api/quotations/:id/share-text', { preHandler: readers }, async (req) =>
+    quoteShareText(app.db, idParams.parse(req.params).id, shareLangQuery.parse(req.query ?? {}).lang));
 
   app.post('/api/quotations/:id/send', { preHandler: writers }, async (req) => {
     const { id } = idParams.parse(req.params);
@@ -898,24 +900,53 @@ export async function quotationRoutes(app: FastifyInstance): Promise<void> {
  * {company}". Only an approved quotation has one (QUOTE_NOT_POSTED). The file name is the
  * number with "-" for "/", and the version.
  */
-export async function quoteShareText(db: DbOrTx, id: string): Promise<{ phone: string | null; text: string; filename: string }> {
+export async function quoteShareText(
+  db: DbOrTx,
+  id: string,
+  asked?: ShareLang,
+): Promise<{ phone: string | null; text: string; filename: string; lang: ShareLang }> {
   const q = await getQuotation(db, id);
   if (q.status !== 'posted' || !q.docNo) throw new DomainError('QUOTE_NOT_POSTED', 409, ERROR_MESSAGES.QUOTE_NOT_POSTED);
+  // Pass 13, 1.7: a lead is not a party yet, so English unless the screen asks for Hindi.
+  const lang: ShareLang = asked ?? 'en';
   const company = (await getSetting<string | null>(db, 'company.name').catch(() => null)) || 'Aghora Buildcon';
-  const where = q.siteLocation ?? q.lead.location;
+  const place = q.siteLocation ?? q.lead.location;
+  const where = place ? shareText(lang, 'quote_where', { place }) : '';
+  const filename = `${q.docNo.replaceAll('/', '-')}-v${q.version}.pdf`;
   if (q.kind === 'works' && q.works) {
     // Pass 11, 2b.8: the trades and the total with GST; never our cost or the list rate.
     const trades = tradesOf(q.lines).map((t) => TRADE_LABEL[t]);
-    const tail = `${where ? ` at ${where}` : ''}: ${rupees(q.works.totalPaise)} including GST (${q.lines.length} ${q.lines.length === 1 ? 'item' : 'items'}). Valid till ${longDate(q.validUntil)}. – ${company}`;
-    const head = `Dear ${q.lead.name}, our quotation ${q.docNo} v${q.version} for `;
+    const n = q.lines.length;
+    const build = (named: string) => shareText(lang, 'quote_works', {
+      client: q.lead.name,
+      docNo: q.docNo!,
+      version: q.version,
+      trades: named,
+      where,
+      total: rupees(q.works!.totalPaise),
+      items: shareText(lang, n === 1 ? 'quote_items_one' : 'quote_items_many', { n }),
+      validTill: longDate(q.validUntil),
+      company,
+    });
     // Keep within the WhatsApp limit: drop trades from the end, saying how many are left out.
     let named = trades.join(', ');
-    for (let keep = trades.length; keep > 0 && (head + named + tail).length > WHATSAPP_TEXT_LIMIT; keep--) {
-      named = keep > 1 ? `${trades.slice(0, keep - 1).join(', ')} and ${trades.length - keep + 1} more trades` : `${trades.length} trades`;
+    for (let keep = trades.length; keep > 0 && build(named).length > WHATSAPP_TEXT_LIMIT; keep--) {
+      named = keep > 1
+        ? shareText(lang, 'quote_more_trades', { list: trades.slice(0, keep - 1).join(', '), n: trades.length - keep + 1 })
+        : shareText(lang, 'quote_trades_count', { n: trades.length });
     }
-    return { phone: q.lead.phone, text: (head + named + tail).slice(0, WHATSAPP_TEXT_LIMIT), filename: `${q.docNo.replaceAll('/', '-')}-v${q.version}.pdf` };
+    return { phone: q.lead.phone, text: build(named).slice(0, WHATSAPP_TEXT_LIMIT), filename, lang };
   }
   const rates = q.tiers.map((t) => `${TIER_LABEL[t.tier]} ${rupees(t.ratePaise)}`).join(', ');
-  const text = `Dear ${q.lead.name}, our quotation ${q.docNo} v${q.version} for your ${formatSqft(q.builtUpSqft)} house${where ? ` at ${where}` : ''}: ${rates} per sq ft before GST. Valid till ${longDate(q.validUntil)}. – ${company}`;
-  return { phone: q.lead.phone, text, filename: `${q.docNo.replaceAll('/', '-')}-v${q.version}.pdf` };
+  const text = shareText(lang, 'quote_turnkey', {
+    client: q.lead.name,
+    docNo: q.docNo,
+    version: q.version,
+    area: formatSqft(q.builtUpSqft),
+    where,
+    rates,
+    validTill: longDate(q.validUntil),
+    company,
+  });
+  return { phone: q.lead.phone, text: clipShare(text, lang), filename, lang };
 }

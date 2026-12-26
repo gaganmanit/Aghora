@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { ACCOUNTS, newId, PARTIES, PROJECT, user } from '../../test-fixtures';
 import { expectEachMessageOnce, renderApp } from '../../test-utils';
@@ -67,5 +68,23 @@ describe('payment advice', () => {
     renderApp(`/vouchers/${v.id}`);
     expect(await screen.findByRole('heading', { name: /Payment voucher PV\/26-27\/00031/ })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Send payment advice on WhatsApp' })).toBeNull();
+  });
+
+  // Pass 13, 1.7 (research D1).
+  it('a supplier set to Hindi gets the Hindi advice; English is one press away', async () => {
+    const v = payment(PARTIES.vendor.id);
+    const HI = '2 Dec 2026 को बैंक ट्रांसफ़र HDFC0000123 से ₹54,000 का भुगतान किया। – Aghora Buildcon';
+    server.use(
+      http.get(`/api/vouchers/${v.id}`, () => HttpResponse.json(v)),
+      http.get(`/api/vouchers/${v.id}/payment-advice`, ({ request }) =>
+        HttpResponse.json(new URL(request.url).searchParams.get('lang') === 'en' ? { phone: '9826033344', text: TEXT, lang: 'en' } : { phone: '9826033344', text: HI, lang: 'hi' })),
+    );
+    const { container } = renderApp(`/vouchers/${v.id}`);
+    const link = await screen.findByRole('link', { name: 'Send payment advice on WhatsApp' });
+    expect(link.getAttribute('href')).toBe(`https://wa.me/919826033344?text=${encodeURIComponent(HI)}`);
+    expect(screen.getByRole('radio', { name: 'हिंदी' }).getAttribute('aria-checked')).toBe('true');
+    await userEvent.click(screen.getByRole('radio', { name: 'English' }));
+    await vi.waitFor(() => expect(screen.getByRole('link', { name: 'Send payment advice on WhatsApp' }).getAttribute('href')).toBe(`https://wa.me/919826033344?text=${encodeURIComponent(TEXT)}`));
+    expectEachMessageOnce(container);
   });
 });
