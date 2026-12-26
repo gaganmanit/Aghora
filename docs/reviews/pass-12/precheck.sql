@@ -1,6 +1,6 @@
 -- Pass 12 production pre-check (plan's review checklist and the review of 26 Dec 2026: C-1, I-1,
--- I-2, I-4 and M-9, and the re-review's deploy note 2 in section 18; migrations 0134-0158; there
--- is no 0138, 0143, 0152 or 0153).
+-- I-2, I-4 and M-9, and the re-review's deploy note 2 in section 18, narrowed by Pass 13 T-1;
+-- migrations 0134-0159; there is no 0138, 0143, 0152 or 0153).
 -- READ ONLY. Run before deploying, against the database as it is (production is at 0133), e.g.
 --   docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f - < precheck.sql
 -- Run it again after the deploy: the parts that read a later table or column check first whether
@@ -28,6 +28,7 @@ select exists (select 1 from information_schema.columns where table_schema = 'pu
 select to_regclass('public.work_order_opening_advances') is not null as has_0156 \gset
 select to_regclass('public.voucher_payables') is not null as has_0157 \gset
 select to_regclass('public.works_final_account_extras') is not null as has_0158 \gset
+select to_regclass('public.works_old_invoice_acks') is not null as has_0159 \gset
 select :'has_0134' as has_0134_job_lines, :'has_0136' as has_0136_measurements, :'has_0139' as has_0139_billing_mode,
        :'has_0140' as has_0140_works_bills, :'has_0141' as has_0141_final_accounts, :'has_0144' as has_0144_extra_lines,
        :'has_0146' as has_0146_shares, :'has_0147' as has_0147_trade_tags, :'has_0150' as has_0150_qa_trade,
@@ -269,19 +270,28 @@ select status, count(*) as final_accounts from works_final_accounts group by sta
 select count(*) as extra_demands from works_final_account_extras;
 \endif
 
--- 18. Re-review deploy note 2. An old client invoice entered in an opening that is not cancelled as
---     dues (party_dues, kind 'invoice'), for a client with a works booking that is not cancelled, on
---     that booking's site or on no site. Such a row keeps only what was still due on the start day,
---     so the works final account cannot count it as billed: signing that booking's final account is
---     refused while the row exists (409 WORKS_FINAL_ACCOUNT_OLD_INVOICE). Expect 0 rows. Any row
---     found is corrected in the opening before the deploy (as a stage demanded before the ERP, in the
---     client-stage section, or on the site it belongs to).
-\echo '== 18. Old client invoices in the opening dues of a works client, on the job site or no site (expect 0 rows)'
-select b.booking_no, r.doc_no, r.doc_date, r.debit_paise, o.status
+-- 18. Re-review deploy note 2, narrowed by Pass 13 T-1. An old client invoice entered in an opening
+--     that is not cancelled as dues (party_dues, kind 'invoice') that could be for a works job: on
+--     the site of a works booking of that client that is not cancelled, in an opening that starts on
+--     or after the booking date (a job booked after the start day cannot have been billed before the
+--     ERP; a row with no site no longer counts). Such a row keeps only what was still due on the
+--     start day, so the works final account cannot count it as billed. Signing that booking's final
+--     account is refused (409 WORKS_FINAL_ACCOUNT_OLD_INVOICE) until the row is corrected in the
+--     opening, while the opening is not approved, or, once it is approved, until the owner checks it
+--     on the final account with a reason (once per booking; 18b lists the checks after the deploy).
+--     Rows listed are not a deploy blocker: note them for the owner.
+\echo '== 18. Old client invoices in the opening dues that could be for a works job: on its site, opening on or after the booking date'
+select b.booking_no, r.doc_no, r.doc_date, r.debit_paise, o.status, o.as_of, b.booking_date
 from opening_balance_rows r join opening_balances o on o.id = r.opening_id and o.status <> 'cancelled'
-join bookings b on b.client_party_id = r.party_id join quotations q on q.id = b.quotation_id
+join bookings b on b.client_party_id = r.party_id and b.project_id = r.project_id and b.booking_date <= o.as_of
+join quotations q on q.id = b.quotation_id
 where r.section = 'party_dues' and r.ref->>'kind' = 'invoice' and q.kind = 'works' and b.stage <> 'cancelled'
-  and (r.project_id is null or r.project_id = b.project_id)
 order by b.booking_no, r.doc_no;
+\if :has_0159
+\echo '== 18b. After the deploy: old invoices the owner checked for a works job (0159)'
+select b.booking_no, a.doc_no, u.name as checked_by, a.acknowledged_at at time zone 'Asia/Kolkata' as checked_at, a.reason
+from works_old_invoice_acks a join bookings b on b.id = a.booking_id join users u on u.id = a.acknowledged_by
+order by b.booking_no, a.doc_no;
+\endif
 
 rollback;

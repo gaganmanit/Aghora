@@ -19,6 +19,16 @@ const STATE_LABEL: Record<BookingCredit['state'], string> = {
   credit_note: 'Given by a credit note',
   withdrawn: 'Withdrawn',
 };
+/**
+ * The state as the office reads it. Once a works final account is signed no stage is demanded, so a
+ * waiting credit is either taken off by the signed account, or (Pass 13 T-2) agreed after signing and
+ * waiting for its own credit note, made again after a discarded one.
+ */
+function stateLabel(c: BookingCredit, finalSigned: boolean): string {
+  if (c.state === 'waiting' && finalSigned && c.countedBySignedAccount === false) return 'Agreed, needs its credit note';
+  if (c.state === 'waiting' && finalSigned && c.countedBySignedAccount) return 'Taken off by the final account';
+  return STATE_LABEL[c.state];
+}
 const TONE: Record<BookingCredit['state'], 'amber' | 'green' | 'slate' | 'blue'> = { proposed: 'amber', waiting: 'blue', on_demand: 'green', credit_note: 'green', withdrawn: 'slate' };
 
 /** The client's WhatsApp chat with the request to sign the change. */
@@ -42,8 +52,10 @@ export function BookingCredits({ b, writable }: { b: BookingDetail; writable: bo
   const live = b.stage === 'booked';
   const canAdd = live && writable && can(me.role, 'crm.manage');
   const canAgree = live && writable && can(me.role, 'bookings.approve');
-  // Re-review N-1: a signed final account by trade counts every agreed credit, so none is withdrawn.
+  // Re-review N-1: a signed final account by trade counts the credits agreed when it was signed, so
+  // none of those is withdrawn. Pass 13 T-2: one agreed after signing it does not count can be.
   const finalSigned = !!(b as { billing?: { finalAccountSigned?: boolean } | null }).billing?.finalAccountSigned;
+  const fixedBySignature = (c: BookingCredit) => c.countedBySignedAccount ?? finalSigned;
   const done = async (msg: string) => {
     await qc.invalidateQueries({ queryKey: SALES_ROOT });
     toast.success(msg);
@@ -90,8 +102,11 @@ export function BookingCredits({ b, writable }: { b: BookingDetail; writable: bo
                   )}
                   {c.state === 'on_demand' && c.stageName && <p className="text-label text-slate-500">Taken off the {c.stageName} demand</p>}
                   {c.status === 'withdrawn' && c.withdrawnReason && <p className="text-label text-slate-500">Withdrawn: {c.withdrawnReason}</p>}
+                  {c.state === 'waiting' && finalSigned && c.countedBySignedAccount === false && (
+                    <p className="text-label text-amber-800">Agreed after the final account by trade was signed, so its own credit note gives it. That note was discarded: make it again, or withdraw the credit.</p>
+                  )}
                 </div>
-                <Badge tone={TONE[c.state]} dot size="sm">{STATE_LABEL[c.state]}</Badge>
+                <Badge tone={TONE[c.state]} dot size="sm">{stateLabel(c, finalSigned)}</Badge>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {c.status === 'proposed' && (
@@ -113,7 +128,7 @@ export function BookingCredits({ b, writable }: { b: BookingDetail; writable: bo
                   </Link>
                 )}
                 {c.creditNoteStatus && <StatusBadge status={c.creditNoteStatus} size="sm" />}
-                {(c.state === 'proposed' || (c.state === 'waiting' && !finalSigned)) && canAdd && (
+                {(c.state === 'proposed' || (c.state === 'waiting' && !fixedBySignature(c))) && canAdd && (
                   <Button size="sm" variant="ghost" icon={Undo2} onClick={() => setModal({ withdraw: c })}>Withdraw</Button>
                 )}
               </div>

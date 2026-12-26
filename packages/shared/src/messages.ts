@@ -159,6 +159,8 @@ export const CONFLICT_MESSAGES = {
   WORKS_FINAL_ACCOUNT_CHANGED: RECOVERY.changed('final account') + ' Check the final quantities first.',
   // Pass 12, Group 3.
   CLIENT_MATERIAL_REQUEST_CHANGED: RECOVERY.savedDifferently("client's material entry"),
+  // Pass 13 T-1.
+  WORKS_OLD_INVOICE_REQUEST_CHANGED: RECOVERY.savedDifferently('old invoice check'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -618,8 +620,19 @@ export const ERROR_MESSAGES = {
   WORKS_SIGNED_NO_LINES: "The final account by trade is signed, so no lines can join this job now. Reopen the final account first, or make this extra a lump sum.",
   /** Re-review N-3: a client-stage row of the booking is in an opening that is not approved yet. */
   WORKS_FINAL_ACCOUNT_OPENING_OPEN: 'The opening balances hold money of this booking from before the ERP, and they are not approved yet. Approve the opening, or take that row out, then sign.',
-  /** Re-review deploy note 2: `docs` is "B-7" or "B-7 and B-8". */
-  WORKS_FINAL_ACCOUNT_OLD_INVOICE: (docs: string) => `The opening balances hold old invoice ${docs} of this client, for this site or for no site. The final account cannot tell what work it billed, so signing could bill that work again. Correct the opening first: enter that bill as a stage demanded before the ERP, or put it on its own site.`,
+  /**
+   * Re-review deploy note 2, narrowed by Pass 13 T-1: an old invoice on the job's site in an opening not
+   * approved yet, which can still be corrected. `docs` is "B-7" or "B-7 and B-8".
+   */
+  WORKS_FINAL_ACCOUNT_OLD_INVOICE: (docs: string) => `The opening balances hold old invoice ${docs} of this client for this site, and they are not approved yet. The final account cannot tell what work it billed, so signing could bill that work again. Correct the opening first: enter that bill as a stage demanded before the ERP, or put it on its own site.`,
+  /** Pass 13 T-1: the same in an approved opening, which cannot change; the owner checks it once. */
+  WORKS_OLD_INVOICE_NOT_CHECKED: (docs: string) => `The approved opening balances hold old invoice ${docs} of this client for this site, from before the ERP. This job was booked before the opening date, so that invoice may have billed some of its work. The owner checks it on the final account and says why signing does not bill it again, then sign.`,
+  /** Pass 13 T-1: the owner's check of an old invoice in an opening not approved yet. */
+  WORKS_OLD_INVOICE_OPENING_OPEN: 'The opening balances are not approved yet, so correct the old invoice there instead: enter it as a stage demanded before the ERP, or put it on its own site.',
+  /** Pass 13 T-1: the check names an opening row that is not an old invoice of this job. */
+  WORKS_OLD_INVOICE_UNKNOWN: 'An invoice you checked is not an old invoice of this job in the approved opening. Reload the page and check the list again.',
+  /** Pass 13 T-1: an invoice named is checked for this booking already (once per booking). `docs` is "B-7". */
+  WORKS_OLD_INVOICE_CHECKED: (docs: string) => `Old invoice ${docs} is already checked for this job, and once is enough. Reload the page to see who checked it and why.`,
   /** Re-review N-1: a before-ERP stage row for a job whose final account is signed. */
   OPENING_STAGE_SIGNED: (row: number) => `Row ${row}: the final account by trade of this job is signed, so none of its stages can be entered as demanded before the ERP now. Reopen the final account first.`,
   /** `line`: "Line 1 (Interior paint)". */

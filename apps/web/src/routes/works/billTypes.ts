@@ -159,7 +159,20 @@ export interface WorksFinalAccountData {
   extraDemands?: WorksFinalExtraDemand[];
   /** Review I-2: agreed lump-sum extras not yet demanded; signing demands each. */
   extrasToDemand?: Array<{ id: string; extraNo: number; description: string; amountPaise: number }>;
+  /** Pass 13 T-1: old invoices of the client in the opening that could be for this job, and the owner's check of each. */
+  oldInvoices?: WorksOldInvoice[];
   settled: boolean;
+}
+
+/** Pass 13 T-1: an old invoice of the client in the opening's dues, on this job's site, from before the job was booked. */
+export interface WorksOldInvoice {
+  openingRowId: string;
+  docNo: string | null;
+  docDate: string | null;
+  amountPaise: number;
+  /** The opening is approved, so the row can no longer be corrected there. */
+  openingPosted: boolean;
+  checked: { reason: string; byName: string; at: string } | null;
 }
 
 export interface WorksFinalExtraDemand {

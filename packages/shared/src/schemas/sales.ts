@@ -654,6 +654,23 @@ export const finalAccountSaveSchema = z
 export type FinalAccountSave = z.infer<typeof finalAccountSaveSchema>;
 export const finalAccountSignSchema = z.object({ signedDocumentId: uuid.nullish(), signedOn: dateSchema }).strict();
 export const finalAccountReopenSchema = z.object({ reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300) }).strict();
+/**
+ * Pass 13 T-1: POST /api/bookings/:id/works-final-account/old-invoices/check. The owner checks the
+ * named old invoices of the client in the approved opening, once, and says why signing does not bill
+ * their work again. The same request id again returns the first check.
+ */
+export const worksOldInvoiceCheckSchema = z
+  .object({
+    openingRowIds: z
+      .array(uuid)
+      .min(1, "Choose the old invoices you checked")
+      .max(50)
+      .refine((ids) => new Set(ids.map((x) => x.toLowerCase())).size === ids.length, "Each invoice once"),
+    reason: z.string().trim().min(5, "Say why, in at least 5 characters").max(300),
+    requestId: uuid,
+  })
+  .strict();
+export type WorksOldInvoiceCheck = z.infer<typeof worksOldInvoiceCheckSchema>;
 
 /** 2.4: a client's TDS line as seen in Form 168 (earlier 26AS). */
 export const clientTdsSeenSchema = z

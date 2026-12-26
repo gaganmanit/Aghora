@@ -418,7 +418,7 @@ describe('Deploy note 2: old client invoices in the opening for a works client',
     await w?.ctx.close();
   });
 
-  it("signing is refused while the opening holds an old invoice of the client for the job's site, or for no site", async () => {
+  it("signing is refused while the opening holds an old invoice of the client for the job's site", async () => {
     const j = await worksJob(w, PAINT_ONLY);
     const other = await worksJob(w, PAINT_ONLY);
     await verifiedSheet(w, j.booking.id, [wall(j.lines[0]!.id, '100')]);
@@ -431,9 +431,23 @@ describe('Deploy note 2: old client invoices in the opening for a works client',
     // An invoice for another site does not hold this one.
     ok(await put([invoice(other.booking.projectId, 'B-8')]));
     ok(await h.sign(j.booking.id, j.booking.projectId));
-    // One for no site holds every works job of the client.
+    // Pass 13 T-1: one for no site no longer holds every works job of the client.
     ok(await put([invoice(null, 'B-9')]));
     await verifiedSheet(w, other.booking.id, [wall(other.lines[0]!.id, '100')]);
-    refused(await h.sign(other.booking.id, other.booking.projectId), 409, 'WORKS_FINAL_ACCOUNT_OLD_INVOICE');
+    expect((await h.account(other.booking.id)).oldInvoices).toEqual([]);
+    ok(await h.sign(other.booking.id, other.booking.projectId));
+  });
+
+  it('Pass 13 T-1: an old invoice in an opening not yet approved is corrected there, not checked by the owner', async () => {
+    const j = await worksJob(w, PAINT_ONLY);
+    await verifiedSheet(w, j.booking.id, [wall(j.lines[0]!.id, '100')]);
+    ok(await put([invoice(j.booking.projectId, 'B-21')]));
+    const fa = await h.account(j.booking.id);
+    expect(fa.oldInvoices).toEqual([expect.objectContaining({ docNo: 'B-21', openingPosted: false, checked: null })]);
+    const res = refused(await h.sign(j.booking.id, j.booking.projectId), 409, 'WORKS_FINAL_ACCOUNT_OLD_INVOICE');
+    expect(res.message).toBe('The opening balances hold old invoice B-21 of this client for this site, and they are not approved yet. The final account cannot tell what work it billed, so signing could bill that work again. Correct the opening first: enter that bill as a stage demanded before the ERP, or put it on its own site.');
+    const check = refused(await h.go(w.owner, 'POST', `/api/bookings/${j.booking.id}/works-final-account/old-invoices/check`, { openingRowIds: [fa.oldInvoices[0].openingRowId], reason: 'Old gate job (fictional)', requestId: randomUUID() }), 409, 'WORKS_OLD_INVOICE_OPENING_OPEN');
+    expect(check.message).toBe(ERROR_MESSAGES.WORKS_OLD_INVOICE_OPENING_OPEN);
+    ok(await put([]));
   });
 });

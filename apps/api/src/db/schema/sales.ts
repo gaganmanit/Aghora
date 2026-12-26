@@ -1,7 +1,7 @@
 import { BILLING_MODES, JOB_LINE_SOURCES, QUOTATION_KINDS, TRADES, TRADE_UNITS, WORKS_STAGE_TRIGGERS, type AgreementDraft } from '@aghora/shared';
 import { sql } from 'drizzle-orm';
 import { type AnyPgColumn, bigint, boolean, check, customType, date, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { journalEntries } from './accounting.js';
+import { journalEntries, openingBalanceRows } from './accounting.js';
 import { salesCreditNotes, salesInvoices } from './bills.js';
 import { users } from './identity.js';
 import { parties, projects } from './masters.js';
@@ -1141,6 +1141,8 @@ export const worksFinalAccounts = pgTable(
     signedOn: date('signed_on'),
     snapshot: jsonb('snapshot').$type<Record<string, unknown>>(),
     finalBillId: uuid('final_bill_id').references(() => worksBills.id),
+    /** Pass 13 T-2 (0159): the agreed credits the signature counted; null before 0159 (every agreed credit counts). */
+    signedCreditIds: uuid('signed_credit_ids').array(),
     ...created(),
   },
   (t) => [
@@ -1180,4 +1182,28 @@ export const worksFinalAccountExtras = pgTable(
     salesInvoiceId: uuid('sales_invoice_id').notNull().unique().references(() => salesInvoices.id),
   },
   (t) => [primaryKey({ columns: [t.finalAccountId, t.salesInvoiceId] })],
+);
+
+/**
+ * Pass 13 T-1 (0159): the owner's check of an old invoice of the client in an approved opening's dues,
+ * on the works job's own site, entered for a day on or after the booking date. Once per booking and
+ * invoice, with the owner's reason; signing the final account by trade waits for it.
+ */
+export const worksOldInvoiceAcks = pgTable(
+  'works_old_invoice_acks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    openingRowId: uuid('opening_row_id').notNull().references(() => openingBalanceRows.id),
+    docNo: text('doc_no'),
+    reason: text('reason').notNull(),
+    requestId: uuid('request_id').notNull(),
+    acknowledgedBy: uuid('acknowledged_by').notNull().references(() => users.id),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('works_old_invoice_acks_booking_row_key').on(t.bookingId, t.openingRowId),
+    check('works_old_invoice_acks_reason_check', sql`char_length(btrim(${t.reason})) between 5 and 300`),
+    index('works_old_invoice_acks_request_idx').on(t.bookingId, t.requestId),
+  ],
 );

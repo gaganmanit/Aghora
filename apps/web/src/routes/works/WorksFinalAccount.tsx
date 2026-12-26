@@ -1,17 +1,18 @@
 import { can, formatINR, qtyToMilli, TRADE_LABEL, TRADE_UNIT_LABEL, worksByTrade } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { CircleCheck, Pencil, Printer, RotateCcw } from 'lucide-react';
+import { CircleCheck, ClipboardCheck, Pencil, Printer, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { shrinkPhoto } from '../../components/shrinkPhoto';
-import { Badge, Button, buttonClass, Card, Dialog, Field, formatDate, Input, Select, Textarea, toast } from '../../components/ui';
+import { Badge, Button, buttonClass, Card, Dialog, Field, formatDate, formatIstDate, Input, Select, Textarea, toast } from '../../components/ui';
+import { useRequestId } from '../../components/useRequestId';
 import { todayIst } from '../../workflow';
 import { SALES_ROOT, type BookingDetail } from '../sales/types';
 import { qtyUnitText } from './parts';
-import type { WorksFinalAccountData, WorksFinalFigures, WorksFinalLine } from './billTypes';
+import type { WorksFinalAccountData, WorksFinalFigures, WorksFinalLine, WorksOldInvoice } from './billTypes';
 
 /**
  * Pass 12, 2.4: the final account by trade of a works booking. Each job line at its final quantity
@@ -85,7 +86,43 @@ function LineCard({ l }: { l: WorksFinalLine }) {
   );
 }
 
-type Modal = null | 'edit' | 'sign' | 'reopen';
+type Modal = null | 'edit' | 'sign' | 'reopen' | 'check';
+
+/** Pass 13 T-1: "Invoice B-7 of 1 Nov 2026", or "Invoice with no number". */
+const oldInvoiceName = (r: WorksOldInvoice) => `Invoice ${r.docNo ?? 'with no number'}${r.docDate ? ` of ${formatDate(r.docDate)}` : ''}`;
+
+/** Pass 13 T-1: where one old invoice stands, in a sentence. */
+function oldInvoiceState(r: WorksOldInvoice): string {
+  if (r.checked) return `Checked by ${r.checked.byName} on ${formatIstDate(r.checked.at)}: "${r.checked.reason}". Signing does not wait for it.`;
+  if (!r.openingPosted) return 'The opening is not approved yet: correct this row there before signing, as a stage demanded before the ERP or on its own site.';
+  return 'Not checked yet: the owner checks it before the account is signed.';
+}
+
+/**
+ * Pass 13 T-1: old invoices of the client in the opening's dues, on this job's site, from an opening
+ * that starts on or after the booking date. The final account cannot count them as billed, so signing
+ * waits until each is corrected in the opening (not approved yet) or checked once by the owner.
+ */
+function OldInvoices({ rows, canCheck, onCheck }: { rows: WorksOldInvoice[]; canCheck: boolean; onCheck: () => void }) {
+  const one = rows.length === 1;
+  const waiting = rows.some((r) => !r.checked);
+  return (
+    <section aria-label="Old invoices from before the ERP" className={`space-y-2 rounded-md p-3 text-sm ${waiting ? 'bg-amber-50 text-amber-900' : 'bg-slate-50 text-slate-700'}`}>
+      <h3 className="font-semibold">Old invoices from before the ERP</h3>
+      <p>
+        {one
+          ? 'This job was booked before the opening date, and the opening holds an old invoice of this client for this site. The final account cannot tell what work it billed, so it does not count it as billed.'
+          : 'This job was booked before the opening date, and the opening holds old invoices of this client for this site. The final account cannot tell what work they billed, so it does not count them as billed.'}
+      </p>
+      <ul className="list-disc space-y-1 pl-5">
+        {rows.map((r) => (
+          <li key={r.openingRowId}>{`${oldInvoiceName(r)}: ${formatINR(r.amountPaise)} still due when the ERP started. ${oldInvoiceState(r)}`}</li>
+        ))}
+      </ul>
+      {canCheck && <Button size="sm" variant="secondary" icon={ClipboardCheck} onClick={onCheck}>Check old invoices</Button>}
+    </section>
+  );
+}
 
 export function WorksFinalAccount({ b, writable }: { b: BookingDetail; writable: boolean }) {
   const me = useMe().data!;
@@ -98,6 +135,9 @@ export function WorksFinalAccount({ b, writable }: { b: BookingDetail; writable:
   const canEdit = writable && !!fa && !signed && can(me.role, 'bookings.manage');
   const canSign = writable && !!fa && !signed && can(me.role, 'bookings.approve');
   const canReopen = writable && signed && me.role === 'owner';
+  const oldInvoices = fa?.oldInvoices ?? [];
+  const toCheck = oldInvoices.filter((r) => r.openingPosted && !r.checked);
+  const canCheck = writable && !!fa && !signed && me.role === 'owner' && toCheck.length > 0;
   const done = async (msg: string) => {
     await qc.invalidateQueries({ queryKey: SALES_ROOT });
     toast.success(msg);
@@ -158,6 +198,7 @@ export function WorksFinalAccount({ b, writable }: { b: BookingDetail; writable:
             ))}
           </dl>
           {due && <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">{due}</p>}
+          {oldInvoices.length > 0 && <OldInvoices rows={oldInvoices} canCheck={canCheck} onCheck={() => setModal('check')} />}
           {fa.finalBill && (
             <p className="text-sm text-slate-700">
               Final bill: {formatINR(fa.finalBill.invoiceTotalPaise)} with GST, {STATUS_LABEL[fa.finalBill.invoiceStatus]}.{' '}
@@ -190,6 +231,7 @@ export function WorksFinalAccount({ b, writable }: { b: BookingDetail; writable:
       {modal === 'edit' && fa && <EditDialog bookingId={b.id} fa={fa} onClose={() => setModal(null)} onDone={() => done('Final quantities saved')} />}
       {modal === 'sign' && fa && <SignDialog b={b} fa={fa} onClose={() => setModal(null)} onDone={() => done('Final account signed')} />}
       {modal === 'reopen' && <ReopenDialog bookingId={b.id} onClose={() => setModal(null)} onDone={() => done('Final account reopened')} />}
+      {modal === 'check' && <CheckOldInvoicesDialog bookingId={b.id} rows={toCheck} onClose={() => setModal(null)} onDone={() => done('Old invoices checked')} />}
     </Card>
   );
 }
@@ -318,6 +360,36 @@ function ReopenDialog({ bookingId, onClose, onDone }: { bookingId: string; onClo
         <ErrorBanner error={save.error} />
         <Field label="Why?" hint="At least 5 characters">
           <Textarea aria-label="Why?" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Pass 13 T-1: the owner checks the old invoices once for this job, with a reason that is recorded with his name. */
+function CheckOldInvoicesDialog({ bookingId, rows, onClose, onDone }: { bookingId: string; rows: WorksOldInvoice[]; onClose: () => void; onDone: () => Promise<void> }) {
+  const [reason, setReason] = useState('');
+  const openingRowIds = rows.map((r) => r.openingRowId);
+  const requestId = useRequestId({ openingRowIds, reason: reason.trim() });
+  const save = useMutation({
+    mutationFn: () => api(`/api/bookings/${bookingId}/works-final-account/old-invoices/check`, { method: 'POST', body: { openingRowIds, reason: reason.trim(), requestId } }),
+    onSuccess: onDone,
+  });
+  return (
+    <Dialog
+      title="Check the old invoices"
+      description="Say why signing this final account does not bill the work of these invoices again, for example that they were for other work. It is recorded with your name, once for this job."
+      size="md"
+      onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={ClipboardCheck} loading={save.isPending} disabled={reason.trim().length < 5} onClick={() => save.mutate()}>Record the check</Button></>}
+    >
+      <div className="space-y-3">
+        <ErrorBanner error={save.error} />
+        <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+          {rows.map((r) => <li key={r.openingRowId}>{`${oldInvoiceName(r)}, ${formatINR(r.amountPaise)}`}</li>)}
+        </ul>
+        <Field label="Why does signing not bill this work again?" hint="At least 5 characters">
+          <Textarea aria-label="Why does signing not bill this work again?" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
       </div>
     </Dialog>

@@ -87,3 +87,37 @@ it('review M-5: a credit whose note was cancelled can have its note made again',
   expect(posts).toEqual([b.credits![0]!.id]);
   expectEachMessageOnce(container);
 });
+
+it('Pass 13 T-2: a credit agreed after the final account was signed, its note discarded, can have its note made again or be withdrawn', async () => {
+  const posts: string[] = [];
+  b = {
+    ...b,
+    billing: { mode: 'stages', canChange: false, lockedBy: null, finalAccountSigned: true },
+    credits: [
+      credit({ bookingId: b.id, creditNo: 1, status: 'agreed', state: 'waiting', noteAgain: true, countedBySignedAccount: false, agreedAt: '2026-12-23T05:00:00.000Z', creditNoteId: newId(), creditNoteNo: null, creditNoteStatus: 'cancelled' }),
+      credit({ bookingId: b.id, creditNo: 2, description: 'Grill left out (fictional)', status: 'agreed', state: 'waiting', noteAgain: false, countedBySignedAccount: true, agreedAt: '2026-12-20T05:00:00.000Z' }),
+    ],
+  } as BookingDetail;
+  server.use(
+    http.get('/api/me', () => HttpResponse.json(user('owner'))),
+    http.get(`/api/bookings/${b.id}`, () => HttpResponse.json(b)),
+    http.post('/api/booking-credits/:id/credit-note', ({ params }) => {
+      posts.push(params.id as string);
+      return HttpResponse.json(b.credits![0]);
+    }),
+  );
+  const { container } = renderApp(`/bookings/${b.id}`);
+  const c = await card();
+  const [late, counted] = within(c).getAllByRole('listitem');
+  expect(within(late!).getByText('Agreed, needs its credit note')).toBeTruthy();
+  expect(within(late!).getByText('Agreed after the final account by trade was signed, so its own credit note gives it. That note was discarded: make it again, or withdraw the credit.')).toBeTruthy();
+  expect(within(late!).getByRole('button', { name: 'Withdraw' })).toBeTruthy();
+  await userEvent.click(within(late!).getByRole('button', { name: 'Make credit note again' }));
+  await screen.findByText('Credit note drafted again for approval');
+  expect(posts).toEqual([b.credits![0]!.id]);
+  // The signed account took the other off its final bill: nothing to make again, nothing to withdraw.
+  expect(within(counted!).getByText('Taken off by the final account')).toBeTruthy();
+  expect(within(counted!).queryByRole('button', { name: 'Withdraw' })).toBeNull();
+  expect(within(counted!).queryByRole('button', { name: 'Make credit note again' })).toBeNull();
+  expectEachMessageOnce(container);
+});

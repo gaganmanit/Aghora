@@ -124,6 +124,60 @@ describe('the final account by trade (2.4)', () => {
     expect(within(demands).getByRole('listitem').textContent).toBe('Extra 1 (Grill painting (fictional)): ₹5,900.00 with GST, draft. Open the invoice');
   });
 
+  it('Pass 13 T-1: an old invoice in the approved opening waits for the owner, who checks it once with a reason', async () => {
+    const rowId = newId();
+    let posted: unknown = null;
+    const old = { openingRowId: rowId, docNo: 'B-7', docDate: '2026-11-01', amountPaise: 236_000, openingPosted: true, checked: null };
+    fa = worksFinalAccountData({ oldInvoices: [old] }, b.id);
+    serve('owner');
+    server.use(
+      http.post(`/api/bookings/${b.id}/works-final-account/old-invoices/check`, async ({ request }) => {
+        posted = await request.json();
+        fa = { ...fa, oldInvoices: [{ ...old, checked: { reason: 'Boundary wall, a separate job (fictional)', byName: 'Gaggan (fictional)', at: '2026-12-26T06:00:00.000Z' } }] };
+        return HttpResponse.json(fa);
+      }),
+    );
+    const { container } = renderApp(`/bookings/${b.id}`);
+    const c = await card();
+    const list = await within(c).findByRole('region', { name: 'Old invoices from before the ERP' });
+    expect(within(list).getByText(/This job was booked before the opening date/).textContent).toBe(
+      'This job was booked before the opening date, and the opening holds an old invoice of this client for this site. The final account cannot tell what work it billed, so it does not count it as billed.',
+    );
+    expect(within(list).getByRole('listitem').textContent).toBe('Invoice B-7 of 1 Nov 2026: ₹2,360.00 still due when the ERP started. Not checked yet: the owner checks it before the account is signed.');
+    await userEvent.click(within(list).getByRole('button', { name: 'Check old invoices' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Check the old invoices' });
+    expect(within(dialog).getByText('Invoice B-7 of 1 Nov 2026, ₹2,360.00')).toBeTruthy();
+    const save = within(dialog).getByRole('button', { name: 'Record the check' });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.type(within(dialog).getByLabelText('Why does signing not bill this work again?'), 'Boundary wall, a separate job (fictional)');
+    await userEvent.click(save);
+    await screen.findByText('Old invoices checked');
+    expect(posted).toEqual({ openingRowIds: [rowId], reason: 'Boundary wall, a separate job (fictional)', requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    const after = await within(c).findByText(/Checked by Gaggan/);
+    expect(after.closest('li')!.textContent).toBe('Invoice B-7 of 1 Nov 2026: ₹2,360.00 still due when the ERP started. Checked by Gaggan (fictional) on 26 Dec 2026: "Boundary wall, a separate job (fictional)". Signing does not wait for it.');
+    expect(within(c).queryByRole('button', { name: 'Check old invoices' })).toBeNull();
+    expectEachMessageOnce(container);
+  });
+
+  it('Pass 13 T-1: a manager sees the old invoice but cannot check it; one in an opening not approved is corrected there', async () => {
+    fa = worksFinalAccountData({
+      oldInvoices: [
+        { openingRowId: newId(), docNo: 'B-7', docDate: '2026-11-01', amountPaise: 236_000, openingPosted: true, checked: null },
+        { openingRowId: newId(), docNo: null, docDate: null, amountPaise: 118_000, openingPosted: false, checked: null },
+      ],
+    }, b.id);
+    serve('manager');
+    renderApp(`/bookings/${b.id}`);
+    const c = await card();
+    const list = await within(c).findByRole('region', { name: 'Old invoices from before the ERP' });
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Invoice B-7 of 1 Nov 2026: ₹2,360.00 still due when the ERP started. Not checked yet: the owner checks it before the account is signed.',
+      'Invoice with no number: ₹1,180.00 still due when the ERP started. The opening is not approved yet: correct this row there before signing, as a stage demanded before the ERP or on its own site.',
+    ]);
+    expect(within(list).getByText(/old invoices of this client for this site/)).toBeTruthy();
+    expect(within(list).queryByRole('button', { name: 'Check old invoices' })).toBeNull();
+  });
+
   it('a works job whose signed quotation is not recorded yet still has it', async () => {
     b = { ...b, stage: 'pre_booking' };
     serve('accountant');

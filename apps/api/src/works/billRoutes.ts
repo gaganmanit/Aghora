@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { dateSchema, finalAccountReopenSchema, finalAccountSignSchema, runningBillCreateSchema, worksFinalAccountSaveSchema } from '@aghora/shared';
+import { dateSchema, finalAccountReopenSchema, finalAccountSignSchema, runningBillCreateSchema, worksFinalAccountSaveSchema, worksOldInvoiceCheckSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { requirePermission, requireRole } from '../auth/guard.js';
 import { lockBooking } from '../sales/bookings.js';
 import { actorAndAudit, officeOnly } from '../sales/common.js';
 import { createRunningBill, getWorksBill, planRunningBill } from './bills.js';
-import { reopenWorksFinalAccount, saveWorksFinalAccount, signWorksFinalAccount, worksFinalAccount } from './finalAccount.js';
+import { checkOldInvoices, reopenWorksFinalAccount, saveWorksFinalAccount, signWorksFinalAccount, worksFinalAccount } from './finalAccount.js';
 import { worksBooking } from './jobLines.js';
 // 2.5: the two billing reminders register themselves.
 import './reminders.js';
@@ -59,6 +59,19 @@ export async function worksBillRoutes(app: FastifyInstance): Promise<void> {
     const body = finalAccountSignSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction((tx) => signWorksFinalAccount(tx, id, body, actor, audit));
+    return worksFinalAccount(app.db, id);
+  });
+
+  /**
+   * Pass 13 T-1: the owner checks the old invoices of the client in the approved opening that could be
+   * for this job, once per booking, with a reason; signing then goes ahead. The same request id again
+   * returns the account as it is (200).
+   */
+  app.post('/api/bookings/:id/works-final-account/old-invoices/check', { preHandler: [app.authenticate, requireRole('owner')] }, async (req) => {
+    const { id } = idParams.parse(req.params);
+    const body = worksOldInvoiceCheckSchema.parse(req.body);
+    const { actor, audit } = actorAndAudit(req);
+    await app.db.transaction((tx) => checkOldInvoices(tx, id, body, actor, audit));
     return worksFinalAccount(app.db, id);
   });
 

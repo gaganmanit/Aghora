@@ -500,6 +500,11 @@ export interface BookingCredit {
   createdAt: string;
   /** Review M-5: agreed and waiting after the last demand (its credit note was cancelled): its note can be made again. */
   noteAgain?: boolean;
+  /**
+   * Pass 13 T-2: a signed works final account counts this credit (agreed before it was signed), so took
+   * it off already. False for a credit agreed after signing, which its own credit note gives.
+   */
+  countedBySignedAccount?: boolean;
 }
 
 export interface BookingReceipt {

@@ -20,7 +20,7 @@ import { dmsDocuments } from '../db/schema/dms.js';
 import { parties } from '../db/schema/masters.js';
 import { bookingCredits, bookings, bookingStages, worksFinalAccounts } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
-import { worksAccountSigned } from '../works/signedAccount.js';
+import { lockedWorksAccount, signatureCounts } from '../works/signedAccount.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 import { creditableOn, createSalesCreditNote } from './creditNotes.js';
 import { logActivity } from './leads.js';
@@ -106,12 +106,15 @@ export const bookingInvoiceIds = (bookingId: string) => sql`(
 export async function bookingCreditsOf(db: DbOrTx, bookingId: string) {
   const rows = await creditsQuery(db).where(eq(bookingCredits.bookingId, bookingId)).orderBy(asc(bookingCredits.creditNo));
   // Review M-5: a credit waiting after the last stage is demanded (its credit note was cancelled) can have its note made again.
-  // Re-review N-1: not once a works final account is signed, which took it off already.
-  const [fa] = await db.select({ status: worksFinalAccounts.status }).from(worksFinalAccounts).where(eq(worksFinalAccounts.bookingId, bookingId));
-  const lastDemanded = fa?.status !== 'signed' && !!(await lastStage(db, bookingId))?.demanded;
+  // Re-review N-1: not once a works final account is signed, which took it off already. Pass 13 T-2:
+  // a credit agreed after signing was not taken off by it, so its note can be made again at once.
+  const [fa] = await db.select({ status: worksFinalAccounts.status, signedCreditIds: worksFinalAccounts.signedCreditIds }).from(worksFinalAccounts).where(eq(worksFinalAccounts.bookingId, bookingId));
+  const signed = fa?.status === 'signed';
+  const lastDemanded = !signed && !!(await lastStage(db, bookingId))?.demanded;
   const credits = rows.map((c) => {
     const state = creditState(c);
-    return { ...c, state, noteAgain: state === 'waiting' && lastDemanded };
+    const countedBySignedAccount = c.status === 'agreed' && signatureCounts(fa, c.id);
+    return { ...c, state, countedBySignedAccount, noteAgain: state === 'waiting' && (signed ? !countedBySignedAccount : lastDemanded) };
   });
   const [credited] = await db
     .select({ paise: sql<number>`coalesce(sum(${salesCreditNotes.totalPaise}), 0)::bigint`.mapWith(Number) })
@@ -200,15 +203,16 @@ async function creditRow(db: DbOrTx, id: string) {
 
 /**
  * Locks the credit's booking, then its works final account (as signing takes them), then the credit.
- * `signed`: the booking's works final account is signed (re-review N-1).
+ * `signed`: the booking's works final account is signed (re-review N-1). `counted`: and its signature
+ * counted this credit, so took it off already (Pass 13 T-2: not so for a credit agreed after signing).
  */
 async function lockCredit(tx: Tx, id: string) {
   const [ref] = await tx.select({ bookingId: bookingCredits.bookingId }).from(bookingCredits).where(eq(bookingCredits.id, id));
   if (!ref) throw notFound('Credit');
   const [b] = await tx.select().from(bookings).where(eq(bookings.id, ref.bookingId)).for('update');
-  const signed = await worksAccountSigned(tx, ref.bookingId);
+  const fa = await lockedWorksAccount(tx, ref.bookingId);
   const [c] = await tx.select().from(bookingCredits).where(eq(bookingCredits.id, id)).for('update');
-  return { b: b!, c: c!, signed };
+  return { b: b!, c: c!, signed: fa?.status === 'signed', counted: c!.status === 'agreed' && signatureCounts(fa, id) };
 }
 
 /**
@@ -297,14 +301,16 @@ export async function bookingCreditRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
-      const { b, c, signed } = await lockCredit(tx, id);
+      const { b, c, signed, counted } = await lockCredit(tx, id);
       const row = await creditRow(tx, id);
       if (b.stage !== 'booked') throw refuse('BOOKING_NOT_EXECUTED');
       if (row.state !== 'waiting') throw refuse('CREDIT_NOT_WAITING');
       // Re-review N-1: a signed works final account took a waiting credit off its final bill (or its
       // credit notes) already; a note for it now would give it twice. Reopen the account first.
-      if (signed) throw new DomainError('WORKS_FINAL_ACCOUNT_SIGNED', 409, ERROR_MESSAGES.WORKS_SIGNED_NO_CREDIT_NOTE);
-      if (!(await lastStage(tx, b.id))?.demanded) throw refuse('CREDIT_WAITS_FOR_LAST_DEMAND');
+      if (counted) throw new DomainError('WORKS_FINAL_ACCOUNT_SIGNED', 409, ERROR_MESSAGES.WORKS_SIGNED_NO_CREDIT_NOTE);
+      // Pass 13 T-2: a credit agreed after signing is given by its own note, drafted at once on
+      // agreeing (no stage is demanded after signing); one discarded is drafted again the same way.
+      if (!signed && !(await lastStage(tx, b.id))?.demanded) throw refuse('CREDIT_WAITS_FOR_LAST_DEMAND');
       const creditNoteId = await draftCreditNote(tx, b, c, actor, audit);
       await tx.update(bookingCredits).set({ creditNoteId, stageId: null }).where(eq(bookingCredits.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'credit_note_again', entity: 'booking_credits', entityId: id, before: { creditNoteId: c.creditNoteId, stageId: c.stageId }, after: { creditNoteId } });
@@ -317,12 +323,13 @@ export async function bookingCreditRoutes(app: FastifyInstance): Promise<void> {
     const { reason } = bookingCreditWithdrawSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
-      const { signed } = await lockCredit(tx, id);
+      const { counted } = await lockCredit(tx, id);
       const row = await creditRow(tx, id);
       if (row.status === 'withdrawn') throw refuse('CREDIT_WITHDRAWN');
       if (row.state === 'on_demand' || row.state === 'credit_note') throw refuse('CREDIT_ALREADY_APPLIED');
-      // Re-review N-1: a signed works final account counts every agreed credit; taking one away would leave it short.
-      if (signed && row.status === 'agreed') throw new DomainError('WORKS_FINAL_ACCOUNT_SIGNED', 409, ERROR_MESSAGES.WORKS_SIGNED_CREDIT_FIXED);
+      // Re-review N-1: a signed works final account counts the credits agreed when it was signed;
+      // taking one away would leave it short. Pass 13 T-2: one agreed after signing it does not count.
+      if (counted) throw new DomainError('WORKS_FINAL_ACCOUNT_SIGNED', 409, ERROR_MESSAGES.WORKS_SIGNED_CREDIT_FIXED);
       await tx.update(bookingCredits).set({ status: 'withdrawn', stageId: null, withdrawnReason: reason }).where(eq(bookingCredits.id, id));
       await writeAudit(tx, { actor, ...audit, action: 'withdraw', entity: 'booking_credits', entityId: id, before: { status: row.status, stageId: row.stageId }, after: { status: 'withdrawn', reason } });
     });
