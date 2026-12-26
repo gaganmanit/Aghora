@@ -224,9 +224,11 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
     const { reason } = bookingExtraWithdrawSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
-      const { e } = await lockExtra(tx, id);
+      const { e, signed } = await lockExtra(tx, id);
       if (e.status === 'withdrawn') throw refuse('EXTRA_WITHDRAWN');
       if (await liveDemand(tx, e.salesInvoiceId)) throw refuse('EXTRA_ALREADY_DEMANDED');
+      // Re-review N-1: an agreed extra by quantity's lines (and reductions) are in the signed final account.
+      if (signed && e.status === 'agreed' && (await hasExtraLines(tx, id))) throw new DomainError('WORKS_FINAL_ACCOUNT_SIGNED', 409, ERROR_MESSAGES.WORKS_SIGNED_LINES_FIXED);
       if (e.status === 'agreed') await assertExtraWithdrawable(tx, id);
       await tx
         .update(bookingExtras)

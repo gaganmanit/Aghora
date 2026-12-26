@@ -112,6 +112,7 @@ describe('stage triggers and the billing mode (2.1)', () => {
     const [byQty, lump] = within(card).getAllByRole('listitem').filter((li) => li.parentElement?.parentElement === card || li.textContent?.startsWith('Extra'));
     expect(byQty!.textContent).toContain("Billed with the job's lines on the final account.");
     expect(within(byQty!).queryByRole('button', { name: 'Raise demand' })).toBeNull();
+    expect(within(byQty!).queryByRole('button', { name: 'Withdraw' })).toBeNull();
     // A lump sum is never on the final bill: its own demand is how it is billed.
     expect(within(lump!).getByRole('button', { name: 'Raise demand' })).toBeTruthy();
     expectEachMessageOnce(container);

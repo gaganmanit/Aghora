@@ -42,6 +42,8 @@ export function BookingCredits({ b, writable }: { b: BookingDetail; writable: bo
   const live = b.stage === 'booked';
   const canAdd = live && writable && can(me.role, 'crm.manage');
   const canAgree = live && writable && can(me.role, 'bookings.approve');
+  // Re-review N-1: a signed final account by trade counts every agreed credit, so none is withdrawn.
+  const finalSigned = !!(b as { billing?: { finalAccountSigned?: boolean } | null }).billing?.finalAccountSigned;
   const done = async (msg: string) => {
     await qc.invalidateQueries({ queryKey: SALES_ROOT });
     toast.success(msg);
@@ -111,7 +113,7 @@ export function BookingCredits({ b, writable }: { b: BookingDetail; writable: bo
                   </Link>
                 )}
                 {c.creditNoteStatus && <StatusBadge status={c.creditNoteStatus} size="sm" />}
-                {(c.state === 'proposed' || c.state === 'waiting') && canAdd && (
+                {(c.state === 'proposed' || (c.state === 'waiting' && !finalSigned)) && canAdd && (
                   <Button size="sm" variant="ghost" icon={Undo2} onClick={() => setModal({ withdraw: c })}>Withdraw</Button>
                 )}
               </div>

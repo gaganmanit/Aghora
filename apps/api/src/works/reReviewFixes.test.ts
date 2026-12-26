@@ -231,8 +231,29 @@ describe('N-1: once the works final account is signed, its stages and extras by 
     const signed = ok(await h.sign(j.booking.id, j.booking.projectId));
     expect(signed.snapshot.toBillPaise).toBe(-100_000);
     expect(signed.creditNotes).toEqual([expect.objectContaining({ taxablePaise: 100_000, status: 'draft' })]);
+    const credits = ok(await h.go(w.accountant, 'GET', `/api/bookings/${j.booking.id}/credits`)).credits as Array<{ id: string; state: string; noteAgain: boolean }>;
+    expect(credits.find((x) => x.id === c.id)).toMatchObject({ state: 'waiting', noteAgain: false });
     const res = refused(await h.go(w.manager, 'POST', `/api/booking-credits/${c.id}/credit-note`, {}), 409, 'WORKS_FINAL_ACCOUNT_SIGNED');
     expect(res.message).toBe(ERROR_MESSAGES.WORKS_SIGNED_NO_CREDIT_NOTE);
+  });
+
+  it('once signed, an agreed credit or an agreed extra by quantity cannot be withdrawn; a proposed one can', async () => {
+    const j = await signedJob(w);
+    ok(await h.mode(j.booking.id, 'stages'));
+    const credit = ok(await h.go(w.accountant, 'POST', `/api/bookings/${j.booking.id}/credits`, { description: 'Skirting left out (fictional)', amountPaise: 100_000 }), 201);
+    ok(await h.go(w.manager, 'POST', `/api/booking-credits/${credit.id}/agree`, { agreedDocumentId: await clientReply(w) }));
+    const tiles = await agreedExtra(w, j.booking.id, { description: 'Store room tiles (fictional)', lines: [{ tradeRateId: tileRateId, description: 'Floor tiles laying', qty: '20' }] });
+    const proposed = ok(await h.go(w.accountant, 'POST', `/api/bookings/${j.booking.id}/credits`, { description: 'Door frame left out (fictional)', amountPaise: 50_000 }), 201);
+    await verifiedSheet(w, j.booking.id, [wall(j.lines[0]!.id, '100')]);
+    const signed = ok(await h.sign(j.booking.id, j.booking.projectId));
+    // The waiting credit is off the final bill: ₹12,000 less ₹1,000.
+    expect(signed.finalBill).toMatchObject({ grossPaise: 1_200_000, advanceRecoveredPaise: 100_000, taxablePaise: 1_100_000 });
+    expect(signed.snapshot).toMatchObject({ creditsPaise: 100_000, toBillPaise: 1_100_000 });
+    const c = refused(await h.go(w.accountant, 'POST', `/api/booking-credits/${credit.id}/withdraw`, { reason: 'Client changed his mind (fictional)' }), 409, 'WORKS_FINAL_ACCOUNT_SIGNED');
+    expect(c.message).toBe(ERROR_MESSAGES.WORKS_SIGNED_CREDIT_FIXED);
+    const e = refused(await h.go(w.accountant, 'POST', `/api/booking-extras/${tiles.id}/withdraw`, { reason: 'Client changed his mind (fictional)' }), 409, 'WORKS_FINAL_ACCOUNT_SIGNED');
+    expect(e.message).toBe(ERROR_MESSAGES.WORKS_SIGNED_LINES_FIXED);
+    ok(await h.go(w.accountant, 'POST', `/api/booking-credits/${proposed.id}/withdraw`, { reason: 'Not needed (fictional)' }));
   });
 
   it('a demand waits for a signing in flight on the booking lock, then is refused', async () => {

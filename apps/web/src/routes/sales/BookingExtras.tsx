@@ -141,7 +141,7 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
                 {e.status === 'agreed' && !liveDemand(e) && canDemand && !((byMeasurement || finalSigned) && e.lines?.length) && (
                   <Button size="sm" icon={Receipt} onClick={() => setModal({ demand: e })}>Raise demand</Button>
                 )}
-                {e.status !== 'withdrawn' && !liveDemand(e) && canAdd && (
+                {e.status !== 'withdrawn' && !liveDemand(e) && canAdd && !(finalSigned && e.status === 'agreed' && e.lines?.length) && (
                   <Button size="sm" variant="ghost" icon={Undo2} onClick={() => setModal({ withdraw: e })}>Withdraw</Button>
                 )}
               </div>

@@ -610,6 +610,10 @@ export const ERROR_MESSAGES = {
   WORKS_SIGNED_NO_DEMAND: 'The final account by trade is signed, and it already bills this work. Reopen the final account first, then raise the demand.',
   /** Re-review N-1: a waiting credit's note again, once the works final account took the credit off. */
   WORKS_SIGNED_NO_CREDIT_NOTE: 'The final account by trade is signed, and it already took this credit off. Reopen the final account first, then draft the credit note.',
+  /** Re-review N-1: withdrawing an agreed credit the signed works final account counts. */
+  WORKS_SIGNED_CREDIT_FIXED: 'The final account by trade is signed, and it counts this credit. Reopen the final account first, then withdraw the credit.',
+  /** Re-review N-1: withdrawing an agreed extra by quantity once the works final account is signed. */
+  WORKS_SIGNED_LINES_FIXED: "The final account by trade is signed, so the job's lines are fixed. Reopen the final account first, then withdraw the extra.",
   /** Re-review N-1: an extra by quantity would add lines to a job whose final account is signed. */
   WORKS_SIGNED_NO_LINES: "The final account by trade is signed, so no lines can join this job now. Reopen the final account first, or make this extra a lump sum.",
   /** Re-review N-3: a client-stage row of the booking is in an opening that is not approved yet. */
