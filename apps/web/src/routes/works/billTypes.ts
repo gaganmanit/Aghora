@@ -19,6 +19,8 @@ export interface Billing {
   lockedBy: string | null;
   /** The whole sentence the screen shows for it (review C-1, M-2). */
   lockedMessage?: string | null;
+  /** Re-review N-1: the final account by trade is signed, so no stage or extra by quantity is demanded. */
+  finalAccountSigned?: boolean;
 }
 
 /** Pass 12, 2.2: a running or final bill on the booking, with its invoice. */

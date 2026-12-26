@@ -6,6 +6,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setTokens } from '../../api';
 import { expectEachMessageOnce, renderApp } from '../../test-utils';
+import { newId } from '../../test-fixtures';
 import { serveBookingShell, worksBooking } from './billFixtures';
 
 /** Pass 12, 2.1: a works booking's stage triggers and how it is billed. Fictional names. */
@@ -79,6 +80,40 @@ describe('stage triggers and the billing mode (2.1)', () => {
     const card = await screen.findByRole('region', { name: 'Billing: by stages' });
     expect(within(card).queryByRole('button', { name: 'Change' })).toBeNull();
     expect(within(card).getByRole('status').textContent).toBe(message);
+    expectEachMessageOnce(container);
+  });
+
+  it('re-review N-1: once the final account is signed, no stage or extra by quantity offers Raise demand', async () => {
+    const extra = (extraNo: number, description: string, amountPaise: number, lines: unknown[]) => ({
+      id: newId(), bookingId: 'b', extraNo, description, amountPaise, status: 'agreed', agreedNote: 'YES on WhatsApp', agreedBy: newId(), agreedAt: '2026-12-20T05:00:00.000Z',
+      agreedDocumentId: newId(), agreedDocumentTitle: 'Reply', withdrawnReason: null, demandedAt: null, invoiceId: null, invoiceNo: null, invoiceStatus: null, invoiceTotalPaise: null,
+      createdAt: '2026-12-20T05:00:00.000Z', updatedAt: '2026-12-20T05:00:00.000Z', lines,
+    });
+    const b = worksBooking({
+      stage: 'booked',
+      agreementDate: '2026-12-16',
+      billing: { mode: 'stages', canChange: false, lockedBy: 'The final account by trade is signed', lockedMessage: ERROR_MESSAGES.BILLING_MODE_SIGNED, finalAccountSigned: true },
+      extras: [
+        extra(1, 'Store room flooring', 90_000, [
+          { id: newId(), lineNo: 1, tradeRateId: null, reducesJobLineId: null, trade: 'flooring_tiling', description: 'Vitrified tile flooring', unit: 'sqft', qty: '20.000', ratePaise: 4_500, listRatePaise: null, sac: '995454', gstBps: 1800, amountPaise: 90_000 },
+        ]),
+        extra(2, 'Gate painting', 250_000, []),
+      ] as never,
+    });
+    serveBookingShell(server, b, 'accountant');
+    const { container } = renderApp(`/bookings/${b.id}`);
+    const schedule = await screen.findByRole('list', { name: 'Payment stages' });
+    for (const stage of within(schedule).getAllByRole('listitem')) {
+      expect(stage.textContent).toContain('On the final account');
+      expect(within(stage).queryByRole('button', { name: 'Raise demand' })).toBeNull();
+    }
+    expect(screen.getByText('The final account by trade is signed: it bills the rest of the job.')).toBeTruthy();
+    const card = await screen.findByRole('region', { name: 'Client extras' });
+    const [byQty, lump] = within(card).getAllByRole('listitem').filter((li) => li.parentElement?.parentElement === card || li.textContent?.startsWith('Extra'));
+    expect(byQty!.textContent).toContain("Billed with the job's lines on the final account.");
+    expect(within(byQty!).queryByRole('button', { name: 'Raise demand' })).toBeNull();
+    // A lump sum is never on the final bill: its own demand is how it is billed.
+    expect(within(lump!).getByRole('button', { name: 'Raise demand' })).toBeTruthy();
     expectEachMessageOnce(container);
   });
 });

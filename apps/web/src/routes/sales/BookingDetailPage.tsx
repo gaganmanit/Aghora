@@ -117,6 +117,8 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
   const works = b.quotation?.kind === 'works';
   const wb = b as unknown as WorksBookingDetail;
   const byMeasurement = works && wb.billing?.mode === 'measurement';
+  // Re-review N-1: a signed final account by trade bills the rest of the job, so no stage is demanded.
+  const finalSigned = works && !!wb.billing?.finalAccountSigned;
   const [triggering, setTriggering] = useState<WorksStageRow | null>(null);
   const m = b.money;
   const nextStage = b.stages.find((s) => s.state === 'pending');
@@ -237,7 +239,7 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
           <Card
             flush
             title="Payment schedule"
-            description={nextStage ? `Next to demand: ${nextStage.name}` : 'Every stage has been demanded.'}
+            description={finalSigned ? 'The final account by trade is signed: it bills the rest of the job.' : nextStage ? `Next to demand: ${nextStage.name}` : 'Every stage has been demanded.'}
             actions={
               <div className="flex flex-wrap gap-2">
                 {remind.data && (
@@ -299,7 +301,9 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
                       </Link>
                     ) : null}
                     {s.invoiceStatus && <StatusBadge status={s.invoiceStatus} size="sm" />}
-                    {s.state === 'pending' && runningBills ? (
+                    {s.state === 'pending' && finalSigned ? (
+                      <span className="text-label text-slate-500">On the final account</span>
+                    ) : s.state === 'pending' && runningBills ? (
                       <span className="text-label text-slate-500">Billed by running bills</span>
                     ) : s.state === 'pending' && live && canDemand ? (
                       <Button size="sm" variant={s === nextStage ? 'primary' : 'secondary'} icon={Receipt} onClick={() => setModal({ demand: s })}>

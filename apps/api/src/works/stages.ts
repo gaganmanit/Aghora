@@ -164,7 +164,15 @@ export async function billingModeLock(db: DbOrTx, bookingId: string, to: Billing
 export async function billingOf(db: DbOrTx, b: { id: string; billingMode: BillingMode | null }) {
   const mode: BillingMode = b.billingMode ?? 'stages';
   const lock = await billingModeLock(db, b.id, mode === 'stages' ? 'measurement' : 'stages');
-  return { mode, canChange: !lock, lockedBy: lock?.held ?? null, lockedMessage: lock?.message ?? null };
+  const [fa] = await db.select({ status: worksFinalAccounts.status }).from(worksFinalAccounts).where(eq(worksFinalAccounts.bookingId, b.id));
+  return {
+    mode,
+    canChange: !lock,
+    lockedBy: lock?.held ?? null,
+    lockedMessage: lock?.message ?? null,
+    /** Re-review N-1: the final account by trade is signed, so no stage or extra by quantity is demanded. */
+    finalAccountSigned: fa?.status === 'signed',
+  };
 }
 
 export const billingModeLocked = (lock: ModeLock) => new DomainError('BILLING_MODE_LOCKED', 409, lock.message);

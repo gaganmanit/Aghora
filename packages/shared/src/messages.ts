@@ -605,7 +605,19 @@ export const ERROR_MESSAGES = {
   INVOICE_FROM_WORKS_BILL: 'This invoice comes from a running bill. Discard it and raise the bill again.',
   JOB_MEASUREMENT_BILLED: (line: string) => `${line} is already billed beyond what would be left measured. Cancel that bill's invoice first, then cancel this measurement.`,
   WORKS_FINAL_ACCOUNT_SIGNED: 'The final account by trade is signed, so its quantities are fixed. The owner can reopen it while its final bill and credit notes are still drafts.',
-  WORKS_FINAL_ACCOUNT_IN_USE: "The final bill, a credit note or an extra's demand from this final account has gone for approval or is approved, so the account cannot be reopened. Correct the difference with an extra or a credit.",
+  WORKS_FINAL_ACCOUNT_IN_USE: "The final bill, a credit note or an extra's demand from this final account has gone for approval or is approved, so the account cannot be reopened. Correct the difference with a lump-sum extra or a credit.",
+  /** Re-review N-1: a stage demand, or the demand of an extra by quantity, once the works final account is signed. */
+  WORKS_SIGNED_NO_DEMAND: 'The final account by trade is signed, and it already bills this work. Reopen the final account first, then raise the demand.',
+  /** Re-review N-1: a waiting credit's note again, once the works final account took the credit off. */
+  WORKS_SIGNED_NO_CREDIT_NOTE: 'The final account by trade is signed, and it already took this credit off. Reopen the final account first, then draft the credit note.',
+  /** Re-review N-1: an extra by quantity would add lines to a job whose final account is signed. */
+  WORKS_SIGNED_NO_LINES: "The final account by trade is signed, so no lines can join this job now. Reopen the final account first, or make this extra a lump sum.",
+  /** Re-review N-3: a client-stage row of the booking is in an opening that is not approved yet. */
+  WORKS_FINAL_ACCOUNT_OPENING_OPEN: 'The opening balances hold money of this booking from before the ERP, and they are not approved yet. Approve the opening, or take that row out, then sign.',
+  /** Re-review deploy note 2: `docs` is "B-7" or "B-7 and B-8". */
+  WORKS_FINAL_ACCOUNT_OLD_INVOICE: (docs: string) => `The opening balances hold old invoice ${docs} of this client, for this site or for no site. The final account cannot tell what work it billed, so signing could bill that work again. Correct the opening first: enter that bill as a stage demanded before the ERP, or put it on its own site.`,
+  /** Re-review N-1: a before-ERP stage row for a job whose final account is signed. */
+  OPENING_STAGE_SIGNED: (row: number) => `Row ${row}: the final account by trade of this job is signed, so none of its stages can be entered as demanded before the ERP now. Reopen the final account first.`,
   /** `line`: "Line 1 (Interior paint)". */
   FINAL_QTY_ABOVE_AGREED: (line: string) => `${line}: the final quantity is above the agreed one. Add an extra for the excess first.`,
   /** `docs`: "Running bill 2 (draft)". */

@@ -67,6 +67,7 @@ import { worksBillsOf } from '../works/bills.js';
 import { activeSupervisor, nextFreeProjectCode } from './projectCode.js';
 import { userProjects } from '../db/schema/identity.js';
 import { billedByMeasurement, billingModeLock, billingModeLocked, billingOf, evidenceFor, isAdvanceStage, triggerForStageName } from '../works/stages.js';
+import { signedNoDemand, worksAccountSigned } from '../works/signedAccount.js';
 
 const idParams = z.object({ id: z.string().uuid() });
 const stageParams = z.object({ id: z.string().uuid(), stageId: z.string().uuid() });
@@ -832,6 +833,9 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     const out = await app.db.transaction(async (tx) => {
       const b = await lockBooking(tx, id);
       if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
+      // Re-review N-1: a signed works final account bills every stage's work (its final bill, or
+      // nothing left to bill). Read after the booking lock, as signing takes them.
+      if (await worksAccountSigned(tx, id)) throw signedNoDemand();
       const [s] = await tx.select().from(bookingStages).where(and(eq(bookingStages.id, stageId), eq(bookingStages.bookingId, id))).for('update');
       if (!s) throw notFound('Stage');
       if (s.salesInvoiceId) {

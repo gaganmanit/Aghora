@@ -23,6 +23,7 @@ import { bookingExtraLines, bookingExtras, bookings, units } from '../db/schema/
 import { DomainError } from '../errors.js';
 import { agreeExtraLines, assertExtraWithdrawable, extraCostPaise, extraLinesOf, hasExtraLines, prepareExtraLines } from '../works/extraLines.js';
 import { isWorksBooking } from '../works/jobLines.js';
+import { signedNoDemand, worksAccountSigned } from '../works/signedAccount.js';
 import { seesCost } from './tiers.js';
 import { linkChoiceExtra } from './choices.js';
 import { bookingDocument } from './credits.js';
@@ -84,13 +85,18 @@ async function extraRow(db: DbOrTx, id: string) {
   return { ...row, lines: (await extraLinesOf(db, [id], false)).get(id) ?? [] };
 }
 
-/** Locks the extra's booking, then the extra, so numbering and demands run one at a time per booking. */
+/**
+ * Locks the extra's booking, then its works final account (as signing takes them, re-review N-1),
+ * then the extra, so numbering, demands and signing run one at a time per booking. `signed`: the
+ * booking's works final account is signed.
+ */
 async function lockExtra(tx: Tx, id: string) {
   const [ref] = await tx.select({ bookingId: bookingExtras.bookingId }).from(bookingExtras).where(eq(bookingExtras.id, id));
   if (!ref) throw notFound('Extra');
   const [b] = await tx.select().from(bookings).where(eq(bookings.id, ref.bookingId)).for('update');
+  const signed = await worksAccountSigned(tx, ref.bookingId);
   const [e] = await tx.select().from(bookingExtras).where(eq(bookingExtras.id, id)).for('update');
-  return { b: b!, e: e! };
+  return { b: b!, e: e!, signed };
 }
 
 /** A demand raised and not cancelled. */
@@ -177,9 +183,11 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
     const body = bookingExtraAgreeSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
-      const { b, e } = await lockExtra(tx, id);
+      const { b, e, signed } = await lockExtra(tx, id);
       if (e.status === 'withdrawn') throw refuse('EXTRA_WITHDRAWN');
       if (e.status === 'agreed') throw refuse('EXTRA_ALREADY_AGREED');
+      // Re-review N-1: an extra by quantity adds lines to the job, and a signed final account fixes them.
+      if (signed && (await hasExtraLines(tx, id))) throw new DomainError('WORKS_FINAL_ACCOUNT_SIGNED', 409, ERROR_MESSAGES.WORKS_SIGNED_NO_LINES);
       // Owner ruling: the client's WhatsApp reply is filed in Documents before the extra counts as agreed.
       {
         const [doc] = !body.documentId ? [] : await tx
@@ -229,17 +237,24 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
     return extraRow(app.db, id);
   });
 
-  /** Demand for an agreed extra: a draft GST sales invoice at the booking's rate (the invoice workflow posts it). */
+  /**
+   * Demand for an agreed extra: a draft GST sales invoice at the booking's rate (the invoice workflow
+   * posts it). An extra by quantity is refused once the works final account is signed (re-review N-1).
+   */
   app.post('/api/booking-extras/:id/demand', { preHandler: [app.authenticate, requirePermission('bills.create')] }, async (req, reply) => {
     const { id } = idParams.parse(req.params);
     const body = bookingExtraDemandSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     const out = await app.db.transaction(async (tx) => {
-      const { b, e } = await lockExtra(tx, id);
+      const { b, e, signed } = await lockExtra(tx, id);
       if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
       if (e.status === 'withdrawn') throw refuse('EXTRA_WITHDRAWN');
       if (e.status !== 'agreed') throw refuse('EXTRA_NOT_AGREED');
       if (await liveDemand(tx, e.salesInvoiceId)) throw refuse('EXTRA_ALREADY_DEMANDED');
+      // Re-review N-1: a signed works final account bills an extra by quantity with the job's lines.
+      // A lump sum is never on the final bill (signing demands it on its own invoice), so its own
+      // demand stays the one invoice for it: the correction WORKS_FINAL_ACCOUNT_IN_USE names.
+      if (signed && (await hasExtraLines(tx, id))) throw signedNoDemand();
       // Pass 12, 3.1: by measurement, an extra's lines are measured and billed on a running bill.
       if (b.billingMode === 'measurement' && (await hasExtraLines(tx, id))) throw refuse('EXTRA_BILLED_BY_MEASUREMENT');
       if (body.dueDate && body.dueDate < body.invoiceDate) throw new DomainError('BAD_DATE', 422, 'The due date cannot be before the demand date');

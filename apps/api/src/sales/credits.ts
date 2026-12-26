@@ -20,6 +20,7 @@ import { dmsDocuments } from '../db/schema/dms.js';
 import { parties } from '../db/schema/masters.js';
 import { bookingCredits, bookings, bookingStages } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
+import { worksAccountSigned } from '../works/signedAccount.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
 import { creditableOn, createSalesCreditNote } from './creditNotes.js';
 import { logActivity } from './leads.js';
@@ -195,13 +196,17 @@ async function creditRow(db: DbOrTx, id: string) {
   return { ...row, state: creditState(row) };
 }
 
-/** Locks the credit's booking, then the credit. */
+/**
+ * Locks the credit's booking, then its works final account (as signing takes them), then the credit.
+ * `signed`: the booking's works final account is signed (re-review N-1).
+ */
 async function lockCredit(tx: Tx, id: string) {
   const [ref] = await tx.select({ bookingId: bookingCredits.bookingId }).from(bookingCredits).where(eq(bookingCredits.id, id));
   if (!ref) throw notFound('Credit');
   const [b] = await tx.select().from(bookings).where(eq(bookings.id, ref.bookingId)).for('update');
+  const signed = await worksAccountSigned(tx, ref.bookingId);
   const [c] = await tx.select().from(bookingCredits).where(eq(bookingCredits.id, id)).for('update');
-  return { b: b!, c: c! };
+  return { b: b!, c: c!, signed };
 }
 
 /**
@@ -253,7 +258,7 @@ export async function bookingCreditRoutes(app: FastifyInstance): Promise<void> {
     const body = bookingCreditAgreeSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
-      const { b, c } = await lockCredit(tx, id);
+      const { b, c, signed } = await lockCredit(tx, id);
       if (c.status === 'withdrawn') throw refuse('CREDIT_WITHDRAWN');
       if (c.status !== 'proposed') throw refuse('CREDIT_NOT_PROPOSED');
       if (b.stage !== 'booked') throw refuse('BOOKING_NOT_EXECUTED');
@@ -261,7 +266,9 @@ export async function bookingCreditRoutes(app: FastifyInstance): Promise<void> {
       if (!(await bookingDocument(tx, body.agreedDocumentId, b))) throw refuse('CREDIT_NEEDS_SIGNED_CHANGE', 422);
       const last = await lastStage(tx, b.id);
       let creditNoteId: string | null = null;
-      if (last && !last.demanded) {
+      // Re-review N-1: once a works final account is signed no stage is demanded, so a credit agreed
+      // then does not wait for the last demand: its credit note is drafted now, as after that demand.
+      if (last && !last.demanded && !signed) {
         // The credit waits for the last demand, which is raised less it; that demand must stay above zero.
         const waiting = await creditsForLastDemand(tx, b.id, last.id);
         const total = waiting.reduce((s, x) => s + x.amountPaise, 0) + c.amountPaise;
@@ -288,10 +295,13 @@ export async function bookingCreditRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParams.parse(req.params);
     const { actor, audit } = actorAndAudit(req);
     await app.db.transaction(async (tx) => {
-      const { b, c } = await lockCredit(tx, id);
+      const { b, c, signed } = await lockCredit(tx, id);
       const row = await creditRow(tx, id);
       if (b.stage !== 'booked') throw refuse('BOOKING_NOT_EXECUTED');
       if (row.state !== 'waiting') throw refuse('CREDIT_NOT_WAITING');
+      // Re-review N-1: a signed works final account took a waiting credit off its final bill (or its
+      // credit notes) already; a note for it now would give it twice. Reopen the account first.
+      if (signed) throw new DomainError('WORKS_FINAL_ACCOUNT_SIGNED', 409, ERROR_MESSAGES.WORKS_SIGNED_NO_CREDIT_NOTE);
       if (!(await lastStage(tx, b.id))?.demanded) throw refuse('CREDIT_WAITS_FOR_LAST_DEMAND');
       const creditNoteId = await draftCreditNote(tx, b, c, actor, audit);
       await tx.update(bookingCredits).set({ creditNoteId, stageId: null }).where(eq(bookingCredits.id, id));

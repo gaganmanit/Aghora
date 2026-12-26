@@ -68,7 +68,8 @@ export interface ReadyToDemandRow {
 
 /**
  * Stages of live bookings whose site evidence is complete and that have no live demand (none, or
- * only a cancelled invoice), oldest site date first. Office data: it names money.
+ * only a cancelled invoice), oldest site date first; none of a works booking whose final account is
+ * signed (re-review N-1). Office data: it names money.
  */
 export async function readyToDemand(db: DbOrTx, opts: { projectId?: string } = {}): Promise<ReadyToDemandRow[]> {
   const rows = await db
@@ -99,6 +100,8 @@ export async function readyToDemand(db: DbOrTx, opts: { projectId?: string } = {
       sql`(${bookingStages.salesInvoiceId} is null or ${salesInvoices.status} = 'cancelled')`,
       // Pass 11, 2.3: a stage demanded before the ERP is not demanded again.
       sql`not ${stageBeforeErpSql(bookingStages.id)}`,
+      // Re-review N-1: a signed works final account bills the rest of the job; its stages are not demanded.
+      sql`not exists (select 1 from works_final_accounts fa where fa.booking_id = ${bookings.id} and fa.status = 'signed')`,
       opts.projectId ? eq(bookings.projectId, opts.projectId) : undefined,
     ))
     .orderBy(asc(bookings.bookingNo), asc(bookingStages.lineNo));

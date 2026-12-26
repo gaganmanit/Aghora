@@ -51,7 +51,10 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
   // The agree dialog reads the same list for its plan question; when this card does not keep it
   // fresh, that copy must not stand in for the booking's own extras (a demand would not show).
   const extras: Extra[] = (b.extras ?? []).map((e) => (withCost ? costed.data?.extras?.find((x) => x.id === e.id) : undefined) ?? (e as Extra));
-  const byMeasurement = (b as { billing?: { mode: string | null } | null }).billing?.mode === 'measurement';
+  const billing = (b as { billing?: { mode: string | null; finalAccountSigned?: boolean } | null }).billing;
+  const byMeasurement = billing?.mode === 'measurement';
+  // Re-review N-1: a signed final account by trade bills the job's lines, an extra's lines with them.
+  const finalSigned = !!billing?.finalAccountSigned;
   const live = b.stage === 'booked';
   const canAdd = live && writable && can(me.role, 'bookings.manage');
   const canAgree = writable && can(me.role, 'bookings.approve');
@@ -110,7 +113,11 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
                   )}
                   {e.status === 'withdrawn' && e.withdrawnReason && <p className="text-label text-slate-500">Withdrawn: {e.withdrawnReason}</p>}
                   {!!e.lines?.length && <ExtraLinesView lines={e.lines} {...(seesCost && 'costPaise' in e ? { costPaise: e.costPaise, marginPaise: e.marginPaise } : {})} />}
-                  {!!e.lines?.length && byMeasurement && e.status === 'agreed' && <p className="text-label text-slate-500">Billed with the job's lines on a running bill, once measured.</p>}
+                  {!!e.lines?.length && finalSigned && e.status === 'agreed' && !liveDemand(e) ? (
+                    <p className="text-label text-slate-500">Billed with the job's lines on the final account.</p>
+                  ) : (
+                    !!e.lines?.length && byMeasurement && e.status === 'agreed' && <p className="text-label text-slate-500">Billed with the job's lines on a running bill, once measured.</p>
+                  )}
                 </div>
                 <Badge tone={TONE[e.status]} dot size="sm">{EXTRA_STATUS_LABEL[e.status]}</Badge>
               </div>
@@ -121,7 +128,7 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
                     Send to client on WhatsApp
                   </a>
                 )}
-                {e.status === 'proposed' && canAgree && (
+                {e.status === 'proposed' && canAgree && !(finalSigned && e.lines?.length) && (
                   <Button size="sm" icon={CircleCheck} onClick={() => setModal({ agree: e })}>Client agreed</Button>
                 )}
                 {e.invoiceId && (
@@ -131,7 +138,7 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
                   </Link>
                 )}
                 {e.invoiceStatus && <StatusBadge status={e.invoiceStatus} size="sm" />}
-                {e.status === 'agreed' && !liveDemand(e) && canDemand && !(byMeasurement && e.lines?.length) && (
+                {e.status === 'agreed' && !liveDemand(e) && canDemand && !((byMeasurement || finalSigned) && e.lines?.length) && (
                   <Button size="sm" icon={Receipt} onClick={() => setModal({ demand: e })}>Raise demand</Button>
                 )}
                 {e.status !== 'withdrawn' && !liveDemand(e) && canAdd && (
