@@ -192,12 +192,12 @@ function JobCard({ j, onRetry }: { j: WorksBoardJob; onRetry: () => void }) {
 
 function JobTable({ jobs, onRetry }: { jobs: WorksBoardJob[]; onRetry: () => void }) {
   const withMargin = jobs.some((j) => j.margin);
-  const num = 'px-2 py-2 text-right align-top';
+  const num = 'whitespace-nowrap px-2 py-2 text-right align-top';
   return (
     <table className="w-full text-sm">
       <thead>
         <tr className="border-b border-slate-200 text-left text-label text-slate-500">
-          <th className="px-2 py-2 font-medium">Job / client</th>
+          <th className="min-w-[14rem] px-2 py-2 font-medium">Job / client</th>
           <th className={`${num} font-medium`}>Quoted</th>
           <th className={`${num} font-medium`}>Measured</th>
           <th className={`${num} font-medium`}>Billed</th>
@@ -205,7 +205,7 @@ function JobTable({ jobs, onRetry }: { jobs: WorksBoardJob[]; onRetry: () => voi
           <th className={`${num} font-medium`}>To collect</th>
           <th className={`${num} font-medium`}>Labour due</th>
           {withMargin && <th className={`${num} font-medium`}>Margin</th>}
-          <th className="px-2 py-2 font-medium">Next</th>
+          <th className="whitespace-nowrap px-2 py-2 font-medium">Next</th>
         </tr>
       </thead>
       <tbody>
@@ -254,7 +254,7 @@ function JobTable({ jobs, onRetry }: { jobs: WorksBoardJob[]; onRetry: () => voi
                 ) : null}
               </td>
             )}
-            <td className="px-2 py-2 align-top">
+            <td className="whitespace-nowrap px-2 py-2 align-top">
               <AppLink to={j.next.link} className="font-medium text-blue-700 hover:underline" label={`Next: ${j.next.label}`}>
                 {j.next.label}
               </AppLink>
