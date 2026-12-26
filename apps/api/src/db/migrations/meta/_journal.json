@@ -1093,6 +1093,13 @@
       "when": 1797312400000,
       "tag": "0168_quotation_line_options",
       "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "7",
+      "when": 1797312500000,
+      "tag": "0169_trade_rate_analysis",
+      "breakpoints": true
     }
   ]
 }

@@ -119,3 +119,21 @@ describe("Pass 11 review M-3 and M-17", () => {
     expect(worksGstMismatches([{ gstBps: 1800 }, { gstBps: null }, { gstBps: 1200 }], 1800)).toEqual(["Line 3: the list says 12%, this quotation charges 18%."]);
   });
 });
+
+describe('workedCost (Pass 13, 2.2)', () => {
+  it('1.05 tile at ₹42 + 0.25 adhesive at ₹14 + labour ₹18 = ₹65.60', async () => {
+    const { workedCost } = await import('./trades');
+    expect(workedCost([{ qtyPerUnit: '1.05', ratePaise: 4_200 }, { qtyPerUnit: '0.25', ratePaise: 1_400 }], 1_800, null)).toEqual({ rowPaise: [4_410, 350], materialPaise: 4_760, labourPaise: 1_800, sundriesPaise: 0, workedPaise: 6_560 });
+  });
+  it('an item never bought makes it incomplete, never lower', async () => {
+    const { workedCost } = await import('./trades');
+    expect(workedCost([{ qtyPerUnit: '1.05', ratePaise: 4_200 }, { qtyPerUnit: '0.1', ratePaise: null }], 1_800, 500).workedPaise).toBeNull();
+  });
+  it('more than 5% above the typed cost is marked', async () => {
+    const { costMayBeOld } = await import('./trades');
+    expect(costMayBeOld(6_200, 6_560)).toBe(true);
+    expect(costMayBeOld(6_300, 6_560)).toBe(false);
+    expect(costMayBeOld(null, 6_560)).toBe(false);
+    expect(costMayBeOld(6_200, null)).toBe(false);
+  });
+});

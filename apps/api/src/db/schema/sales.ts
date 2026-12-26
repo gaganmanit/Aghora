@@ -76,6 +76,10 @@ export const tradeRates = pgTable(
     sac: text('sac'),
     gstBps: integer('gst_bps'),
     active: boolean('active').notNull().default(true),
+    /** Pass 13, 2.2 (0169): the owner's labour per unit and sundries for the rate analysis, and when its worked cost was taken as our cost. */
+    labourPerUnitPaise: bigint('labour_per_unit_paise', { mode: 'number' }),
+    sundriesBps: integer('sundries_bps'),
+    costWorkedAt: timestamp('cost_worked_at', { withTimezone: true }),
     /** Null for a line of the starter list. */
     createdBy: uuid('created_by').references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -89,6 +93,7 @@ export const tradeRates = pgTable(
     check('trade_rates_rates_check', sql`(${t.costRatePaise} is null or ${t.costRatePaise} >= 0) and (${t.sellRatePaise} is null or ${t.sellRatePaise} > 0)`),
     check('trade_rates_sac_check', sql`${t.sac} is null or ${t.sac} ~ '^[0-9]{4,8}$'`),
     check('trade_rates_gst_check', sql`${t.gstBps} is null or ${t.gstBps} between 0 and 2800`),
+    check('trade_rates_analysis_check', sql`(${t.labourPerUnitPaise} is null or ${t.labourPerUnitPaise} >= 0) and (${t.sundriesBps} is null or ${t.sundriesBps} between 0 and 10000)`),
     uniqueIndex('trade_rates_line_unique').using('btree', t.trade, sql`lower(btrim(${t.description}))`, t.unit),
   ],
 );

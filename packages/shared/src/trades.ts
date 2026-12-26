@@ -117,6 +117,8 @@ export interface TradeRate {
   gstBps: number | null;
   active: boolean;
   updatedAt: string;
+  /** Pass 13, 2.2: the worked cost is more than 5% above the typed cost (the list read only). */
+  costMayBeOld?: boolean;
 }
 
 /** The margin of a line of the list, for the screen: null while either rate is missing. */
@@ -384,3 +386,50 @@ export function worksGstMismatches(lines: ReadonlyArray<{ gstBps: number | null 
   return lines.flatMap((l, i) => (l.gstBps != null && l.gstBps !== gstBps ? [`Line ${i + 1}: the list says ${pctText(l.gstBps)}, this quotation charges ${pctText(gstBps)}.`] : []));
 }
 
+// --- Pass 13, 2.2: rate analysis, our cost worked out from norms, last price and labour ----------
+
+/** One material row of a rate analysis: the norm's quantity per unit at the item's last price (null: never bought). */
+export interface AnalysisRowInput {
+  qtyPerUnit: string;
+  ratePaise: number | null;
+}
+
+export interface WorkedCost {
+  /** Each row's amount per unit of work; null for an item never bought ("No price yet"). */
+  rowPaise: Array<number | null>;
+  materialPaise: number;
+  labourPaise: number;
+  sundriesPaise: number;
+  /** Null ("Incomplete") while any row has no price: never a lower figure. */
+  workedPaise: number | null;
+}
+
+/**
+ * The worked cost of one unit of work: each material row round(qty per unit × last price), labour
+ * per unit, and sundries at `sundriesBps` of materials and labour. A row with no price makes it
+ * incomplete (null), never a lower figure.
+ */
+export function workedCost(rows: readonly AnalysisRowInput[], labourPerUnitPaise: number | null, sundriesBps: number | null): WorkedCost {
+  const rowPaise = rows.map((r) => (r.ratePaise == null ? null : areaValuePaise(r.qtyPerUnit, r.ratePaise)));
+  const materialPaise = rowPaise.reduce<number>((s, x) => s + (x ?? 0), 0);
+  const labourPaise = labourPerUnitPaise ?? 0;
+  const sundriesPaise = Number(roundDiv(BigInt(materialPaise + labourPaise) * BigInt(sundriesBps ?? 0), 10000n));
+  const complete = rowPaise.every((x) => x != null);
+  return { rowPaise, materialPaise, labourPaise, sundriesPaise, workedPaise: complete ? materialPaise + labourPaise + sundriesPaise : null };
+}
+
+/** The trade list marks a line whose worked cost is more than 5% above the cost typed on it. */
+export const COST_OUT_OF_DATE_BPS = 500;
+export function costMayBeOld(costRatePaise: number | null, workedPaise: number | null): boolean {
+  if (costRatePaise == null || workedPaise == null) return false;
+  return (workedPaise - costRatePaise) * 10_000 > costRatePaise * COST_OUT_OF_DATE_BPS;
+}
+
+/** The owner's labour per unit and sundries on a line of the list. */
+export const rateAnalysisInputSchema = z
+  .object({
+    labourPerUnitPaise: z.number().int().min(0).max(100_000_000).nullable(),
+    sundriesBps: z.number().int().min(0, "0% to 100%").max(10_000, "0% to 100%").nullable(),
+  })
+  .strict();
+export type RateAnalysisInput = z.infer<typeof rateAnalysisInputSchema>;

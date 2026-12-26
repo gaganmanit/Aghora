@@ -1,12 +1,13 @@
 import { formatINR, TRADE_GST_NOTE, TRADE_LABEL, TRADE_UNIT_LABEL, TRADES, type TradeRate } from '@aghora/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { EyeOff, Hammer, Pencil, Plus, RotateCcw } from 'lucide-react';
+import { Calculator, EyeOff, Hammer, Pencil, Plus, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, BackLink, Button, Callout, Card, cn, EmptyState, IconButton, LoadingState, PageHeader, toast } from '../../components/ui';
 import { bpsLabel } from '../../masterData';
+import { RateAnalysisPanel } from './RateAnalysisPanel';
 import { TradeRateDialog } from './TradeRateDialog';
 import { TradeRateListButtons } from './TradeRateList';
 import { marginText, TRADE_RATES_KEY, useTradeRates } from './tradeRateParts';
@@ -26,7 +27,10 @@ export function TradeRatesPage() {
   const me = useMe().data;
   const list = useTradeRates();
   const [editing, setEditing] = useState<TradeRate | 'new' | null>(null);
+  const [analysing, setAnalysing] = useState<string | null>(null);
   const canEdit = me?.role === 'owner' || me?.role === 'accountant';
+  // Pass 13, 2.2: our cost worked out, for the owner and the manager.
+  const seesAnalysis = me?.role === 'owner' || me?.role === 'manager';
   const rows = list.data ?? [];
   const trades = TRADES.filter((t) => rows.some((r) => r.trade === t));
 
@@ -61,7 +65,7 @@ export function TradeRatesPage() {
                 {rows
                   .filter((r) => r.trade === t)
                   .map((r) => (
-                    <TradeRateRow key={r.id} rate={r} canEdit={canEdit} onEdit={() => setEditing(r)} />
+                    <TradeRateRow key={r.id} rate={r} canEdit={canEdit} onEdit={() => setEditing(r)} onAnalyse={seesAnalysis ? () => setAnalysing(r.id) : undefined} />
                   ))}
               </ul>
             </Card>
@@ -69,11 +73,12 @@ export function TradeRatesPage() {
         )}
       </div>
       {editing && <TradeRateDialog rate={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+      {analysing && <RateAnalysisPanel tradeRateId={analysing} onClose={() => setAnalysing(null)} />}
     </div>
   );
 }
 
-function TradeRateRow({ rate: r, canEdit, onEdit }: { rate: TradeRate; canEdit: boolean; onEdit: () => void }) {
+function TradeRateRow({ rate: r, canEdit, onEdit, onAnalyse }: { rate: TradeRate; canEdit: boolean; onEdit: () => void; onAnalyse?: () => void }) {
   const qc = useQueryClient();
   const unit = TRADE_UNIT_LABEL[r.unit];
   const toggle = useMutation({
@@ -103,6 +108,7 @@ function TradeRateRow({ rate: r, canEdit, onEdit }: { rate: TradeRate; canEdit: 
       <p className="text-sm tabular-nums sm:text-right">
         <span className="text-label text-slate-500 sm:hidden">Our cost </span>
         {rupees(r.costRatePaise) ?? <span className="text-slate-400">Cost not entered</span>}
+        {r.costMayBeOld && <span className="block text-label font-medium text-amber-800">Cost may be out of date</span>}
       </p>
       <p className="text-sm font-semibold text-slate-900 tabular-nums sm:text-right">
         <span className="text-label font-normal text-slate-500 sm:hidden">Selling </span>
@@ -111,11 +117,14 @@ function TradeRateRow({ rate: r, canEdit, onEdit }: { rate: TradeRate; canEdit: 
       <p className={cn('text-label tabular-nums sm:text-right', r.marginBps != null && r.marginBps < 0 ? 'font-medium text-red-700' : 'text-slate-600')}>
         {r.sellRatePaise == null ? '' : marginText(r.marginBps)}
       </p>
-      {canEdit ? (
+      {canEdit || onAnalyse ? (
         <div className="flex gap-1 sm:justify-end">
+          {onAnalyse && <IconButton icon={Calculator} label={`Rate analysis of ${r.description}`} size="sm" onClick={onAnalyse} />}
+          {canEdit && <>
           <IconButton icon={Pencil} label={`Edit ${r.description}`} size="sm" onClick={onEdit} />
           <IconButton icon={r.active ? EyeOff : RotateCcw} label={r.active ? `Make ${r.description} inactive` : `Use ${r.description} again`} size="sm" disabled={toggle.isPending} onClick={() => toggle.mutate()} />
           {toggle.error && <ErrorBanner error={toggle.error} />}
+          </>}
         </div>
       ) : (
         <span />

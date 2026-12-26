@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  costMayBeOld,
   csvCell,
   ERROR_MESSAGES,
   importRequestSchema,
@@ -27,6 +28,7 @@ import { nextRevision, revisionChanged } from '../db/revision.js';
 import { tradeRates } from '../db/schema/sales.js';
 import { conflict, DomainError, isUniqueViolation } from '../errors.js';
 import { actorAndAudit, notFound, officeOnly } from './common.js';
+import { rateAnalysisRoutes, workedCosts } from './rateAnalysis.js';
 
 /**
  * Pass 11, 2b.1: the trade rate list. The office reads it with our cost (the accountant enters
@@ -94,8 +96,13 @@ export async function tradeRateRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/trade-rates', { preHandler: officeOnly(app) }, async (req) => {
     const { active } = listQuery.parse(req.query);
-    return listTradeRates(app.db, { active: active === undefined ? undefined : active === 'true' });
+    const rows = await listTradeRates(app.db, { active: active === undefined ? undefined : active === 'true' });
+    // Pass 13, 2.2: "Cost may be out of date" when the worked cost is more than 5% above the typed cost.
+    const worked = await workedCosts(app.db);
+    return rows.map((r) => ({ ...r, costMayBeOld: costMayBeOld(r.costRatePaise, worked.get(r.id) ?? null) }));
   });
+  // Pass 13, 2.2: the rate analysis of a line.
+  await rateAnalysisRoutes(app);
 
   app.post('/api/trade-rates', { preHandler: editors }, async (req, reply) => {
     const body = tradeRateCreateSchema.parse(req.body);

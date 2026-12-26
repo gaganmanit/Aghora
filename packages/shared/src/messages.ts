@@ -167,6 +167,8 @@ export const CONFLICT_MESSAGES = {
   OWN_SPEND_REPAY_REQUEST_CHANGED: RECOVERY.savedDifferently('repayment'),
   METER_DAY_RECORDED: 'This hire already has a reading for that day. Open the saved reading to check it, or pick another day.',
   HIRE_METER_REQUEST_CHANGED: RECOVERY.savedDifferently('meter reading'),
+  // Pass 13, Group 2.
+  RATE_ANALYSIS_CHANGED: 'A price, norm or labour figure changed since you opened this analysis. Look at the new worked cost, then press Use as cost rate again.',
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -716,4 +718,6 @@ export const ERROR_MESSAGES = {
   /** 2.1 */
   OPTIONAL_WORKS_ONLY: 'Only a trade works quotation can have optional lines. A whole-house quotation offers its three packages instead.',
   OPTION_NOT_ON_QUOTATION: 'An option ticked is not an optional line of this quotation. Reload the quotation and tick again.',
+  /** 2.2 */
+  RATE_ANALYSIS_INCOMPLETE: 'An item in this line\'s norms was never bought, so its cost cannot be worked out yet. Keep the typed cost until it has a price.',
 } as const;
