@@ -42,6 +42,11 @@ export interface OpeningSectionDef {
   key: OpeningSection;
   /** Shape of a row's `ref` (and any other rule on its own fields). */
   refSchema: z.ZodType;
+  /**
+   * In the save transaction, after the opening's row is locked and before `lines` checks the rows:
+   * locks what that check reads, in the order its other writers lock it (re-review N-3).
+   */
+  lockForSave?(tx: Tx, rows: OpeningRowRecord[]): Promise<void>;
   /** Checks the rows without writing, and returns the journal lines they make (none for a row that moves no money). */
   lines(db: DbOrTx, rows: OpeningRowRecord[], ctx: OpeningContext): Promise<PostLine[]>;
   /** In the approval transaction, after postEntry (e.g. stock movements, the asset register). */

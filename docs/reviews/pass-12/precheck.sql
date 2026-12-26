@@ -1,5 +1,6 @@
 -- Pass 12 production pre-check (plan's review checklist and the review of 26 Dec 2026: C-1, I-1,
--- I-2, I-4 and M-9; migrations 0134-0158; there is no 0138, 0143, 0152 or 0153).
+-- I-2, I-4 and M-9, and the re-review's deploy note 2 in section 18; migrations 0134-0158; there
+-- is no 0138, 0143, 0152 or 0153).
 -- READ ONLY. Run before deploying, against the database as it is (production is at 0133), e.g.
 --   docker compose exec -T postgres psql -U aghora -d aghora -v ON_ERROR_STOP=1 -f - < precheck.sql
 -- Run it again after the deploy: the parts that read a later table or column check first whether
@@ -267,5 +268,20 @@ select status, count(*) as final_accounts from works_final_accounts group by sta
 \echo '== 17b. After the deploy: extras demanded on signing (0158)'
 select count(*) as extra_demands from works_final_account_extras;
 \endif
+
+-- 18. Re-review deploy note 2. An old client invoice entered in an opening that is not cancelled as
+--     dues (party_dues, kind 'invoice'), for a client with a works booking that is not cancelled, on
+--     that booking's site or on no site. Such a row keeps only what was still due on the start day,
+--     so the works final account cannot count it as billed: signing that booking's final account is
+--     refused while the row exists (409 WORKS_FINAL_ACCOUNT_OLD_INVOICE). Expect 0 rows. Any row
+--     found is corrected in the opening before the deploy (as a stage demanded before the ERP, in the
+--     client-stage section, or on the site it belongs to).
+\echo '== 18. Old client invoices in the opening dues of a works client, on the job site or no site (expect 0 rows)'
+select b.booking_no, r.doc_no, r.doc_date, r.debit_paise, o.status
+from opening_balance_rows r join opening_balances o on o.id = r.opening_id and o.status <> 'cancelled'
+join bookings b on b.client_party_id = r.party_id join quotations q on q.id = b.quotation_id
+where r.section = 'party_dues' and r.ref->>'kind' = 'invoice' and q.kind = 'works' and b.stage <> 'cancelled'
+  and (r.project_id is null or r.project_id = b.project_id)
+order by b.booking_no, r.doc_no;
 
 rollback;

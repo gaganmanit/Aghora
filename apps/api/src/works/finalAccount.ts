@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import {
   areaValuePaise,
   ERROR_MESSAGES,
@@ -19,11 +19,12 @@ import { transition } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { revisionChanged, nextRevision } from '../db/revision.js';
+import { openingBalanceRows, openingBalances } from '../db/schema/accounting.js';
 import { salesCreditNotes, salesInvoices } from '../db/schema/bills.js';
 import { companyStateCode } from '../bills/common.js';
 import { bookingExtraLines, bookingExtras, bookingStages, worksBills, worksFinalAccountCreditNotes, worksFinalAccountExtras, worksFinalAccountLines, worksFinalAccounts } from '../db/schema/sales.js';
 import { conflict, DomainError } from '../errors.js';
-import { beforeErpBilled, beforeErpOf } from '../sales/beforeErp.js';
+import { beforeErpBilled, beforeErpOf, beforeErpRows } from '../sales/beforeErp.js';
 import { getBooking, lockBooking } from '../sales/bookings.js';
 import type { AuditInfo } from '../sales/common.js';
 import { createSalesCreditNote, creditableOn } from '../sales/creditNotes.js';
@@ -352,6 +353,32 @@ async function openDrafts(tx: Tx, bookingId: string): Promise<string[]> {
     ...((notes?.n ?? 0) > 0 ? [(notes!.n === 1 ? 'a credit note' : `${notes!.n} credit notes`) + ' on this booking'] : []),
   ];
 }
+/**
+ * Re-review deploy note 2: the old invoices of the booking's client entered in an opening that is not
+ * cancelled as dues (`party_dues`, kind `invoice`), for the booking's site or for no site, by number.
+ * Such a row keeps only what was still due on the start day: not what the invoice billed before GST,
+ * nor which work it was for. So the final account cannot count it as billed, and signing is refused
+ * while one exists (precheck.sql section 18 finds them). The right home for an old demand on a works
+ * job is the client-stage section, which the account counts.
+ */
+async function oldClientInvoices(db: DbOrTx, b: { clientPartyId: string; projectId: string }): Promise<string[]> {
+  const rows = await db
+    .select({ docNo: openingBalanceRows.docNo })
+    .from(openingBalanceRows)
+    .innerJoin(openingBalances, eq(openingBalances.id, openingBalanceRows.openingId))
+    .where(
+      and(
+        ne(openingBalances.status, 'cancelled'),
+        eq(openingBalanceRows.section, 'party_dues'),
+        sql`${openingBalanceRows.ref}->>'kind' = 'invoice'`,
+        eq(openingBalanceRows.partyId, b.clientPartyId),
+        or(isNull(openingBalanceRows.projectId), eq(openingBalanceRows.projectId, b.projectId)),
+      ),
+    )
+    .orderBy(asc(openingBalanceRows.lineNo));
+  return rows.map((r) => r.docNo ?? 'with no number');
+}
+
 const listText = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 /** The largest taxable value whose total at `gstBps` fits in `left`. */
@@ -376,6 +403,12 @@ export async function signWorksFinalAccount(tx: Tx, bookingId: string, input: { 
   await assertBillDate(tx, input.signedOn, b.bookingDate);
   const drafts = await openDrafts(tx, bookingId);
   if (drafts.length) throw new DomainError('WORKS_FINAL_ACCOUNT_DRAFTS_OPEN', 409, ERROR_MESSAGES.WORKS_FINAL_ACCOUNT_DRAFTS_OPEN(listText(drafts)));
+  // Re-review N-3: the account counts only a posted opening's rows; one still in approval would be missed.
+  // The opening's save locks this booking first (`lockForSave`), so it cannot add one meanwhile.
+  if ((await beforeErpRows(tx, { bookingIds: [bookingId] })).some((r) => !r.posted)) throw refuse('WORKS_FINAL_ACCOUNT_OPENING_OPEN', 409);
+  // Re-review deploy note 2: an old invoice of the client in the opening's dues, for this site or none.
+  const old = await oldClientInvoices(tx, b);
+  if (old.length) throw new DomainError('WORKS_FINAL_ACCOUNT_OLD_INVOICE', 409, ERROR_MESSAGES.WORKS_FINAL_ACCOUNT_OLD_INVOICE(listText(old)));
   const faId = locked?.id ?? (await tx.insert(worksFinalAccounts).values({ bookingId, createdBy: actor.id }).returning({ id: worksFinalAccounts.id }))[0]!.id;
   const acc = await worksFinalAccount(tx, bookingId);
   const f = acc.current;

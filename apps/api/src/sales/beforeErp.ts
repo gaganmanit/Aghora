@@ -162,12 +162,36 @@ export async function assertNotBeforeErp(db: DbOrTx, stageId: string): Promise<v
 registerOpeningSection({
   key: 'client_stages',
   refSchema: clientStageRefSchema,
+  /**
+   * Re-review N-3: each booking named, FOR UPDATE, in id order, as the switch to measurement and
+   * signing the works final account lock it before they read its rows here. So a save and a switch
+   * (or a signature) run one after the other, and the check below reads the billing mode and the
+   * final account as they stand.
+   */
+  async lockForSave(tx, rows) {
+    const ids = [...new Set(rows.map((r) => (r.ref as ClientStageRef).bookingId).filter((x): x is string => typeof x === 'string'))].sort();
+    if (ids.length) await tx.select({ id: bookings.id }).from(bookings).where(inArray(bookings.id, ids)).orderBy(asc(bookings.id)).for('update');
+  },
   async lines(db, rows, ctx) {
     if (rows.length === 0) return [];
     const refs = rows.map((r) => r.ref as ClientStageRef);
     const bookingIds = [...new Set(refs.map((r) => r.bookingId))];
     const booked = new Map(
-      (await db.select({ id: bookings.id, stage: bookings.stage, clientPartyId: bookings.clientPartyId, projectId: bookings.projectId, gstBps: bookings.gstBps, billingMode: bookings.billingMode }).from(bookings).where(inArray(bookings.id, bookingIds))).map((b) => [b.id, b]),
+      (
+        await db
+          .select({
+            id: bookings.id,
+            stage: bookings.stage,
+            clientPartyId: bookings.clientPartyId,
+            projectId: bookings.projectId,
+            gstBps: bookings.gstBps,
+            billingMode: bookings.billingMode,
+            // Written out: in a one-table select Drizzle leaves a column unqualified, and "id" would be fa's.
+            signed: sql<boolean>`exists (select 1 from works_final_accounts fa where fa.booking_id = "bookings"."id" and fa.status = 'signed')`,
+          })
+          .from(bookings)
+          .where(inArray(bookings.id, bookingIds))
+      ).map((b) => [b.id, b]),
     );
     const stageIds = refs.map((r) => r.stageId).filter((s): s is string => !!s);
     const stages = new Map(
@@ -209,6 +233,8 @@ registerOpeningSection({
       }
       const s = ref.stageId ? stages.get(ref.stageId) : undefined;
       if (!s || s.bookingId !== b.id) throw bad('OPENING_STAGE_ROW', ERROR_MESSAGES.OPENING_STAGE_ROW(n));
+      // Re-review N-1: a signed works final account already bills every stage; one entered now would count twice.
+      if (b.signed) throw new DomainError('WORKS_FINAL_ACCOUNT_SIGNED', 409, ERROR_MESSAGES.OPENING_STAGE_SIGNED(n));
       // Review C-1: running bills recover only an advance, so a job billed by measurement takes no other stage from before the ERP.
       if (b.billingMode === 'measurement' && !(s.worksTrigger && ADVANCE_TRIGGERS.includes(s.worksTrigger as WorksTrigger))) {
         throw bad('OPENING_STAGE_BY_MEASUREMENT', ERROR_MESSAGES.OPENING_STAGE_BY_MEASUREMENT(n));

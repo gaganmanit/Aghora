@@ -138,6 +138,7 @@ export async function openingRoutes(app: FastifyInstance): Promise<void> {
           throw new DomainError('VALIDATION', 400, `Row ${i + 1}: ${issue.message}`);
         }
       });
+      await def.lockForSave?.(tx, rows);
       await def.lines(tx, rows, { openingId: id, asOf: doc.asOf });
       const before = (await openingRows(tx, id)).get(section) ?? [];
       await tx.delete(openingBalanceRows).where(and(eq(openingBalanceRows.openingId, id), eq(openingBalanceRows.section, section)));

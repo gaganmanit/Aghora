@@ -881,7 +881,10 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     return reply.status(201).send(out);
   });
 
-  /** Pass 12, 2.1: what finishes a works stage on site (bills.create or crm.manage, as the site link), until it is demanded. */
+  /**
+   * Pass 12, 2.1: what finishes a works stage on site (bills.create or crm.manage, as the site link),
+   * until it is demanded, here or before the ERP (re-review N-3).
+   */
   app.put('/api/bookings/:id/stages/:stageId/works-trigger', {
     preHandler: [app.authenticate, async (req) => {
       if (!can(req.user.role, 'bills.create') && !can(req.user.role, 'crm.manage')) throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
@@ -897,6 +900,8 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       if (!s) throw notFound('Stage');
       const [inv] = s.salesInvoiceId ? await tx.select({ status: salesInvoices.status }).from(salesInvoices).where(eq(salesInvoices.id, s.salesInvoiceId)) : [];
       if (inv && inv.status !== 'cancelled') throw new DomainError('ALREADY_DEMANDED', 409, `The ${s.name} stage is already demanded`);
+      // Re-review N-3: a stage demanded before the ERP keeps its trigger, or running bills would stop recovering it.
+      await assertNotBeforeErp(tx, s.id);
       await tx.update(bookingStages).set({ worksTrigger: trigger }).where(eq(bookingStages.id, stageId));
       await writeAudit(tx, { actor, ...audit, action: 'works_trigger', entity: 'booking_stages', entityId: stageId, before: { worksTrigger: s.worksTrigger }, after: { worksTrigger: trigger } });
     });

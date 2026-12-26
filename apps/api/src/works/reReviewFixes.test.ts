@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ERROR_MESSAGES } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
@@ -9,7 +11,7 @@ import { setSetting } from '../masters/settings.js';
 import { lockBooking } from '../sales/bookings.js';
 import { attachReceipt, call, COMPANY_GSTIN, multipart, SAMPLE, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 import { backendPid, waitForBlocked } from '../test/locks.js';
-import { ok, PAINT_ONLY, postInvoice, refused, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
+import { daysAgo, ok, PAINT_ONLY, postInvoice, refused, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
 import { signWorksFinalAccount } from './finalAccount.js';
 
 /**
@@ -18,6 +20,21 @@ import { signWorksFinalAccount } from './finalAccount.js';
  * work and On completion. Fictional names, rates and papers.
  */
 const today = todayIst();
+const PRECHECK = readFileSync(fileURLToPath(new URL('../../../../docs/reviews/pass-12/precheck.sql', import.meta.url)), 'utf8');
+
+/** The statements of a pre-check section as psql runs it: from its `\echo '== id.` line to the next psql line. */
+function section(id: string): string[] {
+  const lines = PRECHECK.split('\n');
+  const start = lines.findIndex((l) => l.startsWith(`\\echo '== ${id}.`));
+  expect(start, `section ${id}`).toBeGreaterThan(-1);
+  const body: string[] = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.startsWith('\\') || l.startsWith('rollback;')) break;
+    body.push(l);
+  }
+  return body.join('\n').split(/;\s*\n/).map((q) => q.trim()).filter((q) => q && !q.startsWith('--'));
+}
+
 type Go = (user: Signed, method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown) => ReturnType<typeof call>;
 type Job = Awaited<ReturnType<typeof worksJob>>;
 
@@ -286,5 +303,116 @@ describe('N-2: paisa rounding across running bills never blocks signing', () => 
     expect(after.current).toMatchObject({ billedTaxablePaise: 375_003, toBillPaise: 0 });
     await h.receive(j.booking.id, after.current.balancePaise);
     expect((await h.account(j.booking.id)).settled).toBe(true);
+  });
+});
+
+describe('N-3 and the related Minors: stages demanded before the ERP', () => {
+  let w: VoucherWorld;
+  const h = helpers(() => w);
+  let openingId: string;
+  let proofId: string;
+  const jobs: Record<'trigger' | 'unposted' | 'race', Job> = {} as never;
+
+  const put = async (section: string, rows: unknown[]) => {
+    const now = ok(await h.go(w.accountant, 'GET', '/api/opening-balances/current'));
+    return h.go(w.accountant, 'PUT', `/api/opening-balances/${openingId}/sections/${section}`, { rows, expectedRevision: now.opening.updatedAt });
+  };
+  const stageRow = async (j: Job, stage: string, docNo: string) => ({
+    partyId: w.clientId,
+    projectId: j.booking.projectId,
+    debitPaise: 0,
+    creditPaise: 0,
+    docNo,
+    docDate: daysAgo(10),
+    ref: { bookingId: j.booking.id, stageId: await h.stageId(j.booking.id, stage), kind: 'stage', demandedPaise: 708_000, receivedPaise: 708_000, proofDocumentId: proofId },
+  });
+
+  beforeAll(async () => {
+    w = await newWorld();
+    jobs.trigger = await worksJob(w, PAINT_ONLY);
+    jobs.unposted = await worksJob(w, PAINT_ONLY);
+    jobs.race = await worksJob(w, PAINT_ONLY);
+    ok(await h.mode(jobs.unposted.booking.id, 'stages'));
+    ok(await h.mode(jobs.race.booking.id, 'stages'));
+    const [proof] = await w.db.insert(dmsDocuments).values({ title: 'Old bill B-12 and receipt (fictional)', category: 'client', partyId: w.clientId, createdBy: w.owner.id }).returning({ id: dmsDocuments.id });
+    proofId = proof!.id;
+    openingId = ok(await h.go(w.accountant, 'POST', '/api/opening-balances', { asOf: today, requestId: randomUUID() }), 201).opening.id as string;
+  }, 180_000);
+  afterAll(async () => {
+    await w?.ctx.close();
+  });
+
+  it("a stage entered as demanded before the ERP keeps its trigger (N-3)", async () => {
+    const j = jobs.trigger;
+    ok(await put('client_stages', [await stageRow(j, 'Start of work', 'B-12')]));
+    const res = refused(await h.go(w.accountant, 'PUT', `/api/bookings/${j.booking.id}/stages/${await h.stageId(j.booking.id, 'Start of work')}/works-trigger`, { trigger: 'all_measured' }), 409, 'STAGE_BEFORE_ERP');
+    expect(res.message).toBe(ERROR_MESSAGES.STAGE_BEFORE_ERP);
+    // Another stage of the same job can still change.
+    ok(await h.go(w.accountant, 'PUT', `/api/bookings/${j.booking.id}/stages/${await h.stageId(j.booking.id, 'On completion')}/works-trigger`, { trigger: 'all_measured' }));
+  });
+
+  it('signing is refused while an opening that is not approved holds a stage of the booking', async () => {
+    const j = jobs.unposted;
+    ok(await put('client_stages', [await stageRow(j, 'On completion', 'B-13')]));
+    await verifiedSheet(w, j.booking.id, [wall(j.lines[0]!.id, '100')]);
+    const res = refused(await h.sign(j.booking.id, j.booking.projectId), 409, 'WORKS_FINAL_ACCOUNT_OPENING_OPEN');
+    expect(res.message).toBe('The opening balances hold money of this booking from before the ERP, and they are not approved yet. Approve the opening, or take that row out, then sign.');
+    // Taken out of the opening, the account signs.
+    ok(await put('client_stages', []));
+    ok(await h.sign(j.booking.id, j.booking.projectId));
+    // Signed, none of its stages can be entered as demanded before the ERP.
+    const late = refused(await put('client_stages', [await stageRow(j, 'On completion', 'B-13')]), 409, 'WORKS_FINAL_ACCOUNT_SIGNED');
+    expect(late.message).toBe(ERROR_MESSAGES.OPENING_STAGE_SIGNED(1));
+  });
+
+  it('an opening row save waits on the booking lock, so it sees a switch to measurement made meanwhile', async () => {
+    const j = jobs.race;
+    const row = await stageRow(j, 'On completion', 'B-14');
+    let pending: ReturnType<typeof put> | null = null;
+    await w.db.transaction(async (tx) => {
+      await lockBooking(tx, j.booking.id);
+      const holder = await backendPid(tx);
+      pending = put('client_stages', [row]);
+      await waitForBlocked(w.db, { by: holder, what: 'the opening row save' });
+      await tx.update(bookings).set({ billingMode: 'measurement' }).where(eq(bookings.id, j.booking.id));
+    });
+    refused(await pending!, 422, 'OPENING_STAGE_BY_MEASUREMENT');
+  });
+});
+
+describe('Deploy note 2: old client invoices in the opening for a works client', () => {
+  let w: VoucherWorld;
+  const h = helpers(() => w);
+  let openingId: string;
+  const put = async (rows: unknown[]) => {
+    const now = ok(await h.go(w.accountant, 'GET', '/api/opening-balances/current'));
+    return h.go(w.accountant, 'PUT', `/api/opening-balances/${openingId}/sections/party_dues`, { rows, expectedRevision: now.opening.updatedAt });
+  };
+  const invoice = (projectId: string | null, docNo: string) => ({ partyId: w.clientId, projectId, debitPaise: 236_000, creditPaise: 0, docNo, docDate: daysAgo(30), ref: { kind: 'invoice' } });
+  beforeAll(async () => {
+    w = await newWorld();
+    openingId = ok(await h.go(w.accountant, 'POST', '/api/opening-balances', { asOf: today, requestId: randomUUID() }), 201).opening.id as string;
+  }, 120_000);
+  afterAll(async () => {
+    await w?.ctx.close();
+  });
+
+  it("signing is refused while the opening holds an old invoice of the client for the job's site, or for no site", async () => {
+    const j = await worksJob(w, PAINT_ONLY);
+    const other = await worksJob(w, PAINT_ONLY);
+    await verifiedSheet(w, j.booking.id, [wall(j.lines[0]!.id, '100')]);
+    ok(await put([invoice(j.booking.projectId, 'B-7')]));
+    const bookingNo = (await h.detail(j.booking.id)).bookingNo as string;
+    const found = (await w.db.execute(sql.raw(section('18')[0]!))).rows as Array<Record<string, unknown>>;
+    expect(found.filter((r) => r.booking_no === bookingNo).map((r) => [r.doc_no, Number(r.debit_paise), r.status])).toEqual([['B-7', 236_000, 'draft']]);
+    const res = refused(await h.sign(j.booking.id, j.booking.projectId), 409, 'WORKS_FINAL_ACCOUNT_OLD_INVOICE');
+    expect(res.message).toBe(ERROR_MESSAGES.WORKS_FINAL_ACCOUNT_OLD_INVOICE('B-7'));
+    // An invoice for another site does not hold this one.
+    ok(await put([invoice(other.booking.projectId, 'B-8')]));
+    ok(await h.sign(j.booking.id, j.booking.projectId));
+    // One for no site holds every works job of the client.
+    ok(await put([invoice(null, 'B-9')]));
+    await verifiedSheet(w, other.booking.id, [wall(other.lines[0]!.id, '100')]);
+    refused(await h.sign(other.booking.id, other.booking.projectId), 409, 'WORKS_FINAL_ACCOUNT_OLD_INVOICE');
   });
 });
