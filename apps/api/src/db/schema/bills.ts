@@ -20,6 +20,8 @@ import { parties, projects } from './masters.js';
 import { purchaseOrderLines, purchaseOrders } from './procurement.js';
 import { DOC_STATUSES, postedCheckSql } from './vouchers.js';
 
+export const SALES_DOCUMENT_KINDS = ['tax_invoice', 'bill_of_supply'] as const;
+
 const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
 
 /** Columns shared by both documents: workflow state and the computed totals. */
@@ -159,10 +161,16 @@ export const salesInvoices = pgTable(
     recipientAddress: text('recipient_address'),
     /** The billing milestone this invoice raises (e.g. "Plinth"); a failed QA inspection of it holds approval. */
     milestone: text('milestone'),
+    /** Pass 13, 2.7: a bill of supply (land, no GST) is numbered BOS/{fy}/{seq}; else a tax invoice. */
+    documentKind: text('document_kind', { enum: SALES_DOCUMENT_KINDS }).notNull().default('tax_invoice'),
     ...totalColumns(),
     ...workflowColumns(),
   },
   (t) => [
+    check(
+      'sales_invoices_document_kind_check',
+      sql`${t.documentKind} in ('tax_invoice', 'bill_of_supply') and (${t.documentKind} = 'tax_invoice' or (${t.cgstPaise} = 0 and ${t.sgstPaise} = 0 and ${t.igstPaise} = 0))`,
+    ),
     check('sales_invoices_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
     check('sales_invoices_posted_check', postedCheckSql(t)),
     index('sales_invoices_status_idx').on(t.status),

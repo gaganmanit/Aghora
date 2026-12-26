@@ -202,7 +202,8 @@ async function monthBooks(db: DbOrTx, month: string): Promise<MonthBooks> {
     })
     .from(salesInvoiceLines)
     .innerJoin(salesInvoices, eq(salesInvoices.id, salesInvoiceLines.invoiceId))
-    .where(and(eq(salesInvoices.status, 'posted'), between(salesInvoices.invoiceDate, from, to)))
+    // Pass 13, 2.7: a bill of supply (land, no GST) is outside the tax working.
+    .where(and(eq(salesInvoices.status, 'posted'), eq(salesInvoices.documentKind, 'tax_invoice'), between(salesInvoices.invoiceDate, from, to)))
     .groupBy(salesInvoiceLines.gstBps, salesInvoices.interState)
     .orderBy(asc(salesInvoiceLines.gstBps));
   const inn = await db

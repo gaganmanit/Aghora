@@ -1,5 +1,7 @@
 import type {
   ActivityKind,
+  GstScheme,
+  UnitKind,
   AgingBucket,
   BookingReceiptKind,
   BookingStage,
@@ -349,6 +351,13 @@ export interface UnitRow {
   buyerName: string | null;
   agreementValuePaise: number | null;
   listPricePaise: number;
+  /** Pass 13, 2.7: flat, house, plot or shop; a plot's sides, road and khasra number. */
+  kind?: UnitKind;
+  plotLengthFt?: string | null;
+  plotBreadthFt?: string | null;
+  roadWidthFt?: string | null;
+  corner?: boolean;
+  khasraNo?: string | null;
 }
 
 export interface BookingRow {
@@ -583,6 +592,8 @@ export interface BookingDetail {
   withdrawnSignedAgreements?: WithdrawnSignedAgreement[];
   agreementValuePaise: number;
   gstBps: number;
+  /** Pass 13, 2.7: the GST rate on an agreed extra (a land-sale project's development charges have their own). */
+  extraGstBps?: number;
   tokenAmountPaise: number | null;
   registeredOn: string | null;
   notes: string | null;
@@ -590,7 +601,7 @@ export interface BookingDetail {
   cancelReason: string | null;
   createdAt: string;
   client: { id: string; name: string; phone: string | null; address: string | null; gstin: string | null; pan: string | null; stateCode: string | null };
-  project: { id: string; code: string; name: string; type: string; siteAddress: string; stateCode: string; reraAccountId?: string | null };
+  project: { id: string; code: string; name: string; type: string; siteAddress: string; stateCode: string; reraAccountId?: string | null; gstScheme?: GstScheme | null };
   unit: (Omit<UnitRow, 'projectCode' | 'projectName' | 'bookingNo' | 'holdUntil' | 'buyerName' | 'agreementValuePaise'>) | null;
   lead: { id: string; leadNo: string; name: string } | null;
   /** Pass 9, 2.2: the lead's site-visit photos (read through the lead). */

@@ -172,6 +172,13 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => pct(v as number),
     toValue: (d) => toBps(String(d)),
   },
+  // Pass 13, 2.7: the plot itself is billed without GST; its development charges are not.
+  'sales.land_extra_gst_bps': {
+    label: 'GST on development charges for plots (%)',
+    hint: 'Charged on an agreed extra on a land-sale project, billed on a tax invoice apart from the plot. CA to confirm.',
+    toDraft: (v) => pct(v as number),
+    toValue: (d) => toBps(String(d)),
+  },
   'sales.quote_validity_days': {
     label: 'Quotation valid for (days)',
     toDraft: (v) => String(v),
@@ -356,6 +363,7 @@ const SECTIONS: Section[] = [
     keys: [
       'sales.gst_bps',
       'sales.unit_gst_bps',
+      'sales.land_extra_gst_bps',
       'sales.manager_discount_limit_bps',
       'sales.quote_validity_days',
       'sales.commission_bps',
@@ -436,6 +444,7 @@ const HALF = new Set<Key>([
   'warranty.alert_days',
   'sales.gst_bps',
   'sales.unit_gst_bps',
+  'sales.land_extra_gst_bps',
   'sales.quote_validity_days',
   'sales.manager_discount_limit_bps',
   'sales.commission_bps',

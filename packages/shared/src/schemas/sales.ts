@@ -13,8 +13,11 @@ import {
   RECEIPT_TDS_SECTIONS,
   SALE_PATHS,
   TRANCHE_KINDS,
+  UNIT_KINDS,
   UNIT_SHARES,
+  plotAreaSqft,
 } from "../sales";
+import { ERROR_MESSAGES } from "../messages";
 import { dateSchema } from "./accounting";
 import { bankSchema, gstinSchema, panSchema } from "./masters";
 import { paymentStagesSchema } from "./stages";
@@ -293,22 +296,78 @@ export const channelPartnerPatchSchema = z
 
 // --- units -------------------------------------------------------------------------------------
 
+const feetSchema = (decimals: 2 | 3) =>
+  z.preprocess(
+    (v) => (typeof v === "number" && Number.isFinite(v) ? String(v) : v),
+    z
+      .string()
+      .trim()
+      .regex(decimals === 3 ? /^\d{1,6}(\.\d{1,3})?$/ : /^\d{1,4}(\.\d{1,2})?$/, `Feet must be a number with up to ${decimals} decimals`)
+      .refine((a) => Number(a) > 0, "Feet must be above zero"),
+  );
+
 const unitFields = {
   unitNo: text(30),
   unitType: text(40),
   block: text(30).nullish(),
   floor: text(20).nullish(),
-  areaSqft: areaSchema,
+  /** Pass 13, 2.7: a plot with length and breadth may leave the area out; it is length × breadth. */
+  areaSqft: areaSchema.optional(),
   carpetAreaSqft: areaSchema.nullish(),
   ratePaise: z.number().int().min(1).max(100_000_000),
   otherChargesPaise: paise.default(0),
   facing: text(30).nullish(),
   notes: text(500).nullish(),
+  /** Pass 13, 2.7: flat, house, plot or shop; the plot fields are for a plot only. */
+  kind: z.enum(UNIT_KINDS).default("flat"),
+  plotLengthFt: feetSchema(3).nullish(),
+  plotBreadthFt: feetSchema(3).nullish(),
+  roadWidthFt: feetSchema(2).nullish(),
+  corner: z.boolean().default(false),
+  khasraNo: text(60).nullish(),
 };
-export const unitCreateSchema = z.object({ projectId: uuid, ...unitFields }).strict();
+
+type UnitShape = {
+  kind?: (typeof UNIT_KINDS)[number];
+  areaSqft?: string;
+  plotLengthFt?: string | null;
+  plotBreadthFt?: string | null;
+  roadWidthFt?: string | null;
+  corner?: boolean;
+  khasraNo?: string | null;
+};
+
+/**
+ * Pass 13, 2.7: the plot fields only on a plot, and a plot's area is its length × breadth (left
+ * out, it is worked out). `requireArea`: a new unit needs its area (or a plot's two sides).
+ */
+export function unitRule(u: UnitShape, ctx: z.RefinementCtx, requireArea = true): void {
+  if (u.kind !== "plot" && (u.plotLengthFt || u.plotBreadthFt || u.roadWidthFt || u.khasraNo || u.corner)) {
+    ctx.addIssue({ code: "custom", path: ["kind"], message: ERROR_MESSAGES.PLOT_FIELDS_ONLY_FOR_PLOT });
+  }
+  // A side that is not yet a number has its own message; the area is checked once both are.
+  const feet = (v: string | null | undefined) => typeof v === "string" && /^\d{1,9}(\.\d{1,3})?$/.test(v.trim());
+  if (u.plotLengthFt && u.plotBreadthFt) {
+    if (!feet(u.plotLengthFt) || !feet(u.plotBreadthFt)) return;
+    const area = plotAreaSqft(u.plotLengthFt, u.plotBreadthFt);
+    if (u.areaSqft !== undefined && Number(u.areaSqft) !== Number(area)) ctx.addIssue({ code: "custom", path: ["areaSqft"], message: ERROR_MESSAGES.PLOT_AREA_NOT_LENGTH_BREADTH(area) });
+  } else if (requireArea && u.areaSqft === undefined) {
+    ctx.addIssue({ code: "custom", path: ["areaSqft"], message: ERROR_MESSAGES.UNIT_AREA_REQUIRED });
+  }
+}
+
+/** The area a unit is stored with: a plot's length × breadth when both are given, else the area entered. */
+export function unitAreaOf(u: { areaSqft?: string; plotLengthFt?: string | null; plotBreadthFt?: string | null }): string | undefined {
+  return u.plotLengthFt && u.plotBreadthFt ? plotAreaSqft(u.plotLengthFt, u.plotBreadthFt) : u.areaSqft;
+}
+
+export const unitCreateSchema = z
+  .object({ projectId: uuid, ...unitFields })
+  .strict()
+  .superRefine((u, ctx) => unitRule(u, ctx));
 export type UnitCreate = z.infer<typeof unitCreateSchema>;
 export const unitBulkSchema = z
-  .object({ projectId: uuid, units: z.array(z.object(unitFields).strict()).min(1).max(500) })
+  .object({ projectId: uuid, units: z.array(z.object(unitFields).strict().superRefine((u, ctx) => unitRule(u, ctx))).min(1).max(500) })
   .strict()
   .refine((b) => new Set(b.units.map((u) => u.unitNo.toUpperCase())).size === b.units.length, "Unit numbers must be unique");
 export const unitPatchSchema = z

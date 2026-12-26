@@ -6,6 +6,12 @@ import { dateSchema } from "./accounting";
 /** Document-number prefixes: purchase bill, sales (tax) invoice. */
 export const PURCHASE_BILL_PREFIX = "PB";
 export const SALES_INVOICE_PREFIX = "SI";
+/** Pass 13, 2.7: a bill of supply (sale of land, no GST) has its own gapless series. */
+export const BILL_OF_SUPPLY_PREFIX = "BOS";
+export const SALES_DOCUMENT_KINDS = ["tax_invoice", "bill_of_supply"] as const;
+export type SalesDocumentKind = (typeof SALES_DOCUMENT_KINDS)[number];
+/** What the print says on a bill of supply. CA to confirm. */
+export const BILL_OF_SUPPLY_NOTE = "Bill of supply. Sale of land: GST not applicable (CA to confirm)";
 
 /** SAC for construction services, the default on sales invoice lines. */
 export const DEFAULT_SAC = "9954";

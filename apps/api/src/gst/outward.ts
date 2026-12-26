@@ -46,7 +46,19 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
     .from(salesInvoices)
     .where(and(isNotNull(salesInvoices.docNo), between(salesInvoices.invoiceDate, from, to)))
     .orderBy(asc(salesInvoices.docNo));
-  const posted = invoices.filter((i) => i.status === 'posted');
+  // Pass 13, 2.7: a bill of supply (land, no GST) is reported only in table 8, as a non-GST supply.
+  const posted = invoices.filter((i) => i.status === 'posted' && i.documentKind === 'tax_invoice');
+  const billsOfSupply = invoices.filter((i) => i.status === 'posted' && i.documentKind === 'bill_of_supply');
+  type SupplyKind = 'intra_registered' | 'intra_unregistered' | 'inter_registered' | 'inter_unregistered';
+  const exemptMap = new Map<SupplyKind, { supply: SupplyKind; nilPaise: number; exemptPaise: number; nonGstPaise: number }>();
+  for (const b of billsOfSupply) {
+    const supply: SupplyKind = `${b.interState ? 'inter' : 'intra'}_${b.recipientGstin ? 'registered' : 'unregistered'}`;
+    const e = exemptMap.get(supply) ?? { supply, nilPaise: 0, exemptPaise: 0, nonGstPaise: 0 };
+    e.nonGstPaise += b.taxablePaise;
+    exemptMap.set(supply, e);
+  }
+  const SUPPLY_ORDER: SupplyKind[] = ['inter_registered', 'intra_registered', 'inter_unregistered', 'intra_unregistered'];
+  const exemptRows = SUPPLY_ORDER.flatMap((k) => (exemptMap.has(k) ? [exemptMap.get(k)!] : []));
   const lines = posted.length
     ? await db.select().from(salesInvoiceLines).where(inArray(salesInvoiceLines.invoiceId, posted.map((i) => i.id)))
     : [];
@@ -150,7 +162,13 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
     const { invoiceInterState: _i, invoiceTotalPaise: _t, ...rest } = n;
     return { noteId: id, noteNo: docNo!, invoiceId, ...rest, registered, table, noteType: 'C' as const, rates };
   });
-  const documents = [...series('Invoices for outward supply', invoices), ...series('Receipt voucher', receipts), ...series('Credit note', notes)];
+  // Each series is its own row: tax invoices (SI) and bills of supply (BOS).
+  const documents = [
+    ...series('Invoices for outward supply', invoices.filter((i) => i.documentKind === 'tax_invoice')),
+    ...series('Invoices for outward supply', invoices.filter((i) => i.documentKind === 'bill_of_supply')),
+    ...series('Receipt voucher', receipts),
+    ...series('Credit note', notes),
+  ];
 
   // Table 11: advances received (tax booked in the month) and adjusted against invoices.
   const adv = await db
@@ -206,6 +224,8 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
     hsnB2b,
     hsnB2c,
     documents,
+    /** Pass 13, 2.7: table 8, nil rated, exempted and non-GST supplies; a bill of supply for land is non-GST (CA to confirm). */
+    exemptNonGst: { rows: exemptRows, billsOfSupply: billsOfSupply.length },
     /** Table 9B: posted credit notes of the month, note-wise and rate-wise, with the table each goes in. */
     creditNotes,
     advancesReceived: byPosRate(adv),
@@ -218,6 +238,7 @@ export async function gstr1Summary(db: DbOrTx, period: string) {
       all: total(hsn.map((h) => ({ ...h }))),
       creditNotes: total(creditNotes.flatMap((n) => n.rates)),
       invoiceCount: posted.length,
+      exemptNonGst: exemptRows.reduce((t, r) => t + r.nilPaise + r.exemptPaise + r.nonGstPaise, 0),
     },
   };
 }

@@ -146,6 +146,7 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'sales.gst_bps': 1800,
   /** Residential units in our developments; CA to confirm the rate and the land abatement. */
   'sales.unit_gst_bps': 500,
+  'sales.land_extra_gst_bps': 1800,
   'sales.quote_validity_days': 30,
   /** Managers approve quotations discounted up to 3% off the rate card; deeper discounts go to the owner. */
   'sales.manager_discount_limit_bps': 300,

@@ -1,4 +1,4 @@
-import { amountInWords, formatINR } from '@aghora/shared';
+import { amountInWords, BILL_OF_SUPPLY_NOTE, formatINR } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -43,7 +43,9 @@ export function InvoicePrintPage({ id }: { id: string }) {
   if (inv.totalPaise === undefined) return <Callout tone="info">This invoice cannot be printed from your account.</Callout>;
   const s = docSettings(settingsQ.data);
   const isPosted = inv.status === 'posted';
-  const isBillOfSupply = isPosted && !s.companyGstin && inv.lines.length > 0 && inv.lines.every((l) => l.gstBps === 0);
+  // Pass 13, 2.7: the sale of land on a land-sale project is a bill of supply with no GST columns.
+  const land = inv.documentKind === 'bill_of_supply';
+  const isBillOfSupply = land ? isPosted : isPosted && !s.companyGstin && inv.lines.length > 0 && inv.lines.every((l) => l.gstBps === 0);
   // A posted invoice prints the recipient as billed; drafts show the party as it is now.
   const live = parties.get(inv.partyId);
   const snap = isPosted && inv.recipientName != null;
@@ -89,7 +91,7 @@ export function InvoicePrintPage({ id }: { id: string }) {
             </div>
           </div>
           <div className="shrink-0 text-right">
-            <p className="text-lg font-bold tracking-[0.12em] uppercase">{isBillOfSupply ? 'Bill of Supply' : isPosted ? 'Tax Invoice' : 'Draft invoice'}</p>
+            <p className="text-lg font-bold tracking-[0.12em] uppercase">{isBillOfSupply ? 'Bill of Supply' : isPosted ? 'Tax Invoice' : land ? 'Draft bill of supply' : 'Draft invoice'}</p>
             <p className="text-[11px] text-slate-500">Original for recipient</p>
             {watermark && <p className="mt-1 font-bold text-red-700">{watermark}</p>}
           </div>
@@ -104,9 +106,9 @@ export function InvoicePrintPage({ id }: { id: string }) {
             {recipient.stateCode && <p>State: {stateLabel(recipient.stateCode)}</p>}
           </div>
           <dl className="grid grid-cols-[max-content_1fr] content-start gap-x-4 gap-y-1 p-3">
-            <dt className="text-slate-500">Invoice no.</dt>
+            <dt className="text-slate-500">{land ? 'Bill no.' : 'Invoice no.'}</dt>
             <dd className="font-semibold tabular-nums">{inv.docNo ?? '—'}</dd>
-            <dt className="text-slate-500">Invoice date</dt>
+            <dt className="text-slate-500">{land ? 'Bill date' : 'Invoice date'}</dt>
             <dd className="tabular-nums">{formatDate(inv.invoiceDate)}</dd>
             <dt className="text-slate-500">Place of supply</dt>
             <dd>{stateLabel(inv.placeOfSupply)}</dd>
@@ -128,9 +130,9 @@ export function InvoicePrintPage({ id }: { id: string }) {
               <th scope="col" className={`${head} w-8 text-center`}>#</th>
               <th scope="col" className={`${head} w-[36%] text-left`}>Description</th>
               <th scope="col" className={`${head} text-center`}>SAC</th>
-              <th scope="col" className={`${head} text-right`}>Taxable</th>
-              <th scope="col" className={`${head} text-right`}>Rate</th>
-              {inv.interState ? (
+              <th scope="col" className={`${head} text-right`}>{land ? 'Value' : 'Taxable'}</th>
+              {land ? null : <th scope="col" className={`${head} text-right`}>Rate</th>}
+              {land ? null : inv.interState ? (
                 <th scope="col" className={`${head} text-right`}>IGST</th>
               ) : (
                 <>
@@ -148,8 +150,8 @@ export function InvoicePrintPage({ id }: { id: string }) {
                 <td className={cell}>{l.description}</td>
                 <td className={`${cell} text-center tabular-nums`}>{l.sac}</td>
                 <td className={num}>{formatINR(l.taxablePaise ?? 0)}</td>
-                <td className={num}>{bpsLabel(l.gstBps)}</td>
-                {inv.interState ? (
+                {land ? null : <td className={num}>{bpsLabel(l.gstBps)}</td>}
+                {land ? null : inv.interState ? (
                   <td className={num}>{formatINR(l.igstPaise ?? 0)}</td>
                 ) : (
                   <>
@@ -162,7 +164,13 @@ export function InvoicePrintPage({ id }: { id: string }) {
             ))}
           </tbody>
         </table>
-        <TaxSummaryTable lines={inv.lines} interState={inv.interState} cellClass={cell} numClass={num} headClass={head} />
+        {land ? (
+          <p role="note" className="mt-3 rounded border border-slate-300 px-3 py-2 font-medium print:border-slate-500">
+            {BILL_OF_SUPPLY_NOTE}.
+          </p>
+        ) : (
+          <TaxSummaryTable lines={inv.lines} interState={inv.interState} cellClass={cell} numClass={num} headClass={head} />
+        )}
 
         <div className="mt-4 flex items-start justify-between gap-6">
           <div className="min-w-0 flex-1 space-y-2 pt-1">
@@ -174,16 +182,16 @@ export function InvoicePrintPage({ id }: { id: string }) {
               bank={settingsQ.data.get('company.client_bank') as ClientBank | null | undefined}
               upi={upiQ.data?.upiUri ? { uri: upiQ.data.upiUri, amountPaise: upiQ.data.unpaidPaise } : null}
             />
-            <p>Tax payable on reverse charge: No</p>
+            {!land && <p>Tax payable on reverse charge: No</p>}
             {inv.notes && <p className="whitespace-pre-wrap text-slate-700">{inv.notes}</p>}
           </div>
           <section aria-label="Totals" className="w-72 shrink-0 rounded border border-slate-300 print:border-slate-500">
             <dl className="tabular-nums">
               <div className="flex justify-between px-3 py-1.5">
-                <dt>Taxable value</dt>
+                <dt>{land ? 'Value' : 'Taxable value'}</dt>
                 <dd>{formatINR(inv.taxablePaise!)}</dd>
               </div>
-              {inv.interState ? (
+              {land ? null : inv.interState ? (
                 <div className="flex justify-between px-3 py-1.5">
                   <dt>IGST</dt>
                   <dd>{formatINR(inv.igstPaise!)}</dd>

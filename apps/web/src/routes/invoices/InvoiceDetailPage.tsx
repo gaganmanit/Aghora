@@ -89,7 +89,7 @@ function InvoiceView({ inv }: { inv: InvoiceDetail }) {
     <div>
       <PageHeader
         eyebrow={<BackLink to={INVOICES_PATH}>All invoices</BackLink>}
-        title={`Sales invoice ${inv.docNo ?? '(draft)'}`}
+        title={`${inv.documentKind === 'bill_of_supply' ? 'Bill of supply' : 'Sales invoice'} ${inv.docNo ?? '(draft)'}`}
         badge={<StatusBadge status={inv.status} />}
         meta={
           <>

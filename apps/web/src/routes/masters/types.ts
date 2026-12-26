@@ -1,3 +1,4 @@
+import type { GstScheme } from '@aghora/shared';
 import type { PartyType } from '@aghora/shared';
 
 export interface Party {
@@ -40,6 +41,10 @@ export interface Project {
   geofenceLng: number | null;
   geofenceRadiusM: number | null;
   status: 'active' | 'closed';
+  /** Pass 13, 2.7: how GST works on the project's sales (CA to confirm); null keeps today's rules. */
+  gstScheme?: GstScheme | null;
+  /** The scheme as read: a turnkey project left empty is works with credit. */
+  gstSchemeShown?: GstScheme | null;
 }
 
 export interface Account {

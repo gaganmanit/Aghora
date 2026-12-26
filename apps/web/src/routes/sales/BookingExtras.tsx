@@ -104,7 +104,7 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-medium text-slate-900">Extra {e.extraNo}: {e.description}</p>
-                  <p className="text-label text-slate-500 tabular-nums">{rupeesText(e.amountPaise)}{b.gstBps > 0 ? ` + GST ${rupeesText(gstOn(e.amountPaise, b.gstBps).gstPaise)}` : ''}</p>
+                  <p className="text-label text-slate-500 tabular-nums">{rupeesText(e.amountPaise)}{(b.extraGstBps ?? b.gstBps) > 0 ? ` + GST ${rupeesText(gstOn(e.amountPaise, b.extraGstBps ?? b.gstBps).gstPaise)}` : ''}</p>
                   {e.status === 'agreed' && e.agreedAt && (
                     <p className="text-label text-emerald-700">
                       Client agreed on {formatIstDate(e.agreedAt)}{e.agreedNote ? `: ${e.agreedNote}` : ''}
@@ -192,7 +192,7 @@ export function AddExtraDialog({
   return (
     <Dialog
       title="Add an extra"
-      description={`Priced before GST (${b.gstBps / 100}% is added on the demand). The client agrees before any demand.`}
+      description={`Priced before GST (${(b.extraGstBps ?? b.gstBps) / 100}% is added on the demand). The client agrees before any demand.`}
       size={mode === 'lines' ? 'lg' : undefined}
       onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!ok} onClick={() => save.mutate()}>Add extra</Button></>}
@@ -355,7 +355,7 @@ function DemandDialog({ b, e, onClose, onDone }: { b: BookingDetail; e: BookingE
   return (
     <Dialog
       title={`Raise the demand for extra ${e.extraNo}`}
-      description={`A draft tax invoice for ${rupeesText(e.amountPaise)} + GST ${rupeesText(gstOn(e.amountPaise, b.gstBps).gstPaise)} goes to the invoice approvals.`}
+      description={`A draft tax invoice for ${rupeesText(e.amountPaise)} + GST ${rupeesText(gstOn(e.amountPaise, b.extraGstBps ?? b.gstBps).gstPaise)} goes to the invoice approvals.`}
       onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!date || !!bad} onClick={() => save.mutate()}>Create demand</Button></>}
     >

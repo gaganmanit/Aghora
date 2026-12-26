@@ -1,6 +1,6 @@
 import { coordinates } from '../../geolocation';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { PROJECT_TYPES, projectCreateSchema } from '@aghora/shared';
+import { GST_SCHEME_LABEL, GST_SCHEMES, PROJECT_TYPES, projectCreateSchema, type GstScheme } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
@@ -22,6 +22,7 @@ interface ProjectValues {
   geofenceLat: number | null;
   geofenceLng: number | null;
   geofenceRadiusM: number | null;
+  gstScheme: GstScheme | null;
 }
 
 /** Number input text -> number, blank -> null. */
@@ -37,6 +38,7 @@ export function ProjectForm({ project, onDone }: { project?: Project; onDone: ()
     handleSubmit,
     setError,
     setValue,
+    watch,
     formState: { errors },
   } = useForm<ProjectValues>({
     resolver,
@@ -50,8 +52,10 @@ export function ProjectForm({ project, onDone }: { project?: Project; onDone: ()
       geofenceLat: project?.geofenceLat ?? null,
       geofenceLng: project?.geofenceLng ?? null,
       geofenceRadiusM: project?.geofenceRadiusM ?? null,
+      gstScheme: project?.gstScheme ?? null,
     },
   });
+  const type = watch('type');
 
   const save = useMutation({
     mutationFn: (body: ProjectValues) =>
@@ -94,6 +98,22 @@ export function ProjectForm({ project, onDone }: { project?: Project; onDone: ()
             {PROJECT_TYPES.map((t) => (
               <option key={t} value={t}>
                 {t === 'turnkey' ? 'Turnkey' : 'Development'}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        {/* Pass 13, 2.7 (research J1): the office picks the scheme; the CA confirms it. */}
+        <FormField
+          label="GST scheme (CA to confirm)"
+          hint="Once the project has an approved invoice, only the owner changes it."
+          error={errors.gstScheme?.message}
+          className="sm:col-span-2"
+        >
+          <Select {...register('gstScheme', { setValueAs: (v) => v || null })}>
+            <option value="">{type === 'turnkey' ? `Not set: ${GST_SCHEME_LABEL.works_with_credit.toLowerCase()}` : 'Not set: GST at the unit rate in Settings'}</option>
+            {GST_SCHEMES.map((g) => (
+              <option key={g} value={g}>
+                {GST_SCHEME_LABEL[g]}
               </option>
             ))}
           </Select>

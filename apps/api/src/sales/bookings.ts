@@ -125,7 +125,15 @@ interface NewBooking {
  * the last taking the rounding), the unit held or booked, the partner's commission accrued,
  * and the lead marked won.
  */
+/** Pass 13, 2.7: a land-sale project's bookings carry no GST (CA to confirm): 422 LAND_SALE_NO_GST. */
+async function assertSchemeGst(tx: DbOrTx, projectId: string, gstBps: number): Promise<'land_sale' | string | null> {
+  const [p] = await tx.select({ gstScheme: projects.gstScheme }).from(projects).where(eq(projects.id, projectId));
+  if (p?.gstScheme === 'land_sale' && gstBps > 0) throw new DomainError('LAND_SALE_NO_GST', 422, ERROR_MESSAGES.LAND_SALE_NO_GST);
+  return p?.gstScheme ?? null;
+}
+
 async function insertBooking(tx: Tx, b: NewBooking, actor: Actor, audit: AuditInfo): Promise<string> {
+  await assertSchemeGst(tx, b.projectId, b.gstBps);
   const booked = !!b.agreementDate;
   const bookingNo = await nextNumber(tx, BOOKING_PREFIX, fyOf(b.bookingDate));
   const [row] = await tx
@@ -276,7 +284,7 @@ export async function getBooking(db: DbOrTx, id: string) {
     .select({ id: parties.id, name: parties.name, phone: parties.phone, address: parties.address, gstin: parties.gstin, pan: parties.pan, stateCode: parties.stateCode })
     .from(parties)
     .where(eq(parties.id, b.clientPartyId));
-  const [project] = await db.select({ id: projects.id, code: projects.code, name: projects.name, type: projects.type, siteAddress: projects.siteAddress, stateCode: projects.stateCode, reraAccountId: projects.reraAccountId }).from(projects).where(eq(projects.id, b.projectId));
+  const [project] = await db.select({ id: projects.id, code: projects.code, name: projects.name, type: projects.type, siteAddress: projects.siteAddress, stateCode: projects.stateCode, reraAccountId: projects.reraAccountId, gstScheme: projects.gstScheme }).from(projects).where(eq(projects.id, b.projectId));
   const [unit] = b.unitId ? await db.select().from(units).where(eq(units.id, b.unitId)) : [];
   const [lead] = b.leadId ? await db.select({ id: leads.id, leadNo: leads.leadNo, name: leads.name }).from(leads).where(eq(leads.id, b.leadId)) : [];
   const [quote] = b.quotationId ? await db.select({ id: quotations.id, docNo: quotations.docNo, version: quotations.version, builtUpSqft: quotations.builtUpSqft, kind: quotations.kind }).from(quotations).where(eq(quotations.id, b.quotationId)) : [];
@@ -370,6 +378,8 @@ export async function getBooking(db: DbOrTx, id: string) {
     receipts,
     /** Pass 11, 2.3: money received before the ERP with no demand (a token), as advance once the opening posts. */
     beforeErp: before.advances.map((a) => ({ kind: a.kind, docNo: a.docNo, date: a.date, receivedPaise: a.receivedPaise, openingNo: a.openingNo, posted: a.posted })),
+    /** Pass 13, 2.7: the GST rate on an agreed extra: a land-sale project's development charges have their own (CA to confirm). */
+    extraGstBps: project!.gstScheme === 'land_sale' ? await getSetting<number>(db, 'sales.land_extra_gst_bps') : b.gstBps,
     commission: commission ?? null,
     /** Codes the booking page explains. COMMISSION_ALREADY_PAID: paid, then the last signed copy was withdrawn. */
     warnings: b.stage === 'pre_booking' && commission?.status === 'paid' ? ['COMMISSION_ALREADY_PAID' as const] : [],
@@ -492,12 +502,14 @@ export async function clientReceipt(db: DbOrTx, bookingId: string, receiptId: st
  */
 async function assertAgreementApproval(
   tx: Tx,
-  b: { id?: string; kind: string; quotationId: string | null; tier: string | null; unitId: string | null; agreementValuePaise: number; gstBps: number; optionsPaise?: number },
+  b: { id?: string; kind: string; projectId: string | null; quotationId: string | null; tier: string | null; unitId: string | null; agreementValuePaise: number; gstBps: number; optionsPaise?: number },
   actor: Actor,
 ): Promise<void> {
   if (!can(actor.role, 'bookings.approve')) {
     throw new DomainError('AGREEMENT_NEEDS_APPROVER', 403, 'An owner or manager executes the agreement; save it as a pre-booking for them');
   }
+  // Pass 13, 2.7: no one executes a land sale with GST (the scheme may have changed since the pre-booking).
+  const scheme = b.projectId ? await assertSchemeGst(tx, b.projectId, b.gstBps) : null;
   if (actor.role === 'owner') return;
   const ownerNeeded = (why: string) => new DomainError('OWNER_APPROVAL_REQUIRED', 403, `${why}: the owner executes this agreement`);
   if (b.kind === 'turnkey' && b.quotationId && b.tier) {
@@ -521,7 +533,8 @@ async function assertAgreementApproval(
     if (b.agreementValuePaise < list && (list - b.agreementValuePaise) * 10_000 > list * limitBps) {
       throw ownerNeeded(`${formatINR(list - b.agreementValuePaise)} below the list price of ${formatINR(list)} is more than a manager's ${limitBps / 100}% limit`);
     }
-    const unitGst = await getSetting<number>(tx, 'sales.unit_gst_bps');
+    // Pass 13, 2.7: a plot on a land-sale project is sold without GST; other units at the unit rate, as before.
+    const unitGst = scheme === 'land_sale' ? 0 : await getSetting<number>(tx, 'sales.unit_gst_bps');
     if (b.gstBps !== unitGst) throw ownerNeeded(`GST at ${b.gstBps / 100}% instead of ${unitGst / 100}%`);
   }
 }
@@ -642,7 +655,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       const agreementValuePaise = negotiatedValue ?? body.agreementValuePaise ?? (works ? q.worksTaxablePaise! + chosen.paise : tier!.taxablePaise);
       // Older clients can still send an execution date. Do not create any records on that path.
       if (body.agreementDate) {
-        await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier ?? null, unitId: null, agreementValuePaise, gstBps: q.gstBps, optionsPaise: chosen.paise }, actor);
+        await assertAgreementApproval(tx, { kind: 'turnkey', projectId: null, quotationId: q.id, tier: body.tier ?? null, unitId: null, agreementValuePaise, gstBps: q.gstBps, optionsPaise: chosen.paise }, actor);
         throw signedCopyRequired();
       }
       if (body.supervisorUserId && !(await activeSupervisor(tx, body.supervisorUserId))) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Choose an active supervisor');

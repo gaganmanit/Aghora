@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { areaValuePaise, UNIT_STATUSES, unitBulkSchema, unitCreateSchema, unitPatchSchema, type UnitCreate } from '@aghora/shared';
+import { areaValuePaise, UNIT_STATUSES, unitAreaOf, unitBulkSchema, unitCreateSchema, unitPatchSchema, unitRule, type UnitCreate } from '@aghora/shared';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
@@ -50,6 +50,12 @@ export async function listUnits(db: DbOrTx, f: z.infer<typeof listQuery>) {
       holdUntil: bookings.holdUntil,
       buyerName: parties.name,
       agreementValuePaise: bookings.agreementValuePaise,
+      kind: units.kind,
+      plotLengthFt: units.plotLengthFt,
+      plotBreadthFt: units.plotBreadthFt,
+      roadWidthFt: units.roadWidthFt,
+      corner: units.corner,
+      khasraNo: units.khasraNo,
     })
     .from(units)
     .innerJoin(projects, eq(projects.id, units.projectId))
@@ -66,7 +72,14 @@ const values = (projectId: string, u: Omit<UnitCreate, 'projectId'>, by: string)
   unitType: u.unitType,
   block: u.block ?? null,
   floor: u.floor ?? null,
-  areaSqft: u.areaSqft,
+  // Pass 13, 2.7: a plot's area is its length × breadth (the schema has checked one is there).
+  areaSqft: unitAreaOf(u)!,
+  kind: u.kind,
+  plotLengthFt: u.plotLengthFt ?? null,
+  plotBreadthFt: u.plotBreadthFt ?? null,
+  roadWidthFt: u.roadWidthFt ?? null,
+  corner: u.corner,
+  khasraNo: u.khasraNo?.trim() || null,
   carpetAreaSqft: u.carpetAreaSqft ?? null,
   ratePaise: u.ratePaise,
   otherChargesPaise: u.otherChargesPaise ?? 0,
@@ -125,7 +138,11 @@ export async function unitRoutes(app: FastifyInstance): Promise<void> {
       const [before] = await tx.select().from(units).where(eq(units.id, id)).for('update');
       if (!before) throw notFound('Unit');
       if (before.status !== 'available') throw new DomainError('UNIT_NOT_AVAILABLE', 409, 'A held, booked or sold unit cannot be edited');
-      const set = { ...patch, ...(patch.unitNo ? { unitNo: patch.unitNo.toUpperCase() } : {}), updatedAt: new Date() };
+      // Pass 13, 2.7: the plot rules on the unit as it will be; a plot's area follows its sides.
+      const merged = { ...before, ...patch, areaSqft: patch.areaSqft };
+      z.object({}).passthrough().superRefine((_, ctx) => unitRule(merged, ctx, false)).parse({});
+      const area = merged.plotLengthFt && merged.plotBreadthFt ? unitAreaOf(merged) : patch.areaSqft;
+      const set = { ...patch, ...(area ? { areaSqft: area } : {}), ...(patch.unitNo ? { unitNo: patch.unitNo.toUpperCase() } : {}), updatedAt: new Date() };
       try {
         await tx.update(units).set(set).where(eq(units.id, id));
       } catch (err) {

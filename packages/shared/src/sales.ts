@@ -324,6 +324,17 @@ export type UnitStatus = (typeof UNIT_STATUSES)[number];
 /** Pass 7, 2.7: a unit is for sale, or kept for the landowners under an area-share JV. */
 export const UNIT_SHARES = ["sale", "landowner"] as const;
 export type UnitShare = (typeof UNIT_SHARES)[number];
+/** Pass 13, 2.7: what a unit is. A plot takes length, breadth, road width, corner and khasra number. */
+export const UNIT_KINDS = ["flat", "house", "plot", "shop"] as const;
+export type UnitKind = (typeof UNIT_KINDS)[number];
+export const UNIT_KIND_LABEL: Record<UnitKind, string> = { flat: "Flat", house: "House", plot: "Plot", shop: "Shop" };
+/** A plot's area in square feet: length × breadth, to 3 decimals. */
+export function plotAreaSqft(lengthFt: string, breadthFt: string): string {
+  const milli = roundDiv(areaToMilli(lengthFt) * areaToMilli(breadthFt), 1000n);
+  const whole = Math.trunc(milli / 1000);
+  const frac = String(milli % 1000).padStart(3, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : String(whole);
+}
 export const UNIT_STATUS_LABEL: Record<UnitStatus, string> = { available: "Available", held: "Held (token)", booked: "Booked", sold: "Sold" };
 
 /** pre_booking: token / EOI received, scope or unit held; booked: agreement executed. */

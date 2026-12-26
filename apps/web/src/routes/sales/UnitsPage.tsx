@@ -1,4 +1,4 @@
-import { can, formatINR, unitBulkSchema, unitCreateSchema, UNIT_STATUS_LABEL, UNIT_STATUSES, type UnitStatus } from '@aghora/shared';
+import { can, formatINR, plotAreaSqft, unitBulkSchema, unitCreateSchema, UNIT_KIND_LABEL, UNIT_KINDS, UNIT_STATUS_LABEL, UNIT_STATUSES, type UnitKind, type UnitStatus } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Building2, Compass, Grid3x3, Layers, List, Pencil, Plus, Ruler, Rows3, Tag, UserRound } from 'lucide-react';
@@ -351,6 +351,13 @@ function UnitDrawer({
               { label: 'Saleable area', icon: Ruler, value: sqft(unit.areaSqft), sub: unit.carpetAreaSqft ? `Carpet ${sqft(unit.carpetAreaSqft)}` : undefined },
               { label: 'Location', icon: Layers, value: [unit.block && `Block ${unit.block}`, unit.floor && `Floor ${unit.floor}`].filter(Boolean).join(', ') || '—' },
               { label: 'Facing', icon: Compass, value: unit.facing ?? '—' },
+              // Pass 13, 2.7: a plot's sides, road and khasra number.
+              unit.kind === 'plot' && {
+                label: 'Plot',
+                icon: Ruler,
+                value: unit.plotLengthFt && unit.plotBreadthFt ? `${Number(unit.plotLengthFt)} × ${Number(unit.plotBreadthFt)} ft` : '—',
+                sub: [unit.roadWidthFt && `${Number(unit.roadWidthFt)} ft road`, unit.corner && 'Corner', unit.khasraNo && `Khasra ${unit.khasraNo}`].filter(Boolean).join(' · ') || undefined,
+              },
               { label: 'Rate', icon: Tag, value: `${formatINR(unit.ratePaise)}/sq ft`, sub: unit.otherChargesPaise ? `+ ${formatINR(unit.otherChargesPaise)} other charges` : undefined },
               { label: 'List price (before GST)', value: formatINR(unit.listPricePaise), wide: true },
               unit.buyerName && { label: 'Buyer', icon: UserRound, value: unit.buyerName, sub: unit.agreementValuePaise ? `Agreement ${formatINR(unit.agreementValuePaise)}` : undefined, wide: true },
@@ -377,6 +384,22 @@ interface UnitDraft {
   notes: string;
   landowner: boolean;
   landownerNote: string;
+  /** Pass 13, 2.7: flat, house, plot or shop, and a plot's sides, road, corner and khasra number. */
+  kind: UnitKind;
+  length: string;
+  breadth: string;
+  road: string;
+  corner: boolean;
+  khasra: string;
+}
+
+/** Pass 13, 2.7: a plot's area from its two sides, when both are numbers; else null. */
+function plotArea(length: string, breadth: string): string | null {
+  try {
+    return length.trim() && breadth.trim() ? plotAreaSqft(areaText(length), areaText(breadth)) : null;
+  } catch {
+    return null;
+  }
 }
 
 const LANDOWNER_LABEL = "Landowners' share";
@@ -396,26 +419,42 @@ function UnitFormDrawer({ projectId, unit, onClose }: { projectId: string; unit?
     notes: unit?.notes ?? '',
     landowner: unit?.share === 'landowner',
     landownerNote: unit?.landownerNote ?? '',
+    kind: unit?.kind ?? 'flat',
+    length: unit?.plotLengthFt ? String(Number(unit.plotLengthFt)) : '',
+    breadth: unit?.plotBreadthFt ? String(Number(unit.plotBreadthFt)) : '',
+    road: unit?.roadWidthFt ? String(Number(unit.roadWidthFt)) : '',
+    corner: unit?.corner ?? false,
+    khasra: unit?.khasraNo ?? '',
   });
   const [tried, setTried] = useState(false);
   const set = (p: Partial<UnitDraft>) => setD((x) => ({ ...x, ...p }));
+  const plot = d.kind === 'plot';
+  // A plot with both sides has its area worked out; the area box then only shows it.
+  const sidesArea = plot ? plotArea(d.length, d.breadth) : null;
   const fields = {
     unitNo: d.unitNo.trim().toUpperCase(),
     unitType: d.unitType.trim(),
     block: orNull(d.block.toUpperCase()),
     floor: orNull(d.floor),
-    areaSqft: areaText(d.area),
+    ...(sidesArea ? {} : { areaSqft: areaText(d.area) }),
     carpetAreaSqft: orNull(areaText(d.carpet)),
     ratePaise: d.ratePaise ?? 0,
     otherChargesPaise: d.otherPaise ?? 0,
     facing: orNull(d.facing),
     notes: orNull(d.notes),
+    kind: d.kind,
+    plotLengthFt: plot ? orNull(areaText(d.length)) : null,
+    plotBreadthFt: plot ? orNull(areaText(d.breadth)) : null,
+    roadWidthFt: plot ? orNull(areaText(d.road)) : null,
+    corner: plot && d.corner,
+    khasraNo: plot ? orNull(d.khasra) : null,
   };
+  const areaShown = sidesArea ?? fields.areaSqft ?? '';
   // The landowners' share is set on an existing unit (owner or manager, while it is available).
   const shareFields = unit?.share !== undefined || d.landowner ? { share: d.landowner ? ('landowner' as const) : ('sale' as const), landownerNote: d.landowner ? orNull(d.landownerNote) : null } : {};
   const parsed = unitCreateSchema.safeParse({ projectId, ...fields });
   const errors = tried ? fieldErrors(parsed.error) : {};
-  const price = parsed.success ? Math.round(Number(fields.areaSqft) * (fields.ratePaise / 100)) * 100 + fields.otherChargesPaise : null;
+  const price = parsed.success ? Math.round(Number(areaShown) * (fields.ratePaise / 100)) * 100 + fields.otherChargesPaise : null;
   const save = useMutation({
     mutationFn: () => (unit ? api(`/api/units/${unit.id}`, { method: 'PATCH', body: { ...fields, ...shareFields } }) : api('/api/units', { method: 'POST', body: { projectId, ...fields } })),
     onSuccess: async () => {
@@ -464,8 +503,36 @@ function UnitFormDrawer({ projectId, unit, onClose }: { projectId: string; unit?
         <Field label="Floor" error={errors.floor} hint="G for ground">
           <Input value={d.floor} maxLength={20} onChange={(e) => set({ floor: e.target.value })} />
         </Field>
-        <Field label="Saleable area (sq ft)" required error={errors.areaSqft}>
-          <Input inputMode="decimal" value={d.area} onChange={(e) => set({ area: e.target.value })} />
+        <Field label="Kind" required error={errors.kind}>
+          <Select value={d.kind} onChange={(e) => set({ kind: e.target.value as UnitKind })}>
+            {UNIT_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {UNIT_KIND_LABEL[k]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {plot && (
+          <>
+            <Field label="Length (ft)" error={errors.plotLengthFt}>
+              <Input inputMode="decimal" value={d.length} onChange={(e) => set({ length: e.target.value })} />
+            </Field>
+            <Field label="Breadth (ft)" error={errors.plotBreadthFt}>
+              <Input inputMode="decimal" value={d.breadth} onChange={(e) => set({ breadth: e.target.value })} />
+            </Field>
+            <Field label="Road width (ft)" error={errors.roadWidthFt}>
+              <Input inputMode="decimal" value={d.road} onChange={(e) => set({ road: e.target.value })} />
+            </Field>
+            <Field label="Khasra number" error={errors.khasraNo}>
+              <Input value={d.khasra} maxLength={60} placeholder="112/3" onChange={(e) => set({ khasra: e.target.value })} />
+            </Field>
+            <div className="sm:col-span-2">
+              <Checkbox label="Corner plot" checked={d.corner} onChange={(e) => set({ corner: e.target.checked })} />
+            </div>
+          </>
+        )}
+        <Field label={plot ? 'Plot area (sq ft)' : 'Saleable area (sq ft)'} required error={errors.areaSqft} hint={sidesArea ? 'Length × breadth' : undefined}>
+          <Input inputMode="decimal" value={sidesArea ?? d.area} readOnly={!!sidesArea} onChange={(e) => set({ area: e.target.value })} />
         </Field>
         <Field label="Carpet area (sq ft)" hint="As per RERA" error={errors.carpetAreaSqft}>
           <Input inputMode="decimal" value={d.carpet} onChange={(e) => set({ carpet: e.target.value })} />

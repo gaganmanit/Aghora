@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { z } from 'zod';
-import { ERROR_MESSAGES, geofenceRule, PROJECT_STATUSES, projectCreateSchema, projectPatchSchema, projectReraSchema } from '@aghora/shared';
+import { ERROR_MESSAGES, geofenceRule, gstSchemeOf, PROJECT_STATUSES, projectCreateSchema, projectPatchSchema, projectReraSchema } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { auditContext, writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, requireRole } from '../auth/guard.js';
 import type { DbOrTx } from '../db/client.js';
 import { accounts } from '../db/schema/accounting.js';
+import { salesInvoices } from '../db/schema/bills.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
@@ -23,6 +24,9 @@ async function assertClient(db: DbOrTx, partyId: string | null | undefined): Pro
     .where(and(eq(parties.id, partyId), eq(parties.type, 'client')));
   if (!row) throw new DomainError('UNKNOWN_CLIENT', 400, 'Client party does not exist');
 }
+
+/** Pass 13, 2.7: the project with its GST scheme as read (a turnkey project left empty is works with credit). */
+const withScheme = <P extends typeof projects.$inferSelect>(p: P) => ({ ...p, gstSchemeShown: gstSchemeOf(p) });
 
 function codeTaken(err: unknown): unknown {
   return isUniqueViolation(err, 'projects_code_unique')
@@ -42,11 +46,12 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     const { role, projectIds } = req.user;
     const { status } = listQuery.parse(req.query);
     if (role === 'supervisor' && projectIds.length === 0) return [];
-    return app.db
+    const rows = await app.db
       .select()
       .from(projects)
       .where(and(role === 'supervisor' ? inArray(projects.id, projectIds) : undefined, status ? eq(projects.status, status) : undefined))
       .orderBy(projects.code);
+    return rows.map(withScheme);
   });
 
   app.get('/api/projects/:id', { preHandler: app.authenticate }, async (req) => {
@@ -54,7 +59,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
     assertProjectAccess(req.user, id);
     const [row] = await app.db.select().from(projects).where(eq(projects.id, id));
     if (!row) throw notFound();
-    return row;
+    return withScheme(row);
   });
 
   app.post('/api/projects', { preHandler: write }, async (req, reply) => {
@@ -66,7 +71,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'projects', entityId: row!.id, after: row });
         return row!;
       });
-      return reply.status(201).send(created);
+      return reply.status(201).send(withScheme(created));
     } catch (err) {
       throw codeTaken(err);
     }
@@ -89,9 +94,16 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
         if (merged.type !== 'development' && before.reraAccountId) throw new DomainError('NOT_A_DEVELOPMENT_PROJECT', 422, ERROR_MESSAGES.NOT_A_DEVELOPMENT_PROJECT);
         z.object({}).passthrough().superRefine((_, ctx) => geofenceRule(merged, ctx)).parse({});
         if (patch.clientPartyId !== undefined) await assertClient(tx, patch.clientPartyId);
+        // Pass 13, 2.7: once the project has an approved invoice, only the owner changes its GST scheme.
+        const schemeChanged = patch.gstScheme !== undefined && (patch.gstScheme ?? null) !== before.gstScheme;
+        if (schemeChanged && req.user.role !== 'owner') {
+          const [posted] = await tx.select({ id: salesInvoices.id }).from(salesInvoices).where(and(eq(salesInvoices.projectId, id), inArray(salesInvoices.status, ['posted', 'cancelled']))).limit(1);
+          if (posted) throw new DomainError('GST_SCHEME_NEEDS_OWNER', 403, ERROR_MESSAGES.GST_SCHEME_NEEDS_OWNER);
+        }
         const [after] = await tx.update(projects).set(patch).where(eq(projects.id, id)).returning();
         await writeAudit(tx, { ...auditContext(req), action: 'update', entity: 'projects', entityId: id, before, after });
-        return after!;
+        if (schemeChanged) await writeAudit(tx, { ...auditContext(req), action: 'gst_scheme', entity: 'projects', entityId: id, before: { gstScheme: before.gstScheme }, after: { gstScheme: after!.gstScheme } });
+        return withScheme(after!);
       });
     } catch (err) {
       throw codeTaken(err);

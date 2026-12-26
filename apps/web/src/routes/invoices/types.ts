@@ -29,6 +29,8 @@ export interface InvoiceSummary {
   recipientAddress?: string | null;
   /** Billing milestone this invoice is for; approval waits while quality holds it. */
   milestone?: string | null;
+  /** Pass 13, 2.7: a bill of supply (land, no GST, BOS series) or a tax invoice. */
+  documentKind?: 'tax_invoice' | 'bill_of_supply';
   status: DocStatus;
   /** The GST invoice number once posted (SI/26-27/00001). */
   docNo: string | null;

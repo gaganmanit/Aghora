@@ -26,6 +26,7 @@ export const LEAD_SOURCES = ['walk_in', 'referral', 'website', 'social', 'channe
 export const SALE_PATHS = ['turnkey', 'unit'] as const;
 export const UNIT_STATUSES = ['available', 'held', 'booked', 'sold'] as const;
 export const UNIT_SHARES = ['sale', 'landowner'] as const;
+export const UNIT_KINDS = ['flat', 'house', 'plot', 'shop'] as const;
 export const BOOKING_STAGES = ['pre_booking', 'booked', 'cancelled'] as const;
 export const COMMISSION_STATUSES = ['accrued', 'eligible', 'approved', 'paid', 'cancelled'] as const;
 export const LOST_REASONS = ['price', 'other_builder', 'budget', 'postponed', 'plot', 'no_response', 'other'] as const;
@@ -471,9 +472,21 @@ export const units = pgTable(
     landownerNote: text('landowner_note'),
     /** The live booking (pre-booking or booked) holding the unit. */
     bookingId: uuid('booking_id'),
+    /** Pass 13, 2.7: flat, house, plot or shop; the plot fields are for a plot only. */
+    kind: text('kind', { enum: UNIT_KINDS }).notNull().default('flat'),
+    plotLengthFt: numeric('plot_length_ft', { precision: 12, scale: 3 }),
+    plotBreadthFt: numeric('plot_breadth_ft', { precision: 12, scale: 3 }),
+    roadWidthFt: numeric('road_width_ft', { precision: 8, scale: 2 }),
+    corner: boolean('corner').notNull().default(false),
+    khasraNo: text('khasra_no'),
     ...created(),
   },
   (t) => [
+    check('units_kind_check', sql`${t.kind} in ('flat', 'house', 'plot', 'shop')`),
+    check(
+      'units_plot_check',
+      sql`(${t.plotLengthFt} is null or ${t.plotLengthFt} > 0) and (${t.plotBreadthFt} is null or ${t.plotBreadthFt} > 0) and (${t.roadWidthFt} is null or ${t.roadWidthFt} > 0) and (${t.kind} = 'plot' or (${t.plotLengthFt} is null and ${t.plotBreadthFt} is null and ${t.roadWidthFt} is null and ${t.khasraNo} is null and not ${t.corner}))`,
+    ),
     unique('units_project_no_unique').on(t.projectId, t.unitNo),
     check('units_status_check', sql`${t.status} in ('available', 'held', 'booked', 'sold')`),
     check('units_booking_check', sql`(${t.status} = 'available') = (${t.bookingId} is null)`),

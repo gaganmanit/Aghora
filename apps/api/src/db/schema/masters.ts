@@ -16,6 +16,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 export const PROJECT_TYPES = ['turnkey', 'development'] as const;
+export const GST_SCHEMES = ['works_with_credit', 'residential_no_credit', 'land_sale'] as const;
 export const PROJECT_STATUSES = ['active', 'closed'] as const;
 export const PARTY_TYPES = ['client', 'vendor', 'contractor', 'labour', 'partner'] as const;
 export type PartyType = (typeof PARTY_TYPES)[number];
@@ -114,12 +115,15 @@ export const projects = pgTable(
     reraExemptReason: text('rera_exempt_reason'),
     /** Pass 11, 2.5: the filed paper for the exemption, if there is one; references dms_documents. */
     reraExemptDocumentId: uuid('rera_exempt_document_id'),
+    /** Pass 13, 2.7: how GST works on the project's sales (CA to confirm); null keeps today's rules. */
+    gstScheme: text('gst_scheme', { enum: GST_SCHEMES }),
   },
   (t) => [
     check('projects_type_check', sql`${t.type} in ('turnkey', 'development')`),
     check('projects_status_check', sql`${t.status} in ('active', 'closed')`),
     /** Review M-3 (0075): one RERA account per project. */
     uniqueIndex('projects_rera_account_unique').on(t.reraAccountId).where(sql`${t.reraAccountId} is not null`),
+    check('projects_gst_scheme_check', sql`${t.gstScheme} is null or ${t.gstScheme} in ('works_with_credit', 'residential_no_credit', 'land_sale')`),
     check('projects_rera_exempt_reason_check', sql`${t.reraExemptReason} is null or length(btrim(${t.reraExemptReason})) between 10 and 300`),
   ],
 );

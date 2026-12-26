@@ -60,6 +60,12 @@ type B2bRow = Gstr1['b2b'][number] & RateRow & { key: string };
 type NoteRow = Gstr1CreditNote & RateRow & { key: string };
 
 /** Review I-5: where a credit note goes on the portal. */
+const SUPPLY_LABEL = {
+  inter_registered: 'Inter-state, registered',
+  intra_registered: 'Intra-state, registered',
+  inter_unregistered: 'Inter-state, unregistered',
+  intra_unregistered: 'Intra-state, unregistered',
+} as const;
 const NOTE_TABLE: Record<Gstr1CreditNote['table'], string> = { cdnr: 'CDNR', cdnur: 'CDNUR', b2cs: 'In B2C others' };
 /** The portal's place of supply, "23-Madhya Pradesh". */
 const portalState = (code: string) => (GST_STATE[code] ? `${code}-${GST_STATE[code]}` : code);
@@ -71,7 +77,8 @@ export function OutwardTab({ period }: { period: string }) {
   const g = q.data;
   if (q.isPending || !g) return <DataTable columns={[{ header: 'Invoice', cell: () => null }]} rows={[]} rowKey={() => ''} loading />;
   const creditNotes = g.creditNotes ?? [];
-  if (g.totals.invoiceCount === 0 && g.advancesReceived.length === 0 && g.advancesAdjusted.length === 0 && creditNotes.length === 0)
+  const exempt = g.exemptNonGst?.rows ?? [];
+  if (g.totals.invoiceCount === 0 && exempt.length === 0 && g.advancesReceived.length === 0 && g.advancesAdjusted.length === 0 && creditNotes.length === 0)
     return <EmptyState bordered icon={FileText} title={`No tax invoices in ${period}`} description="Approved sales invoices of the month are summarised here the way GSTR-1 asks for them." />;
 
   // Pass 10, 1.6: older servers send only the single map; treat it as all B2C then.
@@ -296,13 +303,29 @@ export function OutwardTab({ period }: { period: string }) {
             ]}
           />
         </Section>
+        {exempt.length > 0 && (
+          <Section title="Nil rated, exempted and non-GST (table 8)" description="Bills of supply for the sale of land, outside GST. CA to confirm." count={exempt.length}>
+            <DataTable
+              bare
+              label="Nil rated, exempted and non-GST"
+              rows={exempt}
+              rowKey={(r) => r.supply}
+              columns={[
+                { header: 'Supply', cell: (r) => <span className="whitespace-nowrap">{SUPPLY_LABEL[r.supply]}</span> },
+                { header: 'Nil rated', numeric: true, hideOnSmall: true, cell: (r) => <Money paise={r.nilPaise} /> },
+                { header: 'Exempted', numeric: true, hideOnSmall: true, cell: (r) => <Money paise={r.exemptPaise} /> },
+                { header: 'Non-GST', numeric: true, cell: (r) => <Money paise={r.nonGstPaise} /> },
+              ]}
+            />
+          </Section>
+        )}
         <Section title="Documents issued (table 13)" description="Invoice and receipt voucher number series used this month." count={g.documents.length}>
           <p className="px-4 pt-3 text-xs text-amber-800 md:px-5">CA to confirm which series belong in table 13.</p>
           <DataTable
             bare
             label="Documents issued"
             rows={g.documents}
-            rowKey={(r) => r.nature}
+            rowKey={(r) => `${r.nature}:${r.from}`}
             empty="No documents."
             columns={[
               { header: 'Nature', cell: (r) => r.nature },

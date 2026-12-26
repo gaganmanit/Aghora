@@ -1,11 +1,13 @@
 import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
 import {
+  BILL_OF_SUPPLY_PREFIX,
   ERROR_MESSAGES,
   SALES_INVOICE_PREFIX,
   salesInvoiceAmounts,
   salesInvoiceCreateSchema,
   type DocStatus,
   type SalesInvoiceCreate,
+  type SalesDocumentKind,
   type SalesInvoicePatch,
 } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
@@ -21,7 +23,7 @@ import {
 import { writeAudit, type AuditEvent } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoiceLines, salesInvoices, type SalesInvoiceLineRow } from '../db/schema/bills.js';
-import { parties } from '../db/schema/masters.js';
+import { parties, projects } from '../db/schema/masters.js';
 import { worksBills } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -35,6 +37,15 @@ type AuditInfo = Pick<AuditEvent, 'ip' | 'device'>;
 interface PreparedInvoice {
   header: Omit<typeof salesInvoices.$inferInsert, 'id' | 'createdBy' | 'status'>;
   lines: Array<Omit<typeof salesInvoiceLines.$inferInsert, 'id' | 'invoiceId'>>;
+}
+
+/**
+ * Pass 13, 2.7: on a land-sale project, an invoice with no GST on any line is a bill of supply
+ * (series BOS); anything else, a development charge with GST included, is a tax invoice.
+ */
+async function documentKindOf(db: DbOrTx, projectId: string, gstRates: readonly number[]): Promise<SalesDocumentKind> {
+  const [p] = await db.select({ gstScheme: projects.gstScheme }).from(projects).where(eq(projects.id, projectId));
+  return p?.gstScheme === 'land_sale' && gstRates.every((r) => r === 0) ? 'bill_of_supply' : 'tax_invoice';
 }
 
 /**
@@ -56,6 +67,7 @@ async function prepareInvoice(db: DbOrTx, input: SalesInvoiceCreate): Promise<Pr
       placeOfSupply: input.placeOfSupply,
       milestone: input.milestone?.trim() || null,
       notes: input.notes ?? null,
+      documentKind: await documentKindOf(db, input.projectId, input.lines.map((l) => l.gstBps)),
       interState,
       taxablePaise: totals.taxablePaise,
       cgstPaise: totals.cgstPaise,
@@ -104,6 +116,8 @@ const headerColumns = {
   invoiceDate: salesInvoices.invoiceDate,
   placeOfSupply: salesInvoices.placeOfSupply,
   milestone: salesInvoices.milestone,
+  /** Pass 13, 2.7: 'bill_of_supply' (land, no GST, BOS series) or 'tax_invoice'. */
+  documentKind: salesInvoices.documentKind,
   interState: salesInvoices.interState,
   notes: salesInvoices.notes,
   recipientName: salesInvoices.recipientName,
@@ -171,6 +185,7 @@ const VIEW_HEADER = [
   'invoiceDate',
   'placeOfSupply',
   'milestone',
+  'documentKind',
   'interState',
   'notes',
   'status',
@@ -326,11 +341,14 @@ registerDocType<WorkflowDoc>(DOC_TYPE, {
         "This invoice charges GST but the company's GSTIN is not set. The owner must enter it in Settings before the invoice can be approved.",
       );
     }
+    // Pass 13, 2.7: the kind (and so the series) is fixed at approval, from the project's scheme then.
+    const documentKind = await documentKindOf(tx, invoice.projectId, invoice.lines.map((l) => l.gstBps));
     // The recipient as billed is frozen with the posting, in the same transaction.
     const [party] = await tx.select().from(parties).where(eq(parties.id, invoice.partyId));
     await tx
       .update(salesInvoices)
       .set({
+        documentKind,
         recipientName: party!.name,
         recipientGstin: party!.gstin,
         recipientStateCode: party!.stateCode,
@@ -341,10 +359,10 @@ registerDocType<WorkflowDoc>(DOC_TYPE, {
       tx,
       {
         date: invoice.invoiceDate,
-        narration: `Sales invoice to ${invoice.partyName}`,
+        narration: `${documentKind === 'bill_of_supply' ? 'Bill of supply' : 'Sales invoice'} to ${invoice.partyName}`,
         sourceType: DOC_TYPE,
         sourceId: invoice.id,
-        prefix: SALES_INVOICE_PREFIX,
+        prefix: documentKind === 'bill_of_supply' ? BILL_OF_SUPPLY_PREFIX : SALES_INVOICE_PREFIX,
         lines: await invoiceJournalLines(tx, invoice),
       },
       actor,

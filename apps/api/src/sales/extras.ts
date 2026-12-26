@@ -21,6 +21,7 @@ import { dmsDocuments } from '../db/schema/dms.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { bookingExtraLines, bookingExtras, bookings, units } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
+import { getSetting } from '../masters/settings.js';
 import { agreeExtraLines, assertExtraWithdrawable, extraCostPaise, extraLinesOf, hasExtraLines, prepareExtraLines } from '../works/extraLines.js';
 import { isWorksBooking } from '../works/jobLines.js';
 import { signedNoDemand, worksAccountSigned } from '../works/signedAccount.js';
@@ -119,8 +120,11 @@ export async function raiseExtraDemand(
   actor: Actor,
   audit: AuditInfo = {},
 ) {
-  const [project] = await tx.select({ stateCode: projects.stateCode }).from(projects).where(eq(projects.id, b.projectId));
+  const [project] = await tx.select({ stateCode: projects.stateCode, gstScheme: projects.gstScheme }).from(projects).where(eq(projects.id, b.projectId));
   const [unit] = b.unitId ? await tx.select({ unitNo: units.unitNo }).from(units).where(eq(units.id, b.unitId)) : [];
+  // Pass 13, 2.7: on a land-sale project the plot is sold without GST, but a development charge
+  // (an agreed extra) is a taxable service, billed on a tax invoice at its own rate. CA to confirm.
+  const gstBps = project!.gstScheme === 'land_sale' ? await getSetting<number>(tx, 'sales.land_extra_gst_bps') : b.gstBps;
   const invoice = await createSalesInvoice(
     tx,
     {
@@ -130,7 +134,7 @@ export async function raiseExtraDemand(
       // Construction services are supplied where the property is.
       placeOfSupply: project!.stateCode,
       notes: `Extra ${e.extraNo} under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}, agreed by the client${input.dueDate ? `, due ${input.dueDate}` : ''}${input.note ? `, ${input.note}` : ''}`,
-      lines: [{ description: `Extra ${e.extraNo}: ${e.description}`, sac: DEFAULT_SAC, taxablePaise: e.amountPaise, gstBps: b.gstBps }],
+      lines: [{ description: `Extra ${e.extraNo}: ${e.description}`, sac: DEFAULT_SAC, taxablePaise: e.amountPaise, gstBps }],
     },
     actor,
     audit,

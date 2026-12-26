@@ -76,5 +76,20 @@ describe('Pass 13 Group 2 migrations', () => {
       const check = await fixture.db.execute<{ def: string }>(sql`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'leads_referrer_check'`);
       expect(check.rows[0]!.def).toContain('referral');
     });
+
+    it('0173: run twice, every unit a flat, every invoice a tax invoice, and a bill of supply cannot carry GST', async () => {
+      const cols = await fixture.db.execute<{ table_name: string; column_name: string; column_default: string | null }>(
+        sql`select table_name, column_name, column_default from information_schema.columns where (table_name, column_name) in (('units','kind'),('sales_invoices','document_kind'),('projects','gst_scheme')) order by table_name`,
+      );
+      expect(cols.rows).toEqual([
+        { table_name: 'projects', column_name: 'gst_scheme', column_default: null },
+        { table_name: 'sales_invoices', column_name: 'document_kind', column_default: "'tax_invoice'::text" },
+        { table_name: 'units', column_name: 'kind', column_default: "'flat'::text" },
+      ]);
+      const check = await fixture.db.execute<{ def: string }>(sql`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'sales_invoices_document_kind_check'`);
+      expect(check.rows[0]!.def).toContain('cgst_paise = 0');
+      const setting = await fixture.db.execute<{ n: number }>(sql`select count(*)::int as n from settings where key = 'sales.land_extra_gst_bps'`);
+      expect(setting.rows[0]!.n).toBe(1);
+    });
   });
 });

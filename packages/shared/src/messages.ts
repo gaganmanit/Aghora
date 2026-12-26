@@ -740,4 +740,10 @@ export const ERROR_MESSAGES = {
   /** 2.6 */
   REFERRER_NOT_REFERRAL: 'Only a lead that came by referral can name who sent it. Set the source to Referral, or clear Referred by.',
   REFERRER_NOT_CLIENT: 'Pick one of our clients as the person who sent this lead.',
+  /** 2.7 */
+  LAND_SALE_NO_GST: 'This project sells land, which is billed without GST on a bill of supply (CA to confirm). Set the GST rate to 0%, or change the project\'s GST scheme.',
+  GST_SCHEME_NEEDS_OWNER: 'This project already has an approved invoice, so only the owner can change its GST scheme.',
+  PLOT_FIELDS_ONLY_FOR_PLOT: 'Length, breadth, road width, corner and khasra number are for a plot. Set the unit kind to Plot, or clear them.',
+  PLOT_AREA_NOT_LENGTH_BREADTH: (area: string) => `A plot's area is its length × breadth, ${area} sq ft here. Clear the area or enter ${area}.`,
+  UNIT_AREA_REQUIRED: 'Enter the area, or for a plot its length and breadth.',
 } as const;

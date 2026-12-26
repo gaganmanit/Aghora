@@ -32,6 +32,23 @@ export function msmeDueDate(billDate: string, creditDays: number | null): string
 
 export const PROJECT_TYPES = ["turnkey", "development"] as const;
 export const PROJECT_STATUSES = ["active", "closed"] as const;
+/**
+ * Pass 13, 2.7 (research J1): how GST works on a project's sales. works_with_credit: works contract
+ * with input credit (a turnkey or works project left empty reads as this); residential_no_credit:
+ * flats or houses at the unit rate (`sales.unit_gst_bps`) without input credit; land_sale: bare
+ * land on a bill of supply with no GST, development charges billed apart with GST. CA to confirm.
+ */
+export const GST_SCHEMES = ["works_with_credit", "residential_no_credit", "land_sale"] as const;
+export type GstScheme = (typeof GST_SCHEMES)[number];
+export const GST_SCHEME_LABEL: Record<GstScheme, string> = {
+  works_with_credit: "Works contract, with input credit",
+  residential_no_credit: "Flats or houses, without input credit",
+  land_sale: "Sale of land: bill of supply, no GST",
+};
+/** A project's scheme as read: a turnkey project left empty is works_with_credit; a development project left empty has none (today's rules). */
+export function gstSchemeOf(p: { type: (typeof PROJECT_TYPES)[number]; gstScheme?: GstScheme | null }): GstScheme | null {
+  return p.gstScheme ?? (p.type === "turnkey" ? "works_with_credit" : null);
+}
 export const PARTY_TYPES = ["client", "vendor", "contractor", "labour", "partner"] as const;
 
 /** Pass 8, 4.2: a labourer's skill, as the minimum wage notification groups them. */
@@ -199,6 +216,8 @@ const projectFields = {
   siteAddress: text(500),
   stateCode,
   ...geofence,
+  /** Pass 13, 2.7: CA to confirm; empty keeps today's behaviour. */
+  gstScheme: z.enum(GST_SCHEMES).nullish(),
 };
 
 export const projectCreateSchema = z.object(projectFields).strict().superRefine(geofenceRule);
@@ -249,6 +268,8 @@ export const SETTING_SCHEMAS = {
   "sales.gst_bps": z.number().int().min(0).max(10000),
   /** GST on residential unit sales in our developments (bps). CA to confirm. */
   "sales.unit_gst_bps": z.number().int().min(0).max(10000),
+  /** Pass 13, 2.7: GST on an agreed extra (a development charge) on a land-sale project; CA to confirm. */
+  "sales.land_extra_gst_bps": z.number().int().min(0).max(10000),
   "sales.quote_validity_days": z.number().int().min(1).max(365),
   /** A manager may approve quotations discounted up to this far off the rate card (bps); null: only the owner approves discounts. */
   "sales.manager_discount_limit_bps": z.number().int().min(0).max(10000).nullable(),

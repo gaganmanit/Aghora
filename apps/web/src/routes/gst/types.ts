@@ -120,7 +120,9 @@ export interface Gstr1 {
   advancesAdjusted: Array<{ placeOfSupply: string } & RateRow>;
   /** Review I-5: table 9B, posted credit notes of the month. `table` is where each goes on the portal. */
   creditNotes?: Gstr1CreditNote[];
-  totals: { b2b: Omit<RateRow, 'gstBps'>; b2cl: Omit<RateRow, 'gstBps'>; b2cs: Omit<RateRow, 'gstBps'>; all: Omit<RateRow, 'gstBps'>; creditNotes?: Omit<RateRow, 'gstBps'>; invoiceCount: number };
+  /** Pass 13, 2.7: table 8, nil rated, exempted and non-GST supplies (bills of supply for land). */
+  exemptNonGst?: { rows: Array<{ supply: 'inter_registered' | 'intra_registered' | 'inter_unregistered' | 'intra_unregistered'; nilPaise: number; exemptPaise: number; nonGstPaise: number }>; billsOfSupply: number };
+  totals: { b2b: Omit<RateRow, 'gstBps'>; b2cl: Omit<RateRow, 'gstBps'>; b2cs: Omit<RateRow, 'gstBps'>; all: Omit<RateRow, 'gstBps'>; creditNotes?: Omit<RateRow, 'gstBps'>; invoiceCount: number; exemptNonGst?: number };
 }
 
 export interface Gstr1CreditNote {
