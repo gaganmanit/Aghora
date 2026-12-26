@@ -14,6 +14,7 @@ import { openHires } from '../inventory/hires.js';
 import { projectCloseCheck } from '../masters/projectClose.js';
 import { clientBalanceOfBooking, handoverOfBooking } from '../quality/handovers.js';
 import { siteEvidence } from '../sales/bookings.js';
+import { buyersMoneyOf } from '../sales/buyersMoney.js';
 import { watchedCompletionSql } from '../sales/bookingDates.js';
 
 /**
@@ -283,11 +284,14 @@ export async function handoverReadiness(db: DbOrTx, q: { projectId?: string | un
               : 'Final account: not signed';
         const owed = b.duePaise + b.notDemandedPaise;
         const inApproval = b.inApprovalPaise ? ` (${rupeesText(b.inApprovalPaise)} in approval)` : '';
+        // Pass 13, 2.8: the buyer's money for stamp duty and registry is paid out (or returned) before the keys.
+        const held = (await buyersMoneyOf(db, r.id)).heldPaise;
+        const heldText = held > 0 ? ` Buyer's money held: ${rupeesText(held)}, still to pay out.` : held < 0 ? ` Paid ahead for the buyer: ${rupeesText(-held)}, still to collect.` : '';
         return {
-          state: owed > 0 ? 'open' : 'done',
-          detail: owed > 0 ? `Due now ${rupeesText(b.duePaise)}; not demanded ${rupeesText(b.notDemandedPaise)}${inApproval}. ${final}` : `Nothing owed. ${final}`,
+          state: owed > 0 || held !== 0 ? 'open' : 'done',
+          detail: (owed > 0 ? `Due now ${rupeesText(b.duePaise)}; not demanded ${rupeesText(b.notDemandedPaise)}${inApproval}. ${final}` : `Nothing owed. ${final}`) + heldText,
           who: 'Accountant',
-          amountPaise: owed,
+          amountPaise: owed || Math.abs(held),
           link: `/bookings/${r.id}/statement`,
           actions: owed > 0 ? act('Raise demand', `/bookings/${r.id}`) : [],
         };

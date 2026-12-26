@@ -91,5 +91,20 @@ describe('Pass 13 Group 2 migrations', () => {
       const setting = await fixture.db.execute<{ n: number }>(sql`select count(*)::int as n from settings where key = 'sales.land_extra_gst_bps'`);
       expect(setting.rows[0]!.n).toBe(1);
     });
+
+    it('0174: run twice, one 2190 for the buyers, and a receipt may be for the buyer', async () => {
+      // A migrated database before the seed: the group as production has it, then the file twice.
+      await fixture.db.execute(sql.raw(`insert into accounts(code, system_key, name, kind, is_group) select '2100', '2100', 'Current Liabilities', 'liability', true where not exists (select 1 from accounts where system_key = '2100')`));
+      const text = readFileSync(join(MIGRATIONS_DIR, '0174_booking_pass_through.sql'), 'utf8');
+      for (let i = 0; i < 2; i++) for (const statement of text.split('--> statement-breakpoint')) if (statement.trim()) await fixture.db.execute(sql.raw(statement));
+      const acc = await fixture.db.execute<{ n: number; name: string; control_party_type: string; requires_project: boolean }>(
+        sql`select count(*) over ()::int as n, name, control_party_type, requires_project from accounts where system_key = '2190'`,
+      );
+      expect(acc.rows).toEqual([{ n: 1, name: "Buyers' money for registry and stamp duty", control_party_type: 'client', requires_project: true }]);
+      const check = await fixture.db.execute<{ def: string }>(sql`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'booking_receipts_kind_check'`);
+      expect(check.rows).toHaveLength(1);
+      expect(check.rows[0]!.def).toContain('pass_through');
+      expect(check.rows[0]!.def).toContain('advance_adjustment');
+    });
   });
 });

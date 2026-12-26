@@ -598,7 +598,7 @@ export const bookingReceipts = pgTable(
       .notNull()
       .unique()
       .references(() => vouchers.id),
-    kind: text('kind', { enum: ['token', 'payment', 'advance_adjustment'] }).notNull(),
+    kind: text('kind', { enum: ['token', 'payment', 'advance_adjustment', 'pass_through'] }).notNull(),
     requestId: uuid('request_id'),
     requestFingerprint: text('request_fingerprint'),
     /** The gross credited to the client. */
@@ -615,7 +615,7 @@ export const bookingReceipts = pgTable(
     check('booking_receipts_tds_check', sql`${t.tdsPaise} >= 0 and ${t.tdsPaise} < ${t.amountPaise}`),
     check('booking_receipts_tds_section_check', sql`${t.tdsSection} in ('194-IA', '194C')`),
     check('booking_receipts_tds_pair_check', sql`(${t.tdsPaise} = 0) = (${t.tdsSection} is null)`),
-    check('booking_receipts_kind_check', sql`${t.kind} in ('token', 'payment', 'advance_adjustment')`),
+    check('booking_receipts_kind_check', sql`${t.kind} in ('token', 'payment', 'advance_adjustment', 'pass_through')`),
     index('booking_receipts_booking_idx').on(t.bookingId),
     check('booking_receipts_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
     uniqueIndex('booking_receipts_request_unique').on(t.bookingId, t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
@@ -1320,4 +1320,39 @@ export const afterJobAsks = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('after_job_asks_party_idx').on(t.partyId, t.dueOn)],
+);
+
+/**
+ * Pass 13, 2.8 (research J2): a charge paid for the buyer (stamp duty, registry fee, an electricity
+ * deposit) on the buyer's written authority (a Documents entry under the buyer). Received to 2190
+ * and paid out from it by a payment voucher; never revenue, GST or the agreement value.
+ */
+export const bookingPassThrough = pgTable(
+  'booking_pass_through',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id')
+      .notNull()
+      .references(() => bookings.id),
+    what: text('what').notNull(),
+    paidTo: text('paid_to').notNull(),
+    amountPaise: money('amount_paise'),
+    authorityDocumentId: uuid('authority_document_id')
+      .notNull()
+      .references(() => dmsDocuments.id),
+    paidVoucherId: uuid('paid_voucher_id').references(() => vouchers.id),
+    withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+    withdrawnBy: uuid('withdrawn_by').references(() => users.id),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('booking_pass_through_amount_check', sql`${t.amountPaise} > 0`),
+    check('booking_pass_through_text_check', sql`length(btrim(${t.what})) between 3 and 120 and length(btrim(${t.paidTo})) between 3 and 120`),
+    check('booking_pass_through_withdrawn_check', sql`(${t.withdrawnAt} is null) = (${t.withdrawnBy} is null)`),
+    index('booking_pass_through_booking_idx').on(t.bookingId),
+    uniqueIndex('booking_pass_through_voucher_unique').on(t.paidVoucherId).where(sql`${t.paidVoucherId} is not null`),
+  ],
 );

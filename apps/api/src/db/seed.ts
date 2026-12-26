@@ -66,6 +66,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '2170', name: 'Goods Received Not Billed', parent: '2100', requiresProject: true },
   /** Pass 10, 2.5: billed ahead of the work earned at 31 March; per project. */
   { code: '2180', name: 'Billed ahead of work', parent: '2100', requiresProject: true },
+  /** Pass 13, 2.8: stamp duty, registry fees and the like received for a buyer and paid out for them (0174); per buyer and project, never revenue. */
+  { code: '2190', name: "Buyers' money for registry and stamp duty", parent: '2100', controlPartyType: 'client', requiresProject: true },
   /** Approved channel partner commission (net of TDS) until paid. */
   { code: '2400', name: 'Channel Partner Commission Payable', parent: '2100' },
   /** Pass 13, 1.2: site spends a supervisor paid from his own UPI, until the office repays them (0161; the rows are the sub-ledger). */

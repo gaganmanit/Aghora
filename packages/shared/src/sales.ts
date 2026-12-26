@@ -342,7 +342,8 @@ export const BOOKING_STAGES = ["pre_booking", "booked", "cancelled"] as const;
 export type BookingStage = (typeof BOOKING_STAGES)[number];
 export const BOOKING_STAGE_LABEL: Record<BookingStage, string> = { pre_booking: "Pre-booking", booked: "Booked", cancelled: "Cancelled" };
 
-export const BOOKING_RECEIPT_KINDS = ["token", "payment", "advance_adjustment"] as const;
+/** Pass 13, 2.8: pass_through is money received for the buyer (stamp duty, registry), to 2190, never the price. */
+export const BOOKING_RECEIPT_KINDS = ["token", "payment", "advance_adjustment", "pass_through"] as const;
 export type BookingReceiptKind = (typeof BOOKING_RECEIPT_KINDS)[number];
 
 /**
@@ -359,6 +360,10 @@ export type ReceiptTdsSection = (typeof RECEIPT_TDS_SECTIONS)[number];
 export const TDS_RECEIVABLE_ACCOUNT = "1180";
 export const CLIENT_DEBTORS_ACCOUNT = "1130";
 export const CLIENT_ADVANCES_ACCOUNT = "2160";
+/** Pass 13, 2.8: buyers' money for registry and stamp duty, received and paid out for them. */
+export const BUYERS_MONEY_ACCOUNT = "2190";
+/** Pass 13, 2.8: the heading of money paid for the buyer on a demand. CA to confirm which charges qualify. */
+export const PASS_THROUGH_HEADING = "Paid on your behalf (not part of the price)";
 export const TDS_PAYABLE_ACCOUNT = "2140";
 export const JV_DEPOSIT_ACCOUNT = "1400";
 export const JV_ADVANCE_ACCOUNT = "1410";

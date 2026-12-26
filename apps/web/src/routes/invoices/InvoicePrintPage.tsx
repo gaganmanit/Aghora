@@ -1,4 +1,4 @@
-import { amountInWords, BILL_OF_SUPPLY_NOTE, formatINR } from '@aghora/shared';
+import { amountInWords, BILL_OF_SUPPLY_NOTE, formatINR, PASS_THROUGH_HEADING } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -27,6 +27,12 @@ export function InvoicePrintPage({ id }: { id: string }) {
     queryKey: [...invoiceKey(id), 'upi'],
     queryFn: () => api<{ unpaidPaise: number; upiUri: string | null }>(`/api/sales-invoices/${id}/upi`),
     enabled: q.data?.status === 'posted',
+    retry: false,
+  });
+  // Pass 13, 2.8: money the buyer still owes for charges we pay on their behalf, outside this invoice.
+  const passQ = useQuery({
+    queryKey: [...invoiceKey(id), 'pass-through'],
+    queryFn: () => api<{ items: Array<{ what: string; paidTo: string; amountPaise: number }>; owedPaise: number }>(`/api/sales-invoices/${id}/pass-through`),
     retry: false,
   });
   const partiesQ = useParties();
@@ -219,6 +225,23 @@ export function InvoicePrintPage({ id }: { id: string }) {
             </dl>
           </section>
         </div>
+
+        {!!passQ.data?.items.length && (
+          <section aria-label={PASS_THROUGH_HEADING} className="mt-4 rounded border border-slate-300 px-3 py-2 break-inside-avoid print:border-slate-500">
+            <h2 className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">{PASS_THROUGH_HEADING}</h2>
+            <ul className="mt-1 space-y-0.5">
+              {passQ.data.items.map((i, n) => (
+                <li key={n} className="flex justify-between gap-4">
+                  <span>
+                    {i.what}, paid to {i.paidTo}
+                  </span>
+                  <span className="tabular-nums">{formatINR(i.amountPaise)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 font-medium">Still to pay us for these: {formatINR(passQ.data.owedPaise)}. Not in the grand total above, and no GST.</p>
+          </section>
+        )}
 
         <footer className="mt-12 flex items-end justify-between gap-6 break-inside-avoid">
           <p className="max-w-[60%] text-[11px] text-slate-500">

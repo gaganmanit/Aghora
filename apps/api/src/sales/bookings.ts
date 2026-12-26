@@ -12,6 +12,7 @@ import {
   BOOKING_STAGES,
   bookingCancelSchema,
   bookingReceiptSchema, type BookingReceiptInput,
+  BUYERS_MONEY_ACCOUNT,
   CLIENT_ADVANCES_ACCOUNT,
   CLIENT_DEBTORS_ACCOUNT,
   DEFAULT_SAC,
@@ -44,6 +45,7 @@ import { attachmentsOf, todayIst } from '../approvals/workflow.js';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { createSalesInvoice } from '../bills/sales.js';
+import { buyersMoneyOf } from './buyersMoney.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { parties, projects } from '../db/schema/masters.js';
@@ -402,6 +404,8 @@ export async function getBooking(db: DbOrTx, id: string) {
       /** Everything received so far, token included (and money received before the ERP, Pass 11, 2.3). */
       collectedPaise: receivedPaise + tokenPaise,
     },
+    /** Pass 13, 2.8: the buyer's money for stamp duty and registry, outside the price: agreed, received, paid out, held. */
+    buyersMoney: await buyersMoneyOf(db, b.id),
   };
 }
 export type BookingDetail = Awaited<ReturnType<typeof getBooking>>;
@@ -428,15 +432,17 @@ export async function createBookingReceipt(tx: Tx, id: string, body: BookingRece
   if (tdsPaise >= body.amountPaise) throw new DomainError('TDS_TOO_HIGH', 422, ERROR_MESSAGES.TDS_TOO_HIGH);
   if (tdsPaise > 0 && !body.tdsSection) throw new DomainError('TDS_SECTION_REQUIRED', 422, ERROR_MESSAGES.TDS_SECTION_REQUIRED);
   const tdsSection = tdsPaise > 0 ? body.tdsSection! : null;
+  // Pass 13, 2.8: the buyer's money for stamp duty or registry goes to 2190, in full, never to the price.
+  if (body.kind === 'pass_through' && tdsPaise > 0) throw new DomainError('PASS_THROUGH_NO_TDS', 422, ERROR_MESSAGES.PASS_THROUGH_NO_TDS);
   const [client] = await tx.select({ name: parties.name }).from(parties).where(eq(parties.id, b.clientPartyId));
-  const credit = await systemAccount(tx, body.kind === 'token' ? CLIENT_ADVANCES_ACCOUNT : CLIENT_DEBTORS_ACCOUNT);
+  const credit = await systemAccount(tx, body.kind === 'token' ? CLIENT_ADVANCES_ACCOUNT : body.kind === 'pass_through' ? BUYERS_MONEY_ACCOUNT : CLIENT_DEBTORS_ACCOUNT);
   const v = await createVoucher(
     tx,
     {
       type: 'receipt',
       date: body.date,
       instrumentRef: body.instrumentRef ?? null,
-      narration: body.narration ?? `${body.kind === 'token' ? 'Token / booking amount' : 'Stage payment'} from ${client!.name} for ${b.bookingNo}`,
+      narration: body.narration ?? `${body.kind === 'token' ? 'Token / booking amount' : body.kind === 'pass_through' ? 'Money for stamp duty and registry (paid on the buyer\'s behalf)' : 'Stage payment'} from ${client!.name} for ${b.bookingNo}`,
       projectId: b.projectId,
       lines: [
         { accountId: body.cashBankAccountId, debitPaise: body.amountPaise - tdsPaise },
@@ -489,6 +495,8 @@ export async function clientReceipt(db: DbOrTx, bookingId: string, receiptId: st
     tdsSection: r.tdsSection,
     stageName: r.kind === 'payment' && paidBefore < demandedPaise ? demanded.at(-1)!.name : null,
     chequeReturnedOn: returned?.returnedOn ?? null,
+    /** Pass 13, 2.8: money received to pay stamp duty or registry for the buyer, not part of the price. */
+    passThrough: r.kind === 'pass_through',
   };
 }
 

@@ -594,6 +594,8 @@ export interface BookingDetail {
   gstBps: number;
   /** Pass 13, 2.7: the GST rate on an agreed extra (a land-sale project's development charges have their own). */
   extraGstBps?: number;
+  /** Pass 13, 2.8: the buyer's money for stamp duty and registry, outside the price. */
+  buyersMoney?: { chargesPaise: number; receivedPaise: number; paidOutPaise: number; heldPaise: number; owedPaise: number };
   tokenAmountPaise: number | null;
   registeredOn: string | null;
   notes: string | null;

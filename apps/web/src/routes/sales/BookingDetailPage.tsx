@@ -61,6 +61,7 @@ import { SiteVisitPhotos } from './LeadPhotos';
 import { DoneWhen, StageSiteLinkDialog } from './StageSiteLink';
 import { AfterJobCard, ClientReferrals } from './AfterJob';
 import { BookingExtras } from './BookingExtras';
+import { PaidForBuyer } from './PaidForBuyer';
 import { BookingChoices } from './BookingChoices';
 import { BookingDates } from './BookingDates';
 import { BookingCredits } from './BookingCredits';
@@ -77,7 +78,7 @@ import { BookingMoneyCheck, BookingMoneyFeedback, readBookingMoneyRequest, useBo
 import { BillingModeCard, SITE_SOURCE_LABEL, StageTrigger, StageTriggerDialog, WorksBillsCard } from '../works/BillingMode';
 import type { WorksBookingDetail, WorksStageRow } from '../works/billTypes';
 
-const RECEIPT_LABEL: Record<BookingReceiptKind, string> = { token: 'Token / booking amount', payment: 'Stage payment', advance_adjustment: 'Advance adjusted' };
+const RECEIPT_LABEL: Record<BookingReceiptKind, string> = { token: 'Token / booking amount', payment: 'Stage payment', advance_adjustment: 'Advance adjusted', pass_through: 'For stamp duty / registry' };
 
 export function BookingDetailPage({ id }: { id: string }) {
   return <OfficeDetail section={BOOKINGS_PATH} record={bookingKey(id)}><BookingRecord id={id} /></OfficeDetail>;
@@ -232,6 +233,11 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
         </Money>
         <Money label="Due now" value={m.outstandingPaise} sub={m.outstandingPaise > 0 ? 'Demanded, not yet received' : 'Nothing due'} tone={m.outstandingPaise > 0 ? 'amber' : undefined} />
       </section>
+      {!!b.buyersMoney?.chargesPaise && (
+        <p className="-mt-2 mb-5 text-sm text-slate-600">
+          {b.buyersMoney.heldPaise >= 0 ? `Buyer's money held: ${formatINR(b.buyersMoney.heldPaise)}` : `Paid ahead for the buyer: ${formatINR(-b.buyersMoney.heldPaise)}`} (stamp duty and registry, not part of the price)
+        </p>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="min-w-0 space-y-5">
@@ -322,6 +328,8 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
 
           {works && (byMeasurement || !!wb.worksBills?.length) && <WorksBillsCard bookingId={b.id} bills={wb.worksBills ?? []} canRaise={live && byMeasurement && canDemand && writable} />}
           <BookingExtras b={b} writable={writable} />
+          {/* Pass 13, 2.8: stamp duty and registry paid for the buyer, outside the price. */}
+          <PaidForBuyer b={b} writable={writable} />
           <BookingCredits b={b} writable={writable} />
           <FinalAccount b={b} writable={writable} />
           <BookingHandoverPapers bookingId={b.id} />
@@ -625,7 +633,10 @@ function CancelDialog({ b, onClose, onDone }: { b: BookingDetail; onClose: () =>
 
 function ReceiptDialog({ b, writable, onClose, onDone }: { b: BookingDetail; writable: boolean; onClose: () => void; onDone: () => Promise<void> }) {
   const tokenFirst = b.stage === 'pre_booking' && b.money.demandedPaise === 0;
-  const [kind, setKind] = useState<'token' | 'payment'>(tokenFirst ? 'token' : 'payment');
+  const [kind, setKind] = useState<'token' | 'payment' | 'pass_through'>(tokenFirst ? 'token' : 'payment');
+  // Pass 13, 2.8: the buyer's money for stamp duty and registry, once the booking has such a charge.
+  const kinds = BOOKING_RECEIPT_KINDS.filter((k): k is 'token' | 'payment' | 'pass_through' => k !== 'advance_adjustment' && (k !== 'pass_through' || !!b.buyersMoney?.chargesPaise));
+  const pass = kind === 'pass_through';
   const [date, setDate] = useState(todayIst());
   const [account, setAccount] = useState('');
   const [amount, setAmount] = useState<number | null>(tokenFirst ? b.tokenAmountPaise : b.money.outstandingPaise || null);
@@ -652,8 +663,8 @@ function ReceiptDialog({ b, writable, onClose, onDone }: { b: BookingDetail; wri
       <div className="space-y-4">
         <BookingMoneyFeedback flow={flow} />
         {flow.showFields && <fieldset disabled={flow.frozen} className="space-y-4">
-          <SegmentedTabs label="Kind" value={kind} onChange={setKind} tabs={BOOKING_RECEIPT_KINDS.filter((k): k is 'token' | 'payment' => k !== 'advance_adjustment').map(k => ({ id: k, label: RECEIPT_LABEL[k] }))} />
-          <p className="-mt-2 text-label text-slate-500">{kind === 'token' ? 'Held as a client advance until adjusted against stage demands.' : 'Credited to the client’s account against demands raised.'}</p>
+          <SegmentedTabs label="Kind" value={kind} onChange={(k) => { setKind(k); if (k === 'pass_through') { setTds(null); setSection(''); setAmount(b.buyersMoney?.owedPaise || null); } }} tabs={kinds.map(k => ({ id: k, label: RECEIPT_LABEL[k] }))} />
+          <p className="-mt-2 text-label text-slate-500">{kind === 'token' ? 'Held as a client advance until adjusted against stage demands.' : pass ? "Kept apart in Buyers' money (2190) and paid out to the office. Not part of the price and no GST." : 'Credited to the client’s account against demands raised.'}</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Amount" error={tried && !(amount && amount > 0) ? 'Enter the amount' : undefined}><MoneyInput aria-label="Amount" value={amount} onChange={setAmount} invalid={tried && !(amount && amount > 0)} /></Field>
             <Field label="Date"><Input type="date" value={date} max={todayIst()} onChange={e => setDate(e.target.value)} /></Field>
@@ -661,9 +672,9 @@ function ReceiptDialog({ b, writable, onClose, onDone }: { b: BookingDetail; wri
             {reraMiss && <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:col-span-2">{RERA_RECEIPT_NOTICE}</p>}
             <InstrumentField value={instrument} onChange={e => setInstrument(e.target.value)} error={instrumentProblem ?? undefined} />
             <Field label="Narration (optional)"><Input value={narration} maxLength={300} placeholder="e.g. NEFT from HDFC" onChange={e => setNarration(e.target.value)} /></Field>
-            <Field label="TDS deducted by the client" hint="Optional. Enter it when the bank got less because the client deducted TDS." error={tds ? tdsProblem ?? undefined : undefined}>
+            {!pass && <Field label="TDS deducted by the client" hint="Optional. Enter it when the bank got less because the client deducted TDS." error={tds ? tdsProblem ?? undefined : undefined}>
               <MoneyInput aria-label="TDS deducted by the client" value={tds} onChange={setTds} invalid={!!tds && !!tdsProblem} />
-            </Field>
+            </Field>}
             {!!tds && (
               <Field label="TDS section" hint={TDS_2025_NOTE}>
                 <Select aria-label="TDS section" value={section} onChange={e => setSection(e.target.value as ReceiptTdsSection | '')}>

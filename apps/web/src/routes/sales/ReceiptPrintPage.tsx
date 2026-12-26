@@ -1,4 +1,4 @@
-import { formatINR, receiptShareText, rupeesText, TDS_2025_NOTE, tdsSectionLabel } from '@aghora/shared';
+import { formatINR, PASS_THROUGH_HEADING, receiptShareText, rupeesText, TDS_2025_NOTE, tdsSectionLabel } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { MessageCircle, Printer } from 'lucide-react';
 import { api } from '../../api';
@@ -24,6 +24,8 @@ export interface ClientReceipt {
   stageName: string | null;
   /** Pass 13, 2.5: the day the cheque came back; its receipt is reversed. */
   chequeReturnedOn?: string | null;
+  /** Pass 13, 2.8: received to pay stamp duty or registry for the buyer. */
+  passThrough?: boolean;
 }
 
 /** The receipt on WhatsApp: the client's chat, or WhatsApp asks who to send it to. */
@@ -103,6 +105,7 @@ export function ReceiptPrintPage({ bookingId, receiptId }: { bookingId: string; 
             <Row term="In words">{r.amountInWords}</Row>
             <Row term="Mode">{r.instrumentRef ? <>{r.cashOrBank === 'cash' ? 'Cash' : 'Bank'}, ref. <span className="font-mono">{r.instrumentRef}</span></> : mode}</Row>
             {r.stageName && <Row term="Stage">{r.stageName}</Row>}
+            {r.passThrough && <Row term="For">{PASS_THROUGH_HEADING}: stamp duty, registry and similar charges we pay for you</Row>}
           </dl>
           {r.chequeReturnedOn && (
             <p role="note" className="mt-4 rounded-md border border-red-300 bg-red-50 p-3 font-semibold text-red-900 print:bg-transparent">

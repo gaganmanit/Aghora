@@ -5,7 +5,7 @@ import { api } from '../../api';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { langParam, ShareLangSwitch, type ShareLang } from '../../components/ShareLang';
 import { whatsappHref } from '../../components/share';
-import { Button, buttonClass, Card, formatDate } from '../../components/ui';
+import { Button, buttonClass, Card, formatDate, formatIstDate } from '../../components/ui';
 
 /** GET /api/bookings/:id/after-job (Pass 13, 2.6). */
 export interface AfterJobRead {
@@ -43,7 +43,7 @@ export function AfterJobCard({ bookingId }: { bookingId: string }) {
       <ErrorBanner error={done.error ?? q.error} />
       {ask.doneAt ? (
         <p className="text-sm text-slate-700">
-          Asked on {formatDate(ask.doneAt.slice(0, 10))}
+          Asked on {formatIstDate(ask.doneAt)}
           {ask.doneByName ? ` by ${ask.doneByName}` : ''}.
         </p>
       ) : (

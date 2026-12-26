@@ -746,4 +746,9 @@ export const ERROR_MESSAGES = {
   PLOT_FIELDS_ONLY_FOR_PLOT: 'Length, breadth, road width, corner and khasra number are for a plot. Set the unit kind to Plot, or clear them.',
   PLOT_AREA_NOT_LENGTH_BREADTH: (area: string) => `A plot's area is its length × breadth, ${area} sq ft here. Clear the area or enter ${area}.`,
   UNIT_AREA_REQUIRED: 'Enter the area, or for a plot its length and breadth.',
+  /** 2.8 */
+  AUTHORITY_NOT_FILED: "File the buyer's written authority in Documents under the buyer first, then choose it here.",
+  PASS_THROUGH_NO_TDS: "Money received for the buyer's stamp duty or registry has no TDS. Enter the full amount without TDS.",
+  PASS_THROUGH_WITHDRAWN: 'This charge was withdrawn. Add it again if it is still to be paid.',
+  PASS_THROUGH_PAID: 'This charge already has a payment. Cancel that payment first to withdraw it.',
 } as const;

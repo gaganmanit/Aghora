@@ -11,6 +11,7 @@ import { DomainError } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
 import { clipShare, shareLangQuery, shareText, type ShareLang } from '../messages/shareTexts.js';
 import { notFound, officeOnly } from './common.js';
+import { passThroughOnDemand } from './passThrough.js';
 
 /** Our bank account for clients' payments (setting `company.client_bank`). */
 export interface ClientBank {
@@ -62,6 +63,11 @@ export async function demandShareText(
     ifsc: bank.ifsc,
     upi: bank.upiId ? shareText(lang, 'demand_upi', { upi: bank.upiId }) : '',
   });
+  // Pass 13, 2.8: money paid for the buyer still owed, after the demand and outside its total.
+  const pass = await passThroughOnDemand(db, inv.id);
+  const passText = pass.items.length
+    ? `\n${shareText(lang, 'demand_pass_through', { items: pass.items.map((i) => shareText(lang, 'demand_pass_item', { what: i.what, amount: rupees(i.amountPaise), paidTo: i.paidTo })).join('; '), amount: rupees(pass.owedPaise) })}`
+    : '';
   const text = shareText(lang, 'demand', {
     client: client!.name,
     what,
@@ -71,7 +77,7 @@ export async function demandShareText(
     due: due ? shareText(lang, 'demand_due', { date: longDate(due) }) : '',
     pay,
     company,
-  });
+  }) + passText;
   // Pass 13, 2.3 (research B1): a UPI QR code for what is still unpaid (Claude's call: not the
   // invoice total, as part payments are common). A paid demand, or no UPI ID, has none, and the
   // text above is unchanged; the QR's own text adds "Scan to pay …".

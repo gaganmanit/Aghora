@@ -540,7 +540,7 @@ function UnitFormDrawer({ projectId, unit, onClose }: { projectId: string; unit?
         <Field label="Rate per sq ft (₹)" required error={errors.ratePaise}>
           <MoneyInput value={d.ratePaise} invalid={!!errors.ratePaise} onChange={(v) => set({ ratePaise: v })} />
         </Field>
-        <Field label="Other charges (₹)" hint="Parking, club, power backup" error={errors.otherChargesPaise}>
+        <Field label="Other charges (₹)" hint="Parking, club, power backup. Not stamp duty or registry: add those on the booking under Paid for the buyer." error={errors.otherChargesPaise}>
           <MoneyInput value={d.otherPaise} onChange={(v) => set({ otherPaise: v })} />
         </Field>
         <Field label="Facing" error={errors.facing}>

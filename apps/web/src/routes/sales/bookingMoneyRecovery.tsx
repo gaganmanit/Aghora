@@ -10,7 +10,7 @@ import { bookingKey, SALES_ROOT, type BookingDetail } from './types';
 
 export type MoneyOperation = 'receipt' | 'adjust';
 export type BookingMoneyIntent = { date: string; amountPaise: number } & (
-  { kind: 'token' | 'payment'; cashBankAccountId: string; narration: string | null; tdsPaise?: number; tdsSection?: ReceiptTdsSection } | { kind: 'advance_adjustment' }
+  { kind: 'token' | 'payment' | 'pass_through'; cashBankAccountId: string; narration: string | null; tdsPaise?: number; tdsSection?: ReceiptTdsSection } | { kind: 'advance_adjustment' }
 );
 type Saved = { voucherId: string | null; kind?: string; status?: string };
 const memory = new Map<string, string>();
@@ -69,7 +69,7 @@ export function useBookingMoneyRequest(b: BookingDetail, operation: MoneyOperati
       await confirm();
       const saved = request ? await api<Saved>(`/api/bookings/${opening.booking}/money-requests/${request}?expectedOperatorId=${opening.actor}`) : { voucherId: null };
       if (saved.voucherId !== null && typeof saved.voucherId !== 'string') throw new ApiError(0, 'BOOKING_MONEY_UNCONFIRMED', RECOVERY.notChecked('booking payment'));
-      if (saved.voucherId && (!uuid.test(saved.voucherId) || (operation === 'adjust' ? saved.kind !== 'advance_adjustment' : !['token', 'payment'].includes(saved.kind ?? '')))) {
+      if (saved.voucherId && (!uuid.test(saved.voucherId) || (operation === 'adjust' ? saved.kind !== 'advance_adjustment' : !['token', 'payment', 'pass_through'].includes(saved.kind ?? '')))) {
         throw new ApiError(409, 'BOOKING_MONEY_MISMATCH', RECOVERY.unexpectedReply('booking payment'));
       }
       const current = !saved.voucherId ? await api<BookingDetail>(`/api/bookings/${opening.booking}`) : null;

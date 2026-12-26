@@ -451,7 +451,8 @@ const operatorRequired = { message: "Confirm the original operator", path: ["exp
 export const bookingReceiptSchema = z
   .object({
     ...bookingMoneyRequest,
-    kind: z.enum(["token", "payment"]),
+    /** Pass 13, 2.8: pass_through is the buyer's money for stamp duty or registry, kept out of the price. */
+    kind: z.enum(["token", "payment", "pass_through"]),
     date: dateSchema,
     cashBankAccountId: uuid,
     amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
@@ -465,6 +466,18 @@ export const bookingReceiptSchema = z
   .strict()
   .refine(hasMoneyOperator, operatorRequired);
 export type BookingReceiptInput = z.infer<typeof bookingReceiptSchema>;
+
+/** Pass 13, 2.8: a charge paid for the buyer, on the buyer's written authority filed in Documents. */
+export const passThroughCreateSchema = z
+  .object({
+    what: z.string().trim().min(3, "Say what it is, e.g. Stamp duty").max(120),
+    paidTo: z.string().trim().min(3, "Say who it is paid to, e.g. Sub-registrar, Bhopal").max(120),
+    amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+    authorityDocumentId: uuid,
+  })
+  .strict();
+export type PassThroughCreate = z.infer<typeof passThroughCreateSchema>;
+export const passThroughPaySchema = z.object({ date: dateSchema, cashBankAccountId: uuid }).strict();
 
 export const demandCreateSchema = z.object({
   invoiceDate: dateSchema,

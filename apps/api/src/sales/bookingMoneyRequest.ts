@@ -13,7 +13,7 @@ type MoneyRequest = {
   instrumentRef?: string | null;
   requestId?: string;
   expectedOperatorId?: string;
-} & ({ kind: 'token' | 'payment'; cashBankAccountId: string; narration?: string | null } | { kind: 'advance_adjustment' });
+} & ({ kind: 'token' | 'payment' | 'pass_through'; cashBankAccountId: string; narration?: string | null } | { kind: 'advance_adjustment' });
 
 export function assertMoneyOperator(actor: string, expected?: string) {
   if (expected && expected.toLowerCase() !== actor) {

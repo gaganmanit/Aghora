@@ -43,6 +43,9 @@ export const SHARE_TEXTS = {
   demand_upi: { en: ', UPI {upi}', hi: ', UPI {upi}' },
   // Pass 13, 2.3: added after the demand text only when it goes with the UPI QR code.
   demand_scan: { en: 'Scan to pay {amount} by UPI.', hi: 'UPI से {amount} भुगतान करने के लिए स्कैन करें।' },
+  // Pass 13, 2.8: money paid for the buyer, on its own line after the demand, never in its total.
+  demand_pass_through: { en: 'Paid on your behalf (not part of the price): {items}. Still to pay us for these: {amount}.', hi: 'आपकी ओर से भुगतान (कीमत का हिस्सा नहीं): {items}। इनके लिए हमें अभी देना है: {amount}।' },
+  demand_pass_item: { en: '{what} {amount} to {paidTo}', hi: '{what} {amount}, {paidTo} को' },
   // Wage slip (labour/wages.ts).
   wage_slip: {
     en: 'Wages {from}–{to} at {site}: {days} days, OT {ot} h, wages {wages}{paid}',
