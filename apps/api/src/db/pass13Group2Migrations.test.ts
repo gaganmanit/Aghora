@@ -51,5 +51,12 @@ describe('Pass 13 Group 2 migrations', () => {
       const rows = await fixture.db.execute<{ column_default: string; is_nullable: string }>(sql`select column_default, is_nullable from information_schema.columns where table_name = 'quotation_lines' and column_name = 'optional'`);
       expect(rows.rows[0]).toMatchObject({ column_default: 'false', is_nullable: 'NO' });
     });
+
+    it('0170: run twice, the promise rule is there once, and a promise needs a date and an amount', async () => {
+      const rules = await fixture.db.execute<{ n: number }>(sql`select count(*)::int as n from escalation_rules where source = 'promise_to_pay_due'`);
+      expect(rules.rows[0]!.n).toBe(1);
+      const checks = await fixture.db.execute<{ conname: string }>(sql`select conname from pg_constraint where conrelid = 'collection_notes'::regclass and contype = 'c' order by conname`);
+      expect(checks.rows.map((r) => r.conname)).toEqual(['collection_notes_promise_check', 'collection_notes_request_check']);
+    });
   });
 });

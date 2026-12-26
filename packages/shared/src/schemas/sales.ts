@@ -747,3 +747,27 @@ export function defectTermsLine(months: number | null | undefined): string | nul
   if (months === null || months === undefined) return null;
   return months === 0 ? "No defect repair period is offered." : `Defect repair: ${months} ${months === 1 ? "month" : "months"} after completion.`;
 }
+
+/**
+ * Pass 13, 2.4 (research B2): a call about an unpaid demand. A promise is a date and an amount
+ * together; the next call date is optional. The request id makes a resend after a dropped
+ * connection save once.
+ */
+export const collectionNoteSchema = z
+  .object({
+    note: text(1000),
+    promisedOn: dateSchema.nullish(),
+    promisedPaise: z.number().int().positive().max(10_000_000_000_000).nullish(),
+    nextCallOn: dateSchema.nullish(),
+    requestId: uuid.optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (!!v.promisedOn !== !!v.promisedPaise) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [v.promisedOn ? "promisedPaise" : "promisedOn"],
+        message: "A promise needs both the date and the amount",
+      });
+    }
+  });
+export type CollectionNoteInput = z.infer<typeof collectionNoteSchema>;

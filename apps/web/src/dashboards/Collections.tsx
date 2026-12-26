@@ -1,7 +1,7 @@
 import { COLLECTIONS_MATCH_NOTE, COLLECTIONS_RERA_NOTE, RERA_NOTE } from '@aghora/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Phone, RefreshCw } from 'lucide-react';
+import { Phone, PhoneCall, RefreshCw } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, type SessionUser } from '../api';
 import { ME_KEY, useMe } from '../auth';
@@ -9,6 +9,7 @@ import { compactRupees, useSearchParam } from '../components/charts';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { Badge, Button, buttonClass, Card, Field, formatDate, formatRupees, PageHeader, Select, Skeleton, useIsMobile } from '../components/ui';
 import { useProjects } from '../masterData';
+import { LogCallSheet, promiseText, type LastCall } from '../routes/invoices/LogCallSheet';
 import { RemindButton } from '../routes/sales/ClientStatement';
 import { scheduleIstRollover } from './rollover';
 
@@ -30,6 +31,8 @@ export interface CollectionDemand {
   amountPaise: number;
   unpaidPaise: number;
   daysLate: number;
+  /** Pass 13, 2.4: the latest call note and its promise. Absent from an older server. */
+  lastCall?: LastCall | null;
 }
 export interface CollectionsRead {
   asOf: string;
@@ -213,6 +216,8 @@ function CollectionsBody({ data }: { data: CollectionsRead }) {
 }
 
 function DemandRow({ d, late }: { d: CollectionDemand; late: boolean }) {
+  const [logging, setLogging] = useState(false);
+  const promise = promiseText(d.lastCall ?? null);
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
       <div className="min-w-0 flex-1 basis-56">
@@ -222,6 +227,14 @@ function DemandRow({ d, late }: { d: CollectionDemand; late: boolean }) {
         <p className="text-label text-slate-600">
           {d.bookingNo} · {d.name} · {late ? `${plural(d.daysLate, 'day')} late` : `due ${formatDate(d.dueDate)}`}
         </p>
+        {/* Pass 13, 2.4: the last call and its promise. */}
+        {d.lastCall && (
+          <p className="text-label text-slate-600">
+            {promise && <span className="font-medium text-slate-800">{promise}. </span>}
+            Called {formatDate(d.lastCall.on)} ({d.lastCall.byName}): {d.lastCall.note}
+            {d.lastCall.nextCallOn ? ` Next call ${formatDate(d.lastCall.nextCallOn)}.` : ''}
+          </p>
+        )}
       </div>
       <span className="text-sm font-semibold text-slate-900 tabular-nums">{formatRupees(d.unpaidPaise)}</span>
       {late && (
@@ -237,8 +250,12 @@ function DemandRow({ d, late }: { d: CollectionDemand; late: boolean }) {
           ) : (
             <span className="text-label text-amber-700">No phone number</span>
           )}
+          <Button size="sm" variant="ghost" icon={PhoneCall} aria-label={`Log call with ${d.clientName} on ${d.docNo ?? d.name}`} onClick={() => setLogging(true)}>
+            Log call
+          </Button>
         </div>
       )}
+      {logging && <LogCallSheet invoiceId={d.invoiceId} title={`${d.clientName} · ${d.docNo ?? d.name}`} unpaidPaise={d.unpaidPaise} onClose={() => setLogging(false)} />}
     </li>
   );
 }

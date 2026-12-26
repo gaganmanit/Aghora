@@ -169,6 +169,7 @@ export const CONFLICT_MESSAGES = {
   HIRE_METER_REQUEST_CHANGED: RECOVERY.savedDifferently('meter reading'),
   // Pass 13, Group 2.
   RATE_ANALYSIS_CHANGED: 'A price, norm or labour figure changed since you opened this analysis. Look at the new worked cost, then press Use as cost rate again.',
+  COLLECTION_NOTE_REQUEST_CHANGED: RECOVERY.savedDifferently('call note'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -720,4 +721,8 @@ export const ERROR_MESSAGES = {
   OPTION_NOT_ON_QUOTATION: 'An option ticked is not an optional line of this quotation. Reload the quotation and tick again.',
   /** 2.2 */
   RATE_ANALYSIS_INCOMPLETE: 'An item in this line\'s norms was never bought, so its cost cannot be worked out yet. Keep the typed cost until it has a price.',
+  /** 2.4 */
+  PROMISE_ABOVE_UNPAID: (unpaid: string) => `The promised amount is more than the ${unpaid} still unpaid on this demand. Enter ${unpaid} or less.`,
+  NOTHING_UNPAID: 'Nothing is unpaid on this demand, so there is no call to log.',
+  PROMISE_DATE_PAST: 'A promised date or next call date cannot be before today.',
 } as const;

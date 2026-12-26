@@ -7,6 +7,7 @@ import { projects } from '../db/schema/masters.js';
 import { units } from '../db/schema/sales.js';
 import { reraAccount } from '../jv/rera.js';
 import { listBookings } from '../sales/bookings.js';
+import { lastCalls, type LastCall } from '../sales/collectionNotes.js';
 import { readyToDemand, type ReadyToDemandRow } from '../sales/readyToDemand.js';
 import { receivablesAging } from '../sales/receivables.js';
 
@@ -38,6 +39,8 @@ export interface CollectionDemand {
   /** Unpaid by first-in-first-out allocation of the client's receipts: an allocation, not the buyer's instruction. */
   unpaidPaise: number;
   daysLate: number;
+  /** Pass 13, 2.4: the latest call note on this demand, with its promise, or null. */
+  lastCall: LastCall | null;
 }
 
 export interface UnpostedDemand {
@@ -118,7 +121,10 @@ export async function collections(db: DbOrTx, opts: { projectId?: string; today:
     amountPaise: Number(r.total_paise),
     unpaidPaise: open.get(r.invoice_id) ?? 0,
     daysLate: Math.max(0, daysBetween(r.due, today)),
+    lastCall: null,
   }));
+  const calls = await lastCalls(db, demands.filter((d) => d.unpaidPaise > 0).map((d) => d.invoiceId));
+  for (const d of demands) d.lastCall = calls.get(d.invoiceId) ?? null;
   const byDue = (a: CollectionDemand, b: CollectionDemand) => a.dueDate.localeCompare(b.dueDate) || a.bookingNo.localeCompare(b.bookingNo);
   const overdue = demands.filter((d) => d.unpaidPaise > 0 && d.dueDate < today).sort(byDue);
   const horizon = plusDays(today, 30);

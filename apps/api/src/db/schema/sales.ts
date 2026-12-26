@@ -1224,3 +1224,26 @@ export const bookingChosenOptions = pgTable(
   },
   (t) => [primaryKey({ columns: [t.bookingId, t.quotationLineId] })],
 );
+
+/** Pass 13, 2.4 (0170): a call about an unpaid demand, with an optional promise. Never edited. */
+export const collectionNotes = pgTable(
+  'collection_notes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    salesInvoiceId: uuid('sales_invoice_id').notNull().references(() => salesInvoices.id),
+    note: text('note').notNull(),
+    promisedOn: date('promised_on'),
+    promisedPaise: bigint('promised_paise', { mode: 'number' }),
+    nextCallOn: date('next_call_on'),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
+    createdBy: uuid('created_by').notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('collection_notes_invoice_idx').on(t.salesInvoiceId, t.createdAt),
+    uniqueIndex('collection_notes_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
+    check('collection_notes_promise_check', sql`(${t.promisedOn} is null) = (${t.promisedPaise} is null) and (${t.promisedPaise} is null or ${t.promisedPaise} > 0)`),
+    check('collection_notes_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+  ],
+);
