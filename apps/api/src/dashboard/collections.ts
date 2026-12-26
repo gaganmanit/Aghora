@@ -26,8 +26,9 @@ export interface CollectionDemand {
   clientPartyId: string;
   clientName: string;
   phone: string | null;
-  kind: 'stage' | 'extra';
-  /** "Plinth", or "Extra 1: Puja room". */
+  /** Pass 12, 4.10: 'bill' for a works booking's running or final bill. */
+  kind: 'stage' | 'extra' | 'bill';
+  /** "Plinth", "Extra 1: Puja room", or "Running bill 2". */
   name: string;
   invoiceId: string;
   docNo: string | null;
@@ -81,13 +82,16 @@ export async function collections(db: DbOrTx, opts: { projectId?: string; today:
   // A: posted demands (stages and agreed extras) of live bookings.
   const demandRows = await db.execute<{
     booking_id: string; booking_no: string; project_id: string; project_code: string; client_id: string; client: string; phone: string | null;
-    kind: 'stage' | 'extra'; name: string; invoice_id: string; doc_no: string | null; due: string; total_paise: string;
+    kind: 'stage' | 'extra' | 'bill'; name: string; invoice_id: string; doc_no: string | null; due: string; total_paise: string;
   }>(sql`
     with d as (
       select s.booking_id, 'stage' as kind, s.line_no as ord, s.name, s.sales_invoice_id, s.due_date from booking_stages s
       union all
       select e.booking_id, 'extra', 1000 + e.extra_no, 'Extra ' || e.extra_no || ': ' || e.description, e.sales_invoice_id, e.due_date
-      from booking_extras e where e.status = 'agreed')
+      from booking_extras e where e.status = 'agreed'
+      union all
+      select wb.booking_id, 'bill', 2000 + wb.bill_no, case when wb.kind = 'final' then 'Final bill' else 'Running bill ' || wb.bill_no end, wb.sales_invoice_id, null::date
+      from works_bills wb)
     select b.id as booking_id, b.booking_no, b.project_id, pr.code as project_code, p.id as client_id, p.name as client, p.phone,
            d.kind, d.name, i.id as invoice_id, i.doc_no, coalesce(d.due_date, i.invoice_date)::text as due, i.total_paise
     from d
@@ -145,7 +149,9 @@ export async function collections(db: DbOrTx, opts: { projectId?: string; today:
     with d as (
       select s.booking_id, s.line_no as ord, s.name, s.sales_invoice_id from booking_stages s
       union all
-      select e.booking_id, 1000 + e.extra_no, 'Extra ' || e.extra_no || ': ' || e.description, e.sales_invoice_id from booking_extras e)
+      select e.booking_id, 1000 + e.extra_no, 'Extra ' || e.extra_no || ': ' || e.description, e.sales_invoice_id from booking_extras e
+      union all
+      select wb.booking_id, 2000 + wb.bill_no, case when wb.kind = 'final' then 'Final bill' else 'Running bill ' || wb.bill_no end, wb.sales_invoice_id from works_bills wb)
     select b.id as booking_id, b.booking_no, p.name as client, d.name, i.id as invoice_id, i.doc_no, i.total_paise, i.status
     from d
     join bookings b on b.id = d.booking_id and b.stage <> 'cancelled'

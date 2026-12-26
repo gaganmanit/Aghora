@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   BadgePercent,
   Boxes,
+  BrickWall,
   Building2,
   Calculator,
   ChartColumn,
@@ -70,6 +71,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Quotations', path: '/quotations', group: 'Sales', icon: FileSpreadsheet, allowed: office },
   { label: 'Agreements', path: '/agreements', group: 'Sales', icon: ScrollText, allowed: office },
   { label: 'Bookings', path: '/bookings', group: 'Sales', icon: ClipboardSignature, allowed: office },
+  // Pass 12, 4.10: the trade works jobs by status (4.8).
+  { label: 'Works jobs', path: '/works-jobs', group: 'Sales', icon: BrickWall, allowed: office },
   { label: 'Units', path: '/units', group: 'Sales', icon: Building2, allowed: office },
   { label: 'Receivables', path: '/receivables', group: 'Sales', icon: WalletCards, allowed: office },
   { label: 'Channel partners', path: '/channel-partners', group: 'Sales', icon: HandCoins, allowed: office },

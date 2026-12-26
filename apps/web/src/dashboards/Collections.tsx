@@ -21,7 +21,8 @@ export interface CollectionDemand {
   clientPartyId: string;
   clientName: string;
   phone: string | null;
-  kind: 'stage' | 'extra';
+  /** Pass 12, 4.10: 'bill' for a works booking's running or final bill. */
+  kind: 'stage' | 'extra' | 'bill';
   name: string;
   invoiceId: string;
   docNo: string | null;

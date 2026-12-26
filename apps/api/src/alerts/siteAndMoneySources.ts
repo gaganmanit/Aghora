@@ -1,11 +1,11 @@
-import { and, eq, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { todayIst } from '../approvals/workflow.js';
 import { openInvoices } from '../analytics/outstanding.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { workOrders } from '../db/schema/contracts.js';
 import { attendance } from '../db/schema/labour.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { bookingStages, bookings } from '../db/schema/sales.js';
+import { bookingStages, bookings, worksBills } from '../db/schema/sales.js';
 import { dailyReports } from '../db/schema/site.js';
 import type { EscalationItem, EscalationSource } from './escalations.js';
 import { dateText, rupeesText } from './text.js';
@@ -76,8 +76,26 @@ const demandOverdue: EscalationSource = {
       .innerJoin(bookings, eq(bookings.id, bookingStages.bookingId))
       .innerJoin(parties, eq(parties.id, bookings.clientPartyId))
       .where(and(eq(salesInvoices.status, 'posted'), isNotNull(bookingStages.dueDate), lt(bookingStages.dueDate, todayIst(now))));
-    if (rows.length === 0) return [];
+    // Pass 12, 4.10: a works booking's posted running and final bills, due from their invoice date as the booking's demands read them.
+    const bills = await db
+      .select({ invoiceId: salesInvoices.id, docNo: salesInvoices.docNo, kind: worksBills.kind, billNo: worksBills.billNo, invoiceDate: salesInvoices.invoiceDate, bookingId: bookings.id, bookingNo: bookings.bookingNo, projectId: bookings.projectId, client: parties.name })
+      .from(worksBills)
+      .innerJoin(salesInvoices, eq(salesInvoices.id, worksBills.salesInvoiceId))
+      .innerJoin(bookings, eq(bookings.id, worksBills.bookingId))
+      .innerJoin(parties, eq(parties.id, bookings.clientPartyId))
+      .where(and(eq(salesInvoices.status, 'posted'), ne(bookings.stage, 'cancelled'), lt(salesInvoices.invoiceDate, todayIst(now))));
+    if (rows.length === 0 && bills.length === 0) return [];
     const unpaid = new Map((await openInvoices(db)).filter((o) => o.outstandingPaise > 0).map((o) => [o.id, o.outstandingPaise]));
+    const billItems = bills
+      .filter((r) => unpaid.has(r.invoiceId))
+      .map((r) => ({
+        entityType: 'sales_invoice',
+        entityId: r.invoiceId,
+        title: `Client demand past due: ${r.client}, ${r.kind === 'final' ? 'Final bill' : `Running bill ${r.billNo}`} of ${r.bookingNo} (${r.docNo}), ${rupeesText(unpaid.get(r.invoiceId)!)} unpaid, due ${dateText(r.invoiceDate)}`,
+        link: `/bookings/${r.bookingId}`,
+        projectId: r.projectId,
+        since: startOfIstDay(minusDays(r.invoiceDate, -1)),
+      }));
     return rows
       .filter((r) => unpaid.has(r.invoiceId))
       .map((r) => ({
@@ -87,7 +105,8 @@ const demandOverdue: EscalationSource = {
         link: `/bookings/${r.bookingId}`,
         projectId: r.projectId,
         since: startOfIstDay(minusDays(r.dueDate!, -1)),
-      }));
+      }))
+      .concat(billItems);
   },
 };
 

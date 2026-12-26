@@ -107,6 +107,20 @@ describe('extra work by quantity (3.1)', () => {
     expect(lines).toHaveLength(3);
   });
 
+  it('a lump-sum extra and an extra by quantity with a reduction on one job: the final account counts each once (4.10)', async () => {
+    const j = await worksJob(w, PAINT_TILES);
+    const paint = j.lines[0]!;
+    // ₹500 lump sum, with no lines.
+    const lump = ok(await go(w.accountant, 'POST', `/api/bookings/${j.booking.id}/extras`, { description: 'Puja room shelf (fictional)', amountPaise: 50_000 }), 201);
+    await agree(lump.id);
+    // 20 sq ft of tiles (₹900) less 50 sq ft of painting (₹600): ₹300 net, carried by the job's lines.
+    const byQty = ok(await addExtra(j.booking.id, [tiles20(), { reducesJobLineId: paint.id, description: 'Less painting in the store room', qty: '50' }]), 201);
+    await agree(byQty.id);
+    const fa = ok(await go(w.manager, 'GET', `/api/bookings/${j.booking.id}/works-final-account`));
+    // Only the lump sum is an extra without lines; the tiles and the reduction are in the lines.
+    expect(fa.current.extrasPaise).toBe(50_000);
+  });
+
   it('a reduction below what is billed is refused', async () => {
     const j = await worksJob(w, PAINT_TILES);
     const paint = j.lines[0]!;

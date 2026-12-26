@@ -143,3 +143,18 @@ it("reads the client's whole account, since demands carry no project", async () 
   expect(query).toContain('from=');
   expect(query).not.toContain('projectId');
 });
+
+it("Pass 12, 4.10: a works booking's running bill is listed with its stages", async () => {
+  const withBill: DemandPayments = {
+    ...payments,
+    rows: [...payments.rows, { kind: 'bill', name: 'Running bill 1', label: 'running bill 1', amountPaise: 566_400, invoiceId: newId(), invoiceNo: 'SI/26-27/0003', demandedOn: '2026-12-20', dueDate: '2026-12-20', outstandingPaise: 566_400, paid: false, overdue: true }],
+  };
+  server.use(
+    http.get(`/api/bookings/${bookingId}/stage-payments`, () => HttpResponse.json(withBill)),
+    http.get(`/api/parties/${clientId}/statement`, () => HttpResponse.json(statement(null))),
+    http.get(`/api/bookings/${bookingId}/reminder-text`, () => HttpResponse.json({ text: reminder, phone: null })),
+  );
+  open();
+  const stages = await screen.findByRole('table', { name: 'Stages of BK/26-27/007' });
+  expect(within(stages).getAllByRole('row').at(-1)!.textContent).toMatch(/Running bill 1.*₹5,664 due/);
+});

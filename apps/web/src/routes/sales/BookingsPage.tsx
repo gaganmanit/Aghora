@@ -15,10 +15,10 @@ import { BOOKINGS_KEY, compactINR, type BookingRow } from './types';
 type Tab = 'active' | 'pre' | 'expired' | 'booked' | 'cancelled' | 'all';
 
 /** Bookings: turnkey contracts and unit sales, with what has been demanded and collected. */
-export function BookingsPage() {
+export function BookingsPage({ initialKind = '' }: { initialKind?: string } = {}) {
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('active');
-  const [kind, setKind] = useState('');
+  const [kind, setKind] = useState(initialKind);
   const [q, setQ] = useState('');
   const list = useQuery({ queryKey: BOOKINGS_KEY, queryFn: () => api<BookingRow[]>('/api/bookings') });
   const summary = useSalesSummary().data;
@@ -111,7 +111,11 @@ export function BookingsPage() {
 
   return (
     <div>
-      <PageHeader title="Bookings" description="Turnkey construction contracts and unit sales: payment plans, demands and collections." />
+      {initialKind === 'works' ? (
+        <PageHeader title="Works jobs" description="Trade works jobs by status: quoted, billed, received and what is left to collect." />
+      ) : (
+        <PageHeader title="Bookings" description="Turnkey construction contracts and unit sales: payment plans, demands and collections." />
+      )}
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Booked this month" icon={ClipboardSignature} tone="blue" loading={!summary} value={summary?.bookings.thisMonth ?? 0} sub={summary ? `${compactINR(summary.bookings.thisMonthValuePaise)} contract value` : undefined} />
         <StatCard
@@ -125,20 +129,22 @@ export function BookingsPage() {
         <StatCard label="Contract value" icon={ScrollText} tone="violet" loading={!list.data} value={compactINR(contract)} sub={`${active.length} live bookings, before GST`} />
         <StatCard label="Collected" icon={IndianRupee} tone="green" loading={!list.data} value={compactINR(received)} sub={`of ${formatINR(demanded).replace(/\.00$/, '')} demanded`} to="/receivables" />
       </div>
-      <Tabs
-        label="Stage"
-        className="mb-4"
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'active', label: 'Live', count: count('active') },
-          { id: 'pre', label: 'Pre-booking', count: count('pre') },
-          { id: 'expired', label: 'Hold expired', count: count('expired') },
-          { id: 'booked', label: 'Booked', count: count('booked') },
-          { id: 'cancelled', label: 'Cancelled', count: count('cancelled') },
-          { id: 'all', label: 'All', count: count('all') },
-        ]}
-      />
+      {kind !== 'works' && (
+        <Tabs
+          label="Stage"
+          className="mb-4"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'active', label: 'Live', count: count('active') },
+            { id: 'pre', label: 'Pre-booking', count: count('pre') },
+            { id: 'expired', label: 'Hold expired', count: count('expired') },
+            { id: 'booked', label: 'Booked', count: count('booked') },
+            { id: 'cancelled', label: 'Cancelled', count: count('cancelled') },
+            { id: 'all', label: 'All', count: count('all') },
+          ]}
+        />
+      )}
       <ErrorBanner error={list.error} />
       {kind === 'works' ? (
         <div className="space-y-3">
@@ -211,4 +217,9 @@ export function BookingsPage() {
       )}
     </div>
   );
+}
+
+/** Pass 12, 4.10: Works jobs in Sales, the bookings list opened on Trade works. */
+export function WorksJobsPage() {
+  return <BookingsPage initialKind="works" />;
 }

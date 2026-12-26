@@ -19,7 +19,7 @@ import { writeAudit } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { revisionChanged, nextRevision } from '../db/revision.js';
 import { salesCreditNotes, salesInvoices } from '../db/schema/bills.js';
-import { bookingExtras, bookingStages, worksBills, worksFinalAccountCreditNotes, worksFinalAccountLines, worksFinalAccounts } from '../db/schema/sales.js';
+import { bookingExtraLines, bookingExtras, bookingStages, worksBills, worksFinalAccountCreditNotes, worksFinalAccountLines, worksFinalAccounts } from '../db/schema/sales.js';
 import { conflict, DomainError } from '../errors.js';
 import { beforeErpOf } from '../sales/beforeErp.js';
 import { getBooking, lockBooking } from '../sales/bookings.js';
@@ -130,8 +130,12 @@ export async function worksFinalAccount(db: DbOrTx, bookingId: string) {
       amountPaise: areaValuePaise(finalQty, l.ratePaise),
     };
   });
-  // 3.1's extras come in as job lines; their agreed value is not counted again as an extra.
-  const extraLinesPaise = jobLines.filter((l) => l.source === 'extra').reduce((s, l) => s + l.amountPaise, 0);
+  // 3.1's extras by quantity come in as job lines (and their reductions lower quoted lines), so only
+  // agreed extras with no lines (a lump sum) are counted as extras (4.10: both kinds on one job).
+  const [lump] = await db
+    .select({ paise: sql<number>`coalesce(sum(${bookingExtras.amountPaise}), 0)::bigint`.mapWith(Number) })
+    .from(bookingExtras)
+    .where(and(eq(bookingExtras.bookingId, bookingId), eq(bookingExtras.status, 'agreed'), sql`not exists (select 1 from ${bookingExtraLines} where ${bookingExtraLines.extraId} = ${bookingExtras.id})`));
   const billedNow = await billedOf(db, bookingId);
   // As the area final account counts it (Pass 11 review I-2): posted token and payment receipts, TDS included, and money received before the ERP.
   const posted = b.receipts.filter((r) => (r.kind === 'token' || r.kind === 'payment') && r.voucherStatus === 'posted');
@@ -139,7 +143,7 @@ export async function worksFinalAccount(db: DbOrTx, bookingId: string) {
   const receivedBeforeErpPaise = before.receivedPaise + before.advancePaise;
   const money = worksFinalFigures({
     lines,
-    extrasPaise: Math.max(0, b.extrasAgreedPaise - extraLinesPaise),
+    extrasPaise: lump?.paise ?? 0,
     creditsPaise: b.money.creditsAgreedPaise,
     gstBps: b.gstBps,
     billedTaxablePaise: billedNow.taxablePaise,

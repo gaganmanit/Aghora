@@ -18,7 +18,8 @@ export interface DemandPayments {
   asOf: string;
   balanceDuePaise: number;
   rows: Array<{
-    kind: 'stage' | 'extra';
+    /** Pass 12, 4.10: 'bill' for a works booking's running or final bill. */
+    kind: 'stage' | 'extra' | 'bill';
     name: string;
     label: string;
     amountPaise: number;

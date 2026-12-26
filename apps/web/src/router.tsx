@@ -146,6 +146,7 @@ const ProjectSetupPage = lazyPage(() => import('./routes/projects/ProjectSetupPa
 const BookingDetailPage = lazyPage(() => import('./routes/sales/BookingDetailPage'), 'BookingDetailPage');
 const BookingPrintPage = lazyPage(() => import('./routes/sales/BookingPrintPage'), 'BookingPrintPage');
 const BookingsPage = lazyPage(() => import('./routes/sales/BookingsPage'), 'BookingsPage');
+const WorksJobsPage = lazyPage(() => import('./routes/sales/BookingsPage'), 'WorksJobsPage');
 const FollowUpsPage = lazyPage(() => import('./routes/sales/FollowUpsPage'), 'FollowUpsPage');
 const LeadDetailPage = lazyPage(() => import('./routes/sales/LeadDetailPage'), 'LeadDetailPage');
 const LeadsPage = lazyPage(() => import('./routes/sales/LeadsPage'), 'LeadsPage');
@@ -250,6 +251,7 @@ const SCREENS: Record<string, () => React.JSX.Element> = {
   '/quotations': QuotationsPage,
   '/agreements': AgreementsPage,
   '/bookings': BookingsPage,
+  '/works-jobs': WorksJobsPage,
   '/receivables': ReceivablesPage,
   '/channel-partners': PartnersPage,
   '/jv': JvListPage,

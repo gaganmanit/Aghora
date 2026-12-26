@@ -88,3 +88,15 @@ it('the status filter appears for Trade works', async () => {
   expect(asked).toContain('?status=running');
   expectEachMessageOnce(container);
 });
+
+it('Works jobs in Sales opens the trade works jobs by status (4.10)', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(max-width: 767.98px)', media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const { container } = renderApp('/works-jobs');
+  expect(await screen.findByRole('heading', { name: 'Works jobs' })).toBeTruthy();
+  const jobs = await screen.findByRole('list', { name: 'Trade works jobs' });
+  expect(within(jobs).getAllByRole('listitem')[0]!.textContent).toContain('Finished, not billed');
+  expect((screen.getByLabelText('Kind') as HTMLSelectElement).value).toBe('works');
+  expect(container.querySelector('.overflow-x-auto, [style*="min-width"]')).toBeNull();
+  expectEachMessageOnce(container);
+});
