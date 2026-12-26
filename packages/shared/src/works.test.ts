@@ -47,6 +47,13 @@ describe("the final account by trade (Pass 12, 2.4)", () => {
     expect(f).toMatchObject({ beforeGstPaise: 416_250, gstPaise: 74_926, roundOffPaise: 24, totalPaise: 491_200, toBillPaise: 0, balancePaise: 0 });
   });
 
+  it("re-review N-2: a line's value, when given, is what its bills carry, not its quantity at the rate once", () => {
+    // 200.002 sq ft at ₹12.50 is ₹2,500.03 at once, but two bills of 100.001 sq ft carry ₹1,250.01 each.
+    const f = worksFinalFigures({ lines: [{ finalQty: "200.002", ratePaise: 1_250, amountPaise: 250_002 }], extrasPaise: 0, creditsPaise: 0, gstBps: 1800, billedTaxablePaise: 250_002, receivedPaise: 0 });
+    expect(f).toMatchObject({ linesValuePaise: 250_002, beforeGstPaise: 250_002, toBillPaise: 0 });
+    expect(worksFinalFigures({ lines: [{ finalQty: "200.002", ratePaise: 1_250 }], extrasPaise: 0, creditsPaise: 0, gstBps: 1800, billedTaxablePaise: 0, receivedPaise: 0 }).linesValuePaise).toBe(250_003);
+  });
+
   it("the save takes each line once, with a quantity of up to 3 decimals", () => {
     const id = "6f1c1d1e-1111-4a4a-8b8b-000000000001";
     expect(worksFinalAccountSaveSchema.safeParse({ lines: [{ jobLineId: id, finalQty: "920.5" }] }).success).toBe(true);

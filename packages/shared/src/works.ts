@@ -282,7 +282,8 @@ export interface WorksFinalMoney {
 
 /** Pass 12, 2.4: the final account's money from its lines and what was billed and received. GST at the booking's one rate (CA to confirm). */
 export function worksFinalFigures(input: {
-  lines: ReadonlyArray<{ finalQty: string; ratePaise: number }>;
+  /** `amountPaise`, when given, is the line's value (re-review N-2: what its bills carry, plus the rest at the rate). */
+  lines: ReadonlyArray<{ finalQty: string; ratePaise: number; amountPaise?: number }>;
   extrasPaise: number;
   creditsPaise: number;
   gstBps: number;
@@ -293,7 +294,7 @@ export function worksFinalFigures(input: {
   /** Review I-3: the totals of the invoices (or, below zero, credit notes) still to raise for `toBillPaise`, as they will round. */
   toBillTotalPaise?: number;
 }): WorksFinalMoney {
-  const linesValuePaise = input.lines.reduce((s, l) => s + areaValuePaise(l.finalQty, l.ratePaise), 0);
+  const linesValuePaise = input.lines.reduce((s, l) => s + (l.amountPaise ?? areaValuePaise(l.finalQty, l.ratePaise)), 0);
   const beforeGstPaise = linesValuePaise + input.extrasPaise - input.creditsPaise;
   const { gstPaise } = gstOn(Math.max(0, beforeGstPaise), input.gstBps);
   const exact = beforeGstPaise + gstPaise;

@@ -47,6 +47,19 @@ const refuse = (code: Code, status: number) => new DomainError(code, status, ERR
 const lineName = (l: Pick<JobLine, 'lineNo' | 'description'>) => `Line ${l.lineNo} (${l.description})`;
 const OPEN = ['draft', 'submitted', 'verified'] as const;
 
+/**
+ * Re-review N-2: a job line's value in the final account. Each running bill rounds its own part to the
+ * paisa, so the parts of a line billed in two or more bills can sum a paisa away from the whole. Up to
+ * the quantity on live bills, the line is worth what those bills carry; the rest, if any, at its rate.
+ * So the final bill (or nothing) prices exactly what is left, and rounding never leaves a paisa that
+ * no line can bill. A line billed above its final quantity is worth its final quantity at the rate,
+ * and the difference goes on credit notes.
+ */
+export function lineValuePaise(finalMilli: bigint, billedMilli: bigint, billedAmountPaise: number, ratePaise: number): number {
+  if (finalMilli < billedMilli) return areaValuePaise(milliToQty(finalMilli), ratePaise);
+  return billedAmountPaise + areaValuePaise(milliToQty(finalMilli - billedMilli), ratePaise);
+}
+
 /** One line of the final account, as the screen and the print show it and as signing freezes it. */
 export interface WorksFinalLine {
   jobLineId: string;
@@ -62,6 +75,7 @@ export interface WorksFinalLine {
   note: string | null;
   /** On live works bills (running and final). */
   billedQty: string;
+  /** What the line is worth (re-review N-2: what its live bills carry, plus the rest at the rate). */
   amountPaise: number;
 }
 
@@ -182,7 +196,10 @@ export async function worksFinalAccount(db: DbOrTx, bookingId: string) {
     const agreed = qtyToMilli(l.agreedQty);
     const measured = qtyToMilli(progress.get(l.id)?.measuredQty ?? '0');
     const s = saved.get(l.id);
-    const finalQty = s ? milliToQty(qtyToMilli(s.finalQty)) : milliToQty(measured < agreed ? measured : agreed);
+    const finalMilli = s ? qtyToMilli(s.finalQty) : measured < agreed ? measured : agreed;
+    const finalQty = milliToQty(finalMilli);
+    const onBills = billed.get(l.id);
+    const billedMilli = qtyToMilli(onBills?.liveQty ?? '0');
     return {
       jobLineId: l.id,
       lineNo: l.lineNo,
@@ -195,8 +212,8 @@ export async function worksFinalAccount(db: DbOrTx, bookingId: string) {
       measuredQty: milliToQty(measured),
       finalQty,
       note: s?.note ?? null,
-      billedQty: milliToQty(qtyToMilli(billed.get(l.id)?.liveQty ?? '0')),
-      amountPaise: areaValuePaise(finalQty, l.ratePaise),
+      billedQty: milliToQty(billedMilli),
+      amountPaise: lineValuePaise(finalMilli, billedMilli, onBills?.liveAmountPaise ?? 0, l.ratePaise),
     };
   });
   // 3.1's extras by quantity come in as job lines (and their reductions lower quoted lines), so only
@@ -370,11 +387,12 @@ export async function signWorksFinalAccount(tx: Tx, bookingId: string, input: { 
   const jobToBill = f.toBillPaise - lumps.reduce((s, e) => s + e.amountPaise, 0);
   if (jobToBill > 0) {
     const byId = new Map((await jobLinesOf(tx, bookingId)).map((l) => [l.id, l]));
+    // Re-review N-2: each line at its value less what its live bills carry, to the paisa, so the
+    // gross is exactly the lines' unbilled value and `recovered` exactly the advance and stage demands.
+    const onBills = await billedByLine(tx, bookingId);
     const more = f.lines
-      .map((l) => ({ l, qty: qtyToMilli(l.finalQty) - qtyToMilli(l.billedQty) }))
-      .filter((x) => x.qty > 0n)
-      .map((x) => ({ ...x, amountPaise: areaValuePaise(milliToQty(x.qty), x.l.ratePaise) }))
-      .filter((x) => x.amountPaise > 0);
+      .map((l) => ({ l, qty: qtyToMilli(l.finalQty) - qtyToMilli(l.billedQty), amountPaise: l.amountPaise - (onBills.get(l.jobLineId)?.liveAmountPaise ?? 0) }))
+      .filter((x) => x.qty > 0n && x.amountPaise > 0);
     const gross = more.reduce((s, x) => s + x.amountPaise, 0);
     // What was billed beyond the lines' own bills (an advance, or stage demands, before the ERP or in
     // it, or an extra's own demand) comes off the final bill.

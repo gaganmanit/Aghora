@@ -235,3 +235,56 @@ describe('N-1: once the works final account is signed, its stages and extras by 
     refused(await pending!, 409, 'WORKS_FINAL_ACCOUNT_SIGNED');
   });
 });
+
+describe('N-2: paisa rounding across running bills never blocks signing', () => {
+  let w: VoucherWorld;
+  const h = helpers(() => w);
+  beforeAll(async () => {
+    w = await newWorld();
+  }, 120_000);
+  afterAll(async () => {
+    await w?.ctx.close();
+  });
+
+  const job = () => worksJob(w, [{ trade: 'painting', description: 'Interior paint', unit: 'sqft', qty: '300.003', ratePaise: 1_250 }]);
+
+  it('200.002 sq ft at ₹12.50 billed in two parts signs with no final bill, and settles once paid', async () => {
+    const j = await worksJob(w, [{ trade: 'painting', description: 'Interior paint', unit: 'sqft', qty: '200.002', ratePaise: 1_250 }]);
+    await verifiedSheet(w, j.booking.id, [{ jobLineId: j.lines[0]!.id, place: 'Hall', length: '200.002', breadth: '1' }]);
+    for (let i = 0; i < 2; i++) {
+      const b = ok(await h.bill(j.booking.id, [{ jobLineId: j.lines[0]!.id, qty: '100.001' }]), 201);
+      expect(b).toMatchObject({ grossPaise: 125_001, taxablePaise: 125_001 });
+      await postInvoice(w, b.salesInvoiceId);
+    }
+    const fa = await h.account(j.booking.id);
+    // The line's value is what its bills carry: ₹1,250.01 twice.
+    expect(fa.lines[0]).toMatchObject({ finalQty: '200.002', billedQty: '200.002', amountPaise: 250_002 });
+    expect(fa.current).toMatchObject({ linesValuePaise: 250_002, billedTaxablePaise: 250_002, toBillPaise: 0 });
+    const signed = ok(await h.sign(j.booking.id, j.booking.projectId));
+    expect(signed.finalBill).toBeNull();
+    expect(signed.creditNotes).toEqual([]);
+    await h.receive(j.booking.id, signed.current.balancePaise);
+    const paid = await h.account(j.booking.id);
+    expect(paid.current.balancePaise).toBe(0);
+    expect(paid.settled).toBe(true);
+    expect(await h.jobStatus(j.booking.id)).toBe('settled');
+  });
+
+  it('300.003 sq ft with 200.002 billed in two parts: the final bill carries the rest to the paisa', async () => {
+    const j = await job();
+    await verifiedSheet(w, j.booking.id, [{ jobLineId: j.lines[0]!.id, place: 'Hall', length: '300.003', breadth: '1' }]);
+    for (let i = 0; i < 2; i++) {
+      const b = ok(await h.bill(j.booking.id, [{ jobLineId: j.lines[0]!.id, qty: '100.001' }]), 201);
+      await postInvoice(w, b.salesInvoiceId);
+    }
+    const before = await h.account(j.booking.id);
+    expect(before.current.toBillPaise).toBe(125_001);
+    const signed = ok(await h.sign(j.booking.id, j.booking.projectId));
+    expect(signed.finalBill).toMatchObject({ grossPaise: 125_001, advanceRecoveredPaise: 0, taxablePaise: 125_001 });
+    await h.postManagers('sales-invoices', signed.finalBill.salesInvoiceId);
+    const after = await h.account(j.booking.id);
+    expect(after.current).toMatchObject({ billedTaxablePaise: 375_003, toBillPaise: 0 });
+    await h.receive(j.booking.id, after.current.balancePaise);
+    expect((await h.account(j.booking.id)).settled).toBe(true);
+  });
+});
