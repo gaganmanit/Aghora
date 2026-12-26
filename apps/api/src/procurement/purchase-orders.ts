@@ -247,6 +247,8 @@ export async function getPurchaseOrder(db: DbOrTx, id: string) {
       lineNo: purchaseOrderLines.lineNo,
       itemId: purchaseOrderLines.itemId,
       itemCode: items.code,
+      // Pass 13, 1.6: the delivery form asks for brand, batch and a certificate.
+      needsCertificate: items.needsCertificate,
       description: purchaseOrderLines.description,
       hsnSac: purchaseOrderLines.hsnSac,
       unit: purchaseOrderLines.unit,

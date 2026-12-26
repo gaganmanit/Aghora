@@ -44,6 +44,8 @@ export interface CubeSample {
   actionNote: string | null;
   actionByName: string | null;
   actionAt: string | null;
+  /** Pass 13, 1.6: the delivery lines the pour used, with brand and batch. */
+  deliveries?: Array<{ grnLineId: string; grnNo: string | null; grnDate: string; itemName: string; brand: string | null; grade: string | null; batch: string | null }>;
 }
 
 export const cubesKey = (projectId: string, inspectionId?: string) => ['quality', 'cubes', projectId, inspectionId ?? null] as const;
@@ -312,6 +314,7 @@ function CubeResultDialog({ c, onClose }: { c: CubeSample; onClose: () => void }
           )}
         </div>
       )}
+      <PourDeliveries c={c} />
       {recorded && (
         <p className="recovery mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900">
           Someone recorded the engineer's action while you were writing, so the results stay as they are. Close this and see the action in the register.
@@ -337,5 +340,70 @@ export function CubeSamplesPage({ projectId: initial }: { projectId?: string }) 
       </div>
       {site ? <CubeRegister projectId={site} /> : <p className="text-sm text-slate-600">Choose a site to see its cube samples.</p>}
     </div>
+  );
+}
+
+/**
+ * Pass 13, 1.6: the deliveries (cement, steel) a pour used. Below grade, they are listed with
+ * brand and batch for the engineer; the site picks them from the site's posted deliveries.
+ */
+function PourDeliveries({ c }: { c: CubeSample }) {
+  const qc = useQueryClient();
+  const [picking, setPicking] = useState(false);
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set((c.deliveries ?? []).map((d) => d.grnLineId)));
+  const options = useQuery({
+    queryKey: ['quality', 'cubes', 'delivery-options', c.id],
+    queryFn: () => api<Array<{ grnLineId: string; grnNo: string | null; grnDate: string; itemName: string; brand: string | null; batch: string | null; needsCertificate: boolean }>>(`/api/cube-samples/${c.id}/delivery-options`),
+    enabled: picking,
+  });
+  const save = useMutation({
+    mutationFn: () => api<CubeSample>(`/api/cube-samples/${c.id}/deliveries`, { method: 'PUT', body: { grnLineIds: [...chosen] } }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['quality', 'cubes'] });
+      toast.success('Deliveries saved for this pour');
+      setPicking(false);
+    },
+  });
+  const named = c.deliveries ?? [];
+  const line = (d: { grnNo: string | null; grnDate: string; itemName: string; brand: string | null; batch: string | null }) =>
+    [d.itemName, d.brand, d.batch ? `batch ${d.batch}` : null, d.grnNo ?? formatDate(d.grnDate)].filter(Boolean).join(' · ');
+  return (
+    <section aria-labelledby={`pour-deliveries-${c.id}`} className="mt-4">
+      <h3 id={`pour-deliveries-${c.id}`} className="text-sm font-semibold text-slate-900">
+        {c.status === 'below_grade' ? 'Batches used in this pour' : 'Deliveries used'}
+      </h3>
+      {named.length === 0 && !picking && <p className="text-sm text-slate-500">None named yet.</p>}
+      {!picking && (
+        <ul className="mt-1 space-y-0.5 text-sm text-slate-700">
+          {named.map((d) => (
+            <li key={d.grnLineId}>{line(d)}</li>
+          ))}
+        </ul>
+      )}
+      {picking ? (
+        <div className="mt-2 space-y-2">
+          <ErrorBanner error={options.error ?? save.error} />
+          {options.data && options.data.length === 0 && <p className="text-sm text-slate-500">No deliveries at this site up to the pour date.</p>}
+          {(options.data ?? []).map((o) => (
+            <label key={o.grnLineId} className="flex min-h-11 items-center gap-2 text-sm text-slate-800">
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={chosen.has(o.grnLineId)}
+                onChange={(e) => setChosen((prev) => { const next = new Set(prev); if (e.target.checked) next.add(o.grnLineId); else next.delete(o.grnLineId); return next; })}
+              />
+              {line(o)}
+            </label>
+          ))}
+          <Button size="sm" loading={save.isPending} onClick={() => save.mutate()}>
+            Save deliveries
+          </Button>
+        </div>
+      ) : (
+        <Button size="sm" variant="secondary" className="mt-2" onClick={() => setPicking(true)}>
+          Name deliveries
+        </Button>
+      )}
+    </section>
   );
 }

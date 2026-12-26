@@ -10,6 +10,7 @@ import {
   GRN_PREFIX,
   grnCreateSchema,
   grnPatchSchema,
+  grnLineQualitySchema,
   milliToQty,
   qtyToMilli,
   qtyValuePaise,
@@ -42,6 +43,7 @@ import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requirePermission, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { approvalActions } from '../db/schema/documents.js';
+import { attachments } from '../db/schema/files.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { grnLines, grns, items, purchaseOrderLines, purchaseOrders, stockMovements } from '../db/schema/procurement.js';
 import { DomainError, conflict } from '../errors.js';
@@ -113,6 +115,13 @@ async function checkGrn(db: DbOrTx, input: GrnCreate, user: AuthUser, lockOrder:
 }
 
 async function writeLines(tx: Tx, grnId: string, input: GrnCreate, byId: Map<string, { itemId: string }>) {
+  // Pass 13, 1.6: a line's brand, batch and certificate stay with its order line when the quantities change.
+  const kept = new Map(
+    (await tx.select().from(grnLines).where(eq(grnLines.grnId, grnId))).map((l) => [
+      l.poLineId,
+      { brand: l.brand, grade: l.grade, batch: l.batch, certificateFileId: l.certificateFileId, noCertificateReason: l.noCertificateReason },
+    ]),
+  );
   await tx.delete(grnLines).where(eq(grnLines.grnId, grnId));
   await tx.insert(grnLines).values(
     input.lines.map((l, i) => ({
@@ -123,6 +132,7 @@ async function writeLines(tx: Tx, grnId: string, input: GrnCreate, byId: Map<str
       receivedQty: l.receivedQty,
       rejectedQty: l.rejectedQty,
       rejectReason: l.rejectReason ?? null,
+      ...(kept.get(l.poLineId) ?? {}),
     })),
   );
 }
@@ -173,6 +183,13 @@ export async function getGrn(db: DbOrTx, id: string) {
       receivedQty: grnLines.receivedQty,
       rejectedQty: grnLines.rejectedQty,
       rejectReason: grnLines.rejectReason,
+      // Pass 13, 1.6: brand, batch and certificate for items that need one.
+      needsCertificate: items.needsCertificate,
+      brand: grnLines.brand,
+      grade: grnLines.grade,
+      batch: grnLines.batch,
+      certificateFileId: grnLines.certificateFileId,
+      noCertificateReason: grnLines.noCertificateReason,
     })
     .from(grnLines)
     .leftJoin(purchaseOrderLines, eq(purchaseOrderLines.id, grnLines.poLineId))
@@ -420,6 +437,16 @@ export async function submitGrn(tx: Tx, id: string, user: AuthUser, audit: Audit
   if (!lines.some((l) => qtyToMilli(l.receivedQty) > 0n)) {
     throw new DomainError('NOTHING_RECEIVED', 422, 'Enter the quantity received of at least one item');
   }
+  // Pass 13, 1.6: an item that needs a certificate has one on its line, or "Not given" with the reason.
+  const flagged = new Set(
+    (await tx.select({ id: items.id }).from(items).where(and(inArray(items.id, lines.map((l) => l.itemId)), eq(items.needsCertificate, true)))).map((i) => i.id),
+  );
+  for (const l of lines) {
+    if (flagged.has(l.itemId) && qtyToMilli(l.receivedQty) > 0n && !l.certificateFileId && !l.noCertificateReason) {
+      const [item] = await tx.select({ name: items.name }).from(items).where(eq(items.id, l.itemId));
+      throw new DomainError('CERTIFICATE_OR_REASON', 422, ERROR_MESSAGES.CERTIFICATE_OR_REASON(item!.name));
+    }
+  }
 
   const newReceived = new Map<string, { received: bigint; rejected: bigint }>();
   let total = 0;
@@ -635,6 +662,39 @@ export async function grnRoutes(app: FastifyInstance): Promise<void> {
     const patch = grnPatchSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
     return view(req.user, await app.db.transaction((tx) => updateGrn(tx, id, patch, req.user, audit, req.headers['if-match'])));
+  });
+
+  // Pass 13, 1.6: brand, grade, batch and the certificate (a file on this delivery), or why none, on a draft's line.
+  app.put('/api/grns/:id/lines/:lineNo/quality', { preHandler: writers }, async (req) => {
+    const { id, lineNo } = z.object({ id: z.string().uuid().transform((v) => v.toLowerCase()), lineNo: z.coerce.number().int().min(1).max(500) }).parse(req.params);
+    const body = grnLineQualitySchema.parse(req.body);
+    const { audit } = actorAndAudit(req);
+    return app.db.transaction(async (tx) => {
+      const [g] = await tx.select().from(grns).where(eq(grns.id, id)).for('update');
+      if (!g) throw docNotFound();
+      assertProjectAccess(req.user, g.projectId);
+      if (g.status !== 'draft') throw new DomainError('NOT_EDITABLE', 409, `A ${g.status} delivery cannot be edited`);
+      const [before] = await tx.select().from(grnLines).where(and(eq(grnLines.grnId, id), eq(grnLines.lineNo, lineNo)));
+      if (!before) throw new DomainError('GRN_LINE_NOT_FOUND', 404, ERROR_MESSAGES.GRN_LINE_NOT_FOUND);
+      if (body.certificateFileId) {
+        const [file] = await tx
+          .select({ id: attachments.id })
+          .from(attachments)
+          .where(and(eq(attachments.id, body.certificateFileId), eq(attachments.docType, DOC_TYPE), eq(attachments.docId, id)));
+        if (!file) throw new DomainError('CERTIFICATE_NOT_ON_DELIVERY', 422, ERROR_MESSAGES.CERTIFICATE_NOT_ON_DELIVERY);
+      }
+      const values = {
+        brand: body.brand ?? null,
+        grade: body.grade ?? null,
+        batch: body.batch ?? null,
+        certificateFileId: body.certificateFileId ?? null,
+        noCertificateReason: body.certificateFileId ? null : (body.noCertificateReason ?? null),
+      };
+      const [after] = await tx.update(grnLines).set(values).where(eq(grnLines.id, before.id)).returning();
+      // The delivery's saved version is left as it is: these fields are not part of what the form edits.
+      await writeAudit(tx, { actor: req.user, ...audit, action: 'line_quality', entity: 'grns', entityId: id, before, after });
+      return { lineNo, ...values };
+    });
   });
 
   app.post('/api/grns/:id/submit', { preHandler: writers }, async (req) => {

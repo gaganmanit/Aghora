@@ -46,6 +46,8 @@ export const items = pgTable(
     gstBps: integer('gst_bps').notNull(),
     reorderLevel: qty('reorder_level'),
     active: boolean('active').notNull().default(true),
+    /** Pass 13, 1.6: deliveries ask for brand, batch and a test certificate (or why none). */
+    needsCertificate: boolean('needs_certificate').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -383,6 +385,12 @@ export const grnLines = pgTable(
     receivedQty: qty('received_qty').notNull(),
     rejectedQty: qty('rejected_qty').notNull().default('0'),
     rejectReason: text('reject_reason'),
+    /** Pass 13, 1.6: what the delivery says about itself, for items that need a certificate. */
+    brand: text('brand'),
+    grade: text('grade'),
+    batch: text('batch'),
+    certificateFileId: uuid('certificate_file_id'),
+    noCertificateReason: text('no_certificate_reason'),
   },
   (t) => [
     unique('grn_lines_grn_line_unique').on(t.grnId, t.lineNo),

@@ -707,4 +707,9 @@ export const ERROR_MESSAGES = {
   PROPS_OUT_ENGINEER: (after: string) => `Props are due out after ${after}. To take them out earlier, enter the engineer's name and the reason.`,
   PROPS_OUT_RECORDED: 'Props out is already recorded for this pour.',
   PROPS_OUT_BEFORE_POUR: 'Props cannot come out before the pour date.',
+  // Pass 13, 1.6.
+  CERTIFICATE_OR_REASON: (item: string) => `${item} needs its test certificate photo, or "Not given" with the reason. Add one on the delivery line.`,
+  CERTIFICATE_NOT_ON_DELIVERY: 'Add the certificate photo to this delivery first, then pick it.',
+  GRN_LINE_NOT_FOUND: 'This line is no longer on the delivery. Reload the page.',
+  POUR_DELIVERY_SITE: "Pick deliveries received at this pour's site.",
 } as const;

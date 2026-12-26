@@ -11,6 +11,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Button, Callout, Card, cn, EmptyState, Field, IconButton, Input, LoadingState, Select, StickyBar, Textarea, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { cleanQty, pctOf, ProgressBar } from './parts';
+import { EMPTY_QUALITY, LineQualityFields, qualityProblem, saveLineQuality, type LineQuality } from './GrnLineQuality';
 import { refreshProcurement } from './refresh';
 import { grnKey, PO_LISTS_KEY, poKey, qtyUnit, type GrnDetail, type PoDetail, type PoLine, type PoSummary } from './types';
 
@@ -152,6 +153,10 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
     Object.fromEntries(po.lines.map((l) => [l.id, { received: '', rejected: '', reason: '', showReject: false }])),
   );
   const [tried, setTried] = useState(false);
+  // Pass 13, 1.6: brand, batch and certificate on lines of items that need one (asked when recording).
+  const [quality, setQuality] = useState<Record<string, LineQuality>>({});
+  const [postTried, setPostTried] = useState(false);
+  const certUploads = useRef(new Map<File, string>());
   // A draft that was saved but failed to post: retries update it instead of making another.
   const [draft, setDraft] = useState<{ id: string; uploaded: number; date: string; revision: string } | null>(null);
   const [changedDraft, setChangedDraft] = useState<string | null>(null);
@@ -204,6 +209,11 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
   }, [lines, po.lines]);
   const filled = po.lines.filter((l) => Number(lines[l.id]!.received || 0) > 0);
   const nothing = filled.length === 0;
+  const certProblems: Record<string, string> = {};
+  for (const l of filled) {
+    const problem = l.needsCertificate ? qualityProblem(quality[l.id] ?? EMPTY_QUALITY, l.description) : undefined;
+    if (problem) certProblems[l.id] = problem;
+  }
 
   const body = (): DeliveryIntent => ({
     grnDate,
@@ -357,6 +367,10 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
         setDraft({ id, uploaded, date, revision });
       }
       if (!mounted.current) return { saved: null, post };
+      // Pass 13, 1.6: each line's brand, batch and certificate, saved on the draft before it is recorded.
+      for (const [i, l] of filled.entries()) {
+        if (l.needsCertificate && quality[l.id]) await saveLineQuality(id, i + 1, quality[l.id]!, certUploads.current);
+      }
       if (!post) return { saved: await api<GrnDetail>(`/api/grns/${id}`), post };
       try {
         return { saved: await api<GrnDetail>(`/api/grns/${id}/submit`, {
@@ -394,6 +408,8 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
       document.getElementById('delivery-date')?.focus();
       return;
     }
+    if (post) setPostTried(true);
+    if (post && Object.keys(certProblems).length > 0) return;
     if (busy.current || blocked || save.isPending || nothing || Object.keys(errors).length > 0) return;
     busy.current = true;
     setDeliveryRecovery(null);
@@ -562,6 +578,14 @@ function Lines({ po, current, readError, onDone, ownerId, onLock }: { ownerId: s
                   Accepted: <span className="font-semibold tabular-nums">{qtyUnit(cleanQty(accepted), l.unit)}</span>
                   {over && ' — more than is due. The office allows only a small excess.'}
                 </p>
+              )}
+              {received > 0 && l.needsCertificate && (
+                <LineQualityFields
+                  item={l.description}
+                  value={quality[l.id] ?? EMPTY_QUALITY}
+                  problem={postTried ? certProblems[l.id] : undefined}
+                  onChange={(q) => setQuality((qs) => ({ ...qs, [l.id]: q }))}
+                />
               )}
             </Card>
           );

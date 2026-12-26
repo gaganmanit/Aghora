@@ -111,6 +111,8 @@ const itemFields = {
   /** Site stock at or under this level is flagged as low (per project). */
   reorderLevel: nonNegativeQtySchema.nullish(),
   active: z.boolean().optional(),
+  /** Pass 13, 1.6: deliveries of it ask for brand, batch and a test certificate (or why none). */
+  needsCertificate: z.boolean().optional(),
 };
 
 export const itemCreateSchema = z
@@ -479,3 +481,18 @@ export const itemSiteLevelSchema = z
   .object({ reorderLevel: nonNegativeQtySchema, reorderQty: positiveQtySchema.nullish() })
   .strict();
 export type ItemSiteLevelInput = z.infer<typeof itemSiteLevelSchema>;
+
+/**
+ * Pass 13, 1.6: PUT /api/grns/:id/lines/:lineNo/quality, on a draft delivery. Brand, grade, batch
+ * or week, and the certificate photo (a file on this delivery) or why there is none.
+ */
+export const grnLineQualitySchema = z
+  .object({
+    brand: text(80).nullish(),
+    grade: text(40).nullish(),
+    batch: text(80).nullish(),
+    certificateFileId: uuid.nullish(),
+    noCertificateReason: text(300).nullish(),
+  })
+  .strict();
+export type GrnLineQuality = z.infer<typeof grnLineQualitySchema>;

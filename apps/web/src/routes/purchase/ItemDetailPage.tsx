@@ -1,12 +1,13 @@
 import { can, formatINR } from '@aghora/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Boxes, CircleCheck, FileBadge, Layers, Pencil, Percent, Receipt, Ruler, Store, TriangleAlert, Warehouse } from 'lucide-react';
+import { Boxes, CircleCheck, FileBadge, Layers, Pencil, Percent, Receipt, Ruler, ShieldCheck, Store, TriangleAlert, Warehouse } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
 import { DocLoadError } from '../../components/DocLoadError';
-import { Badge, BackLink, Button, Card, DataTable, DetailList, DocPageSkeleton, formatDate, PageHeader, type Column } from '../../components/ui';
+import { Badge, BackLink, Button, Card, DataTable, DetailList, DocPageSkeleton, formatDate, PageHeader, toast, type Column } from '../../components/ui';
+import { ErrorBanner } from '../../components/ErrorBanner';
 import { bpsLabel, byId, useProjects } from '../../masterData';
 import { ItemDrawer } from './ItemsPage';
 import { VerificationBadge } from './parts';
@@ -109,6 +110,8 @@ export function ItemDetailPage({ id }: { id: string }) {
               { label: 'HSN/SAC', icon: FileBadge, value: item.hsnSac ?? <span className="text-amber-700">Not set</span> },
               { label: 'GST rate', icon: Percent, value: bpsLabel(item.gstBps) },
               { label: 'Reorder level', icon: Layers, value: item.reorderLevel ? `${fmtQty(item.reorderLevel)} ${item.uom}` : <span className="text-slate-400">Not set</span> },
+              // Pass 13, 1.6: the office marks the items whose deliveries need a test certificate.
+              { label: 'Test certificate', icon: ShieldCheck, value: <CertificateFlag id={item.id} on={!!item.needsCertificate} canChange={can(me.role, 'purchase.manage')} /> },
             ]}
           />
         </Card>
@@ -173,5 +176,28 @@ function LastOrders({ itemId, uom }: { itemId: string; uom: string }) {
         empty={{ icon: Receipt, title: 'No orders yet', description: 'Issued purchase orders for this item will show here.' }}
       />
     </Card>
+  );
+}
+
+/** Pass 13, 1.6: whether deliveries of the item ask for brand, batch and a certificate, with the office's switch. */
+function CertificateFlag({ id, on, canChange }: { id: string; on: boolean; canChange: boolean }) {
+  const qc = useQueryClient();
+  const flip = useMutation({
+    mutationFn: () => api(`/api/items/${id}`, { method: 'PATCH', body: { needsCertificate: !on } }),
+    onSuccess: async () => {
+      toast.success(on ? 'Deliveries no longer ask for a certificate' : 'Deliveries now ask for brand, batch and a certificate');
+      await qc.invalidateQueries({ queryKey: itemKey(id) });
+    },
+  });
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <span>{on ? 'Needs a certificate' : 'Not asked'}</span>
+      {canChange && (
+        <Button size="sm" variant="secondary" loading={flip.isPending} onClick={() => flip.mutate()}>
+          {on ? 'Stop asking' : 'Ask on deliveries'}
+        </Button>
+      )}
+      <ErrorBanner error={flip.error} />
+    </span>
   );
 }

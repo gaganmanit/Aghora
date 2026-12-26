@@ -21,6 +21,8 @@ export interface Item {
   gstBps: number;
   reorderLevel: string | null;
   active: boolean;
+  /** Pass 13, 1.6: deliveries ask for brand, batch and a test certificate. */
+  needsCertificate?: boolean;
   createdAt: string;
 }
 
@@ -206,6 +208,8 @@ export interface PoLine {
   cgstPaise?: number;
   sgstPaise?: number;
   igstPaise?: number;
+  /** Pass 13, 1.6: deliveries of this item ask for brand, batch and a test certificate. */
+  needsCertificate?: boolean;
   receivedQty: string;
   rejectedQty: string;
   billedQty?: string;
@@ -337,6 +341,13 @@ export interface GrnLine {
   receivedQty: string;
   rejectedQty: string;
   rejectReason: string | null;
+  /** Pass 13, 1.6: brand, batch and certificate (items that need one). */
+  needsCertificate?: boolean;
+  brand?: string | null;
+  grade?: string | null;
+  batch?: string | null;
+  certificateFileId?: string | null;
+  noCertificateReason?: string | null;
   acceptedQty: string;
   ratePaise?: number;
   valuePaise?: number;

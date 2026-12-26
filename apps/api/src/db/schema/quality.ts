@@ -23,6 +23,7 @@ import { dmsDocuments } from './dms.js';
 import { bookings } from './sales.js';
 import { workOrders } from './contracts.js';
 import { parties, projects } from './masters.js';
+import { grnLines } from './procurement.js';
 import { DOC_STATUSES } from './vouchers.js';
 
 const at = (name: string) => timestamp(name, { withTimezone: true });
@@ -527,4 +528,18 @@ export const curingDays = pgTable(
     createdAt: at('created_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.sampleId, t.date] })],
+);
+
+/** Pass 13, 1.6: the delivery lines (cement, steel) a pour used, so a failed cube names their batches. */
+export const pourGrnLines = pgTable(
+  'pour_grn_lines',
+  {
+    sampleId: uuid('sample_id')
+      .notNull()
+      .references(() => concreteCubeSamples.id),
+    grnLineId: uuid('grn_line_id')
+      .notNull()
+      .references(() => grnLines.id),
+  },
+  (t) => [primaryKey({ columns: [t.sampleId, t.grnLineId] })],
 );

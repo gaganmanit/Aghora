@@ -104,6 +104,7 @@ function GrnView({ g }: { g: GrnDetail }) {
           <p className="mt-0.5 text-label text-slate-500">
             {l.orderedQty === null ? 'No order yet' : `Ordered ${qtyUnit(l.orderedQty, l.unit)} · earlier ${qtyUnit(l.previouslyAcceptedQty ?? '0', l.unit)}`}
           </p>
+          {qualityText(l) && <p className="mt-0.5 text-label text-slate-600">{qualityText(l)}</p>}
         </div>
       ),
     },
@@ -267,6 +268,7 @@ function GrnView({ g }: { g: GrnDetail }) {
                   <p className="text-label text-slate-500">
                     Came {qtyUnit(l.receivedQty, l.unit)} · {l.orderedQty === null ? 'no order yet' : `ordered ${qtyUnit(l.orderedQty, l.unit)}`}
                   </p>
+                  {qualityText(l) && <p className="text-label text-slate-600">{qualityText(l)}</p>}
                   {Number(l.rejectedQty) > 0 && (
                     <p className="text-label font-medium text-amber-800">
                       {qtyUnit(l.rejectedQty, l.unit)} rejected: {l.rejectReason}
@@ -314,4 +316,13 @@ function GrnView({ g }: { g: GrnDetail }) {
       )}
     </div>
   );
+}
+
+/** Pass 13, 1.6: "Fictional Steel · Fe 500D · batch H-2231 · certificate on file", or null. */
+function qualityText(l: GrnLine): string | null {
+  const parts = [l.brand, l.grade, l.batch ? `batch ${l.batch}` : null].filter(Boolean) as string[];
+  if (l.certificateFileId) parts.push('certificate on file');
+  else if (l.noCertificateReason) parts.push(`no certificate: ${l.noCertificateReason}`);
+  else if (l.needsCertificate) parts.push('certificate to add');
+  return parts.length ? parts.join(' · ') : null;
 }
