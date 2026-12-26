@@ -589,6 +589,14 @@ export const ERROR_MESSAGES = {
   STAGE_BILLED_BY_MEASUREMENT: 'This job is billed by measurement. Raise a running bill instead.',
   /** `held`: "The On completion stage is already demanded", or "Running bill 1 is raised". */
   BILLING_MODE_LOCKED: (held: string) => `${held}, so how this job is billed cannot change now. Cancel it first, then change the billing.`,
+  /** Review C-1: `stage` is the stage's name. */
+  BILLING_MODE_BEFORE_ERP: (stage: string) => `The ${stage} stage was demanded before the ERP, so this job stays billed by stages. Billing it by measurement would bill that work again.`,
+  /** Review M-2. */
+  BILLING_MODE_SIGNED: 'The final account by trade is signed, so how this job is billed cannot change now. The owner can reopen it while its final bill and credit notes are still drafts.',
+  /** Review C-1: an opening row for a stage of a job billed by measurement. */
+  OPENING_STAGE_BY_MEASUREMENT: (row: number) => `Row ${row}: this job is billed by measurement, so only an advance stage can be entered as demanded before the ERP. Set the job to bill by stages first.`,
+  /** Review I-2: `amount` is "₹1,200.00". */
+  WORKS_FINAL_BILL_SHORT: (amount: string) => `${amount} of the final account is not on any line left to bill, so the final bill cannot carry it. Check the bills and credit notes on this booking, then sign.`,
   BOOKING_BILLED_BY_STAGES: 'This job is billed by stages. Raise the stage demands, or change the billing to by measurement first.',
   /** `line`: "Line 1 (Interior paint)"; `most`: "100 sq ft". */
   WORKS_BILL_MORE_THAN_MEASURED: (line: string, most: string) => `${line}: at most ${most} can be billed now. That is what is measured, verified and not yet billed.`,
@@ -597,7 +605,7 @@ export const ERROR_MESSAGES = {
   INVOICE_FROM_WORKS_BILL: 'This invoice comes from a running bill. Discard it and raise the bill again.',
   JOB_MEASUREMENT_BILLED: (line: string) => `${line} is already billed beyond what would be left measured. Cancel that bill's invoice first, then cancel this measurement.`,
   WORKS_FINAL_ACCOUNT_SIGNED: 'The final account by trade is signed, so its quantities are fixed. The owner can reopen it while its final bill and credit notes are still drafts.',
-  WORKS_FINAL_ACCOUNT_IN_USE: 'The final bill or a credit note from this final account has gone for approval or is approved, so the account cannot be reopened. Correct the difference with an extra or a credit.',
+  WORKS_FINAL_ACCOUNT_IN_USE: "The final bill, a credit note or an extra's demand from this final account has gone for approval or is approved, so the account cannot be reopened. Correct the difference with an extra or a credit.",
   /** `line`: "Line 1 (Interior paint)". */
   FINAL_QTY_ABOVE_AGREED: (line: string) => `${line}: the final quantity is above the agreed one. Add an extra for the excess first.`,
   /** `docs`: "Running bill 2 (draft)". */
@@ -634,6 +642,8 @@ export const ERROR_MESSAGES = {
   /** 4.2: `line` is "Line 1 (Interior paint)"; `rate` and `cost` are "₹14.00 per sq ft". */
   WO_RATE_ABOVE_COST_REASON: (line: string, rate: string, cost: string) => `${line}: his rate ${rate} is above our cost ${cost}. Say why it is agreed (5 to 300 characters), or lower the rate.`,
   JOB_MEASUREMENT_COPIED: "This client measurement is already copied into the contractor's book for this order. Open that copy instead.",
+  /** Review M-7. */
+  JOB_MEASUREMENT_COPIED_LIVE: "The contractor's measurement book was copied from this sheet. Cancel that copy first, then cancel this measurement.",
   /** 4.3: `left` is "₹4,000". */
   OPENING_ADVANCE_MORE_THAN_LEFT: (left: string) => `Only ${left} of this advance from before the ERP is left to apply. Apply ${left} or less.`,
   PAY_BILL_MORE_THAN_DUE: (bill: string, amount: string) => `${bill}: this is more than can be paid on this bill now. Pay ${amount} or less.`,

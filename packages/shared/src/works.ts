@@ -264,6 +264,12 @@ export interface WorksFinalMoney {
   beforeGstPaise: number;
   gstBps: number;
   gstPaise: number;
+  /**
+   * Review I-3: invoices round to the rupee, line by line. What the invoices raised and still to raise
+   * come to, less value before GST and GST; zero when nothing is rounded.
+   */
+  roundOffPaise: number;
+  /** What the client owes in all: the invoices raised and the ones still to raise, as they round. */
   totalPaise: number;
   /** Posted bills and demands, less posted credit notes, before GST. */
   billedTaxablePaise: number;
@@ -282,11 +288,16 @@ export function worksFinalFigures(input: {
   gstBps: number;
   billedTaxablePaise: number;
   receivedPaise: number;
+  /** Review I-3: the posted invoices' totals (with their round-off) less posted credit notes, and demands before the ERP. */
+  billedTotalPaise?: number;
+  /** Review I-3: the totals of the invoices (or, below zero, credit notes) still to raise for `toBillPaise`, as they will round. */
+  toBillTotalPaise?: number;
 }): WorksFinalMoney {
   const linesValuePaise = input.lines.reduce((s, l) => s + areaValuePaise(l.finalQty, l.ratePaise), 0);
   const beforeGstPaise = linesValuePaise + input.extrasPaise - input.creditsPaise;
   const { gstPaise } = gstOn(Math.max(0, beforeGstPaise), input.gstBps);
-  const totalPaise = beforeGstPaise + gstPaise;
+  const exact = beforeGstPaise + gstPaise;
+  const totalPaise = input.billedTotalPaise === undefined || input.toBillTotalPaise === undefined ? exact : input.billedTotalPaise + input.toBillTotalPaise;
   return {
     linesValuePaise,
     extrasPaise: input.extrasPaise,
@@ -294,6 +305,7 @@ export function worksFinalFigures(input: {
     beforeGstPaise,
     gstBps: input.gstBps,
     gstPaise,
+    roundOffPaise: totalPaise - exact,
     totalPaise,
     billedTaxablePaise: input.billedTaxablePaise,
     toBillPaise: beforeGstPaise - input.billedTaxablePaise,

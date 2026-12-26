@@ -27,6 +27,8 @@ import { salesInvoices } from '../db/schema/bills.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { bookings, bookingStages, jobLines, jobMeasurementRows, jobMeasurements, worksBillLines, worksBills, worksFinalAccounts } from '../db/schema/sales.js';
 import { conflict, DomainError } from '../errors.js';
+import { beforeErpBilled } from '../sales/beforeErp.js';
+import { lockBooking } from '../sales/bookings.js';
 import type { AuditInfo } from '../sales/common.js';
 import { jobLinesOf, worksBooking } from './jobLines.js';
 import { jobProgress, registerJobMeasurementGuard } from './measurements.js';
@@ -67,14 +69,17 @@ export async function billedByLine(db: DbOrTx, bookingId: string) {
   return new Map(rows.map((r) => [r.jobLineId, r]));
 }
 
-/** The taxable value of the booking's posted advance-stage invoices (stages done on booking or at the start of work). */
+/**
+ * The taxable value of the booking's posted advance-stage invoices (stages done on booking or at the
+ * start of work), and of advance stages demanded before the ERP in a posted opening (review C-1).
+ */
 export async function advanceBilledPaise(db: DbOrTx, bookingId: string): Promise<number> {
   const [r] = await db
     .select({ paise: sql<number>`coalesce(sum(${salesInvoices.taxablePaise}), 0)::bigint`.mapWith(Number) })
     .from(bookingStages)
     .innerJoin(salesInvoices, eq(salesInvoices.id, bookingStages.salesInvoiceId))
     .where(and(eq(bookingStages.bookingId, bookingId), eq(salesInvoices.status, 'posted'), inArray(bookingStages.worksTrigger, [...ADVANCE_TRIGGERS])));
-  return r?.paise ?? 0;
+  return (r?.paise ?? 0) + (await beforeErpBilled(db, bookingId)).advanceTaxablePaise;
 }
 
 /** What the booking's live works bills have recovered of the advance. */
@@ -458,6 +463,8 @@ registerJobMeasurementGuard({
   async beforeCancel(tx, measurementId) {
     const [m] = await tx.select({ bookingId: jobMeasurements.bookingId }).from(jobMeasurements).where(eq(jobMeasurements.id, measurementId));
     if (!m) return;
+    // Review M-1: a running bill locks the booking too, so the two cannot read each other's work half done.
+    await lockBooking(tx, m.bookingId);
     const mine = await tx
       .select({ jobLineId: jobMeasurementRows.jobLineId, qty: sql<string>`sum(${jobMeasurementRows.qty})::text` })
       .from(jobMeasurementRows)

@@ -33,6 +33,7 @@ export function worksFinalRows(f: WorksFinalFigures): { label: string; value: st
     ...(f.creditsPaise ? [{ label: 'Agreed credits', value: `− ${formatINR(f.creditsPaise)}` }] : []),
     { label: 'Value before GST', value: formatINR(f.beforeGstPaise), strong: true },
     { label: `GST ${f.gstBps / 100}%`, value: formatINR(f.gstPaise) },
+    ...(f.roundOffPaise ? [{ label: 'Rounding on the invoices', value: `${f.roundOffPaise < 0 ? '− ' : ''}${formatINR(Math.abs(f.roundOffPaise))}`, sub: 'Each invoice is rounded to the rupee' }] : []),
     { label: 'Total', value: formatINR(f.totalPaise), strong: true },
     { label: 'Billed before GST', value: formatINR(f.billedTaxablePaise), sub: `${formatINR(f.billedPaise)} with GST, less credit notes` },
     {
@@ -44,12 +45,16 @@ export function worksFinalRows(f: WorksFinalFigures): { label: string; value: st
   ];
 }
 
+const extrasText = (extras: NonNullable<WorksFinalAccountData['extrasToDemand']>) =>
+  extras.length === 1 ? `extra ${extras[0]!.extraNo}` : `extras ${extras.slice(0, -1).map((e) => e.extraNo).join(', ')} and ${extras[extras.length - 1]!.extraNo}`;
+
 /** What signing would raise, or has raised, in one sentence. */
-function toBillText(f: WorksFinalFigures, signed: boolean): string | null {
+function toBillText(f: WorksFinalFigures, signed: boolean, extras: WorksFinalAccountData['extrasToDemand'] = []): string | null {
   if (signed || f.toBillPaise === 0) return null;
+  const demands = extras.length ? ` Agreed ${extrasText(extras)} ${extras.length === 1 ? 'is' : 'are'} not demanded yet: signing demands ${extras.length === 1 ? 'it' : 'each'} as a draft too.` : '';
   return f.toBillPaise > 0
-    ? `${formatINR(f.toBillPaise)} of work is not billed yet, before GST. Signing raises a final bill for it as a draft.`
-    : `${formatINR(-f.toBillPaise)} was billed above the final measurement, before GST. Signing raises credit notes for it as drafts.`;
+    ? `${formatINR(f.toBillPaise)} of work is not billed yet, before GST. Signing raises a final bill for it as a draft.${demands}`
+    : `${formatINR(-f.toBillPaise)} was billed above the final measurement, before GST. Signing raises credit notes for it as drafts.${demands}`;
 }
 
 const Figure = ({ label, value, strong }: { label: string; value: string; strong?: boolean }) => (
@@ -98,7 +103,7 @@ export function WorksFinalAccount({ b, writable }: { b: BookingDetail; writable:
     toast.success(msg);
     setModal(null);
   };
-  const due = f ? toBillText(f, signed) : null;
+  const due = f ? toBillText(f, signed, fa?.extrasToDemand) : null;
   return (
     <Card
       aria-label="Final account by trade"
@@ -158,6 +163,16 @@ export function WorksFinalAccount({ b, writable }: { b: BookingDetail; writable:
               Final bill: {formatINR(fa.finalBill.invoiceTotalPaise)} with GST, {STATUS_LABEL[fa.finalBill.invoiceStatus]}.{' '}
               <Link to="/invoices/$id" params={{ id: fa.finalBill.salesInvoiceId }} className="font-medium text-blue-700 hover:underline">Open the invoice</Link>
             </p>
+          )}
+          {(fa.extraDemands ?? []).length > 0 && (
+            <ul aria-label="Extras demanded on signing" className="space-y-1 text-sm text-slate-700">
+              {fa.extraDemands!.map((d) => (
+                <li key={d.invoiceId}>
+                  {`Extra ${d.extraNo} (${d.description}): ${formatINR(d.totalPaise)} with GST, ${STATUS_LABEL[d.invoiceStatus]}. `}
+                  <Link to="/invoices/$id" params={{ id: d.invoiceId }} className="font-medium text-blue-700 hover:underline">Open the invoice</Link>
+                </li>
+              ))}
+            </ul>
           )}
           {fa.creditNotes.length > 0 && (
             <ul aria-label="Credit notes from this final account" className="space-y-1 text-sm text-slate-700">
@@ -259,10 +274,12 @@ function SignDialog({ b, fa, onClose, onDone }: { b: BookingDetail; fa: WorksFin
   });
   const choices = (docs.data ?? []).filter((d) => d.projectId === b.project.id);
   const raises = fa.current.toBillPaise > 0 ? 'a final bill' : fa.current.toBillPaise < 0 ? 'credit notes' : null;
+  // Review I-2: an agreed lump-sum extra not yet demanded is demanded on signing.
+  const what = [raises, (fa.extrasToDemand ?? []).length ? 'the demands for agreed extras' : null].filter(Boolean).join(' and ') || null;
   return (
     <Dialog
       title="Did both sides sign the final account by trade?"
-      description={`File the signed paper. Its figures are then fixed${raises ? `, and ${raises} go to approval as drafts` : ''}.`}
+      description={`File the signed paper. Its figures are then fixed${what ? `, and ${what} go to approval as drafts` : ''}.`}
       size="md"
       onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button icon={CircleCheck} loading={save.isPending} onClick={() => save.mutate()}>Mark signed</Button></>}

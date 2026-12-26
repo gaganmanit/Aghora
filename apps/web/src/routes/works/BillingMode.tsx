@@ -112,7 +112,7 @@ export function BillingModeCard({ bookingId, billing, canManage }: { bookingId: 
     >
       {billing.lockedBy ? (
         <p role="status" className="text-sm text-slate-600">
-          {ERROR_MESSAGES.BILLING_MODE_LOCKED(billing.lockedBy)}
+          {billing.lockedMessage ?? ERROR_MESSAGES.BILLING_MODE_LOCKED(billing.lockedBy)}
         </p>
       ) : (
         <p className="text-sm text-slate-600">How GST on a start-of-work advance is shown, and when a running bill on a short job must be invoiced: CA to confirm.</p>

@@ -11,6 +11,7 @@ import {
   extraLinesShareText,
   extraShareText,
 } from '@aghora/shared';
+import type { Actor } from '../accounting/posting.js';
 import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import { createSalesInvoice } from '../bills/sales.js';
@@ -25,7 +26,7 @@ import { isWorksBooking } from '../works/jobLines.js';
 import { seesCost } from './tiers.js';
 import { linkChoiceExtra } from './choices.js';
 import { bookingDocument } from './credits.js';
-import { actorAndAudit, notFound, officeOnly } from './common.js';
+import { actorAndAudit, notFound, officeOnly, type AuditInfo } from './common.js';
 import { logActivity } from './leads.js';
 
 const idParams = z.object({ id: z.string().uuid() });
@@ -97,6 +98,41 @@ async function liveDemand(tx: Tx, invoiceId: string | null): Promise<boolean> {
   if (!invoiceId) return false;
   const [inv] = await tx.select({ status: salesInvoices.status }).from(salesInvoices).where(eq(salesInvoices.id, invoiceId));
   return !!inv && inv.status !== 'cancelled';
+}
+
+/**
+ * Raises the demand for an agreed extra: a draft GST sales invoice of its amount at the booking's
+ * rate, place of supply the project's state (the invoice workflow numbers, approves and posts it).
+ * The caller holds the booking and the extra locked and has checked the extra may be demanded.
+ */
+export async function raiseExtraDemand(
+  tx: Tx,
+  b: { id: string; bookingNo: string; clientPartyId: string; projectId: string; unitId: string | null; leadId: string | null; gstBps: number },
+  e: { id: string; extraNo: number; description: string; amountPaise: number },
+  input: { invoiceDate: string; dueDate: string | null; note?: string },
+  actor: Actor,
+  audit: AuditInfo = {},
+) {
+  const [project] = await tx.select({ stateCode: projects.stateCode }).from(projects).where(eq(projects.id, b.projectId));
+  const [unit] = b.unitId ? await tx.select({ unitNo: units.unitNo }).from(units).where(eq(units.id, b.unitId)) : [];
+  const invoice = await createSalesInvoice(
+    tx,
+    {
+      partyId: b.clientPartyId,
+      projectId: b.projectId,
+      invoiceDate: input.invoiceDate,
+      // Construction services are supplied where the property is.
+      placeOfSupply: project!.stateCode,
+      notes: `Extra ${e.extraNo} under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}, agreed by the client${input.dueDate ? `, due ${input.dueDate}` : ''}${input.note ? `, ${input.note}` : ''}`,
+      lines: [{ description: `Extra ${e.extraNo}: ${e.description}`, sac: DEFAULT_SAC, taxablePaise: e.amountPaise, gstBps: b.gstBps }],
+    },
+    actor,
+    audit,
+  );
+  await tx.update(bookingExtras).set({ salesInvoiceId: invoice.id, demandedAt: new Date(), dueDate: input.dueDate, updatedAt: new Date() }).where(eq(bookingExtras.id, e.id));
+  await writeAudit(tx, { actor, ...audit, action: 'demand', entity: 'booking_extras', entityId: e.id, after: { invoiceId: invoice.id, invoiceDate: input.invoiceDate, dueDate: input.dueDate, ...(input.note ? { note: input.note } : {}) } });
+  if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Demand raised for extra ${e.extraNo} of ${b.bookingNo}`, actor.id, { type: 'booking', id: b.id });
+  return invoice;
 }
 
 /**
@@ -207,25 +243,7 @@ export async function bookingExtraRoutes(app: FastifyInstance): Promise<void> {
       // Pass 12, 3.1: by measurement, an extra's lines are measured and billed on a running bill.
       if (b.billingMode === 'measurement' && (await hasExtraLines(tx, id))) throw refuse('EXTRA_BILLED_BY_MEASUREMENT');
       if (body.dueDate && body.dueDate < body.invoiceDate) throw new DomainError('BAD_DATE', 422, 'The due date cannot be before the demand date');
-      const [project] = await tx.select({ stateCode: projects.stateCode }).from(projects).where(eq(projects.id, b.projectId));
-      const [unit] = b.unitId ? await tx.select({ unitNo: units.unitNo }).from(units).where(eq(units.id, b.unitId)) : [];
-      const invoice = await createSalesInvoice(
-        tx,
-        {
-          partyId: b.clientPartyId,
-          projectId: b.projectId,
-          invoiceDate: body.invoiceDate,
-          // Construction services are supplied where the property is.
-          placeOfSupply: project!.stateCode,
-          notes: `Extra ${e.extraNo} under ${b.bookingNo}${unit ? `, unit ${unit.unitNo}` : ''}, agreed by the client${body.dueDate ? `, due ${body.dueDate}` : ''}`,
-          lines: [{ description: `Extra ${e.extraNo}: ${e.description}`, sac: DEFAULT_SAC, taxablePaise: e.amountPaise, gstBps: b.gstBps }],
-        },
-        actor,
-        audit,
-      );
-      await tx.update(bookingExtras).set({ salesInvoiceId: invoice.id, demandedAt: new Date(), dueDate: body.dueDate ?? null, updatedAt: new Date() }).where(eq(bookingExtras.id, id));
-      await writeAudit(tx, { actor, ...audit, action: 'demand', entity: 'booking_extras', entityId: id, after: { invoiceId: invoice.id, invoiceDate: body.invoiceDate, dueDate: body.dueDate ?? null } });
-      if (b.leadId) await logActivity(tx, b.leadId, 'booking', `Demand raised for extra ${e.extraNo} of ${b.bookingNo}`, actor.id, { type: 'booking', id: b.id });
+      const invoice = await raiseExtraDemand(tx, b, e, { invoiceDate: body.invoiceDate, dueDate: body.dueDate ?? null }, actor, audit);
       return { invoiceId: invoice.id };
     });
     return reply.status(201).send(out);

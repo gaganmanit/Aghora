@@ -102,6 +102,28 @@ describe('the final account by trade (2.4)', () => {
     expect(await within(c).findByText('Settled')).toBeTruthy();
   });
 
+  it('review I-2 and I-3: an extra not yet demanded is named, the round-off shows, and the extras signing demanded are listed', async () => {
+    fa = worksFinalAccountData({ extrasToDemand: [{ id: newId(), extraNo: 1, description: 'Grill painting (fictional)', amountPaise: 500_000 }] }, b.id);
+    fa = { ...fa, current: { ...fa.current, toBillPaise: 404_000, roundOffPaise: 24, totalPaise: 4_488_744 } };
+    serve();
+    const { container, unmount } = renderApp(`/bookings/${b.id}`);
+    let c = await card();
+    expect(await within(c).findByText('₹4,040.00 of work is not billed yet, before GST. Signing raises a final bill for it as a draft. Agreed extra 1 is not demanded yet: signing demands it as a draft too.')).toBeTruthy();
+    expect(figure(c, 'Rounding on the invoices')).toBe('₹0.24');
+    expect(figure(c, 'Total')).toBe('₹44,887.44');
+    expectEachMessageOnce(container);
+    unmount();
+
+    const invoiceId = newId();
+    fa = worksFinalAccountData({ status: 'signed', saved: true, signedOn: '2026-12-24', extraDemands: [{ extraId: newId(), extraNo: 1, description: 'Grill painting (fictional)', invoiceId, invoiceNo: null, invoiceStatus: 'draft', taxablePaise: 500_000, totalPaise: 590_000 }] }, b.id);
+    fa = { ...fa, snapshot: fa.current };
+    serve();
+    renderApp(`/bookings/${b.id}`);
+    c = await card();
+    const demands = await within(c).findByRole('list', { name: 'Extras demanded on signing' });
+    expect(within(demands).getByRole('listitem').textContent).toBe('Extra 1 (Grill painting (fictional)): ₹5,900.00 with GST, draft. Open the invoice');
+  });
+
   it('a works job whose signed quotation is not recorded yet still has it', async () => {
     b = { ...b, stage: 'pre_booking' };
     serve('accountant');

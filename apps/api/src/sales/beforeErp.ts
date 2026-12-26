@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
-import { CLIENT_ADVANCES_ACCOUNT, CLIENT_DEBTORS_ACCOUNT, clientStageRefSchema, ERROR_MESSAGES, gstOn, type ClientStageKind, type ClientStageRef } from '@aghora/shared';
+import { ADVANCE_TRIGGERS, CLIENT_ADVANCES_ACCOUNT, CLIENT_DEBTORS_ACCOUNT, clientStageRefSchema, ERROR_MESSAGES, gstOn, type ClientStageKind, type ClientStageRef, type WorksTrigger } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
 import type { PostLine } from '../accounting/posting.js';
 import { rupeesText } from '../alerts/text.js';
@@ -106,6 +106,48 @@ export async function beforeErpOf(db: DbOrTx, bookingId: string) {
   };
 }
 
+/**
+ * The taxable value of a demand made before the ERP. Its demanded figure includes GST: within a rupee
+ * of the stage's amount with GST (an old bill rounded to the rupee) it is the stage's amount, else the
+ * demanded figure less GST at the booking's rate, never above the stage's amount.
+ */
+export function beforeErpTaxablePaise(demandedPaise: number, stageAmountPaise: number, gstBps: number): number {
+  const full = stageAmountPaise + gstOn(stageAmountPaise, gstBps).gstPaise;
+  if (Math.abs(demandedPaise - full) < 100) return stageAmountPaise;
+  return Math.min(stageAmountPaise, Math.round((demandedPaise * 10_000) / (10_000 + gstBps)));
+}
+
+/**
+ * Review C-1: the stages of a booking demanded before the ERP, in a posted opening, as billed: each
+ * with its taxable value, what was demanded (with GST) and whether the stage is an advance (a works
+ * stage due on booking or at the start of work).
+ */
+export async function beforeErpBilled(db: DbOrTx, bookingId: string) {
+  const rows = (await beforeErpRows(db, { bookingIds: [bookingId] })).filter((r) => r.posted && r.kind === 'stage' && r.stageId);
+  if (rows.length === 0) return { taxablePaise: 0, totalPaise: 0, advanceTaxablePaise: 0 };
+  const stages = new Map(
+    (
+      await db
+        .select({ id: bookingStages.id, amountPaise: bookingStages.amountPaise, worksTrigger: bookingStages.worksTrigger, gstBps: bookings.gstBps })
+        .from(bookingStages)
+        .innerJoin(bookings, eq(bookings.id, bookingStages.bookingId))
+        .where(inArray(bookingStages.id, rows.map((r) => r.stageId!)))
+    ).map((s) => [s.id, s]),
+  );
+  let taxablePaise = 0;
+  let totalPaise = 0;
+  let advanceTaxablePaise = 0;
+  for (const r of rows) {
+    const s = stages.get(r.stageId!);
+    if (!s) continue;
+    const taxable = beforeErpTaxablePaise(r.demandedPaise, s.amountPaise, s.gstBps);
+    taxablePaise += taxable;
+    totalPaise += r.demandedPaise;
+    if (s.worksTrigger && ADVANCE_TRIGGERS.includes(s.worksTrigger as WorksTrigger)) advanceTaxablePaise += taxable;
+  }
+  return { taxablePaise, totalPaise, advanceTaxablePaise };
+}
+
 /** SQL: the stage (a booking_stages id column) has a row before the ERP in an opening that is not cancelled. */
 export const stageBeforeErpSql = (stageId: SQL | typeof bookingStages.id): SQL => sql`exists (
   select 1 from opening_balance_rows obr join opening_balances ob on ob.id = obr.opening_id
@@ -125,7 +167,7 @@ registerOpeningSection({
     const refs = rows.map((r) => r.ref as ClientStageRef);
     const bookingIds = [...new Set(refs.map((r) => r.bookingId))];
     const booked = new Map(
-      (await db.select({ id: bookings.id, stage: bookings.stage, clientPartyId: bookings.clientPartyId, projectId: bookings.projectId, gstBps: bookings.gstBps }).from(bookings).where(inArray(bookings.id, bookingIds))).map((b) => [b.id, b]),
+      (await db.select({ id: bookings.id, stage: bookings.stage, clientPartyId: bookings.clientPartyId, projectId: bookings.projectId, gstBps: bookings.gstBps, billingMode: bookings.billingMode }).from(bookings).where(inArray(bookings.id, bookingIds))).map((b) => [b.id, b]),
     );
     const stageIds = refs.map((r) => r.stageId).filter((s): s is string => !!s);
     const stages = new Map(
@@ -133,7 +175,7 @@ registerOpeningSection({
         ? []
         : (
             await db
-              .select({ id: bookingStages.id, bookingId: bookingStages.bookingId, amountPaise: bookingStages.amountPaise, invoiceId: bookingStages.salesInvoiceId, invoiceStatus: salesInvoices.status })
+              .select({ id: bookingStages.id, bookingId: bookingStages.bookingId, amountPaise: bookingStages.amountPaise, worksTrigger: bookingStages.worksTrigger, invoiceId: bookingStages.salesInvoiceId, invoiceStatus: salesInvoices.status })
               .from(bookingStages)
               .leftJoin(salesInvoices, eq(salesInvoices.id, bookingStages.salesInvoiceId))
               .where(inArray(bookingStages.id, stageIds))
@@ -167,6 +209,10 @@ registerOpeningSection({
       }
       const s = ref.stageId ? stages.get(ref.stageId) : undefined;
       if (!s || s.bookingId !== b.id) throw bad('OPENING_STAGE_ROW', ERROR_MESSAGES.OPENING_STAGE_ROW(n));
+      // Review C-1: running bills recover only an advance, so a job billed by measurement takes no other stage from before the ERP.
+      if (b.billingMode === 'measurement' && !(s.worksTrigger && ADVANCE_TRIGGERS.includes(s.worksTrigger as WorksTrigger))) {
+        throw bad('OPENING_STAGE_BY_MEASUREMENT', ERROR_MESSAGES.OPENING_STAGE_BY_MEASUREMENT(n));
+      }
       if (ref.receivedPaise > ref.demandedPaise) throw bad('RECEIVED_MORE_THAN_DEMANDED', ERROR_MESSAGES.RECEIVED_MORE_THAN_DEMANDED(n));
       // Review M-16: a demand is at most the stage's amount with GST, so a slip of a nought is caught.
       const most = s.amountPaise + gstOn(s.amountPaise, b.gstBps).gstPaise;

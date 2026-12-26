@@ -2,8 +2,9 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import { ADVANCE_TRIGGERS, ERROR_MESSAGES, qtyToMilli, type BillingMode, type WorksTrigger } from '@aghora/shared';
 import type { DbOrTx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
-import { bookings, bookingStages, jobMeasurementRows, jobMeasurements } from '../db/schema/sales.js';
+import { bookingExtraLines, bookingExtras, bookings, bookingStages, jobMeasurementRows, jobMeasurements, worksFinalAccounts } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
+import { stageBeforeErpSql } from '../sales/beforeErp.js';
 import { siteEvidence, type EvidenceStage, type SiteDone } from '../sales/bookings.js';
 import { isWorksBooking, jobLinesOf } from './jobLines.js';
 
@@ -103,6 +104,12 @@ export function triggerForStageName(name: string): WorksTrigger | null {
 
 // --- how the job is billed ----------------------------------------------------------------------
 
+/** What holds the billing mode: `held` names it ("Running bill 1 is raised"), `message` says it in full. */
+export interface ModeLock {
+  held: string;
+  message: string;
+}
+
 type LockCheck = (db: DbOrTx, bookingId: string, to: BillingMode) => Promise<string | null>;
 const lockChecks: LockCheck[] = [];
 /** 2.2 adds "a running bill is live" here, so this file does not read the bills it comes before. */
@@ -110,12 +117,25 @@ export function registerBillingModeLock(check: LockCheck): void {
   if (!lockChecks.includes(check)) lockChecks.push(check);
 }
 
+const cancellable = (held: string): ModeLock => ({ held, message: ERROR_MESSAGES.BILLING_MODE_LOCKED(held) });
+
 /**
- * What stops the booking moving to `to`, said in plain words, or null. To "measurement": a stage
- * other than an advance has a live demand. To "stages": a registered check (a live running bill).
+ * What stops the booking moving to `to`, or null. Either way: a signed works final account (review
+ * M-2). To "measurement": a stage demanded before the ERP, advance or not (review C-1); a stage other
+ * than an advance with a live demand; an extra by quantity with a live demand of its own (review
+ * I-1). To "stages": a registered check (a live running bill).
  */
-export async function billingModeLock(db: DbOrTx, bookingId: string, to: BillingMode): Promise<string | null> {
+export async function billingModeLock(db: DbOrTx, bookingId: string, to: BillingMode): Promise<ModeLock | null> {
+  const [fa] = await db.select({ status: worksFinalAccounts.status }).from(worksFinalAccounts).where(eq(worksFinalAccounts.bookingId, bookingId));
+  if (fa?.status === 'signed') return { held: 'The final account by trade is signed', message: ERROR_MESSAGES.BILLING_MODE_SIGNED };
   if (to === 'measurement') {
+    const [before] = await db
+      .select({ name: bookingStages.name })
+      .from(bookingStages)
+      .where(and(eq(bookingStages.bookingId, bookingId), stageBeforeErpSql(bookingStages.id)))
+      .orderBy(asc(bookingStages.lineNo))
+      .limit(1);
+    if (before) return { held: `The ${before.name} stage was demanded before the ERP`, message: ERROR_MESSAGES.BILLING_MODE_BEFORE_ERP(before.name) };
     const demanded = await db
       .select({ name: bookingStages.name, worksTrigger: bookingStages.worksTrigger })
       .from(bookingStages)
@@ -123,11 +143,19 @@ export async function billingModeLock(db: DbOrTx, bookingId: string, to: Billing
       .where(and(eq(bookingStages.bookingId, bookingId), sql`${salesInvoices.status} <> 'cancelled'`))
       .orderBy(asc(bookingStages.lineNo));
     const held = demanded.find((s) => !isAdvanceStage(s));
-    if (held) return `The ${held.name} stage is already demanded`;
+    if (held) return cancellable(`The ${held.name} stage is already demanded`);
+    const [extra] = await db
+      .select({ extraNo: bookingExtras.extraNo })
+      .from(bookingExtras)
+      .innerJoin(salesInvoices, eq(salesInvoices.id, bookingExtras.salesInvoiceId))
+      .where(and(eq(bookingExtras.bookingId, bookingId), sql`${salesInvoices.status} <> 'cancelled'`, sql`exists (select 1 from ${bookingExtraLines} where ${bookingExtraLines.extraId} = ${bookingExtras.id})`))
+      .orderBy(asc(bookingExtras.extraNo))
+      .limit(1);
+    if (extra) return cancellable(`Extra ${extra.extraNo} is already demanded`);
   }
   for (const check of lockChecks) {
     const held = await check(db, bookingId, to);
-    if (held) return held;
+    if (held) return cancellable(held);
   }
   return null;
 }
@@ -135,9 +163,9 @@ export async function billingModeLock(db: DbOrTx, bookingId: string, to: Billing
 /** A works booking's billing: its mode (null in the column reads as stages) and whether it may change now. */
 export async function billingOf(db: DbOrTx, b: { id: string; billingMode: BillingMode | null }) {
   const mode: BillingMode = b.billingMode ?? 'stages';
-  const lockedBy = await billingModeLock(db, b.id, mode === 'stages' ? 'measurement' : 'stages');
-  return { mode, canChange: !lockedBy, lockedBy };
+  const lock = await billingModeLock(db, b.id, mode === 'stages' ? 'measurement' : 'stages');
+  return { mode, canChange: !lock, lockedBy: lock?.held ?? null, lockedMessage: lock?.message ?? null };
 }
 
-export const billingModeLocked = (held: string) => new DomainError('BILLING_MODE_LOCKED', 409, ERROR_MESSAGES.BILLING_MODE_LOCKED(held));
+export const billingModeLocked = (lock: ModeLock) => new DomainError('BILLING_MODE_LOCKED', 409, lock.message);
 export const billedByMeasurement = () => new DomainError('STAGE_BILLED_BY_MEASUREMENT', 409, ERROR_MESSAGES.STAGE_BILLED_BY_MEASUREMENT);

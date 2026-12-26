@@ -87,6 +87,8 @@ export async function prepareExtraLines(tx: Tx, bookingId: string, input: readon
     if (l.tradeRateId) {
       const r = rateById.get(l.tradeRateId.toLowerCase());
       if (!r) throw notFound('Trade rate');
+      // Review M-3: a line the owner retired is not priced onto a new extra (the quotation's rule).
+      if (!r.active) throw new DomainError('TRADE_RATE_INACTIVE', 422, ERROR_MESSAGES.TRADE_RATE_INACTIVE(i + 1));
       const rate = l.ratePaise ?? r.sellRatePaise;
       if (!rate) throw refuse('EXTRA_LINE_INCOMPLETE');
       return {

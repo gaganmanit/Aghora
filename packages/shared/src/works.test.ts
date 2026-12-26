@@ -31,7 +31,7 @@ describe("taxSummary (Pass 12, 2.3)", () => {
 describe("the final account by trade (Pass 12, 2.4)", () => {
   it("920 of 1,000 at ₹12, billed 1,000, gives a credit of 80 units", () => {
     expect(worksFinalFigures({ lines: [{ finalQty: "920", ratePaise: 1_200 }], extrasPaise: 0, creditsPaise: 0, gstBps: 1800, billedTaxablePaise: 1_200_000, receivedPaise: 0 })).toEqual({
-      linesValuePaise: 1_104_000, extrasPaise: 0, creditsPaise: 0, beforeGstPaise: 1_104_000, gstBps: 1800, gstPaise: 198_720, totalPaise: 1_302_720,
+      linesValuePaise: 1_104_000, extrasPaise: 0, creditsPaise: 0, beforeGstPaise: 1_104_000, gstBps: 1800, gstPaise: 198_720, roundOffPaise: 0, totalPaise: 1_302_720,
       billedTaxablePaise: 1_200_000, toBillPaise: -96_000, receivedPaise: 0, balancePaise: 1_302_720,
     });
   });
@@ -39,6 +39,12 @@ describe("the final account by trade (Pass 12, 2.4)", () => {
   it("extras and credits move the value before GST", () => {
     const f = worksFinalFigures({ lines: [{ finalQty: "1000", ratePaise: 1_200 }], extrasPaise: 50_000, creditsPaise: 20_000, gstBps: 1800, billedTaxablePaise: 0, receivedPaise: 1_000_000 });
     expect(f).toMatchObject({ beforeGstPaise: 1_230_000, toBillPaise: 1_230_000, totalPaise: 1_451_400, balancePaise: 451_400 });
+  });
+
+  it("review I-3: the total is what the invoices come to, rounded to the rupee, and the round-off is shown", () => {
+    // 333 sq ft at ₹12.50 is ₹4,162.50; GST ₹749.26; the invoice is ₹4,912.00.
+    const f = worksFinalFigures({ lines: [{ finalQty: "333", ratePaise: 1_250 }], extrasPaise: 0, creditsPaise: 0, gstBps: 1800, billedTaxablePaise: 416_250, receivedPaise: 491_200, billedTotalPaise: 491_200, toBillTotalPaise: 0 });
+    expect(f).toMatchObject({ beforeGstPaise: 416_250, gstPaise: 74_926, roundOffPaise: 24, totalPaise: 491_200, toBillPaise: 0, balancePaise: 0 });
   });
 
   it("the save takes each line once, with a quantity of up to 3 decimals", () => {

@@ -1170,3 +1170,14 @@ export const worksFinalAccountCreditNotes = pgTable(
   },
   (t) => [primaryKey({ columns: [t.finalAccountId, t.creditNoteId] })],
 );
+
+/** Review I-2: the demand signing raised for an agreed lump-sum extra not yet demanded; reopening discards it. */
+export const worksFinalAccountExtras = pgTable(
+  'works_final_account_extras',
+  {
+    finalAccountId: uuid('final_account_id').notNull().references(() => worksFinalAccounts.id),
+    extraId: uuid('extra_id').notNull().references(() => bookingExtras.id),
+    salesInvoiceId: uuid('sales_invoice_id').notNull().unique().references(() => salesInvoices.id),
+  },
+  (t) => [primaryKey({ columns: [t.finalAccountId, t.salesInvoiceId] })],
+);

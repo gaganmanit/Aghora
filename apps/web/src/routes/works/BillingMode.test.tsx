@@ -70,4 +70,15 @@ describe('stage triggers and the billing mode (2.1)', () => {
     expect(within(locked).getByRole('status').textContent).toBe(ERROR_MESSAGES.BILLING_MODE_LOCKED('The On completion stage is already demanded'));
     expectEachMessageOnce(container);
   });
+
+  it('review C-1: a stage demanded before the ERP holds the mode with its own sentence', async () => {
+    const message = ERROR_MESSAGES.BILLING_MODE_BEFORE_ERP('On completion');
+    const b = worksBooking({ billing: { mode: 'stages', canChange: false, lockedBy: 'The On completion stage was demanded before the ERP', lockedMessage: message } });
+    serveBookingShell(server, b, 'manager');
+    const { container } = renderApp(`/bookings/${b.id}`);
+    const card = await screen.findByRole('region', { name: 'Billing: by stages' });
+    expect(within(card).queryByRole('button', { name: 'Change' })).toBeNull();
+    expect(within(card).getByRole('status').textContent).toBe(message);
+    expectEachMessageOnce(container);
+  });
 });

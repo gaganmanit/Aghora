@@ -6,6 +6,7 @@ import {
   gstOn,
   milliToQty,
   qtyToMilli,
+  salesInvoiceAmounts,
   splitByAmount,
   worksFinalFigures,
   type JobLine,
@@ -19,13 +20,15 @@ import { writeAudit } from '../audit/audit.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { revisionChanged, nextRevision } from '../db/revision.js';
 import { salesCreditNotes, salesInvoices } from '../db/schema/bills.js';
-import { bookingExtraLines, bookingExtras, bookingStages, worksBills, worksFinalAccountCreditNotes, worksFinalAccountLines, worksFinalAccounts } from '../db/schema/sales.js';
+import { companyStateCode } from '../bills/common.js';
+import { bookingExtraLines, bookingExtras, bookingStages, worksBills, worksFinalAccountCreditNotes, worksFinalAccountExtras, worksFinalAccountLines, worksFinalAccounts } from '../db/schema/sales.js';
 import { conflict, DomainError } from '../errors.js';
-import { beforeErpOf } from '../sales/beforeErp.js';
+import { beforeErpBilled, beforeErpOf } from '../sales/beforeErp.js';
 import { getBooking, lockBooking } from '../sales/bookings.js';
 import type { AuditInfo } from '../sales/common.js';
 import { createSalesCreditNote, creditableOn } from '../sales/creditNotes.js';
 import { bookingDocument, bookingInvoiceIds } from '../sales/credits.js';
+import { raiseExtraDemand } from '../sales/extras.js';
 import { assertBillDate, billedByLine, getWorksBill, writeWorksBill } from './bills.js';
 import { jobLinesOf, worksBooking } from './jobLines.js';
 import { jobProgress } from './measurements.js';
@@ -74,7 +77,10 @@ export interface WorksFinalFigures extends WorksFinalMoney {
   gstNote: string;
 }
 
-/** The booking's posted invoices less posted credit notes, before GST and with it. */
+/**
+ * The booking's posted invoices less posted credit notes, before GST and with it (each invoice's
+ * total as it was rounded), and its stages demanded before the ERP in a posted opening (review C-1).
+ */
 async function billedOf(db: DbOrTx, bookingId: string) {
   const ids = bookingInvoiceIds(bookingId);
   const [inv] = await db
@@ -85,7 +91,70 @@ async function billedOf(db: DbOrTx, bookingId: string) {
     .select({ taxable: sql<number>`coalesce(sum(${salesCreditNotes.taxablePaise}), 0)::bigint`.mapWith(Number), total: sql<number>`coalesce(sum(${salesCreditNotes.totalPaise}), 0)::bigint`.mapWith(Number) })
     .from(salesCreditNotes)
     .where(and(eq(salesCreditNotes.status, 'posted'), sql`${salesCreditNotes.invoiceId} in ${ids}`));
+  const before = await beforeErpBilled(db, bookingId);
+  return { taxablePaise: (inv?.taxable ?? 0) - (cn?.taxable ?? 0) + before.taxablePaise, totalPaise: (inv?.total ?? 0) - (cn?.total ?? 0) + before.totalPaise };
+}
+
+/** The booking's invoices and credit notes still in approval (raised, not yet posted or discarded): before GST and with it. */
+async function pendingOf(db: DbOrTx, bookingId: string) {
+  const ids = bookingInvoiceIds(bookingId);
+  const [inv] = await db
+    .select({ taxable: sql<number>`coalesce(sum(${salesInvoices.taxablePaise}), 0)::bigint`.mapWith(Number), total: sql<number>`coalesce(sum(${salesInvoices.totalPaise}), 0)::bigint`.mapWith(Number) })
+    .from(salesInvoices)
+    .where(and(inArray(salesInvoices.status, [...OPEN]), sql`${salesInvoices.id} in ${ids}`));
+  const [cn] = await db
+    .select({ taxable: sql<number>`coalesce(sum(${salesCreditNotes.taxablePaise}), 0)::bigint`.mapWith(Number), total: sql<number>`coalesce(sum(${salesCreditNotes.totalPaise}), 0)::bigint`.mapWith(Number) })
+    .from(salesCreditNotes)
+    .where(and(inArray(salesCreditNotes.status, [...OPEN]), sql`${salesCreditNotes.invoiceId} in ${ids}`));
   return { taxablePaise: (inv?.taxable ?? 0) - (cn?.taxable ?? 0), totalPaise: (inv?.total ?? 0) - (cn?.total ?? 0) };
+}
+
+/** Review I-2: the booking's agreed extras with no lines (a lump sum) and no live demand, by number. */
+async function undemandedLumps(db: DbOrTx, bookingId: string) {
+  return db
+    .select({ id: bookingExtras.id, extraNo: bookingExtras.extraNo, description: bookingExtras.description, amountPaise: bookingExtras.amountPaise })
+    .from(bookingExtras)
+    .leftJoin(salesInvoices, eq(salesInvoices.id, bookingExtras.salesInvoiceId))
+    .where(
+      and(
+        eq(bookingExtras.bookingId, bookingId),
+        eq(bookingExtras.status, 'agreed'),
+        sql`not exists (select 1 from ${bookingExtraLines} where ${bookingExtraLines.extraId} = ${bookingExtras.id})`,
+        sql`(${bookingExtras.salesInvoiceId} is null or ${salesInvoices.status} = 'cancelled')`,
+      ),
+    )
+    .orderBy(asc(bookingExtras.extraNo));
+}
+
+/**
+ * Review I-3: what the invoices (or credit notes) for `toBillPaise` will come to, as signing raises
+ * them: each lump-sum extra not yet demanded on an invoice of its own, the rest on the final bill (an
+ * invoice, rounded to the rupee) or, below zero, on credit notes (not rounded). Documents already
+ * raised and still in approval count at their own totals.
+ */
+async function toBillTotalOf(db: DbOrTx, bookingId: string, toBillPaise: number, gstBps: number, interState: boolean): Promise<number> {
+  const invoiceTotal = (taxablePaise: number) => salesInvoiceAmounts([{ taxablePaise, gstBps }], { interState }).totals.totalPaise;
+  const pending = await pendingOf(db, bookingId);
+  let rest = toBillPaise - pending.taxablePaise;
+  let total = pending.totalPaise;
+  for (const e of await undemandedLumps(db, bookingId)) {
+    total += invoiceTotal(e.amountPaise);
+    rest -= e.amountPaise;
+  }
+  if (rest > 0) total += invoiceTotal(rest);
+  if (rest < 0) total -= -rest + gstOn(-rest, gstBps, interState).gstPaise;
+  return total;
+}
+
+/** Review I-2: the demands signing raised for lump-sum extras, live ones only (a reopened account's are discarded). */
+async function extraDemandsOf(db: DbOrTx, finalAccountId: string) {
+  return db
+    .select({ extraId: bookingExtras.id, extraNo: bookingExtras.extraNo, description: bookingExtras.description, invoiceId: salesInvoices.id, invoiceNo: salesInvoices.docNo, invoiceStatus: salesInvoices.status, taxablePaise: salesInvoices.taxablePaise, totalPaise: salesInvoices.totalPaise })
+    .from(worksFinalAccountExtras)
+    .innerJoin(bookingExtras, eq(bookingExtras.id, worksFinalAccountExtras.extraId))
+    .innerJoin(salesInvoices, eq(salesInvoices.id, worksFinalAccountExtras.salesInvoiceId))
+    .where(and(eq(worksFinalAccountExtras.finalAccountId, finalAccountId), ne(salesInvoices.status, 'cancelled')))
+    .orderBy(asc(bookingExtras.extraNo));
 }
 
 /** The credit notes a final account raised, live ones only (a reopened account's are discarded). */
@@ -141,13 +210,20 @@ export async function worksFinalAccount(db: DbOrTx, bookingId: string) {
   const posted = b.receipts.filter((r) => (r.kind === 'token' || r.kind === 'payment') && r.voucherStatus === 'posted');
   const before = await beforeErpOf(db, bookingId);
   const receivedBeforeErpPaise = before.receivedPaise + before.advancePaise;
+  const interState = !!b.project.stateCode && b.project.stateCode !== (await companyStateCode(db));
+  const extrasPaise = lump?.paise ?? 0;
+  const linesValue = lines.reduce((s, l) => s + l.amountPaise, 0);
+  const toBillPaise = linesValue + extrasPaise - b.money.creditsAgreedPaise - billedNow.taxablePaise;
   const money = worksFinalFigures({
     lines,
-    extrasPaise: lump?.paise ?? 0,
+    extrasPaise,
     creditsPaise: b.money.creditsAgreedPaise,
     gstBps: b.gstBps,
     billedTaxablePaise: billedNow.taxablePaise,
     receivedPaise: posted.reduce((s, r) => s + r.amountPaise, 0) + receivedBeforeErpPaise,
+    // Review I-3: what the client owes is what the invoices come to, each rounded to the rupee.
+    billedTotalPaise: billedNow.totalPaise,
+    toBillTotalPaise: await toBillTotalOf(db, bookingId, toBillPaise, b.gstBps, interState),
   });
   const current: WorksFinalFigures = {
     ...money,
@@ -161,7 +237,10 @@ export async function worksFinalAccount(db: DbOrTx, bookingId: string) {
   };
   const finalBill = fa?.finalBillId ? await getWorksBill(db, fa.finalBillId) : null;
   const creditNotes = fa ? await creditNotesOf(db, fa.id) : [];
+  const extraDemands = fa ? await extraDemandsOf(db, fa.id) : [];
   const signed = fa?.status === 'signed';
+  // Review I-2: what signing would demand besides the final bill.
+  const extrasToDemand = signed ? [] : await undemandedLumps(db, bookingId);
   return {
     booking: { id: b.id, bookingNo: b.bookingNo, stage: b.stage, billingMode: b.billing?.mode ?? null, clientName: b.client.name, projectCode: b.project.code, projectName: b.project.name, siteAddress: b.project.siteAddress },
     id: fa?.id ?? null,
@@ -176,8 +255,20 @@ export async function worksFinalAccount(db: DbOrTx, bookingId: string) {
     snapshot: signed ? (fa!.snapshot as unknown as WorksFinalFigures) : null,
     finalBill,
     creditNotes,
-    /** Signed, its final bill and credit notes posted (or none), and nothing left to pay or refund. */
-    settled: signed && (!finalBill || finalBill.invoiceStatus === 'posted') && creditNotes.every((n) => n.status === 'posted') && current.balancePaise === 0,
+    extraDemands,
+    extrasToDemand,
+    /**
+     * Signed, its final bill, credit notes and extras' demands posted (or none), nothing left to bill,
+     * and nothing left to pay or refund. The balance is exact to the paisa: the total is what the
+     * posted invoices came to, round-off and all (review I-3).
+     */
+    settled:
+      signed &&
+      (!finalBill || finalBill.invoiceStatus === 'posted') &&
+      creditNotes.every((n) => n.status === 'posted') &&
+      extraDemands.every((d) => d.invoiceStatus === 'posted') &&
+      current.toBillPaise === 0 &&
+      current.balancePaise === 0,
   };
 }
 export type WorksFinalAccount = Awaited<ReturnType<typeof worksFinalAccount>>;
@@ -273,7 +364,11 @@ export async function signWorksFinalAccount(tx: Tx, bookingId: string, input: { 
   const f = acc.current;
   let finalBillId: string | null = null;
   const creditNoteIds: string[] = [];
-  if (f.toBillPaise > 0) {
+  // Review I-2: an agreed lump-sum extra not yet demanded is demanded now, on an invoice of its own;
+  // the final bill carries the rest, so every agreed rupee is invoiced once.
+  const lumps = await undemandedLumps(tx, bookingId);
+  const jobToBill = f.toBillPaise - lumps.reduce((s, e) => s + e.amountPaise, 0);
+  if (jobToBill > 0) {
     const byId = new Map((await jobLinesOf(tx, bookingId)).map((l) => [l.id, l]));
     const more = f.lines
       .map((l) => ({ l, qty: qtyToMilli(l.finalQty) - qtyToMilli(l.billedQty) }))
@@ -281,26 +376,26 @@ export async function signWorksFinalAccount(tx: Tx, bookingId: string, input: { 
       .map((x) => ({ ...x, amountPaise: areaValuePaise(milliToQty(x.qty), x.l.ratePaise) }))
       .filter((x) => x.amountPaise > 0);
     const gross = more.reduce((s, x) => s + x.amountPaise, 0);
-    // What was billed beyond the lines' own bills (an advance, or stage demands) comes off the final bill.
-    const recovered = gross - f.toBillPaise >= 0 && gross - f.toBillPaise < gross ? gross - f.toBillPaise : 0;
-    if (gross > 0 && gross - recovered > 0) {
-      const split = splitByAmount(more.map((x) => x.amountPaise), recovered);
-      const bill = await writeWorksBill(
-        tx,
-        b,
-        {
-          kind: 'final',
-          billDate: input.signedOn,
-          unsignedReason: null,
-          lines: more.map((x, i) => ({ line: byId.get(x.l.jobLineId)!, qty: milliToQty(x.qty), amountPaise: x.amountPaise, recoveredPaise: split[i]!, basis: `final account signed ${dateText(input.signedOn)}` })),
-        },
-        actor,
-        audit,
-      );
-      finalBillId = bill.id;
-    }
-  } else if (f.toBillPaise < 0) {
-    let rest = -f.toBillPaise;
+    // What was billed beyond the lines' own bills (an advance, or stage demands, before the ERP or in
+    // it, or an extra's own demand) comes off the final bill.
+    const recovered = gross - jobToBill;
+    if (recovered < 0) throw new DomainError('WORKS_FINAL_BILL_SHORT', 409, ERROR_MESSAGES.WORKS_FINAL_BILL_SHORT(formatINR(-recovered)));
+    const split = splitByAmount(more.map((x) => x.amountPaise), recovered);
+    const bill = await writeWorksBill(
+      tx,
+      b,
+      {
+        kind: 'final',
+        billDate: input.signedOn,
+        unsignedReason: null,
+        lines: more.map((x, i) => ({ line: byId.get(x.l.jobLineId)!, qty: milliToQty(x.qty), amountPaise: x.amountPaise, recoveredPaise: split[i]!, basis: `final account signed ${dateText(input.signedOn)}` })),
+      },
+      actor,
+      audit,
+    );
+    finalBillId = bill.id;
+  } else if (jobToBill < 0) {
+    let rest = -jobToBill;
     const invoices = await tx
       .select({ id: salesInvoices.id, interState: salesInvoices.interState })
       .from(salesInvoices)
@@ -327,28 +422,40 @@ export async function signWorksFinalAccount(tx: Tx, bookingId: string, input: { 
       creditNoteIds.push(id);
       rest -= take;
     }
-    if (rest > 0) throw new DomainError('CREDIT_NOTE_MORE_THAN_INVOICE', 422, ERROR_MESSAGES.CREDIT_NOTE_MORE_THAN_INVOICE(formatINR(-f.toBillPaise - rest)));
+    if (rest > 0) throw new DomainError('CREDIT_NOTE_MORE_THAN_INVOICE', 422, ERROR_MESSAGES.CREDIT_NOTE_MORE_THAN_INVOICE(formatINR(-jobToBill - rest)));
+  }
+  const extraInvoiceIds: string[] = [];
+  for (const e of lumps) {
+    const invoice = await raiseExtraDemand(tx, b, e, { invoiceDate: input.signedOn, dueDate: null, note: `raised on signing the final account by trade` }, actor, audit);
+    await tx.insert(worksFinalAccountExtras).values({ finalAccountId: faId, extraId: e.id, salesInvoiceId: invoice.id });
+    extraInvoiceIds.push(invoice.id);
   }
   await tx
     .update(worksFinalAccounts)
     .set({ status: 'signed', signedDocumentId: input.signedDocumentId!, signedOn: input.signedOn, snapshot: f as unknown as Record<string, unknown>, finalBillId, updatedAt: nextRevision(worksFinalAccounts.updatedAt) })
     .where(eq(worksFinalAccounts.id, faId));
-  await writeAudit(tx, { actor, ...audit, action: 'sign', entity: 'works_final_accounts', entityId: faId, before: { status: 'draft' }, after: { status: 'signed', signedOn: input.signedOn, documentId: input.signedDocumentId, finalBillId, creditNoteIds, snapshot: f } });
+  await writeAudit(tx, { actor, ...audit, action: 'sign', entity: 'works_final_accounts', entityId: faId, before: { status: 'draft' }, after: { status: 'signed', signedOn: input.signedOn, documentId: input.signedDocumentId, finalBillId, creditNoteIds, extraInvoiceIds, snapshot: f } });
 }
 
 /**
- * Reopens a signed final account (the owner) while its final bill's invoice and every credit note
- * are drafts or cancelled; the drafts are discarded through their own workflows.
+ * Reopens a signed final account (the owner) while its final bill's invoice, every credit note and
+ * every extra's demand it raised are drafts or cancelled; the drafts are discarded through their own
+ * workflows.
  */
 export async function reopenWorksFinalAccount(tx: Tx, bookingId: string, reason: string, actor: Actor, audit: AuditInfo = {}) {
   const { fa } = await lockAccount(tx, bookingId);
   if (!fa || fa.status !== 'signed') throw refuse('FINAL_ACCOUNT_NOT_SIGNED', 409);
   const bill = fa.finalBillId ? await getWorksBill(tx, fa.finalBillId) : null;
   const notes = await creditNotesOf(tx, fa.id);
-  if ((bill && bill.invoiceStatus !== 'draft' && bill.invoiceStatus !== 'cancelled') || notes.some((n) => n.status !== 'draft')) throw refuse('WORKS_FINAL_ACCOUNT_IN_USE', 409);
+  const demands = await extraDemandsOf(tx, fa.id);
+  if ((bill && bill.invoiceStatus !== 'draft' && bill.invoiceStatus !== 'cancelled') || notes.some((n) => n.status !== 'draft') || demands.some((d) => d.invoiceStatus !== 'draft')) {
+    throw refuse('WORKS_FINAL_ACCOUNT_IN_USE', 409);
+  }
   const why = `Final account reopened: ${reason}`;
   if (bill && bill.invoiceStatus === 'draft') await transition(tx, 'sales_invoice', bill.salesInvoiceId, 'discard', actor, why, { audit });
   for (const n of notes) await transition(tx, 'sales_credit_note', n.id, 'discard', actor, why, { audit });
+  // Review I-2: the extras' demands signing raised go with it; each extra can be demanded again.
+  for (const d of demands) await transition(tx, 'sales_invoice', d.invoiceId, 'discard', actor, why, { audit });
   await tx
     .update(worksFinalAccounts)
     .set({ status: 'draft', signedDocumentId: null, signedOn: null, snapshot: null, finalBillId: null, updatedAt: nextRevision(worksFinalAccounts.updatedAt) })

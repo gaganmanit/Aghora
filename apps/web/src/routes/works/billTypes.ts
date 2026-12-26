@@ -17,6 +17,8 @@ export interface Billing {
   canChange: boolean;
   /** What holds the mode where it is, in plain words. */
   lockedBy: string | null;
+  /** The whole sentence the screen shows for it (review C-1, M-2). */
+  lockedMessage?: string | null;
 }
 
 /** Pass 12, 2.2: a running or final bill on the booking, with its invoice. */
@@ -110,6 +112,8 @@ export interface WorksFinalFigures {
   beforeGstPaise: number;
   gstBps: number;
   gstPaise: number;
+  /** Review I-3: what the invoices' rounding to the rupee adds (or takes off). */
+  roundOffPaise?: number;
   totalPaise: number;
   billedTaxablePaise: number;
   billedPaise: number;
@@ -149,5 +153,20 @@ export interface WorksFinalAccountData {
   snapshot: WorksFinalFigures | null;
   finalBill: (WorksBillRow & { lines: unknown[] }) | null;
   creditNotes: WorksFinalCreditNote[];
+  /** Review I-2: the demands signing raised for agreed lump-sum extras. */
+  extraDemands?: WorksFinalExtraDemand[];
+  /** Review I-2: agreed lump-sum extras not yet demanded; signing demands each. */
+  extrasToDemand?: Array<{ id: string; extraNo: number; description: string; amountPaise: number }>;
   settled: boolean;
+}
+
+export interface WorksFinalExtraDemand {
+  extraId: string;
+  extraNo: number;
+  description: string;
+  invoiceId: string;
+  invoiceNo: string | null;
+  invoiceStatus: DocStatus;
+  taxablePaise: number;
+  totalPaise: number;
 }
