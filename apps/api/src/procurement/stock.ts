@@ -33,7 +33,7 @@ import { jobLines, tradeRateNorms, tradeRates } from '../db/schema/sales.js';
 import { jobTradesOf } from '../site/tasks.js';
 import { users } from '../db/schema/identity.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { items, stockMovements } from '../db/schema/procurement.js';
+import { itemSiteLevels, items, stockMovements } from '../db/schema/procurement.js';
 import { DomainError, conflict } from '../errors.js';
 import { rupees, toCsv } from '../reports/routes.js';
 import { actorAndAudit, loadItems, qtyOut, type AuditInfo } from './common.js';
@@ -431,7 +431,9 @@ export async function stockBalances(db: DbOrTx, f: { projectId?: string; project
       itemName: items.name,
       category: items.category,
       uom: items.uom,
-      reorderLevel: items.reorderLevel,
+      // Pass 13, 1.3: the site's own level where set, otherwise the item's.
+      reorderLevel: sql<string | null>`coalesce(${itemSiteLevels.reorderLevel}, ${items.reorderLevel})::numeric(14,3)::text`,
+      siteLevel: sql<boolean>`(${itemSiteLevels.itemId} is not null)`,
       qty: sql<string>`sum(${stockMovements.qty})::numeric(14,3)::text`,
       valuePaise: sql<string>`sum(${stockMovements.valuePaise})::text`,
       // Pass 9, 3.2: a return to stock is not a receipt; it takes off what was issued.
@@ -442,8 +444,9 @@ export async function stockBalances(db: DbOrTx, f: { projectId?: string; project
     .from(stockMovements)
     .innerJoin(projects, eq(projects.id, stockMovements.projectId))
     .innerJoin(items, eq(items.id, stockMovements.itemId))
+    .leftJoin(itemSiteLevels, and(eq(itemSiteLevels.itemId, stockMovements.itemId), eq(itemSiteLevels.projectId, stockMovements.projectId)))
     .where(and(...conds))
-    .groupBy(stockMovements.projectId, projects.code, projects.name, stockMovements.itemId, items.code, items.name, items.category, items.uom, items.reorderLevel)
+    .groupBy(stockMovements.projectId, projects.code, projects.name, stockMovements.itemId, items.code, items.name, items.category, items.uom, items.reorderLevel, itemSiteLevels.itemId, itemSiteLevels.reorderLevel)
     .orderBy(asc(projects.code), asc(items.name));
   return rows.map((r) => {
     const qtyMilli = qtyToMilli(r.qty);
@@ -621,7 +624,8 @@ export async function stockMovementRows(db: DbOrTx, f: { projectId?: string; ite
 }
 
 /**
- * Pass 8, 3.2: items running low on a site. For each item with a reorder level that the site has
+ * Pass 8, 3.2: items running low on a site. For each item with a reorder level (Pass 13, 1.3: the
+ * site's own where set, otherwise the item's) that the site has
  * stocked or asked for, the balance plus what is on order (the unordered quantity of approved
  * indents, and what posted, open purchase orders have still to deliver) is compared with the
  * level; below it, the row says how much is short. Quantities only, no money.
@@ -652,17 +656,18 @@ export async function lowStock(db: DbOrTx, f: { projectIds?: string[] }) {
       select project_id, item_id from bal union select project_id, item_id from indented union select project_id, item_id from ordered
     )
     select k.project_id, p.code as project_code, k.item_id, it.name as item_name, it.uom,
-           it.reorder_level::numeric(14,3)::text as reorder_level,
+           coalesce(sl.reorder_level, it.reorder_level)::numeric(14,3)::text as reorder_level,
            coalesce(b.qty, 0)::numeric(14,3)::text as balance,
            (coalesce(ix.qty, 0) + coalesce(o.qty, 0))::numeric(14,3)::text as on_order
     from keys k
     join items it on it.id = k.item_id
     join projects p on p.id = k.project_id
+    left join item_site_levels sl on sl.item_id = k.item_id and sl.project_id = k.project_id
     left join bal b on b.project_id = k.project_id and b.item_id = k.item_id
     left join indented ix on ix.project_id = k.project_id and ix.item_id = k.item_id
     left join ordered o on o.project_id = k.project_id and o.item_id = k.item_id
-    where it.reorder_level is not null and it.active
-      and coalesce(b.qty, 0) + coalesce(ix.qty, 0) + coalesce(o.qty, 0) < it.reorder_level
+    where coalesce(sl.reorder_level, it.reorder_level) is not null and it.active
+      and coalesce(b.qty, 0) + coalesce(ix.qty, 0) + coalesce(o.qty, 0) < coalesce(sl.reorder_level, it.reorder_level)
     order by p.code, it.name
   `);
   return result.rows.map((r) => {

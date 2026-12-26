@@ -37,6 +37,7 @@ import { todayIst } from '../../workflow';
 import { cleanQty } from './parts';
 import { CATEGORY_LABEL, qtyUnit, STOCK_KEY, type StockBalance } from './types';
 import { IssueReturnDialog, mayReturn, type MovementRow } from '../site/IssueReturnDialog';
+import { SiteLevelEditor } from './SiteLevelEditor';
 
 const MOVE_LABEL: Record<MovementRow['type'], string> = {
   GRN_IN: 'Delivery',
@@ -117,6 +118,21 @@ export function StockPage() {
           )}
         </span>
       ),
+    },
+    // Pass 13, 1.3: the reorder level, the site's own where set, otherwise the item's.
+    {
+      header: 'Reorder at',
+      numeric: true,
+      hideOnSmall: true,
+      cell: (b) =>
+        b.reorderLevel === null ? (
+          <span className="text-slate-400">—</span>
+        ) : (
+          <span className="inline-flex flex-col items-end">
+            <span className="text-slate-700">{qtyUnit(b.reorderLevel, b.uom)}</span>
+            <span className="text-label text-slate-500">{b.siteLevel ? 'This site' : 'Item'}</span>
+          </span>
+        ),
     },
     { header: 'Received', numeric: true, hideOnSmall: true, cell: (b) => <span className="text-slate-600">{qtyUnit(b.receivedQty, b.uom)}</span> },
     { header: 'Issued', numeric: true, hideOnSmall: true, cell: (b) => <span className="text-slate-600">{qtyUnit(b.issuedQty, b.uom)}</span> },
@@ -208,6 +224,7 @@ export function StockPage() {
             <tr>
               <FootCell colSpan={projectId ? 1 : 2}>Total</FootCell>
               <FootCell />
+              <FootCell hideOnSmall />
               <FootCell hideOnSmall />
               <FootCell hideOnSmall />
               <FootCell hideOnSmall />
@@ -558,6 +575,7 @@ function MovementsDrawer({ balance, actorId, role, office, onClose, onIssue }: {
   });
   // Pass 9, 3.2: the issue being given back to stock.
   const [returning, setReturning] = useState<MovementRow | null>(null);
+  const canSetLevel = can(role, 'purchase.manage');
   const today = todayIst();
   return (
     <>
@@ -574,6 +592,8 @@ function MovementsDrawer({ balance, actorId, role, office, onClose, onIssue }: {
           )
         }
       >
+        {/* Pass 13, 1.3: the office sets this site's own reorder level. */}
+        {canSetLevel && <SiteLevelEditor balance={balance} />}
         <ErrorBanner error={q.error} />
         {q.error && <Button variant="secondary" onClick={() => void q.refetch()} loading={q.isFetching}>Retry history</Button>}
         {q.isFetching && <p role="status" className="text-sm text-slate-500">Refreshing history…</p>}

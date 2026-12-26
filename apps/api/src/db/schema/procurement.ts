@@ -12,6 +12,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -54,6 +55,24 @@ export const items = pgTable(
   ],
 );
 export type Item = typeof items.$inferSelect;
+
+/** Pass 13, 1.3: a reorder level per site. Where none is set, the item's own level applies. */
+export const itemSiteLevels = pgTable(
+  'item_site_levels',
+  {
+    itemId: uuid('item_id').notNull().references(() => items.id),
+    projectId: uuid('project_id').notNull().references(() => projects.id),
+    reorderLevel: qty('reorder_level').notNull(),
+    reorderQty: qty('reorder_qty'),
+    updatedBy: uuid('updated_by').notNull().references(() => users.id),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.itemId, t.projectId] }),
+    check('item_site_levels_check', sql`${t.reorderLevel} >= 0 and (${t.reorderQty} is null or ${t.reorderQty} > 0)`),
+    index('item_site_levels_project_idx').on(t.projectId),
+  ],
+);
 
 /** Agreed rate of a vendor for an item; rank 1 is the preferred vendor. One row per vendor and item. */
 export const vendorItems = pgTable(

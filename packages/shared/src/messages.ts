@@ -693,4 +693,6 @@ export const ERROR_MESSAGES = {
   OWN_UPI_SPEND_ONLY: 'Only a spend can be paid from your own UPI. Kharchi is given from the site cash.',
   OWN_SPEND_REPAY_FROM: 'Repay from the office cash or a bank account, not from site cash.',
   OWN_SPEND_NOT_OWED: 'A spend ticked is not owed to this person now: it is not approved yet, or a repayment for it is already made. Reload the list and tick again.',
+  // Pass 13, 1.3.
+  STOCK_LEVEL_NOT_FOUND: 'This item or site was not found. Reload the page.',
 } as const;

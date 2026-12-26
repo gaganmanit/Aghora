@@ -473,3 +473,9 @@ export function readItemList(csv: string): { error?: string; rows: ItemImportRow
     }),
   };
 }
+
+/** Pass 13, 1.3: a site's own reorder level for an item (office). */
+export const itemSiteLevelSchema = z
+  .object({ reorderLevel: nonNegativeQtySchema, reorderQty: positiveQtySchema.nullish() })
+  .strict();
+export type ItemSiteLevelInput = z.infer<typeof itemSiteLevelSchema>;

@@ -366,6 +366,8 @@ export interface StockBalance {
   category: ItemCategory;
   uom: string;
   reorderLevel: string | null;
+  /** Pass 13, 1.3: the level is the site's own, not the item's. */
+  siteLevel?: boolean;
   qty: string;
   receivedQty: string;
   issuedQty: string;
