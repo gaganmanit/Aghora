@@ -701,4 +701,10 @@ export const ERROR_MESSAGES = {
   METER_END_BELOW_START: 'The closing meter reading is below the opening one. Check both readings.',
   METER_DATE_OUTSIDE: 'Pick a day from when the hire began up to today, and not after it went off hire.',
   METER_READING_KIND: 'This hire is not charged that way. Enter the meter readings for a hire by the hour, or the trips for a hire by the trip.',
+  // Pass 13, 1.5.
+  CURING_DAY_OUTSIDE: 'Tick a day from the day after the pour up to the curing date, and not after today.',
+  CURING_NOT_SET: 'Ask the engineer to fill curing days in Settings.',
+  PROPS_OUT_ENGINEER: (after: string) => `Props are due out after ${after}. To take them out earlier, enter the engineer's name and the reason.`,
+  PROPS_OUT_RECORDED: 'Props out is already recorded for this pour.',
+  PROPS_OUT_BEFORE_POUR: 'Props cannot come out before the pour date.',
 } as const;

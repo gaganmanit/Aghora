@@ -56,6 +56,8 @@ const SUMMARY_LABEL: Array<[source: string, label: string]> = [
   // Pass 12, 4.10: the two works reminders (2.5). Office only: they name a client and a booking.
   ['works_measured_not_billed', 'Measured, not billed'],
   ['works_final_account_due', 'All measured, no final account'],
+  // Pass 13, 1.5: curing days not ticked after a pour; site work, no money.
+  ['curing_due', 'Curing not recorded'],
 ];
 /** The summary line a statutory_due ticket for a quarterly TDS statement (entity "tds_return:2026-Q3") counts on. */
 export const TDS_STATEMENT_LINE = 'tds_statement_due';

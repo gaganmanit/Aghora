@@ -21,6 +21,7 @@ import { users } from '../db/schema/identity.js';
 import { projects } from '../db/schema/masters.js';
 import { concreteCubeSamples as cubes, qaInspections } from '../db/schema/quality.js';
 import { DomainError } from '../errors.js';
+import { datesForPour } from './curing.js';
 
 /**
  * Pass 8, 4.3 (research QA1): the concrete cube register. A sample is cast on a date for an
@@ -57,6 +58,11 @@ const columns = {
   actionNote: cubes.actionNote,
   actionByName: actor.name,
   actionAt: cubes.actionAt,
+  // Pass 13, 1.5: the cement and the curing and props-out dates.
+  cementKind: cubes.cementKind,
+  curingUntil: cubes.curingUntil,
+  propsOutAfter: cubes.propsOutAfter,
+  propsOutOn: cubes.propsOutOn,
   createdAt: cubes.createdAt,
   updatedAt: cubes.updatedAt,
 };
@@ -117,7 +123,9 @@ export async function cubeRoutes(app: FastifyInstance): Promise<void> {
         const [insp] = await tx.select({ projectId: qaInspections.projectId }).from(qaInspections).where(eq(qaInspections.id, body.inspectionId));
         if (!insp || insp.projectId !== body.projectId) throw new DomainError('CUBE_INSPECTION_PROJECT', 422, ERROR_MESSAGES.CUBE_INSPECTION_PROJECT);
       }
-      const [row] = await tx.insert(cubes).values({ ...body, inspectionId: body.inspectionId ?? null, createdBy: req.user.id }).returning();
+      // Pass 13, 1.5: the curing and props-out dates from the engineer's days in Settings.
+      const dates = await datesForPour(tx, { castOn: body.castOn, element: body.element, cementKind: body.cementKind ?? null });
+      const [row] = await tx.insert(cubes).values({ ...body, cementKind: body.cementKind ?? null, ...dates, inspectionId: body.inspectionId ?? null, createdBy: req.user.id }).returning();
       await writeAudit(tx, { ...auditContext(req), action: 'create', entity: 'concrete_cube_samples', entityId: row!.id, after: row });
       return row!.id;
     });
@@ -141,6 +149,10 @@ export async function cubeRoutes(app: FastifyInstance): Promise<void> {
         const tested = patch.tested28On !== undefined ? patch.tested28On : before.tested28On;
         set.tested28On = result28 == null ? null : (tested ?? todayIst());
         if (set.tested28On && set.tested28On < before.castOn) throw new DomainError('CUBE_TEST_BEFORE_CAST', 422, ERROR_MESSAGES.CUBE_TEST_BEFORE_CAST);
+      }
+      if (patch.cementKind !== undefined) {
+        set.cementKind = patch.cementKind ?? null;
+        Object.assign(set, await datesForPour(tx, { castOn: before.castOn, element: before.element, cementKind: set.cementKind }));
       }
       if (patch.actionNote !== undefined) {
         if (req.user.role !== 'owner' && req.user.role !== 'manager') throw new DomainError('FORBIDDEN', 403, ERROR_MESSAGES.CUBE_ACTION_BY_ENGINEER);

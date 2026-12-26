@@ -199,6 +199,9 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'setup.not_needed': {},
   // Pass 13, 1.2: a supervisor may record a site spend paid from his own UPI (the office repays it).
   'site.own_upi_allowed': true,
+  // Pass 13, 1.5: empty until the engineer fills them (the app takes nothing from IS 456 itself).
+  'quality.curing_days': { opc: null, ppc: null, psc: null, other: null },
+  'quality.props_out_days': { slab: null, beam: null, column: null, other: null },
 };
 
 export interface SeedOptions {

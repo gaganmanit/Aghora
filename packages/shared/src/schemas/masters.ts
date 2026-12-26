@@ -8,6 +8,7 @@ import { ERROR_MESSAGES } from "../messages";
 import { panOfGstin } from "../gstin";
 import { advanceTaxEstimateSchema, GST_FILING_FREQUENCIES, qrmpDaysSchema } from "../compliance";
 import { tanSchema } from "./companyTax";
+import { curingDaysSettingSchema, propsOutDaysSettingSchema } from "./quality";
 
 export const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -307,6 +308,9 @@ export const SETTING_SCHEMAS = {
   "setup.not_needed": z.record(z.string(), z.object({ by: z.string().uuid(), at: z.string(), reason: z.string().min(3).max(200) }).strict()),
   /** Pass 13, 1.2: whether a supervisor may pay a site spend from his own UPI (the office repays it). */
   "site.own_upi_allowed": z.boolean(),
+  // Pass 13, 1.5: curing and props-out days, empty until the engineer fills them.
+  "quality.curing_days": curingDaysSettingSchema,
+  "quality.props_out_days": propsOutDaysSettingSchema,
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**

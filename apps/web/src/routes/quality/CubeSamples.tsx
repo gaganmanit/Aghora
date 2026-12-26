@@ -1,10 +1,13 @@
 import {
   can,
+  CEMENT_KIND_LABEL,
+  CEMENT_KINDS,
   CUBE_GRADES,
   CUBE_STATUS_LABEL,
   CUBE_TABLE11_NOTE,
   cubeSampleCreateSchema,
   cubeSamplesExpected,
+  type CementKind,
   type CubeGrade,
   type CubeStatus,
 } from '@aghora/shared';
@@ -171,9 +174,9 @@ function Due({ date, today }: { date: string; today: string }) {
 
 function AddCubeDialog({ projectId, inspectionId, onClose }: { projectId: string; inspectionId?: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const [v, setV] = useState({ castOn: todayIst(), element: '', grade: 'M20' as CubeGrade, volumeCum: '', samples: '' });
+  const [v, setV] = useState({ castOn: todayIst(), element: '', grade: 'M20' as CubeGrade, volumeCum: '', samples: '', cementKind: '' as CementKind | '' });
   const [tried, setTried] = useState(false);
-  const body = { projectId, inspectionId: inspectionId ?? null, castOn: v.castOn, element: v.element, grade: v.grade, volumeCum: v.volumeCum, samples: Number(v.samples) };
+  const body = { projectId, inspectionId: inspectionId ?? null, castOn: v.castOn, element: v.element, grade: v.grade, volumeCum: v.volumeCum, samples: Number(v.samples), cementKind: v.cementKind || null };
   const parsed = cubeSampleCreateSchema.safeParse(body);
   const problem = (path: string) => (tried && !parsed.success ? parsed.error.issues.find((i) => i.path[0] === path)?.message : undefined);
   const save = useMutation({
@@ -221,6 +224,17 @@ function AddCubeDialog({ projectId, inspectionId, onClose }: { projectId: string
         </Field>
         <Field label="Samples taken" error={problem('samples')} hint="Three cubes make one sample.">
           <Input inputMode="numeric" value={v.samples} onChange={(e) => setV({ ...v, samples: e.target.value })} />
+        </Field>
+        {/* Pass 13, 1.5: the cement sets the curing date. */}
+        <Field label="Cement" hint="Sets the curing date from the days in Settings.">
+          <Select value={v.cementKind} onChange={(e) => setV({ ...v, cementKind: e.target.value as CementKind | '' })}>
+            <option value="">Not known</option>
+            {CEMENT_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {CEMENT_KIND_LABEL[k]}
+              </option>
+            ))}
+          </Select>
         </Field>
       </div>
       <ErrorBanner error={save.error} />

@@ -1,7 +1,7 @@
-import { BUDGET_HEAD_LABEL, BUDGET_HEADS, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS, TDS_LIMITS_SETTINGS_NOTE, TDS_SECTION_393_NOTE } from '@aghora/shared';
+import { BUDGET_HEAD_LABEL, BUDGET_HEADS, CEMENT_KIND_LABEL, CEMENT_KINDS, CURING_ENGINEER_NOTE, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, PROPS_ELEMENT_LABEL, PROPS_ELEMENTS, SETTING_SCHEMAS, TDS_LIMITS_SETTINGS_NOTE, TDS_SECTION_393_NOTE } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
-import { Boxes, Building2, Calculator, CircleCheck, ClipboardCheck, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren, Wallet } from 'lucide-react';
+import { Boxes, Building2, Calculator, CircleCheck, ClipboardCheck, Droplets, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -30,12 +30,17 @@ interface Def {
   /** Draft -> value to send (may be invalid; the schema decides). */
   toValue: (d: Draft) => unknown;
   /** A setting with several parts: each part's label and unit (default %). */
-  parts?: Record<string, { label: string; unit?: '%' | '₹' | 'date' }>;
+  parts?: Record<string, { label: string; unit?: '%' | '₹' | 'date' | 'days' }>;
   /** The label from the current draft (e.g. a date in it). */
   labelFor?: (d: Draft) => string;
   /** Pass 13: what a yes/no setting means when on and when off (the owner self-approval text by default). */
   checkboxText?: (on: boolean) => string;
 }
+
+/** Pass 13, 1.5: whole days per kind; blank -> null. */
+const daysDraft = (keys: readonly string[]) => (v: unknown) =>
+  Object.fromEntries(keys.map((k) => [k, (v as Record<string, number | null> | null)?.[k] == null ? '' : String((v as Record<string, number>)[k])]));
+const daysValue = (d: Draft) => Object.fromEntries(Object.entries(d as Record<string, string>).map(([k, x]) => [k, x.trim() === '' ? null : Number(x)]));
 
 /** Rupees as typed -> paise, blank -> null. */
 const paiseOrNull = (s: string) => (s.trim() === '' ? null : Math.round(Number(s.replace(/,/g, '')) * 100));
@@ -271,6 +276,21 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => String(v ?? ''),
     toValue: (d) => Number(d),
   },
+  // Pass 13, 1.5: curing and props-out days, from the engineer; empty until filled.
+  'quality.curing_days': {
+    label: 'Curing days after a pour, by cement',
+    hint: `${CURING_ENGINEER_NOTE}. Blank: no curing date is worked out for that cement.`,
+    parts: Object.fromEntries(CEMENT_KINDS.map((k) => [k, { label: CEMENT_KIND_LABEL[k], unit: 'days' as const }])),
+    toDraft: daysDraft(CEMENT_KINDS),
+    toValue: daysValue,
+  },
+  'quality.props_out_days': {
+    label: 'Props out after a pour, by element',
+    hint: `${CURING_ENGINEER_NOTE}. Blank: no props-out date is worked out for that element.`,
+    parts: Object.fromEntries(PROPS_ELEMENTS.map((k) => [k, { label: PROPS_ELEMENT_LABEL[k], unit: 'days' as const }])),
+    toDraft: daysDraft(PROPS_ELEMENTS),
+    toValue: daysValue,
+  },
   // Pass 13, 1.2: a site spend paid from the supervisor's own UPI.
   'site.own_upi_allowed': {
     label: 'Supervisors may pay a site spend from their own UPI',
@@ -351,6 +371,13 @@ const SECTIONS: Section[] = [
     description: 'How site spends may be paid.',
     icon: Wallet,
     keys: ['site.own_upi_allowed'],
+  },
+  {
+    id: 'quality',
+    title: 'Curing and props',
+    description: 'Days after a pour, from the engineer. The app takes nothing from IS 456 by itself.',
+    icon: Droplets,
+    keys: ['quality.curing_days', 'quality.props_out_days'],
   },
   {
     id: 'stock',
@@ -472,13 +499,13 @@ function SettingField({ settingKey, draft, problem, onChange }: { settingKey: Ke
                   )}
                   <Input
                     inputMode="decimal"
-                    className={unit === '₹' ? 'pl-7 text-right tabular-nums' : 'pr-8 text-right tabular-nums'}
+                    className={unit === '₹' ? 'pl-7 text-right tabular-nums' : unit === 'days' ? 'pr-12 text-right tabular-nums' : 'pr-8 text-right tabular-nums'}
                     value={draft[k]}
                     onChange={(e) => onChange({ ...draft, [k]: e.target.value })}
                   />
-                  {unit === '%' && (
+                  {(unit === '%' || unit === 'days') && (
                     <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-slate-400" aria-hidden="true">
-                      %
+                      {unit === 'days' ? 'days' : '%'}
                     </span>
                   )}
                 </span>

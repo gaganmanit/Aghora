@@ -489,6 +489,13 @@ export const concreteCubeSamples = pgTable(
     actionNote: text('action_note'),
     actionBy: uuid('action_by').references(() => users.id),
     actionAt: at('action_at'),
+    /** Pass 13, 1.5: the cement, and the curing and props-out dates from Settings (null where not set). */
+    cementKind: text('cement_kind', { enum: ['opc', 'ppc', 'psc', 'other'] }),
+    curingUntil: date('curing_until'),
+    propsOutAfter: date('props_out_after'),
+    propsOutOn: date('props_out_on'),
+    propsOutEngineer: text('props_out_engineer'),
+    propsOutReason: text('props_out_reason'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -496,10 +503,28 @@ export const concreteCubeSamples = pgTable(
     updatedAt: at('updated_at').notNull().defaultNow(),
   },
   (t) => [
+    check('concrete_cube_samples_cement_check', sql`${t.cementKind} is null or ${t.cementKind} in ('opc', 'ppc', 'psc', 'other')`),
     check('concrete_cube_samples_grade_check', sql`${t.grade} in ('M15', 'M20', 'M25', 'M30')`),
     check('concrete_cube_samples_volume_check', sql`${t.volumeCum} > 0`),
     check('concrete_cube_samples_samples_check', sql`${t.samples} >= 1`),
     check('concrete_cube_samples_action_check', sql`(${t.actionNote} is null) = (${t.actionAt} is null)`),
     index('concrete_cube_samples_project_idx').on(t.projectId, t.castOn),
   ],
+);
+
+/** Pass 13, 1.5: a day's curing done on a pour, by whom, with an optional photo. */
+export const curingDays = pgTable(
+  'curing_days',
+  {
+    sampleId: uuid('sample_id')
+      .notNull()
+      .references(() => concreteCubeSamples.id),
+    date: date('date').notNull(),
+    doneBy: uuid('done_by')
+      .notNull()
+      .references(() => users.id),
+    fileId: uuid('file_id'),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.sampleId, t.date] })],
 );

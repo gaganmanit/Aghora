@@ -384,6 +384,8 @@ export const cubeSampleCreateSchema = z
     grade: z.enum(CUBE_GRADES),
     volumeCum: z.string().trim().regex(/^\d{1,6}(\.\d{1,2})?$/, "Enter the volume in m³").refine((v) => Number(v) > 0, "Enter a volume above zero"),
     samples: z.number().int().min(1).max(500),
+    /** Pass 13, 1.5: the cement in the pour, for its curing days. */
+    cementKind: z.enum(["opc", "ppc", "psc", "other"]).nullish(),
   })
   .strict();
 export type CubeSampleCreate = z.infer<typeof cubeSampleCreateSchema>;
@@ -395,6 +397,8 @@ export const cubeSamplePatchSchema = z
     tested28On: dateSchema.nullish(),
     /** The engineer's action on a below-grade result (owner or manager). */
     actionNote: z.string().trim().min(3, "Say what was done").max(500).optional(),
+    /** Pass 13, 1.5: the cement in the pour (sets its curing date). */
+    cementKind: z.enum(["opc", "ppc", "psc", "other"]).nullish(),
   })
   .strict()
   .refine((p) => Object.keys(p).length > 0, "Nothing to update");
@@ -500,3 +504,49 @@ export type WorksHandoverCreate = z.infer<typeof worksHandoverCreateSchema>;
 
 /** The completion note's line for its defect repair months. */
 export const worksDefectText = (months: number) => (months === 0 ? "No defect repair period." : `Defect repair: ${months} ${months === 1 ? "month" : "months"} from the completion date.`);
+
+// --- Pass 13, 1.5: curing and props-out dates after a pour (research QA1) ------------------------
+
+export const CEMENT_KINDS = ["opc", "ppc", "psc", "other"] as const;
+export type CementKind = (typeof CEMENT_KINDS)[number];
+export const CEMENT_KIND_LABEL: Record<CementKind, string> = { opc: "OPC", ppc: "PPC", psc: "PSC (slag)", other: "Other" };
+export const PROPS_ELEMENTS = ["slab", "beam", "column", "other"] as const;
+export type PropsElement = (typeof PROPS_ELEMENTS)[number];
+export const PROPS_ELEMENT_LABEL: Record<PropsElement, string> = { slab: "Slab", beam: "Beam", column: "Column", other: "Other" };
+/** Shown beside the curing and props-out days in Settings: the app takes nothing from IS 456 itself. */
+export const CURING_ENGINEER_NOTE = "Engineer to confirm: IS 456 clauses 13.5.1 and 11.3";
+
+/** The element kind a pour's free-text element reads as, for its props-out days. */
+export function propsElementOf(element: string): PropsElement {
+  const e = element.toLowerCase();
+  if (/\bslab/.test(e)) return "slab";
+  if (/\bbeam/.test(e)) return "beam";
+  if (/\bcolumn/.test(e)) return "column";
+  return "other";
+}
+
+/** Curing until and props out after: pour date + the setting's days, or null where the setting is empty. */
+export function curingDates(
+  pour: { castOn: string; element: string; cementKind: CementKind | null },
+  curingDays: Partial<Record<CementKind, number | null>> | null,
+  propsDays: Partial<Record<PropsElement, number | null>> | null,
+): { curingUntil: string | null; propsOutAfter: string | null } {
+  const cure = pour.cementKind ? curingDays?.[pour.cementKind] : null;
+  const props = propsDays?.[propsElementOf(pour.element)];
+  return { curingUntil: cure == null ? null : plusDays(pour.castOn, cure), propsOutAfter: props == null ? null : plusDays(pour.castOn, props) };
+}
+
+const dayCount = z.number().int().min(0).max(60).nullable();
+export const curingDaysSettingSchema = z.object({ opc: dayCount, ppc: dayCount, psc: dayCount, other: dayCount }).strict();
+export const propsOutDaysSettingSchema = z.object({ slab: dayCount, beam: dayCount, column: dayCount, other: dayCount }).strict();
+
+/** POST /api/pours/:id/curing: a day's curing done, with an optional photo already uploaded. */
+export const curingTickSchema = z.object({ date: dateSchema, fileId: z.string().uuid().nullish() }).strict();
+/** POST /api/pours/:id/props-out: props taken out; before the date, the engineer's name and why. */
+export const propsOutSchema = z
+  .object({
+    date: dateSchema,
+    engineerName: z.string().trim().min(2, "Enter the engineer's name").max(120).nullish(),
+    reason: z.string().trim().min(3, "Say why").max(500).nullish(),
+  })
+  .strict();

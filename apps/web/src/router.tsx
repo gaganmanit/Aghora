@@ -88,6 +88,8 @@ const NewHandoverPage = lazyPage(() => import('./routes/quality/HandoverPages'),
 const HandoverPackPage = lazyPage(() => import('./routes/quality/HandoverPack'), 'HandoverPackPage');
 const InspectionDetailPage = lazyPage(() => import('./routes/quality/InspectionDetailPage'), 'InspectionDetailPage');
 const CubeSamplesPage = lazyPage(() => import('./routes/quality/CubeSamples'), 'CubeSamplesPage');
+// Pass 13, 1.5: curing days and props out after a pour.
+const CuringPage = lazyPage(() => import('./routes/quality/CuringPage'), 'CuringPage');
 const InspectionsPage = lazyPage(() => import('./routes/quality/InspectionsPage'), 'InspectionsPage');
 const NewSnagPage = lazyPage(() => import('./routes/quality/SnagPages'), 'NewSnagPage');
 const SnagDetailPage = lazyPage(() => import('./routes/quality/SnagPages'), 'SnagDetailPage');
@@ -738,6 +740,17 @@ const cubesRoute = createRoute({
     return <CubeSamplesPage key={projectId ?? ''} projectId={projectId} />;
   },
 });
+// Pass 13, 1.5: curing and props out by site.
+const curingRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/quality/curing',
+  beforeLoad: quality,
+  validateSearch: (s: Record<string, unknown>): { projectId?: string } => uuidSearch('projectId')(s),
+  component: function CuringRoute() {
+    const { projectId } = curingRoute.useSearch();
+    return <CuringPage key={projectId ?? ''} projectId={projectId} />;
+  },
+});
 const checklistsRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists', beforeLoad: quality, component: ChecklistsPage });
 const newChecklistRoute = createRoute({ getParentRoute: () => appRoute, path: '/quality/checklists/new', beforeLoad: guardCreate('/quality', 'quality.manage', '/quality/checklists'), component: NewChecklistPage });
 const checklistDetailRoute = createRoute({
@@ -1169,6 +1182,7 @@ const routeTree = rootRoute.addChildren([
     wageSheetDetailRoute,
     wageRegisterRoute,
     cubesRoute,
+    curingRoute,
     balancesRoute,
     newIndentRoute,
     indentDetailRoute,
