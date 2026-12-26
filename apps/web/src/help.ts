@@ -64,6 +64,13 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     after: 'After: demands are raised by stage and receipts are recorded.',
     next: { label: 'Receivables', to: '/receivables' },
   },
+  // Pass 12, 4.10: the trade works jobs, by status.
+  '/works-jobs': {
+    what: 'Each trade works job, by status: quoted, measured, billed and received, and what is to collect.',
+    before: 'Before: a trade works quotation is accepted and converted.',
+    after: 'After: the site measures, the office raises running bills and pays the labour.',
+    next: { label: 'Receivables', to: '/receivables' },
+  },
   '/units': {
     what: 'Flats, plots or shops in a development project, and which are free, held or sold.',
     next: { label: 'Bookings', to: '/bookings' },
