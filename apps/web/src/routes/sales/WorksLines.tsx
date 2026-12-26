@@ -27,7 +27,7 @@ export function WorksLineMargin({ ratePaise, costRatePaise, show }: { ratePaise:
 }
 
 /** "Margin on our cost: ₹x (y% of the price) · cost not entered for n lines", marked Not printed. Never blocks. */
-export function WorksMarginSummary({ lines, show }: { lines: ReadonlyArray<{ qty: string; amountPaise: number; costRatePaise?: number | null }>; show?: boolean }) {
+export function WorksMarginSummary({ lines, show }: { lines: ReadonlyArray<{ qty: string; amountPaise: number; costRatePaise?: number | null; optional?: boolean }>; show?: boolean }) {
   const sees = useSeesCost();
   if (!(show ?? sees) || lines.length === 0 || lines.every((l) => l.costRatePaise === undefined)) return null;
   const m = worksMargin(lines);
@@ -93,6 +93,12 @@ export function WorksTotalsList({ works, gstBps }: { works: WorksTotals; gstBps:
         <dt>Total</dt>
         <dd>{formatINR(works.totalPaise)}</dd>
       </div>
+      {(works.optionalPaise ?? 0) > 0 && (
+        <div className="flex justify-between gap-3 text-slate-600">
+          <dt>Optional, not in the total</dt>
+          <dd>{formatINR(works.optionalPaise!)} + GST</dd>
+        </div>
+      )}
     </dl>
   );
 }
@@ -113,6 +119,7 @@ export function WorksLinesView({ quote }: { quote: QuoteDetail & { works: WorksT
               <p className="text-label font-medium text-slate-500">
                 <span className="mr-1.5 tabular-nums">{i + 1}.</span>
                 {TRADE_LABEL[l.trade]}
+                {l.optional && <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-micro font-medium text-amber-800 ring-1 ring-amber-200">Optional, not in the total</span>}
               </p>
               <p className="text-sm font-medium text-slate-900 wrap-anywhere">{l.description}</p>
               {(l.measures ?? []).length > 0 && <LineRows line={l} />}

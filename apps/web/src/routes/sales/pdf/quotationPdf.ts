@@ -92,7 +92,10 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
 
   if (works) {
     // Pass 11, 2b.7: a priced bill of quantities, grouped by trade. Never our cost, the list rate or the margin.
-    const lines = quote.lines ?? [];
+    // Pass 13, 2.1: optional lines print after the total, under their own heading, never in it.
+    const all = quote.lines ?? [];
+    const lines = all.filter((l) => !l.optional);
+    const options = all.filter((l) => l.optional);
     const trades = tradesOf(lines).map((t) => TRADE_LABEL[t]);
     text('QUOTATION FOR WORKS', LEFT, y + 8, 10, BLUE, 'bold');
     y += 22;
@@ -133,6 +136,18 @@ export function buildQuotationPdf(quote: QuoteDetail, settings: DocSettings, tod
       columnStyles: { 0: { cellWidth: 10, textColor: MUTED }, 1: { cellWidth: 70 }, 2: { halign: 'right', cellWidth: 22 }, 3: { cellWidth: 16 }, 4: { halign: 'right', cellWidth: 28 }, 5: { halign: 'right', cellWidth: 32 } },
     });
     y = paragraph(`${amountInWords(works.totalPaise)} including GST.`, LEFT, y - 3, WIDTH, 9, MUTED) + 6;
+    if (options.length) {
+      heading('Optional, not included unless you ask', 'These are not in the total above. Tell us which you want; GST is added on what you take.');
+      table({
+        head: [['No.', 'Work', 'Quantity', 'Unit', 'Rate', 'Amount']],
+        body: [
+          ...options.map((l, i) => [`O${i + 1}`, clean(`${TRADE_LABEL[l.trade]}: ${l.description}`), Number(l.qty).toLocaleString('en-IN'), TRADE_UNIT_LABEL[l.unit], formatINR(l.ratePaise), formatINR(l.amountPaise)]),
+          [{ content: 'Optional, excl. GST', colSpan: 5, styles: { fontStyle: 'bold' as const, halign: 'right' as const, fillColor: '#fffbeb' } }, { content: formatINR(options.reduce((s, l) => s + l.amountPaise, 0)), styles: { fontStyle: 'bold' as const, halign: 'right' as const, fillColor: '#fffbeb' } }],
+        ],
+        alternateRowStyles: {},
+        columnStyles: { 0: { cellWidth: 10, textColor: MUTED }, 1: { cellWidth: 70 }, 2: { halign: 'right', cellWidth: 22 }, 3: { cellWidth: 16 }, 4: { halign: 'right', cellWidth: 28 }, 5: { halign: 'right', cellWidth: 32 } },
+      });
+    }
     heading('Payment stages', 'Stage amounts are the total before GST. GST is added to each stage bill.');
     const split = splitByStages(works.taxablePaise, quote.stages);
     table({

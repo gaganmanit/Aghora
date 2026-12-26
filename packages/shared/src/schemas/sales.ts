@@ -147,6 +147,8 @@ export const worksLineSchema = z
     ratePaise: z.number().int().min(1, "Enter the rate").max(10_000_000_000),
     /** Pass 12, 1.2: the rows behind the quantity. With rows, the server takes the quantity from them. */
     measures: z.array(measureRowSchema).max(50, "Up to 50 rows on one line").optional(),
+    /** Pass 13, 2.1: offered, not included in the total unless the client takes it at booking. */
+    optional: z.boolean().optional(),
   })
   .strict();
 export type WorksLine = z.infer<typeof worksLineSchema>;
@@ -233,7 +235,9 @@ function quoteRules(q: { quoteDate?: string; validUntil?: string; kind?: string;
   } else {
     if (floors === 0) ctx.addIssue({ code: "custom", path: ["floors"], message: "Add the built-up area of at least one floor" });
     if (tiers !== 3) ctx.addIssue({ code: "custom", path: ["tiers"], message: "Price all three tiers" });
-    if (lines > 0) ctx.addIssue({ code: "custom", path: ["lines"], message: "A whole-house quotation has no trade lines; add them as extras" });
+    // Pass 13, 2.1: an optional line on a whole-house quotation is refused by the server (422 OPTIONAL_WORKS_ONLY).
+    const optional = (q.lines ?? []).some((l) => (l as { optional?: boolean }).optional === true);
+    if (lines > 0 && !optional) ctx.addIssue({ code: "custom", path: ["lines"], message: "A whole-house quotation has no trade lines; add them as extras" });
     if (q.forUnitId) ctx.addIssue({ code: "custom", path: ["forUnitId"], message: "Only a trade works quotation is for a land owner's unit" });
     if (q.defectMonths !== undefined && q.defectMonths !== null) ctx.addIssue({ code: "custom", path: ["defectMonths"], message: "The defect repair period of a house is in its agreement" });
   }
@@ -368,6 +372,8 @@ export const leadConvertSchema = z
     notes: text(1000).nullish(),
     /** Pass 12, 2.6: the owner (users.manage) assigns the project's supervisor at conversion. */
     supervisorUserId: uuid.nullish(),
+    /** Pass 13, 2.1: the optional lines of a works quotation the client took (none by default). */
+    chosenOptionalLineIds: z.array(uuid).max(100).optional(),
   })
   .strict();
 export type LeadConvert = z.infer<typeof leadConvertSchema>;

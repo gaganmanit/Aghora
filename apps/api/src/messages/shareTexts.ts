@@ -28,6 +28,9 @@ export const SHARE_TEXTS = {
   quote_items_many: { en: '{n} items', hi: '{n} आइटम' },
   quote_more_trades: { en: '{list} and {n} more trades', hi: '{list} और {n} अन्य काम' },
   quote_trades_count: { en: '{n} trades', hi: '{n} काम' },
+  // Pass 13, 2.1: optional lines, after the total and never in it.
+  quote_optional: { en: '\nOptional, not included unless you ask:\n{list}', hi: '\nवैकल्पिक, आपके कहने पर ही जोड़ा जाएगा:\n{list}' },
+  quote_option: { en: '{description} {amount}', hi: '{description} {amount}' },
   // Demand (sales/demandShare.ts).
   demand: {
     en: 'Dear {client}, {what}. Amount {total} ({taxable} + GST {gst}){due}. {pay}. – {company}',

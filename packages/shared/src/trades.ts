@@ -285,8 +285,10 @@ export const DEFAULT_WORKS_TERMS = [
 ].join("\n");
 
 export interface WorksAmounts {
-  /** Each line's amount: quantity × rate, to the paisa. */
+  /** Each line's amount: quantity × rate, to the paisa (an optional line's too). */
   linePaise: number[];
+  /** Pass 13, 2.1: the optional lines' amounts before GST, left out of every figure below. */
+  optionalPaise: number;
   taxablePaise: number;
   cgstPaise: number;
   sgstPaise: number;
@@ -300,13 +302,15 @@ export interface WorksAmounts {
  * SGST at half the rate each (construction is taxed where the site is), the total rounded to the
  * rupee as a tier's is.
  */
-export function worksAmounts(lines: ReadonlyArray<{ qty: string; ratePaise: number }>, gstBps: number): WorksAmounts {
+export function worksAmounts(lines: ReadonlyArray<{ qty: string; ratePaise: number; optional?: boolean | null }>, gstBps: number): WorksAmounts {
   const linePaise = lines.map((l) => areaValuePaise(l.qty, l.ratePaise));
-  const taxablePaise = linePaise.reduce((s, x) => s + x, 0);
+  // Pass 13, 2.1: an optional line is never in the taxable value, GST or total.
+  const taxablePaise = linePaise.reduce((s, x, i) => (lines[i]!.optional ? s : s + x), 0);
+  const optionalPaise = linePaise.reduce((s, x, i) => (lines[i]!.optional ? s + x : s), 0);
   const g = gstOn(taxablePaise, gstBps);
   const raw = taxablePaise + g.gstPaise;
   const totalPaise = roundDiv(BigInt(raw), 100n) * 100;
-  return { linePaise, taxablePaise, cgstPaise: g.cgstPaise, sgstPaise: g.sgstPaise, gstPaise: g.gstPaise, roundOffPaise: totalPaise - raw, totalPaise };
+  return { linePaise, optionalPaise, taxablePaise, cgstPaise: g.cgstPaise, sgstPaise: g.sgstPaise, gstPaise: g.gstPaise, roundOffPaise: totalPaise - raw, totalPaise };
 }
 
 /** The trades of a quotation's lines, in list order, each once. */
@@ -326,7 +330,9 @@ export interface WorksMargin {
 }
 
 /** The margin over the lines whose cost is known. Display only: it never blocks (ruling 3). */
-export function worksMargin(lines: ReadonlyArray<{ qty: string; amountPaise: number; costRatePaise?: number | null }>): WorksMargin {
+export function worksMargin(all: ReadonlyArray<{ qty: string; amountPaise: number; costRatePaise?: number | null; optional?: boolean | null }>): WorksMargin {
+  // Pass 13, 2.1: an option not taken is no sale, so it is left out of the margin.
+  const lines = all.filter((l) => !l.optional);
   let salePaise = 0;
   let costPaise = 0;
   let linesWithoutCost = 0;
@@ -377,3 +383,4 @@ const pctText = (bps: number) => `${Number((bps / 100).toFixed(2))}%`;
 export function worksGstMismatches(lines: ReadonlyArray<{ gstBps: number | null }>, gstBps: number): string[] {
   return lines.flatMap((l, i) => (l.gstBps != null && l.gstBps !== gstBps ? [`Line ${i + 1}: the list says ${pctText(l.gstBps)}, this quotation charges ${pctText(gstBps)}.`] : []));
 }
+

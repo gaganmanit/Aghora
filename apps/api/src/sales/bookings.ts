@@ -47,7 +47,7 @@ import { createSalesInvoice } from '../bills/sales.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { bookingReceipts, bookings, bookingStages, channelPartners, commissions, leads, quotations, quotationStages, quotationTiers, units, worksBills as worksBillsTable } from '../db/schema/sales.js';
+import { bookingChosenOptions, bookingReceipts, bookings, bookingStages, channelPartners, commissions, leads, quotationLines, quotations, quotationStages, quotationTiers, units, worksBills as worksBillsTable } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -448,7 +448,7 @@ export async function clientReceipt(db: DbOrTx, bookingId: string, receiptId: st
  */
 async function assertAgreementApproval(
   tx: Tx,
-  b: { kind: string; quotationId: string | null; tier: string | null; unitId: string | null; agreementValuePaise: number; gstBps: number },
+  b: { id?: string; kind: string; quotationId: string | null; tier: string | null; unitId: string | null; agreementValuePaise: number; gstBps: number; optionsPaise?: number },
   actor: Actor,
 ): Promise<void> {
   if (!can(actor.role, 'bookings.approve')) {
@@ -464,8 +464,10 @@ async function assertAgreementApproval(
   } else if (b.kind === 'turnkey' && b.quotationId) {
     // Pass 11, 2b.6: a works booking is compared with the works total before GST.
     const [q] = await tx.select({ taxablePaise: quotations.worksTaxablePaise }).from(quotations).where(eq(quotations.id, b.quotationId));
-    if (q?.taxablePaise != null && q.taxablePaise !== b.agreementValuePaise) {
-      throw ownerNeeded(`The contract value ${formatINR(b.agreementValuePaise)} differs from the accepted quotation (${formatINR(q.taxablePaise)})`);
+    // Pass 13, 2.1: plus the options the client took at booking.
+    const options = b.optionsPaise ?? (b.id ? await chosenOptionsPaise(tx, b.id) : 0);
+    if (q?.taxablePaise != null && q.taxablePaise + options !== b.agreementValuePaise) {
+      throw ownerNeeded(`The contract value ${formatINR(b.agreementValuePaise)} differs from the accepted quotation (${formatINR(q.taxablePaise + options)})`);
     }
   }
   if (b.unitId) {
@@ -478,6 +480,31 @@ async function assertAgreementApproval(
     const unitGst = await getSetting<number>(tx, 'sales.unit_gst_bps');
     if (b.gstBps !== unitGst) throw ownerNeeded(`GST at ${b.gstBps / 100}% instead of ${unitGst / 100}%`);
   }
+}
+
+/**
+ * Pass 13, 2.1: the optional lines of quotation `quotationId` named at booking, with their amount
+ * before GST. A line that is not an optional line of this quotation is 422 OPTION_NOT_ON_QUOTATION.
+ */
+async function chosenOptions(tx: Tx, quotationId: string, ids: readonly string[]): Promise<{ ids: string[]; paise: number }> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return { ids: [], paise: 0 };
+  const rows = await tx
+    .select({ id: quotationLines.id, amountPaise: quotationLines.amountPaise })
+    .from(quotationLines)
+    .where(and(eq(quotationLines.quotationId, quotationId), eq(quotationLines.optional, true), inArray(quotationLines.id, unique)));
+  if (rows.length !== unique.length) throw new DomainError('OPTION_NOT_ON_QUOTATION', 422, ERROR_MESSAGES.OPTION_NOT_ON_QUOTATION);
+  return { ids: unique, paise: rows.reduce((s, r) => s + r.amountPaise, 0) };
+}
+
+/** Pass 13, 2.1: the options a booking took, before GST (0 for none). */
+export async function chosenOptionsPaise(db: DbOrTx, bookingId: string): Promise<number> {
+  const [r] = await db
+    .select({ paise: sql<number>`coalesce(sum(${quotationLines.amountPaise}), 0)`.mapWith(Number) })
+    .from(bookingChosenOptions)
+    .innerJoin(quotationLines, eq(quotationLines.id, bookingChosenOptions.quotationLineId))
+    .where(eq(bookingChosenOptions.bookingId, bookingId));
+  return r?.paise ?? 0;
 }
 
 /** The booking row, locked FOR UPDATE until the transaction ends (Pass 12, 2.2: running bills take it too). */
@@ -566,10 +593,12 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
       const [tier] = body.tier ? await tx.select().from(quotationTiers).where(and(eq(quotationTiers.quotationId, q.id), eq(quotationTiers.tier, body.tier))) : [];
       const stages = await tx.select({ name: quotationStages.name, bps: quotationStages.bps }).from(quotationStages).where(eq(quotationStages.quotationId, q.id)).orderBy(asc(quotationStages.lineNo));
       const negotiatedValue = await assertNegotiatedBooking(tx, q.id, { ...body, tier: body.tier ?? '' });
-      const agreementValuePaise = negotiatedValue ?? body.agreementValuePaise ?? (works ? q.worksTaxablePaise! : tier!.taxablePaise);
+      // Pass 13, 2.1: the options the client took are part of the booking (not extras); each must be an optional line of this quotation.
+      const chosen = await chosenOptions(tx, q.id, body.chosenOptionalLineIds ?? []);
+      const agreementValuePaise = negotiatedValue ?? body.agreementValuePaise ?? (works ? q.worksTaxablePaise! + chosen.paise : tier!.taxablePaise);
       // Older clients can still send an execution date. Do not create any records on that path.
       if (body.agreementDate) {
-        await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier ?? null, unitId: null, agreementValuePaise, gstBps: q.gstBps }, actor);
+        await assertAgreementApproval(tx, { kind: 'turnkey', quotationId: q.id, tier: body.tier ?? null, unitId: null, agreementValuePaise, gstBps: q.gstBps, optionsPaise: chosen.paise }, actor);
         throw signedCopyRequired();
       }
       if (body.supervisorUserId && !(await activeSupervisor(tx, body.supervisorUserId))) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Choose an active supervisor');
@@ -625,6 +654,11 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
         audit,
       );
       if (forUnit) await tx.update(bookings).set({ forUnitId: q.forUnitId }).where(eq(bookings.id, bookingId));
+      // Pass 13, 2.1: the options taken, stored and audited before the job lines are copied.
+      if (chosen.ids.length) {
+        await tx.insert(bookingChosenOptions).values(chosen.ids.map((quotationLineId) => ({ bookingId, quotationLineId })));
+        await writeAudit(tx, { actor, ...audit, action: 'choose_options', entity: 'bookings', entityId: bookingId, after: { quotationLineIds: chosen.ids, optionsPaise: chosen.paise } });
+      }
       // Pass 12, 1.1: a works booking keeps its own copy of the quoted lines.
       if (works) {
         await createJobLines(tx, bookingId);

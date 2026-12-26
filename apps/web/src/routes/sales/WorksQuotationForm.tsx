@@ -56,6 +56,8 @@ export interface WorksLineDraft {
   measuring: boolean;
   /** 1.3: what the list says now, when it moved since this line was priced. */
   listNow?: { sellRatePaise: number | null; active: boolean } | null;
+  /** Pass 13, 2.1: offered, not in the total unless the client takes it at booking. */
+  optional?: boolean;
 }
 
 const rupees = (paise: number) => formatINR(paise).replace(/\.00$/, '');
@@ -122,6 +124,7 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
       measures: measureDrafts(l.measures ?? []),
       measuring: (l.measures ?? []).length > 0,
       listNow: l.listNow ?? null,
+      optional: l.optional ?? false,
     })),
   );
   const [stages, setStages] = useState(toDrafts(quote?.stages ?? (DEFAULT_WORKS_STAGES as PaymentStage[])));
@@ -146,7 +149,7 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
   const addLine = (l: WorksLineDraft) => setLines((ls) => (ls.length >= WORKS_MAX_LINES ? ls : [...ls, l]));
 
   // Live money: a line mid-typing counts as zero until its quantity and rate parse.
-  const live = lines.map((l) => ({ qty: QTY_OK.test(areaText(l.qty)) ? areaText(l.qty) : '0', ratePaise: livePaise(l.ratePaise) }));
+  const live = lines.map((l) => ({ qty: QTY_OK.test(areaText(l.qty)) ? areaText(l.qty) : '0', ratePaise: livePaise(l.ratePaise), optional: !!l.optional }));
   const money = worksAmounts(live, gstBps);
   // Review M-3: the approval limit is checked against the deepest cut on any line of the list.
   const deepest = worksDeepestCut(lines.map((l, i) => ({ listRatePaise: l.listRatePaise, ratePaise: live[i]!.ratePaise > 0 ? live[i]!.ratePaise : (l.listRatePaise ?? 0) })));
@@ -163,6 +166,7 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
     lines: lines.map((l) => ({
       tradeRateId: l.tradeRateId, trade: l.trade, description: l.description.trim(), unit: l.unit, qty: areaText(l.qty), ratePaise: l.ratePaise ?? 0,
       ...(l.measures.length ? { measures: l.measures.map((m) => measureInput(l.unit, m)) } : {}),
+      ...(l.optional ? { optional: true } : {}),
     })),
     stages: fromDrafts(stages),
     terms: orNull(terms),
@@ -299,8 +303,14 @@ function Inner({ quote, leadId: initialLead, settings, leads, onSaved, onCancel 
               <dt>Total</dt>
               <dd>{formatINR(money.totalPaise)}</dd>
             </div>
+            {money.optionalPaise > 0 && (
+              <div className="flex justify-between gap-3 text-slate-600">
+                <dt>Optional, not in the total</dt>
+                <dd>{formatINR(money.optionalPaise)} + GST</dd>
+              </div>
+            )}
           </dl>
-          <WorksMarginSummary lines={lines.map((l, i) => ({ amountPaise: money.linePaise[i]!, qty: live[i]!.qty, costRatePaise: l.costRatePaise }))} />
+          <WorksMarginSummary lines={lines.map((l, i) => ({ amountPaise: money.linePaise[i]!, qty: live[i]!.qty, costRatePaise: l.costRatePaise, optional: !!l.optional }))} />
         </div>
       </Card>
 
@@ -439,6 +449,13 @@ function WorksLineRow({
         </div>
       </div>
       <ListNowNote className="pl-8" line={l} rate={rate} onUse={(ratePaise) => onChange({ ratePaise })} />
+      <label className="flex items-start gap-2 pl-8 text-sm text-slate-700">
+        <input type="checkbox" className="mt-0.5 size-4" aria-label={`Line ${n} optional`} checked={!!l.optional} onChange={(e) => onChange({ optional: e.target.checked })} />
+        <span>
+          Optional
+          <span className="block text-label text-slate-500">Not in the total. Shown under "Optional, not included unless you ask"; added only if the client takes it at booking.</span>
+        </span>
+      </label>
       <div className="pl-8">
         {l.measuring ? (
           <MeasureRows label={`Line ${n}`} unit={l.unit} rows={l.measures} onChange={(measures) => {

@@ -350,7 +350,9 @@ function WorksDocument({ quote, works, client, company: s, watermark, ref_ }: {
   quote: QuoteDetail; works: WorksTotals; client: { name: string; phone: string | null; location: string | null };
   company: { companyName: string; companyAddress: string; companyGstin: string | null }; watermark: string | null; ref_: string;
 }) {
-  const lines = quote.lines ?? [];
+  // Pass 13, 2.1: optional lines print after the total, never in it.
+  const lines = (quote.lines ?? []).filter((l) => !l.optional);
+  const options = (quote.lines ?? []).filter((l) => l.optional);
   const groups = worksByTrade(lines);
   const split = splitByStages(works.taxablePaise, quote.stages);
   let n = 0;
@@ -425,6 +427,30 @@ function WorksDocument({ quote, works, client, company: s, watermark, ref_ }: {
           </tbody>
         </table>
         <p className="mt-2 text-slate-600">{amountInWords(works.totalPaise)} including GST.</p>
+        {options.length > 0 && (
+          <section aria-label="Optional, not included unless you ask" className="mt-5 break-inside-avoid">
+            <h3 className="text-[13px] font-semibold text-slate-900">Optional, not included unless you ask</h3>
+            <p className="text-[11.5px] text-slate-600">These are not in the total above. Tell us which you want; GST is added on what you take.</p>
+            <table className="mt-2 w-full border-collapse">
+              <tbody>
+                {options.map((l, i) => (
+                  <tr key={l.lineNo} className="break-inside-avoid">
+                    <td className={`${cell} w-8 text-center text-slate-500`}>O{i + 1}</td>
+                    <td className={cell}>{TRADE_LABEL[l.trade]}: {l.description}</td>
+                    <td className={num}>{Number(l.qty).toLocaleString('en-IN')}</td>
+                    <td className={cell}>{TRADE_UNIT_LABEL[l.unit]}</td>
+                    <td className={num}>{formatINR(l.ratePaise)}</td>
+                    <td className={num}>{formatINR(l.amountPaise)}</td>
+                  </tr>
+                ))}
+                <tr className="bg-amber-50 print:bg-amber-50">
+                  <td colSpan={5} className={`${cell} text-right font-semibold`}>Optional, before GST</td>
+                  <td className={`${num} font-semibold`}>{formatINR(options.reduce((s, l) => s + l.amountPaise, 0))}</td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        )}
         <dl className="mt-6 grid grid-cols-2 gap-x-8 gap-y-3 border-t border-slate-300 pt-4">
           <Item label="Client" value={client.name} sub={client.phone ?? undefined} />
           <Item label="Site" value={quote.siteLocation ?? client.location ?? '—'} />

@@ -712,4 +712,8 @@ export const ERROR_MESSAGES = {
   CERTIFICATE_NOT_ON_DELIVERY: 'Add the certificate photo to this delivery first, then pick it.',
   GRN_LINE_NOT_FOUND: 'This line is no longer on the delivery. Reload the page.',
   POUR_DELIVERY_SITE: "Pick deliveries received at this pour's site.",
+  // Pass 13, Group 2: money coming in.
+  /** 2.1 */
+  OPTIONAL_WORKS_ONLY: 'Only a trade works quotation can have optional lines. A whole-house quotation offers its three packages instead.',
+  OPTION_NOT_ON_QUOTATION: 'An option ticked is not an optional line of this quotation. Reload the quotation and tick again.',
 } as const;

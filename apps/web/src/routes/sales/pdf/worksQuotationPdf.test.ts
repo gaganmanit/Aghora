@@ -80,3 +80,19 @@ describe('the defect repair period on a works quotation (Pass 12, 3.11)', () => 
     expect(text).not.toMatch(/defect repair/i);
   });
 });
+
+describe('optional lines on a works quotation PDF (Pass 13, 2.1)', () => {
+  it('the option prints under its own heading and not in the total', async () => {
+    const lines = [
+      line({ lineNo: 1, trade: 'plaster', description: 'Internal plaster 12 mm', qty: '1000.000', ratePaise: 4_000, amountPaise: 4_000_000 }),
+      line({ lineNo: 2, trade: 'waterproofing', description: 'Waterproofing coat on the terrace', qty: '300.000', ratePaise: 2_000, amountPaise: 600_000, optional: true }),
+    ];
+    const text = await readText(worksQuote(lines, { taxablePaise: 4_000_000, cgstPaise: 360_000, sgstPaise: 360_000, roundOffPaise: 0, totalPaise: 4_720_000, optionalPaise: 600_000 }));
+    expect(text).toContain('Optional, not included unless you ask');
+    expect(text).toContain('Waterproofing: Waterproofing coat on the terrace');
+    expect(text).toContain('₹6,000.00');
+    expect(text).toContain('₹47,200.00');
+    // The option is not a trade of the bill of quantities.
+    expect(text).not.toContain('Subtotal, Waterproofing');
+  });
+});

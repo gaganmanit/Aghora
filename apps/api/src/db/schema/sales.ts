@@ -386,6 +386,8 @@ export const quotationLines = pgTable(
     sac: text('sac'),
     gstBps: integer('gst_bps'),
     amountPaise: money('amount_paise'),
+    /** Pass 13, 2.1 (0168): an optional line, left out of the totals; it becomes a job line only when chosen at booking. */
+    optional: boolean('optional').notNull().default(false),
   },
   (t) => [
     unique('quotation_lines_line_unique').on(t.quotationId, t.lineNo),
@@ -1206,4 +1208,14 @@ export const worksOldInvoiceAcks = pgTable(
     check('works_old_invoice_acks_reason_check', sql`char_length(btrim(${t.reason})) between 5 and 300`),
     index('works_old_invoice_acks_request_idx').on(t.bookingId, t.requestId),
   ],
+);
+
+/** Pass 13, 2.1 (0168): the optional lines of a works quotation the client took at booking. */
+export const bookingChosenOptions = pgTable(
+  'booking_chosen_options',
+  {
+    bookingId: uuid('booking_id').notNull().references(() => bookings.id),
+    quotationLineId: uuid('quotation_line_id').notNull().references(() => quotationLines.id),
+  },
+  (t) => [primaryKey({ columns: [t.bookingId, t.quotationLineId] })],
 );

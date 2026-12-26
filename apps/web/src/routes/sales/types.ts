@@ -246,6 +246,10 @@ export interface QuoteLine {
   measures?: MeasureRow[];
   /** 1.3: what the list says now, when it differs from the rate this line was priced at; null otherwise. */
   listNow?: { sellRatePaise: number | null; active: boolean } | null;
+  /** Pass 13, 2.1: the line's id (to name an option taken at booking). */
+  id?: string;
+  /** Pass 13, 2.1: offered, not in the total unless the client takes it at booking. */
+  optional?: boolean;
 }
 
 export interface WorksTotals {
@@ -254,6 +258,8 @@ export interface WorksTotals {
   sgstPaise: number;
   roundOffPaise: number;
   totalPaise: number;
+  /** Pass 13, 2.1: the optional lines before GST, never in the total (only when there are some). */
+  optionalPaise?: number;
 }
 
 /** Pass 11, 2b.3: a works quotation, with its totals. */

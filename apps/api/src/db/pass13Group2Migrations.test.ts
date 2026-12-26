@@ -1,0 +1,55 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MIGRATIONS_DIR } from './migrate.js';
+import { createTestDb } from '../test/helpers.js';
+
+/**
+ * Pass 13, Group 2: migrations 0168 to 0174 (0175 is spare). Each journal `when` is
+ * 1797304900000 + (n − 93) × 100000, later than Group 1's last (0166, 1797312200000), and each
+ * `idx` follows the one before. Every file only adds and runs a second time without error.
+ */
+const journal = JSON.parse(readFileSync(join(MIGRATIONS_DIR, 'meta/_journal.json'), 'utf8')) as {
+  entries: Array<{ idx: number; when: number; tag: string }>;
+};
+const group = journal.entries.filter((e) => e.tag >= '0168' && e.tag < '0176');
+
+describe('Pass 13 Group 2 migrations', () => {
+  it('each is in the journal with the agreed time and the next idx', () => {
+    expect(group.length).toBeGreaterThan(0);
+    expect(group[0]!.tag).toMatch(/^0168_/);
+    expect(group.some((e) => e.tag.startsWith('0175'))).toBe(false);
+    group.forEach((e, i) => {
+      expect(e.when, e.tag).toBe(1797304900000 + (Number(e.tag.slice(0, 4)) - 93) * 100000);
+      expect(e.idx, e.tag).toBe(155 + i);
+      expect(Number(e.tag.slice(0, 4)), e.tag).toBe(168 + i);
+    });
+    const whens = journal.entries.map((e) => e.when);
+    for (let i = 1; i < whens.length; i++) expect(whens[i]!, journal.entries[i]!.tag).toBeGreaterThan(whens[i - 1]!);
+  });
+
+  describe('on a migrated database', () => {
+    let fixture: Awaited<ReturnType<typeof createTestDb>>;
+    beforeAll(async () => {
+      fixture = await createTestDb();
+    }, 60_000);
+    afterAll(async () => {
+      await fixture?.drop();
+    });
+
+    it('each Group 2 file runs a second time without error', async () => {
+      for (const e of group) {
+        const text = readFileSync(join(MIGRATIONS_DIR, `${e.tag}.sql`), 'utf8');
+        for (const statement of text.split('--> statement-breakpoint')) {
+          if (statement.trim()) await fixture.db.execute(sql.raw(statement));
+        }
+      }
+    });
+
+    it('0168: every existing quotation line reads as included', async () => {
+      const rows = await fixture.db.execute<{ column_default: string; is_nullable: string }>(sql`select column_default, is_nullable from information_schema.columns where table_name = 'quotation_lines' and column_name = 'optional'`);
+      expect(rows.rows[0]).toMatchObject({ column_default: 'false', is_nullable: 'NO' });
+    });
+  });
+});

@@ -69,6 +69,21 @@ describe("works amounts", () => {
   });
 });
 
+describe('optional lines (Pass 13, 2.1)', () => {
+  it('₹40,000 with a ₹6,000 option totals ₹40,000 + GST, and the option is shown apart', async () => {
+    const { worksAmounts } = await import('./trades');
+    const a = worksAmounts([{ qty: '100', ratePaise: 40_000 }, { qty: '100', ratePaise: 6_000, optional: true }], 1800);
+    expect(a).toMatchObject({ linePaise: [4_000_000, 600_000], optionalPaise: 600_000, taxablePaise: 4_000_000, gstPaise: 720_000, totalPaise: 4_720_000 });
+  });
+  it('the margin leaves out an option not taken', () => {
+    const m = worksMargin([
+      { qty: '100', amountPaise: 4_000_000, costRatePaise: 30_000 },
+      { qty: '100', amountPaise: 600_000, costRatePaise: 1_000, optional: true },
+    ]);
+    expect(m).toMatchObject({ salePaise: 4_000_000, costPaise: 3_000_000, linesWithoutCost: 0 });
+  });
+});
+
 describe('worksMargin (Pass 11, 2b.4)', () => {
   it('sums the lines with a cost and counts the rest', () => {
     const m = worksMargin([

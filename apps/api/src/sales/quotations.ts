@@ -112,6 +112,8 @@ async function prepare(db: Tx, leadId: string, input: Input, held: Held = {}): P
   const [tax] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, 'sales.gst_bps')).for('share');
   if (!tax) throw new Error('Setting not found: sales.gst_bps');
   const gstBps = tax.value as number;
+  // Pass 13, 2.1: only a works quotation offers optional lines; a whole-house one offers its tiers.
+  if (input.kind !== 'works' && input.lines.some((l) => l.optional)) throw new DomainError('OPTIONAL_WORKS_ONLY', 422, ERROR_MESSAGES.OPTIONAL_WORKS_ONLY);
   if (input.kind === 'works') return prepareWorksQuotation(db, input, gstBps, held.works);
   const builtUpSqft = sumAreas(input.floors.map((f) => f.areaSqft));
   const extras = input.extras ?? [];
@@ -297,7 +299,11 @@ export async function getQuotation(db: DbOrTx, id: string) {
     lines: lines.map(({ costRatePaise: _cost, ...l }) => ({ ...l, measures: measures.get(l.lineNo) ?? [] })),
     works:
       q.kind === 'works'
-        ? { taxablePaise: worksTaxablePaise!, cgstPaise: worksCgstPaise!, sgstPaise: worksSgstPaise!, roundOffPaise: worksRoundOffPaise!, totalPaise: worksTotalPaise! }
+        ? {
+            taxablePaise: worksTaxablePaise!, cgstPaise: worksCgstPaise!, sgstPaise: worksSgstPaise!, roundOffPaise: worksRoundOffPaise!, totalPaise: worksTotalPaise!,
+            // Pass 13, 2.1: the optional lines before GST, shown below the total and never in it (only when there are some).
+            ...(lines.some((l) => l.optional) ? { optionalPaise: lines.filter((l) => l.optional).reduce((s, l) => s + l.amountPaise, 0) } : {}),
+          }
         : null,
     versions,
     /** A later version exists (this one can no longer be revised, accepted or sent). */
@@ -378,6 +384,7 @@ function asInput(q: QuotationDetail): Input {
     kind: q.kind,
     lines: q.lines.map((l) => ({
       tradeRateId: l.tradeRateId, trade: l.trade, description: l.description, unit: l.unit, qty: l.qty, ratePaise: l.ratePaise,
+      ...(l.optional ? { optional: true } : {}),
       ...(l.measures.length ? { measures: l.measures.map((m) => measureRowInput(l.unit, m)) } : {}),
     })),
     quoteDate: q.quoteDate,
@@ -411,7 +418,7 @@ export interface QuotationSnapshot {
   extras: ReadonlyArray<{ description: string; qty: string; unit: string; ratePaise: number }>;
   stages: ReadonlyArray<{ name: string; bps: number }>;
   /** Pass 11, 2b.3: a works quotation's lines (none on a turnkey quotation). */
-  lines?: ReadonlyArray<{ trade: keyof typeof TRADE_LABEL; description: string; qty: string; unit: string; ratePaise: number }>;
+  lines?: ReadonlyArray<{ trade: keyof typeof TRADE_LABEL; description: string; qty: string; unit: string; ratePaise: number; optional?: boolean }>;
 }
 export interface QuotationChange { field: string; label: string; from: string | null; to: string | null }
 
@@ -453,6 +460,8 @@ export function quotationChanges(prev: QuotationSnapshot, next: QuotationSnapsho
   byName('lines', 'Line', lineNamed(prev.lines), lineNamed(next.lines), (l) => `${l.name}, ${qtyText(l.qty)} ${l.unit} at ${rupees(l.ratePaise)}`, (x, y) => {
     add(`lines.${x.name}.qty`, `${x.name} quantity`, `${qtyText(x.qty)} ${x.unit}`, `${qtyText(y.qty)} ${y.unit}`);
     add(`lines.${x.name}.ratePaise`, `${x.name} rate`, `${rupees(x.ratePaise)} per ${x.unit}`, `${rupees(y.ratePaise)} per ${y.unit}`);
+    // Pass 13, 2.1.
+    add(`lines.${x.name}.optional`, `${x.name}`, x.optional ? 'Optional' : 'Included', y.optional ? 'Optional' : 'Included');
   });
   byName('stages', 'Stage', prev.stages, next.stages, (st) => `${st.name}, ${bpsPct(st.bps)}`,
     (x, y) => add(`stages.${x.name}.bps`, `${x.name} share`, bpsPct(x.bps), bpsPct(y.bps)));
@@ -915,8 +924,14 @@ export async function quoteShareText(
   const filename = `${q.docNo.replaceAll('/', '-')}-v${q.version}.pdf`;
   if (q.kind === 'works' && q.works) {
     // Pass 11, 2b.8: the trades and the total with GST; never our cost or the list rate.
-    const trades = tradesOf(q.lines).map((t) => TRADE_LABEL[t]);
-    const n = q.lines.length;
+    // Pass 13, 2.1: the optional lines are not in the total; they follow it with their amounts.
+    const included = q.lines.filter((l) => !l.optional);
+    const options = q.lines.filter((l) => l.optional);
+    const trades = tradesOf(included).map((t) => TRADE_LABEL[t]);
+    const n = included.length;
+    const optionText = options.length
+      ? shareText(lang, 'quote_optional', { list: options.map((l) => shareText(lang, 'quote_option', { description: l.description, amount: rupees(l.amountPaise) })).join('\n') })
+      : '';
     const build = (named: string) => shareText(lang, 'quote_works', {
       client: q.lead.name,
       docNo: q.docNo!,
@@ -927,7 +942,7 @@ export async function quoteShareText(
       items: shareText(lang, n === 1 ? 'quote_items_one' : 'quote_items_many', { n }),
       validTill: longDate(q.validUntil),
       company,
-    });
+    }) + optionText;
     // Keep within the WhatsApp limit: drop trades from the end, saying how many are left out.
     let named = trades.join(', ');
     for (let keep = trades.length; keep > 0 && build(named).length > WHATSAPP_TEXT_LIMIT; keep--) {
@@ -935,7 +950,8 @@ export async function quoteShareText(
         ? shareText(lang, 'quote_more_trades', { list: trades.slice(0, keep - 1).join(', '), n: trades.length - keep + 1 })
         : shareText(lang, 'quote_trades_count', { n: trades.length });
     }
-    return { phone: q.lead.phone, text: build(named).slice(0, WHATSAPP_TEXT_LIMIT), filename, lang };
+    const built = build(named);
+    return { phone: q.lead.phone, text: built.length > WHATSAPP_TEXT_LIMIT ? clipShare(built, lang, WHATSAPP_TEXT_LIMIT) : built, filename, lang };
   }
   const rates = q.tiers.map((t) => `${TIER_LABEL[t.tier]} ${rupees(t.ratePaise)}`).join(', ');
   const text = shareText(lang, 'quote_turnkey', {

@@ -42,6 +42,8 @@ export interface PreparedWorks {
   roundOffPaise: number;
   totalPaise: number;
   discountBps: number;
+  /** Pass 13, 2.1: the optional lines before GST (not in any total above). */
+  optionalPaise: number;
 }
 
 /** The list rate and cost each line of the list had on quotation `id`, by trade rate. */
@@ -90,18 +92,20 @@ export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: 
   });
   const measures = resolved.map((r, i) => measureRows(i + 1, r.unit, r.line.measures ?? []));
   const qtys = resolved.map((r, i) => (measures[i]!.length ? milliToQty(measures[i]!.reduce((s, m) => s + qtyToMilli(m.qty), 0n)) : r.line.qty));
-  const amounts = worksAmounts(lines.map((l, i) => ({ qty: qtys[i]!, ratePaise: l.ratePaise })), gstBps);
+  // Pass 13, 2.1: an optional line is priced and kept, but left out of the totals.
+  const amounts = worksAmounts(lines.map((l, i) => ({ qty: qtys[i]!, ratePaise: l.ratePaise, optional: l.optional ?? false })), gstBps);
   const prepared = resolved.map(({ line: l, rate, held, unit }, i): PreparedWorksLine => {
     const amountPaise = amounts.linePaise[i]!;
     const qty = qtys[i]!;
     if (!rate) {
-      return { lineNo: i + 1, tradeRateId: null, trade: l.trade, description: l.description, unit: l.unit, qty, ratePaise: l.ratePaise, listRatePaise: null, costRatePaise: null, sac: null, gstBps: null, amountPaise };
+      return { lineNo: i + 1, tradeRateId: null, trade: l.trade, description: l.description, unit: l.unit, qty, ratePaise: l.ratePaise, listRatePaise: null, costRatePaise: null, sac: null, gstBps: null, amountPaise, optional: l.optional ?? false };
     }
     const snap = held ?? { listRatePaise: rate.sellRatePaise, costRatePaise: rate.costRatePaise };
     return {
       lineNo: i + 1, tradeRateId: rate.id, trade: held?.trade ?? rate.trade, description: l.description, unit, qty, ratePaise: l.ratePaise,
       listRatePaise: snap.listRatePaise, costRatePaise: snap.costRatePaise,
       sac: held && held.sac !== undefined ? held.sac : rate.sac, gstBps: held && held.gstBps !== undefined ? held.gstBps : rate.gstBps, amountPaise,
+      optional: l.optional ?? false,
     };
   });
   return {
@@ -112,6 +116,7 @@ export async function prepareWorks(tx: Tx, lines: readonly WorksLine[], gstBps: 
     sgstPaise: amounts.sgstPaise,
     roundOffPaise: amounts.roundOffPaise,
     totalPaise: amounts.totalPaise,
+    optionalPaise: amounts.optionalPaise,
     discountBps: worksDeepestCut(prepared.map((l) => ({ listRatePaise: l.listRatePaise ?? null, ratePaise: l.ratePaise }))).bps,
   };
 }
@@ -178,7 +183,8 @@ export function measureRowInput(unit: TradeUnit, m: MeasureRow): MeasureRowInput
 /** The lines of quotation `id` in order, as stored (our cost included: the caller decides who sees it). */
 export async function worksLinesOf(db: DbOrTx, id: string) {
   const rows = await db.select().from(quotationLines).where(eq(quotationLines.quotationId, id)).orderBy(asc(quotationLines.lineNo));
-  return rows.map(({ id: _id, quotationId: _q, qty, ...l }) => ({ ...l, qty: areaOut(qty)! }));
+  // Pass 13, 2.1: with each line's id, so the booking can name the options the client took.
+  return rows.map(({ quotationId: _q, qty, ...l }) => ({ ...l, qty: areaOut(qty)! }));
 }
 
 // --- 2b.5: a turnkey quotation's extras from the trade rate list --------------------------------

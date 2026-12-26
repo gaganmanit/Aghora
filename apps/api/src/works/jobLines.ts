@@ -1,7 +1,7 @@
 import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
 import { areaValuePaise, ERROR_MESSAGES, milliToQty, qtyToMilli, type JobLine, type Trade, type TradeUnit } from '@aghora/shared';
 import type { DbOrTx, Tx } from '../db/client.js';
-import { bookingExtraLines, bookingExtras, bookings, jobLines, quotationLines, quotations } from '../db/schema/sales.js';
+import { bookingChosenOptions, bookingExtraLines, bookingExtras, bookings, jobLines, quotationLines, quotations } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { areaOut, notFound } from '../sales/common.js';
 
@@ -48,6 +48,8 @@ export async function createJobLines(tx: Tx, bookingId: string): Promise<number>
     select b.id, l.line_no, 'quoted', l.id, l.trade, l.description, l.unit, l.qty, l.rate_paise, l.cost_rate_paise, l.sac, l.gst_bps, l.amount_paise
     from ${bookings} b join ${quotations} q on q.id = b.quotation_id join ${quotationLines} l on l.quotation_id = q.id
     where b.id = ${bookingId} and q.kind = 'works'
+      -- Pass 13, 2.1: an optional line becomes a job line only when the client took it at booking.
+      and (not l.optional or exists (select 1 from ${bookingChosenOptions} c where c.booking_id = b.id and c.quotation_line_id = l.id))
     order by l.line_no
     on conflict (booking_id, quotation_line_id) where quotation_line_id is not null do nothing`);
   return rows.rowCount ?? 0;

@@ -1,7 +1,7 @@
 import { agreementAmounts, bpsPct, can, formatINR, leadConvertSchema, splitByStages, TIER_LABEL, worksProjectName, type AgreementState, type QuoteTier } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { CalendarDays, FolderKanban, Handshake, UserRound } from 'lucide-react';
+import { CalendarDays, FolderKanban, Handshake, ListChecks, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
 import { useMe } from '../../auth';
@@ -132,7 +132,12 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
   const [siteAddress, setSite] = useState(negotiated?.details.site || quote.siteLocation || acceptedClient.location || '');
   const [stateCode, setState] = useState('23');
   const [bookingDate, setBookingDate] = useState(todayIst());
-  const [quotedValue, setValue] = useState<number | null>(tier.taxablePaise);
+  // Pass 13, 2.1: the optional lines the client took join the contract value; the rest stay out.
+  const options = (quote.lines ?? []).filter((l) => l.optional && l.id);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const quotedPaise = tier.taxablePaise + options.filter((l) => chosen.has(l.id!)).reduce((s, l) => s + l.amountPaise, 0);
+  const [typedValue, setValue] = useState<number | null | undefined>(undefined);
+  const quotedValue = typedValue === undefined ? quotedPaise : typedValue;
   const value = negotiated ? agreedValue : quotedValue;
   const [token, setToken] = useState<number | null>(null);
   const [partnerId, setPartnerId] = useState(lead.channelPartnerId ?? '');
@@ -152,6 +157,7 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
     tokenAmountPaise: token,
     agreementDate: null,
     ...(assigns && supervisorId ? { supervisorUserId: supervisorId } : {}),
+    ...(chosen.size ? { chosenOptionalLineIds: [...chosen] } : {}),
   };
   const parsed = leadConvertSchema.safeParse(body);
   const errors = tried ? fieldErrors(parsed.error) : {};
@@ -347,8 +353,34 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
             </FormSection>
             )}
 
+            {options.length > 0 && (
+              <FormSection title="Options the client took" icon={ListChecks} description="Tick only what the client asked for. A ticked option joins the contract value and becomes a line of the job; the rest stay out. An option asked for later is an agreed extra.">
+                <ul className="space-y-2 sm:col-span-2" aria-label="Optional lines">
+                  {options.map((l) => (
+                    <li key={l.id}>
+                      <label className="flex items-start gap-2 text-sm text-slate-800">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 size-4"
+                          checked={chosen.has(l.id!)}
+                          onChange={(e) => setChosen((c) => {
+                            const next = new Set(c);
+                            if (e.target.checked) next.add(l.id!);
+                            else next.delete(l.id!);
+                            return next;
+                          })}
+                        />
+                        <span className="min-w-0 flex-1 wrap-anywhere">{l.description}</span>
+                        <span className="tabular-nums text-slate-700">{formatINR(l.amountPaise)}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </FormSection>
+            )}
+
             <FormSection title="Contract" icon={CalendarDays}>
-              <Field label="Contract value (before GST)" required error={errors.agreementValuePaise} hint={negotiated ? `From agreement revision ${agreement.revision}. Edit the agreement to change this value.` : value !== tier.taxablePaise ? `Quoted ${formatINR(tier.taxablePaise)}` : `As quoted: ${quotedAs}`}>
+              <Field label="Contract value (before GST)" required error={errors.agreementValuePaise} hint={negotiated ? `From agreement revision ${agreement.revision}. Edit the agreement to change this value.` : value !== quotedPaise ? `Quoted ${formatINR(quotedPaise)}` : `As quoted: ${quotedAs}${chosen.size ? ` with ${chosen.size} ${chosen.size === 1 ? 'option' : 'options'}` : ''}`}>
                 <MoneyInput value={value} readOnly={!!negotiated} invalid={!!errors.agreementValuePaise} onChange={setValue} />
               </Field>
               <Field label="Booking amount received (optional)" hint="Record the receipt from the booking page" error={errors.tokenAmountPaise}>
@@ -360,7 +392,7 @@ function ConversionForm({ lead, quote, agreement, onClose, onCreated }: { lead: 
               <p className="text-sm text-slate-600">
                 This saves a pre-booking. An owner or manager records the agreement from the booking page after both parties sign.
               </p>
-              {me?.role !== 'owner' && value !== tier.taxablePaise && (
+              {me?.role !== 'owner' && value !== quotedPaise && (
                 <p className="text-xs text-amber-700">{tier.tier ? 'A contract value other than the quoted tier needs the owner to record the signed agreement.' : 'A contract value other than the quoted total needs the owner to record the signed agreement.'}</p>
               )}
             </FormSection>
