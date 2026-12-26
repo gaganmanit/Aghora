@@ -50,6 +50,11 @@ describe('posting document types come from the registry', () => {
     expect(isRegisteredDocType('job_measurement')).toBe(true);
     expect(getDocType('job_measurement').postsToLedger).toBe(false);
     expect(posting).not.toContain('job_measurement');
+    // Pass 13, 2.5: a returned cheque is no document of its own; it posts through the voucher (its
+    // receipt's cancel step, a reversal in the month the cheque came back), so the month lock already
+    // counts it with the vouchers.
+    expect((DOC_TYPES as readonly string[]).includes('cheque_return')).toBe(false);
+    expect(posting).toContain('voucher');
   });
 
   it('every posting type links to its own page', () => {

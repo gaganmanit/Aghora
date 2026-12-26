@@ -3,7 +3,7 @@ import multipart from '@fastify/multipart';
 import { assertMoneyOperator, moneyRequest, readMoneyRequest } from './bookingMoneyRequest.js';
 import { MAX_FILE_BYTES } from '../files/routes.js';
 import { readSignedCopy, registerSignedDownload, retainSignedCopy, signedAgreementDetails, signedCopyRequired } from './signedAgreement.js';
-import { and, asc, desc, eq, getTableColumns, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, ne, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   advanceAdjustSchema,
@@ -11,7 +11,7 @@ import {
   BOOKING_PREFIX,
   BOOKING_STAGES,
   bookingCancelSchema,
-  bookingReceiptSchema,
+  bookingReceiptSchema, type BookingReceiptInput,
   CLIENT_ADVANCES_ACCOUNT,
   CLIENT_DEBTORS_ACCOUNT,
   DEFAULT_SAC,
@@ -47,7 +47,7 @@ import { createSalesInvoice } from '../bills/sales.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { salesInvoices } from '../db/schema/bills.js';
 import { parties, projects } from '../db/schema/masters.js';
-import { bookingChosenOptions, bookingReceipts, bookings, bookingStages, channelPartners, commissions, leads, quotationLines, quotations, quotationStages, quotationTiers, units, worksBills as worksBillsTable } from '../db/schema/sales.js';
+import { bookingChosenOptions, bookingReceipts, bookings, bookingStages, channelPartners, commissions, leads, quotationLines, quotations, quotationStages, quotationTiers, receiptInstruments, units, worksBills as worksBillsTable } from '../db/schema/sales.js';
 import { vouchers } from '../db/schema/vouchers.js';
 import { DomainError, isUniqueViolation } from '../errors.js';
 import { getSetting } from '../masters/settings.js';
@@ -403,6 +403,44 @@ export type BookingDetail = Awaited<ReturnType<typeof getBooking>>;
  * earlier money on this booking has not covered every demand; null otherwise). A receipt whose
  * voucher is not posted is never printed (RECEIPT_NOT_POSTED); an advance adjustment is no receipt.
  */
+/**
+ * Token (to client advances, 2160) or stage payment (to the client's debtor ledger, 1130): a draft
+ * receipt voucher and its booking_receipts row. Pass 13, 2.5: a cheque's deposit comes here too.
+ */
+export async function createBookingReceipt(tx: Tx, id: string, body: BookingReceiptInput, actor: Actor, audit: AuditInfo): Promise<{ voucherId: string } | { voucherId: string; replayed: true }> {
+  const b = await lockBooking(tx, id);
+  const { fields, previous } = await moneyRequest(tx, id, actor.id, body);
+  if (previous) return previous;
+  if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
+  await assertCashBank(tx, body.cashBankAccountId);
+  // TDS the client deducted: bank gets the net, 1180 the TDS, the client is credited in full (Pass 7, 2.6).
+  const tdsPaise = body.tdsPaise ?? 0;
+  if (tdsPaise >= body.amountPaise) throw new DomainError('TDS_TOO_HIGH', 422, ERROR_MESSAGES.TDS_TOO_HIGH);
+  if (tdsPaise > 0 && !body.tdsSection) throw new DomainError('TDS_SECTION_REQUIRED', 422, ERROR_MESSAGES.TDS_SECTION_REQUIRED);
+  const tdsSection = tdsPaise > 0 ? body.tdsSection! : null;
+  const [client] = await tx.select({ name: parties.name }).from(parties).where(eq(parties.id, b.clientPartyId));
+  const credit = await systemAccount(tx, body.kind === 'token' ? CLIENT_ADVANCES_ACCOUNT : CLIENT_DEBTORS_ACCOUNT);
+  const v = await createVoucher(
+    tx,
+    {
+      type: 'receipt',
+      date: body.date,
+      instrumentRef: body.instrumentRef ?? null,
+      narration: body.narration ?? `${body.kind === 'token' ? 'Token / booking amount' : 'Stage payment'} from ${client!.name} for ${b.bookingNo}`,
+      projectId: b.projectId,
+      lines: [
+        { accountId: body.cashBankAccountId, debitPaise: body.amountPaise - tdsPaise },
+        ...(tdsPaise > 0 ? [{ accountId: (await systemAccount(tx, TDS_RECEIVABLE_ACCOUNT)).id, partyId: b.clientPartyId, projectId: b.projectId, debitPaise: tdsPaise }] : []),
+        { accountId: credit.id, partyId: b.clientPartyId, projectId: b.projectId, creditPaise: body.amountPaise },
+      ],
+    },
+    actor,
+    audit,
+  );
+  await tx.insert(bookingReceipts).values({ ...fields, bookingId: id, voucherId: v.id, kind: body.kind, amountPaise: body.amountPaise, tdsPaise, tdsSection, createdBy: actor.id });
+  return { voucherId: v.id };
+}
+
 export async function clientReceipt(db: DbOrTx, bookingId: string, receiptId: string) {
   const [r] = await db
     .select({ kind: bookingReceipts.kind, amountPaise: bookingReceipts.amountPaise, tdsPaise: bookingReceipts.tdsPaise, tdsSection: bookingReceipts.tdsSection, createdAt: bookingReceipts.createdAt, voucherId: vouchers.id, rvNo: vouchers.docNo, status: vouchers.status, date: vouchers.date, instrumentRef: vouchers.instrumentRef })
@@ -410,7 +448,12 @@ export async function clientReceipt(db: DbOrTx, bookingId: string, receiptId: st
     .innerJoin(vouchers, eq(vouchers.id, bookingReceipts.voucherId))
     .where(and(eq(bookingReceipts.id, receiptId), eq(bookingReceipts.bookingId, bookingId)));
   if (!r || r.kind === 'advance_adjustment') throw notFound('Receipt');
-  if (r.status !== 'posted') throw new DomainError('RECEIPT_NOT_POSTED', 409, ERROR_MESSAGES.RECEIPT_NOT_POSTED);
+  // Pass 13, 2.5: a receipt reversed because its cheque came back still prints, saying so.
+  const [returned] = await db
+    .select({ returnedOn: receiptInstruments.returnedOn })
+    .from(receiptInstruments)
+    .where(and(eq(receiptInstruments.voucherId, r.voucherId), eq(receiptInstruments.status, 'returned'), isNotNull(receiptInstruments.reversalEntryId)));
+  if (r.status !== 'posted' && !(r.status === 'cancelled' && returned)) throw new DomainError('RECEIPT_NOT_POSTED', 409, ERROR_MESSAGES.RECEIPT_NOT_POSTED);
   const b = await getBooking(db, bookingId);
   // The cash or bank line is the voucher's debit that is not TDS: a ledger under 1120 is a bank.
   const [into] = await db.execute<{ parent: string | null }>(sql`
@@ -435,6 +478,7 @@ export async function clientReceipt(db: DbOrTx, bookingId: string, receiptId: st
     tdsPaise: r.tdsPaise,
     tdsSection: r.tdsSection,
     stageName: r.kind === 'payment' && paidBefore < demandedPaise ? demanded.at(-1)!.name : null,
+    chequeReturnedOn: returned?.returnedOn ?? null,
   };
 }
 
@@ -785,39 +829,7 @@ export async function bookingRoutes(app: FastifyInstance): Promise<void> {
     const body = bookingReceiptSchema.parse(req.body);
     const { actor, audit } = actorAndAudit(req);
     assertMoneyOperator(actor.id, body.expectedOperatorId);
-    const out = await app.db.transaction(async (tx) => {
-      const b = await lockBooking(tx, id);
-      const { fields, previous } = await moneyRequest(tx, id, actor.id, body);
-      if (previous) return previous;
-      if (b.stage === 'cancelled') throw new DomainError('BOOKING_CANCELLED', 409, 'The booking is cancelled');
-      await assertCashBank(tx, body.cashBankAccountId);
-      // TDS the client deducted: bank gets the net, 1180 the TDS, the client is credited in full (Pass 7, 2.6).
-      const tdsPaise = body.tdsPaise ?? 0;
-      if (tdsPaise >= body.amountPaise) throw new DomainError('TDS_TOO_HIGH', 422, ERROR_MESSAGES.TDS_TOO_HIGH);
-      if (tdsPaise > 0 && !body.tdsSection) throw new DomainError('TDS_SECTION_REQUIRED', 422, ERROR_MESSAGES.TDS_SECTION_REQUIRED);
-      const tdsSection = tdsPaise > 0 ? body.tdsSection! : null;
-      const [client] = await tx.select({ name: parties.name }).from(parties).where(eq(parties.id, b.clientPartyId));
-      const credit = await systemAccount(tx, body.kind === 'token' ? CLIENT_ADVANCES_ACCOUNT : CLIENT_DEBTORS_ACCOUNT);
-      const v = await createVoucher(
-        tx,
-        {
-          type: 'receipt',
-          date: body.date,
-          instrumentRef: body.instrumentRef ?? null,
-          narration: body.narration ?? `${body.kind === 'token' ? 'Token / booking amount' : 'Stage payment'} from ${client!.name} for ${b.bookingNo}`,
-          projectId: b.projectId,
-          lines: [
-            { accountId: body.cashBankAccountId, debitPaise: body.amountPaise - tdsPaise },
-            ...(tdsPaise > 0 ? [{ accountId: (await systemAccount(tx, TDS_RECEIVABLE_ACCOUNT)).id, partyId: b.clientPartyId, projectId: b.projectId, debitPaise: tdsPaise }] : []),
-            { accountId: credit.id, partyId: b.clientPartyId, projectId: b.projectId, creditPaise: body.amountPaise },
-          ],
-        },
-        actor,
-        audit,
-      );
-      await tx.insert(bookingReceipts).values({ ...fields, bookingId: id, voucherId: v.id, kind: body.kind, amountPaise: body.amountPaise, tdsPaise, tdsSection, createdBy: actor.id });
-      return { voucherId: v.id };
-    });
+    const out = await app.db.transaction((tx) => createBookingReceipt(tx, id, body, actor, audit));
     return reply.status('replayed' in out ? 200 : 201).send(out);
   });
 

@@ -16,6 +16,7 @@ import { partnerRoutes } from './partners.js';
 import { projectSetupRoutes } from './projectSetup.js';
 import { quotationRoutes } from './quotations.js';
 import { bookingChoiceRoutes } from './choices.js';
+import { chequeRoutes } from './cheques.js';
 import { collectionNoteRoutes } from './collectionNotes.js';
 import { demandShareRoutes } from './demandShare.js';
 import { readyToDemandRoutes } from './readyToDemand.js';
@@ -50,6 +51,8 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
   await app.register(demandShareRoutes);
   // Pass 13, 2.4: call notes and promises on unpaid demands.
   await app.register(collectionNoteRoutes);
+  // Pass 13, 2.5: cheques in hand, deposited, cleared and returned.
+  await app.register(chequeRoutes);
   await app.register(bookingChoiceRoutes);
   await app.register(salesSummaryRoutes);
   await app.register(projectSetupRoutes);

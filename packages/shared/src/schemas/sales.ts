@@ -771,3 +771,35 @@ export const collectionNoteSchema = z
     }
   });
 export type CollectionNoteInput = z.infer<typeof collectionNoteSchema>;
+
+/** Pass 13, 2.5 (research B3): a client's cheque or demand draft received at the office. */
+export const chequeCreateSchema = z
+  .object({
+    bookingId: uuid,
+    kind: z.enum(["cheque", "dd"]).default("cheque"),
+    number: z.string().trim().regex(/^[0-9]{6,10}$/, "Enter the 6-digit cheque number"),
+    drawnOn: text(80),
+    chequeDate: dateSchema,
+    amountPaise: paise.refine((p) => p > 0, "Enter the amount"),
+    requestId: uuid.optional(),
+  })
+  .strict();
+export type ChequeCreateInput = z.infer<typeof chequeCreateSchema>;
+
+/** Pass 13, 2.5: paying a cheque in makes the booking receipt (a draft voucher) dated the deposit day. */
+export const chequeDepositSchema = z
+  .object({
+    depositedOn: dateSchema,
+    cashBankAccountId: uuid,
+    kind: z.enum(["token", "payment"]).default("payment"),
+    requestId: uuid.optional(),
+  })
+  .strict();
+
+/** Pass 13, 2.5: a cheque the bank sent back, with the day and the bank's reason. */
+export const chequeReturnSchema = z
+  .object({
+    returnedOn: dateSchema,
+    reason: text(200),
+  })
+  .strict();

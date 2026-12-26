@@ -58,5 +58,14 @@ describe('Pass 13 Group 2 migrations', () => {
       const checks = await fixture.db.execute<{ conname: string }>(sql`select conname from pg_constraint where conrelid = 'collection_notes'::regclass and contype = 'c' order by conname`);
       expect(checks.rows.map((r) => r.conname)).toEqual(['collection_notes_promise_check', 'collection_notes_request_check']);
     });
+
+    it('0171: run twice, the cheque rule is there once; a cheque in hand has no voucher', async () => {
+      const rules = await fixture.db.execute<{ n: number }>(sql`select count(*)::int as n from escalation_rules where source = 'cheque_to_deposit'`);
+      expect(rules.rows[0]!.n).toBe(1);
+      const idx = await fixture.db.execute<{ indexname: string }>(sql`select indexname from pg_indexes where tablename = 'receipt_instruments' order by indexname`);
+      expect(idx.rows.map((r) => r.indexname)).toEqual(expect.arrayContaining(['receipt_instruments_number_unique', 'receipt_instruments_request_unique']));
+      const checks = await fixture.db.execute<{ def: string }>(sql`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'receipt_instruments_flow_check'`);
+      expect(checks.rows[0]!.def).toContain('voucher_id IS NULL');
+    });
   });
 });

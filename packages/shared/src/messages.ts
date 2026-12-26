@@ -170,6 +170,7 @@ export const CONFLICT_MESSAGES = {
   // Pass 13, Group 2.
   RATE_ANALYSIS_CHANGED: 'A price, norm or labour figure changed since you opened this analysis. Look at the new worked cost, then press Use as cost rate again.',
   COLLECTION_NOTE_REQUEST_CHANGED: RECOVERY.savedDifferently('call note'),
+  CHEQUE_REQUEST_CHANGED: RECOVERY.savedDifferently('cheque'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -725,4 +726,15 @@ export const ERROR_MESSAGES = {
   PROMISE_ABOVE_UNPAID: (unpaid: string) => `The promised amount is more than the ${unpaid} still unpaid on this demand. Enter ${unpaid} or less.`,
   NOTHING_UNPAID: 'Nothing is unpaid on this demand, so there is no call to log.',
   PROMISE_DATE_PAST: 'A promised date or next call date cannot be before today.',
+  /** 2.5 */
+  CHEQUE_DUPLICATE: (number: string) => `Cheque ${number} from this client's bank is already in the cheque list. Open it there instead of entering it again.`,
+  CHEQUE_NOT_IN_HAND: 'This cheque is already deposited. Open its receipt from the cheque list.',
+  CHEQUE_NOT_DUE: (date: string) => `This cheque is dated ${date}. Deposit it on or after that day.`,
+  CHEQUE_TO_BANK: 'A cheque goes into a bank account, not cash in hand. Pick the bank it was paid into.',
+  CHEQUE_NOT_DEPOSITED: 'Only a deposited cheque whose receipt is approved can be marked cleared or returned.',
+  CHEQUE_LINE_MATCHED: "This cheque's bank statement line is matched. Unmatch it in Bank reconciliation first, then record the return.",
+  CHEQUE_RETURN_BEFORE_DEPOSIT: 'A cheque cannot come back before the day it was deposited.',
+  CHEQUE_RETURN_FUTURE: 'The day the cheque came back cannot be after today.',
+  CHEQUE_NOT_RETURNED: 'Record the return of this cheque first.',
+  CHEQUE_ALREADY_REVERSED: 'The receipt of this returned cheque is already reversed.',
 } as const;

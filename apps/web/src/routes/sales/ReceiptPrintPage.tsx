@@ -22,6 +22,8 @@ export interface ClientReceipt {
   tdsPaise: number;
   tdsSection: '194-IA' | '194C' | null;
   stageName: string | null;
+  /** Pass 13, 2.5: the day the cheque came back; its receipt is reversed. */
+  chequeReturnedOn?: string | null;
 }
 
 /** The receipt on WhatsApp: the client's chat, or WhatsApp asks who to send it to. */
@@ -47,10 +49,12 @@ export function ReceiptPrintPage({ bookingId, receiptId }: { bookingId: string; 
         </div>
         {r && (
           <div className="flex flex-wrap gap-2">
-            <a className={buttonClass({ variant: 'secondary' })} href={receiptWhatsAppHref(r)} target="_blank" rel="noopener noreferrer">
-              <MessageCircle className="size-4" aria-hidden="true" />
-              Send on WhatsApp
-            </a>
+            {!r.chequeReturnedOn && (
+              <a className={buttonClass({ variant: 'secondary' })} href={receiptWhatsAppHref(r)} target="_blank" rel="noopener noreferrer">
+                <MessageCircle className="size-4" aria-hidden="true" />
+                Send on WhatsApp
+              </a>
+            )}
             <Button icon={Printer} onClick={() => window.print()}>Print</Button>
           </div>
         )}
@@ -100,6 +104,11 @@ export function ReceiptPrintPage({ bookingId, receiptId }: { bookingId: string; 
             <Row term="Mode">{r.instrumentRef ? <>{r.cashOrBank === 'cash' ? 'Cash' : 'Bank'}, ref. <span className="font-mono">{r.instrumentRef}</span></> : mode}</Row>
             {r.stageName && <Row term="Stage">{r.stageName}</Row>}
           </dl>
+          {r.chequeReturnedOn && (
+            <p role="note" className="mt-4 rounded-md border border-red-300 bg-red-50 p-3 font-semibold text-red-900 print:bg-transparent">
+              Cheque returned on {formatDate(r.chequeReturnedOn)}. This amount is not received; the receipt is reversed.
+            </p>
+          )}
           {r.tdsPaise > 0 && (
             <section className="mt-4 rounded-md bg-slate-50 p-3 print:bg-transparent print:p-0">
               <p className="font-medium">TDS deducted by you: {rupeesText(r.tdsPaise)} under {r.tdsSection ? tdsSectionLabel(r.tdsSection) : 'a section not recorded'}</p>

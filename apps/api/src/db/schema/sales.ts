@@ -1247,3 +1247,44 @@ export const collectionNotes = pgTable(
     check('collection_notes_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
   ],
 );
+
+export const INSTRUMENT_KINDS = ['cheque', 'dd'] as const;
+export const INSTRUMENT_STATUSES = ['in_hand', 'deposited', 'cleared', 'returned'] as const;
+
+/** Pass 13, 2.5 (0171): a client's cheque or demand draft, from in hand to cleared or returned. */
+export const receiptInstruments = pgTable(
+  'receipt_instruments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    bookingId: uuid('booking_id').references(() => bookings.id),
+    partyId: uuid('party_id').notNull().references(() => parties.id),
+    kind: text('kind', { enum: INSTRUMENT_KINDS }).notNull(),
+    number: text('number').notNull(),
+    drawnOn: text('drawn_on').notNull(),
+    chequeDate: date('cheque_date').notNull(),
+    amountPaise: bigint('amount_paise', { mode: 'number' }).notNull(),
+    status: text('status', { enum: INSTRUMENT_STATUSES }).notNull().default('in_hand'),
+    voucherId: uuid('voucher_id').references(() => vouchers.id),
+    depositedOn: date('deposited_on'),
+    returnedOn: date('returned_on'),
+    returnReason: text('return_reason'),
+    reversalEntryId: uuid('reversal_entry_id'),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
+    createdBy: uuid('created_by').notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('receipt_instruments_number_unique').on(t.partyId, t.drawnOn, t.number),
+    uniqueIndex('receipt_instruments_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
+    index('receipt_instruments_voucher_idx').on(t.voucherId),
+    check('receipt_instruments_kind_check', sql`${t.kind} in ('cheque','dd')`),
+    check('receipt_instruments_status_check', sql`${t.status} in ('in_hand','deposited','cleared','returned')`),
+    check('receipt_instruments_amount_check', sql`${t.amountPaise} > 0`),
+    check(
+      'receipt_instruments_flow_check',
+      sql`(${t.status} = 'in_hand') = (${t.voucherId} is null) and (${t.status} <> 'returned' or (${t.returnedOn} is not null and ${t.returnReason} is not null))`,
+    ),
+    check('receipt_instruments_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+  ],
+);

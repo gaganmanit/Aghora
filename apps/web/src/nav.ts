@@ -2,6 +2,7 @@ import { can, type Role } from '@aghora/shared';
 import type { LucideIcon } from 'lucide-react';
 import {
   BadgePercent,
+  Banknote,
   Boxes,
   BrickWall,
   Building2,
@@ -75,6 +76,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { label: 'Works jobs', path: '/works-jobs', group: 'Sales', icon: BrickWall, allowed: office },
   { label: 'Units', path: '/units', group: 'Sales', icon: Building2, allowed: office },
   { label: 'Receivables', path: '/receivables', group: 'Sales', icon: WalletCards, allowed: office },
+  // Pass 13, 2.5: client cheques from in hand to cleared or returned.
+  { label: 'Cheques', path: '/cheques', group: 'Sales', icon: Banknote, allowed: office },
   { label: 'Channel partners', path: '/channel-partners', group: 'Sales', icon: HandCoins, allowed: office },
   { label: 'JV land', path: '/jv', group: 'Sales', icon: LandPlot, allowed: office },
   // Accounting: the books.

@@ -81,6 +81,12 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     after: 'After: the receipt voucher clears it.',
     next: { label: 'Vouchers', to: '/vouchers' },
   },
+  '/cheques': {
+    what: 'Client cheques the office holds, and whether each is deposited, cleared or returned. A cheque counts as money only once it is deposited.',
+    before: 'Before: the client handed over a cheque for a booking.',
+    after: 'After: its receipt voucher is approved, and a returned cheque has its receipt reversed.',
+    next: { label: 'Vouchers', to: '/vouchers' },
+  },
   '/channel-partners': {
     what: 'Brokers and agents who bring clients, with their papers and commission.',
     next: { label: 'Leads', to: '/leads' },
