@@ -42,12 +42,15 @@ export function BookingExtras({ b, writable }: { b: BookingDetail; writable: boo
   // Pass 12, 3.1: lines by quantity on a works booking; the owner and the manager also see our cost.
   const works = b.quotation?.kind === 'works';
   const seesCost = me.role === 'owner' || me.role === 'manager';
+  const withCost = works && seesCost && (b.extras ?? []).some((e) => (e as Extra).lines?.length);
   const costed = useQuery({
     queryKey: [...SALES_ROOT, 'extras', b.id],
     queryFn: () => api<{ extras: Extra[] }>(`/api/bookings/${b.id}/extras`),
-    enabled: works && seesCost && (b.extras ?? []).some((e) => (e as Extra).lines?.length),
+    enabled: withCost,
   });
-  const extras: Extra[] = (b.extras ?? []).map((e) => costed.data?.extras.find((x) => x.id === e.id) ?? (e as Extra));
+  // The agree dialog reads the same list for its plan question; when this card does not keep it
+  // fresh, that copy must not stand in for the booking's own extras (a demand would not show).
+  const extras: Extra[] = (b.extras ?? []).map((e) => (withCost ? costed.data?.extras?.find((x) => x.id === e.id) : undefined) ?? (e as Extra));
   const byMeasurement = (b as { billing?: { mode: string | null } | null }).billing?.mode === 'measurement';
   const live = b.stage === 'booked';
   const canAdd = live && writable && can(me.role, 'bookings.manage');

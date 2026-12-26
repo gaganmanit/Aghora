@@ -130,3 +130,39 @@ it('shows what the client agreed and withdraws a proposed extra', async () => {
   expect(await within(await card()).findByText('Withdrawn: Client changed mind')).toBeTruthy();
   expectEachMessageOnce(document.body);
 });
+
+// Pass 12, 4.10 (found on the e2e run): the agree dialog reads /extras for the plan question; that
+// read must not hide the booking's fresh extras afterwards, so the demand and its invoice show.
+it('after the client agreed on a RERA project, the demand and its draft invoice show', async () => {
+  let b = booking([extra()]);
+  const e = b.extras![0]!;
+  const docId = newId();
+  const invoiceId = newId();
+  server.use(
+    http.get('/api/bookings/' + b.id, () => HttpResponse.json(b)),
+    http.get(`/api/bookings/${b.id}/extras`, () => HttpResponse.json({ asksPlanChange: true, extrasAgreedPaise: 0, extras: [e] })),
+    http.post('/api/dms/documents', () => HttpResponse.json({ id: docId }, { status: 201 })),
+    http.post(`/api/booking-extras/${e.id}/agree`, () => {
+      b = { ...b, extras: [{ ...e, status: 'agreed', agreedAt: '2026-12-21T05:00:00.000Z', agreedNote: 'Client replied YES', agreedDocumentId: docId }], extrasAgreedPaise: e.amountPaise };
+      return HttpResponse.json(b.extras![0]);
+    }),
+    http.post(`/api/booking-extras/${e.id}/demand`, () => {
+      b = { ...b, extras: [{ ...b.extras![0]!, demandedAt: '2026-12-21T06:00:00.000Z', invoiceId, invoiceStatus: 'draft', invoiceTotalPaise: 10_030_000 }] };
+      return HttpResponse.json({ id: invoiceId }, { status: 201 });
+    }),
+  );
+  renderApp('/bookings/' + b.id);
+  await userEvent.click(within(await card()).getByRole('button', { name: 'Client agreed' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Did the client agree to extra 1?' });
+  await userEvent.type(within(dialog).getByLabelText('How did the client agree?'), 'Client replied YES');
+  await userEvent.upload(within(dialog).getByLabelText("Screenshot of the client's reply"), new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'reply.jpg', { type: 'image/jpeg' }));
+  const ask = await within(dialog).findByRole('radiogroup', { name: 'Does this change the sanctioned plan or specification?' });
+  await userEvent.click(within(ask).getByRole('radio', { name: 'No' }));
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Record agreement' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await userEvent.click(await within(await card()).findByRole('button', { name: 'Raise demand' }));
+  const demand = await screen.findByRole('dialog', { name: 'Raise the demand for extra 1' });
+  await userEvent.click(within(demand).getByRole('button', { name: 'Create demand' }));
+  expect(await within(await card()).findByRole('link', { name: 'Draft invoice' })).toBeTruthy();
+  expect(within(await card()).queryByRole('button', { name: 'Raise demand' })).toBeNull();
+});

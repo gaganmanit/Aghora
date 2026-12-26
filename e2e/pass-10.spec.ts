@@ -382,6 +382,9 @@ test('a project with site cash is not closed: the manager is refused, the owner 
     await dialog.getByRole('button', { name: 'Close project' }).click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(async () => (await call<{ status: string }>('projects/' + project.id)).status).toBe('closed');
+    // Pass 12, 4.8: the Projects tab lists live projects; a closed one shows with Show closed.
+    await expect(row).toHaveCount(0);
+    await page.getByRole('checkbox', { name: 'Show closed' }).check();
     await expect(row.getByRole('button', { name: 'Reopen' })).toBeVisible();
   } finally {
     for (const close of open) await close();

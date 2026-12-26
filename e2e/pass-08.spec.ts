@@ -179,6 +179,9 @@ test('a client extra is demanded only after "Client agreed" with the reply filed
     await dialog.getByLabel('How did the client agree?').fill('Replied YES on WhatsApp');
     await expect(record).toBeDisabled();
     await dialog.getByLabel("Screenshot of the client's reply").setInputFiles(png);
+    // Pass 12, 3.2: the project has a RERA number, so the agreement also says whether the plan changes.
+    await expect(record).toBeDisabled();
+    await dialog.getByRole('radiogroup', { name: 'Does this change the sanctioned plan or specification?' }).getByRole('radio', { name: 'No' }).click();
     await record.click();
     await expect(extras.getByRole('button', { name: 'Raise demand' })).toBeVisible();
     await extras.getByRole('button', { name: 'Raise demand' }).click();
