@@ -374,6 +374,13 @@ New tests for the review:
 - Hindi labels were not studied.
 - Carried: forms 140 and 131 under the Income-tax Act 2025, the section 393 mapping, TDS on contractor advances, the cess, the Rule 37 month and the 2025 Act sections for the cash limits wait for the CA. MP RERA's quarterly and yearly forms are still not read. A negative B2C others row waits for the CA. Also carried: one reorder level per item, M-11 from Pass 7 (supervisors see hire supplier names), the 28 timing-based lock tests from Pass 6, and Pass 9's M-4.
 
+## Third check (d807934)
+
+A third, scoped check of 5ab102b, 5fd602f, ed68f59 and ba8f187 found N-1, N-2 and N-3 and both Minors fixed, with no new Critical issue. Verdict: deployable. It found two new issues, neither of which gets money wrong. Both are carried to Pass 13:
+
+- **T-1 (Important, refuses, never misbills).** `WORKS_FINAL_ACCOUNT_OLD_INVOICE` refuses signing whenever the opening's party dues hold an old invoice of the client with no site, or on the job's site, whatever the dates. A posted opening can't be edited, so that client's works jobs can never sign a final account. Office rule until fixed: bill such a client's works jobs by stages or running bills. Pre-check section 18 lists the bookings affected at deploy time. Live has no opening posted yet.
+- **T-2 (Minor).** If the draft credit note of a credit agreed after signing is discarded while the final bill is posted, the credit can't be redrafted, withdrawn or reopened. Office rule until fixed: don't discard that draft; send it back to draft and correct it instead.
+
 ## Release status
 
-**Built, not deployed.** Branch `pass-12` (draft PR #8 into release-1) holds the four groups, the review fixes and the re-review fixes. Release-1 (39a7109, Pass 11) is still live on erp.urjaai.in and erp.aghorabuildcon.com. The re-review's findings (N-1 to N-3, its two Minors and deploy note 2) are fixed, but those fixes have not been re-reviewed. Deploying needs a re-review of 5ab102b, 5fd602f, ed68f59 and ba8f187, the owner's approval, the latest release-1 merged in, and the pre-check run first.
+**Built and checked three times, not deployed.** Branch `pass-12` (draft PR #8 into release-1) holds the four groups, the review fixes, the re-review fixes and this record. Release-1 (39a7109, Pass 11) is still live on erp.urjaai.in and erp.aghorabuildcon.com, and has no commit that `pass-12` lacks. Deploying needs the owner's approval, the pre-check run before and after, and the app stopped while 0134–0158 run.
