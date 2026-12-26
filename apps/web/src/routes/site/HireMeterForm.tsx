@@ -206,8 +206,8 @@ export function HireMeterForm({ hire, onClose }: { hire: HireRow; onClose: () =>
       <section aria-labelledby="meter-logs-h" className="mt-6">
         <h3 id="meter-logs-h" className="text-sm font-semibold text-slate-900">
           Readings
-          {hire.hoursRecorded != null && ` · ${hire.hoursRecorded} hours`}
-          {hire.tripsRecorded != null && ` · ${hire.tripsRecorded} trips`}
+          {list.length > 0 && hire.hoursRecorded != null && ` · ${hire.hoursRecorded} hours`}
+          {list.length > 0 && hire.tripsRecorded != null && ` · ${hire.tripsRecorded} trips`}
         </h3>
         <ErrorBanner error={logs.error} />
         {logs.data && list.length === 0 && <p className="text-sm text-slate-500">No readings yet.</p>}

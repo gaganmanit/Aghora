@@ -9,7 +9,7 @@ import { uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { useRequestId } from '../../components/useRequestId';
 import { shrinkPhoto } from '../../components/shrinkPhoto';
-import { BackLink, Button, Callout, Card, Field, IconButton, Input, LoadingState, PageHeader, Select, StickyBar, Textarea } from '../../components/ui';
+import { BackLink, Button, Callout, Card, Field, formatDateShort, IconButton, Input, LoadingState, PageHeader, Select, StickyBar, Textarea } from '../../components/ui';
 import { projectLabel, useProjects } from '../../masterData';
 import { todayIst } from '../../workflow';
 import { useItems } from './parts';
@@ -95,6 +95,8 @@ function GrnWithoutOrderForm() {
   };
   const [queued, setQueued] = useState(false);
   const save = useMutation({
+    // Pass 13, 1.1: run with no signal too, so the save reaches the outbox instead of waiting paused.
+    networkMode: 'always',
     retry: false,
     onMutate: () => setQueued(false),
     mutationFn: async () => {
@@ -117,7 +119,7 @@ function GrnWithoutOrderForm() {
       const draft = {
         userId: me?.id ?? '',
         kind: 'grn_without_order' as const,
-        label: `Delivery from ${supplier}, ${site}, ${grnDate}`,
+        label: `Delivery from ${supplier}, ${site}, ${formatDateShort(grnDate)}`,
         summary: [
           `Site: ${site}`,
           `Supplier: ${supplier}`,

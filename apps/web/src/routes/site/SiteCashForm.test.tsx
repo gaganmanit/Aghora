@@ -2,7 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { onlineManager } from '@tanstack/react-query';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { ERROR_MESSAGES } from '@aghora/shared';
 import { setTokens } from '../../api';
 import { newId, PARTIES, PROJECT, SETTINGS, user } from '../../test-fixtures';
@@ -158,4 +159,30 @@ it('own UPI asks for the reference and a screenshot, and sends both', async () =
   await waitFor(() => expect(submitted).toBe(1));
   expect(created).toEqual([expect.objectContaining({ kind: 'spend', paidFrom: 'own_upi', upiRef: '412345678901', amountPaise: 120_000 })]);
   expect(uploads).toBe(1);
+});
+
+// Pass 13, 1.1, found by the browser check: when the phone says it is offline the save must still run,
+// so it reaches the outbox, instead of waiting paused with the button spinning.
+it('with the phone offline the spend goes to the outbox, not a paused save', async () => {
+  const { expectEachMessageOnceOnPage, useFakeOutbox } = await import('../../test-utils');
+  const store = await useFakeOutbox();
+  window.innerWidth = 390;
+  server.use(http.post('/api/site-cash', () => HttpResponse.error()));
+  const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  renderApp('/site-cash/new');
+  await screen.findByText('Cash at site: ₹3,300');
+  await userEvent.selectOptions(screen.getByLabelText(/^What for/), HEADS[2]!.id);
+  await userEvent.type(screen.getByLabelText(/^Amount/), '320');
+  await userEvent.upload(screen.getByLabelText(/Take a photo/), new File(['x'], 'bill.jpg', { type: 'image/jpeg' }));
+  onlineManager.setOnline(false);
+  try {
+    await userEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
+    expect(await screen.findByText(ERROR_MESSAGES.OUTBOX_SAVED)).toBeTruthy();
+    const [kept] = await store.all();
+    expect(kept).toMatchObject({ kind: 'site_cash', createPath: '/api/site-cash' });
+    expectEachMessageOnceOnPage();
+  } finally {
+    onlineManager.setOnline(true);
+    onLine.mockRestore();
+  }
 });

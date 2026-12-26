@@ -9,7 +9,7 @@ import { uploadAttachment } from '../../components/Attachments';
 import { useRequestId } from '../../components/useRequestId';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
-import { BackLink, Button, Card, cn, Field, Input, PageHeader, Select, StickyBar, Textarea, toast } from '../../components/ui';
+import { BackLink, Button, Card, cn, Field, formatDateShort, Input, PageHeader, Select, StickyBar, Textarea, toast } from '../../components/ui';
 import { todayIst, type Attachment, type DocCreator, type HistoryStep } from '../../workflow';
 import { PhotoPicker, SiteSelect } from './parts';
 
@@ -178,6 +178,8 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
   };
 
   const send = useMutation({
+    // Pass 13, 1.1: run with no signal too, so the save reaches the outbox instead of waiting paused.
+    networkMode: 'always',
     onMutate: () => setQueued(false),
     mutationFn: async () => {
       const body = { ...fields, requestId };
@@ -185,7 +187,7 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
       const draft = {
         userId: me?.id ?? '',
         kind: 'site_cash' as const,
-        label: `${kind === 'spend' ? (ownUpi ? 'Own UPI spend' : 'Spend') : 'Kharchi'} ${rupees(amount!)}, ${code}, ${date}`,
+        label: `${kind === 'spend' ? (ownUpi ? 'Own UPI spend' : 'Spend') : 'Kharchi'} ${rupees(amount!)}, ${code}, ${formatDateShort(date)}`,
         summary: [`Site: ${code}`, `Date: ${date}`, `${kind === 'spend' ? 'Spend' : 'Kharchi'}: ${rupees(amount!)}`, ...(note.trim() ? [`Note: ${note.trim()}`] : [])],
         createPath: '/api/site-cash',
         body,

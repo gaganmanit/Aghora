@@ -10,7 +10,7 @@ import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { PhotoPicker } from '../../components/PhotoPicker';
 import { useRequestId } from '../../components/useRequestId';
-import { BackLink, Button, Card, DocPageSkeleton, Field, Input, PageHeader, StickyBar, toast } from '../../components/ui';
+import { BackLink, Button, Card, DocPageSkeleton, Field, formatDateShort, Input, PageHeader, StickyBar, toast } from '../../components/ui';
 import { todayIst } from '../../workflow';
 import { measureDrafts, measureInput, MeasureRows, measureTotals, type MeasureDraft } from '../sales/LineMeasures';
 import { ExcessExtraButton } from '../sales/ExtraLines';
@@ -121,6 +121,8 @@ export function JobMeasurementForm({
     return k;
   };
   const save = useMutation({
+    // Pass 13, 1.1: run with no signal too, so the save reaches the outbox instead of waiting paused.
+    networkMode: 'always',
     onMutate: () => setQueued(false),
     mutationFn: async (submit: boolean) => {
       const createBody = { bookingId: scope.bookingId, ...body, requestId };
@@ -145,7 +147,7 @@ export function JobMeasurementForm({
         {
           userId: me?.id ?? '',
           kind: 'job_measurement',
-          label: `Measurement, ${where || 'the job'}, ${measuredOn}`,
+          label: `Measurement, ${where || 'the job'}, ${formatDateShort(measuredOn)}`,
           summary: [`Date measured: ${measuredOn}`, ...used.map((m) => `Line ${m.line.lineNo} (${m.line.description}): ${m.rows.length} ${m.rows.length === 1 ? 'row' : 'rows'}`), ...(note.trim() ? [`Note: ${note.trim()}`] : [])],
           createPath: '/api/job-measurements',
           body: createBody,
