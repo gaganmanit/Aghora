@@ -52,3 +52,14 @@ export function expectEachMessageOnceOnPage(): void {
   page.querySelectorAll('div[aria-live="polite"].fixed').forEach((toasts) => toasts.remove());
   expectEachMessageOnce(page);
 }
+
+/**
+ * Pass 13, 1.1: a fake IndexedDB for the phone's outbox: entries kept in memory for one test. Call
+ * in `beforeEach`; the outbox code reads and writes it as it would the browser's database.
+ */
+export async function useFakeOutbox() {
+  const { memoryStore, setOutboxStore } = await import('./offline/outbox');
+  const store = memoryStore();
+  setOutboxStore(store);
+  return store;
+}

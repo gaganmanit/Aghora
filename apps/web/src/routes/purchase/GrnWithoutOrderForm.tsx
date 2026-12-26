@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Camera, Plus, Save, Trash2 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { api, ApiError } from '../../api';
+import { ERROR_MESSAGES } from '@aghora/shared';
+import { api, ApiError, isQueued, sendOrQueue } from '../../api';
 import { useMe } from '../../auth';
 import { uploadAttachment } from '../../components/Attachments';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -85,36 +86,77 @@ function GrnWithoutOrderForm() {
   const me = useMe().data;
   // Review I-4: one id per delivery meant, kept across retries and refusals until the form changes.
   const requestId = useRequestId({ projectId, vendorId, grnDate, challanNo, vehicleNo, notes, rows });
+  // Pass 13, 1.1: each photo keeps one upload id, so a save sent again from the outbox files it once.
+  const photoKeys = useRef(new WeakMap<File, string>());
+  const keyOf = (f: File) => {
+    const k = photoKeys.current.get(f) ?? crypto.randomUUID();
+    photoKeys.current.set(f, k);
+    return k;
+  };
+  const [queued, setQueued] = useState(false);
   const save = useMutation({
     retry: false,
+    onMutate: () => setQueued(false),
     mutationFn: async () => {
-      if (!saved.current) {
-        const made = await api<GrnDetail>('/api/grns', {
-          method: 'POST',
-          body: {
-            withoutOrder: true,
-            // Review I-4: the same id on every retry, so a lost answer does not make two deliveries.
-            requestId,
-            ...(me ? { expectedOperatorId: me.id } : {}),
-            projectId,
-            vendorId,
-            grnDate,
-            challanNo: challanNo.trim() || null,
-            vehicleNo: vehicleNo.trim() || null,
-            notes: notes.trim() || null,
-            lines: rows.map((r) => ({ itemId: r.itemId, qtyReceived: r.qty.trim() })),
-          },
-        });
-        saved.current = { id: made.id, uploaded: 0 };
-      }
-      const s = saved.current;
-      for (const f of photos.slice(s.uploaded)) {
-        await uploadAttachment('grn', s.id, await shrinkPhoto(f));
-        s.uploaded += 1;
-      }
-      return s.id;
+      const body = {
+        withoutOrder: true,
+        // Review I-4: the same id on every retry, so a lost answer does not make two deliveries.
+        requestId,
+        ...(me ? { expectedOperatorId: me.id } : {}),
+        projectId,
+        vendorId,
+        grnDate,
+        challanNo: challanNo.trim() || null,
+        vehicleNo: vehicleNo.trim() || null,
+        notes: notes.trim() || null,
+        lines: rows.map((r) => ({ itemId: r.itemId, qtyReceived: r.qty.trim() })),
+      };
+      const small = await Promise.all(photos.map(async (f) => ({ key: keyOf(f), file: await shrinkPhoto(f) })));
+      const site = activeProjects.find((p) => p.id === projectId)?.code ?? 'site';
+      const supplier = suppliers.data?.find((v) => v.id === vendorId)?.name ?? 'supplier';
+      const draft = {
+        userId: me?.id ?? '',
+        kind: 'grn_without_order' as const,
+        label: `Delivery from ${supplier}, ${site}, ${grnDate}`,
+        summary: [
+          `Site: ${site}`,
+          `Supplier: ${supplier}`,
+          `Date: ${grnDate}`,
+          ...rows.map((r) => `${usable.find((i) => i.id === r.itemId)?.name ?? 'Item'}: ${r.qty.trim()} ${unitOf(r.itemId)}`.trim()),
+          ...(challanNo.trim() ? [`Challan: ${challanNo.trim()}`] : []),
+        ],
+        createPath: '/api/grns',
+        body: body as typeof body & { requestId: string },
+        docType: 'grn' as const,
+        files: small.map(({ key, file }) => ({ blob: file, name: file.name, type: file.type, requestId: key })),
+        submitPath: null,
+        openPath: '/deliveries/:id',
+      };
+      return sendOrQueue(draft, async () => {
+        if (!saved.current) {
+          const made = await api<GrnDetail>('/api/grns', { method: 'POST', body });
+          saved.current = { id: made.id, uploaded: 0 };
+        }
+        const s = saved.current;
+        for (const { key, file } of small.slice(s.uploaded)) {
+          await uploadAttachment('grn', s.id, file, key);
+          s.uploaded += 1;
+        }
+        return s.id;
+      });
     },
     onSuccess: async (id) => {
+      if (isQueued(id)) {
+        saved.current = null;
+        setRows([blank()]);
+        setPhotos([]);
+        setChallanNo('');
+        setVehicleNo('');
+        setNotes('');
+        setTried(false);
+        setQueued(true);
+        return;
+      }
       await refreshProcurement(qc);
       void navigate({ to: '/deliveries/$id', params: { id } });
     },
@@ -136,6 +178,9 @@ function GrnWithoutOrderForm() {
       }}
     >
       <ErrorBanner error={save.error} />
+      {queued && (
+        <Callout tone="warning" role="status" title={ERROR_MESSAGES.OUTBOX_SAVED} />
+      )}
       {locked && save.isError && (
         <Callout tone="warning" role="alert" title="The delivery is saved">
           <p>Some photos did not go up. Save again to send the rest; the delivery is not saved twice.</p>

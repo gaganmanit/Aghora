@@ -1,9 +1,10 @@
-import { HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type HindranceCategory, type Weather, RECOVERY, CONFLICT_MESSAGES, trimQty, TRADE_LABEL, type Trade } from '@aghora/shared';
+import { ERROR_MESSAGES, HINDRANCE_CATEGORIES, HINDRANCE_LABEL, WEATHER, WEATHER_LABEL, type HindranceCategory, type Weather, RECOVERY, CONFLICT_MESSAGES, trimQty, TRADE_LABEL, type Trade } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Boxes, ClipboardList, Copy, HardHat, Minus, Plus, Send, Trash2, TriangleAlert, Truck } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, apiBlob, ApiError } from '../../api';
+import { api, apiBlob, ApiError, isQueued, sendOrQueue } from '../../api';
+import { useRequestId } from '../../components/useRequestId';
 import { useMe } from '../../auth';
 import { identicalPhoto, initialResolutions, reportBody, resolutionState, sameReport, type DprBody } from './dprRecovery';
 import { AttachmentList, uploadAttachment } from '../../components/Attachments';
@@ -89,6 +90,8 @@ export function DprForm({ dpr: observedDpr, projectId: initialProject, onSaved, 
   const [date, setDate] = useState(dpr?.reportDate ?? todayIst());
   const [locked, setLocked] = useState(false);
   const [opened, setOpened] = useState<{ key: string; context: DprContext; project?: Project } | null>(null);
+  // Pass 13, 1.1: each report kept in the phone's outbox starts a fresh, empty form.
+  const [queued, setQueued] = useState(0);
   const key = `${projectId}-${date}`;
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
   const ctx = useQuery({ queryKey: dprContextKey(projectId, date), queryFn: () => api<DprContext>(`/api/projects/${projectId}/dpr-context/${date}`), enabled: !!projectId && validDate, refetchOnWindowFocus: 'always' });
@@ -115,15 +118,16 @@ export function DprForm({ dpr: observedDpr, projectId: initialProject, onSaved, 
       One report per site and day. Open it to add to it.
     </Callout>}
     {!current && projectId && validDate && !ctx.error && !validContext?.existing && <LoadingState />}
-    {current && <Report key={key} dpr={dpr} observedDpr={observedDpr} projectId={projectId} date={date} ownerId={me.data.id}
+    {queued > 0 && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">{ERROR_MESSAGES.OUTBOX_SAVED}</p>}
+    {current && <Report key={`${key}-${queued}`} onQueued={() => { setLocked(false); setQueued(q => q + 1); }} projectCode={current.project?.code ?? ''} dpr={dpr} observedDpr={observedDpr} projectId={projectId} date={date} ownerId={me.data.id}
       ctx={validContext ?? current.context} contextError={ctx.error || (!validContext && !ctx.isPending ? new Error('We could not check the site and day for this report. Check your internet connection and try again.') : null)}
       projectError={projects.error} projectAvailable={available} onLock={setLocked} onSaved={onSaved} onCancel={onCancel} />}
   </div>;
 }
 
-function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectError, projectAvailable, ownerId, onLock, onSaved, onCancel }: {
-  dpr?: DprDetail; observedDpr?: DprDetail; projectId: string; date: string; ctx: DprContext; contextError: unknown; projectError: unknown; projectAvailable: boolean;
-  ownerId: string; onLock: (locked: boolean) => void; onSaved: (d: DprDetail) => void; onCancel?: () => void;
+function Report({ dpr, observedDpr, projectId, projectCode, date, ctx, contextError, projectError, projectAvailable, ownerId, onLock, onSaved, onQueued, onCancel }: {
+  dpr?: DprDetail; observedDpr?: DprDetail; projectId: string; projectCode: string; date: string; ctx: DprContext; contextError: unknown; projectError: unknown; projectAvailable: boolean;
+  ownerId: string; onLock: (locked: boolean) => void; onSaved: (d: DprDetail) => void; onQueued: () => void; onCancel?: () => void;
 }) {
   const qc = useQueryClient();
   const contractors = (useContractors().data ?? []).filter((c) => c.active && c.model);
@@ -302,6 +306,13 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
     notes: notes.trim() || null,
   });
 
+  // Pass 13, 1.1: one request id for the report meant, kept until it changes, so a save the outbox sends again makes one report.
+  const createId = useRequestId([projectId, date, body()]);
+  const keyOf = (file: File) => {
+    const key = uploadKeys.current.get(file) ?? crypto.randomUUID();
+    uploadKeys.current.set(file, key);
+    return key;
+  };
   const [initialBody] = useState(() => JSON.stringify(body()));
   const dirty = JSON.stringify(body()) !== initialBody || photos.length > 0 || !!draft;
   useEffect(() => { onLock(dirty || busy.current); return () => onLock(false); }, [dirty, onLock]);
@@ -372,50 +383,72 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
     },
     onSettled: () => { busy.current = false; },
   });
+  /** The save itself: create or change the draft, send its photos, then submit or read it back. */
+  const run = async (submit: boolean, input: DprBody, createBody: DprBody & { projectId: string; reportDate: string; requestId: string }) => {
+    let known = savedRef.current;
+    if (known) {
+      if (!known.revision) throw new ApiError(409, 'REPORT_REVIEW_REQUIRED', 'Check the saved report before saving again.');
+      stage.current = 'patch';
+      const response = await api<DprDetail>(`/api/dpr/${known.id}`, { method: 'PATCH', body: { ...input, expectedUpdatedAt: known.revision } });
+      if (response.id !== known.id || !response.updatedAt) throw new Error(RECOVERY.unexpectedReply('daily report'));
+      known = { ...known, expected: Array.isArray(response.work) ? reportBody(response) : input, resolutions: Array.isArray(response.hindrances) ? resolutionState(response) : known.resolutions, revision: response.updatedAt };
+      putSaved(known); qc.setQueryData(dprKey(known.id), response);
+      if (Array.isArray(response.attachments)) {
+        const ids = response.attachments.map(file => file.id);
+        if (ids.length !== known.ids.length || ids.some(id => !known!.ids.includes(id))) {
+          // An interrupted upload can commit after the status check. Reconcile it before sending any file again.
+          if (pendingFile.current) stage.current = 'upload';
+          throw new ApiError(409, 'PHOTO_REVIEW_REQUIRED', 'Check the saved photos before continuing.');
+        }
+      }
+    } else {
+      stage.current = 'create';
+      const response = await api<DprDetail>('/api/dpr', { method: 'POST', body: createBody });
+      known = { id: response.id, uploaded: 0, revision: response.updatedAt ?? null, ids: (response.attachments ?? []).map(file => file.id), expected: Array.isArray(response.work) ? reportBody(response) : input, resolutions: Array.isArray(response.hindrances) ? resolutionState(response) : initialResolutions(input) };
+      putSaved(known);
+      if (response.projectId === projectId && response.reportDate === date) qc.setQueryData(dprKey(known.id), response);
+    }
+    for (const file of photos.slice(known.uploaded)) {
+      ensureWritable(); stage.current = 'upload'; pendingFile.current = file;
+      const accepted = await uploadAttachment('dpr', known.id, file, keyOf(file));
+      known = { ...known, uploaded: known.uploaded + 1, ids: [...known.ids, accepted.id] };
+      putSaved(known); pendingFile.current = null;
+    }
+    ensureWritable(); stage.current = submit ? 'submit' : 'read';
+    const saved = submit ? await api<DprDetail>(`/api/dpr/${known.id}/submit`, { method: 'POST', headers: known.revision ? { 'if-match': JSON.stringify(known.revision) } : undefined, body: {} }) : await api<DprDetail>(`/api/dpr/${known.id}`);
+    if (saved.id !== known.id) throw new Error(RECOVERY.unexpectedReply('daily report'));
+    if (!submit && known.revision && (saved.status !== 'draft' || saved.updatedAt !== known.revision || !sameReport(saved, known.expected) || JSON.stringify(resolutionState(saved)) !== JSON.stringify(known.resolutions))) {
+      throw new ApiError(409, 'DPR_CHANGED', CONFLICT_MESSAGES.DPR_CHANGED);
+    }
+    if (saved.updatedAt) putSaved({ ...known, revision: saved.updatedAt });
+    return { saved, submit };
+  };
   const save = useMutation({
     networkMode: 'always',
     mutationFn: async (submit: boolean) => {
       ensureWritable();
       const input = body();
-      let known = savedRef.current;
-      if (known) {
-        if (!known.revision) throw new ApiError(409, 'REPORT_REVIEW_REQUIRED', 'Check the saved report before saving again.');
-        stage.current = 'patch';
-        const response = await api<DprDetail>(`/api/dpr/${known.id}`, { method: 'PATCH', body: { ...input, expectedUpdatedAt: known.revision } });
-        if (response.id !== known.id || !response.updatedAt) throw new Error(RECOVERY.unexpectedReply('daily report'));
-        known = { ...known, expected: Array.isArray(response.work) ? reportBody(response) : input, resolutions: Array.isArray(response.hindrances) ? resolutionState(response) : known.resolutions, revision: response.updatedAt };
-        putSaved(known); qc.setQueryData(dprKey(known.id), response);
-        if (Array.isArray(response.attachments)) {
-          const ids = response.attachments.map(file => file.id);
-          if (ids.length !== known.ids.length || ids.some(id => !known!.ids.includes(id))) {
-            // An interrupted upload can commit after the status check. Reconcile it before sending any file again.
-            if (pendingFile.current) stage.current = 'upload';
-            throw new ApiError(409, 'PHOTO_REVIEW_REQUIRED', 'Check the saved photos before continuing.');
-          }
-        }
-      } else {
-        stage.current = 'create';
-        const response = await api<DprDetail>('/api/dpr', { method: 'POST', body: { projectId, reportDate: date, ...input } });
-        known = { id: response.id, uploaded: 0, revision: response.updatedAt ?? null, ids: (response.attachments ?? []).map(file => file.id), expected: Array.isArray(response.work) ? reportBody(response) : input, resolutions: Array.isArray(response.hindrances) ? resolutionState(response) : initialResolutions(input) };
-        putSaved(known);
-        if (response.projectId === projectId && response.reportDate === date) qc.setQueryData(dprKey(known.id), response);
-      }
-      for (const file of photos.slice(known.uploaded)) {
-        ensureWritable(); stage.current = 'upload'; pendingFile.current = file;
-        const requestId = uploadKeys.current.get(file) ?? crypto.randomUUID();
-        uploadKeys.current.set(file, requestId);
-        const accepted = await uploadAttachment('dpr', known.id, file, requestId);
-        known = { ...known, uploaded: known.uploaded + 1, ids: [...known.ids, accepted.id] };
-        putSaved(known); pendingFile.current = null;
-      }
-      ensureWritable(); stage.current = submit ? 'submit' : 'read';
-      const saved = submit ? await api<DprDetail>(`/api/dpr/${known.id}/submit`, { method: 'POST', headers: known.revision ? { 'if-match': JSON.stringify(known.revision) } : undefined, body: {} }) : await api<DprDetail>(`/api/dpr/${known.id}`);
-      if (saved.id !== known.id) throw new Error(RECOVERY.unexpectedReply('daily report'));
-      if (!submit && known.revision && (saved.status !== 'draft' || saved.updatedAt !== known.revision || !sameReport(saved, known.expected) || JSON.stringify(resolutionState(saved)) !== JSON.stringify(known.resolutions))) {
-        throw new ApiError(409, 'DPR_CHANGED', CONFLICT_MESSAGES.DPR_CHANGED);
-      }
-      if (saved.updatedAt) putSaved({ ...known, revision: saved.updatedAt });
-      return { saved, submit };
+      const createBody = { projectId, reportDate: date, ...input, requestId: createId };
+      // Pass 13, 1.1: a new report that gets no answer waits in the phone's outbox with its photos.
+      if (savedRef.current) return run(submit, input, createBody);
+      return sendOrQueue({
+        userId: ownerId,
+        kind: 'dpr',
+        label: `Daily report, ${projectCode || 'site'}, ${formatDateShort(date)}`,
+        summary: [
+          `Weather: ${WEATHER_LABEL[input.weather]}`,
+          ...input.work.map((w) => `Work: ${w.activity}${w.qty ? `, ${w.qty} ${w.uom ?? ''}`.trimEnd() : ''}`),
+          ...input.hindrances.map((h) => `Blocker: ${h.description}`),
+          ...(input.machinery ? [`Machinery: ${input.machinery}`] : []),
+          ...(input.notes ? [`Notes: ${input.notes}`] : []),
+        ],
+        createPath: '/api/dpr',
+        body: createBody,
+        docType: 'dpr',
+        files: photos.map((file) => ({ blob: file, name: file.name, type: file.type, requestId: keyOf(file) })),
+        submitPath: submit ? '/api/dpr/:id/submit' : null,
+        openPath: '/dpr/:id',
+      }, () => run(submit, input, createBody));
     },
     onError: error => {
       if (!mounted.current) return;
@@ -426,7 +459,9 @@ function Report({ dpr, observedDpr, projectId, date, ctx, contextError, projectE
       if (notSent) { setReason(null); setReview(null); setUnsavedReady(false); return; }
       setReason(validation ? null : error instanceof ApiError && error.code === 'DPR_CHANGED' ? 'changed' : 'needed'); setReview(null); setUnsavedReady(false);
     },
-    onSuccess: async ({ saved, submit }) => {
+    onSuccess: async (result) => {
+      if (isQueued(result)) { if (mounted.current) onQueued(); return; }
+      const { saved, submit } = result;
       qc.setQueryData(dprKey(saved.id), saved);
       await Promise.all([qc.invalidateQueries({ queryKey: DPR_LISTS_KEY }), qc.invalidateQueries({ queryKey: DPR_SUMMARY_KEY }), qc.invalidateQueries({ queryKey: ['dpr-context'] })]);
       toast.success(submit ? `Report ${saved.docNo ?? ''} sent for review` : 'Draft saved');

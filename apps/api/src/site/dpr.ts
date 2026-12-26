@@ -51,6 +51,7 @@ import { dailyReports, dprAlignments, dprHindrances, dprManpower, dprMaterials, 
 import { DomainError, isUniqueViolation, conflict } from '../errors.js';
 import { actorAndAudit, qtyOut, type AuditInfo } from '../procurement/common.js';
 import { nextRevision, revisionChanged, ifMatchRevision } from '../db/revision.js';
+import { lockRequest, requestFingerprint } from './requestIds.js';
 
 const DOC_TYPE = 'dpr';
 const UNIQUE_DAY = 'daily_reports_project_date_unique';
@@ -620,11 +621,34 @@ function asInput(d: DprDetail): DprCreate {
 
 const snapshot = (d: DprDetail) => ({ ...d, attachments: undefined, history: undefined, received: undefined, issued: undefined });
 
-export async function createDpr(tx: Tx, input: DprCreate, user: AuthUser, audit: AuditInfo = {}) {
-  const p = await prepareDpr(tx, input, user);
+/**
+ * Pass 13, 1.1: with a request id (the phone's outbox), a resend of the same body returns the first
+ * report with `replayed: true`; another body under the same id is refused (DPR_REQUEST_CHANGED).
+ * Without one it saves as before and the answer has no `replayed`.
+ */
+export async function createDpr(tx: Tx, input: DprCreate, user: AuthUser, audit: AuditInfo = {}): Promise<DprDetail & { replayed?: boolean }> {
+  const { requestId, ...fields } = input;
+  let fingerprint: string | null = null;
+  if (requestId) {
+    assertProjectAccess(user, input.projectId);
+    fingerprint = requestFingerprint(user.id, fields);
+    await lockRequest(tx, 'dpr_request', user.id, requestId);
+    const [first] = await tx
+      .select({ id: dailyReports.id, fingerprint: dailyReports.requestFingerprint })
+      .from(dailyReports)
+      .where(and(eq(dailyReports.createdBy, user.id), eq(dailyReports.requestId, requestId)));
+    if (first) {
+      if (first.fingerprint !== fingerprint) throw conflict('DPR_REQUEST_CHANGED');
+      return { ...(await getDpr(tx, first.id)), replayed: true };
+    }
+  }
+  const p = await prepareDpr(tx, fields, user);
   let id: string;
   try {
-    const [row] = await tx.insert(dailyReports).values({ ...p.header, createdBy: user.id }).returning({ id: dailyReports.id });
+    const [row] = await tx
+      .insert(dailyReports)
+      .values({ ...p.header, createdBy: user.id, requestId: requestId ?? null, requestFingerprint: fingerprint })
+      .returning({ id: dailyReports.id });
     id = row!.id;
   } catch (err) {
     if (isUniqueViolation(err, UNIQUE_DAY)) throw reportExists(input.reportDate);
@@ -633,7 +657,7 @@ export async function createDpr(tx: Tx, input: DprCreate, user: AuthUser, audit:
   await writeChildren(tx, id, p);
   const after = await getDpr(tx, id);
   await writeAudit(tx, { actor: { id: user.id, role: user.role }, ...audit, action: 'create', entity: 'daily_reports', entityId: id, after: snapshot(after) });
-  return after;
+  return requestId ? { ...after, replayed: false } : after;
 }
 
 /** Edits a draft report (its writer only); each section given replaces that section. */
@@ -865,7 +889,8 @@ export async function dprRoutes(app: FastifyInstance): Promise<void> {
     const body = dprCreateSchema.parse(req.body);
     const { audit } = actorAndAudit(req);
     const created = await app.db.transaction((tx) => createDpr(tx, body, req.user, audit));
-    return reply.status(201).send(req.user.role === 'supervisor' ? created : await withPeople(app.db, created));
+    // Pass 13, 1.1: a resend from the outbox answers 200 with the first report.
+    return reply.status(created.replayed ? 200 : 201).send(req.user.role === 'supervisor' ? created : await withPeople(app.db, created));
   });
 
   app.patch('/api/dpr/:id', { preHandler: writers }, async (req) => {

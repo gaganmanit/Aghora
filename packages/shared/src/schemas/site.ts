@@ -143,7 +143,12 @@ const dprFields = {
   notes: text(2000).nullish(),
 };
 
-export const dprCreateSchema = z.object(dprFields).strict();
+/**
+ * Pass 13, 1.1: `requestId` (optional) is the phone outbox's id for this report. A resend with the same
+ * id and body returns the first report; with another body it is refused (DPR_REQUEST_CHANGED).
+ */
+const requestIdField = z.string().uuid().transform((id) => id.toLowerCase()).optional();
+export const dprCreateSchema = z.object({ ...dprFields, requestId: requestIdField }).strict();
 export type DprCreate = z.infer<typeof dprCreateSchema>;
 export const dprPatchSchema = z
   .object({ ...dprFields, expectedUpdatedAt: z.string().datetime().optional() })
@@ -318,7 +323,8 @@ const siteCashFields = {
   itemQty: positiveQtySchema.nullish(),
   trade: z.string().trim().min(1).max(40).nullish(),
 };
-export const siteCashCreateSchema = z.object(siteCashFields).strict();
+/** Pass 13, 1.1: `requestId` as on a daily report (SITE_CASH_REQUEST_CHANGED). Not part of an edit. */
+export const siteCashCreateSchema = z.object({ ...siteCashFields, requestId: requestIdField }).strict();
 export type SiteCashCreate = z.infer<typeof siteCashCreateSchema>;
 
 /**

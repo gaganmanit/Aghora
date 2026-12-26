@@ -2,6 +2,7 @@ import { ERROR_MESSAGES } from '@aghora/shared';
 /** API client: bearer auth, single-flight token refresh, one retry after a 401. */
 
 import { clearAttendanceDrafts } from './routes/labour/attendanceDraft';
+import type { OutboxDraft } from './offline/outbox';
 
 export interface SessionUser {
   id: string;
@@ -230,6 +231,43 @@ export async function apiDownload(path: string): Promise<{ blob: Blob; filename:
   if (!res.ok) throw await errorOf(res);
   const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '');
   return { blob: await res.blob(), filename: match?.[1] ? decodeURIComponent(match[1]) : null };
+}
+
+// --- the outbox (Pass 13, 1.1) -------------------------------------------------------------------
+
+/**
+ * A save that got no answer at all: the phone had no signal, or the connection dropped. Not a
+ * refusal (4xx) and not a server fault (5xx), which always come with an answer.
+ */
+export function isNetworkFailure(e: unknown): boolean {
+  if (e instanceof ApiError) return e.status === 0;
+  if (e instanceof DOMException && e.name === 'AbortError') return false;
+  return e instanceof TypeError;
+}
+
+/** The answer of `sendOrQueue` when the entry was kept on the phone. */
+export interface Queued {
+  queued: true;
+}
+export const isQueued = (x: unknown): x is Queued => typeof x === 'object' && x !== null && (x as Queued).queued === true;
+
+/**
+ * Pass 13, 1.1: runs `send`, the form's own save. If it gets no answer (no signal, see
+ * `isNetworkFailure`), the entry, its photos and its request id are kept on the phone in the outbox
+ * and `{ queued: true }` comes back; the outbox sends it later with the same ids, so the server makes
+ * one record. A refusal (4xx) or a server fault is not queued: it is thrown as before. Only the four
+ * outbox kinds (daily report, site cash, job measurement, delivery without an order) come here; the
+ * outbox code loads only when it is needed, so it is not in the app's entry.
+ */
+export async function sendOrQueue<T>(draft: OutboxDraft, send: () => Promise<T>): Promise<T | Queued> {
+  try {
+    return await send();
+  } catch (e) {
+    if (!isNetworkFailure(e)) throw e;
+    const { queueEntry } = await import('./offline/outbox');
+    await queueEntry(draft);
+    return { queued: true };
+  }
 }
 
 // --- auth endpoints -----------------------------------------------------------------------------

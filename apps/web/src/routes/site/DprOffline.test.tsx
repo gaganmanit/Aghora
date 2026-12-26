@@ -7,7 +7,8 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setTokens } from '../../api';
 import { PROJECT, user } from '../../test-fixtures';
-import { expectEachMessageOnceOnPage, testQueryClient } from '../../test-utils';
+import { expectEachMessageOnceOnPage, testQueryClient, useFakeOutbox } from '../../test-utils';
+import { entriesOf, sendOutbox } from '../../offline/outbox';
 import { todayIst } from '../../workflow';
 import { DprForm } from './DprForm';
 import type { DprContext } from './types';
@@ -25,7 +26,8 @@ afterEach(() => {
   server.resetHandlers();
   vi.restoreAllMocks();
 });
-beforeEach(() => {
+beforeEach(async () => {
+  await useFakeOutbox();
   localStorage.clear();
   setTokens({ accessToken: 't', refreshToken: 'r' });
   online = false;
@@ -43,12 +45,14 @@ beforeEach(() => {
       // With no signal the request never leaves the phone.
       if (!online) return HttpResponse.error();
       creates.push((await request.json()) as DprCreate);
-      return HttpResponse.json({ code: 'STOP', message: 'Stopped by the test after the save arrived.' }, { status: 422 });
+      return HttpResponse.json({ id: 'dpr-1', status: 'draft' }, { status: 201 });
     }),
   );
 });
 
-it('the daily report keeps the entry and shows the message once', async () => {
+// Pass 13, 1.1 (research R1): with no signal the report is no longer only kept on the screen. It goes to
+// the phone's outbox with its request id, the form clears, and the outbox sends it once there is signal.
+it('offline save says Saved on this phone', async () => {
   render(
     <QueryClientProvider client={testQueryClient()}>
       <DprForm projectId={PROJECT.id} onSaved={vi.fn()} />
@@ -58,18 +62,21 @@ it('the daily report keeps the entry and shows the message once', async () => {
   await userEvent.type(screen.getByLabelText('What was done'), 'Fictional plaster, first floor');
   await userEvent.type(screen.getByLabelText('Notes'), 'Keep this site note');
   await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-  await screen.findByText(ERROR_MESSAGES.NOT_SAVED_NO_CONNECTION);
-  // Nothing reached the server, so there is no saved report to check.
+  await screen.findByText(ERROR_MESSAGES.OUTBOX_SAVED);
+  expect(screen.queryByText(ERROR_MESSAGES.NOT_SAVED_NO_CONNECTION)).toBeNull();
   expect(screen.queryByText('Report save not confirmed')).toBeNull();
-  expect(screen.getAllByText(ERROR_MESSAGES.NOT_SAVED_NO_CONNECTION)).toHaveLength(1);
   expectEachMessageOnceOnPage();
-  // The entry is still on the screen.
-  expect(screen.getByLabelText('What was done')).toHaveProperty('value', 'Fictional plaster, first floor');
-  expect(screen.getByLabelText('Notes')).toHaveProperty('value', 'Keep this site note');
+  // The form is cleared for the next entry; the report waits on the phone.
+  expect(screen.queryByLabelText('What was done')).toBeNull();
+  expect(screen.getByLabelText('Notes')).toHaveProperty('value', '');
   expect(creates).toHaveLength(0);
-  // Signal is back: Save again sends it.
+  const [kept] = await entriesOf(supervisor.id);
+  expect(kept).toMatchObject({ kind: 'dpr', createPath: '/api/dpr', submitPath: null, label: expect.stringContaining('Daily report, ') });
+  expect(kept!.body).toMatchObject({ projectId: PROJECT.id, reportDate: date, notes: 'Keep this site note', requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  // Signal is back: the outbox sends it, with the same request id.
   online = true;
-  await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-  await waitFor(() => expect(creates).toHaveLength(1));
+  await sendOutbox(supervisor.id);
+  expect(creates).toHaveLength(1);
   expect(creates[0]!.work[0]).toMatchObject({ activity: 'Fictional plaster, first floor' });
+  expect((creates[0] as DprCreate & { requestId: string }).requestId).toBe(kept!.body.requestId);
 });

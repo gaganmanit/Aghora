@@ -112,8 +112,13 @@ export const dailyReports = pgTable(
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Pass 13, 1.1 (0160): the outbox's request id and a fingerprint of what it sent; a resend returns this report. */
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
   },
   (t) => [
+    check('daily_reports_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+    uniqueIndex('daily_reports_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     check('daily_reports_status_check', sql`${t.status} in ('draft', 'submitted', 'verified', 'posted', 'cancelled')`),
     check('daily_reports_numbered_check', sql`${t.status} in ('draft', 'cancelled') or ${t.docNo} is not null`),
     check('daily_reports_weather_check', sql`${t.weather} in ('clear', 'hot', 'cloudy', 'light_rain', 'heavy_rain', 'cold', 'windy')`),
@@ -277,8 +282,13 @@ export const siteCashEntries = pgTable(
     trade: text('trade', { enum: TRADES }),
     itemId: uuid('item_id').references(() => items.id),
     itemQty: numeric('item_qty', { precision: 14, scale: 3 }),
+    /** Pass 13, 1.1 (0160): the outbox's request id and a fingerprint of what it sent; a resend returns this entry. */
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
   },
   (t) => [
+    check('site_cash_entries_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+    uniqueIndex('site_cash_entries_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     check('site_cash_entries_trade_check', sql.raw(`"trade" is null or "trade" in (${TRADES.map((x) => `'${x}'`).join(', ')})`)),
     check('site_cash_entries_item_check', sql`((${t.itemId} is null) = (${t.itemQty} is null)) and (${t.itemQty} is null or ${t.itemQty} > 0) and (${t.itemId} is null or ${t.kind} = 'spend')`),
     check('site_cash_entries_kind_check', sql`${t.kind} in ('spend', 'kharchi')`),

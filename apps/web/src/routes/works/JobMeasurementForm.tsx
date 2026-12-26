@@ -1,9 +1,10 @@
-import { qtyToMilli, milliToQty, TRADE_LABEL, TRADE_UNIT_LABEL, type JobMeasureRowInput } from '@aghora/shared';
+import { ERROR_MESSAGES, qtyToMilli, milliToQty, TRADE_LABEL, TRADE_UNIT_LABEL, type JobMeasureRowInput } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Send, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
-import { api } from '../../api';
+import { useRef, useState } from 'react';
+import { api, isQueued, sendOrQueue } from '../../api';
+import { useMe } from '../../auth';
 import { AttachmentList, uploadAttachment } from '../../components/Attachments';
 import { DocLoadError } from '../../components/DocLoadError';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -110,22 +111,63 @@ export function JobMeasurementForm({
           ? `The deductions are more than the work on ${belowZero.map((m) => `line ${m.line.lineNo}`).join(', ')}.`
           : null;
 
+  // Pass 13, 1.1: a new sheet saved with no signal waits in the phone's outbox; each photo keeps one upload id.
+  const me = useMe().data;
+  const [queued, setQueued] = useState(false);
+  const photoKeys = useRef(new WeakMap<File, string>());
+  const keyOf = (f: File) => {
+    const k = photoKeys.current.get(f) ?? crypto.randomUUID();
+    photoKeys.current.set(f, k);
+    return k;
+  };
   const save = useMutation({
+    onMutate: () => setQueued(false),
     mutationFn: async (submit: boolean) => {
-      let id = draft?.id;
-      let uploaded = draft?.uploaded ?? 0;
-      if (id) await api<JobSheet>(`/api/job-measurements/${id}`, { method: 'PATCH', body });
-      else id = (await api<JobSheet>('/api/job-measurements', { method: 'POST', body: { bookingId: scope.bookingId, ...body, requestId } })).id;
-      setDraft({ id, uploaded });
-      for (const f of photos.slice(uploaded)) {
-        await uploadAttachment('job_measurement', id, f);
-        uploaded += 1;
+      const createBody = { bookingId: scope.bookingId, ...body, requestId };
+      const run = async () => {
+        let id = draft?.id;
+        let uploaded = draft?.uploaded ?? 0;
+        if (id) await api<JobSheet>(`/api/job-measurements/${id}`, { method: 'PATCH', body });
+        else id = (await api<JobSheet>('/api/job-measurements', { method: 'POST', body: createBody })).id;
         setDraft({ id, uploaded });
-      }
-      const saved = submit ? await api<JobSheet>(`/api/job-measurements/${id}/submit`, { method: 'POST', body: {} }) : await api<JobSheet>(`/api/job-measurements/${id}`);
-      return { saved, submit };
+        for (const f of photos.slice(uploaded)) {
+          await uploadAttachment('job_measurement', id, f, keyOf(f));
+          uploaded += 1;
+          setDraft({ id, uploaded });
+        }
+        const saved = submit ? await api<JobSheet>(`/api/job-measurements/${id}/submit`, { method: 'POST', body: {} }) : await api<JobSheet>(`/api/job-measurements/${id}`);
+        return { saved, submit };
+      };
+      // A sheet already saved is changed in place, not queued.
+      if (sheet || draft) return run();
+      const where = [scope.clientName, scope.siteAddress].filter(Boolean).join(', ');
+      return sendOrQueue(
+        {
+          userId: me?.id ?? '',
+          kind: 'job_measurement',
+          label: `Measurement, ${where || 'the job'}, ${measuredOn}`,
+          summary: [`Date measured: ${measuredOn}`, ...used.map((m) => `Line ${m.line.lineNo} (${m.line.description}): ${m.rows.length} ${m.rows.length === 1 ? 'row' : 'rows'}`), ...(note.trim() ? [`Note: ${note.trim()}`] : [])],
+          createPath: '/api/job-measurements',
+          body: createBody,
+          docType: 'job_measurement',
+          files: photos.map((f) => ({ blob: f, name: f.name, type: f.type, requestId: keyOf(f) })),
+          submitPath: submit ? '/api/job-measurements/:id/submit' : null,
+          openPath: '/job-measurements/:id',
+        },
+        run,
+      );
     },
-    onSuccess: async ({ saved, submit }) => {
+    onSuccess: async (result) => {
+      if (isQueued(result)) {
+        setDraft(null);
+        setDrafts(initialDrafts(scope, undefined, []));
+        setPhotos([]);
+        setNote('');
+        setTried(null);
+        setQueued(true);
+        return;
+      }
+      const { saved, submit } = result;
       qc.setQueryData(sheetKey(saved.id), saved);
       await Promise.all([
         qc.invalidateQueries({ queryKey: jobsKey }),
@@ -219,6 +261,11 @@ export function JobMeasurementForm({
         )
       )}
       <ErrorBanner error={save.error} />
+      {queued && (
+        <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+          {ERROR_MESSAGES.OUTBOX_SAVED}
+        </p>
+      )}
       <StickyBar>
         <div className="flex items-center gap-2 sm:gap-3">
           <p className="mr-auto hidden text-sm whitespace-nowrap text-slate-500 sm:block">

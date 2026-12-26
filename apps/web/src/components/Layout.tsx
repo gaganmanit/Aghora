@@ -28,7 +28,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { logout } from '../api';
 import { useHasSession, useMe, type SessionUser } from '../auth';
 import { groupItems, groupedNav, isGroupOpen, mobileNav, navItemFor, readOpenGroups, writeOpenGroup, type NavGroup, type NavItem, type OpenGroups } from '../nav';
@@ -48,6 +48,10 @@ import { Toaster } from './ui/Toast';
 import { UpdateNotice } from './UpdateNotice';
 import { useOverlay } from './ui/useOverlay';
 import { LogoMark } from './ui/LogoMark';
+import { ConfirmDialog } from './ui/Dialog';
+
+/** Pass 13, 1.1: the outbox bar, loaded on its own so the outbox is not in the app's entry. */
+const OutboxBar = lazy(async () => ({ default: (await import('../offline/OutboxBar')).OutboxBar }));
 
 export { LogoMark };
 
@@ -489,7 +493,17 @@ function Shell({ me }: { me: SessionUser }) {
   const pending = usePendingCount(me.role);
   // Pass 11, 4.7: the waiting count in the tab title and on the installed app's icon.
   useWaitingCount();
-  const onLogout = () => void logout();
+  // Pass 13, 1.1: entries still waiting on this phone are this person's; signing out asks before deleting them.
+  const [unsent, setUnsent] = useState<string | null>(null);
+  const onLogout = () => {
+    void import('../offline/outbox')
+      .then(async ({ countOutbox, signOutText }) => {
+        const n = await countOutbox(me.id);
+        return n > 0 ? signOutText(n) : null;
+      })
+      .catch(() => null)
+      .then((ask) => (ask ? setUnsent(ask) : logout()));
+  };
   return (
     <div className="min-h-dvh">
       <Sidebar me={me} pending={pending} onLogout={onLogout} />
@@ -498,6 +512,9 @@ function Shell({ me }: { me: SessionUser }) {
           <TopBar me={me} onLogout={onLogout} />
           <MobileTopBar me={me} onLogout={onLogout} />
           <UpdateNotice />
+          <Suspense fallback={null}>
+            <OutboxBar userId={me.id} />
+          </Suspense>
         </header>
         <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-6 md:pt-7 md:pb-12 print:max-w-none print:p-0">
           {/* Pass 11, 4.12: one line of help on every screen. */}
@@ -506,6 +523,22 @@ function Shell({ me }: { me: SessionUser }) {
         </main>
       </div>
       <TabBar me={me} pending={pending} onLogout={onLogout} />
+      {unsent && (
+        <ConfirmDialog
+          title="Entries not sent"
+          description={unsent}
+          confirmLabel="Sign out and delete"
+          cancelLabel="Stay signed in"
+          danger
+          onClose={() => setUnsent(null)}
+          onConfirm={() => {
+            setUnsent(null);
+            void import('../offline/outbox')
+              .then(({ clearOutbox }) => clearOutbox(me.id))
+              .finally(() => void logout());
+          }}
+        />
+      )}
       <Toaster />
     </div>
   );

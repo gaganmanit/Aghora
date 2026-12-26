@@ -45,6 +45,7 @@ import { items } from '../db/schema/procurement.js';
 import { jobTradesOf } from './tasks.js';
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, loadItems } from '../procurement/common.js';
+import { lockRequest, requestFingerprint } from './requestIds.js';
 
 /**
  * Pass 8, 3.7: site cash. A supervisor records what was paid from the site's imprest (1160):
@@ -228,11 +229,32 @@ export async function listSiteCash(db: DbOrTx, f: { status?: DocStatus; projectI
     .orderBy(desc(siteCashEntries.date), desc(siteCashEntries.createdAt));
 }
 
+/**
+ * Pass 13, 1.1: with a request id (the phone's outbox), a resend of the same body returns the first
+ * entry with `replayed: true`; another body under the same id is refused (SITE_CASH_REQUEST_CHANGED).
+ */
 export async function createSiteCash(tx: Tx, input: SiteCashCreate, user: AuthUser, audit: AuditInfo = {}) {
+  const { requestId, ...fields } = input;
+  let fingerprint: string | null = null;
+  if (requestId) {
+    assertProjectAccess(user, input.projectId);
+    fingerprint = requestFingerprint(user.id, fields);
+    await lockRequest(tx, 'site_cash_request', user.id, requestId);
+    const [first] = await tx
+      .select({ id: siteCashEntries.id, fingerprint: siteCashEntries.requestFingerprint, projectId: siteCashEntries.projectId })
+      .from(siteCashEntries)
+      .where(and(eq(siteCashEntries.createdBy, user.id), eq(siteCashEntries.requestId, requestId)));
+    if (first) {
+      if (first.fingerprint !== fingerprint) throw conflict('SITE_CASH_REQUEST_CHANGED');
+      return { ...(await getSiteCash(tx, first.id)), cashShortPaise: await cashShortPaise(tx, first.projectId), replayed: true as boolean | undefined };
+    }
+  }
   await checkEntry(tx, input, user);
   const [row] = await tx
     .insert(siteCashEntries)
     .values({
+      requestId: requestId ?? null,
+      requestFingerprint: fingerprint,
       projectId: input.projectId,
       date: input.date,
       kind: input.kind,
@@ -247,7 +269,7 @@ export async function createSiteCash(tx: Tx, input: SiteCashCreate, user: AuthUs
   const after = await getSiteCash(tx, row!.id);
   await writeAudit(tx, { actor: user, ...audit, action: 'create', entity: 'site_cash_entries', entityId: row!.id, after });
   // Pass 11, 3.7: the spend saves as before; the answer says how short the site's cash is now.
-  return { ...after, cashShortPaise: await cashShortPaise(tx, input.projectId) };
+  return { ...after, cashShortPaise: await cashShortPaise(tx, input.projectId), replayed: requestId ? false : undefined };
 }
 
 /**
@@ -455,9 +477,10 @@ export async function siteCashRoutes(app: FastifyInstance): Promise<void> {
     const body = siteCashCreateSchema.parse(req.body);
     const created = await app.db.transaction(async (tx) => {
       const saved = await createSiteCash(tx, body, req.user, actorAndAudit(req).audit);
-      return { ...(await view(tx, saved.id)), cashShortPaise: saved.cashShortPaise };
+      return { ...(await view(tx, saved.id)), cashShortPaise: saved.cashShortPaise, ...(saved.replayed === undefined ? {} : { replayed: saved.replayed }) };
     });
-    return reply.status(201).send(created);
+    // Pass 13, 1.1: a resend from the outbox answers 200 with the first entry.
+    return reply.status(created.replayed ? 200 : 201).send(created);
   });
 
   app.patch('/api/site-cash/:id', { preHandler: writers }, async (req) => {

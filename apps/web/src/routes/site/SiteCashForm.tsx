@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Send } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { api, ApiError } from '../../api';
+import { api, ApiError, isQueued, sendOrQueue } from '../../api';
+import { useMe } from '../../auth';
 import { uploadAttachment } from '../../components/Attachments';
+import { useRequestId } from '../../components/useRequestId';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { BackLink, Button, Card, cn, Field, Input, PageHeader, Select, StickyBar, Textarea, toast } from '../../components/ui';
@@ -128,31 +130,77 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
   const shortAfter = site.data && !saved.current && amount && amount > 0 ? Math.max(0, waitingPaise + amount - site.data.cashHeldPaise) : 0;
   const show = (k: keyof typeof errors) => (tried ? errors[k] : undefined);
 
+  // Pass 13, 1.1: one request id for the entry meant, and one per photo, so a save sent again from the
+  // phone's outbox makes one entry with each photo once.
+  const me = useMe().data;
+  const [queued, setQueued] = useState(false);
+  const fields = {
+    projectId,
+    date,
+    kind,
+    amountPaise: amount!,
+    ...(kind === 'spend' ? { accountId } : { labourPartyId }),
+    ...(note.trim() ? { note: note.trim() } : {}),
+    ...(kind === 'spend' && itemId ? { itemId, itemQty: itemQty.trim() } : {}),
+    ...(kind === 'spend' && trade && trades.some((t) => t.trade === trade) ? { trade } : {}),
+  };
+  const requestId = useRequestId(fields);
+  const photoKeys = useRef(new WeakMap<File, string>());
+  const keyOf = (f: File) => {
+    const k = photoKeys.current.get(f) ?? crypto.randomUUID();
+    photoKeys.current.set(f, k);
+    return k;
+  };
+  const clear = () => {
+    saved.current = null;
+    setUploaded(0);
+    setAmount(null);
+    setNote('');
+    setItemId('');
+    setItemQty('');
+    setTrade('');
+    setPhotos([]);
+    setTried(false);
+  };
+
   const send = useMutation({
+    onMutate: () => setQueued(false),
     mutationFn: async () => {
-      if (!saved.current) {
-        const body = {
-          projectId,
-          date,
-          kind,
-          amountPaise: amount!,
-          ...(kind === 'spend' ? { accountId } : { labourPartyId }),
-          ...(note.trim() ? { note: note.trim() } : {}),
-          ...(kind === 'spend' && itemId ? { itemId, itemQty: itemQty.trim() } : {}),
-          ...(kind === 'spend' && trade && trades.some((t) => t.trade === trade) ? { trade } : {}),
-        };
-        const e = await api<SiteCashEntry>('/api/site-cash', { method: 'POST', body });
-        saved.current = { id: e.id, uploaded: 0 };
-      }
-      const s = saved.current;
-      for (const f of photos.slice(s.uploaded)) {
-        await uploadAttachment('site_cash', s.id, f);
-        s.uploaded++;
-        setUploaded(s.uploaded);
-      }
-      return api<SiteCashEntry>(`/api/site-cash/${s.id}/submit`, { method: 'POST', body: {} });
+      const body = { ...fields, requestId };
+      const code = site.data?.project.code ?? 'site';
+      const draft = {
+        userId: me?.id ?? '',
+        kind: 'site_cash' as const,
+        label: `${kind === 'spend' ? 'Spend' : 'Kharchi'} ${rupees(amount!)}, ${code}, ${date}`,
+        summary: [`Site: ${code}`, `Date: ${date}`, `${kind === 'spend' ? 'Spend' : 'Kharchi'}: ${rupees(amount!)}`, ...(note.trim() ? [`Note: ${note.trim()}`] : [])],
+        createPath: '/api/site-cash',
+        body,
+        docType: 'site_cash' as const,
+        files: photos.map((f) => ({ blob: f, name: f.name, type: f.type, requestId: keyOf(f) })),
+        submitPath: '/api/site-cash/:id/submit',
+        openPath: '/site-cash/:id',
+      };
+      return sendOrQueue(draft, async () => {
+        if (!saved.current) {
+          const e = await api<SiteCashEntry>('/api/site-cash', { method: 'POST', body });
+          saved.current = { id: e.id, uploaded: 0 };
+        }
+        const s = saved.current;
+        for (const f of photos.slice(s.uploaded)) {
+          await uploadAttachment('site_cash', s.id, f, keyOf(f));
+          s.uploaded++;
+          setUploaded(s.uploaded);
+        }
+        return api<SiteCashEntry>(`/api/site-cash/${s.id}/submit`, { method: 'POST', body: {} });
+      });
     },
     onSuccess: async (e) => {
+      if (isQueued(e)) {
+        clear();
+        setQueued(true);
+        return;
+      }
+      setQueued(false);
       await qc.invalidateQueries({ queryKey: siteCashKey(projectId) });
       toast.success(kind === 'spend' ? 'Spend sent for approval.' : 'Kharchi sent for approval.');
       void navigate({ to: '/site-cash/$id', params: { id: e.id } });
@@ -284,6 +332,11 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
           </div>
         )}
         <ErrorBanner error={send.error} shownBelow={EXPLAINED} />
+        {queued && !send.error && (
+          <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+            {ERROR_MESSAGES.OUTBOX_SAVED}
+          </p>
+        )}
       </Card>
       <StickyBar>
         <Button

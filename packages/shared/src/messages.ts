@@ -161,6 +161,9 @@ export const CONFLICT_MESSAGES = {
   CLIENT_MATERIAL_REQUEST_CHANGED: RECOVERY.savedDifferently("client's material entry"),
   // Pass 13 T-1.
   WORKS_OLD_INVOICE_REQUEST_CHANGED: RECOVERY.savedDifferently('old invoice check'),
+  // Pass 13, Group 1.
+  DPR_REQUEST_CHANGED: RECOVERY.savedDifferently('daily report'),
+  SITE_CASH_REQUEST_CHANGED: RECOVERY.savedDifferently('site cash entry'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -680,4 +683,7 @@ export const ERROR_MESSAGES = {
   JOB_LINE_NOT_ON_SITE: "A line ticked is not a line of this site's job. Reload the job and tick again.",
   OPENING_ADVANCE_RECOVERED: "Part of this advance is already recovered on an RA bill, so it cannot be taken off the order. It is recovered on the order's next bills.",
   NOTHING_TO_COPY: "Nothing on this client measurement can be copied: none of its lines is on this order in the same kind of unit. Link the job's lines to this order first.",
+  // Pass 13, Group 1: the site and the phone.
+  /** 1.1: a save with no signal is kept in the phone's outbox (not an error: shown once, then the form clears). */
+  OUTBOX_SAVED: 'Saved on this phone. It will send when there is signal.',
 } as const;
