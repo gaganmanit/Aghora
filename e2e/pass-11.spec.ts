@@ -251,7 +251,11 @@ test('accept, convert to a booking and a project, and the booking stages', async
   await expect(page.getByText('Trade works').first()).toBeVisible();
   await expect(page.getByText('Start of work').first()).toBeVisible();
   // The quotation card names the kind; a works quotation has no floor area to show.
-  await expect(page.getByText('0 sq ft')).toHaveCount(0);
+  // Pass 12: the works final account card further down lists quantities in sq ft, so the check
+  // is on the quotation's own entry, once it has loaded.
+  const quotation = page.getByRole('term').filter({ hasText: /^Quotation$/ }).locator('..');
+  await expect(quotation).toContainText('Trade works');
+  await expect(quotation).not.toContainText('sq ft');
   await shot(page, 'nine-trades-booking-stages');
 });
 
