@@ -133,6 +133,8 @@ const RetentionHeldPage = lazyPage(() => import('./routes/contracts/RetentionHel
 const SiteCashDetailPage = lazyPage(() => import('./routes/site/SiteCashPage'), 'SiteCashDetailPage');
 const SiteCashPage = lazyPage(() => import('./routes/site/SiteCashPage'), 'SiteCashPage');
 const NewSiteCashPage = lazyPage(() => import('./routes/site/SiteCashForm'), 'NewSiteCashPage');
+// Pass 13, 1.2: site spends paid from a supervisor's own UPI.
+const OwnSpendsPage = lazyPage(() => import('./routes/site/OwnSpendsPage'), 'OwnSpendsPage');
 const StagePlanPage = lazyPage(() => import('./routes/site/StagePlanPage'), 'StagePlanPage');
 const WoPrintPage = lazyPage(() => import('./routes/contracts/WoPrintPage'), 'WoPrintPage');
 const DprDetailPage = lazyPage(() => import('./routes/site/DprDetailPage'), 'DprDetailPage');
@@ -936,6 +938,7 @@ const newSiteCashRoute = createRoute({
   },
 });
 const siteCashDetailRoute = detailRoute('/site-cash/$id', '/site-cash', SiteCashDetailPage);
+const ownSpendsRoute = createRoute({ getParentRoute: () => appRoute, path: '/site-cash/own-spends', beforeLoad: guardSection('/site-cash'), component: OwnSpendsPage });
 // Pass 8, 3.8: the site's stage plan (anyone on the site; no money).
 const stagePlanRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -1254,6 +1257,7 @@ const routeTree = rootRoute.addChildren([
     retentionHeldRoute,
     newSiteCashRoute,
     siteCashDetailRoute,
+    ownSpendsRoute,
     stagePlanRoute,
     grnWithoutOrderRoute,
     poFromDeliveryRoute,

@@ -1,7 +1,7 @@
 import { BUDGET_HEAD_LABEL, BUDGET_HEADS, LABOUR_SKILL_LABEL, LABOUR_SKILLS, MIN_WAGE_NOTE, SETTING_SCHEMAS, TDS_LIMITS_SETTINGS_NOTE, TDS_SECTION_393_NOTE } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LucideIcon } from 'lucide-react';
-import { Boxes, Building2, Calculator, CircleCheck, ClipboardCheck, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren } from 'lucide-react';
+import { Boxes, Building2, Calculator, CircleCheck, ClipboardCheck, Handshake, HardHat, LayoutDashboard, Percent, ShieldCheck, ShoppingCart, Siren, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -33,6 +33,8 @@ interface Def {
   parts?: Record<string, { label: string; unit?: '%' | '₹' | 'date' }>;
   /** The label from the current draft (e.g. a date in it). */
   labelFor?: (d: Draft) => string;
+  /** Pass 13: what a yes/no setting means when on and when off (the owner self-approval text by default). */
+  checkboxText?: (on: boolean) => string;
 }
 
 /** Rupees as typed -> paise, blank -> null. */
@@ -269,6 +271,16 @@ const DEFS: Record<Key, Def> = {
     toDraft: (v) => String(v ?? ''),
     toValue: (d) => Number(d),
   },
+  // Pass 13, 1.2: a site spend paid from the supervisor's own UPI.
+  'site.own_upi_allowed': {
+    label: 'Supervisors may pay a site spend from their own UPI',
+    checkboxText: (on) =>
+      on
+        ? 'Allowed: the spend needs the UPI reference and a screenshot, and the office repays it. Site cash is not used.'
+        : 'Not allowed: every site spend is paid from the site cash.',
+    toDraft: (v) => v !== false,
+    toValue: (d) => d === true,
+  },
 };
 
 interface Section {
@@ -332,6 +344,13 @@ const SECTIONS: Section[] = [
     description: 'Used to work out wages from attendance.',
     icon: HardHat,
     keys: ['labour.hours_per_day', 'labour.ot_multiplier', 'labour.min_daily_wage', 'labour.headcount_watch'],
+  },
+  {
+    id: 'site',
+    title: 'Site cash',
+    description: 'How site spends may be paid.',
+    icon: Wallet,
+    keys: ['site.own_upi_allowed'],
   },
   {
     id: 'stock',
@@ -402,7 +421,8 @@ function SettingField({ settingKey, draft, problem, onChange }: { settingKey: Ke
         <Checkbox
           label={def.label}
           description={
-            draft ? 'Allowed: an owner may approve an entry they made themselves.' : 'Not allowed: another approver must approve the owner’s entries.'
+            def.checkboxText?.(draft) ??
+            (draft ? 'Allowed: an owner may approve an entry they made themselves.' : 'Not allowed: another approver must approve the owner’s entries.')
           }
           checked={draft}
           onChange={(e) => onChange(e.target.checked)}

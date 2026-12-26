@@ -305,6 +305,8 @@ export const SETTING_SCHEMAS = {
   "company.tan_allotted_on": dateSchema.nullable(),
   /** Pass 11, 4.13: Getting started steps marked not needed (written by its own route, owner). */
   "setup.not_needed": z.record(z.string(), z.object({ by: z.string().uuid(), at: z.string(), reason: z.string().min(3).max(200) }).strict()),
+  /** Pass 13, 1.2: whether a supervisor may pay a site spend from his own UPI (the office repays it). */
+  "site.own_upi_allowed": z.boolean(),
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**

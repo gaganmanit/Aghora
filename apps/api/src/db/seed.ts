@@ -68,6 +68,8 @@ export const CHART_OF_ACCOUNTS: readonly SeedAccount[] = [
   { code: '2180', name: 'Billed ahead of work', parent: '2100', requiresProject: true },
   /** Approved channel partner commission (net of TDS) until paid. */
   { code: '2400', name: 'Channel Partner Commission Payable', parent: '2100' },
+  /** Pass 13, 1.2: site spends a supervisor paid from his own UPI, until the office repays them (0161; the rows are the sub-ledger). */
+  { code: '2175', name: 'Site spends to repay to staff', parent: '2100' },
 
   { code: '3000', name: "Partners' Funds", parent: null, group: true },
   { code: '3100', name: "Partners' Capital", parent: '3000', group: true },
@@ -195,6 +197,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   'company.tan_allotted_on': null,
   // Pass 11, 4.13: Getting started steps the owner marked not needed, each with who, when and why.
   'setup.not_needed': {},
+  // Pass 13, 1.2: a supervisor may record a site spend paid from his own UPI (the office repays it).
+  'site.own_upi_allowed': true,
 };
 
 export interface SeedOptions {

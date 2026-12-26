@@ -1,4 +1,4 @@
-import { ERROR_MESSAGES, formatINR, type SiteCashKind } from '@aghora/shared';
+import { ERROR_MESSAGES, formatINR, SITE_CASH_PAID_FROM, SITE_CASH_PAID_FROM_LABEL, type SiteCashKind, type SiteCashPaidFrom } from '@aghora/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Send } from 'lucide-react';
@@ -35,6 +35,10 @@ export interface SiteCashEntry extends DocCreator {
   itemUom?: string | null;
   itemQty?: string | null;
   trade?: string | null;
+  /** Pass 13, 1.2: paid from the site's cash, or from the supervisor's own UPI with its UTR. */
+  paidFrom?: SiteCashPaidFrom;
+  upiRef?: string | null;
+  repaidByVoucherId?: string | null;
   status: 'draft' | 'submitted' | 'verified' | 'posted' | 'cancelled';
   journalEntryId: string | null;
   createdBy: string;
@@ -60,6 +64,8 @@ export interface SiteCashSite {
   siteCashAccountId?: string;
   heads: Array<{ id: string; code: string; name: string }>;
   entries: SiteCashEntry[];
+  /** Pass 13, 1.2: whether a spend may be paid from the supervisor's own UPI. */
+  ownUpiAllowed?: boolean;
 }
 
 export const SITE_CASH_PATH: string = '/site-cash';
@@ -76,7 +82,7 @@ export function useSiteCash(projectId: string) {
 }
 
 /** Codes the form explains next to its own fields, so the banner stays quiet for them. */
-const EXPLAINED = ['PHOTO_REQUIRED', 'SITE_CASH_HEAD', 'SITE_CASH_LABOURER'] as const;
+const EXPLAINED = ['PHOTO_REQUIRED', 'SITE_CASH_HEAD', 'SITE_CASH_LABOURER', 'UPI_REF_REQUIRED'] as const;
 
 const KINDS: Array<{ id: SiteCashKind; label: string; sub: string }> = [
   { id: 'spend', label: 'Spend', sub: 'Diesel, tea, fares, small hardware' },
@@ -98,6 +104,9 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
   const [itemId, setItemId] = useState('');
   const [itemQty, setItemQty] = useState('');
   const [trade, setTrade] = useState('');
+  // Pass 13, 1.2: a spend paid from the supervisor's own UPI, with its UTR and a screenshot.
+  const [paidFrom, setPaidFrom] = useState<SiteCashPaidFrom>('site_cash');
+  const [upiRef, setUpiRef] = useState('');
   const [photos, setPhotos] = useState<File[]>([]);
   const [tried, setTried] = useState(false);
   // What is already on the server, so a retry neither saves the entry nor uploads a photo twice.
@@ -114,6 +123,7 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
   });
   const trades = jobTrades.data?.trades ?? [];
   const boughtItem = (itemList.data ?? []).find((i) => i.id === itemId);
+  const ownUpi = kind === 'spend' && paidFrom === 'own_upi' && site.data?.ownUpiAllowed !== false;
 
   const errors = {
     projectId: !projectId ? 'Choose the site' : undefined,
@@ -123,11 +133,13 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
     photos: kind === 'spend' && photos.length === 0 ? 'photo' : undefined,
     itemId: kind === 'spend' && !itemId && itemQty.trim() ? 'Choose the item bought, or clear the quantity' : undefined,
     itemQty: kind === 'spend' && itemId && !(/^\d{1,11}(\.\d{1,3})?$/.test(itemQty.trim()) && Number(itemQty) > 0) ? 'Enter the quantity bought' : undefined,
+    upiRef: ownUpi && !upiRef.trim() ? ERROR_MESSAGES.UPI_REF_REQUIRED : undefined,
   };
   const valid = Object.values(errors).every((e) => !e);
   // Pass 11, 3.7: the site's cash after the entries waiting and this one, below zero.
-  const waitingPaise = (site.data?.entries ?? []).filter((e) => e.status === 'draft' || e.status === 'submitted' || e.status === 'verified').reduce((t, e) => t + e.amountPaise, 0);
-  const shortAfter = site.data && !saved.current && amount && amount > 0 ? Math.max(0, waitingPaise + amount - site.data.cashHeldPaise) : 0;
+  // Pass 13, 1.2: a spend from the supervisor's own UPI takes nothing from the site's cash.
+  const waitingPaise = (site.data?.entries ?? []).filter((e) => e.paidFrom !== 'own_upi' && (e.status === 'draft' || e.status === 'submitted' || e.status === 'verified')).reduce((t, e) => t + e.amountPaise, 0);
+  const shortAfter = site.data && !ownUpi && !saved.current && amount && amount > 0 ? Math.max(0, waitingPaise + amount - site.data.cashHeldPaise) : 0;
   const show = (k: keyof typeof errors) => (tried ? errors[k] : undefined);
 
   // Pass 13, 1.1: one request id for the entry meant, and one per photo, so a save sent again from the
@@ -143,6 +155,7 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
     ...(note.trim() ? { note: note.trim() } : {}),
     ...(kind === 'spend' && itemId ? { itemId, itemQty: itemQty.trim() } : {}),
     ...(kind === 'spend' && trade && trades.some((t) => t.trade === trade) ? { trade } : {}),
+    ...(ownUpi ? { paidFrom: 'own_upi' as const, upiRef: upiRef.trim() } : {}),
   };
   const requestId = useRequestId(fields);
   const photoKeys = useRef(new WeakMap<File, string>());
@@ -159,6 +172,7 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
     setItemId('');
     setItemQty('');
     setTrade('');
+    setUpiRef('');
     setPhotos([]);
     setTried(false);
   };
@@ -171,7 +185,7 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
       const draft = {
         userId: me?.id ?? '',
         kind: 'site_cash' as const,
-        label: `${kind === 'spend' ? 'Spend' : 'Kharchi'} ${rupees(amount!)}, ${code}, ${date}`,
+        label: `${kind === 'spend' ? (ownUpi ? 'Own UPI spend' : 'Spend') : 'Kharchi'} ${rupees(amount!)}, ${code}, ${date}`,
         summary: [`Site: ${code}`, `Date: ${date}`, `${kind === 'spend' ? 'Spend' : 'Kharchi'}: ${rupees(amount!)}`, ...(note.trim() ? [`Note: ${note.trim()}`] : [])],
         createPath: '/api/site-cash',
         body,
@@ -249,6 +263,27 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
               {ERROR_MESSAGES.SITE_CASH_SHORT(rupees(shortAfter))}
             </p>
           )}
+          {kind === 'spend' && site.data?.ownUpiAllowed && (
+            <div role="radiogroup" aria-label="Paid from" className="grid grid-cols-2 gap-2">
+              {SITE_CASH_PAID_FROM.map((p) => (
+                <label
+                  key={p}
+                  className={cn(
+                    'flex min-h-11 cursor-pointer items-center justify-center rounded-lg border px-3 py-2 text-sm font-medium has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-blue-500/15',
+                    paidFrom === p ? 'border-blue-500 bg-blue-50/60 text-blue-900' : 'border-slate-200 bg-white text-slate-700',
+                  )}
+                >
+                  <input type="radio" name="site-cash-paid-from" value={p} checked={paidFrom === p} onChange={() => setPaidFrom(p)} className="sr-only" />
+                  {SITE_CASH_PAID_FROM_LABEL[p]}
+                </label>
+              ))}
+            </div>
+          )}
+          {ownUpi && (
+            <Field label="UPI reference (UTR)" hint="The office pays you back. Site cash is not used." error={show('upiRef') ?? serverSays('UPI_REF_REQUIRED')}>
+              <Input inputMode="numeric" maxLength={40} value={upiRef} onChange={(e) => setUpiRef(e.target.value)} />
+            </Field>
+          )}
           {kind === 'spend' ? (
             <Field label="What for" error={show('accountId') ?? serverSays('SITE_CASH_HEAD')}>
               <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
@@ -321,7 +356,7 @@ export function NewSiteCashPage({ projectId: initialProject }: { projectId?: str
         </fieldset>
         {kind === 'spend' && (
           <div>
-            <p className="mb-1.5 text-sm font-medium text-slate-700">Photo of the bill or slip</p>
+            <p className="mb-1.5 text-sm font-medium text-slate-700">{ownUpi ? 'Screenshot of the UPI payment' : 'Photo of the bill or slip'}</p>
             {/* The server's own refusal (PHOTO_REQUIRED) is said here once, not again in the banner. */}
             <PhotoPicker files={photos} onChange={setPhotos} uploaded={uploaded} required invalid={!!show('photos') && !serverSays('PHOTO_REQUIRED')} />
             {serverSays('PHOTO_REQUIRED') && (

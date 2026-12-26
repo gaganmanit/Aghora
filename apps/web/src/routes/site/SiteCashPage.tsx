@@ -1,7 +1,7 @@
 import { can, CASH_PAYMENT_DAY_LIMIT_PAISE, ERROR_MESSAGES, cashLimitForEntry, formatINR, SITE_CASH_KIND_LABEL, siteCashDayWarning, TRADE_LABEL, type Trade } from '@aghora/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Calculator, CalendarDays, FolderKanban, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
+import { Calculator, CalendarDays, FolderKanban, HandCoins, HardHat, Plus, Tag, UserRound, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { useMe } from '../../auth';
@@ -45,6 +45,7 @@ export function SiteCashPage() {
       cell: (e) => (
         <div className="min-w-0">
           <p className="font-medium text-slate-900">{whatFor(e)}</p>
+          {e.paidFrom === 'own_upi' && <p className="mt-0.5 text-label font-medium text-blue-800">{`Paid from own UPI${e.upiRef ? ` · UTR ${e.upiRef}` : ''}`}</p>}
           {e.note && <p className="mt-0.5 truncate text-label text-slate-500">{e.note}</p>}
         </div>
       ),
@@ -58,12 +59,19 @@ export function SiteCashPage() {
         title="Site cash"
         description="Cash paid out at site: spends with a photo of the bill, and kharchi to labourers. A manager checks each one and the accountant approves it."
         actions={
-          mayRecord && (
-            <Link to="/site-cash/new" search={projectId ? { projectId } : {}} className={buttonClass()}>
-              <Plus className="size-4" aria-hidden="true" />
-              Pay from site cash
+          <div className="flex flex-wrap gap-2">
+            {/* Pass 13, 1.2: spends paid from a supervisor's own UPI, and what is owed back. */}
+            <Link to={'/site-cash/own-spends' as never} className={buttonClass({ variant: 'secondary' })}>
+              <HandCoins className="size-4" aria-hidden="true" />
+              {me?.role === 'supervisor' ? 'Paid from my UPI' : 'Own UPI spends'}
             </Link>
-          )
+            {mayRecord && (
+              <Link to="/site-cash/new" search={projectId ? { projectId } : {}} className={buttonClass()}>
+                <Plus className="size-4" aria-hidden="true" />
+                Pay from site cash
+              </Link>
+            )}
+          </div>
         }
       />
       <div className="mb-4 max-w-sm">

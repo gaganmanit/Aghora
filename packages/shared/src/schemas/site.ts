@@ -298,6 +298,12 @@ export const LABOUR_ADVANCES_ACCOUNT = "1150";
 /** Heads a site spend may go to: materials, machinery and tool hire, site expenses, transport. */
 export const SITE_CASH_HEADS = ["5100", "5400", "5500", "5600"] as const;
 
+/** Pass 13, 1.2: own-UPI spends wait on 2175 until the office repays them. */
+export const OWN_SPENDS_ACCOUNT = "2175";
+export const SITE_CASH_PAID_FROM = ["site_cash", "own_upi"] as const;
+export type SiteCashPaidFrom = (typeof SITE_CASH_PAID_FROM)[number];
+export const SITE_CASH_PAID_FROM_LABEL: Record<SiteCashPaidFrom, string> = { site_cash: "Site cash", own_upi: "My own UPI" };
+
 export const SITE_CASH_KINDS = ["spend", "kharchi"] as const;
 export type SiteCashKind = (typeof SITE_CASH_KINDS)[number];
 export const SITE_CASH_KIND_LABEL: Record<SiteCashKind, string> = {
@@ -322,6 +328,12 @@ const siteCashFields = {
   itemId: z.string().uuid().nullish(),
   itemQty: positiveQtySchema.nullish(),
   trade: z.string().trim().min(1).max(40).nullish(),
+  /**
+   * Pass 13, 1.2: how a spend was paid: from the site's cash (the default), or from the supervisor's
+   * own UPI, which needs the UTR or UPI reference (UPI_REF_REQUIRED) and a screenshot as its photo.
+   */
+  paidFrom: z.enum(SITE_CASH_PAID_FROM).nullish(),
+  upiRef: z.string().trim().max(40).nullish(),
 };
 /** Pass 13, 1.1: `requestId` as on a daily report (SITE_CASH_REQUEST_CHANGED). Not part of an edit. */
 export const siteCashCreateSchema = z.object({ ...siteCashFields, requestId: requestIdField }).strict();
@@ -368,3 +380,19 @@ export const siteFloatSchema = z
   })
   .strict();
 export type SiteFloat = z.infer<typeof siteFloatSchema>;
+
+/**
+ * POST /api/own-spends/repay (Pass 13, 1.2): the office repays one person's posted own-UPI spends
+ * with one draft payment voucher, Dr 2175 and Cr the chosen cash or bank ledger. A retry with the
+ * same request id returns the first voucher.
+ */
+export const ownSpendRepaySchema = z
+  .object({
+    userId: z.string().uuid().transform((id) => id.toLowerCase()),
+    entryIds: z.array(z.string().uuid().transform((id) => id.toLowerCase())).min(1, "Tick at least one spend").max(200),
+    fromAccountId: z.string().uuid().transform((id) => id.toLowerCase()),
+    date: dateSchema,
+    requestId: z.string().uuid().transform((id) => id.toLowerCase()),
+  })
+  .strict();
+export type OwnSpendRepay = z.infer<typeof ownSpendRepaySchema>;

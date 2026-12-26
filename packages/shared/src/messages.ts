@@ -164,6 +164,7 @@ export const CONFLICT_MESSAGES = {
   // Pass 13, Group 1.
   DPR_REQUEST_CHANGED: RECOVERY.savedDifferently('daily report'),
   SITE_CASH_REQUEST_CHANGED: RECOVERY.savedDifferently('site cash entry'),
+  OWN_SPEND_REPAY_REQUEST_CHANGED: RECOVERY.savedDifferently('repayment'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -686,4 +687,10 @@ export const ERROR_MESSAGES = {
   // Pass 13, Group 1: the site and the phone.
   /** 1.1: a save with no signal is kept in the phone's outbox (not an error: shown once, then the form clears). */
   OUTBOX_SAVED: 'Saved on this phone. It will send when there is signal.',
+  /** 1.2: a spend paid from the supervisor's own UPI needs its reference. */
+  UPI_REF_REQUIRED: 'Enter the UPI reference (UTR) of the payment from your phone. It is the 12-digit number on the payment screen.',
+  OWN_UPI_OFF: 'Spends from your own UPI are not allowed now. Pay from the site cash, or ask the office.',
+  OWN_UPI_SPEND_ONLY: 'Only a spend can be paid from your own UPI. Kharchi is given from the site cash.',
+  OWN_SPEND_REPAY_FROM: 'Repay from the office cash or a bank account, not from site cash.',
+  OWN_SPEND_NOT_OWED: 'A spend ticked is not owed to this person now: it is not approved yet, or a repayment for it is already made. Reload the list and tick again.',
 } as const;

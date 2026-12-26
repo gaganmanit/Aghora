@@ -285,8 +285,15 @@ export const siteCashEntries = pgTable(
     /** Pass 13, 1.1 (0160): the outbox's request id and a fingerprint of what it sent; a resend returns this entry. */
     requestId: uuid('request_id'),
     requestFingerprint: text('request_fingerprint'),
+    /** Pass 13, 1.2 (0161): paid from the site's cash, or from the supervisor's own UPI (a spend, with the UTR). */
+    paidFrom: text('paid_from', { enum: ['site_cash', 'own_upi'] }).notNull().default('site_cash'),
+    upiRef: text('upi_ref'),
+    /** Pass 13, 1.2: the payment voucher that repays an own-UPI spend; it is repaid once that voucher posts. */
+    repaidByVoucherId: uuid('repaid_by_voucher_id').references(() => vouchers.id),
   },
   (t) => [
+    check('site_cash_entries_paid_from_check', sql`${t.paidFrom} in ('site_cash', 'own_upi') and (${t.paidFrom} = 'site_cash' or (${t.kind} = 'spend' and ${t.upiRef} is not null)) and (${t.repaidByVoucherId} is null or ${t.paidFrom} = 'own_upi')`),
+    index('site_cash_entries_own_upi_idx').on(t.createdBy).where(sql`${t.paidFrom} = 'own_upi'`),
     check('site_cash_entries_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
     uniqueIndex('site_cash_entries_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
     check('site_cash_entries_trade_check', sql.raw(`"trade" is null or "trade" in (${TRADES.map((x) => `'${x}'`).join(', ')})`)),
@@ -355,5 +362,31 @@ export const siteFloatRequests = pgTable(
   (t) => [
     primaryKey({ name: 'site_float_requests_pkey', columns: [t.createdBy, t.requestId] }),
     check('site_float_requests_fingerprint_check', sql`${t.requestFingerprint} ~ '^[0-9a-f]{64}$'`),
+  ],
+);
+
+/**
+ * Pass 13, 1.2 (0161): the office's repayment of one person's own-UPI spends: one payment voucher
+ * (Dr 2175, Cr cash or bank), made once per request id.
+ */
+export const ownSpendRepayments = pgTable(
+  'own_spend_repayments',
+  {
+    voucherId: uuid('voucher_id')
+      .primaryKey()
+      .references(() => vouchers.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    requestId: uuid('request_id').notNull(),
+    requestFingerprint: text('request_fingerprint').notNull(),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('own_spend_repayments_fingerprint_check', sql`${t.requestFingerprint} ~ '^[0-9a-f]{64}$'`),
+    uniqueIndex('own_spend_repayments_request_unique').on(t.createdBy, t.requestId),
   ],
 );

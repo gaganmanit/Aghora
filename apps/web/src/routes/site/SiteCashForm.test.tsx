@@ -133,3 +133,29 @@ it('the accountant approves a checked entry and the page shows its number', asyn
   expect(await screen.findByText('SC/26-27/00001')).toBeTruthy();
   expectEachMessageOnce(container);
 });
+
+it('own UPI asks for the reference and a screenshot, and sends both', async () => {
+  server.use(
+    http.get(`/api/projects/${PROJECT.id}/site-cash`, () =>
+      HttpResponse.json({ project: PROJECT, cashHeldPaise: 330_000, heads: HEADS, entries: [], ownUpiAllowed: true }),
+    ),
+  );
+  const { container } = renderApp('/site-cash/new');
+  await screen.findByText('Cash at site: ₹3,300');
+  await userEvent.click(screen.getByRole('radio', { name: 'My own UPI' }));
+  await userEvent.selectOptions(screen.getByLabelText(/^What for/), HEADS[2]!.id);
+  await userEvent.type(screen.getByLabelText(/^Amount/), '1200');
+  await userEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
+  expect(screen.getByText(ERROR_MESSAGES.UPI_REF_REQUIRED)).toBeTruthy();
+  expect(screen.getByText('Screenshot of the UPI payment')).toBeTruthy();
+  expect(screen.getByText('Add at least one photo.')).toBeTruthy();
+  expect(created).toHaveLength(0);
+  expectEachMessageOnce(container);
+
+  await userEvent.type(screen.getByLabelText(/^UPI reference/), '412345678901');
+  await userEvent.upload(screen.getByLabelText(/Take a photo/), new File(['x'], 'upi.jpg', { type: 'image/jpeg' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
+  await waitFor(() => expect(submitted).toBe(1));
+  expect(created).toEqual([expect.objectContaining({ kind: 'spend', paidFrom: 'own_upi', upiRef: '412345678901', amountPaise: 120_000 })]);
+  expect(uploads).toBe(1);
+});

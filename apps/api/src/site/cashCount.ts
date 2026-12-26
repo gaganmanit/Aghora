@@ -20,7 +20,8 @@ export async function spendsWaiting(db: DbOrTx, projectId: string): Promise<numb
   const [row] = await db
     .select({ paise: sql<string>`coalesce(sum(${siteCashEntries.amountPaise}), 0)::text` })
     .from(siteCashEntries)
-    .where(and(eq(siteCashEntries.projectId, projectId), inArray(siteCashEntries.status, ['draft', 'submitted', 'verified'])));
+    // Pass 13, 1.2: a spend from the supervisor's own UPI never came from the site's cash.
+    .where(and(eq(siteCashEntries.projectId, projectId), eq(siteCashEntries.paidFrom, 'site_cash'), inArray(siteCashEntries.status, ['draft', 'submitted', 'verified'])));
   return Number(row?.paise ?? 0);
 }
 

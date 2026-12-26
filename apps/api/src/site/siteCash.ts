@@ -6,6 +6,7 @@ import {
   DOC_STATUSES,
   ERROR_MESSAGES,
   LABOUR_ADVANCES_ACCOUNT,
+  OWN_SPENDS_ACCOUNT,
   SITE_CASH_HEADS,
   SITE_CASH_KIND_LABEL,
   SITE_CASH_PREFIX,
@@ -43,6 +44,8 @@ import { parties, projects } from '../db/schema/masters.js';
 import { siteCashEntries } from '../db/schema/site.js';
 import { items } from '../db/schema/procurement.js';
 import { jobTradesOf } from './tasks.js';
+import { users } from '../db/schema/identity.js';
+import { getSetting } from '../masters/settings.js';
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, loadItems } from '../procurement/common.js';
 import { lockRequest, requestFingerprint } from './requestIds.js';
@@ -95,7 +98,7 @@ export async function cashShortPaise(db: DbOrTx, projectId: string): Promise<num
   const [waiting] = await db
     .select({ paise: sql<string>`coalesce(sum(${siteCashEntries.amountPaise}), 0)::text` })
     .from(siteCashEntries)
-    .where(and(eq(siteCashEntries.projectId, projectId), inArray(siteCashEntries.status, ['draft', 'submitted', 'verified'])));
+    .where(and(eq(siteCashEntries.projectId, projectId), eq(siteCashEntries.paidFrom, 'site_cash'), inArray(siteCashEntries.status, ['draft', 'submitted', 'verified'])));
   return Math.max(0, Number(waiting?.paise ?? 0) - (await cashHeld(db, projectId)));
 }
 
@@ -144,7 +147,22 @@ async function checkEntry(db: DbOrTx, input: SiteCashCreate, user: AuthUser) {
   if (input.trade && !(await jobTradesOf(db, input.projectId)).includes(input.trade as Trade)) {
     throw new DomainError('TRADE_NOT_ON_JOB', 422, ERROR_MESSAGES.TRADE_NOT_ON_JOB);
   }
+  // Pass 13, 1.2: a spend paid from the supervisor's own UPI, when the firm allows it, with its UTR.
+  if (input.paidFrom === 'own_upi') {
+    if (!(await ownUpiAllowed(db))) throw new DomainError('OWN_UPI_OFF', 422, ERROR_MESSAGES.OWN_UPI_OFF);
+    if (!spend) throw new DomainError('OWN_UPI_SPEND_ONLY', 422, ERROR_MESSAGES.OWN_UPI_SPEND_ONLY);
+    if (!input.upiRef?.trim()) throw new DomainError('UPI_REF_REQUIRED', 422, ERROR_MESSAGES.UPI_REF_REQUIRED);
+  }
 }
+
+/** Pass 13, 1.2: `site.own_upi_allowed` (true unless the owner turns it off). */
+export async function ownUpiAllowed(db: DbOrTx): Promise<boolean> {
+  return (await getSetting<boolean | null>(db, 'site.own_upi_allowed').catch(() => true)) !== false;
+}
+
+/** Pass 13, 1.2: how an entry is paid as stored: own UPI keeps its UTR; site cash has none. */
+const paidFields = (input: SiteCashCreate) =>
+  input.paidFrom === 'own_upi' ? { paidFrom: 'own_upi' as const, upiRef: input.upiRef!.trim() } : { paidFrom: 'site_cash' as const, upiRef: null };
 
 /** Pass 12, 3.8: the bought-item fields of an entry as stored (none on kharchi). */
 const boughtFields = (input: SiteCashCreate) => ({
@@ -174,6 +192,10 @@ const columns = {
   itemUom: items.uom,
   itemQty: siteCashEntries.itemQty,
   trade: siteCashEntries.trade,
+  // Pass 13, 1.2: how it was paid, and the voucher repaying an own-UPI spend.
+  paidFrom: siteCashEntries.paidFrom,
+  upiRef: siteCashEntries.upiRef,
+  repaidByVoucherId: siteCashEntries.repaidByVoucherId,
   status: siteCashEntries.status,
   journalEntryId: siteCashEntries.journalEntryId,
   createdBy: siteCashEntries.createdBy,
@@ -213,7 +235,7 @@ export async function siteCashDay(db: DbOrTx, e: { kind: string; date: string; p
   const [row] = await db
     .select({ totalPaise: sql<number>`coalesce(sum(${siteCashEntries.amountPaise}), 0)::bigint`.mapWith(Number), entries: sql<number>`count(*)::int` })
     .from(siteCashEntries)
-    .where(and(same, eq(siteCashEntries.date, e.date), sql`${siteCashEntries.status} <> 'cancelled'`));
+    .where(and(same, eq(siteCashEntries.date, e.date), eq(siteCashEntries.paidFrom, 'site_cash'), sql`${siteCashEntries.status} <> 'cancelled'`));
   return { totalPaise: row?.totalPaise ?? 0, entries: row?.entries ?? 0 };
 }
 
@@ -263,6 +285,7 @@ export async function createSiteCash(tx: Tx, input: SiteCashCreate, user: AuthUs
       amountPaise: input.amountPaise,
       note: input.note || null,
       ...boughtFields(input),
+      ...paidFields(input),
       createdBy: user.id,
     })
     .returning({ id: siteCashEntries.id });
@@ -312,6 +335,8 @@ export async function updateSiteCash(tx: Tx, id: string, patch: SiteCashPatch, u
     itemId: locked.itemId,
     itemQty: locked.itemQty,
     trade: locked.trade,
+    paidFrom: locked.paidFrom,
+    upiRef: locked.upiRef,
     ...patch,
   });
   // Switching the kind drops the other kind's field.
@@ -336,6 +361,7 @@ export async function updateSiteCash(tx: Tx, id: string, patch: SiteCashPatch, u
       amountPaise: merged.amountPaise,
       note: merged.note || null,
       ...boughtFields(merged),
+      ...paidFields(merged),
       updatedAt: nextRevision(siteCashEntries.updatedAt),
     })
     .where(eq(siteCashEntries.id, id));
@@ -355,7 +381,9 @@ const docColumns = {
   docNo: siteCashEntries.docNo,
 };
 
-const narrationSql = sql<string>`case when "site_cash_entries"."kind" = 'spend'
+const narrationSql = sql<string>`case when "site_cash_entries"."paid_from" = 'own_upi'
+  then 'Own UPI spend at ' || ${projects.code} || ': ' || coalesce(${accounts.name}, '') || coalesce(' (' || "site_cash_entries"."note" || ')', '')
+  when "site_cash_entries"."kind" = 'spend'
   then 'Site cash at ' || ${projects.code} || ': ' || coalesce(${accounts.name}, '') || coalesce(' (' || "site_cash_entries"."note" || ')', '')
   else 'Kharchi at ' || ${projects.code} || ' to ' || coalesce(${parties.name}, '') end`;
 
@@ -380,10 +408,16 @@ registerDocType<SiteCashDoc>(DOC_TYPE, {
   async post(tx, doc, actor) {
     const [e] = await tx.select().from(siteCashEntries).where(eq(siteCashEntries.id, doc.id));
     const [project] = await tx.select({ code: projects.code }).from(projects).where(eq(projects.id, e!.projectId));
-    const imprest = await systemAccount(tx, SITE_IMPREST_ACCOUNT);
+    // Pass 13, 1.2: an own-UPI spend is owed to the person who paid it (2175), not paid from the site's cash.
+    const credit = e!.paidFrom === 'own_upi' ? await systemAccount(tx, OWN_SPENDS_ACCOUNT) : await systemAccount(tx, SITE_IMPREST_ACCOUNT);
     let debit: { accountId: string; partyId?: string; projectId: string; debitPaise: number };
     let narration: string;
-    if (e!.kind === 'spend') {
+    if (e!.kind === 'spend' && e!.paidFrom === 'own_upi') {
+      const [head] = await tx.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, e!.accountId!));
+      const [payer] = await tx.select({ name: users.name }).from(users).where(eq(users.id, e!.createdBy));
+      debit = { accountId: e!.accountId!, projectId: e!.projectId, debitPaise: e!.amountPaise };
+      narration = `Site spend at ${project!.code} paid by ${payer!.name} from own UPI (ref ${e!.upiRef}): ${head!.name}${e!.note ? ` (${e!.note})` : ''}`;
+    } else if (e!.kind === 'spend') {
       const [head] = await tx.select({ name: accounts.name }).from(accounts).where(eq(accounts.id, e!.accountId!));
       debit = { accountId: e!.accountId!, projectId: e!.projectId, debitPaise: e!.amountPaise };
       narration = `Site cash at ${project!.code}: ${head!.name}${e!.note ? ` (${e!.note})` : ''}`;
@@ -400,7 +434,7 @@ registerDocType<SiteCashDoc>(DOC_TYPE, {
         sourceType: DOC_TYPE,
         sourceId: e!.id,
         narration: narration.slice(0, 500),
-        lines: [debit, { accountId: imprest.id, projectId: e!.projectId, creditPaise: e!.amountPaise }],
+        lines: [debit, { accountId: credit.id, projectId: e!.projectId, creditPaise: e!.amountPaise }],
       },
       actor,
     );
@@ -456,6 +490,8 @@ export async function siteCashRoutes(app: FastifyInstance): Promise<void> {
       floatGiven: await floatGiven(app.db, id),
       heads: await siteCashHeads(app.db),
       entries: await listSiteCash(app.db, { projectId: id }),
+      // Pass 13, 1.2: whether the spend form offers "Paid from: My own UPI".
+      ownUpiAllowed: await ownUpiAllowed(app.db),
     };
     if (req.user.role === 'supervisor') return body;
     // Review I-1: the office also sees cash on 1160 that names no site, to assign it with a journal.
