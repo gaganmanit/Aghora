@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
 import { dmsDocuments } from '../db/schema/dms.js';
@@ -14,6 +16,36 @@ import { daysAgo, ok, PAINT_ONLY, postInvoice, refused, verifiedSheet, wall, wor
  * rates and papers.
  */
 const today = todayIst();
+
+/** Review I-4: docs/reviews/pass-12/precheck.sql, read section by section as psql runs it after the deploy. */
+const PRECHECK = readFileSync(fileURLToPath(new URL('../../../../docs/reviews/pass-12/precheck.sql', import.meta.url)), 'utf8');
+
+/** The statements of a pre-check section after the deploy: from its `\echo '== id.` line, past an `\if`, to the next psql line. */
+function section(id: string): string[] {
+  const lines = PRECHECK.split('\n');
+  const start = lines.findIndex((l) => l.startsWith(`\\echo '== ${id}.`) && !l.includes('Before the deploy'));
+  expect(start, `section ${id}`).toBeGreaterThan(-1);
+  const body: string[] = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.startsWith('\\if')) continue;
+    if (l.startsWith('\\') || l.startsWith('rollback;')) break;
+    body.push(l);
+  }
+  return body.join('\n').split(/;\s*\n/).map((q) => q.trim()).filter((q) => q && !q.startsWith('--'));
+}
+
+async function precheck(v: VoucherWorld, id: string, n = 0) {
+  return (await v.db.execute(sql.raw(section(id)[n]!))).rows as Array<Record<string, unknown>>;
+}
+
+describe('I-4: the Pass 12 pre-check', () => {
+  it('is read-only and ends in ROLLBACK', () => {
+    expect(PRECHECK).toMatch(/^begin transaction isolation level repeatable read read only;$/m);
+    expect(PRECHECK.trim().endsWith('rollback;')).toBe(true);
+    expect(PRECHECK).not.toMatch(/^\s*(insert|update|delete|alter|create|drop|truncate)\b/im);
+    expect(PRECHECK).not.toMatch(/theka/i);
+  });
+});
 type Go = (user: Signed, method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown) => ReturnType<typeof call>;
 
 function helpers(get: () => VoucherWorld) {
@@ -154,6 +186,21 @@ describe('C-1: stages demanded before the ERP are billed already', () => {
     expect(fa.current).toMatchObject({ billedTaxablePaise: 1_200_000, toBillPaise: 0 });
     const signed = ok(await h.sign(j.booking.id, j.booking.projectId));
     expect(signed.finalBill).toBeNull();
+  });
+
+  it('I-4: the pre-check counts and lists the works bookings with a stage demanded before the ERP, and none of them by measurement', async () => {
+    expect(Number((await precheck(w, '4a'))[0]!.works_bookings_with_before_erp_stages)).toBe(4);
+    const rows = await precheck(w, '4b');
+    expect(rows.map((r) => [r.stage, r.old_bill, Number(r.demanded_paise), Number(r.received_paise), r.opening])).toEqual(
+      expect.arrayContaining([
+        ['On completion', 'B-9', 708_000, 708_000, 'posted'],
+        ['On completion', 'B-10', 708_000, 708_000, 'posted'],
+        ['Start of work', 'B-11', 708_000, 708_000, 'posted'],
+        ['Start of work', 'B-12', 708_000, 708_000, 'posted'],
+      ]),
+    );
+    expect(rows).toHaveLength(4);
+    expect(Number((await precheck(w, '4c'))[0]!.measurement_with_before_erp_expect_0)).toBe(0);
   });
 });
 
@@ -331,5 +378,21 @@ describe('the review fixes on one company with no opening', () => {
       .returning({ id: tradeRates.id });
     const res = refused(await h.go(w.accountant, 'POST', `/api/bookings/${j.booking.id}/extras`, { description: 'Store room tiles (fictional)', lines: [{ tradeRateId: r!.id, description: 'Tiles', qty: '20' }] }), 422, 'TRADE_RATE_INACTIVE');
     expect(res.message).toBe('Line 1: this line of the trade rate list is no longer in use. Choose another line, or type the work.');
+  });
+
+  it('I-4: the pre-check lists a demanded extra by quantity on a job billed by stages, and an agreed lump sum not yet demanded', async () => {
+    const j = await signedJob(w);
+    ok(await h.mode(j.booking.id, 'stages'));
+    const byQty = await agreedExtra(w, j.booking.id, { description: 'Store room tiles (fictional)', lines: [{ tradeRateId: tileRateId, description: 'Floor tiles laying', qty: '10' }] });
+    const lump = await agreedExtra(w, j.booking.id, { description: 'Gate painting (fictional)', amountPaise: 250_000 });
+    const bookingNo = (await h.detail(j.booking.id)).bookingNo as string;
+    const mine = (rows: Array<Record<string, unknown>>) => rows.filter((r) => r.booking_no === bookingNo).map((r) => ('amount_paise' in r ? { ...r, amount_paise: Number(r.amount_paise) } : r));
+    expect(mine(await precheck(w, '5'))).toEqual([]);
+    expect(mine(await precheck(w, '6'))).toEqual([{ booking_no: bookingNo, extra_no: lump.extraNo, description: 'Gate painting (fictional)', amount_paise: 250_000 }]);
+    const d = ok(await h.go(w.accountant, 'POST', `/api/booking-extras/${byQty.id}/demand`, { invoiceDate: today }), 201);
+    await postInvoice(w, d.invoiceId);
+    expect(mine(await precheck(w, '5'))).toEqual([{ booking_no: bookingNo, billing_mode: 'stages', extra_no: byQty.extraNo, demand: 'posted' }]);
+    ok(await h.go(w.accountant, 'POST', `/api/booking-extras/${lump.id}/demand`, { invoiceDate: today }), 201);
+    expect(mine(await precheck(w, '6'))).toEqual([]);
   });
 });
