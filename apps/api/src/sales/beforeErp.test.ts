@@ -7,7 +7,7 @@ import { salesInvoices } from '../db/schema/bills.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { gstr1Summary } from '../gst/outward.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { signedBooking } from './signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 
 /**
  * Pass 11, 2.3: stage money taken before the ERP, entered as rows of the client stages section of

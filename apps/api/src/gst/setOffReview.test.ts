@@ -3,7 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { auditLog } from '../db/schema/documents.js';
 import { gstSetOffs } from '../db/schema/gst.js';
 import { attachReceipt, billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
-import { inputBill, outputInvoice, postVoucher } from './testing.js';
+import { inputBill, outputInvoice, postVoucher } from '../test/gst.js';
 
 /**
  * Pass 10 review: I-1 (the set-off of a locked month posts on the first open day), I-2 (a month

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gstMonthSummary } from './routes.js';
 import { billWorld, type BillWorld } from '../test/fixtures.js';
-import { adjustedAdvance, clientReceipt, inputBill, markedAdvance, outputInvoice } from './testing.js';
+import { adjustedAdvance, clientReceipt, inputBill, markedAdvance, outputInvoice } from '../test/gst.js';
 
 /**
  * Pass 10, 1.4 (research A2): GST on advances is in the month's liability, and setting it off

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { evaluateEscalations } from '../alerts/escalations.js';
 import { ticketVisibility } from '../alerts/visibility.js';
-import { postedBill, postedPayment } from '../bills/testing.js';
+import { postedBill, postedPayment } from '../test/bills.js';
 import { escalationRules, escalationTickets } from '../db/schema/alerts.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
 import { itc180 } from './itc180.js';

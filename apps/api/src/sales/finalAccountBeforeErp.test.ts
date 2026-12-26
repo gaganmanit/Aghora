@@ -5,7 +5,7 @@ import { dmsDocuments } from '../db/schema/dms.js';
 import { setSetting } from '../masters/settings.js';
 import { attachReceipt, billWorld, call, type BillWorld } from '../test/fixtures.js';
 import { finalAccount } from './finalAccount.js';
-import { signedBooking } from './signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 
 /**
  * Pass 11 review I-2: the client's final account counts money received before the ERP (the

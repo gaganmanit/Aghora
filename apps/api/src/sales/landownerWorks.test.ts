@@ -6,8 +6,8 @@ import { projects } from '../db/schema/masters.js';
 import { units } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, refused, verifiedSheet, wall } from '../works/billFixture.js';
-import { onSite } from '../works/jobFixture.js';
+import { ok, refused, verifiedSheet, wall } from '../test/worksBills.js';
+import { onSite } from '../test/worksJobs.js';
 import { addDays } from './common.js';
 
 /** Pass 12, 3.3: extra work for a land owner in their own unit. Fictional names and rates. */

@@ -4,8 +4,8 @@ import { todayIst } from '../approvals/workflow.js';
 import { bookings, bookingStages } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { attended, daysAgo, ok, PAINT_TILES, refused, verifiedSheet, wall, worksJob } from './billFixture.js';
-import { bookedTurnkey } from './jobFixture.js';
+import { attended, daysAgo, ok, PAINT_TILES, refused, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
+import { bookedTurnkey } from '../test/worksJobs.js';
 
 /** Pass 12, 2.1: works stages read from the site's records, and how the job is billed. Fictional names. */
 let w: VoucherWorld;

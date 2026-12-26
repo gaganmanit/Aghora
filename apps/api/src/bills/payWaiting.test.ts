@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ERROR_MESSAGES } from '@aghora/shared';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { postedBill } from './testing.js';
+import { postedBill } from '../test/bills.js';
 
 /**
  * Review M-1: an ordinary payment voucher for a party shows what is already waiting for that party

@@ -4,7 +4,7 @@ import { projects } from '../db/schema/masters.js';
 import { stockMovements } from '../db/schema/procurement.js';
 import { bookings, bookingStages } from '../db/schema/sales.js';
 import { clientBalanceOfBooking } from '../quality/handovers.js';
-import { signedBooking } from '../sales/signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { contractor, verifiedMeasurement } from '../test/workOrders.js';
 import { handoverReadiness, type ReadinessGate, type ReadinessRead } from './handoverReadiness.js';

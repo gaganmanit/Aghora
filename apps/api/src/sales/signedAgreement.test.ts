@@ -9,7 +9,7 @@ import { signedConstructionAgreements } from '../db/schema/sales.js';
 import { addDays } from './common.js';
 import { setSetting } from '../masters/settings.js';
 import { COMPANY_GSTIN, call, multipart, SAMPLE, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { agreementPdfFixture, uploadSignedAgreement } from './agreementFixture.js';
+import { agreementPdfFixture, uploadSignedAgreement } from '../test/agreement.js';
 
 let w: VoucherWorld;
 let sequence = 0;

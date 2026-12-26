@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
-import { inputBill, outputInvoice } from '../gst/testing.js';
+import { inputBill, outputInvoice } from '../test/gst.js';
 
 /** Pass 10, 1.3: month close's GSTR-3B estimate reads the carried credit. */
 let w: BillWorld;

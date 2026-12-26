@@ -6,7 +6,7 @@ import { parties } from '../db/schema/masters.js';
 import { items } from '../db/schema/procurement.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, entryLines, SAMPLE, upload, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, refused, worksJob } from '../works/billFixture.js';
+import { ok, refused, worksJob } from '../test/worksBills.js';
 import { cashPurchasesByTrade } from './siteCash.js';
 
 /** Pass 12, 3.8: what a site cash spend bought, against the job, with the books unchanged. Fictional names. */

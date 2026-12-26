@@ -4,7 +4,7 @@ import { quotationLines } from '../db/schema/sales.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
 import { setSetting } from '../masters/settings.js';
 import { createJobLines, jobLinesOf } from './jobLines.js';
-import { bookedTurnkey, bookedWorks, JOB_FIXTURE_LINES as LINES } from './jobFixture.js';
+import { bookedTurnkey, bookedWorks, JOB_FIXTURE_LINES as LINES } from '../test/worksJobs.js';
 
 /** Pass 12, 1.1: the booking's own copy of the quoted lines. Fictional names and rates. */
 let w: VoucherWorld;

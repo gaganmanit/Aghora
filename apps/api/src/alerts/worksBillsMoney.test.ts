@@ -6,7 +6,7 @@ import { collections } from '../dashboard/collections.js';
 import { escalationTickets } from '../db/schema/alerts.js';
 import { setSetting } from '../masters/settings.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { ok, PAINT_ONLY, postInvoice, verifiedSheet, wall, worksJob } from '../works/billFixture.js';
+import { ok, PAINT_ONLY, postInvoice, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
 import { evaluateEscalations } from './escalations.js';
 import { summaryText } from './text.js';
 

@@ -8,7 +8,7 @@ import { escalationRules, escalationTickets, notifications } from '../db/schema/
 import { dmsDocuments } from '../db/schema/dms.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, PAINT_ONLY, postInvoice, verifiedSheet, wall, worksJob } from './billFixture.js';
+import { ok, PAINT_ONLY, postInvoice, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
 
 /** Pass 12, 2.5 (research D2): measured and not billed, and all measured with no final account. Fictional names. */
 let w: VoucherWorld;

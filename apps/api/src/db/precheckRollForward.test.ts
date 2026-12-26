@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { postedBill } from '../bills/testing.js';
+import { postedBill } from '../test/bills.js';
 import { purchaseBills } from '../db/schema/bills.js';
 import { billWorld, type BillWorld } from '../test/fixtures.js';
 

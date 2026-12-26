@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, lte, sql } from 'drizzle-orm';
 import { accounts, journalEntries, journalLines } from '../db/schema/accounting.js';
 import { attachReceipt, billWorld, call, entryLines, type BillWorld, type Signed } from '../test/fixtures.js';
-import { inputBill, outputInvoice, postVoucher } from './testing.js';
+import { inputBill, outputInvoice, postVoucher } from '../test/gst.js';
 
 /**
  * Pass 10, 1.5 (research A3): after GSTR-3B is filed, the set-off the portal made is copied into

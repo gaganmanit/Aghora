@@ -6,7 +6,7 @@ import { MIGRATIONS_DIR } from './migrate.js';
 import { jobLines } from './schema/sales.js';
 import { call, COMPANY_GSTIN, voucherWorld, type VoucherWorld } from '../test/fixtures.js';
 import { setSetting } from '../masters/settings.js';
-import { bookedTurnkey, bookedWorks } from '../works/jobFixture.js';
+import { bookedTurnkey, bookedWorks } from '../test/worksJobs.js';
 
 /**
  * Pass 12, 1.1: 0134 makes the job lines table and copies the quoted lines of each works booking

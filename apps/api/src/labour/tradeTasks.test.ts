@@ -5,7 +5,7 @@ import { accounts, journalLines } from '../db/schema/accounting.js';
 import { parties } from '../db/schema/masters.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, worksJob } from '../works/billFixture.js';
+import { ok, worksJob } from '../test/worksBills.js';
 import { labourCostByTrade } from './tradeCost.js';
 
 /** Pass 12, 3.5: own labour cost by trade, from the trade of the work. Fictional names and rates. */

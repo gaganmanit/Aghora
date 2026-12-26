@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { signedBooking } from '../sales/signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 import { billWorld, call, multipart, SAMPLE, type BillWorld, type Signed } from '../test/fixtures.js';
 import { clientBalanceOfBooking } from './handovers.js';
 

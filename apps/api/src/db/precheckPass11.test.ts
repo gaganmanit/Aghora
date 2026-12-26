@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { postedBill } from '../bills/testing.js';
+import { postedBill } from '../test/bills.js';
 import { accounts } from './schema/accounting.js';
 import { raBills } from './schema/contracts.js';
 import { users } from './schema/identity.js';

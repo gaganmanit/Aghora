@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { call, SAMPLE, upload, type BillWorld } from '../test/fixtures.js';
+import { call, SAMPLE, upload, type BillWorld } from './fixtures.js';
 
 /** GST test helpers (Pass 10, Group 1). Imported by tests only. */
 const steps = [['accountant', 'submit'], ['manager', 'verify'], ['owner', 'approve']] as const;

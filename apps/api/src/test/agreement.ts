@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { multipart, type Signed } from '../test/fixtures.js';
+import { multipart, type Signed } from './fixtures.js';
 
 /** A valid, synthetic PDF. Staff verification remains a separate action in each test. */
 export function agreementPdfFixture(note = 'Fictional agreement evidence'): Buffer {

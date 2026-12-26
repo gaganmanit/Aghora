@@ -6,7 +6,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { auditLog } from '../db/schema/documents.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { bookedWorks, onSite, photo } from './jobFixture.js';
+import { bookedWorks, onSite, photo } from '../test/worksJobs.js';
 import { jobProgress } from './measurements.js';
 
 /** Pass 12, 1.4: the client's measurement book against the job's lines. Fictional names and rates. */

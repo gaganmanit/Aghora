@@ -6,7 +6,7 @@ import { salesInvoices } from '../db/schema/bills.js';
 import { signedConstructionAgreements } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { COMPANY_GSTIN, call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { agreementPdfFixture, uploadSignedAgreement } from './agreementFixture.js';
+import { agreementPdfFixture, uploadSignedAgreement } from '../test/agreement.js';
 import { addDays } from './common.js';
 
 /** Pass 11, 2b.6: a trade works quotation accepted whole, converted and demanded stage by stage. Fictional names and rates. */

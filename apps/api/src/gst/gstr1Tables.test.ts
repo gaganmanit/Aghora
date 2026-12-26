@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { bookings } from '../db/schema/sales.js';
 import { attachReceipt, billWorld, call, type BillWorld } from '../test/fixtures.js';
-import { outputInvoice, postVoucher } from './testing.js';
+import { outputInvoice, postVoucher } from '../test/gst.js';
 
 // Pass 10, 1.6 (research A4): GSTR-1 tables 12 and 13 as the portal has them now.
 let w: BillWorld;

@@ -1,9 +1,9 @@
 import { expect } from 'vitest';
 import { defaultAgreement } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
-import { call, type BillWorld } from '../test/fixtures.js';
-import { uploadSignedAgreement } from './agreementFixture.js';
-import { addDays } from './common.js';
+import { call, type BillWorld } from './fixtures.js';
+import { uploadSignedAgreement } from './agreement.js';
+import { addDays } from '../sales/common.js';
 
 let sequence = 0;
 const ok = (res: { statusCode: number; body: string }, status = 200) => {

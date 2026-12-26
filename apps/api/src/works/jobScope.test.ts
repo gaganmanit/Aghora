@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { bookedTurnkey, bookedWorks, onSite, photo } from './jobFixture.js';
+import { bookedTurnkey, bookedWorks, onSite, photo } from '../test/worksJobs.js';
 
 /** Pass 12, 1.6: the supervisor's Job screen, with no money. Fictional names and rates. */
 let w: VoucherWorld;

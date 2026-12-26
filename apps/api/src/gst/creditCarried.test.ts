@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gstSummary } from '../reports/gst-summary.js';
 import { setSetting } from '../masters/settings.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { inputBill, outputInvoice } from './testing.js';
+import { inputBill, outputInvoice } from '../test/gst.js';
 
 /**
  * Pass 10, 1.3 (research A1): the input credit left over in one month lowers the next month's

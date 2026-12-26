@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { postEntry, type PostLine } from '../accounting/posting.js';
-import { postedBill, postedPayment } from '../bills/testing.js';
+import { postedBill, postedPayment } from '../test/bills.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
 
 let w: BillWorld;

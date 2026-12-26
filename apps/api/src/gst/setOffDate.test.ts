@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { inputBill, outputInvoice, postVoucher } from './testing.js';
+import { inputBill, outputInvoice, postVoucher } from '../test/gst.js';
 
 /**
  * Pass 10 re-review N-2: the set-off journal is dated the month's last day, or the first open day

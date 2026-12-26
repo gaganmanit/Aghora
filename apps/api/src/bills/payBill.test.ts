@@ -7,7 +7,7 @@ import { raBills, rateCards, workOrders } from '../db/schema/contracts.js';
 import { parties } from '../db/schema/masters.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { openPayables } from './payables.js';
-import { postedBill, postedPayment as pay } from './testing.js';
+import { postedBill, postedPayment as pay } from '../test/bills.js';
 
 /** Pass 8, 1.2: pay a bill from its page; paid, part paid or unpaid. */
 let w: BillWorld;

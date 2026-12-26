@@ -5,7 +5,7 @@ import { auditLog } from '../db/schema/documents.js';
 import { defaultAgreement } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { addDays } from './common.js';
-import { uploadSignedAgreement } from './agreementFixture.js';
+import { uploadSignedAgreement } from '../test/agreement.js';
 import { setSetting } from '../masters/settings.js';
 import { COMPANY_GSTIN, call, voucherWorld, type VoucherWorld, type Signed } from '../test/fixtures.js';
 

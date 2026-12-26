@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { postEntry, reverseEntry } from '../accounting/posting.js';
 import { todayIst } from '../approvals/workflow.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
-import { convertedBooking } from './signedBookingFixture.js';
+import { convertedBooking } from '../test/signedBooking.js';
 
 /** Pass 11, 2.4: after conversion, the project's setup list. Names are fictional. */
 

@@ -6,7 +6,7 @@ import { auditLog } from '../db/schema/documents.js';
 import { addDays } from './common.js';
 import { setSetting } from '../masters/settings.js';
 import { COMPANY_GSTIN, call, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { agreementPdfFixture, uploadSignedAgreement } from './agreementFixture.js';
+import { agreementPdfFixture, uploadSignedAgreement } from '../test/agreement.js';
 
 // Code check 14 Dec, M-8: a wrongly uploaded signed agreement PDF could never be corrected.
 // An owner can now withdraw it with a reason. Nothing is updated or deleted: the withdrawal

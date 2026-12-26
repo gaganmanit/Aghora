@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { projects } from '../db/schema/masters.js';
 import { bookingExtras, bookings } from '../db/schema/sales.js';
 import { call, multipart, SAMPLE, voucherWorld, type VoucherWorld } from '../test/fixtures.js';
-import { ok, refused } from '../works/billFixture.js';
+import { ok, refused } from '../test/worksBills.js';
 
 /** Pass 12, 3.2: does an extra change the sanctioned plan? Fictional names and figures. */
 let w: VoucherWorld;

@@ -7,7 +7,7 @@ import { auditLog } from '../db/schema/documents.js';
 import { parties } from '../db/schema/masters.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, multipart, SAMPLE, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { bookedWorks, onSite, photo } from './jobFixture.js';
+import { bookedWorks, onSite, photo } from '../test/worksJobs.js';
 
 /** Pass 12, 1.5: the client's signed measurement sheet, filed in Documents. Fictional names. */
 let w: VoucherWorld;

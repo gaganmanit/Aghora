@@ -7,7 +7,7 @@ import { projectBudgets } from '../db/schema/analytics.js';
 import { bookings, jobLines, tradeRates } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, multipart, SAMPLE, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, refused, worksJob } from '../works/billFixture.js';
+import { ok, refused, worksJob } from '../test/worksBills.js';
 
 /** Pass 12, 4.6 (research AN2, U4): a works job's budget from its lines at our cost rate. Fictional names and rates. */
 let w: VoucherWorld;

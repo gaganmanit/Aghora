@@ -4,7 +4,7 @@ import { systemAccount } from '../accounting/accounts.js';
 import { parties } from '../db/schema/masters.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { contractor } from '../test/workOrders.js';
-import { postedBill } from '../bills/testing.js';
+import { postedBill } from '../test/bills.js';
 
 // Pass 9 review M-1: a payment voucher made from a bill's or a work order's Pay keeps to what is
 // due. Editing it above that is refused when it is sent for approval and again at approval.
@@ -69,7 +69,7 @@ describe('a bill Pay voucher edited above what is due', () => {
     ok(await go(w.accountant, 'POST', `/api/vouchers/${v.id}/submit`, {}));
     ok(await go(w.manager, 'POST', `/api/vouchers/${v.id}/verify`, {}));
     // Meanwhile another payment of the bill is posted: approval sees that only ₹2,000 is left.
-    const { postedPayment } = await import('../bills/testing.js');
+    const { postedPayment } = await import('../test/bills.js');
     await postedPayment(w, vendor, '2026-12-21', 300_000);
     const late = ok(await go(w.owner, 'POST', `/api/vouchers/${v.id}/approve`, {}), 422);
     expect(late).toMatchObject({ code: 'PAY_MORE_THAN_DUE', message: ERROR_MESSAGES.PAY_MORE_THAN_DUE('₹2,000') });

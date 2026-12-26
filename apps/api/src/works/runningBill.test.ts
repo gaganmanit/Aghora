@@ -5,7 +5,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { journalEntries } from '../db/schema/accounting.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { attended, daysAgo, ok, PAINT_ONLY, postedOpening, postInvoice, refused, verifiedSheet, wall, worksJob } from './billFixture.js';
+import { attended, daysAgo, ok, PAINT_ONLY, postedOpening, postInvoice, refused, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
 
 /** Pass 12, 2.2: the running bill, from what was measured, at the quoted rates. Fictional names and rates. */
 let w: VoucherWorld;

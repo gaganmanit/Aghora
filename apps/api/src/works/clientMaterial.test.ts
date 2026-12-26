@@ -5,7 +5,7 @@ import { ERROR_MESSAGES } from '@aghora/shared';
 import { todayIst } from '../approvals/workflow.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, multipart, SAMPLE, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, refused, worksJob } from './billFixture.js';
+import { ok, refused, worksJob } from '../test/worksBills.js';
 
 /** Pass 12, 3.9: material the client supplies, by quantity only. Fictional names. */
 let w: VoucherWorld;

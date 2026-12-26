@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { bookedWorks, onSite, photo } from '../works/jobFixture.js';
+import { bookedWorks, onSite, photo } from '../test/worksJobs.js';
 
 /** Pass 12, 1.7: daily report work against the job's lines, a guide that is never billed. Fictional names. */
 let w: VoucherWorld;

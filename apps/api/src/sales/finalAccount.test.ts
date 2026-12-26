@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setSetting } from '../masters/settings.js';
 import { attachReceipt, billWorld, call, multipart, SAMPLE, type BillWorld, type Signed } from '../test/fixtures.js';
 import { finalAccount } from './finalAccount.js';
-import { signedBooking } from './signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 
 // Pass 10, 2.3 (research B1): the client's final account at handover.
 let w: BillWorld;

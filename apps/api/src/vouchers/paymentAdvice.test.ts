@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { systemAccount } from '../accounting/accounts.js';
-import { postedBill } from '../bills/testing.js';
+import { postedBill } from '../test/bills.js';
 import { accounts } from '../db/schema/accounting.js';
 import { parties } from '../db/schema/masters.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';

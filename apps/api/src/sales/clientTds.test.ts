@@ -7,7 +7,7 @@ import { auditLog } from '../db/schema/documents.js';
 import { parties } from '../db/schema/masters.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { clientTds, type ClientTds } from './clientTds.js';
-import { signedBooking } from './signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 
 // Pass 10, 2.4 (research A6): TDS deducted from us by clients, checked against Form 168.
 let w: BillWorld;

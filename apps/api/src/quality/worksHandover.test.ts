@@ -5,7 +5,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { quotations } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, PAINT_ONLY, refused, verifiedSheet, wall, worksJob } from '../works/billFixture.js';
+import { ok, PAINT_ONLY, refused, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
 
 /** Pass 12, 3.11: a works completion note, and the defect months the quotation offers. Fictional names. */
 let w: VoucherWorld;

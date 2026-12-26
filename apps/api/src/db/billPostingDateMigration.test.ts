@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { purchaseBills } from './schema/bills.js';
 import { MIGRATIONS_DIR } from './migrate.js';
 import { billWorld, type BillWorld } from '../test/fixtures.js';
-import { postedBill } from '../bills/testing.js';
+import { postedBill } from '../test/bills.js';
 
 /** Pass 10, 1.1: 0094 gives every existing bill a posting date equal to its bill date, and runs twice without harm. */
 const MIGRATION = readFileSync(join(MIGRATIONS_DIR, '0094_purchase_bill_posting_date.sql'), 'utf8');

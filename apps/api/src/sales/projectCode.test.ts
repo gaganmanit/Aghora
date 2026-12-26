@@ -6,7 +6,7 @@ import { userProjects } from '../db/schema/identity.js';
 import { projects } from '../db/schema/masters.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, PAINT_TILES, refused } from '../works/billFixture.js';
+import { ok, PAINT_TILES, refused } from '../test/worksBills.js';
 import { addDays } from './common.js';
 
 /** Pass 12, 2.6 (U2, U3, U5): converting a works job. Fictional names. */

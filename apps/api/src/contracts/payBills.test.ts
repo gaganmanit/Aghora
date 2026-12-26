@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONFLICT_MESSAGES, ERROR_MESSAGES } from '@aghora/shared';
-import { postedBill, postedPayment } from '../bills/testing.js';
+import { postedBill, postedPayment } from '../test/bills.js';
 import { journalLines } from '../db/schema/accounting.js';
 import { attachReceipt, billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { contractor, issuedWorkOrder, postedRaBill, verifiedMeasurement } from '../test/workOrders.js';

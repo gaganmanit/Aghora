@@ -10,8 +10,8 @@ import { userProjects } from '../db/schema/identity.js';
 import { bookings, jobLines } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { attachReceipt, billWorld, call, multipart, SAMPLE, type BillWorld, type Signed } from '../test/fixtures.js';
-import { ok, PAINT_ONLY, postInvoice, verifiedSheet, wall, worksJob } from '../works/billFixture.js';
-import { bookedTurnkey } from '../works/jobFixture.js';
+import { ok, PAINT_ONLY, postInvoice, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
+import { bookedTurnkey } from '../test/worksJobs.js';
 
 // One figure can be made to fail for one project, to show that its cell reads Cannot check and its
 // counter leaves that job out.

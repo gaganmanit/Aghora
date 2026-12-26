@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { postedBill } from '../bills/testing.js';
+import { postedBill } from '../test/bills.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
 import { gstSummary, utilise } from './gst-summary.js';
 

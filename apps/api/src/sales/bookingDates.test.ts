@@ -6,7 +6,7 @@ import { escalationRules, escalationTickets } from '../db/schema/alerts.js';
 import { auditLog } from '../db/schema/documents.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { bookingDates } from './bookingDates.js';
-import { signedBooking } from './signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 import { addDays } from './common.js';
 
 // Pass 10, 2.1 (research Q1): the promised and actual dates on the booking.

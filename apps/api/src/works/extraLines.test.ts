@@ -5,7 +5,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { bookings, tradeRates } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, multipart, SAMPLE, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, PAINT_TILES, refused, verifiedSheet, wall, worksJob as converted } from './billFixture.js';
+import { ok, PAINT_TILES, refused, verifiedSheet, wall, worksJob as converted } from '../test/worksBills.js';
 
 /** Pass 12, 3.1: extra work by quantity at list rate. Fictional names and rates. */
 let w: VoucherWorld;

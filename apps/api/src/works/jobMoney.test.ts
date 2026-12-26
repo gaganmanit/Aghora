@@ -11,7 +11,7 @@ import { items, stockMovements } from '../db/schema/procurement.js';
 import { bookings, jobLines } from '../db/schema/sales.js';
 import { billWorld, call, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 import { contractor } from '../test/workOrders.js';
-import { bookedWorks, onSite, photo } from './jobFixture.js';
+import { bookedWorks, onSite, photo } from '../test/worksJobs.js';
 
 /**
  * Pass 12, 4.7 (research AN1): one job's money, by line and trade. Every cost is from posted journal

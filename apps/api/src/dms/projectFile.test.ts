@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { userProjects } from '../db/schema/identity.js';
-import { signedBooking } from '../sales/signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 import { billWorld, call, multipart, SAMPLE, type BillWorld, type Signed } from '../test/fixtures.js';
 
 // Pass 10, 4.8 (research D2): every record of a finished house in one list, each Filed or Missing.

@@ -5,7 +5,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { jobLines } from '../db/schema/sales.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 import { contractor } from '../test/workOrders.js';
-import { bookedWorks, onSite, photo } from './jobFixture.js';
+import { bookedWorks, onSite, photo } from '../test/worksJobs.js';
 
 /** Pass 12, 4.2 (research C2): a work order from the job's lines, and the client's measurement copied into his book. Fictional names and rates. */
 let w: BillWorld;

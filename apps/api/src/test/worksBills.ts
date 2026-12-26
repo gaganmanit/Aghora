@@ -3,8 +3,8 @@ import { expect } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
 import { attendance } from '../db/schema/labour.js';
 import { parties } from '../db/schema/masters.js';
-import { call, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { bookedWorks, onSite, photo } from './jobFixture.js';
+import { call, type Signed, type VoucherWorld } from './fixtures.js';
+import { bookedWorks, onSite, photo } from './worksJobs.js';
 
 /** Pass 12, Group 2: helpers for the running bill, stage and final account tests. Fictional names and rates. */
 
@@ -65,17 +65,21 @@ export async function postInvoice(w: VoucherWorld, invoiceId: string, maker: Sig
 
 export const daysAgo = (n: number) => new Date(Date.parse(`${todayIst()}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 
-/** A posted opening that starts on `asOf`: nothing else may post before it (Pass 11 review C-1). Written directly, with no rows. */
+/**
+ * A posted opening that starts on `asOf`: nothing else may post before it (Pass 11 review C-1). Its
+ * journal goes through `postEntry` like every other (review M-8): ₹1 of cash against capital.
+ */
 export async function postedOpening(w: VoucherWorld, asOf: string) {
-  const { fyOf } = await import('@aghora/shared');
-  const { journalEntries, journalLines, openingBalances } = await import('../db/schema/accounting.js');
-  const je = await w.db.transaction(async (tx) => {
-    const [row] = await tx.insert(journalEntries).values({ entryNo: `OB/${fyOf(asOf)}/09999`, fy: fyOf(asOf), date: asOf, narration: 'Opening balances (test)', sourceType: 'opening_balance', createdBy: w.owner.id }).returning({ id: journalEntries.id });
-    await tx.insert(journalLines).values([
-      { entryId: row!.id, accountId: w.A['1110']!, debitPaise: 100 },
-      { entryId: row!.id, accountId: w.A['2110']!, creditPaise: 100 },
-    ]);
-    return row;
+  const { randomUUID: uuid } = await import('node:crypto');
+  const { postEntry } = await import('../accounting/posting.js');
+  const { openingBalances } = await import('../db/schema/accounting.js');
+  const id = uuid();
+  await w.db.transaction(async (tx) => {
+    const je = await postEntry(
+      tx,
+      { date: asOf, narration: 'Opening balances (test)', sourceType: 'opening_balance', sourceId: id, prefix: 'OB', lines: [{ accountId: w.A['1110']!, debitPaise: 100 }, { accountId: w.A['2110']!, creditPaise: 100, partyId: w.vendorId }] },
+      w.owner,
+    );
+    await tx.insert(openingBalances).values({ id, docNo: je.entryNo, asOf, status: 'posted', journalEntryId: je.entryId, createdBy: w.owner.id, postedAt: new Date() });
   });
-  await w.db.insert(openingBalances).values({ docNo: `OB/${fyOf(asOf)}/09999`, asOf, status: 'posted', journalEntryId: je!.id, createdBy: w.owner.id, postedAt: new Date() });
 }

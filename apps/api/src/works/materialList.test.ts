@@ -7,7 +7,7 @@ import { items } from '../db/schema/procurement.js';
 import { tradeRates } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, refused, verifiedSheet, wall, worksJob } from './billFixture.js';
+import { ok, refused, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
 
 /** Pass 12, 3.6: a material list from the job's lines and the norms of their list lines. Fictional names. */
 let w: VoucherWorld;

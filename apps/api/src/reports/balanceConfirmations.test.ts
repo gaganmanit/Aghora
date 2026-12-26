@@ -1,9 +1,9 @@
 import { ERROR_MESSAGES } from '@aghora/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { postedBill, postedPayment } from '../bills/testing.js';
+import { postedBill, postedPayment } from '../test/bills.js';
 import { parties } from '../db/schema/masters.js';
-import { clientReceipt, outputInvoice } from '../gst/testing.js';
+import { clientReceipt, outputInvoice } from '../test/gst.js';
 import { billWorld, call, multipart, SAMPLE, type BillWorld } from '../test/fixtures.js';
 
 // Pass 10, 1.8 (research V1): balance confirmations as on 31 March.

@@ -3,7 +3,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { plusDays } from '../analytics/outstanding.js';
 import { parties } from '../db/schema/masters.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
-import { postedBill } from './testing.js';
+import { postedBill } from '../test/bills.js';
 
 /** Pass 8, 1.2: bills to pay in the next days, MSME micro and small suppliers first. */
 let w: BillWorld;

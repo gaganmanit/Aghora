@@ -7,7 +7,7 @@ import { items, stockMovements } from '../db/schema/procurement.js';
 import { tradeRateNorms, tradeRates } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, refused, worksJob } from '../works/billFixture.js';
+import { ok, refused, worksJob } from '../test/worksBills.js';
 import { materialCostByTrade } from './stock.js';
 
 /** Pass 12, 3.7: the trade of a stock issue on a works job. Fictional names and rates. */

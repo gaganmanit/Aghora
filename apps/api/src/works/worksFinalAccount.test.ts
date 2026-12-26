@@ -4,7 +4,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { setSetting } from '../masters/settings.js';
 import { attachReceipt, call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { daysAgo, ok, PAINT_ONLY, postInvoice, refused, verifiedSheet, wall, worksJob } from './billFixture.js';
+import { daysAgo, ok, PAINT_ONLY, postInvoice, refused, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
 
 /**
  * Pass 12, 2.4 (research B2; Pass 11 review I-1): the final account by trade. Interior paint only,
@@ -175,7 +175,7 @@ describe('the final account by trade (2.4)', () => {
   });
 
   it('a turnkey booking has no final account by trade', async () => {
-    const { bookedTurnkey } = await import('./jobFixture.js');
+    const { bookedTurnkey } = await import('../test/worksJobs.js');
     const { booking } = await bookedTurnkey(w, 'Mr C. Rao (fictional)', '9826031111');
     refused(await go(w.accountant, 'GET', `/api/bookings/${booking.id}/works-final-account`), 422, 'JOB_NOT_WORKS');
   });

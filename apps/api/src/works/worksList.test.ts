@@ -7,8 +7,8 @@ import { projects } from '../db/schema/masters.js';
 import { bookings } from '../db/schema/sales.js';
 import { setSetting } from '../masters/settings.js';
 import { attachReceipt, call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { attended, daysAgo, ok, PAINT_ONLY, postInvoice, verifiedSheet, wall, worksJob } from './billFixture.js';
-import { bookedTurnkey } from './jobFixture.js';
+import { attended, daysAgo, ok, PAINT_ONLY, postInvoice, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
+import { bookedTurnkey } from '../test/worksJobs.js';
 
 /**
  * Pass 12, 4.8 (research AN3, U11): the list of trade works jobs, by a status read from records.

@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { ERROR_MESSAGES } from '@aghora/shared';
 import { auditLog } from '../db/schema/documents.js';
 import { parties } from '../db/schema/masters.js';
-import { postedBill } from '../bills/testing.js';
+import { postedBill } from '../test/bills.js';
 import { billWorld, call, type BillWorld, type Signed } from '../test/fixtures.js';
 
 /** Pass 8, 3.3: a hire bill linked to the hire, against the expected hire charge. */

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { auditLog } from '../db/schema/documents.js';
 import { handovers } from '../db/schema/quality.js';
 import { setSetting } from '../masters/settings.js';
-import { signedBooking } from '../sales/signedBookingFixture.js';
+import { signedBooking } from '../test/signedBooking.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
 import { handoverDlpDefault } from './dlpDefault.js';
 

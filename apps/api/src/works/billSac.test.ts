@@ -4,7 +4,7 @@ import { todayIst } from '../approvals/workflow.js';
 import { gstr1Summary } from '../gst/outward.js';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { ok, postInvoice, verifiedSheet, wall, worksJob } from './billFixture.js';
+import { ok, postInvoice, verifiedSheet, wall, worksJob } from '../test/worksBills.js';
 
 /** Pass 12, 2.3: each line's SAC on the bill. Fictional names, rates and SAC choices (CA to confirm). */
 let w: VoucherWorld;

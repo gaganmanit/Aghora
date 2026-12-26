@@ -10,7 +10,7 @@ import { createVoucher } from '../vouchers/service.js';
 import { addDays } from './common.js';
 import { setSetting } from '../masters/settings.js';
 import { COMPANY_GSTIN, call, SAMPLE, upload, voucherWorld, type Signed, type VoucherWorld } from '../test/fixtures.js';
-import { agreementPdfFixture, uploadSignedAgreement } from './agreementFixture.js';
+import { agreementPdfFixture, uploadSignedAgreement } from '../test/agreement.js';
 
 // Pass 7, 2.1 (research B1): withdrawing the last signed copy undoes the execution.
 let w: VoucherWorld;

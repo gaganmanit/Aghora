@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { attachReceipt, call, SAMPLE, upload, type BillWorld } from '../test/fixtures.js';
+import { attachReceipt, call, SAMPLE, upload, type BillWorld } from './fixtures.js';
 
 /** Test helpers for bills (Pass 8). Imported by tests only. */
 const steps = [['submit', 'accountant'], ['verify', 'manager'], ['approve', 'owner']] as const;

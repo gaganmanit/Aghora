@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setSetting } from '../masters/settings.js';
 import { call, COMPANY_GSTIN, voucherWorld, type VoucherWorld } from '../test/fixtures.js';
-import { ok, refused, worksJob } from '../works/billFixture.js';
+import { ok, refused, worksJob } from '../test/worksBills.js';
 import { seedQaTemplates } from './starter-templates.js';
 
 /** Pass 12, 3.10: checklists by trade, proposed from a works job's lines. Fictional names and rates. */

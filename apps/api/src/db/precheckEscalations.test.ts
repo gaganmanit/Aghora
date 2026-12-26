@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { evaluateEscalations } from '../alerts/escalations.js';
 import { todayIst } from '../approvals/workflow.js';
-import { postedBill, postedPayment } from '../bills/testing.js';
+import { postedBill, postedPayment } from '../test/bills.js';
 import { escalationTickets } from '../db/schema/alerts.js';
 import { indents } from '../db/schema/procurement.js';
 import { parties } from '../db/schema/masters.js';

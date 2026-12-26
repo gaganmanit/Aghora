@@ -5,7 +5,7 @@ import { auditLog } from '../db/schema/documents.js';
 import { dmsDocuments } from '../db/schema/dms.js';
 import { projects } from '../db/schema/masters.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';
-import { convertedBooking } from './signedBookingFixture.js';
+import { convertedBooking } from '../test/signedBooking.js';
 
 // Pass 11, 2.5 (research J1): a development project books units only with a RERA number or a
 // recorded exemption. Turnkey bookings are not asked.

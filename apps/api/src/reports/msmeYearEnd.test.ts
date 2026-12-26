@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { evaluateEscalations } from '../alerts/escalations.js';
-import { postedBill, postedPayment } from '../bills/testing.js';
+import { postedBill, postedPayment } from '../test/bills.js';
 import { escalationRules, escalationTickets } from '../db/schema/alerts.js';
 import { parties } from '../db/schema/masters.js';
 import { billWorld, call, type BillWorld } from '../test/fixtures.js';

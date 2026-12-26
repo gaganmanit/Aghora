@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { Db } from '../db/client.js';
 import { MIGRATIONS_DIR, runMigrations } from '../db/migrate.js';
 import { createTestDb } from '../test/helpers.js';
-import { agreementPdfFixture } from './agreementFixture.js';
+import { agreementPdfFixture } from '../test/agreement.js';
 
 // Pass 7, 2.1: migration 0043 repairs bookings left executed after their last copy was withdrawn.
 let db: Db;

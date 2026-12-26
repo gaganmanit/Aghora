@@ -1,7 +1,7 @@
 import { expect } from 'vitest';
 import { todayIst } from '../approvals/workflow.js';
 import { addDays } from '../sales/common.js';
-import { call, SAMPLE, upload, type Signed, type VoucherWorld } from '../test/fixtures.js';
+import { call, SAMPLE, upload, type Signed, type VoucherWorld } from './fixtures.js';
 import { userProjects } from '../db/schema/identity.js';
 
 /** Pass 12: a works quotation drafted, approved, sent, accepted and converted. Fictional names and rates. */

@@ -7,7 +7,7 @@ import { systemAccount } from '../accounting/accounts.js';
 import { projects } from '../db/schema/masters.js';
 import { commissions, leadActivities } from '../db/schema/sales.js';
 import { addDays } from './common.js';
-import { uploadSignedAgreement } from './agreementFixture.js';
+import { uploadSignedAgreement } from '../test/agreement.js';
 import { billWorld, call, entryLines, SAMPLE, upload, type BillWorld, type Signed } from '../test/fixtures.js';
 
 let w: BillWorld;
