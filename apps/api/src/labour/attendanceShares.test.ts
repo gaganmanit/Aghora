@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { attendance, attendanceShares } from '../db/schema/labour.js';
 import { journalEntries } from '../db/schema/accounting.js';
+import { auditLog } from '../db/schema/documents.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { billWorld, call, entryLines, type BillWorld, type Signed } from '../test/fixtures.js';
 import { labourRegister } from './register.js';
@@ -137,5 +138,19 @@ describe('half a day on each of two jobs (3.4)', () => {
     const rows = await w.db.select().from(attendance).where(eq(attendance.partyId, suresh));
     expect(rows).toEqual([expect.objectContaining({ projectId: w.projectId, status: 'H' })]);
     expect(await w.db.select().from(attendanceShares).where(eq(attendanceShares.attendanceId, rows[0]!.id))).toEqual([]);
+  });
+
+  it("review M-6: marking A's shared row absent takes B's half off with an audit row and a note", async () => {
+    const suresh = await labourer();
+    ok(await mark(w.projectId, '2026-03-13', suresh, 'H'));
+    ok(await mark(jobB, '2026-03-13', suresh, 'H'));
+    const res = ok(await mark(w.projectId, '2026-03-13', suresh, 'A'));
+    expect(res.shared).toEqual([expect.objectContaining({ partyId: suresh, message: 'Marked A here, so the half day on JOB-B is taken off' })]);
+    const rows = await w.db.select().from(attendance).where(eq(attendance.partyId, suresh));
+    expect(rows).toEqual([expect.objectContaining({ projectId: w.projectId, status: 'A' })]);
+    expect(await w.db.select().from(attendanceShares).where(eq(attendanceShares.attendanceId, rows[0]!.id))).toEqual([]);
+    const audits = await w.db.select().from(auditLog).where(and(eq(auditLog.entity, 'attendance'), eq(auditLog.entityId, rows[0]!.id), eq(auditLog.action, 'unshare')));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.after).toMatchObject({ status: 'A' });
   });
 });

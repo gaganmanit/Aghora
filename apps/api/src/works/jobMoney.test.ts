@@ -191,6 +191,14 @@ describe("one job's money (4.7)", () => {
     expect(m.notAssignedPaise).toBe(0);
   });
 
+  it('review M-5: site cash is never spent on wages, so a cash spend never counts as labour or material wrongly', async () => {
+    const j = await job();
+    const wages5200 = (await systemAccount(w.db, '5200')).id;
+    const res = await go(w.supervisor, 'POST', '/api/site-cash', { projectId: j.projectId, date: today, kind: 'spend', accountId: wages5200, amountPaise: 50_000, note: 'Casual helper for the day (fictional)', trade: 'painting' });
+    expect(res.statusCode, res.body).toBe(422);
+    expect(JSON.parse(res.body).code).toBe('SITE_CASH_HEAD');
+  });
+
   it('two live bookings on one project read Shared, not split', async () => {
     const j = await job();
     await wages(j.projectId);

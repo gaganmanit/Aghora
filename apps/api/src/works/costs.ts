@@ -85,22 +85,26 @@ async function contractorCostByTrade(db: DbOrTx, projectId: string): Promise<Map
   return out;
 }
 
-/** Posted site cash spends with a trade, on a cost account (5100 to 5699). */
-async function cashSpendByTrade(db: DbOrTx, projectId: string): Promise<Map<Trade, number>> {
+/**
+ * Posted site cash spends with a trade, on a cost account (5100 to 5699), by kind of cost (review
+ * M-5): on wages (5200) labour, on sub-contractor accounts (5300 to 5399) contractor, else material.
+ */
+async function cashSpendByTrade(db: DbOrTx, projectId: string): Promise<Array<{ trade: Trade; kind: 'labour' | 'contractor' | 'material'; paise: number }>> {
+  const kind = sql<'labour' | 'contractor' | 'material'>`case when ${accounts.code} = '5200' then 'labour' when ${accounts.code} between '5300' and '5399' then 'contractor' else 'material' end`;
   const rows = await db
-    .select({ trade: siteCashEntries.trade, paise: sql<number>`sum(${siteCashEntries.amountPaise})::bigint`.mapWith(Number) })
+    .select({ trade: siteCashEntries.trade, kind, paise: sql<number>`sum(${siteCashEntries.amountPaise})::bigint`.mapWith(Number) })
     .from(siteCashEntries)
     .innerJoin(accounts, eq(accounts.id, siteCashEntries.accountId))
     .where(and(eq(siteCashEntries.projectId, projectId), eq(siteCashEntries.kind, 'spend'), eq(siteCashEntries.status, 'posted'), isNotNull(siteCashEntries.trade), sql`${accounts.code} between ${COST_FROM} and ${COST_TO}`))
-    .groupBy(siteCashEntries.trade);
-  return new Map(rows.map((r) => [r.trade as Trade, r.paise]));
+    .groupBy(siteCashEntries.trade, kind);
+  return rows.map((r) => ({ trade: r.trade as Trade, kind: r.kind, paise: r.paise }));
 }
 
 /**
  * The job's cost by trade, every figure from posted records whose journals hit 5100 to 5699 for
  * the job's project: own labour (3.5's split of posted wage sheets), contractors (posted RA bills by
  * line), material (stock issues less returns by their trade, 3.7, and posted site cash spends with a
- * trade, 3.8). Not assigned is the books less what is tagged; `shared` when the project has more
+ * trade, 3.8; a spend on wages or a sub-contractor account counts as labour or contractor, review M-5). Not assigned is the books less what is tagged; `shared` when the project has more
  * than one live booking.
  */
 export async function jobCostByTrade(db: DbOrTx, bookingId: string): Promise<{ byTrade: JobTradeCost[]; notAssignedPaise: number; ledgerPaise: number; shared: boolean }> {
@@ -120,7 +124,7 @@ export async function jobCostByTrade(db: DbOrTx, bookingId: string): Promise<{ b
   for (const l of labour) if (l.trade) row(l.trade).labourPaise += l.paise;
   for (const [t, paise] of contractor) row(t).contractorPaise += paise;
   for (const s of stock) if (s.trade) row(s.trade).materialPaise += s.paise;
-  for (const [t, paise] of cash) row(t).materialPaise += paise;
+  for (const c of cash) row(c.trade)[`${c.kind}Paise`] += c.paise;
   const byTrade = [...rows.values()].sort((x, y) => TRADES.indexOf(x.trade) - TRADES.indexOf(y.trade));
   const assigned = byTrade.reduce((s, r) => s + r.labourPaise + r.contractorPaise + r.materialPaise, 0);
   return { byTrade, notAssignedPaise: ledgerPaise - assigned, ledgerPaise, shared: (live?.n ?? 0) > 1 };

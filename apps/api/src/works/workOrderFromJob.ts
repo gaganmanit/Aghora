@@ -11,6 +11,7 @@ import { measurementBooks, rateCardItems, workOrderItems, workOrders } from '../
 import { jobLines, jobMeasurementRows, jobMeasurements } from '../db/schema/sales.js';
 import { DomainError } from '../errors.js';
 import { worksBooking } from './jobLines.js';
+import { registerJobMeasurementGuard } from './measurements.js';
 
 /**
  * Pass 12, 4.2: a work order from a works job's lines. Each ticked line becomes a scope item priced
@@ -138,3 +139,18 @@ export async function copyJobMeasurement(tx: Tx, woId: string, jobMeasurementId:
   await tx.update(measurementBooks).set({ jobMeasurementId }).where(eq(measurementBooks.id, made.id));
   return { measurement: await getMeasurement(tx, made.id), leftOut: [...leftOut.values()].sort((a, b) => a.lineNo - b.lineNo) };
 }
+
+/**
+ * Review M-7: a client sheet is not cancelled while a contractor's book copied from it is live (409
+ * JOB_MEASUREMENT_COPIED_LIVE): his book, and any RA bill from it, would rest on a cancelled sheet.
+ */
+registerJobMeasurementGuard({
+  async beforeCancel(tx, measurementId) {
+    const [copy] = await tx
+      .select({ id: measurementBooks.id })
+      .from(measurementBooks)
+      .where(and(eq(measurementBooks.jobMeasurementId, measurementId), ne(measurementBooks.status, 'cancelled')))
+      .limit(1);
+    if (copy) throw new DomainError('JOB_MEASUREMENT_COPIED_LIVE', 409, ERROR_MESSAGES.JOB_MEASUREMENT_COPIED_LIVE);
+  },
+});

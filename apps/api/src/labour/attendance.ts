@@ -271,9 +271,15 @@ export async function markAttendance(
     shared.push({ partyId: row.partyId, paidOnProjectId: row.projectId, paidOnProjectCode: code, message: `Half here and half on ${code}: paid once on ${code}` });
   }
   for (const row of unshare) await removeShare(tx, row.id, actor, audit);
-  // A shared row of this job marked anything but P here gives up its share.
+  // A shared row of this job marked anything but P here gives up its share, audited as any other
+  // removal is (review M-6), and the marker is told the other job's half is gone.
   for (const row of existing.filter((r) => r.projectId === projectId && shareOf.has(r.id))) {
-    if (entryOf.get(row.partyId)!.status !== 'P') await tx.delete(attendanceShares).where(eq(attendanceShares.attendanceId, row.id));
+    const status = entryOf.get(row.partyId)!.status;
+    if (status === 'P') continue;
+    const other = await removeShare(tx, row.id, actor, audit, status);
+    if (!other) continue;
+    const code = new Map((await tx.select({ id: projects.id, code: projects.code }).from(projects).where(inArray(projects.id, [projectId, other]))).map((p) => [p.id, p.code]));
+    shared.push({ partyId: row.partyId, paidOnProjectId: projectId, paidOnProjectCode: code.get(projectId) ?? '', message: `Marked ${status} here, so the half day on ${code.get(other) ?? 'the other job'} is taken off` });
   }
 
   const entries = input.entries.map((e) => ({
@@ -303,11 +309,17 @@ export async function markAttendance(
 }
 
 /** Pass 12, 3.4: takes a half-day share off; the first job's row goes back to H. */
-async function removeShare(tx: Tx, attendanceId: string, actor: { id: string; role: AuthUser['role'] }, audit: AuditInfo): Promise<void> {
+/**
+ * Takes a row's half-day share off and audits it: the row goes back to H, or keeps `markedAs` when
+ * the marking that removes the share set its status. Returns the job the half was on, or null.
+ */
+async function removeShare(tx: Tx, attendanceId: string, actor: { id: string; role: AuthUser['role'] }, audit: AuditInfo, markedAs?: AttendanceStatus): Promise<string | null> {
   const [share] = await tx.delete(attendanceShares).where(eq(attendanceShares.attendanceId, attendanceId)).returning();
-  if (!share) return;
-  await tx.update(attendance).set({ status: 'H' }).where(eq(attendance.id, attendanceId));
-  await writeAudit(tx, { actor, ...audit, action: 'unshare', entity: 'attendance', entityId: attendanceId, before: { status: 'P', halfOnProjectId: share.projectId }, after: { status: 'H' } });
+  if (!share) return null;
+  const status = markedAs ?? 'H';
+  if (!markedAs) await tx.update(attendance).set({ status }).where(eq(attendance.id, attendanceId));
+  await writeAudit(tx, { actor, ...audit, action: 'unshare', entity: 'attendance', entityId: attendanceId, before: { status: 'P', halfOnProjectId: share.projectId }, after: { status } });
+  return share.projectId;
 }
 
 /**

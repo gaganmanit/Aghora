@@ -143,6 +143,21 @@ describe('what a several-bill payment refuses', () => {
     ok(await go(w.accountant, 'POST', `/api/vouchers/${first.id}/discard`, { comment: 'Test over' }));
   });
 
+  it('review M-4: one request id sent for two parties at once gets 409 for the second, not 500', async () => {
+    const vb = await postedBill(w, w.vendorId, 'VND-7', '2026-12-13', 300_000, w.projectId);
+    const requestId = randomUUID();
+    const body = (bills: unknown[]) => ({ date: '2026-12-21', cashBankAccountId: w.A['1110'], bills, requestId });
+    const [a, b] = await Promise.all([
+      go(w.accountant, 'POST', `/api/parties/${kishan}/pay-bills`, body([{ kind: 'ra_bill', id: one.id, amountPaise: 100_000 }])),
+      go(w.accountant, 'POST', `/api/parties/${w.vendorId}/pay-bills`, body([{ kind: 'purchase_bill', id: vb, amountPaise: 100_000 }])),
+    ]);
+    expect([a.statusCode, b.statusCode].sort()).toEqual([201, 409]);
+    const lost = a.statusCode === 409 ? a : b;
+    expect(JSON.parse(lost.body).code).toBe('PAY_BILLS_REQUEST_CHANGED');
+    const won = JSON.parse((a.statusCode === 201 ? a : b).body);
+    ok(await go(w.accountant, 'POST', `/api/vouchers/${won.id}/discard`, { comment: 'Test over' }));
+  });
+
   it('a manager gets 403', async () => {
     expect((await pay(w.manager, [{ kind: 'ra_bill', id: one.id, amountPaise: 100 }])).statusCode).toBe(403);
     expect((await pay(w.supervisor, [{ kind: 'ra_bill', id: one.id, amountPaise: 100 }])).statusCode).toBe(403);

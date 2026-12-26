@@ -158,6 +158,19 @@ describe("the client's measurement copied into his book (4.2)", () => {
     ok(await go(w.manager, 'POST', `/api/measurements/${copy.measurement.id}/submit`, {}));
   });
 
+  it("review M-7: the client's sheet is not cancelled while a live copy in his book comes from it", async () => {
+    const j = await job();
+    const wo = ok(await go(w.manager, 'POST', `/api/bookings/${j.booking.id}/work-order`, order([{ jobLineId: j.lines[0]!.id, rateItemId: item('Emulsion two coats'), qty: '1000' }])), 201);
+    await issue(wo.id);
+    const sheet = await verifiedSheet(j.booking.id, [{ jobLineId: j.lines[0]!.id, place: 'Hall', length: '30', height: '10' }]);
+    const copy = ok(await go(w.manager, 'POST', `/api/work-orders/${wo.id}/copy-job-measurement`, { jobMeasurementId: sheet.id }), 201);
+    const res = refused(await go(w.owner, 'POST', `/api/job-measurements/${sheet.id}/cancel`, { comment: 'Measured twice' }), 409, 'JOB_MEASUREMENT_COPIED_LIVE');
+    expect(res.message).toBe("The contractor's measurement book was copied from this sheet. Cancel that copy first, then cancel this measurement.");
+    // Once his copy is discarded, the sheet can be cancelled.
+    ok(await go(w.manager, 'POST', `/api/measurements/${copy.measurement.id}/discard`, { comment: 'Copied by mistake' }));
+    expect(ok(await go(w.owner, 'POST', `/api/job-measurements/${sheet.id}/cancel`, { comment: 'Measured twice' })).status).toBe('cancelled');
+  });
+
   it('rows of lines not on this order are left out and named', async () => {
     const j = await job();
     const wo = ok(await go(w.manager, 'POST', `/api/bookings/${j.booking.id}/work-order`, order([{ jobLineId: j.lines[0]!.id, rateItemId: item('Emulsion two coats'), qty: '1000' }])), 201);

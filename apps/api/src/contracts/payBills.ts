@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ERROR_MESSAGES, payBillsSchema, voucherCreateSchema, type PayBills } from '@aghora/shared';
 import { systemAccount } from '../accounting/accounts.js';
@@ -127,6 +127,9 @@ function clipText(text: string, max = NARRATION_MAX): string {
  * 409 PAY_BILLS_REQUEST_CHANGED.
  */
 export async function draftPayBills(tx: Tx, partyId: string, input: PayBills, actor: Actor, audit: AuditInfo = {}): Promise<{ voucher: VoucherDetail; replayed: boolean }> {
+  // Review M-4: the request id is the key of its row, whatever the party, so it is locked first: the
+  // same id sent for two parties waits for the first, then sees it and gets 409, not a key error.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('pay_bills_request'), hashtext(${input.requestId.toLowerCase()}))`);
   const [party] = await tx.select({ id: parties.id }).from(parties).where(eq(parties.id, partyId)).for('update');
   if (!party) throw new DomainError('UNKNOWN_REFERENCE', 422, ERROR_MESSAGES.PAY_BILL_NOT_OPEN);
   const print = fingerprint(partyId, actor.id, input);
