@@ -67,5 +67,14 @@ describe('Pass 13 Group 2 migrations', () => {
       const checks = await fixture.db.execute<{ def: string }>(sql`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'receipt_instruments_flow_check'`);
       expect(checks.rows[0]!.def).toContain('voucher_id IS NULL');
     });
+
+    it('0172: run twice, one referral rule, the review link setting, and a referrer only on a referral lead', async () => {
+      const rules = await fixture.db.execute<{ n: number }>(sql`select count(*)::int as n from escalation_rules where source = 'after_job_follow_up'`);
+      expect(rules.rows[0]!.n).toBe(1);
+      const setting = await fixture.db.execute<{ n: number }>(sql`select count(*)::int as n from settings where key = 'company.google_review_url'`);
+      expect(setting.rows[0]!.n).toBe(1);
+      const check = await fixture.db.execute<{ def: string }>(sql`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'leads_referrer_check'`);
+      expect(check.rows[0]!.def).toContain('referral');
+    });
   });
 });

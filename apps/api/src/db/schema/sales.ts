@@ -147,6 +147,8 @@ export const leads = pgTable(
     location: text('location'),
     source: text('source', { enum: LEAD_SOURCES }).notNull(),
     channelPartnerId: uuid('channel_partner_id').references(() => channelPartners.id),
+    /** Pass 13, 2.6 (0172): the client who sent a referral lead. */
+    referredByPartyId: uuid('referred_by_party_id').references(() => parties.id),
     path: text('path', { enum: SALE_PATHS }).notNull().default('turnkey'),
     plotAreaSqft: area('plot_area_sqft'),
     plotDimensions: text('plot_dimensions'),
@@ -168,8 +170,10 @@ export const leads = pgTable(
     check('leads_path_check', sql`${t.path} in ('turnkey', 'unit')`),
     check('leads_lost_reason_check', sql`${t.stage} <> 'lost' or ${t.lostReason} is not null`),
     check('leads_partner_check', sql`${t.source} <> 'channel_partner' or ${t.channelPartnerId} is not null`),
+    check('leads_referrer_check', sql`${t.referredByPartyId} is null or ${t.source} = 'referral'`),
     index('leads_stage_idx').on(t.stage),
     index('leads_phone_idx').on(t.phone),
+    index('leads_referred_by_idx').on(t.referredByPartyId).where(sql`${t.referredByPartyId} is not null`),
   ],
 );
 
@@ -1287,4 +1291,20 @@ export const receiptInstruments = pgTable(
     ),
     check('receipt_instruments_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
   ],
+);
+
+/** Pass 13, 2.6 (0172): one ask for a referral after a job, due 7 days after it ends. */
+export const afterJobAsks = pgTable(
+  'after_job_asks',
+  {
+    partyId: uuid('party_id').notNull().references(() => parties.id),
+    bookingId: uuid('booking_id').primaryKey().references(() => bookings.id),
+    dueOn: date('due_on').notNull(),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    doneBy: uuid('done_by').references(() => users.id),
+    /** Not asked, and why (the client was asked within 6 months). */
+    skippedReason: text('skipped_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('after_job_asks_party_idx').on(t.partyId, t.dueOn)],
 );

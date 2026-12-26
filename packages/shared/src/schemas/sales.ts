@@ -67,6 +67,8 @@ const leadFields = {
   location: text(200).nullish(),
   source: z.enum(LEAD_SOURCES),
   channelPartnerId: uuid.nullish(),
+  /** Pass 13, 2.6: a referral lead may name the client who sent it. */
+  referredByPartyId: uuid.nullish(),
   path: z.enum(SALE_PATHS).default("turnkey"),
   plotAreaSqft: areaSchema.nullish(),
   plotDimensions: text(60).nullish(),

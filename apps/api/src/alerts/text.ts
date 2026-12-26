@@ -62,6 +62,8 @@ const SUMMARY_LABEL: Array<[source: string, label: string]> = [
   ['promise_to_pay_due', 'Promised payments not received'],
   // Pass 13, 2.5: client cheques in hand whose date has come; money, office only.
   ['cheque_to_deposit', 'Cheques to deposit'],
+  // Pass 13, 2.6: clients to thank and ask for a referral a week after a job; office only.
+  ['after_job_follow_up', 'Clients to ask for a referral'],
 ];
 /** The summary line a statutory_due ticket for a quarterly TDS statement (entity "tds_return:2026-Q3") counts on. */
 export const TDS_STATEMENT_LINE = 'tds_statement_due';

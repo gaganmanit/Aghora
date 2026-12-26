@@ -317,6 +317,8 @@ export const SETTING_SCHEMAS = {
   // Pass 13, 1.5: curing and props-out days, empty until the engineer fills them.
   "quality.curing_days": curingDaysSettingSchema,
   "quality.props_out_days": propsOutDaysSettingSchema,
+  /** Pass 13, 2.6: our Google review link, added to the thank-you a week after a job; null for none. */
+  "company.google_review_url": z.string().trim().max(300).regex(/^https:\/\/\S+$/, "Enter the link starting with https://").nullable(),
 } as const satisfies Record<string, z.ZodTypeAny>;
 
 /**

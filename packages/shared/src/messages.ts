@@ -737,4 +737,7 @@ export const ERROR_MESSAGES = {
   CHEQUE_RETURN_FUTURE: 'The day the cheque came back cannot be after today.',
   CHEQUE_NOT_RETURNED: 'Record the return of this cheque first.',
   CHEQUE_ALREADY_REVERSED: 'The receipt of this returned cheque is already reversed.',
+  /** 2.6 */
+  REFERRER_NOT_REFERRAL: 'Only a lead that came by referral can name who sent it. Set the source to Referral, or clear Referred by.',
+  REFERRER_NOT_CLIENT: 'Pick one of our clients as the person who sent this lead.',
 } as const;

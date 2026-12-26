@@ -202,6 +202,8 @@ export const DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = {
   // Pass 13, 1.5: empty until the engineer fills them (the app takes nothing from IS 456 itself).
   'quality.curing_days': { opc: null, ppc: null, psc: null, other: null },
   'quality.props_out_days': { slab: null, beam: null, column: null, other: null },
+  // Pass 13, 2.6: the Google review link in the thank-you after a job (none until the owner enters it).
+  'company.google_review_url': null,
 };
 
 export interface SeedOptions {

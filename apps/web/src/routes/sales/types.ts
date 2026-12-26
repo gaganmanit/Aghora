@@ -72,6 +72,9 @@ export interface LeadRow {
   source: LeadSource;
   channelPartnerId: string | null;
   channelPartnerName: string | null;
+  /** Pass 13, 2.6: the client who sent a referral lead. */
+  referredByPartyId?: string | null;
+  referredByName?: string | null;
   path: SalePath;
   plotAreaSqft: string | null;
   plotDimensions: string | null;

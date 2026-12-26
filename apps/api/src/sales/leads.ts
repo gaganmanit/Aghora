@@ -30,7 +30,7 @@ import { writeAudit } from '../audit/audit.js';
 import { requirePermission } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { users } from '../db/schema/identity.js';
-import { projects } from '../db/schema/masters.js';
+import { parties, projects } from '../db/schema/masters.js';
 import { bookings, channelPartners, leadActivities, leadFollowUps, leads, quotations, quotationTiers } from '../db/schema/sales.js';
 import { DomainError, conflict } from '../errors.js';
 import { actorAndAudit, areaOut, notFound, officeOnly, type AuditInfo } from './common.js';
@@ -105,6 +105,12 @@ async function assertRefs(db: DbOrTx, l: Partial<LeadCreate>): Promise<void> {
     if (!p) throw new DomainError('UNKNOWN_REFERENCE', 422, 'Unknown project');
     if (p.type !== 'development') throw new DomainError('NOT_A_DEVELOPMENT', 422, 'Unit leads are for development projects');
   }
+  // Pass 13, 2.6: the client who sent a referral lead.
+  if (l.referredByPartyId) {
+    if (l.source !== 'referral') throw new DomainError('REFERRER_NOT_REFERRAL', 422, ERROR_MESSAGES.REFERRER_NOT_REFERRAL);
+    const [p] = await db.select({ type: parties.type }).from(parties).where(eq(parties.id, l.referredByPartyId));
+    if (p?.type !== 'client') throw new DomainError('REFERRER_NOT_CLIENT', 422, ERROR_MESSAGES.REFERRER_NOT_CLIENT);
+  }
   if (l.assignedTo) {
     const [u] = await db.select({ role: users.role, active: users.active }).from(users).where(eq(users.id, l.assignedTo));
     if (!u || !u.active || u.role === 'supervisor') throw new DomainError('UNKNOWN_REFERENCE', 422, 'Assign the lead to an active office user');
@@ -123,6 +129,8 @@ const leadColumns = {
   source: leads.source,
   channelPartnerId: leads.channelPartnerId,
   channelPartnerName: channelPartners.name,
+  referredByPartyId: leads.referredByPartyId,
+  referredByName: sql<string | null>`(select rp.name from parties rp where rp.id = "leads"."referred_by_party_id")`,
   path: leads.path,
   plotAreaSqft: leads.plotAreaSqft,
   plotDimensions: leads.plotDimensions,
@@ -285,6 +293,7 @@ export async function createLead(tx: Tx, input: LeadCreate, actor: Actor, audit:
       location: input.location ?? null,
       source: input.source,
       channelPartnerId: input.channelPartnerId ?? null,
+      referredByPartyId: input.referredByPartyId ?? null,
       path: input.path,
       plotAreaSqft: input.plotAreaSqft ?? null,
       plotDimensions: input.plotDimensions ?? null,

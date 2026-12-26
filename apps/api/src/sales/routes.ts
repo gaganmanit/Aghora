@@ -16,6 +16,7 @@ import { partnerRoutes } from './partners.js';
 import { projectSetupRoutes } from './projectSetup.js';
 import { quotationRoutes } from './quotations.js';
 import { bookingChoiceRoutes } from './choices.js';
+import { afterJobRoutes } from './afterJob.js';
 import { chequeRoutes } from './cheques.js';
 import { collectionNoteRoutes } from './collectionNotes.js';
 import { demandShareRoutes } from './demandShare.js';
@@ -53,6 +54,8 @@ export async function salesRoutes(app: FastifyInstance): Promise<void> {
   await app.register(collectionNoteRoutes);
   // Pass 13, 2.5: cheques in hand, deposited, cleared and returned.
   await app.register(chequeRoutes);
+  // Pass 13, 2.6: the ask for a referral after a job, and the leads a client sent.
+  await app.register(afterJobRoutes);
   await app.register(bookingChoiceRoutes);
   await app.register(salesSummaryRoutes);
   await app.register(projectSetupRoutes);

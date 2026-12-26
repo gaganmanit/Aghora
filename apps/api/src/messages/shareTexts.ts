@@ -90,6 +90,14 @@ export const SHARE_TEXTS = {
   snag_line: { en: '{n}. {docNo} · {unit} · {location}: {description}{by}', hi: '{n}. {docNo} · {unit} · {location}: {description}{by}' },
   snag_by: { en: ' (by {date})', hi: ' ({date} तक)' },
   snag_more: { en: '…and {n} more in the list', hi: '…और सूची में {n} और' },
+  // Pass 13, 2.6: a week after a job, thanks and a request for a referral (sales/afterJob.ts).
+  after_job: {
+    en: 'Dear {client}, thank you for choosing {company} for {job}. We hope you are happy with the work. If you know someone who is planning to build or renovate, please share our number; we will look after them as we looked after you.{review} – {company}',
+    hi: 'प्रिय {client}, {job} के लिए {company} को चुनने के लिए धन्यवाद। आशा है आप काम से संतुष्ट हैं। अगर आपके जान-पहचान में कोई घर बनवाने या मरम्मत करवाने की सोच रहा है, तो कृपया हमारा नंबर दें; हम उनका भी उतना ही ध्यान रखेंगे।{review} – {company}',
+  },
+  after_job_review: { en: ' A short Google review would help us too: {url}', hi: ' Google पर एक छोटा रिव्यू भी हमारी मदद करेगा: {url}' },
+  after_job_works: { en: 'your {trades} work', hi: 'आपके {trades} के काम' },
+  after_job_house: { en: 'your house', hi: 'आपके घर' },
   // The general cut for a long text (clipShare).
   more: { en: '…and {n} more', hi: '…और {n} और' },
 } as const satisfies Record<string, Record<ShareLang, string>>;

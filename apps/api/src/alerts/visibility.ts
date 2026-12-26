@@ -16,8 +16,9 @@ import { notificationScope as documentScope, ticketScope } from '../dms/visibili
 // Pass 9, 4.7: stages ready to demand are client money too.
 // Pass 10, 4.10: MSME bills before 31 March and retention falling due are money too.
 // Pass 12, 4.10: the two works reminders (2.5) are the office's billing work, never a supervisor's.
-// Pass 13, 2.4 and 2.5: a client's broken promise to pay, and cheques to deposit, are money too.
-const MONEY_SOURCES = ['demand_overdue', 'itc_180_days', 'jv_tranche_due', 'statutory_due', 'demand_not_raised', 'msme_year_end', 'retention_due', 'works_measured_not_billed', 'works_final_account_due', 'promise_to_pay_due', 'cheque_to_deposit'];
+// Pass 13, 2.4 and 2.5: a client's broken promise to pay, and cheques to deposit, are money too;
+// 2.6: an ask for a referral names a client, so it is the office's sales work.
+const MONEY_SOURCES = ['demand_overdue', 'itc_180_days', 'jv_tranche_due', 'statutory_due', 'demand_not_raised', 'msme_year_end', 'retention_due', 'works_measured_not_billed', 'works_final_account_due', 'promise_to_pay_due', 'cheque_to_deposit', 'after_job_follow_up'];
 
 /** A ticket a supervisor may see: a document they can open, or one of their sites, never money. */
 function supervisorTicket(assigned: SQL) {

@@ -94,7 +94,7 @@ describe('escalation matrix', () => {
 
   it('ships default rules the owner can read and change; others cannot change them', async () => {
     const rules = await ok(await go(w.manager, 'GET', '/api/escalations/rules'));
-    expect(rules.map((r: { source: string }) => r.source).sort()).toEqual(['approval_pending', 'bank_unreconciled', 'cheque_to_deposit', 'choice_due', 'completion_near', 'cube_below_grade', 'cube_test_due', 'curing_due', 'demand_not_raised', 'demand_overdue', 'dlp_ending', 'dlp_ticket_overdue', 'document_expiry', 'dpr_missing', 'gst_mismatch', 'headcount_reached', 'hire_overdue', 'indent_not_ordered', 'itc_180_days', 'jv_tranche_due', 'msme_year_end', 'promise_to_pay_due', 'qa_failure_open', 'retention_due', 'snag_overdue', 'stage_late', 'statutory_due', 'wages_unpaid', 'works_final_account_due', 'works_measured_not_billed']);
+    expect(rules.map((r: { source: string }) => r.source).sort()).toEqual(['after_job_follow_up', 'approval_pending', 'bank_unreconciled', 'cheque_to_deposit', 'choice_due', 'completion_near', 'cube_below_grade', 'cube_test_due', 'curing_due', 'demand_not_raised', 'demand_overdue', 'dlp_ending', 'dlp_ticket_overdue', 'document_expiry', 'dpr_missing', 'gst_mismatch', 'headcount_reached', 'hire_overdue', 'indent_not_ordered', 'itc_180_days', 'jv_tranche_due', 'msme_year_end', 'promise_to_pay_due', 'qa_failure_open', 'retention_due', 'snag_overdue', 'stage_late', 'statutory_due', 'wages_unpaid', 'works_final_account_due', 'works_measured_not_billed']);
     const sources = await ok(await go(w.accountant, 'GET', '/api/escalations/sources'));
     expect(sources.map((s: { id: string }) => s.id)).toEqual(expect.arrayContaining(['approval_pending', 'document_expiry', 'gst_mismatch', 'bank_unreconciled']));
     const rule = { name: 'Big payments', source: 'approval_pending', condition: 'voucher', level1Hours: 4, level2Hours: 8, level3Hours: 12, level1Role: 'manager', level2Role: 'owner', level3Role: 'owner' };
@@ -140,8 +140,9 @@ describe('escalation matrix', () => {
 
   it('runs on request for office roles', async () => {
     const r = await ok(await go(w.accountant, 'POST', '/api/escalations/evaluate'));
-    // Pass 13, 1.5: curing_due is the 28th rule; 2.4: promise_to_pay_due the 29th; 2.5: cheque_to_deposit the 30th.
-    expect(r).toMatchObject({ rules: 30, opened: 0 });
+    // Pass 13, 1.5: curing_due is the 28th rule; Group 2 adds promise_to_pay_due (2.4),
+    // cheque_to_deposit (2.5) and after_job_follow_up (2.6).
+    expect(r).toMatchObject({ rules: 31, opened: 0 });
     expect((await go(w.supervisor, 'POST', '/api/escalations/evaluate')).statusCode).toBe(403);
   });
 

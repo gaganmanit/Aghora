@@ -291,6 +291,13 @@ const DEFS: Record<Key, Def> = {
     toDraft: daysDraft(PROPS_ELEMENTS),
     toValue: daysValue,
   },
+  // Pass 13, 2.6: the review link in the thank-you a week after a job.
+  'company.google_review_url': {
+    label: 'Google review link (optional)',
+    hint: 'Added to the thank-you sent a week after a job. Leave empty to send the thank-you without it.',
+    toDraft: (v) => String(v ?? ''),
+    toValue: (d) => String(d).trim() || null,
+  },
   // Pass 13, 1.2: a site spend paid from the supervisor's own UPI.
   'site.own_upi_allowed': {
     label: 'Supervisors may pay a site spend from their own UPI',
@@ -356,6 +363,7 @@ const SECTIONS: Section[] = [
       'sales.commission_tds_bps',
       'sales.hold_days',
       'jv.expiry_alert_days',
+      'company.google_review_url',
     ],
   },
   {

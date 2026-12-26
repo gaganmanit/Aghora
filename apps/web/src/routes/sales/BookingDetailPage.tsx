@@ -59,6 +59,7 @@ import { InstrumentField, instrumentError, instrumentOf } from '../vouchers/fiel
 import { SignedAgreementCard, SignedAgreementDialog } from './SignedAgreement';
 import { SiteVisitPhotos } from './LeadPhotos';
 import { DoneWhen, StageSiteLinkDialog } from './StageSiteLink';
+import { AfterJobCard, ClientReferrals } from './AfterJob';
 import { BookingExtras } from './BookingExtras';
 import { BookingChoices } from './BookingChoices';
 import { BookingDates } from './BookingDates';
@@ -401,6 +402,9 @@ function BookingView({ b, writable }: { b: BookingDetail; writable: boolean }) {
             />
           </Card>
 
+          {/* Pass 13, 2.6: the leads this client sent us, and the ask for a referral after the job. */}
+          <ClientReferrals clientId={b.client.id} />
+          <AfterJobCard bookingId={b.id} />
           <SiteVisitPhotos files={b.leadAttachments ?? []} />
 
           {b.channelPartner && (

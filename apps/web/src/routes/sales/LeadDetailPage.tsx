@@ -201,7 +201,7 @@ function LeadView({ lead, readError, checkSaved, onDenied }: {
               {lead.phone}
             </a>
             <span aria-hidden="true">·</span>
-            <span>{lead.channelPartnerName ? `Via ${lead.channelPartnerName}` : LEAD_SOURCE_LABEL[lead.source]}</span>
+            <span>{lead.channelPartnerName ? `Via ${lead.channelPartnerName}` : lead.referredByName ? `Referred by ${lead.referredByName}` : LEAD_SOURCE_LABEL[lead.source]}</span>
           </>
         }
         actions={

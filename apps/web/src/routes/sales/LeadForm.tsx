@@ -15,7 +15,7 @@ import { ME_KEY, useMe } from '../../auth';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { MoneyInput } from '../../components/MoneyInput';
 import { Button, Callout, Checkbox, Drawer, Field, FormSection, Input, SegmentedTabs, Select, Textarea } from '../../components/ui';
-import { projectLabel, useProjects } from '../../masterData';
+import { projectLabel, useParties, useProjects } from '../../masterData';
 import { areaText, fieldErrors, orNull } from './form';
 import { usePartners, usePeople } from './parts';
 import { leadKey, SALES_ROOT, type LeadDetail, type LeadRow } from './types';
@@ -86,6 +86,9 @@ function LeadFields({
   const [path, setPath] = useState<SalePath>(lead?.path ?? 'turnkey');
   const [source, setSource] = useState<LeadSource>(lead?.source ?? 'walk_in');
   const [channelPartnerId, setPartner] = useState(lead?.channelPartnerId ?? '');
+  // Pass 13, 2.6: the client who sent a referral lead.
+  const [referredBy, setReferredBy] = useState(lead?.referredByPartyId ?? '');
+  const clients = (useParties().data ?? []).filter((p) => p.type === 'client' && (p.active || p.id === lead?.referredByPartyId));
   const [location, setLocation] = useState(lead?.location ?? '');
   const [plotArea, setPlotArea] = useState(lead?.plotAreaSqft ? String(Number(lead.plotAreaSqft)) : '');
   const [plotDimensions, setDims] = useState(lead?.plotDimensions ?? '');
@@ -106,6 +109,7 @@ function LeadFields({
     path,
     source,
     channelPartnerId: source === 'channel_partner' ? channelPartnerId || null : null,
+    referredByPartyId: source === 'referral' ? referredBy || null : null,
     location: orNull(location),
     plotAreaSqft: path === 'turnkey' && plotArea.trim() ? areaText(plotArea) : null,
     plotDimensions: path === 'turnkey' ? orNull(plotDimensions) : null,
@@ -309,6 +313,18 @@ function LeadFields({
           {source === 'channel_partner' && (
             <Field label="Location" hint="Area or colony" error={errors.location} className="sm:col-span-2">
               <Input value={location} onChange={(e) => setLocation(e.target.value)} />
+            </Field>
+          )}
+          {source === 'referral' && (
+            <Field label="Referred by (optional)" hint="If one of our clients sent them" className="sm:col-span-2">
+              <Select aria-label="Referred by (optional)" value={referredBy} onChange={(e) => setReferredBy(e.target.value)}>
+                <option value="">Not one of our clients</option>
+                {clients.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
             </Field>
           )}
         </FormSection>
