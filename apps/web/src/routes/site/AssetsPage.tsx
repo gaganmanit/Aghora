@@ -9,6 +9,7 @@ import { matches } from '../../components/DocStatusTabs';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { Badge, Button, buttonClass, cn, DataTable, formatDate, formatRupees, Money, PageHeader, SearchInput, Select, StatusBadge, TableToolbar, TabLinks, Tabs, type Column } from '../../components/ui';
 import { billedText, CorrectHireDialog, HIRES_KEY, HireForm, LinkHireBillDialog, OffHireDialog, type HireRow } from './HireForm';
+import { HireMeterForm } from './HireMeterForm';
 import { useSites } from './parts';
 import { ASSETS_PATH, listKey, type AssetRow } from './types';
 import { todayIst } from '../../workflow';
@@ -177,12 +178,19 @@ export function HiredPage() {
   const [closing, setClosing] = useState<HireRow | null>(null);
   const [correcting, setCorrecting] = useState<HireRow | null>(null);
   const [linking, setLinking] = useState<HireRow | null>(null);
+  // Pass 13, 1.4: the day's meter reading or trips on a hire by the hour or trip.
+  const [metering, setMetering] = useState<HireRow | null>(null);
   const corrector = me?.role === 'owner' || me?.role === 'manager';
   const list = useQuery({ queryKey: HIRES_KEY, queryFn: () => api<HireRow[]>('/api/equipment-hires'), refetchOnWindowFocus: 'always' });
   const sites = useSites().data ?? [];
   const rows = (list.data ?? []).filter((h) => (!projectId || h.projectId === projectId) && (open === 'all' || !h.offHire));
   const offButton = (h: HireRow) => (
     <div className="flex flex-wrap justify-end gap-1.5">
+      {h.meterKind && (
+        <Button size="sm" variant="secondary" aria-label={`Meter: ${h.description}`} onClick={() => setMetering(h)}>
+          Meter
+        </Button>
+      )}
       {!h.offHire && (
         <Button size="sm" variant="secondary" aria-label={`Off hire: ${h.description}`} onClick={() => setClosing(h)}>
           Off hire
@@ -221,6 +229,7 @@ export function HiredPage() {
     },
     { header: 'Expected back', cell: (h) => <ExpectedBack hire={h} /> },
     { header: 'Days', numeric: true, cell: (h) => days(h.daysOnHire) },
+    { header: 'Used', numeric: true, cell: (h) => usedText(h) ?? <span className="text-slate-400">—</span> },
     ...(office
       ? [
           { header: 'Rate', numeric: true, cell: (h: HireRow) => (h.ratePaise ? `${formatRupees(h.ratePaise)}/${h.ratePer}` : <Badge tone="amber">Rate to enter</Badge>) },
@@ -289,6 +298,7 @@ export function HiredPage() {
               </p>
               <p className="mt-0.5 text-label text-slate-500">
                 {formatDate(h.onHire)} to {h.offHire ? formatDate(h.offHire) : 'today'} · {days(h.daysOnHire)}
+                {usedText(h) && ` · ${usedText(h)}`}
                 {office && h.chargePaise != null && ` · ${formatRupees(h.chargePaise)}`}
                 {office && h.rateMissing && ' · Rate to enter'}
               </p>
@@ -306,11 +316,19 @@ export function HiredPage() {
       {closing && <OffHireDialog hire={closing} onClose={() => setClosing(null)} />}
       {correcting && <CorrectHireDialog hire={correcting} onClose={() => setCorrecting(null)} />}
       {linking && <LinkHireBillDialog hire={linking} onClose={() => setLinking(null)} />}
+      {metering && <HireMeterForm hire={(list.data ?? []).find((h) => h.id === metering.id) ?? metering} onClose={() => setMetering(null)} />}
     </div>
   );
 }
 
 /** Pass 10, 3.2: "Expected back 15 Feb 2027", and how many days past it a hire still on is. */
+/** Pass 13, 1.4: hours on the meter or trips, for a hire charged that way. */
+function usedText(h: HireRow): string | null {
+  if (h.hoursRecorded != null) return `${h.hoursRecorded.replace(/\.0$/, '')} h`;
+  if (h.tripsRecorded != null) return `${h.tripsRecorded} ${h.tripsRecorded === 1 ? 'trip' : 'trips'}`;
+  return null;
+}
+
 function ExpectedBack({ hire }: { hire: HireRow }) {
   if (!hire.expectedOffHire) return <span className="text-slate-400">—</span>;
   const over = !hire.offHire ? Math.round((Date.parse(`${todayIst()}T00:00:00Z`) - Date.parse(`${hire.expectedOffHire}T00:00:00Z`)) / 86_400_000) : 0;

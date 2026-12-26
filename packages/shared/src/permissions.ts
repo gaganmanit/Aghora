@@ -135,6 +135,8 @@ export const DOC_TYPES = [
   "opening_balance",
   // Pass 12, 1.4: the client's measurement book against a works job's lines.
   "job_measurement",
+  // Pass 13, 1.4: a day's meter reading or trips on a hire, with its photos (no workflow).
+  "hire_meter_log",
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
@@ -174,6 +176,7 @@ export const DOC_CREATE_PERMISSION: Record<DocType, Permission> = {
   sales_credit_note: "bills.create",
   opening_balance: "vouchers.create",
   job_measurement: "mb.record",
+  hire_meter_log: "dpr.create",
 };
 
 /** Workflow statuses. "posted" is the approved state: approval posts the document to the ledger. */
@@ -407,7 +410,7 @@ function checkDraftOnly(role: Role, action: Action, c: TransitionContext): Trans
 /** Site documents approved in one step by an owner or manager (stock audits, transfers, wastage, QA sign-off, ...). */
 export const SITE_APPROVAL_DOCS = ["stock_audit", "stock_transfer", "wastage", "asset_writeoff", "qa_inspection", "rectification", "handover"] as const;
 /** Registers kept by their own routes; the workflow only serves their photos (no steps at all). */
-const NO_WORKFLOW_DOCS: readonly DocType[] = ["snag", "dlp_ticket", "warranty", "lead"];
+const NO_WORKFLOW_DOCS: readonly DocType[] = ["snag", "dlp_ticket", "warranty", "lead", "hire_meter_log"];
 
 /**
  * Site approval: draft -submit-> submitted -approve-> posted; submit by the creator; approve

@@ -20,7 +20,7 @@ export interface HireRow {
   qty: string;
   /** Null until the office enters it; absent for supervisors. */
   ratePaise?: number | null;
-  ratePer?: 'day' | 'month' | null;
+  ratePer?: HireBasis | null;
   onHire: string;
   offHire: string | null;
   /** Pass 10, 3.2: when the hire is expected back (null when not given). */
@@ -34,14 +34,36 @@ export interface HireRow {
   bills?: Array<{ id: string; purchaseBillId: string; billNo: string; billDate: string; amountPaise: number }>;
   billedPaise?: number;
   differencePaise?: number | null;
+  /** Pass 13, 1.4: which reading the site takes, what the readings add up to, and the bill read against them (office). */
+  meterKind?: 'hour' | 'trip' | 'either' | null;
+  hoursRecorded?: string | null;
+  tripsRecorded?: number | null;
+  billCheck?: string | null;
   createdAt: string;
   updatedAt?: string;
+}
+
+/** Pass 13, 1.4: a hire is charged by the day, month, hour (meter) or trip. */
+export type HireBasis = 'day' | 'month' | 'hour' | 'trip';
+const BASIS_OPTIONS: Array<[HireBasis, string]> = [['day', 'Day'], ['month', 'Month'], ['hour', 'Hour (meter)'], ['trip', 'Trip']];
+function BasisOptions() {
+  return (
+    <>
+      {BASIS_OPTIONS.map(([v, label]) => (
+        <option key={v} value={v}>
+          {label}
+        </option>
+      ))}
+    </>
+  );
 }
 
 /** "Billed ₹54,000 of ₹40,500 expected (₹13,500 more)", or null before any bill is linked. */
 export function billedText(h: HireRow): string | null {
   if (!h.bills?.length || h.billedPaise === undefined) return null;
   const billed = `Billed ${formatRupees(h.billedPaise)}`;
+  // Pass 13, 1.4: by the hour or trip, the bill is read against the site's readings.
+  if (h.billCheck) return `${billed}: ${h.billCheck}`;
   if (h.chargePaise == null || h.differencePaise == null) return `${billed} (no rate entered to compare)`;
   const diff = h.differencePaise;
   const how = diff === 0 ? 'as expected' : `${formatRupees(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'}`;
@@ -67,7 +89,7 @@ export function HireForm({ projectId: initialProject, onClose }: { projectId?: s
   const [description, setDescription] = useState('');
   const [qty, setQty] = useState('1');
   const [ratePaise, setRatePaise] = useState<number | null>(null);
-  const [ratePer, setRatePer] = useState<'day' | 'month'>('day');
+  const [ratePer, setRatePer] = useState<HireBasis>('day');
   const [onHire, setOnHire] = useState(todayIst());
   const [expectedOffHire, setExpectedOffHire] = useState('');
   const [note, setNote] = useState('');
@@ -166,9 +188,8 @@ export function HireForm({ projectId: initialProject, onClose }: { projectId?: s
               <MoneyInput value={ratePaise} invalid={!!err('rate')} onChange={setRatePaise} />
             </Field>
             <Field label="Per">
-              <Select value={ratePer} onChange={(e) => setRatePer(e.target.value as 'day' | 'month')}>
-                <option value="day">Day</option>
-                <option value="month">Month</option>
+              <Select value={ratePer} onChange={(e) => setRatePer(e.target.value as HireBasis)}>
+                <BasisOptions />
               </Select>
             </Field>
           </>
@@ -228,7 +249,7 @@ export function OffHireDialog({ hire, onClose }: { hire: HireRow; onClose: () =>
 export function CorrectHireDialog({ hire, onClose }: { hire: HireRow; onClose: () => void }) {
   const qc = useQueryClient();
   const [ratePaise, setRatePaise] = useState<number | null>(hire.ratePaise ?? null);
-  const [ratePer, setRatePer] = useState<'day' | 'month'>(hire.ratePer ?? 'day');
+  const [ratePer, setRatePer] = useState<HireBasis>(hire.ratePer ?? 'day');
   const [onHire, setOnHire] = useState(hire.onHire);
   const [stillOn, setStillOn] = useState(!hire.offHire);
   const [offHire, setOffHire] = useState(hire.offHire ?? todayIst());
@@ -286,9 +307,8 @@ export function CorrectHireDialog({ hire, onClose }: { hire: HireRow; onClose: (
           <MoneyInput value={ratePaise} onChange={setRatePaise} />
         </Field>
         <Field label="Per">
-          <Select value={ratePer} onChange={(e) => setRatePer(e.target.value as 'day' | 'month')}>
-            <option value="day">Day</option>
-            <option value="month">Month</option>
+          <Select value={ratePer} onChange={(e) => setRatePer(e.target.value as HireBasis)}>
+            <BasisOptions />
           </Select>
         </Field>
         <Field label="On hire from">

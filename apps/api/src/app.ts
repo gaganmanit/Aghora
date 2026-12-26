@@ -50,6 +50,7 @@ import { worksGroup3Routes } from './works/group3Routes.js';
 import { worksGroup4Routes } from './works/group4Routes.js';
 import { ownSpendRoutes } from './site/ownSpends.js';
 import { siteLevelRoutes } from './procurement/siteLevels.js';
+import { hireMeterRoutes } from './inventory/hireMeter.js';
 
 export async function buildApp(opts: { db: Db; config: Config; mailer?: Mailer }): Promise<FastifyInstance> {
   const app = Fastify({
@@ -114,6 +115,7 @@ export async function buildApp(opts: { db: Db; config: Config; mailer?: Mailer }
   // Pass 13, Group 1.
   await app.register(ownSpendRoutes);
   await app.register(siteLevelRoutes);
+  await app.register(hireMeterRoutes);
 
   return app;
 }

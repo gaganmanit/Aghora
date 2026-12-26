@@ -9,7 +9,7 @@ import { writeAudit } from '../audit/audit.js';
 import { assertProjectAccess, requireRole, type AuthUser } from '../auth/guard.js';
 import type { DbOrTx, Tx } from '../db/client.js';
 import { purchaseBills } from '../db/schema/bills.js';
-import { equipmentHireBills, equipmentHires } from '../db/schema/inventory.js';
+import { equipmentHireBills, equipmentHires, hireMeterLogs } from '../db/schema/inventory.js';
 import { parties, projects } from '../db/schema/masters.js';
 import { conflict, DomainError } from '../errors.js';
 import { ifMatchRevision, nextRevision, revisionChanged } from '../db/revision.js';
@@ -37,19 +37,54 @@ function roundDiv(numerator: bigint, denominator: bigint): number {
  * `(offHire ?? asOf) − onHire + 1`. A day rate is days × rate × qty; a month rate is charged by
  * the day with a month as 30 days, rounded to the paisa.
  */
-export function hireCharge(h: { onHire: string; offHire: string | null; ratePaise: number; ratePer: HireRatePer; qty: string }, asOf: string): number {
+export function hireCharge(
+  h: { onHire: string; offHire: string | null; ratePaise: number; ratePer: HireRatePer; qty: string },
+  asOf: string,
+  used: MeterUse = NO_USE,
+): number {
+  // Pass 13, 1.4: by the hour, the hours on the meter readings × rate; by the trip, trips × rate.
+  // The quantity is not multiplied in: each reading is one machine's (two machines are two hires).
+  if (h.ratePer === 'hour') return roundDiv(used.hoursTenths * BigInt(h.ratePaise), 10n);
+  if (h.ratePer === 'trip') return used.trips * h.ratePaise;
   const days = BigInt(daysInclusive(h.onHire, h.offHire ?? asOf));
   const value = days * BigInt(h.ratePaise) * qtyToMilli(h.qty);
   return roundDiv(value, h.ratePer === 'day' ? 1000n : 30_000n);
 }
 
+/** Pass 13, 1.4: what a hire's meter readings add up to: hours in tenths, and trips. */
+export interface MeterUse { hoursTenths: bigint; trips: number }
+const NO_USE: MeterUse = { hoursTenths: 0n, trips: 0 };
+const tenthsText = (t: bigint) => {
+  const neg = t < 0n, a = neg ? -t : t;
+  return `${neg ? '-' : ''}${(a / 10n).toLocaleString('en-IN')}.${a % 10n}`;
+};
+const hoursText = (t: bigint) => tenthsText(t).replace(/\.0$/, '');
+
+/**
+ * Pass 13, 1.4: a bill linked to a hire by the hour or trip read against the readings, as
+ * "1.5 hours more than recorded (₹1,650)". The billed units are the billed amount at the hire's rate.
+ */
+function billCheckText(ratePer: HireRatePer, ratePaise: number, differencePaise: number): string {
+  if (differencePaise === 0) return 'Matches the readings';
+  const side = differencePaise > 0 ? 'more' : 'less';
+  const abs = Math.abs(differencePaise);
+  if (ratePer === 'hour') {
+    const tenths = BigInt(roundDiv(BigInt(abs) * 10n, BigInt(ratePaise)));
+    return `${hoursText(tenths)} ${tenths === 10n ? 'hour' : 'hours'} ${side} than recorded (${rupeesText(abs)})`;
+  }
+  const trips = abs / ratePaise;
+  const n = Number.isInteger(trips) ? String(trips) : trips.toFixed(1);
+  return `${n} ${n === '1' ? 'trip' : 'trips'} ${side} than recorded (${rupeesText(abs)})`;
+}
+
 interface HireBillRow { id: string; purchaseBillId: string; billNo: string; billDate: string; amountPaise: number }
-type HireRow = typeof equipmentHires.$inferSelect & { projectCode: string; partyName: string; bills: HireBillRow[] };
+type HireRow = typeof equipmentHires.$inferSelect & { projectCode: string; partyName: string; bills: HireBillRow[]; used: MeterUse };
 
 function view(h: HireRow, asOf: string) {
   const rated = h.ratePaise !== null && h.ratePer !== null;
-  const chargePaise = rated ? hireCharge({ ...h, ratePaise: h.ratePaise!, ratePer: h.ratePer! }, asOf) : null;
+  const chargePaise = rated ? hireCharge({ ...h, ratePaise: h.ratePaise!, ratePer: h.ratePer! }, asOf, h.used) : null;
   const billedPaise = h.bills.reduce((a, b) => a + b.amountPaise, 0);
+  const metered = h.ratePer === 'hour' || h.ratePer === 'trip';
   return {
     id: h.id,
     projectId: h.projectId,
@@ -73,6 +108,12 @@ function view(h: HireRow, asOf: string) {
     bills: h.bills,
     billedPaise,
     differencePaise: chargePaise === null ? null : billedPaise - chargePaise,
+    /** Pass 13, 1.4: the readings on a hire by the hour or trip (the site sees these, never the rate). */
+    /** Which reading the site takes: the meter (by the hour), trips, either (no rate yet), or none (by the day or month). */
+    meterKind: h.ratePer === 'hour' ? 'hour' : h.ratePer === 'trip' ? 'trip' : h.ratePer === null ? 'either' : null,
+    hoursRecorded: h.ratePer === 'hour' ? tenthsText(h.used.hoursTenths) : null,
+    tripsRecorded: h.ratePer === 'trip' ? h.used.trips : null,
+    billCheck: metered && chargePaise !== null && h.bills.length > 0 ? billCheckText(h.ratePer!, h.ratePaise!, billedPaise - chargePaise) : null,
     createdAt: h.createdAt,
     updatedAt: h.updatedAt,
   };
@@ -82,7 +123,7 @@ type HireView = ReturnType<typeof view>;
 /** Supervisors record and close hires but never see what they cost. */
 function forUser(user: AuthUser, h: HireView) {
   if (user.role !== 'supervisor') return h;
-  const { ratePaise: _rate, ratePer: _per, chargePaise: _charge, rateMissing: _missing, bills: _bills, billedPaise: _billed, differencePaise: _difference, ...rest } = h;
+  const { ratePaise: _rate, ratePer: _per, chargePaise: _charge, rateMissing: _missing, bills: _bills, billedPaise: _billed, differencePaise: _difference, billCheck: _check, ...rest } = h;
   return rest;
 }
 
@@ -105,12 +146,27 @@ async function loadHires(db: DbOrTx, where: SQL | undefined): Promise<HireRow[]>
         .where(and(inArray(equipmentHireBills.hireId, ids), eq(purchaseBills.status, 'posted')))
         .orderBy(asc(purchaseBills.billDate), asc(equipmentHireBills.createdAt))
     : [];
-  return rows.map((r) => ({
-    ...r.hire,
-    projectCode: r.projectCode,
-    partyName: r.partyName,
-    bills: links.filter((l) => l.hireId === r.hire.id).map(({ hireId: _hire, ...l }) => l),
-  }));
+  const uses = ids.length
+    ? await db
+        .select({
+          hireId: hireMeterLogs.hireId,
+          tenths: sql<string>`coalesce(sum((${hireMeterLogs.meterEnd} - ${hireMeterLogs.meterStart}) * 10), 0)::bigint::text`,
+          trips: sql<number>`coalesce(sum(${hireMeterLogs.trips}), 0)::int`,
+        })
+        .from(hireMeterLogs)
+        .where(inArray(hireMeterLogs.hireId, ids))
+        .groupBy(hireMeterLogs.hireId)
+    : [];
+  return rows.map((r) => {
+    const u = uses.find((x) => x.hireId === r.hire.id);
+    return {
+      ...r.hire,
+      projectCode: r.projectCode,
+      partyName: r.partyName,
+      bills: links.filter((l) => l.hireId === r.hire.id).map(({ hireId: _hire, ...l }) => l),
+      used: u ? { hoursTenths: BigInt(u.tenths), trips: u.trips } : NO_USE,
+    };
+  });
 }
 
 /**

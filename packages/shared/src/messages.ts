@@ -165,6 +165,8 @@ export const CONFLICT_MESSAGES = {
   DPR_REQUEST_CHANGED: RECOVERY.savedDifferently('daily report'),
   SITE_CASH_REQUEST_CHANGED: RECOVERY.savedDifferently('site cash entry'),
   OWN_SPEND_REPAY_REQUEST_CHANGED: RECOVERY.savedDifferently('repayment'),
+  METER_DAY_RECORDED: 'This hire already has a reading for that day. Open the saved reading to check it, or pick another day.',
+  HIRE_METER_REQUEST_CHANGED: RECOVERY.savedDifferently('meter reading'),
 } as const;
 
 export type ConflictCode = keyof typeof CONFLICT_MESSAGES;
@@ -695,4 +697,8 @@ export const ERROR_MESSAGES = {
   OWN_SPEND_NOT_OWED: 'A spend ticked is not owed to this person now: it is not approved yet, or a repayment for it is already made. Reload the list and tick again.',
   // Pass 13, 1.3.
   STOCK_LEVEL_NOT_FOUND: 'This item or site was not found. Reload the page.',
+  // Pass 13, 1.4.
+  METER_END_BELOW_START: 'The closing meter reading is below the opening one. Check both readings.',
+  METER_DATE_OUTSIDE: 'Pick a day from when the hire began up to today, and not after it went off hire.',
+  METER_READING_KIND: 'This hire is not charged that way. Enter the meter readings for a hire by the hour, or the trips for a hire by the trip.',
 } as const;

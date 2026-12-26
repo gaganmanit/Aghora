@@ -333,7 +333,8 @@ export function verificationDueOn(lastVerifiedOn: string | null, acquiredOn: str
 
 // --- hired equipment (Pass 7, 4.2) --------------------------------------------------------------
 
-export const HIRE_RATE_PER = ["day", "month"] as const;
+/** Pass 13, 1.4: a hire may also be charged by the hour (meter readings) or by the trip. */
+export const HIRE_RATE_PER = ["day", "month", "hour", "trip"] as const;
 export type HireRatePer = (typeof HIRE_RATE_PER)[number];
 
 const hireRate = z.number().int().positive().max(1_000_000_000);
@@ -466,3 +467,36 @@ export const openingAssetRefSchema = z
 export type OpeningAssetRef = z.infer<typeof openingAssetRefSchema>;
 
 export const OPENING_ASSETS_NOTE = "Partners' own tools brought into the firm are capital introduced. Their values: CA to confirm.";
+
+/** A meter reading to one decimal (hours), up to 9,99,99,999.9. */
+const meterSchema = z
+  .union([z.string(), z.number()])
+  .transform((v) => String(v).trim())
+  .refine((v) => /^\d{1,9}(\.\d)?$/.test(v), "Enter the reading, with at most one decimal");
+
+/**
+ * Pass 13, 1.4: POST /api/equipment-hires/:id/meter. A day's meter start and end (a hire by the
+ * hour) or its trips (by the trip), never both; idle hours are kept but not taken off.
+ */
+export const hireMeterSchema = z
+  .object({
+    date: dateSchema,
+    meterStart: meterSchema.nullish(),
+    meterEnd: meterSchema.nullish(),
+    trips: z.number().int().positive().max(1000).nullish(),
+    idleHours: z
+      .union([z.string(), z.number()])
+      .transform((v) => String(v).trim())
+      .refine((v) => /^\d{1,4}(\.\d)?$/.test(v), "Enter the idle hours, with at most one decimal")
+      .nullish(),
+    note: z.string().trim().max(300).nullish(),
+    requestId: z.string().uuid().transform((id) => id.toLowerCase()).optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const meter = v.meterStart != null || v.meterEnd != null;
+    if (meter && v.trips != null) ctx.addIssue({ code: "custom", path: ["trips"], message: "Enter the meter readings or the trips, not both" });
+    else if (meter && (v.meterStart == null || v.meterEnd == null)) ctx.addIssue({ code: "custom", path: [v.meterStart == null ? "meterStart" : "meterEnd"], message: "Enter both readings" });
+    else if (!meter && v.trips == null) ctx.addIssue({ code: "custom", path: ["trips"], message: "Enter the meter readings or the trips" });
+  });
+export type HireMeterInput = z.infer<typeof hireMeterSchema>;

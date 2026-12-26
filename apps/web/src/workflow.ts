@@ -36,6 +36,7 @@ export const DOC_API_PATH: Record<DocType, string> = {
   lead: '/api/leads',
   opening_balance: '/api/opening-balances',
   job_measurement: '/api/job-measurements',
+  hire_meter_log: '/api/equipment-hires',
 };
 
 export const DOC_LABEL: Record<DocType, string> = {
@@ -73,6 +74,7 @@ export const DOC_LABEL: Record<DocType, string> = {
   lead: 'Lead',
   opening_balance: 'Opening balances',
   job_measurement: 'Client measurement',
+  hire_meter_log: 'Hire meter reading',
 };
 
 /** Screen that shows one document of each type (a route with an `$id` param). */
@@ -111,6 +113,7 @@ export const DOC_DETAIL_ROUTE: Record<DocType, string> = {
   lead: '/leads/$id',
   opening_balance: '/opening-balances',
   job_measurement: '/job-measurements/$id',
+  hire_meter_log: '/assets/hired',
 };
 
 export const ACTION_LABEL: Record<Action, string> = {

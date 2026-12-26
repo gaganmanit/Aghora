@@ -119,6 +119,7 @@ const TYPE_TAB: Record<DocType, string> = {
   lead: 'Leads',
   opening_balance: 'Opening balances',
   job_measurement: 'Client measurements',
+  hire_meter_log: 'Hire readings',
 };
 
 /** Documents of every type waiting for the signed-in user's verify or approve step, oldest first. */

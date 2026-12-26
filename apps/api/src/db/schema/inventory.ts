@@ -434,7 +434,7 @@ export const equipmentHires = pgTable(
     qty: qty('qty').notNull().default('1'),
     /** Null until the office enters it (a supervisor records a hire without a rate; Pass 7 review I-9). */
     ratePaise: bigint('rate_paise', { mode: 'number' }),
-    ratePer: text('rate_per', { enum: ['day', 'month'] }),
+    ratePer: text('rate_per', { enum: ['day', 'month', 'hour', 'trip'] }),
     onHire: date('on_hire').notNull(),
     offHire: date('off_hire'),
     /** Pass 10, 3.2: when the hire is expected back (0105); the hire_overdue ticket watches it. */
@@ -452,9 +452,45 @@ export const equipmentHires = pgTable(
     check('equipment_hires_qty_check', sql`${t.qty} > 0`),
     check('equipment_hires_rate_check', sql`${t.ratePaise} is null or ${t.ratePaise} > 0`),
     check('equipment_hires_rate_basis_check', sql`${t.ratePaise} is null or ${t.ratePer} is not null`),
-    check('equipment_hires_rate_per_check', sql`${t.ratePer} in ('day', 'month')`),
+    check('equipment_hires_rate_per_check', sql`${t.ratePer} in ('day', 'month', 'hour', 'trip')`),
     check('equipment_hires_dates_check', sql`${t.offHire} is null or ${t.offHire} >= ${t.onHire}`),
     index('equipment_hires_project_idx').on(t.projectId),
+  ],
+);
+
+/**
+ * Pass 13, 1.4: a day's reading on a hire by the hour (meter start and end) or by the trip
+ * (trips). One per hire per day; idle hours are kept but not taken off the charge.
+ */
+export const hireMeterLogs = pgTable(
+  'hire_meter_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    hireId: uuid('hire_id')
+      .notNull()
+      .references(() => equipmentHires.id),
+    date: date('date').notNull(),
+    meterStart: numeric('meter_start', { precision: 12, scale: 1 }),
+    meterEnd: numeric('meter_end', { precision: 12, scale: 1 }),
+    trips: integer('trips'),
+    idleHours: numeric('idle_hours', { precision: 6, scale: 1 }),
+    note: text('note'),
+    requestId: uuid('request_id'),
+    requestFingerprint: text('request_fingerprint'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      'hire_meter_logs_reading_check',
+      sql`((${t.meterStart} is not null and ${t.meterEnd} is not null and ${t.meterEnd} >= ${t.meterStart}) and ${t.trips} is null) or (${t.meterStart} is null and ${t.meterEnd} is null and ${t.trips} > 0)`,
+    ),
+    check('hire_meter_logs_idle_check', sql`${t.idleHours} is null or ${t.idleHours} >= 0`),
+    check('hire_meter_logs_request_check', sql`(${t.requestId} is null and ${t.requestFingerprint} is null) or (${t.requestId} is not null and ${t.requestFingerprint} ~ '^[0-9a-f]{64}$')`),
+    uniqueIndex('hire_meter_logs_day_unique').on(t.hireId, t.date),
+    uniqueIndex('hire_meter_logs_request_unique').on(t.createdBy, t.requestId).where(sql`${t.requestId} is not null`),
   ],
 );
 

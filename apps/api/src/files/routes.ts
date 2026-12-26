@@ -37,7 +37,8 @@ function checkOperator(actor: AuthUser, expected?: string) {
 // Attendance and repair writers lock the user before the source record. Use
 // the same order for both file operations so assignment changes cannot deadlock.
 function isSiteEvidence(type: typeof attachments.$inferSelect.docType) {
-  return type === 'attendance_day' || type === 'rectification';
+  // Pass 13, 1.4: a hire meter reading's photos are site evidence too.
+  return type === 'attendance_day' || type === 'rectification' || type === 'hire_meter_log';
 }
 
 // Staff changes lock the same user row before replacing project assignments.
